@@ -128,6 +128,13 @@ def test_clean_tree_is_green(tmp_path):
     assert on.compare(on.scan(repo), allow) == []
 
 
+@pytest.mark.parametrize("name", ["permission_events_sources", "permission_applied_check"])
+def test_ag3_new_account_literal_is_red(tmp_path, name):
+    rel = f"scripts/lib/{name}.py"
+    repo = _repo(tmp_path, {rel: 'P = "~/.claude-salesminds"\n'})
+    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} claude-salesminds ")
+
+
 def test_new_line_in_a_file_that_already_has_an_allowed_one_is_red(tmp_path):
     repo, allow = _baseline(tmp_path)
     (repo / "scripts/a.py").write_text(ALLOWED + 'DEFAULT = "kimi-k3"\n', encoding="utf-8")
