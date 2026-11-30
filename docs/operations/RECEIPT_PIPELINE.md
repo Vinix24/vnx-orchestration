@@ -22,7 +22,7 @@ For the receipt schema itself, see `docs/core/11_RECEIPT_FORMAT.md` (v2.0.0 — 
 
 ## Two receipt paths, one shared append primitive
 
-VNX has two production lanes that produce receipts. Since ADR-035 §7.1, both funnel through the **same** append primitive — `scripts/lib/append_receipt_internals/idempotency.py::_write_receipt_under_lock` — not two independent writers each opening the ledger file. This closes a genuine race that predates it: Path 1 used to open `t0_receipts.ndjson` itself and take its own `flock` on that file handle, while Path 2 took an exclusive lock on a separate lock file (`append_receipt.lock`). Two different locks meant a concurrent Path-1 write and Path-2 write could each read the same hash-chain tail and fork the chain even if both "honored" `VNX_CHAIN_RECEIPTS`. Routing both through one lock file, one validator call, and one chain-stamping code path closes that by construction — there is exactly one place a receipt is written, not two implementations kept in sync by convention.
+VNX has two production lanes that produce receipts. Since ADR-035 §7.1, both funnel through the **same** append primitive — `scripts/lib/append_receipt_internals/idempotency.py::_write_receipt_under_lock` — not two independent writers each opening the ledger file. This closes a genuine race that predates it: Path 1 used to open `t0_receipts.ndjson` itself and take its own `flock` on that file handle, while Path 2 took an exclusive lock on a separate lock file (`append_receipt.lock`). Two different locks meant a concurrent Path-1 write and Path-2 write could each read the same hash-chain tail and fork the chain even if both honored the hash-chain switch (now `VNX_HASH_CHAIN_REQUIRED`). Routing both through one lock file, one validator call, and one chain-stamping code path closes that by construction — there is exactly one place a receipt is written, not two implementations kept in sync by convention.
 
 - **Path 1 — governed dispatch envelope** (`scripts/lib/governance_emit.py::emit_dispatch_receipt`, subprocess/multi-provider lanes). Builds its receipt dict, then calls the shared primitive.
 - **Path 2 — report-on-disk → receipt processor** (`scripts/append_receipt.py` → `append_receipt_internals/payload.py::append_receipt_payload`, interactive/headless lanes). Calls the same shared primitive.
@@ -83,9 +83,10 @@ append_receipt.py appends to t0_receipts.ndjson  (idempotent, lock-serialized)
 rp_delivery.sh moves the receipt through the outbox (pending/ → processed/); no pane push
 ```
 
-- `scripts/receipt_processor.sh` watches `VNX_REPORTS_DIR` (and `VNX_REPORTS_DIR/headless`) for new reports. Monitor mode processes only reports newer than startup; catchup mode reprocesses a recent window.
+- `scripts/receipt_processor.sh` watches `VNX_REPORTS_DIR` (and `VNX_REPORTS_DIR/headless`) for new reports. Each poll computes the age cutoff once and uses the existing `RP_PYTHON` interpreter to select regular, non-hidden `*.md` files from both directories with mtime **at or after** that cutoff. Monitor uses the watermark (24-hour fallback); catchup uses `MAX_AGE_HOURS`; manual uses the watermark when available, otherwise that window. Every candidate still passes `should_process_report` with the same cutoff, including its hash dedup check. Other callers retain their own cutoff lookup.
+- The poll emits one `Skipped N too-old report(s) this cycle` summary for prefilter exclusions. Missing directories count as empty; unscannable directories and entries whose stat fails are skipped and counted in `_SPR_POLL_SCAN_ERRORS` each cycle. Each distinct directory/entry and error type logs at ERROR once per process. Readable reports, the scheduled converter scan, outbox retry, and both heartbeat writes continue. Any unscannable directory holds the Bash watermark for that cycle so older reports remain eligible after recovery. A missing completion marker (Python crash or truncated output) still aborts the cycle visibly. The heartbeat schema stays unchanged because its contract test enforces the exact key set; scan counts are not exposed by the liveness reader. `last_cycle_seconds` remains unchanged.
 - `scripts/report_parser.py` extracts the receipt fields from the report.
-- `scripts/append_receipt.py` performs the append, via `append_receipt_internals/payload.py::append_receipt_payload`, which calls the shared append primitive that also applies hash-chaining when `VNX_CHAIN_RECEIPTS=1` (see below — as of ADR-035 §7.1, Path 1 goes through the same primitive and the same chain-stamping).
+- `scripts/append_receipt.py` performs the append, via `append_receipt_internals/payload.py::append_receipt_payload`, which calls the shared append primitive that also applies hash-chaining when `VNX_HASH_CHAIN_REQUIRED` is enabled through `vnx config set` (see below — as of ADR-035 §7.1, Path 1 goes through the same primitive and the same chain-stamping).
 - Delivery to T0 is a pull, not a push. `scripts/lib/receipt_processor/rp_delivery.sh` keeps only the **outbox**: the receipt is persisted to `receipts/pending/` first and then moved to `receipts/processed/`; a retry poller drains anything still pending after a restart. T0 becomes aware of receipts through `open_outcomes` (`scripts/receipt_query.py open-outcomes`, `docs/core/DISPATCH_RULES.md` §13): a dispatch without an outcome a T0 decided on (reject, investigate, only evidence, or still in `dispatches/active/` without one) stays on that list until a T0 decides.
 - `scripts/report_watcher.sh` is **deprecated** (it exits 0 immediately); `receipt_processor.sh` is the single watcher.
 
@@ -140,7 +141,7 @@ Governed-path receipts (written by `emit_dispatch_receipt`) always carry `events
 
 ## Hash-chain integrity (ADR-023, experimental opt-in)
 
-`VNX_CHAIN_RECEIPTS=1` enables an experimental hash-chain on the receipt append. **As of ADR-035 §7.1, both write paths honor the flag identically** — the shared append primitive (`_write_receipt_under_lock`) is the one place that checks it and stamps `prev_hash`, under the one lock file both Path 1 and Path 2 now share. This closes what was previously documented as a gap ("Path 1 does NOT chain, full per-path enforcement DEFERRED to 1.0.1") — that deferral is done, not by teaching Path 1 its own chain-awareness in isolation, but by removing the second independent writer entirely. Default is still OFF. See ADR-023.
+`vnx config set VNX_HASH_CHAIN_REQUIRED 1 --approval-id <approval-id> --reason "<why>"` enables an experimental hash-chain on receipt appends for the current project; add `--global` for the global value. Seal an existing unchained ledger before enabling it (ADR-029). **As of ADR-035 §7.1, both write paths honor the flag identically** — the shared append primitive (`_write_receipt_under_lock`) is the one place that checks it and stamps `prev_hash`, under the one lock file both Path 1 and Path 2 now share. This closes what was previously documented as a gap ("Path 1 does NOT chain, full per-path enforcement DEFERRED to 1.0.1") — that deferral is done, not by teaching Path 1 its own chain-awareness in isolation, but by removing the second independent writer entirely. Default is still OFF. See ADR-023.
 
 ## Downstream consumers
 
@@ -172,6 +173,18 @@ Common causes: processor not running; report predates monitor-mode startup (use 
 ### Receipt written but T0 did not see it
 
 There is no pane push: T0 reads `open_outcomes` instead: `python3 scripts/receipt_query.py open-outcomes --state-dir <state-dir>` (rationale: `docs/core/DISPATCH_RULES.md` §13). If receipts are on disk (`tail .vnx-data/state/t0_receipts.ndjson`) but T0 shows nothing, check `open_outcomes` before suspecting the pipeline — the audit write already succeeded.
+
+### Unresolved project identity
+
+Receipt stamping uses `resolve_stamp_project_id`, anchored to the destination
+store. A canonical store layout, `.vnx-project-id` marker, or `VNX_PROJECT_ID`
+must supply an agreeing project identity; there is no guessed `vnx-dev`.
+An unresolved converter report remains in place without either processed
+watermark. The scan counts an error, logs `project_id_unresolved` with the
+report path, and records that reason in the converter health beacon's
+`details.errors` and `skip_metrics.ndjson` for `vnx doctor` (context
+`receipt_processor`). Once the source is available, the next scan retries
+the same report. A dry run reports the error without writing the counter.
 
 ### Stranded reports — refused for a missing/invalid model
 

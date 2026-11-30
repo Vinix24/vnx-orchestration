@@ -2,20 +2,11 @@
 """
 VNX Dispatch Broker — Durable dispatch registration and bundle management.
 
-Shadow mode semantics
----------------------
-The broker runs in two modes controlled by environment variables:
-
-  VNX_BROKER_ENABLED (default "1")
-    When "0", the broker is entirely disabled. load_broker() returns None.
-    The existing dispatcher_minimal.sh path operates unmodified.
-
-  VNX_BROKER_SHADOW (default "1")
-    When "1" (shadow mode ON), the broker registers dispatches and writes
-    bundles durably but does NOT replace tmux delivery. The existing
-    send-keys/paste-buffer path is still the active transport.
-    When "0" (shadow mode OFF), the broker path is authoritative. This
-    is used by PR-3 and later after shadow validation.
+Production cutover
+------------------
+load_broker() always returns an enabled, authoritative broker. Rollback is
+git revert. Explicit constructor shadow_mode remains a diagnostic/test seam;
+it does not gate writes or invoke transport. Registration alone never delivers.
 
 Immutability (G-R6)
 -------------------
@@ -39,13 +30,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from project_scope import current_project_id as _current_project_id
+from project_scope import resolve_stamp_project_id, TenantUnresolved
+from project_id_refusals import record_project_id_refusal
 from runtime_coordination import (
+    DISPATCH_STATES,
+    DISPATCH_TRANSITIONS,
     ACCEPTED_OR_BEYOND_STATES,
     TERMINAL_DISPATCH_STATES,
     DuplicateTransitionError,
@@ -150,15 +147,13 @@ class DispatchBroker:
       filesystem under {dispatch_dir}/{dispatch_id}/.
     - Record every attempt lifecycle event (claim, deliver_start,
       deliver_success, deliver_failure) in the coordination database.
-    - In shadow mode, operate alongside the existing tmux transport
-      without replacing it.
+    - Record coordination state; callers own transport invocation.
 
     Args:
         state_dir:   Directory containing runtime_coordination.db.
         dispatch_dir: Root directory for dispatch bundles
                       (e.g. .vnx-data/dispatches/).
-        shadow_mode: When True, broker registers but does not replace
-                     the existing tmux delivery transport.
+        shadow_mode: Diagnostic mode label for explicit callers/tests.
     """
 
     def __init__(
@@ -182,7 +177,7 @@ class DispatchBroker:
 
     @property
     def enabled(self) -> bool:
-        """Always True when directly instantiated. Use load_broker() for env-based toggling."""
+        """The broker is always enabled."""
         return True
 
     # ------------------------------------------------------------------
@@ -654,6 +649,61 @@ class DispatchBroker:
         except Exception:
             return None
 
+    def claimable_bundle_pairs(self, project_id: str) -> list[dict]:
+        """Read broker rows and their immutable bundles; errors never count as absent.
+
+        Includes pending, claimed/delivering and recoverable deliveries, using the
+        same bundle path as get_bundle(), including missing files. No schema writes.
+        """
+        from vnx_paths import resolve_central_data_dir
+        resolve_central_data_dir(project_id)  # Validate identity before querying.
+        db = (self._state_dir / "runtime_coordination.db").resolve()
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT dispatch_id, state, bundle_path FROM dispatches "
+                "WHERE project_id = ? ORDER BY dispatch_id",
+                (project_id,),
+            ).fetchall()
+        eligible = {"claimed", "delivering"} | {
+            state for state, successors in DISPATCH_TRANSITIONS.items()
+            if successors & {"queued", "claimed", "recovered"}}
+        result = []
+        for row in rows:
+            if row["state"] not in DISPATCH_STATES:
+                raise BrokerError(f"Unknown broker state: {dict(row)!r}")
+            if row["state"] not in eligible:
+                continue
+            item = dict(row, bundle_path=None)
+            try:
+                dispatch_id = row["dispatch_id"]
+                if not isinstance(dispatch_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", dispatch_id) or ".." in dispatch_id:
+                    raise ValueError(f"Unsafe dispatch id: {dispatch_id!r}")
+                path = self.get_bundle_path(dispatch_id) / "bundle.json"
+                item["bundle_path"] = str(path)
+                if path.is_symlink() or path.parent.is_symlink():
+                    raise ValueError(f"Unsafe bundle path: {path}")
+                path = path.resolve()
+                bundle = json.loads(path.read_text(encoding="utf-8"))
+                if (not isinstance(bundle, dict) or type(bundle.get("bundle_version")) is not int
+                        or bundle["bundle_version"] != 1
+                        or bundle.get("dispatch_id") != row["dispatch_id"]):
+                    raise ValueError("Bundle identity/version mismatch")
+                profile = bundle.get("target_profile")
+                if profile is None:
+                    profile = {}
+                if not isinstance(profile, dict):
+                    raise ValueError("target_profile must be an object")
+                fields = [profile.get(key) for key in ("provider", "model")]
+                if any(value is not None and not isinstance(value, str) for value in fields):
+                    raise ValueError("Pair fields must be strings or absent")
+                present = sum(bool(value) for value in fields)
+                item["pair_state"] = ("absent", "partial", "whole")[present]
+            except (OSError, ValueError) as exc:
+                item.update(pair_state="error", error=f"{type(exc).__name__}: {exc}")
+            result.append(item)
+        return result
+
     def get_bundle(self, dispatch_id: str) -> Optional[Dict[str, Any]]:
         """Return parsed bundle.json for dispatch_id, or None if not found.
 
@@ -697,11 +747,16 @@ class DispatchBroker:
         metadata: Optional[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """Register dispatch in DB (idempotent). Returns the dispatch row dict."""
+        try:
+            project_id = resolve_stamp_project_id(db_path=self._state_dir / "runtime_coordination.db")
+        except TenantUnresolved:
+            record_project_id_refusal("dispatch_broker", self._state_dir, "project_id_unresolved")
+            raise
         with get_connection(self._state_dir) as conn:
             row = register_dispatch(
                 conn,
                 dispatch_id=dispatch_id,
-                project_id=_current_project_id(),
+                project_id=project_id,
                 terminal_id=terminal_id,
                 track=track,
                 priority=priority,
@@ -724,14 +779,13 @@ def load_broker(
     dispatch_dir: str | Path,
     *,
     quality_db_path: str | Path | None = None,
-) -> Optional[DispatchBroker]:
-    """Return a DispatchBroker if VNX_BROKER_ENABLED=1 (default), else None.
+) -> DispatchBroker:
+    """Return an enabled, authoritative DispatchBroker.
 
-    Shadow mode is determined by VNX_BROKER_SHADOW (default "1" = shadow ON).
     Intelligence injection is always enabled.
 
     This function is the standard entry point for production code that
-    needs to optionally use the broker without hard-failing when disabled.
+    needs durable registration and explicit delivery lifecycle recording.
 
     Args:
         state_dir:       Directory containing runtime_coordination.db.
@@ -740,11 +794,9 @@ def load_broker(
                          injection queries run but return empty results.
 
     Returns:
-        Configured DispatchBroker instance, or None if broker is disabled.
+        Configured DispatchBroker instance.
     """
     config = broker_config_from_env()
-    if not config["enabled"]:
-        return None
     return DispatchBroker(
         state_dir,
         dispatch_dir,
@@ -755,21 +807,15 @@ def load_broker(
 
 
 def broker_config_from_env() -> Dict[str, Any]:
-    """Return broker configuration derived from environment variables.
-
-    Reads:
-        VNX_BROKER_ENABLED  "1" (default) = enabled, "0" = disabled
-        VNX_BROKER_SHADOW   "1" (default) = shadow mode ON, "0" = OFF
+    """Return fixed production cutover values (compatibility entry point).
 
     Returns:
         Dict with keys:
             enabled (bool):     Whether the broker is enabled.
             shadow_mode (bool): Whether shadow mode is active.
     """
-    enabled = os.environ.get("VNX_BROKER_ENABLED", "1").strip() != "0"
-    shadow_mode = os.environ.get("VNX_BROKER_SHADOW", "1").strip() != "0"
     return {
-        "enabled": enabled,
-        "shadow_mode": shadow_mode,
+        "enabled": True,
+        "shadow_mode": False,
         "intelligence_enabled": True,
     }

@@ -1054,7 +1054,7 @@ Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discov
 
 Memory is where most agent systems are weakest. Most bolt a vector store onto a stateless model and call it memory. I treat memory as a governed state machine with three tenses, each with its own store and its own audit guarantees.
 
-The PAST is append-only NDJSON receipts: a forensic ledger of every dispatch, gate, and merge, with hash-chain verification tooling (`audit_chain`) available over it. The chain is opt-in per project (`VNX_CHAIN_RECEIPTS`) and off by default; the main ledger is unchained today, designed for epoch rotation once enabled ([ADR-029](../governance/decisions/ADR-029-hashchain-epoch-rotation.md)). The ledger itself is forensic, not lossy, and is in production now. Learning and dreaming read it; they change nothing without an operator approval.
+The PAST is append-only NDJSON receipts: a forensic ledger of every dispatch, gate, and merge, with hash-chain verification tooling (`audit_chain`) available over it. The chain is opt-in per project (`VNX_HASH_CHAIN_REQUIRED`) and off by default; the main ledger is unchained today, designed for epoch rotation once enabled ([ADR-029](../governance/decisions/ADR-029-hashchain-epoch-rotation.md)). The ledger itself is forensic, not lossy, and is in production now. Learning and dreaming read it; they change nothing without an operator approval.
 
 The CURRENT is `runtime_coordination.db` (SQLite WAL): real-time orchestration state, leases, tracks, and dispatch status that any terminal can read for situational awareness. The `dispatches` table is ADR-007 tenant-scoped on a composite `UNIQUE(dispatch_id, project_id)`, rebuilt in place by a crash-safe migration (#859).
 
@@ -1223,6 +1223,15 @@ VNX_T0_PROVIDER=claude_code    # T0 provider (claude_code/codex_cli/gemini_cli)
 VNX_MODEL=sonnet               # Default build-worker model: provider_constraints.yaml pins the actual floor/default
 VNX_T1_PROVIDER=codex_cli      # T1 role can use a different provider
 ```
+
+The Python start runtime (`StartConfig.from_env`, also used by `build-commands`)
+reads `VNX_T0_PROVIDER` and `VNX_T0_SKIP_PERMISSIONS` through `VNX_T3_SKIP_PERMISSIONS`
+via `config_runtime`: override > project row > global config > preset env > registry
+default. T0 defaults to `claude_code`; all four permission skips default to `0`.
+Writing a skip row through `vnx config set` requires an approval id. The existing
+non-strict reader falls back when a store is unreadable; env `0` keeps prompts on.
+`bin/vnx` still exports the preset env. The separate T0 launch in `start.sh` still
+reads its env directly; these Python reader settings do not change that shell path.
 
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:
 ```yaml

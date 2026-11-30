@@ -1,6 +1,6 @@
 # receipt-hash-chain
 
-Appends NDJSON entries with a previous-entry hash under the ledger lock and verifies continuity across explicit epochs. Receipt appends continue an already-chained tail; otherwise the current implementation consults `VNX_CHAIN_RECEIPTS`.
+Appends NDJSON entries with a previous-entry hash under the ledger lock and verifies continuity across explicit epochs. Receipt appends continue an already-chained tail; otherwise `config_runtime` resolves `VNX_HASH_CHAIN_REQUIRED` (default off).
 
 Background: [epoch rotation](../governance/decisions/ADR-029-hashchain-epoch-rotation.md), [external origin anchor](../governance/decisions/ADR-034-external-chain-origin-anchor.md).
 
@@ -18,4 +18,25 @@ Background: [epoch rotation](../governance/decisions/ADR-029-hashchain-epoch-rot
 
 ## Flag
 
-`VNX_HASH_CHAIN_REQUIRED` — registry metadata; the implemented append selector still reads `VNX_CHAIN_RECEIPTS`.
+`VNX_HASH_CHAIN_REQUIRED` — active append selector: override > project row > global config > env > default. The retired receipt-chain env flag has no effect (ADR-087 decision 9).
+
+Enable it with `vnx config set VNX_HASH_CHAIN_REQUIRED 1 --approval-id <approval-id> --reason "<why>"`
+for the ledger's project, or add `--global` for the global value. Seal an existing
+unchained ledger first (ADR-029); changing the switch alone does not seal its history.
+
+The append writer and ledger-health reader derive the project from the explicit
+ledger directory, without git discovery. That identity wins over `VNX_PROJECT_ID`.
+Successful `config_runtime.autowire` calls make `strict_resolver()` select the
+just-bound store, including A → B → A switches with the same project id.
+Directory identity requires `~/.vnx-data/<id>/state` or a `.vnx-project-id` marker.
+If no project can be derived, a WARNING names the key and directory, and resolution
+excludes every project row, even with `VNX_PROJECT_ID` set (including a previously
+wired ambient store).
+Here "global and default layers only" excludes project rows and preserves existing
+override and env precedence: override > global config > env > default.
+
+Explicit project-store reads are strict. A corrupt or unreadable database produces
+a WARNING naming the key, state directory and underlying error before falling back
+to the remaining config layers. The receipt writer emits warnings as `receipt_config`
+JSON lines and still appends the receipt; with the default off it stays unchained.
+An already chained tail continues chaining regardless of the switch (ADR-083).

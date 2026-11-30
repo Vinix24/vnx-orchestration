@@ -8,7 +8,7 @@ operator-name guard does not list.
 
 It owns no list and no scope of its own. The matcher is
 ``scripts/ci/operator_names.py`` (``scan``): tracked files under scripts/,
-vnx_cli/, schemas/, bin/, hooks/ and .vnx/vnx_workers.default.yaml, tests and
+vnx_cli/, schemas/, bin/ and hooks/ (including the packaged worker default), tests and
 markdown excluded. The list is the guard's per-finding table
 ``tests/fixtures/operator_names/findings.tsv``. A finding is listed by
 (path, name, fingerprint of the normalised line) and a count; a new line, an
@@ -76,7 +76,7 @@ def scan(
     of a listed finding is one too. ``table`` defaults to the guard's table.
     """
     rows = _guard.load_table() if table is None else table
-    allowed = {(r["path"], r["name"], r["fingerprint"]): r["count"] for r in rows}
+    allowed = {(p, n, f): c for p, n, f, c in _guard.generate(rows)["entries"]}
     violations: list[dict] = []
     for (rel, name, fp), (count, _line) in sorted(_guard.scan(project_root).items()):
         if name != _DEV_NAME:
