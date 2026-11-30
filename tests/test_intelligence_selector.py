@@ -2665,5 +2665,8 @@ if __name__ == "__main__":
 
 
 @pytest.fixture(autouse=True)
-def _explicit_intelligence_project(monkeypatch):
+def _explicit_intelligence_project(monkeypatch, tmp_path):
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+    # Discovery now reaches the main checkout from worktrees: never inject the
+    # operator's real notes into selector tests or their payload budgets.
+    monkeypatch.setenv("HOME", str(tmp_path))

@@ -13,6 +13,17 @@ Besluit, motivering en auditcontract: [ADR-067](../governance/decisions/ADR-067-
 
 Bij overlap wint open item, dan notitie, dan nugget. Bewaar het record in die home en verwijs vanuit de andere bakken met `OI-<n>` (`OI-[1-9][0-9]*`) of `[[naam]]` (zonder alias). Een nugget is nooit een doel. Een onopgeloste verwijzing blijft `onbekend (<reden>)`.
 
+**Operator memory injection.** When no explicit `memory_dir` is supplied,
+`scripts/lib/operator_memory_indexer.py`
+finds the main checkout through the parent of `git rev-parse --git-common-dir`,
+resolving relative Git paths against the caller's working directory. Linked worktrees
+and subfolders such as `.claude/terminals/T0` therefore share the main checkout's
+memories. Outside Git, or when Git fails, discovery falls back to the resolved cwd.
+The slug still replaces only `/` with `-`, under `~/.claude/projects/<slug>/memory/`.
+A missing folder returns no memories and logs one warning per process with the cwd,
+resolved root and searched folder; intelligence injection continues. The memory
+doctor reads explicit source bindings, so its directory selection is unchanged.
+
 ## Bronnen binden
 
 Gebruik steeds de state-map van het bedoelde project. Eenmalig binden, met de geheugenmap onder `~/.claude/projects/` en de eigen bucketslug:

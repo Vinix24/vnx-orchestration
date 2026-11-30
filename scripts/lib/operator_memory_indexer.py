@@ -33,11 +33,14 @@ Cached for 60s with mtime-change invalidation (mirrors adr_indexer pattern).
 
 from __future__ import annotations
 
+import logging
 import re
+import subprocess
 import time
 from datetime import datetime, timezone
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from threading import Lock
 from typing import Dict, List, Optional, Tuple
 
 import yaml
@@ -158,26 +161,51 @@ class _MemoryCache:
 
 # Module-level caches keyed by memory_dir (str)
 _CACHES: Dict[str, _MemoryCache] = {}
+_LOGGER = logging.getLogger(__name__)
+_MISSING_MEMORY_WARNED = False
+_MEMORY_WARNING_LOCK = Lock()
 
 
 def _project_memory_dir(cwd: Optional[Path] = None) -> Optional[Path]:
     """Find current project's memory dir under ~/.claude/projects/.
 
-    Derives the project slug from cwd by replacing '/' with '-' (Claude Code
-    convention). Returns None if the directory does not exist (graceful skip —
-    not all installs have memories yet).
+    Resolve the main checkout as the parent of ``git rev-parse --git-common-dir``
+    run from cwd; relative Git paths are resolved against cwd. Unlike
+    project_root.resolve_project_root(), this also handles linked worktrees.
+    Outside Git, or if Git fails, fall back to the resolved cwd. Replace '/'
+    with '-' to derive the Claude Code slug. Return None for a missing folder,
+    logging its cwd, resolved root and candidate path once per process.
     """
+    global _MISSING_MEMORY_WARNED
     if cwd is None:
         cwd = Path.cwd()
     cwd = cwd.resolve()
+    root = cwd
+    try:
+        common_dir = subprocess.check_output(
+            ["git", "-C", str(cwd), "rev-parse", "--git-common-dir"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        root = (cwd / common_dir).resolve().parent
+    except (OSError, subprocess.CalledProcessError) as exc:
+        _LOGGER.debug("Cannot resolve main checkout for %s; using cwd: %s", cwd, exc)
 
     # Claude Code slug: posix path with each '/' replaced by '-'
     # e.g. <HOME>/Development/foo → -<HOME>-Development-foo
-    slug = cwd.as_posix().replace("/", "-")
+    slug = root.as_posix().replace("/", "-")
     candidate = Path.home() / ".claude" / "projects" / slug / "memory"
     if candidate.is_dir():
         return candidate
 
+    with _MEMORY_WARNING_LOCK:
+        if not _MISSING_MEMORY_WARNED:
+            _MISSING_MEMORY_WARNED = True
+            _LOGGER.warning(
+                "Operator memory folder not found: cwd=%s resolved_root=%s searched=%s; "
+                "continuing without operator memories",
+                cwd, root, candidate,
+            )
     return None
 
 
@@ -492,8 +520,9 @@ def fetch_relevant_memories(
 
     Selection per smart-context-design §3.3 step 5.
 
-    If memory_dir is not provided, it is derived from cwd using the Claude Code
-    slug convention. Returns empty list if memory dir is missing (graceful skip).
+    If memory_dir is not provided, use the main checkout's Claude Code slug via
+    _project_memory_dir (cwd fallback when Git fails). A missing discovered
+    directory logs once per process and returns an empty list (graceful skip).
 
     Notes out of force at ``now`` (default: current UTC time) are left out
     (``invalid_at``, ``valid_from``, ``superseded_by``; ADR-078 § 6). Validity
