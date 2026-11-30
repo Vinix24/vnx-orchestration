@@ -20,6 +20,13 @@ from lib.append_receipt_internals import payload
 import llm_decision_router as router
 
 
+def _classifier_cli(engine):
+    cli = engine / 'scripts/config_cli.py'
+    cli.parent.mkdir(parents=True, exist_ok=True)
+    cli.write_text('import os, sys\n'
+                   f'os.execv({str(engine / "bin/vnx")!r}, ["vnx", "config", *sys.argv[1:]])\n')
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv('VNX_STATE_DIR', str(tmp_path))
@@ -99,6 +106,8 @@ def test_shell_config_snapshot(tmp_path, script, output, variable, expected, sta
         block = text[text.index('LOG_FILE='):text.index('# The deepseek-harness')] + block
     binary = tmp_path / 'bin/vnx'
     binary.parent.mkdir()
+    if script == 'launchd/reload_receipt_classifier.sh':
+        _classifier_cli(tmp_path)
     if status is not None:
         binary.write_text(f'#!/bin/bash\n[ "$1 $2 $3" = "config get --raw" ] || exit 9\nprintf "%s\\n" "{output}"\nexit {status}\n')
         binary.chmod(0o755)
@@ -107,7 +116,7 @@ def test_shell_config_snapshot(tmp_path, script, output, variable, expected, sta
     result = subprocess.run(['bash', '-eu', '-c', block + f'\nprintf "%s" "${variable}"' + probe],
                             env={**os.environ, 'VNX_ROOT': str(tmp_path), 'VNX_STATE_DIR': str(tmp_path),
                                  'VNX_DATA_DIR': str(tmp_path), 'SCRIPT_DIR': str(ROOT / 'scripts'),
-                                 'VNX_PYTHON': sys.executable}, text=True, capture_output=True)
+                                 'VNX_PYTHON': sys.executable, 'RELOAD_PYTHON': sys.executable}, text=True, capture_output=True)
     assert result.returncode == (0 if status == 0 or pipeline else 1), result.stderr
     value = expected if status == 0 or (pipeline and status is not None) else ""
     assert result.stdout == value + (f'STATUS:{int(status != 0)}' if pipeline else '')
@@ -181,6 +190,10 @@ def test_engine_config_snapshot(tmp_path, layout, script, expected, cli_status):
     target = scripts / script
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / 'scripts' / script, target)
+    if script == 'launchd/reload_receipt_classifier.sh':
+        _classifier_cli(engine)
+        for name in ('vnx_reload_python.sh', 'vnx_python.sh'):
+            shutil.copy2(ROOT / 'scripts/launchd' / name, target.parent / name)
     text = target.read_text()
     stop_line = text[:text.index('# End config snapshot.')].count('\n') + 1
     home = tmp_path / 'home'

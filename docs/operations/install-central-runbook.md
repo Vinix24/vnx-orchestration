@@ -302,6 +302,13 @@ Four steps stay operator actions. VNX does not do them for you:
    of `python3.13`, `python3.12` and `python3.11` on `PATH`, else `python3`). It exits
    `78` when that interpreter is outside the `requires-python` of the pinned release
    (`>=3.11,<3.14`), so a relinked system `python3` cannot fail a job in the background.
+   At reload time, `reload_plist.sh` and `reload_receipt_classifier.sh` use the shared
+   `scripts/launchd/vnx_reload_python.sh` selector: `$VNX_HOME/.venv/bin/python`, then
+   the interpreter returned by `vnx_python.sh "$VNX_HOME"`, then `python3` on `PATH`.
+   The first executable that passes `-c 'import yaml'` runs every reload Python call.
+   If none works, reload exits before writing a plist or calling `launchctl`, with
+   one error line naming every rejected candidate and its reason. The shell-only
+   `reload_conversation_analyzer.sh` needs no Python selection.
 4. **The T0 context guard at user level.** `vnx guard install --dry-run` lists the
    Claude accounts and prints the diff per settings file; `vnx guard install` registers
    the guard in every account. `vnx guard check --require-user` (#2245) then counts only the
