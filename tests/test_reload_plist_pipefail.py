@@ -111,6 +111,8 @@ class TestPlaceholderChecksSurviveSigpipe:
         launchd.mkdir()
         (tmp_path / "lib").symlink_to(REPO / "scripts" / "lib", target_is_directory=True)
         (launchd / "reload_plist.sh").write_bytes((LAUNCHD_DIR / "reload_plist.sh").read_bytes())
+        for name in ("vnx_reload_python.sh", "vnx_python.sh"):
+            (launchd / name).write_bytes((LAUNCHD_DIR / name).read_bytes())
         template = (LAUNCHD_DIR / f"{self.TEMPLATE}.plist").read_text(encoding="utf-8")
         filler = "<!-- " + ("x" * 1000 + "\n") * 2000 + " -->\n"
         head, tail = template.rsplit("</plist>", 1)

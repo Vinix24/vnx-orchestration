@@ -68,19 +68,14 @@ if [ ! -f "$PLIST_SRC" ]; then
     exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "ERROR: python3 required (used to read the resolved plist's Label; templates format" >&2
-    echo "  the Label key/value pair differently across files, and a real plist parser" >&2
-    echo "  handles all of them instead of a fragile single-line regex)." >&2
-    exit 1
-fi
+RELOAD_PYTHON="$(bash "$SCRIPT_DIR/vnx_reload_python.sh" "$VNX_HOME")" || exit 1
 
 GUARD_PY="$SCRIPT_DIR/../lib/launchd_install_guard.py"
 if [ ! -f "$GUARD_PY" ]; then
     echo "ERROR: install guard not found: $GUARD_PY" >&2
     exit 1
 fi
-python3 "$GUARD_PY" "$VNX_HOME" || {
+"$RELOAD_PYTHON" "$GUARD_PY" "$VNX_HOME" || {
     echo "ERROR: $TEMPLATE_NAME not installed: VNX_HOME ($VNX_HOME) is not a stable engine root." >&2
     exit 1
 }
@@ -158,7 +153,7 @@ if [[ "$RESOLVED" == *'${VNX_PROJECT_ROOT}'* ]]; then
         echo "ERROR: project root resolver not found: $ROOT_PY" >&2
         exit 1
     fi
-    PROJECT_ROOT="$(python3 "$ROOT_PY" "$PROJECT_ID" "${VNX_PROJECT_ROOT:-}")" || exit 1
+    PROJECT_ROOT="$("$RELOAD_PYTHON" "$ROOT_PY" "$PROJECT_ID" "${VNX_PROJECT_ROOT:-}")" || exit 1
     RESOLVED="$(printf '%s' "$RESOLVED" | sed "s|\${VNX_PROJECT_ROOT}|$PROJECT_ROOT|g")"
     echo "Resolved project root: $PROJECT_ROOT"
 fi
@@ -171,7 +166,7 @@ if [[ "$RESOLVED" =~ \$\{[A-Za-z_][A-Za-z0-9_]*\} ]]; then
     exit 1
 fi
 
-RESOLVED_LABEL="$(printf '%s' "$RESOLVED" | python3 -c '
+RESOLVED_LABEL="$(printf '%s' "$RESOLVED" | "$RELOAD_PYTHON" -c '
 import plistlib
 import sys
 

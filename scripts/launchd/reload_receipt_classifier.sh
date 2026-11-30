@@ -22,8 +22,10 @@ export VNX_HOME="${CALLER_VNX_HOME:-$VNX_HOME}"
 source "$SCRIPT_DIR/../lib/vnx_resolve_root.sh"
 vnx_resolve_project_root "${BASH_SOURCE[0]:-$0}"
 VNX_ROOT="$VNX_HOME_DEFAULT"  # Engine CLI; preserve the consumer project context.
+RELOAD_PYTHON="$(bash "$SCRIPT_DIR/vnx_reload_python.sh" "$VNX_HOME")" || exit 1
 # Config snapshot.
-if ! CLASSIFIER_ENABLED="$("$VNX_ROOT/bin/vnx" config get --raw VNX_RECEIPT_CLASSIFIER_ENABLED)"; then
+# Use the config CLI directly so bin/vnx cannot select a different interpreter.
+if ! CLASSIFIER_ENABLED="$(VNX_HOME="$VNX_ROOT" "$RELOAD_PYTHON" "$VNX_ROOT/scripts/config_cli.py" get --raw VNX_RECEIPT_CLASSIFIER_ENABLED)"; then
     echo "WARNING: VNX_RECEIPT_CLASSIFIER_ENABLED snapshot unavailable; skipping classifier reload" >&2
     exit 1
 fi
