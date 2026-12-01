@@ -39,6 +39,14 @@ sys.path.insert(0, str(SCRIPTS_LIB))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 
+@pytest.fixture(autouse=True)
+def isolated_operator_memory(tmp_path, monkeypatch):
+    """Keep host lessons from evicting this test's seeded patterns from the budget."""
+    memory_dir = tmp_path / "operator-memory"
+    memory_dir.mkdir()
+    monkeypatch.setattr("operator_memory_indexer._project_memory_dir", lambda: memory_dir)
+
+
 # ---------------------------------------------------------------------------
 # Quality DB scaffolding (mirrors the production schema used by these paths)
 # ---------------------------------------------------------------------------

@@ -330,9 +330,8 @@ def _select_dispatch_path(
     - ``task_class`` is empty.
     - ``auto_route_applied`` is ``True`` (smart_router already ran; do not
       override its decision with the coarser routing_policy).
-    - Any exception raised by the routing policy (file-not-found, bad YAML,
-      unexpected errors) — fail open so dispatch continues on the current
-      Claude model.
+
+    Policy and registry errors propagate and refuse dispatch before spawning.
 
     Critical regression fix: the old ``__main__`` block fell back to the first
     Claude model in ``fallback_chain`` when the lane was non-Claude.  This
@@ -349,22 +348,12 @@ def _select_dispatch_path(
     if auto_route_applied:
         return None, current_model
 
-    try:
-        from routing_policy import decide_lane, lane_to_claude_model  # noqa: PLC0415
-        decision = decide_lane(task_class=task_class, complexity=complexity, env=_env)
-        claude_model = lane_to_claude_model(decision.lane)
-        if claude_model is not None:
-            # Claude lane: override model, no cheap-lane provider.
-            return None, claude_model
-        # Non-Claude lane: return lane as-is; do NOT fall through to fallback_chain.
-        return decision.lane, current_model
-    except Exception as exc:  # noqa: BLE001
-        import logging as _log_mod  # noqa: PLC0415
-        _log_mod.getLogger(__name__).warning(
-            "routing_policy: decision failed (%s); falling back to --model=%s",
-            exc, current_model,
-        )
-        return None, current_model
+    from routing_policy import decide_lane, lane_to_claude_model
+    decision = decide_lane(task_class=task_class, complexity=complexity, env=_env)
+    claude_model = lane_to_claude_model(decision.lane)
+    if claude_model is not None:
+        return None, claude_model
+    return decision.lane, current_model
 
 
 def _build_cheap_lane_argv(
@@ -386,12 +375,16 @@ def _build_cheap_lane_argv(
     Returns:
         List of string arguments suitable for ``provider_dispatch.main(argv)``.
     """
+    # Registry lanes carry a whole provider/model pair; retain legacy bare/colon lanes.
+    model = args.model
+    if "/" in cheap_lane_provider and cheap_lane_provider.split("/", 1)[0].count(":") < 2:
+        cheap_lane_provider, model = cheap_lane_provider.split("/", 1)
     argv: "list[str]" = [
         "--provider", cheap_lane_provider,
         "--terminal-id", args.terminal_id,
         "--dispatch-id", args.dispatch_id,
         "--instruction", args.instruction,
-        "--model", args.model,
+        "--model", model,
         "--role", args.role or _ROLE_FALLBACK,
         "--max-retries", str(args.max_retries),
         "--gate", args.gate,

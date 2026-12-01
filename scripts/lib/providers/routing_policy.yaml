@@ -1,10 +1,10 @@
 # Wave 7 cost-routing policy
 # Maps task-class + complexity to preferred provider lane
-# Default: kimi (worker-provider-kimi-flip, 2026-07-23) — build workers (T1/T2/T3)
-# default to the kimi CLI OAuth lane; Sonnet remains an explicit operator override.
+# "registry" resolves at load time via resolve_worker(pool_id="default") to
+# provider/model (shipped registry: claude/sonnet). Resolution errors refuse routing.
 
 version: 1
-default_lane: "kimi"
+default_lane: "registry"
 
 # Task-class -> lane mapping
 # First match wins; no match -> default_lane
@@ -13,21 +13,21 @@ rules:
     when:
       task_class: ["lint-narrow", "doc-update", "oi-closure", "rename"]
       complexity: ["low"]
-    lane: "kimi"  # kimi CLI OAuth lane; flat subscription quota covers low-complexity housekeeping too
-    rationale: "worker-provider-kimi-flip: low-complexity housekeeping routes to kimi like every other build-worker task; no separate haiku carve-out"
+    lane: "registry"
+    rationale: "Low-complexity housekeeping follows the worker registry default pair"
 
   - name: refactor-code-default
     when:
       task_class: ["refactor", "module-split", "feature-implementation"]
       complexity: ["medium", "high"]
-    lane: "kimi"  # kimi CLI OAuth lane — kimi-via-cli-only constraint enforced
-    rationale: "worker-provider-kimi-flip (2026-07-23): kimi is the build-worker default (proven agentic, #1210); Sonnet remains an explicit operator override, not the baseline"
+    lane: "registry"
+    rationale: "Build-worker tasks follow the worker registry default pair"
 
   - name: review-analysis
     when:
       task_class: ["code-review", "analysis", "summarization"]
-    lane: "kimi"  # kimi CLI OAuth lane — kimi-via-cli-only constraint enforced
-    rationale: "Long-context review/analysis routes to the Kimi K2 CLI lane (OAuth, $0 subscription quota). litellm:moonshot is blocked by kimi-via-cli-only (provider_constraints.yaml)."
+    lane: "registry"
+    rationale: "Review and analysis follow the worker registry default pair"
 
   - name: research-deep
     when:

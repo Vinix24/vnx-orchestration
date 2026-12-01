@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -27,6 +27,8 @@ SCRIPTS_DIR = VNX_ROOT / "scripts"
 SCRIPTS_LIB = SCRIPTS_DIR / "lib"
 sys.path.insert(0, str(SCRIPTS_LIB))
 sys.path.insert(0, str(SCRIPTS_DIR))
+
+import intelligence_persist
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +97,7 @@ class TestTaskCompleteDedup:
             import append_receipt
             # Patch update_confidence_from_outcome inside the module that imports it
             with patch.object(
-                sys.modules.get("intelligence_persist", MagicMock()),
+                intelligence_persist,
                 "update_confidence_from_outcome",
                 side_effect=counting_upcf,
             ):
@@ -121,7 +123,7 @@ class TestTaskCompleteDedup:
 
         import append_receipt
         with patch.object(
-            sys.modules.get("intelligence_persist", MagicMock()),
+            intelligence_persist,
             "update_confidence_from_outcome",
             side_effect=counting_upcf,
         ):
@@ -164,7 +166,7 @@ class TestTaskFailedDedup:
 
         import append_receipt
         with patch.object(
-            sys.modules.get("intelligence_persist", MagicMock()),
+            intelligence_persist,
             "update_confidence_from_outcome",
             side_effect=counting_upcf,
         ):

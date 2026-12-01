@@ -16,11 +16,11 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 SCRIPTS_LIB = Path(__file__).resolve().parent.parent / "scripts" / "lib"
 sys.path.insert(0, str(SCRIPTS_LIB))
 
+from routing_policy import load_routing_policy
 from providers.behavior_contracts import (
     CONTRACTS,
     BehaviorContract,
@@ -36,9 +36,8 @@ _ROUTING_POLICY_PATH = (
 
 
 def _load_routing_lanes() -> list[str]:
-    """Extract all explicit lane values from routing_policy.yaml."""
-    with open(_ROUTING_POLICY_PATH) as fh:
-        data = yaml.safe_load(fh)
+    """Extract resolved lane values, including the registry default pair."""
+    data = load_routing_policy(_ROUTING_POLICY_PATH)
     lanes = []
     if data.get("default_lane"):
         lanes.append(data["default_lane"])
@@ -63,11 +62,11 @@ class TestAllKnownLanesHaveContracts:
 
     def test_routing_policy_lanes_covered(self):
         """Every non-CLI lane referenced in routing_policy.yaml must have a BehaviorContract."""
-        cli_lanes = _cli_lane_names()
+        cli_lanes = _cli_lane_names() | {"claude"}  # Claude uses subprocess_dispatch's CLI.
         routing_lanes = _load_routing_lanes()
         missing = [
             lane for lane in routing_lanes
-            if lane not in CONTRACTS and lane not in cli_lanes
+            if lane not in CONTRACTS and lane.split("/", 1)[0] not in cli_lanes
         ]
         assert missing == [], f"Lanes in routing_policy.yaml missing contracts: {missing}"
 

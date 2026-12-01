@@ -256,43 +256,43 @@ class TestSelectDispatchPathCheapLane:
 
 
 # ---------------------------------------------------------------------------
-# Error handling — any failure falls back to (None, current_model)
+# Error handling — policy failures refuse dispatch
 # ---------------------------------------------------------------------------
 
 
 class TestSelectDispatchPathErrors:
-    def test_decide_lane_file_not_found_falls_back(self):
-        with patch("routing_policy.decide_lane", side_effect=FileNotFoundError("no policy")):
-            cheap, model = _select_dispatch_path(
+    def test_decide_lane_file_not_found_refuses(self):
+        with pytest.raises(FileNotFoundError, match="no policy"), patch(
+            "routing_policy.decide_lane", side_effect=FileNotFoundError("no policy")
+        ):
+            _select_dispatch_path(
                 task_class="code-review",
                 complexity="medium",
                 current_model="sonnet",
                 env=_enabled(),
             )
-        assert cheap is None
-        assert model == "sonnet"
 
-    def test_decide_lane_value_error_falls_back(self):
-        with patch("routing_policy.decide_lane", side_effect=ValueError("bad yaml")):
-            cheap, model = _select_dispatch_path(
+    def test_decide_lane_value_error_refuses(self):
+        with pytest.raises(ValueError, match="bad yaml"), patch(
+            "routing_policy.decide_lane", side_effect=ValueError("bad yaml")
+        ):
+            _select_dispatch_path(
                 task_class="refactor",
                 complexity="high",
                 current_model="opus",
                 env=_enabled(),
             )
-        assert cheap is None
-        assert model == "opus"
 
-    def test_decide_lane_runtime_error_falls_back(self):
-        with patch("routing_policy.decide_lane", side_effect=RuntimeError("unexpected")):
-            cheap, model = _select_dispatch_path(
+    def test_decide_lane_runtime_error_refuses(self):
+        with pytest.raises(RuntimeError, match="unexpected"), patch(
+            "routing_policy.decide_lane", side_effect=RuntimeError("unexpected")
+        ):
+            _select_dispatch_path(
                 task_class="research",
                 complexity="high",
                 current_model="sonnet",
                 env=_enabled(),
             )
-        assert cheap is None
-        assert model == "sonnet"
 
 
 # ---------------------------------------------------------------------------
@@ -303,41 +303,40 @@ class TestSelectDispatchPathErrors:
 class TestSelectDispatchPathProductionPolicy:
     """Exercises the real routing_policy.yaml to catch yaml drift.
 
-    Since a68b35beb (worker-provider-kimi-flip) every build-worker rule and the
-    default lane resolve to the ``kimi`` CLI lane; only deep research stays on Claude.
+    The default and build-worker rules use the registry pair; research stays Opus.
     """
 
-    def test_code_review_routes_to_kimi_lane(self):
-        """code-review -> kimi lane; the Claude model is left unchanged."""
+    def test_code_review_routes_to_registry_lane(self):
+        """code-review uses the shipped registry pair."""
         cheap, model = _select_dispatch_path(
             task_class="code-review",
             complexity="medium",
             current_model="sonnet",
             env=_enabled(),
         )
-        assert cheap == "kimi"
+        assert cheap is None
         assert model == "sonnet"  # unchanged
 
-    def test_refactor_medium_routes_to_kimi_lane(self):
-        """refactor + medium -> kimi lane; current model is not overridden."""
+    def test_refactor_medium_routes_to_registry_lane(self):
+        """refactor overrides the current model with the registry model."""
         cheap, model = _select_dispatch_path(
             task_class="refactor",
             complexity="medium",
             current_model="opus",
             env=_enabled(),
         )
-        assert cheap == "kimi"
-        assert model == "opus"
+        assert cheap is None
+        assert model == "sonnet"
 
-    def test_lint_narrow_low_routes_to_kimi_lane(self):
-        """lint-narrow + low -> kimi lane (no separate haiku carve-out)."""
+    def test_lint_narrow_low_routes_to_registry_lane(self):
+        """lint-narrow uses the same registry pair."""
         cheap, model = _select_dispatch_path(
             task_class="lint-narrow",
             complexity="low",
             current_model="sonnet",
             env=_enabled(),
         )
-        assert cheap == "kimi"
+        assert cheap is None
         assert model == "sonnet"
 
     def test_research_high_stays_on_claude_opus(self):
@@ -351,27 +350,27 @@ class TestSelectDispatchPathProductionPolicy:
         assert cheap is None
         assert model == "opus"
 
-    def test_analysis_routes_to_kimi_lane(self):
-        """analysis -> kimi lane; the Claude model is left unchanged."""
+    def test_analysis_routes_to_registry_lane(self):
+        """analysis uses the shipped registry pair."""
         cheap, model = _select_dispatch_path(
             task_class="analysis",
             complexity="medium",
             current_model="sonnet",
             env=_enabled(),
         )
-        assert cheap == "kimi"
+        assert cheap is None
         assert model == "sonnet"
 
-    def test_unknown_task_class_returns_default_kimi_lane(self):
-        """Unknown task_class hits default_lane (kimi); current model unchanged."""
+    def test_unknown_task_class_returns_default_registry_lane(self):
+        """Unknown tasks use the registry default model."""
         cheap, model = _select_dispatch_path(
             task_class="unknown-task-xyz",
             complexity="medium",
             current_model="haiku",
             env=_enabled(),
         )
-        assert cheap == "kimi"
-        assert model == "haiku"
+        assert cheap is None
+        assert model == "sonnet"
 
 
 # ---------------------------------------------------------------------------
