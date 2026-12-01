@@ -83,6 +83,51 @@ def test_fixture_reports(writer, tmp_path, name, failed, retried):
     assert result["calls"] == len(calls) and result["junit_unknown"] == []
 
 
+def counted(counts, **cases):
+    return suite(**cases).replace("<testsuite>", f"<testsuite {counts}>")
+
+
+# The shapes pytest 8.4 writes around teardown errors, with the counts it declares for them.
+TEARDOWN = '<error message="failed on teardown with &quot;RuntimeError&quot;"/>'
+
+
+@pytest.mark.parametrize("document", [
+    counted('tests="2" failures="0" errors="1" skipped="0"', a=TEARDOWN),
+    counted('tests="2" errors="1" skipped="1"', a="<skipped/>" + TEARDOWN),
+    '<testsuite tests="1" failures="1" errors="1"><testcase classname="t" name="a"><failure/></testcase>'
+    f'<testcase classname="t" name="a">{TEARDOWN}</testcase></testsuite>',
+    '<testsuites tests="2" failures="1"><testsuite tests="1"><testcase classname="t" name="a"/></testsuite>'
+    '<testsuite failures="1"><testcase classname="t" name="b"><failure/></testcase></testsuite></testsuites>',
+], ids=["pass-then-teardown", "skip-then-teardown", "fail-then-teardown", "root-total-matches"])
+def test_accounted_counts_are_known(writer, tmp_path, document):
+    record = collect(writer, tmp_path, [artifact()], {101: zipped(document)})[1][0]
+    assert record["failed_tests"]["unknown_reason"] is None
+
+
+@pytest.mark.parametrize("document,mismatch", [
+    (counted('tests="3" failures="2"', a="<failure/>", b="", c=""), "failures declared=2 accounted=1"),
+    (counted('errors="2"', a="<error/>"), "errors declared=2 accounted=1"),
+    (counted('errors="0"', a="<error/>"), "errors declared=0 accounted=1"),
+    (counted('skipped="2"', a="<skipped/>"), "skipped declared=2 accounted=1"),
+    (counted('tests="3"', a="", b=""), "tests declared=3 accounted=2"),
+    (counted('tests="1"', a="", b=""), "tests declared=1 accounted=2"),
+    (counted('tests="1"', a=TEARDOWN), "tests declared=1 accounted=2"),
+    (f'<testsuites tests="3">{suite(a="")}{suite(b="")}</testsuites>', "tests declared=3 accounted=2"),
+    (f'<testsuites failures="0">{suite(a="<failure/>")}</testsuites>', "failures declared=0 accounted=1"),
+    ('<testsuites><testsuite name="s1" tests="2"><testcase classname="t" name="a"/></testsuite>'
+     f'{suite(b="")}</testsuites>', "testsuite 's1': tests declared=2 accounted=1"),
+    ('<testsuite name="outer" tests="1"><testsuite><testcase classname="t" name="a"/></testsuite></testsuite>',
+     "testsuite 'outer': tests declared=1 accounted=0"),
+    (counted('skipped="-1"', a=""), "invalid suite count skipped='-1'"),
+], ids=["codex-reproduction", "errors-short", "errors-surplus", "skipped", "tests-too-large", "tests-too-small",
+        "teardown-hidden-pass", "root-tests", "root-failures", "one-bad-suite", "nested-not-direct",
+        "negative-skipped"])
+def test_unaccounted_counts_are_unreadable(writer, tmp_path, document, mismatch):
+    record = collect(writer, tmp_path, [artifact()], {101: zipped(document)})[1][0]
+    assert reasons(record) == ["junit_unreadable"] * 2
+    assert record["failed_tests"]["value"] is None and mismatch in record["failed_tests"]["source"]
+
+
 def test_zero_failures_is_an_empty_list_and_shards_merge(writer, tmp_path):
     record = collect(writer, tmp_path / "green", [artifact()], {101: zipped(suite(ok=""))})[1][0]
     assert record["failed_tests"]["value"] == [] and record["retry_pass_tests"]["value"] == []

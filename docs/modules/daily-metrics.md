@@ -37,8 +37,13 @@ and it was created between that attempt's `run_started_at` and `updated_at`. No 
 of that name is `junit_artifact_missing`; none, several or a doubtful one for this attempt
 is `junit_attempt_unverified`; a failed download, expired artifact, broken zip or
 unsupported XML is `junit_unreadable`. Every `*.xml` in the zip is read. A DOCTYPE, a
-suite-level failure, a count without matching testcases, an unknown testcase child or a
-zip without testcases is unreadable. Test ids are `classname::name` (`file::name` without
+suite-level failure, an unknown testcase child or a zip without testcases is unreadable.
+Every declared `tests`, `failures`, `errors` and `skipped` count of a `testsuite` must
+equal what its own direct testcases show; a `testsuites` total must equal the sum of its
+suites. A mismatch is unreadable and the source names both numbers. Only for `tests`,
+pytest's teardown error is accounted for: after a passed or skipped call one element
+counts as two, and after a failed call its two elements count as one. Rerun markers do
+not count as a failure. Test ids are `classname::name` (`file::name` without
 a classname). `retry_pass_tests` joins tests that failed in an earlier attempt and passed
 here with passing testcases carrying `flakyFailure`, `flakyError`, `rerunFailure` or
 `rerunError`; retry attributes or properties are not recognised. Earlier results come

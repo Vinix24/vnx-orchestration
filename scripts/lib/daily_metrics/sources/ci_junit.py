@@ -9,6 +9,7 @@ read in memory and never extracted.
 import io
 import zipfile
 import zlib
+from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import quote
 from xml.etree import ElementTree
@@ -18,6 +19,8 @@ from daily_metrics.github_fetch import RunReadFailure, parse_timestamp
 
 STOP_REASONS = ("rate_limited", "call_budget_exhausted")
 MAX_XML_BYTES = 200 * 1024 * 1024
+COUNT_TAGS = (("failures", "failure"), ("errors", "error"), ("skipped", "skipped"))
+PYTEST_TEARDOWN = "failed on teardown with"
 RETRY_MARKERS = frozenset({"flakyFailure", "flakyError", "rerunFailure", "rerunError"})
 CASE_CHILDREN = RETRY_MARKERS | {"failure", "error", "skipped", "properties", "system-out", "system-err"}
 
@@ -52,22 +55,48 @@ def _parse_xml(data):
     return root
 
 
-def _check_suite(suite):
-    """A suite that reports more than its testcases show is not a complete observation."""
-    if suite.find("failure") is not None or suite.find("error") is not None:
+def _suite_outcomes(suite):
+    """The counts this suite's own direct testcases account for."""
+    cases = suite.findall("testcase")
+    found = {name: sum(case.find(tag) is not None for case in cases)
+             for name, tag in COUNT_TAGS}
+    # pytest counts outcomes, not elements, around a teardown error (junitxml.py). After a
+    # passed or skipped call, one element stands for two tests. After a failed call, it
+    # writes a second element for the same test and counts the two once.
+    # Retry markers are no outcome: in fixtures/junit, pytest-rerunfailures (rerunFailure)
+    # and vitest (flakyFailure) count such a testcase once and not under failures or errors.
+    failed, extra = Counter(), 0
+    for case in cases:
+        if case.find("failure") is not None:
+            failed[case.get("classname"), case.get("file"), case.get("name")] += 1
+    for case in cases:
+        if case.find("failure") is None and any(
+                (error.get("message") or "").startswith(PYTEST_TEARDOWN) for error in case.findall("error")):
+            key = case.get("classname"), case.get("file"), case.get("name")
+            extra += -1 if failed[key] else 1
+            failed[key] -= bool(failed[key])
+    return {"tests": len(cases) + extra, **found}
+
+
+def _check_counts(element):
+    """A declared count that the testcases do not account for is not a complete observation."""
+    if element.find("failure") is not None or element.find("error") is not None:
         raise _Unreadable("suite-level failure has no testcase identity")
-    declared = {}
-    for name in ("tests", "failures", "errors"):
-        text = suite.get(name, "0")
+    suites = [element] if element.tag == "testsuite" else list(element.iter("testsuite"))
+    accounted = Counter()
+    for suite in suites:
+        accounted.update(_suite_outcomes(suite))
+    mismatches = []
+    for name in ("tests", *(name for name, _ in COUNT_TAGS)):
+        text = element.get(name)
+        if text is None:
+            continue
         if not text.isdecimal():
             raise _Unreadable(f"invalid suite count {name}={text!r}")
-        declared[name] = int(text)
-    cases = list(suite.iter("testcase"))
-    if declared["tests"] and not cases:
-        raise _Unreadable("suite declares tests but lists none")
-    for name, tag in (("failures", "failure"), ("errors", "error")):
-        if declared[name] and not any(case.find(tag) is not None for case in cases):
-            raise _Unreadable(f"suite declares {name} but no testcase carries one")
+        if int(text) != accounted[name]:
+            mismatches.append(f"{name} declared={int(text)} accounted={accounted[name]}")
+    if mismatches:
+        raise _Unreadable(f"{element.tag} {element.get('name')!r:.60}: {', '.join(mismatches)}")
 
 
 def _case_result(case):
@@ -95,7 +124,7 @@ def parse_junit_zip(blob):
             root = _parse_xml(archive.read(info))
             for suite in root.iter():
                 if suite.tag in ("testsuites", "testsuite"):
-                    _check_suite(suite)
+                    _check_counts(suite)
             for case in root.iter("testcase"):
                 ident, outcome, retried = _case_result(case)
                 outcomes.setdefault(ident, set()).add(outcome)
