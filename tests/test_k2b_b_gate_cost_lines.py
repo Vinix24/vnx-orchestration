@@ -88,6 +88,7 @@ def store(tmp_path, monkeypatch):
     reports = data / "unified_reports"
     for path in (state / "review_gates" / "requests", state / "review_gates" / "results", reports):
         path.mkdir(parents=True, exist_ok=True)
+    (data / ".vnx-project-id").write_text(PROJECT)
     monkeypatch.setenv("VNX_DATA_DIR", str(data))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
     monkeypatch.setenv("VNX_STATE_DIR", str(state))

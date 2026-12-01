@@ -275,6 +275,7 @@ class TestTheSeatRunsOnTheSubscription:
     @pytest.fixture
     def run(self, pr_repo, fake_claude):
         data_dir = Path(os.environ["VNX_DATA_DIR"])
+        (data_dir / ".vnx-project-id").write_text("vnx-dev")
         dispatch_id = "claude-gate-pr7-1792700000"
         report = claude_gate_lane.make_claude_gate_dispatcher(
             data_dir, base_ref="origin/feat/r7", total_deadline_seconds=120, project_root=pr_repo,
@@ -554,7 +555,7 @@ def _cost_lines() -> list:
 
 def test_a_subscription_run_books_zero_as_subscription_not_metered():
     provider_costs.emit_provider_cost(
-        "claude", "sonnet", 10, 5, 0.0, dispatch_id="r7-cost-1", cost_source="subscription",
+        "claude", "sonnet", 10, 5, 0.0, project_id="vnx-dev", dispatch_id="r7-cost-1", cost_source="subscription",
         billing_mode="subscription",
     )
     [line] = [entry for entry in _cost_lines() if entry["dispatch_id"] == "r7-cost-1"]
@@ -563,12 +564,12 @@ def test_a_subscription_run_books_zero_as_subscription_not_metered():
 
 def test_an_unknown_billing_mode_is_refused_and_nothing_is_written():
     with pytest.raises(ValueError, match="billing_mode"):
-        provider_costs.emit_provider_cost("claude", "sonnet", 1, 1, 0.0, dispatch_id="r7-cost-2",
+        provider_costs.emit_provider_cost("claude", "sonnet", 1, 1, 0.0, project_id="vnx-dev", dispatch_id="r7-cost-2",
                                           billing_mode="free")
     assert not [entry for entry in _cost_lines() if entry["dispatch_id"] == "r7-cost-2"]
 
 
 def test_without_a_stated_mode_a_cost_still_books_metered():
-    provider_costs.emit_provider_cost("deepseek-harness", "deepseek-flash", 1, 1, 0.01, dispatch_id="r7-cost-3")
+    provider_costs.emit_provider_cost("deepseek-harness", "deepseek-flash", 1, 1, 0.01, project_id="vnx-dev", dispatch_id="r7-cost-3")
     [line] = [entry for entry in _cost_lines() if entry["dispatch_id"] == "r7-cost-3"]
     assert line["billing_mode"] == "metered"

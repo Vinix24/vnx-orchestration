@@ -191,10 +191,9 @@ def project_id_refusal_section(
         if ts < cutoff:
             continue
         count += 1
-        cost = rec.get("cost_usd_estimate")
+        cost = rec.get("cost_usd", rec.get("cost_usd_estimate"))
         if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost):
-            if cost is not None:
-                bad += 1
+            bad += 1
             continue
         amount += float(cost)
 

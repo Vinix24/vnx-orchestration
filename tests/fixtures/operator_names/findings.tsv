@@ -145,7 +145,6 @@ ceba80628ecc8347	scripts/hooks/vnx_hook_shim.sh	vnx-dev	1	te_repareren	Hook shim
 c86ca0e98b02e330	scripts/lib/dispatch_outcome_classifier.py	vnx-dev	1	legacy_tenant_reader	Legacy receipts without a project are read as the legacy default project (_LEGACY_RECEIPT_PROJECT_ID)	
 5c8a1189488b913a	scripts/lib/dispatch_spec.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 a75f1268bd5bc9a6	scripts/lib/gate_findings_bridge.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
-b513d5b3731c55b7	scripts/lib/harness_run_cost.py	vnx-dev	1	te_repareren	ledger_project_id falls back to vnx-dev when neither the store nor env names a tenant (stamps the cost row)	AG-1
 afa63c3cb59cdb1b	scripts/lib/hook_coverage.py	vnx-dev	1	te_repareren	Hook coverage identifies the fabric source repo by the literal project id vnx-dev	AG-5
 1c950cc09685c545	scripts/lib/migrate_schema.py	vnx-dev	1	legacy_tenant_reader	Comment on preserving the original DEFAULT clause (e.g. 'vnx-dev') when rebuilding a table	
 36388c51ffa330d5	scripts/lib/migration_inventory.py	vnx-dev	1	legacy_tenant_reader	Docstring describing the legacy column default the inventory looks for	
@@ -161,8 +160,6 @@ ebd617fc17ba1e2e	scripts/lib/project_id_migration.py	vnx-dev	1	legacy_tenant_rea
 68a0519421a3db82	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	Docstring contrasts resolve_stamp_project_id with the vnx-dev-degrading current_project_id(); reword with the fix	AG-1
 c1021c6076e9d0e1	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	Docstring documents the 'vnx-dev' default of current_project_id(); reword with the fix	AG-1
 c1fe867782fad0d7	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	DEFAULT_PROJECT constant is what current_project_id() returns when VNX_PROJECT_ID is unset	AG-1
-82286a33204c833a	scripts/lib/provider_costs.py	vnx-dev	1	te_repareren	Cost-ledger writer falls back to vnx-dev when VNX_PROJECT_ID is unset	AG-1
-92e2fa78e8d47aae	scripts/lib/provider_costs.py	vnx-dev	1	te_repareren	Cost-ledger writer falls back to vnx-dev when VNX_PROJECT_ID is unset	AG-1
 6b6adbe801e52656	scripts/lib/provider_dispatch.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 93016fa240fbc390	scripts/lib/receipt_provenance.py	vnx-dev	1	legacy_tenant_reader	Reader of a legacy DB without a project_id column: rows there belong to the pre-tenant vnx-dev store	
 f0d9d0d63cbfde41	scripts/lib/subprocess_dispatch.py	vnx-dev	1	te_repareren	Terminal-pinned dispatch path stamps _project_id from env with a vnx-dev fallback	AG-1
@@ -316,8 +313,6 @@ b516f48bb3418552	scripts/lib/gate_recorder.py	vnx-dev	1	te_repareren	Usage examp
 c721d84849c9754f	scripts/lib/governance_receipts.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 4cb66e274d71f6e4	scripts/lib/guard_check.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 c1f1fa66037f4d47	scripts/lib/guard_check.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
-ae5ff35d38687e35	scripts/lib/harness_run_cost.py	vnx-dev	1	te_repareren	Docstring of a cost or ledger project resolver whose last fallback is the vnx-dev project id	AG-1
-f983240e5d2a61d3	scripts/lib/harness_run_cost.py	vnx-dev	1	te_repareren	Docstring of a cost or ledger project resolver whose last fallback is the vnx-dev project id	AG-1
 1ed8d3451d7f8bc3	scripts/lib/hook_coverage.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 2df08ff34110214a	scripts/lib/hook_coverage.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 4a3dc714d70254b0	scripts/lib/hook_coverage.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
@@ -326,12 +321,10 @@ f983240e5d2a61d3	scripts/lib/harness_run_cost.py	vnx-dev	1	te_repareren	Docstrin
 0524ff4b811e8939	scripts/lib/operator_queue_dream_analyzer.py	vnx-dev	1	te_repareren	Fleet routing of the dream analyzer labels and opens points in the vnx-dev ledger, the fabric source project	AG-5
 3558737bf1f8ce11	scripts/lib/operator_queue_dream_analyzer.py	vnx-dev	1	te_repareren	Fleet routing of the dream analyzer labels and opens points in the vnx-dev ledger, the fabric source project	AG-5
 179943baf5316da7	scripts/lib/operator_steering_source.py	salesminds	1	legacy_tenant_reader	Deny-list of project slug parts the steering source never reads; the operator account name is the pattern it excludes	
-823bdbfb1cd4980e	scripts/lib/plan_gate_panel.py	vnx-dev	1	te_repareren	Docstring of a cost or ledger project resolver whose last fallback is the vnx-dev project id	AG-1
 22cf1a54c136a06b	scripts/lib/project_id_migration.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 137c566c663863e4	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 9a82b091f668cf21	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 f1a53801c6172a31	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-237c0187e5d555a6	scripts/lib/provider_costs.py	vnx-dev	1	te_repareren	Docstring of a cost or ledger project resolver whose last fallback is the vnx-dev project id	AG-1
 af34b1bc644bdef5	scripts/lib/provider_dispatch.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 db9093dddbe1d0bf	scripts/lib/provider_dispatch.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 11a0aa9fa11e5321	scripts/lib/report_to_receipt_converter.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	

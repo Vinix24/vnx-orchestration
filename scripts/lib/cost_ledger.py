@@ -254,7 +254,8 @@ class WrittenRecord(dict):
     """The record as written, and where it landed: ``landed`` is ``ledger``, ``spool`` or ``ledger+spool``.
 
     The fields are the line's fields, so it compares equal to the line;
-    ``landed`` is an attribute, never a field of the line.
+    ``landed`` is an attribute, never a field of the line. ADR-094 adds
+    ``unattributed`` and ``unwritten`` (ERROR plus ``write_error``, no claimed cost).
     """
 
     def __init__(self, record: Mapping[str, Any], landed: str):
@@ -1230,10 +1231,26 @@ def _write(ledger_path: Path, record_for: Callable[[Any], Dict[str, Any]], unbui
     return WrittenRecord(built[-1], landed)
 
 
+def _record_unattributed(run: RunCost, ref: str) -> WrittenRecord:
+    """Keep the run outside all project totals, including unknown usage and price."""
+    record = asdict(run)
+    record.update(schema="provider_cost_unattributed/1", dispatch_id=ref, timestamp=_now_iso())
+    try:
+        record["cost_usd"], record["cost_source"], record["api_equivalent_usd"] = _resolve_cost(
+            run, run.model, run.tokens, run.segments,
+        )
+    except (CostLedgerRefusal, OSError, TypeError, KeyError) as exc:
+        record.update(cost_usd=None, cost_source="unavailable:unattributed_price_failed", pricing_error=str(exc))
+    record["record_id"] = _record_id(record)
+    provider_costs.append_unattributed(record, "harness_run_cost")
+    return WrittenRecord(record, "unwritten" if "write_error" in record else "unattributed")
+
+
 def record_run(run: RunCost, *, ledger_path: Optional[Path] = None) -> WrittenRecord:
     """Validate, price and write one run's line; return the record as written, with ``landed``.
 
-    ``ledger_path`` defaults to ``provider_costs._resolve_costs_path()``.
+    An unresolved project goes to the unattributed ledger before project validation.
+    ``ledger_path`` defaults to the caller project via ``provider_costs._resolve_costs_path``.
     Raises a :class:`CostLedgerRefusal` (nothing written) for a record the plan
     forbids. The line lands in the ledger, or in the spool when the ledger
     fails (ADR-043 §6, the failure contract in :func:`_land`).
@@ -1258,8 +1275,11 @@ def record_run(run: RunCost, *, ledger_path: Optional[Path] = None) -> WrittenRe
     A correction and a live producer's charge are not checked: they keep their
     own behaviour.
     """
+    if provider_costs.cost_project_id(run.project_id) is None:
+        return _record_unattributed(replace(run, run_id=run.run_id.partition(":")[2]),
+                                    run.run_id.partition(":")[2].rpartition(":")[0])
     record = build_record(run)
-    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path()
+    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path(run.project_id)
     refuse_real_central_store_write_under_test_runner(path)
 
     def record_for(fh) -> Dict[str, Any]:
@@ -1364,8 +1384,10 @@ def record_next_attempt(
     that cannot be counted raise :class:`CostLedgerWriteError` with nothing
     written.
     """
+    if provider_costs.cost_project_id(project_id) is None:
+        return _record_unattributed(make_run(f"{producer}:{ref}:1"), ref)
     run_id_for(project_id, producer, ref, 1)
-    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path()
+    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path(project_id)
     refuse_real_central_store_write_under_test_runner(path)
 
     def record_for(fh) -> Dict[str, Any]:
@@ -1584,8 +1606,10 @@ def record_once(
     taken. Refusals and :class:`CostLedgerWriteError` are those of
     :func:`record_run`.
     """
+    if provider_costs.cost_project_id(project_id) is None:
+        return _record_unattributed(make_run(f"{producer}:{execution_id}:1"), execution_id)
     run_id = execution_run_id(project_id, producer, execution_id)
-    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path()
+    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path(project_id)
     refuse_real_central_store_write_under_test_runner(path)
 
     def record_for(fh) -> Dict[str, Any]:

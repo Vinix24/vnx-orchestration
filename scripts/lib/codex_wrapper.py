@@ -108,7 +108,7 @@ def codex_exec(
         output_tokens=output_tokens,
         cost_usd_estimate=cost_usd,
         dispatch_id=dispatch_id,
-        project_id=project_id,  # forward caller pid; emit resolves env fallback (best-effort)
+        project_id=project_id,  # forward caller pid; emit records unresolved identity as unattributed
         cost_source=cost_source,
     )
 

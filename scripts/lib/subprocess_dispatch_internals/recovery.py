@@ -168,16 +168,8 @@ def _emit_old_cost_event(dispatch_id: str, model: "str | None", token_usage, cos
     """The old ``emit_provider_cost`` event, for a role not on the ledger yet (K3/K4a). Raises on failure."""
     import subprocess_dispatch as _sd
     from provider_costs import emit_provider_cost  # noqa: PLC0415
-    # Best-effort store-derived pid (NDJSON cost log never skips); on an
-    # unresolved tenant, fall back to emit's env default — no data-loss.
-    _cost_pid = ""
-    try:
-        from project_scope import resolve_stamp_project_id, TenantUnresolved  # noqa: PLC0415
-        _cost_pid = resolve_stamp_project_id(
-            db_path=_sd._default_state_dir() / "quality_intelligence.db"
-        )
-    except TenantUnresolved:  # vnx-silent-except: emit falls back to env; cost-audit must not lose the event
-        _cost_pid = ""
+    from harness_run_cost import ledger_project_id
+    _cost_pid = ledger_project_id(_sd._default_state_dir())
     emit_provider_cost(
         provider="claude",
         model=model or "sonnet",

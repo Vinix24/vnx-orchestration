@@ -141,10 +141,10 @@ class TestOneLinePerLeg:
     def test_a_bare_panel_run_books_three_lines_through_the_default_ledger(self, tmp_path, monkeypatch):
         """As an operator runs it: no cost wiring at the call site, three legs, three lines."""
         ledger = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: ledger)
         reports = {p: _report(p, "unused", tokens=(1200, 400, 0)) for p, _ in (GLM, DEEPSEEK, CLAUDE)}
         dp.run_deliberation(
-            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE],
+            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE], project_id="vnx-dev",
             max_workers=3, min_seats=4, receipts_path=tmp_path / "absent" / "t0_receipts.ndjson",
         )
         lines = _ledger_lines(ledger)
@@ -190,14 +190,14 @@ class TestWhereTheAmountComesFrom:
     def test_the_three_sources_side_by_side_in_one_run(self, tmp_path, monkeypatch):
         """Acceptance 2 in one panel run: reported, tokens-only, and no usage at all."""
         ledger = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: ledger)
         reports = {
             GLM[0]: _report(GLM[0], "d", tokens=(1200, 400, 0), openrouter_cost=0.00123),
             DEEPSEEK[0]: _report(DEEPSEEK[0], "d", tokens=(1200, 400, 0)),
             CLAUDE[0]: _report(CLAUDE[0], "d"),
         }
         dp.run_deliberation(
-            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE],
+            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE], project_id="vnx-dev",
             max_workers=3, min_seats=4, receipts_path=tmp_path / "absent" / "t0_receipts.ndjson",
         )
         by_provider = {line["provider"]: line for line in _ledger_lines(ledger)}

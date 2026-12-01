@@ -707,7 +707,7 @@ class TestTheLockFile:
 
     def test_emit_provider_cost_takes_the_lock_file_first(self, ledger, signals, spawn, monkeypatch):
         """The old-shape writer of this version waits for the lock file like every other actor."""
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: ledger)
         ledger.parent.mkdir(parents=True)
         holder = spawn(_LOCK_FILE_HOLDER, ledger, signals, {"hold": HOLD_SECONDS})
         deadline = time.monotonic() + 30

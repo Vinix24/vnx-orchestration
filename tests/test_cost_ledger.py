@@ -470,7 +470,7 @@ class TestTheAggregation:
         assert totals.cost_usd == 0
 
     def test_old_shape_lines_are_counted_not_summed(self, ledger, monkeypatch):
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: ledger)
         provider_costs.emit_provider_cost("deepseek-harness", "deepseek-v4-pro", 102_385, 64_922, 0.39,
                                           dispatch_id="20261019-rs-r1b-hygiene", project_id=PROJECT)
         cost_ledger.record_run(_run(cost_usd=0.5), ledger_path=ledger)
@@ -682,7 +682,7 @@ class _FrozenEmitDatetime(datetime):
 def _emit_an_old_line(ledger_path: Path, monkeypatch) -> None:
     """One line through the untouched old writer, ``emit_provider_cost``: ``_GOLDEN_EMIT_LINE``."""
     monkeypatch.setattr(provider_costs, "datetime", _FrozenEmitDatetime)
-    monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger_path)
+    monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: ledger_path)
     provider_costs.emit_provider_cost(
         "deepseek-harness", "deepseek-v4-pro", 102_385, 64_922, 0.39,
         dispatch_id="20261019-rs-r1b-hygiene", project_id="vnx-dev",
@@ -838,7 +838,7 @@ def test_emit_provider_cost_writes_the_golden_line(ledger, monkeypatch):
             return datetime(2026, 10, 19, 8, 15, 30, 123456, tzinfo=timezone.utc)
 
     monkeypatch.setattr(provider_costs, "datetime", _FrozenDatetime)
-    monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger)
+    monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: ledger)
     provider_costs.emit_provider_cost(
         "deepseek-harness", "deepseek-v4-pro", 102_385, 64_922, 0.39,
         dispatch_id="20261019-rs-r1b-hygiene", project_id="vnx-dev",

@@ -1912,12 +1912,12 @@ def _seat_final_answer(
     )
 
 
-def _store_project_id(data_dir: Optional[str]) -> str:
+def _store_project_id(data_dir: Optional[str]) -> Optional[str]:
     """The tenant of the store this run writes into (ADR-007), through the one resolver.
 
     A data dir under ``.vnx-data/<project>/`` names its own tenant and that answer
-    wins over the ambient ``VNX_PROJECT_ID``; an unnamed store falls back to the
-    env, then ``vnx-dev`` — a line is never skipped for want of a tenant.
+    wins over the ambient ``VNX_PROJECT_ID``; an unnamed store with no marker
+    returns None and its cost goes to the unattributed ledger (ADR-094).
     """
     import harness_run_cost  # sibling module
 

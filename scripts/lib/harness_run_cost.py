@@ -78,7 +78,6 @@ under role ``review``; that seat books no builder line, so one run is one line.
 from __future__ import annotations
 
 import logging
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -256,30 +255,14 @@ def _kimi_lane_model(placeholder: Optional[str], value: str) -> str:
     return _kimi_resolve_requested_key(placeholder) or value
 
 
-def ledger_project_id(state_dir: Optional[Path]) -> str:
-    """The project of the run: the STORE's own, else ``VNX_PROJECT_ID``, else ``vnx-dev``.
+def ledger_project_id(state_dir: Optional[Path]) -> Optional[str]:
+    """The caller's store layout or marker; unresolved identity goes unattributed (ADR-094)."""
+    from project_id_migration import project_id_from_store_path, _read_marker_from_path
 
-    The store decides first (ADR-007): a store under ``.vnx-data/<project>/state``
-    names its project by its own layout
-    (``project_id_migration.project_id_from_store_path``), and that answer wins
-    over the ambient ``VNX_PROJECT_ID`` — a line written into tenant-b's ledger
-    belongs to tenant-b, whatever tenant the writing process was started for
-    (K3 round 3). Only a store whose path names no project falls through to the
-    marker/env resolution and, when even that resolves nothing, to the env and
-    ``vnx-dev``: a cost record is never skipped for want of a tenant.
-    """
-    from project_id_migration import project_id_from_store_path  # noqa: PLC0415
-    from project_scope import TenantUnresolved, resolve_stamp_project_id  # noqa: PLC0415
-
-    if state_dir is not None:
-        named = project_id_from_store_path(Path(state_dir) / "quality_intelligence.db")
-        if named:
-            return named
-        try:
-            return resolve_stamp_project_id(db_path=Path(state_dir) / "quality_intelligence.db")
-        except TenantUnresolved as exc:
-            logger.warning("harness_run_cost: project_id unresolved from the store, using the env: %s", exc)
-    return os.environ.get("VNX_PROJECT_ID") or "vnx-dev"
+    if state_dir is None:
+        return None
+    db = Path(state_dir) / "quality_intelligence.db"
+    return provider_costs.cost_project_id(project_id_from_store_path(db) or _read_marker_from_path(db))
 
 
 @dataclass(frozen=True)
@@ -1050,6 +1033,10 @@ def record_attempt_run(
             run_id=run_id, project_id=project_id, role=role, provider=run.provider,
             model=run.model, billing=billing, **fields,
         )
+
+    if provider_costs.cost_project_id(project_id) is None:
+        unassigned = make_run(f"{producer}:{run.execution_id}:1")
+        return cost_ledger._record_unattributed(unassigned, ref), None
 
     try:
         record = cost_ledger.record_once(

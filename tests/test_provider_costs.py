@@ -38,16 +38,16 @@ def _last_event(costs_path: Path) -> dict:
 class TestEmitProviderCost:
     def test_writes_ndjson_with_required_fields(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         provider_costs.emit_provider_cost(
+            project_id="test-project",
             provider="codex",
             model="gpt-5.5",
             input_tokens=1000,
             output_tokens=500,
             cost_usd_estimate=0.00075,
             dispatch_id="test-dispatch-001",
-            project_id="test-project",
         )
 
         assert costs_path.exists()
@@ -66,9 +66,10 @@ class TestEmitProviderCost:
 
     def test_billing_mode_metered_when_cost_provided(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         provider_costs.emit_provider_cost(
+            project_id="test-project",
             provider="gemini",
             model="gemini-2.5-pro",
             input_tokens=2000,
@@ -81,9 +82,10 @@ class TestEmitProviderCost:
 
     def test_billing_mode_subscription_for_kimi(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         provider_costs.emit_provider_cost(
+            project_id="test-project",
             provider="kimi",
             model="kimi-k2.6",
             input_tokens=None,
@@ -97,9 +99,10 @@ class TestEmitProviderCost:
 
     def test_metadata_included_when_provided(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         provider_costs.emit_provider_cost(
+            project_id="test-project",
             provider="claude",
             model="sonnet",
             input_tokens=500,
@@ -114,10 +117,11 @@ class TestEmitProviderCost:
 
     def test_appends_multiple_events(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         for i in range(3):
             provider_costs.emit_provider_cost(
+                project_id="test-project",
                 provider="claude",
                 model="sonnet",
                 input_tokens=100 * i,
@@ -129,12 +133,13 @@ class TestEmitProviderCost:
         lines = costs_path.read_text().strip().splitlines()
         assert len(lines) == 3
 
-    def test_project_id_defaults_to_vnx_dev(self, tmp_path, monkeypatch):
+    def test_project_id_is_explicit(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
         monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
 
         provider_costs.emit_provider_cost(
+            project_id="test-project",
             provider="claude",
             model="sonnet",
             input_tokens=100,
@@ -142,7 +147,7 @@ class TestEmitProviderCost:
             cost_usd_estimate=0.001,
         )
         event = _last_event(costs_path)
-        assert event["project_id"] == "vnx-dev"
+        assert event["project_id"] == "test-project"
 
 
 # ---------------------------------------------------------------------------
@@ -152,13 +157,14 @@ class TestEmitProviderCost:
 class TestEmitProviderCostFailure:
     def test_raises_on_write_failure(self, tmp_path, monkeypatch):
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         # Patch Path.open to raise to verify emit raises on write failure
         from pathlib import Path
         with patch.object(Path, "open", side_effect=OSError("disk full")):
             with pytest.raises(OSError, match="disk full"):
                 provider_costs.emit_provider_cost(
+                    project_id="test-project",
                     provider="codex",
                     model="gpt-5.5",
                     input_tokens=100,
@@ -213,9 +219,10 @@ class TestRecordIdStability:
     def test_timestamp_includes_microseconds(self, tmp_path, monkeypatch):
         # emit_provider_cost must store a microsecond-precision timestamp.
         costs_path = tmp_path / "events" / "provider_costs.ndjson"
-        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: costs_path)
+        monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda project_id=None: costs_path)
 
         provider_costs.emit_provider_cost(
+            project_id="test-project",
             provider="claude",
             model="sonnet",
             input_tokens=10,
