@@ -438,35 +438,39 @@ def _deliverable_metadata_paths(
         return None
     finally:
         conn.close()
-    if row is None or not row[0]:
+    if row is None:
         return None
+    paths, malformed = parse_metadata_paths(row[0])
+    if malformed:
+        _warn_metadata_paths(dispatch_id, malformed)
+    return paths
+
+
+def parse_metadata_paths(raw_json: "Optional[str]") -> "tuple[Optional[list[dict]], Optional[str]]":
+    """(path entries, why the blob is malformed) of one deliverable's ``metadata_json``.
+
+    ``(None, None)``: no deliverable or no scope stated. ``(None, reason)``: malformed.
+    Shared by staging (B10) and ``vnx deliverable fireable``, so both read one shape.
+    """
+    if not raw_json:
+        return None, None
     try:
-        metadata = json.loads(row[0])
+        metadata = json.loads(raw_json)
     except (TypeError, ValueError):
-        _warn_metadata_paths(dispatch_id, "metadata_json is not valid JSON")
-        return None
+        return None, "metadata_json is not valid JSON"
     if not isinstance(metadata, dict):
-        _warn_metadata_paths(dispatch_id, "metadata_json is not a JSON object")
-        return None
+        return None, "metadata_json is not a JSON object"
     if metadata.get("deliverable") is not True:
-        return None
+        return None, None
     raw_paths = metadata.get("dispatch_paths")
     if raw_paths is None or raw_paths == []:
-        return None  # no scope stated is not malformed metadata
+        return None, None  # no scope stated is not malformed metadata
     if not isinstance(raw_paths, list):
-        _warn_metadata_paths(
-            dispatch_id,
-            f"dispatch_paths is not a list (got {type(raw_paths).__name__})",
-        )
-        return None
+        return None, f"dispatch_paths is not a list (got {type(raw_paths).__name__})"
     for path in raw_paths:
         if not isinstance(path, str) or not path.strip():
-            _warn_metadata_paths(
-                dispatch_id,
-                f"dispatch_paths is not a list of non-empty strings (got {path!r})",
-            )
-            return None
-    return [{"path": p, "access": "read_write", "materialize_at_cwd": False} for p in raw_paths]
+            return None, f"dispatch_paths is not a list of non-empty strings (got {path!r})"
+    return [{"path": p, "access": "read_write", "materialize_at_cwd": False} for p in raw_paths], None
 
 
 def _dispatch_paths_with_source(
