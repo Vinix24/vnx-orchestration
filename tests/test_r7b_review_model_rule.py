@@ -505,7 +505,12 @@ class TestSameModelSetting:
         assert record["rule"] == "same_model_allowed" and record["same_model_gates_source"] == "env"
 
     def test_missing_registry_entry_is_not_an_empty_allowlist(self, monkeypatch):
-        monkeypatch.delitem(config_registry.CONFIG_REGISTRY, KEY)
+        # Rebuild the dict instead of delitem: monkeypatch would re-insert KEY at the end on teardown
+        # and reorder the shared registry, which flips `_canonical_flags` in the subsystems ledger.
+        monkeypatch.setattr(
+            config_registry, "CONFIG_REGISTRY",
+            {k: v for k, v in config_registry.CONFIG_REGISTRY.items() if k != KEY},
+        )
         with pytest.raises(review_vendor.ReviewGateConfigError, match=f"{KEY}.*cannot read unset"):
             review_vendor.same_model_gates()
 
