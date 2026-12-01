@@ -450,7 +450,7 @@ def _deliver(
 
     try:
         pair = resolve_worker(meta.target_terminal)
-    except (ValueError, OSError, yaml.YAMLError) as exc:
+    except (ValueError, OSError, yaml.YAMLError, ImportError) as exc:
         logger.error("Worker resolution refused for %s: %s", meta.target_terminal, exc)
         return False, eff_terminal, eff_generation
 

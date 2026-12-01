@@ -26,6 +26,8 @@ keep resolver precedence. The shipped registry gives these builders and the
 pool `claude`/`sonnet`. Missing or invalid registry data refuses startup instead
 of selecting a provider in code. `dispatch_prepare.prepare` requires its caller
 to supply the resolved model; the subprocess delivery caller already does so.
+If the daemon cannot import a worker-resolution dependency, it logs the terminal
+and import error and returns delivery failure while retaining the original lease identity.
 
 Inventory the actual broker bundles before that transition with
 `python3 scripts/bundle_pair_inventory.py --project-id vnx-dev --json` (omit
