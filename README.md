@@ -2,28 +2,36 @@
 
 # VNX Orchestration
 
-### Let AI coding agents build. Keep the final say.
+### Governed agentic coding
 
-Multi-agent coding with review gates.<br/>
-Claude Code and Codex build in parallel on the subscriptions you already pay for. A second model reviews each change by default. Every dispatch leaves a receipt you can read back.
+AI agents implement. Deterministic gates, evidence and a human decide what reaches `main`.<br/>
+VNX runs Claude Code, Codex and other coding CLIs in parallel, has a second model review each change on the exact commit, and writes a receipt for every dispatch.
 
 [![Release](https://img.shields.io/github/v/tag/Vinix24/vnx-orchestration?label=release&color=1f6feb)](CHANGELOG.md)
 &nbsp;[![PyPI](https://img.shields.io/pypi/v/vnx-orchestration?color=1f6feb)](https://pypi.org/project/vnx-orchestration/)
 &nbsp;[![License: MIT](https://img.shields.io/github/license/Vinix24/vnx-orchestration?color=2ea043)](LICENSE)
 &nbsp;[![Stars](https://img.shields.io/github/stars/Vinix24/vnx-orchestration?logo=github)](https://github.com/Vinix24/vnx-orchestration/stargazers)
 
-**[Quickstart](#quickstart) · [How it works](#how-it-works) · [Docs](docs/) · [Blog](https://vincentvandeth.nl) · [Changelog](CHANGELOG.md)**
+**[Quickstart](#quickstart) · [Architecture](#architecture) · [Contribute](#contribute) · [Docs](docs/) · [Blog](https://vincentvandeth.nl) · [Changelog](CHANGELOG.md)**
 
 </div>
 
 ---
+
+## The problem
+
+AI coding agents write code fast. Fast code is not the same as good software.
+
+Once several agents work in one codebase, nobody coordinates them. Nobody checks that a task is really done. Two agents can change the same code in conflicting ways. Reviewing all of it by hand makes you the bottleneck. Skipping review means the agents decide what ships.
+
+VNX takes a different route. I do not ask the agents to govern themselves. I put an engineering system around them. The models reason, plan and write code. Deterministic checks enforce the rules. A human approves what runs.
 
 ## Why VNX
 
 <table>
 <tr><td width="34%"><b>Uses the CLIs you already have</b></td><td>VNX drives <code>claude</code>, <code>codex</code>, <code>gemini</code> and <code>kimi</code> as they are. No vendor SDK. Claude Code and Codex run on the subscriptions logged in on your machine, not on per-call API credit.</td></tr>
 <tr><td><b>A second opinion by default</b></td><td>Before a change merges, a second model reads the diff and CI runs. The default reviewers are Codex and DeepSeek. A high-risk change needs both to pass on the exact commit.</td></tr>
-<tr><td><b>A receipt for every dispatch</b></td><td>Each dispatch leaves an append-only receipt: what was asked, which model did it and how it ended. The central ledger of my projects held 74,898 receipts on 22 November 2026.</td></tr>
+<tr><td><b>A receipt for every dispatch</b></td><td>Each dispatch leaves an append-only receipt: what was asked, which model did it and how it ended. The hash chain exists but is off by default per project, so the ledger is a trail you can read back, not a tamper-proof record.</td></tr>
 <tr><td><b>Each worker gets its own branch</b></td><td>Every worker runs in its own git worktree and branch, so several can run at once. Unfinished work is kept, not wiped.</td></tr>
 <tr><td><b>You decide what runs</b></td><td>A plan can be reviewed by several models before anything is built. That review is advisory by default and blocking when you switch it on. More autonomy is a per-project setting.</td></tr>
 <tr><td><b>The right model per task</b></td><td>For example: Sonnet builds, Codex reviews, a local Ollama model handles private data. The model is one line in the dispatch.</td></tr>
@@ -61,7 +69,27 @@ The worker runs in its own worktree and opens a pull request. It leaves a report
 
 [docs/QUICKSTART.md](docs/QUICKSTART.md) shows how to read both, plus the two things that trip up a fresh project.
 
-## How it works
+## Architecture
+
+The direction is an engineering control plane around the models:
+
+```mermaid
+flowchart TD
+    H[Human authority<br/>Intent, strategy, approval] --> T[Orchestration<br/>Planning and decomposition]
+    T --> CP
+    subgraph CP[Control plane: architectural direction]
+      D[Dispatch contracts] --- R[Model routing]
+      G[Review gates] --- E[Evidence and receipts]
+      M[Merge enforcement] --- S[State management]
+    end
+    CP --> C[Claude Code]
+    CP --> X[Codex]
+    CP --> O[Other models]
+```
+
+*This is a direction, not a finished system. Some scheduling and coordination still live in the T0 orchestrator and in operator scripts, not in the fabric. [docs/MATURITY.md](docs/MATURITY.md) lists what works today.*
+
+### How a goal becomes a merge
 
 ```mermaid
 flowchart LR
@@ -92,6 +120,47 @@ The architecture in depth: [docs/core/00_VNX_ARCHITECTURE.md](docs/core/00_VNX_A
 
 [CI Profile A](docs/core/CI_PROFILE_A.md) runs its tests in parallel with pytest-xdist by default.
 
+## Built with VNX
+
+I use VNX to build VNX. Measured on 2026-12-01 with the commands in the block below:
+
+| Measure | Value |
+|---|---:|
+| Pull requests merged since 2026-02-01 | 3,028 |
+| Pull requests merged in November 2026 | 868 |
+| Test files in git | 2,132 |
+| Test functions in git | 36,363 |
+| Architecture decision records | 98 |
+
+These numbers show throughput and traceability. They do not show that AI-written code is correct, or that VNX is more productive than a simpler workflow.
+
+<details>
+<summary>How I measured these</summary>
+
+```bash
+gh api -X GET search/issues -f q="repo:Vinix24/vnx-orchestration is:pr is:merged merged:>=2026-02-01" --jq .total_count
+gh api -X GET search/issues -f q="repo:Vinix24/vnx-orchestration is:pr is:merged merged:2026-11-01..2026-11-30" --jq .total_count
+git ls-files | grep -E '(^|/)(test_[^/]*\.py|[^/]*_test\.py)$' | wc -l
+git ls-files | grep -E '(^|/)(test_[^/]*\.py|[^/]*_test\.py)$' | xargs grep -hE '^\s*(async )?def test_' | wc -l
+git ls-files docs/governance/decisions | grep -c '\.md$'
+```
+
+</details>
+
+## Open engineering problems
+
+These are open. Some are built, some are experiments, some are planned:
+
+- Persistent scheduling and a deterministic dispatch lifecycle.
+- Worker isolation with stronger security boundaries.
+- Pre-merge integration checks.
+- Measuring how well AI reviewers catch real defects.
+- Fewer orchestration paths and less legacy code.
+- Learning from operational failures with evidence.
+- Measuring human effort per validated outcome.
+
+[docs/MATURITY.md](docs/MATURITY.md) has the status per feature.
+
 ## Is VNX for you?
 
 - You already use Claude Code or Codex and want more than one session working at once.
@@ -104,13 +173,28 @@ The architecture in depth: [docs/core/00_VNX_ARCHITECTURE.md](docs/core/00_VNX_A
 | | |
 |---|---|
 | **Not an agent SDK** | You don't write agents in Python. VNX runs the coding CLIs you already use. |
-| **Not a sandbox** | Workers are isolated with git worktrees, not containers. |
+| **Not a sandbox** | Worktrees separate working copies, not operating-system privileges. |
 | **Not a compliance certificate** | You get a local, append-only trail. Certification is still your auditor's call. |
+| **Not proof of correctness** | Review gates enforce process. They do not prove the code is right. |
 | **Not hands-off by default** | It is built for human-gated work. You switch on more autonomy per project. |
 
 ## Status
 
-I have used VNX every day since February 2025 to build this repo and my other products. The current release is in [`VERSION`](VERSION). What is stable, opt-in or still on paper is listed per feature in [docs/MATURITY.md](docs/MATURITY.md).
+I have used VNX every day since February 2026 to build this repo and my other products. The current release is in [`VERSION`](VERSION). What is stable, opt-in or still on paper is listed per feature in [docs/MATURITY.md](docs/MATURITY.md).
+
+## Contribute
+
+The open question: what should software engineering look like when agents write most of the code and humans stay accountable for the result?
+
+You do not need to write code to help. I welcome:
+
+- criticism of the architecture;
+- failure cases I can reproduce;
+- benchmarks and independent evaluations;
+- alternative designs;
+- documentation fixes.
+
+Start in [GitHub Discussions](https://github.com/Vinix24/vnx-orchestration/discussions) or open an issue. [CONTRIBUTING.md](CONTRIBUTING.md) explains each kind of contribution, the local test workflow and the checks a pull request must pass. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Read more
 
