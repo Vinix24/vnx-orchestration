@@ -138,8 +138,6 @@ f0fe2fe1c4e5f186	scripts/ci/test_exclusions.txt	vnx-dev	1	legacy_tenant_reader	C
 ceba80628ecc8347	scripts/hooks/vnx_hook_shim.sh	vnx-dev	1	te_repareren	Hook shim prefers the in-repo hook scripts only for the registry entry whose project_id is vnx-dev, i.e. the operator's fabric checkout	AG-5
 398eb9c02fa29d4d	scripts/index_adrs.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 2a4474ace24708c1	scripts/intelligence_backfill.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
-6342078068775165	scripts/lib/dispatch_cli.py	vnx-dev	1	te_repareren	_resolve_data_dir resolves the store of ~/.vnx-data/<pid> with a vnx-dev fallback when neither argument nor env names a project	AG-1
-7b3abb4e9f671577	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 8e19c3fa19c9a1e6	scripts/lib/dispatch_metadata_db.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 92f1bed2af0d0324	scripts/lib/dispatch_outcome_classifier.py	vnx-dev	1	legacy_tenant_reader	Legacy receipts without a project are read as the legacy default project (_LEGACY_RECEIPT_PROJECT_ID)	
 c86ca0e98b02e330	scripts/lib/dispatch_outcome_classifier.py	vnx-dev	1	legacy_tenant_reader	Legacy receipts without a project are read as the legacy default project (_LEGACY_RECEIPT_PROJECT_ID)	
@@ -165,7 +163,6 @@ c1fe867782fad0d7	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	DEFAULT_PRO
 92e2fa78e8d47aae	scripts/lib/provider_costs.py	vnx-dev	1	te_repareren	Cost-ledger writer falls back to vnx-dev when VNX_PROJECT_ID is unset	AG-1
 6b6adbe801e52656	scripts/lib/provider_dispatch.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 93016fa240fbc390	scripts/lib/receipt_provenance.py	vnx-dev	1	legacy_tenant_reader	Reader of a legacy DB without a project_id column: rows there belong to the pre-tenant vnx-dev store	
-f0d9d0d63cbfde41	scripts/lib/subprocess_dispatch.py	vnx-dev	1	te_repareren	Terminal-pinned dispatch path stamps _project_id from env with a vnx-dev fallback	AG-1
 0480dc1c25b282b5	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
 097e241ef0c61c51	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
 0dc5e48b0680247e	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
@@ -295,10 +292,6 @@ db36b9229e73e7ba	scripts/launchd/com.vnx.ledger-health.plist	vnx-dev	1	legacy_te
 49d3b0e814dad9d9	scripts/lib/config_registry.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 2d4deb31061001cb	scripts/lib/contract_invalid_ledger.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 8d57464924137b04	scripts/lib/dispatch_bridge.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-1ab7ed5d2d7ac74d	scripts/lib/dispatch_cli.py	vnx-dev	1	te_repareren	Docstring of the dispatch CLI describing its fallback to the ambient vnx-dev default	AG-1
-1e28a94db42d4000	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-4a1b1c189672e7f4	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-9a5beae62e1cd5f8	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 9c9529fdbbca6939	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 e005bacb82a90428	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 ebd4c709e73e4e4d	scripts/lib/dispatch_cli.py	vnx-dev	1	te_repareren	Docstring of the dispatch CLI describing its fallback to the ambient vnx-dev default	AG-1

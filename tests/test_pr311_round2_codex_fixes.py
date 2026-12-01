@@ -524,5 +524,6 @@ class TestSourceLevelGuards:
 
 
 @pytest.fixture(autouse=True)
-def _explicit_intelligence_project(monkeypatch):
+def _explicit_intelligence_project(monkeypatch, tmp_path):
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+    monkeypatch.setenv("HOME", str(tmp_path))

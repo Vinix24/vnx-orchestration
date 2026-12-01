@@ -697,5 +697,6 @@ class TestCaseIInjectionEventLogged:
 
 
 @pytest.fixture(autouse=True)
-def _explicit_project_source(monkeypatch):
+def _explicit_project_source(monkeypatch, tmp_path):
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+    monkeypatch.setenv("HOME", str(tmp_path))

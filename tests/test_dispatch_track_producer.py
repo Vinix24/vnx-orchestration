@@ -152,6 +152,11 @@ class TestDoorTrackFlag:
 # 2. dispatch_bridge.py's new `stage` subcommand — stage only, never fire.
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def project_source(monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+
+
 class TestStagingCli:
     def test_stage_subcommand_writes_track_id(self, tmp_path, capsys):
         instruction_file = tmp_path / "instruction.md"

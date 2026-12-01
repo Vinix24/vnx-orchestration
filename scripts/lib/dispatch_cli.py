@@ -88,6 +88,8 @@ from runtime_coordination import (  # noqa: E402
     InvalidTransitionError as _RcInvalidTransitionError,
 )
 from runtime_state_machine import _PROJECT_ID_UNSET, _dispatch_row, _resolve_project_scope
+from project_scope import TenantUnresolved, resolve_stamp_project_id
+from project_id_refusals import record_project_id_refusal
 
 
 class _InvariantViolation(Exception):
@@ -101,12 +103,13 @@ class _InvariantViolation(Exception):
 # ---------------------------------------------------------------------------
 
 def _resolve_data_dir(project_id: "str | None" = None) -> Path:
-    """Resolve VNX data directory. Mirrors provider_dispatch._resolve_data_dir.
+    """Resolve the data directory only after establishing the project identity.
 
     ``project_id`` (when given) is the authoritative tenant — used to derive the
     central store ``~/.vnx-data/<project_id>`` so a caller that already knows the
     target project (e.g. the staged-bundle authority in ``run_dispatch``) does not
-    fall back to the ambient ``VNX_PROJECT_ID``/``vnx-dev`` default.
+    depend on ambient identity. Without an explicit id, the canonical resolver
+    requires an agreeing store/marker/environment source; otherwise it refuses.
 
 
     PR-4d trust boundary: the resolved data root is OPERATOR config, not attacker
@@ -117,30 +120,26 @@ def _resolve_data_dir(project_id: "str | None" = None) -> Path:
     INSIDE this root by a dispatch (e.g. a symlinked dispatches/pending escaping
     it); that is closed by _check_pending_root_anchor_verdict below.
     """
+    pid = _resolve_project_id(project_id)
     explicit_flag = os.environ.get("VNX_DATA_DIR_EXPLICIT") == "1"
     explicit_val = os.environ.get("VNX_DATA_DIR", "")
     if explicit_flag and explicit_val:
         return Path(explicit_val).resolve()
-    pid = project_id or os.environ.get("VNX_PROJECT_ID", "vnx-dev")
     return Path.home() / ".vnx-data" / pid
 
 
-def _resolve_project_id() -> str:
-    """Authoritative project_id for the door's ADR-007 guard.
-
-    Delegates to the canonical resolver: VNX_PROJECT_ID env, then the nearest
-    ``.vnx-project-id`` marker walking up from CWD. The old ``return
-    os.environ.get("VNX_PROJECT_ID", "vnx-dev")`` HARDCODED ``vnx-dev`` as the
-    fallback, so EVERY consumer dispatch that did not export VNX_PROJECT_ID
-    resolved to ``vnx-dev`` — the guard then either mis-routed the entire
-    governance state (receipt, report, spec, events, log) into the vnx-dev store
-    or rejected the correct project_id as a "cross-project redirect". This hit
-    every consumer (sales-copilot, mission-control, seocrawler). Resolving from
-    the marker fixes the fleet; an unresolvable project fails closed (raises)
-    rather than silently landing in vnx-dev.
-    """
-    from project_root import resolve_project_id  # noqa: PLC0415
-    return resolve_project_id()
+def _resolve_project_id(explicit: "str | None" = None) -> str:
+    """Use the canonical stamp resolver; count and surface every refusal."""
+    data = os.environ.get("VNX_DATA_DIR")
+    state = os.environ.get("VNX_STATE_DIR")
+    anchor = Path(state) if state else (Path(data) / "state" if data else None)
+    try:
+        if explicit is not None and not isinstance(explicit, str):
+            raise TenantUnresolved("project_id must be a string")
+        return resolve_stamp_project_id(explicit, (anchor or Path.cwd()) / "runtime_coordination.db")
+    except TenantUnresolved as exc:
+        record_project_id_refusal("door", anchor, "project_id_unresolved", detail=str(exc))
+        raise TenantUnresolved(f"{exc}; run vnx init or set VNX_PROJECT_ID") from exc
 
 
 def _resolve_repo_root() -> Path:
@@ -250,7 +249,7 @@ def load_spec(spec_file: Path) -> DispatchSpec:
 
     return DispatchSpec(
         schema_version=int(raw["schema_version"]),
-        project_id=str(raw["project_id"]),
+        project_id=raw.get("project_id"),
         dispatch_id=str(raw["dispatch_id"]),
         staging_id=str(raw["staging_id"]),
         instruction_file=Path(raw["instruction_file"]),
@@ -4470,15 +4469,15 @@ def _fill_gate_and_check_required(
 
 
 def _resolve_door_authority(
-    spec_file: Path,
+    spec_file: Path, spec_project_id: "str | None" = None,
 ) -> "Optional[tuple[str, Path, Path, Path]]":
     """Resolve (project_id, repo_root, data_dir, state_dir) for this spec file.
 
     Authority = where the bundle is PHYSICALLY staged, not ambient CWD/env. In a
     central install the door's CWD is the shared engine tree (its stray
     .vnx-project-id would mis-resolve every consumer to vnx-dev). Fall back to
-    ambient resolution only when the spec isn't under the staged-bundle layout
-    (ad-hoc/test specs).
+    spec identity, then canonical store/marker/environment resolution when the
+    spec is outside the staged-bundle layout (ad-hoc/test specs).
 
     ADR-007 independent-authority cross-check (codex gate PR #1093): when the
     OPERATOR explicitly pins the tenant / data root (VNX_PROJECT_ID /
@@ -4517,9 +4516,9 @@ def _resolve_door_authority(
                 ))
                 return None
 
-    project_id = derived_pid or _resolve_project_id()
+    project_id = _resolve_project_id(derived_pid or spec_project_id)
     repo_root = _resolve_repo_root()
-    data_dir = derived_data_dir or _resolve_data_dir(derived_pid)
+    data_dir = derived_data_dir or _resolve_data_dir(project_id)
     return project_id, repo_root, data_dir, data_dir / "state"
 
 
@@ -4567,6 +4566,24 @@ def _refire_guard_reject(
     return None
 
 
+def _load_door_input(spec_file: Path, track_id_override: Optional[str]):
+    """Resolve identity before any routing; return None with a diagnostic on refusal."""
+    spec = _load_spec_with_track_override(spec_file, track_id_override)
+    if spec is None:
+        return None
+    try:
+        authority = _resolve_door_authority(spec_file, spec.project_id)
+    except TenantUnresolved as exc:
+        _emit_reject(Reject("project_id_unresolved", str(exc)))
+        return None
+    if authority is None:
+        return None
+    project_id, repo_root, data_dir, state_dir = authority
+    if spec.project_id is None or spec.project_id == "":
+        spec = dataclasses.replace(spec, project_id=project_id)
+    return spec, project_id, repo_root, data_dir, state_dir
+
+
 def run_dispatch(
     spec_file: Path,
     *,
@@ -4580,14 +4597,10 @@ def run_dispatch(
     Returns 0 on success, 1 on any reject or execution failure.
     When dry_run=True, prints plan + permit fingerprint and spawns nothing.
     """
-    authority = _resolve_door_authority(spec_file)
-    if authority is None:
+    resolved = _load_door_input(spec_file, track_id_override)
+    if resolved is None:
         return 1
-    project_id, repo_root, data_dir, state_dir = authority
-
-    spec = _load_spec_with_track_override(spec_file, track_id_override)
-    if spec is None:
-        return 1
+    spec, project_id, repo_root, data_dir, state_dir = resolved
 
     reject = _refire_guard_reject(spec, state_dir=state_dir, refire_reason=refire_reason)
     if reject is not None:
@@ -5036,7 +5049,7 @@ def _apply_b3_override(parser, args) -> None:
         parser.error('--override-overlap needs a non-empty reason (no silent bypass)')
 
 
-def main(argv: Optional[list] = None) -> int:
+def _main(argv: Optional[list] = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -5111,6 +5124,15 @@ def main(argv: Optional[list] = None) -> int:
         predecessor_override_reason=args.predecessor_override_reason,
         overlap_override_reason=args.overlap_override_reason,
     )
+
+
+def main(argv: Optional[list] = None) -> int:
+    """Keep unresolved identity a named, non-zero CLI result."""
+    try:
+        return _main(argv)
+    except TenantUnresolved as exc:
+        _emit_reject(Reject("project_id_unresolved", str(exc)))
+        return 1
 
 
 if __name__ == "__main__":

@@ -16,6 +16,15 @@
 > End-to-end architecture (door → assembly → delivery → govern → intelligence): see
 > **`DISPATCH_AND_INTELLIGENCE_ARCHITECTURE.md`**.
 
+Before routing or starting a lane, the dispatch door resolves the project through
+`project_scope.resolve_stamp_project_id` (AG-1f1, ADR-094). An explicit spec id wins
+for an ad-hoc spec; staged bundles retain their store-authority and operator-pin
+checks. Otherwise an agreeing store path, `.vnx-project-id` marker or `VNX_PROJECT_ID`
+is required. No source means `TenantUnresolved`, a non-zero CLI exit naming `vnx init`
+and `VNX_PROJECT_ID`, and an ERROR plus `project_id_unresolved` counter for `door`.
+The resolved id travels in the staged spec and execution plan; the legacy subprocess
+entry resolves it before staging validation, routing, heartbeat or model startup.
+
 ## 1. Decision tree (first matching rule wins)
 
 | id | condition | action |
