@@ -67,6 +67,7 @@ sys.path.insert(0, str(LIB_DIR))
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from vnx_paths import ensure_env
+from required_project import require_project_id, TenantUnresolved
 from ndjson_hash_chain import ChainedLedgerRefused, unchained_write
 from governance_receipts import emit_governance_receipt
 from forge_gate_publisher import DOOR_CHECK_NAME
@@ -553,10 +554,8 @@ def run_report_only(since: Optional[str] = None) -> Dict[str, Any]:
     return report
 
 
-def _audit_project_id(state_dir: Path) -> str:
-    from vnx_paths import project_id_from_state_dir
-    from project_scope import current_project_id
-    return project_id_from_state_dir(state_dir) or current_project_id()
+def _audit_project_id(state_dir: Path, project_id: Optional[str] = None) -> str:
+    return require_project_id(state_dir, "backfill_pr_merged_receipts", project_id)
 
 
 def _file_open_item(pr: Dict[str, Any], project_id: str) -> Tuple[str, bool]:
@@ -592,7 +591,7 @@ def _beacon_guard(doc: Dict[str, Any], state_dir: Path, details: Dict[str, Any],
             doc["reason"] = f"{doc.get('reason') or ''}; beacon not written".lstrip("; ")
 
 
-def publish_report(report: Dict[str, Any]) -> None:
+def publish_report(report: Dict[str, Any], project_id: Optional[str] = None) -> None:
     """File one open item per missing PR and write the beacon. Failures are recorded on the report.
 
     A gap whose open item cannot be written stays exit 1. A clean or unknown read whose
@@ -600,7 +599,7 @@ def publish_report(report: Dict[str, Any]) -> None:
     """
     state_dir = _audit_ledger_paths()[0].parent
     errors: List[str] = []
-    project_id = _audit_project_id(state_dir)
+    project_id = _audit_project_id(state_dir, project_id)
     report["project_id"] = project_id
     report["open_items"] = []
     for pr in report["missing"]:
@@ -814,9 +813,9 @@ def _file_permit_item(finding: Dict[str, Any], project_id: str) -> Tuple[str, bo
     )
 
 
-def publish_reconcile(rec: Dict[str, Any]) -> None:
+def publish_reconcile(rec: Dict[str, Any], project_id: Optional[str] = None) -> None:
     """One open item per finding (deduped on project, PR and run). A failed write is recorded, never hidden."""
-    project_id = _audit_project_id(_audit_ledger_paths()[0].parent)
+    project_id = _audit_project_id(_audit_ledger_paths()[0].parent, project_id)
     rec["project_id"], rec["open_items"], rec["write_errors"] = project_id, [], []
     if rec["dry_run"]:
         return
@@ -859,7 +858,7 @@ def _print_reconcile(rec: Dict[str, Any]) -> None:
 def _main_reconcile(args: argparse.Namespace) -> int:
     rec = run_reconcile(args.permit_ttl, dry_run=args.dry_run)
     if not args.no_write:
-        publish_reconcile(rec)
+        publish_reconcile(rec, args.project_id)
         _fold_publication(rec, rec["write_errors"])
         _beacon_guard(rec, _audit_ledger_paths()[0].parent,
                       {"outcome": rec["outcome"], "reconcile": rec["counts"], "reason": rec["reason"]},
@@ -877,9 +876,9 @@ def _main_report_only(args: argparse.Namespace) -> int:
         _merge_reconcile(report, run_reconcile(args.permit_ttl, dry_run=args.dry_run))
     if not args.no_write:
         if args.reconcile_open_permits:
-            publish_reconcile(report["reconcile"])
+            publish_reconcile(report["reconcile"], args.project_id)
             _fold_publication(report, report["reconcile"]["write_errors"])
-        publish_report(report)
+        publish_report(report, args.project_id)
     if args.json:
         print(json.dumps(report, indent=2, default=str))
     else:
@@ -1096,6 +1095,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                              "failure; --dry-run patches nothing; --no-write skips the open items, not the revocation)")
     parser.add_argument("--permit-ttl", type=int, default=PERMIT_TTL_MINUTES, metavar="MINUTES",
                         help="Door permit lifetime in minutes (default 30)")
+    parser.add_argument("--project-id", default=None, help="Project id (default: VNX_PROJECT_ID or store marker/layout)")
     args = parser.parse_args(argv)
 
     if args.project and not args.all_projects:
@@ -1104,6 +1104,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--permit-ttl must be a positive number of minutes")
     if args.all_projects:
         return _main_fleet(args)
+    try:
+        state_dir = Path(os.environ["VNX_STATE_DIR"]) if os.environ.get("VNX_STATE_DIR") else _audit_ledger_paths()[0].parent
+        args.project_id = _audit_project_id(state_dir, args.project_id)
+    except TenantUnresolved as exc:
+        parser.error(str(exc))
     if args.report_only:
         return _main_report_only(args)
     if args.reconcile_open_permits:

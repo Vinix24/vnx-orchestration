@@ -41,7 +41,7 @@ def _run_pr_merged(tmp_path: Path, ledger: Path, monkeypatch) -> int:
     monkeypatch.setattr(bpm, "_emit_register_event", lambda n: True)
     monkeypatch.setattr(bpm, "_resolve_receipts_path", lambda: tmp_path / "none.ndjson")
     monkeypatch.setattr(bpm, "_resolve_events_pr_merged_path", lambda: ledger)
-    return bpm.main([])
+    return bpm.main(["--project-id", "other"])
 
 
 def _run_wt(tmp_path: Path, ledger: Path, monkeypatch) -> int:

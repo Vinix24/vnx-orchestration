@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from required_project import require_project_id
+
 _logger = logging.getLogger(__name__)
 
 VNX_DIR = Path(__file__).resolve().parents[1]
@@ -228,19 +230,6 @@ def _fetch_track_oi_links(
     return result
 
 
-def _resolve_project_id(conn: sqlite3.Connection) -> str:
-    """Resolve the project_id from env or from the most common value in tracks."""
-    pid = os.environ.get("VNX_PROJECT_ID", "").strip()
-    if pid:
-        return pid
-    row = conn.execute(
-        "SELECT project_id, COUNT(*) AS cnt FROM tracks GROUP BY project_id ORDER BY cnt DESC LIMIT 1"
-    ).fetchone()
-    if row:
-        return row[0]
-    return "vnx-dev"
-
-
 # ---------------------------------------------------------------------------
 # Main handler
 # ---------------------------------------------------------------------------
@@ -251,16 +240,10 @@ def _operator_get_planning(state_dir: Path | None = None) -> dict[str, Any]:
     db_path = s_dir / "runtime_coordination.db"
     now = datetime.now(timezone.utc).isoformat()
 
-    if not db_path.exists():
-        return {
-            "queried_at": now,
-            "horizons": {"now": [], "next": [], "later": []},
-            "total_tracks": 0,
-            "degraded": True,
-            "degraded_reasons": ["runtime_coordination.db not found"],
-        }
-
     try:
+        project_id = require_project_id(s_dir, "api_planning")
+        if not db_path.exists():
+            raise FileNotFoundError("runtime_coordination.db not found")
         conn = sqlite3.connect(str(db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode = WAL")
@@ -269,7 +252,6 @@ def _operator_get_planning(state_dir: Path | None = None) -> dict[str, Any]:
         try:
             has_horizon = _has_horizon_column(conn)
             has_del_view = _has_deliverables_view(conn)
-            project_id = _resolve_project_id(conn)
 
             tracks = _fetch_tracks(conn, project_id, has_horizon)
             deps_by_track = _fetch_dependencies(conn, project_id)

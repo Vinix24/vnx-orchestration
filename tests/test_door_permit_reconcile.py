@@ -94,7 +94,7 @@ def env(tmp_path, monkeypatch) -> Env:
     monkeypatch.setattr(fgp, "publish_check_run", fcr.publish_check_run)
     monkeypatch.setattr(fgp.time, "sleep", lambda s: None)
     monkeypatch.setattr(bf, "_gh_api_json", lambda endpoint, what: holder.prs, raising=False)
-    monkeypatch.setattr(bf, "_audit_project_id", lambda state_dir: "proj")
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj")
     monkeypatch.setattr(bf, "_heartbeat_audit", lambda *a, **k: None, raising=False)
 
     def add_item(**kw):

@@ -36,6 +36,10 @@ _ASSEMBLER = _F39_DIR / "replay_context_assembler.py"
 _RECEIPT = {"terminal": "T1", "status": "success", "task_id": "dlv-test"}
 
 
+@pytest.fixture(autouse=True)
+def _project_source(monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+
 def _state_file(tmp_path: Path) -> Path:
     state_path = tmp_path / "state" / "t0_state.json"
     state_path.parent.mkdir(parents=True, exist_ok=True)

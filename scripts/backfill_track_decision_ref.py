@@ -803,7 +803,7 @@ def apply_supersede_live(state_dir: Path, reports_dir: Path, project_id: str, tr
 # ---------------------------------------------------------------------------
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Backfill tracks.decision_ref from historical plan-gate reports "
         "(dry-run default; --apply writes via the tracks API).",
@@ -822,8 +822,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     parser.add_argument(
         "--project-id",
-        default=os.environ.get("VNX_PROJECT_ID", "vnx-dev"),
-        help="Project id to scope the backfill (default: env VNX_PROJECT_ID or 'vnx-dev').",
+        default=None,
+        help="Project id to scope the backfill (default: VNX_PROJECT_ID or store marker/layout).",
     )
     parser.add_argument(
         "--track",
@@ -838,7 +838,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         "younger tiebreak report's outcome. The only way this backfill ever overwrites "
         "a non-empty decision_ref; every other track is unaffected.",
     )
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = _build_parser()
     args = parser.parse_args(argv)
+    from required_project import require_project_id, TenantUnresolved
 
     if args.supersede_panel_with_tiebreak and not args.track:
         print(
@@ -854,12 +860,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     else:
         from vnx_paths import resolve_central_data_dir
         try:
-            data_dir = resolve_central_data_dir(args.project_id)
-        except ValueError as exc:
-            print(f"  [ERROR] {exc}", file=sys.stderr)
-            return 1
+            pid = require_project_id(Path.cwd() / ".vnx-data" / "state", "backfill_track_decision_ref", args.project_id)
+            data_dir = resolve_central_data_dir(pid)
+        except TenantUnresolved as exc:
+            parser.error(str(exc))
 
     state_dir = data_dir / "state"
+    try:
+        args.project_id = require_project_id(state_dir, "backfill_track_decision_ref", args.project_id)
+    except TenantUnresolved as exc:
+        parser.error(str(exc))
+
     reports_dir = data_dir / REPORTS_DIRNAME
 
     if not (state_dir / DB_FILENAME).exists():

@@ -671,6 +671,7 @@ class TestCLI:
         db = _mk_db(tmp_path)
         with mock.patch("backfill_dispatch_metadata.ensure_env", return_value={"VNX_STATE_DIR": str(tmp_path)}):
             rc = bfm.main([
+                "--project-id", "vnx-dev",
                 "--receipts-file", str(tmp_path / "nonexistent.ndjson"),
                 "--db-path", str(db),
             ])
@@ -680,6 +681,7 @@ class TestCLI:
         receipts = _mk_receipts(tmp_path, [_mk_receipt()])
         with mock.patch("backfill_dispatch_metadata.ensure_env", return_value={"VNX_STATE_DIR": str(tmp_path)}):
             rc = bfm.main([
+                "--project-id", "vnx-dev",
                 "--receipts-file", str(receipts),
                 "--db-path", str(tmp_path / "nonexistent.db"),
             ])

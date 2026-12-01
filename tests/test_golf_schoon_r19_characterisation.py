@@ -31,6 +31,7 @@ _CHAIN_ENV = ("VNX_PARENT_DISPATCH", "VNX_TASK_CLASS", "VNX_TIER_FROM", "VNX_TIE
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
     for name in _CHAIN_ENV + ("VNX_AGENT_LAYOUT", "VNX_HEADLESS_ROUTING"):
         monkeypatch.delenv(name, raising=False)
 

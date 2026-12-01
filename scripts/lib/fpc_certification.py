@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from project_scope import current_project_id as _current_project_id
+from required_project import require_project_id
 from runtime_coordination import get_connection, init_schema, register_dispatch, _now_utc
 from execution_target_registry import ExecutionTargetRegistry
 from fpc_certification_checks import FPCCertificationChecksMixin
@@ -138,6 +138,7 @@ class FPCCertificationRunner(FPCCertificationChecksMixin):
 
     def _init_state(self) -> None:
         """Initialize runtime coordination schema and seed targets."""
+        require_project_id(self._state_dir, "fpc_certification")
         init_schema(self._state_dir)
         self._seed_targets()
 
@@ -201,11 +202,12 @@ class FPCCertificationRunner(FPCCertificationChecksMixin):
         terminal_id: str = "T1",
     ) -> None:
         """Register a test dispatch in the DB."""
+        project_id = require_project_id(self._state_dir, "fpc_certification")
         with get_connection(self._state_dir) as conn:
             register_dispatch(
                 conn,
                 dispatch_id=dispatch_id,
-                project_id=_current_project_id(),
+                project_id=project_id,
                 terminal_id=terminal_id,
                 track="C",
                 priority="P1",
