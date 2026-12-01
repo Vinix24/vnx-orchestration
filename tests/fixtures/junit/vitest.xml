@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="1" errors="0" time="0.5">
+  <testsuite name="src/sum.test.ts" tests="3" failures="1" errors="0" skipped="0" time="0.02">
+    <testcase classname="src/sum.test.ts" name="sum &gt; adds" time="0.001" />
+    <testcase classname="src/sum.test.ts" name="sum &gt; retries" time="0.001"><flakyFailure message="expected 1">first try</flakyFailure></testcase>
+    <testcase classname="src/sum.test.ts" name="sum &gt; fails" time="0.001"><failure message="expected 2" type="AssertionError">trace</failure></testcase>
+  </testsuite>
+</testsuites>
