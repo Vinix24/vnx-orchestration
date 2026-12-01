@@ -227,6 +227,7 @@ def test_staged_spec_bundle_is_still_dispatchable(tmp_path):
     dispatch_id = "dlv-md-promote-retired-001"
     stage_spec_bundle(
         instruction_text="Retired promote flow test.\n",
+        project_id="test-project",
         dispatch_id=dispatch_id,
         role="backend-developer",
         target_slot="T1",
