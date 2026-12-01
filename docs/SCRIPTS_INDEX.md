@@ -43,12 +43,10 @@ AG-1a's store marker/layout resolver anchored on the selected state directory.
 Without a source they exit 2 and name `vnx init` and `VNX_PROJECT_ID`; invalid
 sources also refuse. The sweep libraries require an explicit `project_id`.
 
-The metadata, track-linkage, decision-ref and PR-receipt backfills use the same
-project-source precedence and exit 2 on refusal. F39 track context and FPC
-certification require a project source at their selected state directory. The
-observability API returns a 500 error for unresolved tenants; planning returns
-its existing degraded payload (HTTP 200). Both record `project_id_unresolved`
-and name `vnx init` and `VNX_PROJECT_ID`; planning never selects a tenant by row count.
+Metadata, track-linkage, decision-ref and PR-receipt backfills use `--project-id`; otherwise store layout/marker
+and `VNX_PROJECT_ID` must agree (env alone is valid); refusal exits 2. F39 context and FPC require a store project source.
+Unresolved tenants yield observability HTTP 500 or planning's degraded HTTP 200; both record `project_id_unresolved`
+and name `vnx init`/`VNX_PROJECT_ID`. Planning never selects by row count.
 
 ## Runtime And Dispatch
 

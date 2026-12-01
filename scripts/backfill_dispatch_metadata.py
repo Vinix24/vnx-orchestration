@@ -12,7 +12,7 @@ Safety rules (enforced unconditionally):
   - --dry-run is the DEFAULT. Pass --apply to mutate the database.
   - Existing rows are NEVER updated unless outcome_status IS NULL
     (same rule as link_sessions_dispatches.link_receipts_to_dispatches).
-  - Every INSERT stamps project_id via the explicit id, environment or selected store
+  - Every INSERT stamps project_id via --project-id, otherwise the store (env must agree)
     (ADR-007: UNIQUE (project_id, dispatch_id) composite key).
   - --backup creates a timestamped .backup_<ts> copy before any write.
   - A second run is idempotent: INSERT OR IGNORE + outcome_status IS NULL
@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
 import sqlite3
 import sys
@@ -432,7 +431,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument(
         "--project-id",
         default=None,
-        help="Override project_id (default: VNX_PROJECT_ID or store marker/layout).",
+        help="Override project_id (default: store marker/layout; VNX_PROJECT_ID must agree).",
     )
     args = parser.parse_args(argv)
 
@@ -444,7 +443,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     db_path = Path(args.db_path) if args.db_path else state_dir / "quality_intelligence.db"
     try:
         from required_project import require_project_id, TenantUnresolved
-        project_id = require_project_id(db_path.parent, "backfill_dispatch_metadata", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+        project_id = require_project_id(db_path.parent, "backfill_dispatch_metadata", args.project_id)
     except TenantUnresolved as exc:
         print(f"ERROR: tenant_stamp_skip backfill_dispatch_metadata db_path={db_path} reason={exc}", file=sys.stderr)
         return 2

@@ -860,14 +860,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     else:
         from vnx_paths import resolve_central_data_dir
         try:
-            pid = require_project_id(Path.cwd() / ".vnx-data" / "state", "backfill_track_decision_ref", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+            pid = require_project_id(Path.cwd() / ".vnx-data" / "state", "backfill_track_decision_ref", args.project_id)
             data_dir = resolve_central_data_dir(pid)
         except TenantUnresolved as exc:
             parser.error(str(exc))
 
     state_dir = data_dir / "state"
     try:
-        args.project_id = require_project_id(state_dir, "backfill_track_decision_ref", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+        args.project_id = require_project_id(state_dir, "backfill_track_decision_ref", args.project_id)
     except TenantUnresolved as exc:
         parser.error(str(exc))
 

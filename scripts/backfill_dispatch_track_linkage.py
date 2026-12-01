@@ -805,14 +805,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             data_dir = Path(os.environ["VNX_DATA_DIR"]).resolve()
         else:
             try:
-                pid = require_project_id(Path.cwd() / ".vnx-data" / "state", "backfill_dispatch_track_linkage", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+                pid = require_project_id(Path.cwd() / ".vnx-data" / "state", "backfill_dispatch_track_linkage", args.project_id)
             except TenantUnresolved as exc:
                 parser.error(str(exc))
             data_dir = resolve_central_data_dir(pid)
         db_path = data_dir / "state" / DB_FILENAME
 
     try:
-        args.project_id = require_project_id(db_path.parent, "backfill_dispatch_track_linkage", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+        args.project_id = require_project_id(db_path.parent, "backfill_dispatch_track_linkage", args.project_id)
     except TenantUnresolved as exc:
         parser.error(str(exc))
 

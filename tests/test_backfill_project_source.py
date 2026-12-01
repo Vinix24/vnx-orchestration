@@ -17,23 +17,26 @@ from test_backfill_dispatch_metadata import _mk_db
 from test_planning_api import _seed_db
 
 
-@pytest.fixture(params=["missing", "empty", "env", "marker", "layout", "invalid"])
+@pytest.fixture(params=[("missing", None), ("empty", ""), ("env", "other"), ("invalid", "../bad"),
+                        ("marker", None), ("layout", None), ("marker", "other"), ("layout", "other"),
+                        ("marker-conflict", "vnx-dev"), ("layout-conflict", "vnx-dev")], ids=lambda case: "-".join(map(str, case)))
 def store(request, tmp_path, monkeypatch):
+    source, env = request.param
     for key in list(os.environ):
         if key.startswith("VNX_") or key == "PROJECT_ROOT":
             monkeypatch.delenv(key)
-    root = tmp_path / ".vnx-data" / "other" if request.param == "layout" else tmp_path
+    root = tmp_path / ".vnx-data" / "other" if source.startswith("layout") else tmp_path
     state = root / "state"
     state.mkdir(parents=True)
     monkeypatch.chdir(root)
-    for key, value in {"HOME": str(tmp_path), "VNX_STATE_DIR": str(state),
+    for key, value in {"HOME": str(tmp_path / "home"), "VNX_STATE_DIR": str(state),
                        "VNX_DATA_DIR": str(root), "VNX_DATA_DIR_EXPLICIT": "1"}.items():
         monkeypatch.setenv(key, value)
-    if request.param in {"env", "empty", "invalid"}:
-        monkeypatch.setenv("VNX_PROJECT_ID", {"env": "other", "empty": "", "invalid": "../bad"}[request.param])
-    if request.param == "marker":
+    if env is not None:
+        monkeypatch.setenv("VNX_PROJECT_ID", env)
+    if source.startswith("marker"):
         (root / ".vnx-project-id").write_text("other\n")
-    return state, request.param in {"missing", "empty", "invalid"}
+    return state, source in {"missing", "empty", "invalid"} or source.endswith("conflict")
 
 
 @pytest.mark.parametrize("explicit", [None, "other", "/bad"])
@@ -42,27 +45,24 @@ def test_backfill_cli(store, name, explicit, monkeypatch, capsys):
     state, refuses = store
     mod = importlib.import_module("backfill_" + name)
     db = _mk_db(state)
-    (state / "runtime_coordination.db").touch()
     receipts = state / "t0_receipts.ndjson"
-    receipts.write_text("")
+    for path in (state / "runtime_coordination.db", receipts):
+        path.touch()
     roadmap = state.parent / "roadmap.yaml"
     roadmap.write_text("features: []\n")
     seen = []
-    args = []
-    if name == "dispatch_metadata":
-        args = ["--db-path", str(db), "--receipts-file", str(receipts)]
-    elif name == "dispatch_track_linkage":
-        args = ["--db", str(state / "runtime_coordination.db"), "--roadmap", str(roadmap)]
-        monkeypatch.setattr(mod, "dry_run", lambda db, roadmap, pid: seen.append(pid))
-    elif name == "track_decision_ref":
-        args = ["--data-dir", str(state.parent)]
-        monkeypatch.setattr(mod, "dry_run", lambda state, reports, pid: seen.append(pid) or 0)
-    else:
-        args = ["--report-only", "--no-write"]
+    args = {"dispatch_metadata": ["--db-path", str(db), "--receipts-file", str(receipts)],
+            "dispatch_track_linkage": ["--db", str(state / "runtime_coordination.db"), "--roadmap", str(roadmap)],
+            "track_decision_ref": ["--data-dir", str(state.parent)],
+            "pr_merged_receipts": ["--report-only", "--no-write"]}[name]
+    if name in {"dispatch_track_linkage", "track_decision_ref"}:
+        monkeypatch.setattr(mod, "dry_run", lambda *args: seen.append(args[-1]) or 0)
+    elif name == "pr_merged_receipts":
         monkeypatch.setattr(mod, "_main_report_only", lambda args: seen.append(mod._audit_project_id(state, args.project_id)) or 0)
     if explicit:
         args += ["--project-id", explicit]
         refuses = explicit != "other"
+    before = {p: p.read_bytes() for p in (db, receipts, state / "runtime_coordination.db")}
     try:
         code = mod.main(args)
     except SystemExit as exc:
@@ -71,6 +71,9 @@ def test_backfill_cli(store, name, explicit, monkeypatch, capsys):
     assert code == (2 if refuses else 0), output
     if refuses:
         assert "vnx init" in output.err and "VNX_PROJECT_ID" in output.err
+        assert not seen and all(p.read_bytes() == data for p, data in before.items())
+        [row] = [json.loads(line) for line in (state / "skip_metrics.ndjson").read_text().splitlines()]
+        assert row["context"] == "backfill_" + name and row["reason"] == "project_id_unresolved"
     else:
         assert seen == ["other"] if seen else "project_id    : other" in output.out
 
@@ -86,11 +89,10 @@ def test_library_and_dashboard(store, site, monkeypatch):
     if site == "replay_context_assembler":
         call = lambda: mod._track_goal_section({"track": "T-NOW"}, state)
     elif site == "fpc_certification":
-        runner = mod.FPCCertificationRunner(state)
         mod.init_schema(state)
         with sqlite3.connect(state / "runtime_coordination.db") as conn:
             conn.execute("ALTER TABLE dispatches ADD COLUMN project_id TEXT")
-        call = lambda: runner._register_test_dispatch("dlv-tenant-check")
+        call = lambda: mod.FPCCertificationRunner(state)._register_test_dispatch("dlv-tenant-check")
     elif site == "api_observability":
         monkeypatch.setattr(mod, "CANONICAL_STATE_DIR", state)
         monkeypatch.setattr(mod, "_op_dashboard_project_id", lambda: "")

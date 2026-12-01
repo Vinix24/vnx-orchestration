@@ -555,7 +555,7 @@ def run_report_only(since: Optional[str] = None) -> Dict[str, Any]:
 
 
 def _audit_project_id(state_dir: Path, project_id: Optional[str] = None) -> str:
-    return require_project_id(state_dir, "backfill_pr_merged_receipts", project_id or os.environ.get("VNX_PROJECT_ID"))
+    return require_project_id(state_dir, "backfill_pr_merged_receipts", project_id)
 
 
 def _file_open_item(pr: Dict[str, Any], project_id: str) -> Tuple[str, bool]:
