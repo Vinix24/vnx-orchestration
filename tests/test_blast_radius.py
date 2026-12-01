@@ -63,8 +63,21 @@ def test_incomplete_scope(repo, paths):
     assert br.scope_of(paths, repo, GENERIC).incomplete is True
 
 
-def test_a_generic_name_without_slash_is_a_file_and_counts(repo):
-    assert br.scope_of(["docs"], repo, GENERIC).paths == ("docs",)
+@pytest.mark.parametrize("name", GENERIC)
+def test_a_bare_generic_name_is_that_directory(repo, name):
+    assert br.scope_of([name], repo, GENERIC) == br.scope_of([name + "/"], repo, GENERIC)
+    assert br.scope_of([name], repo, GENERIC).incomplete is True
+
+
+@pytest.mark.parametrize("name", GENERIC)
+def test_a_shared_bare_generic_name_is_no_overlap(repo, name):
+    [res] = br.check(S("dlv-c", [name, "scripts/a.py"]), [S("dlv-1", [name, "scripts/b.py"])], repo, GENERIC)
+    assert res.outcome == br.CLEAR
+
+
+def test_only_the_exact_name_is_generic(repo):
+    paths = ["tests/test_x.py", "scripts/tests", "docs-site"]
+    assert br.scope_of(paths, repo, GENERIC).paths == tuple(paths)
 
 
 # --- overlap -------------------------------------------------------------------------------

@@ -42,7 +42,7 @@ This is the only source. Not `link-pr` at track level (one track has several del
 
 **5. Blast radius comes from paths.** The blast radius of a fire is the path set of its staged spec (`dispatch_paths`), normalised to repo-relative POSIX paths: absolute paths inside the repo become relative; `..` and paths outside the repo are refused (message `scope_invalid`); a trailing `/` means directory. Owner: B3.
 
-**6. Generic directories do not count.** `tests`, `changelog.d` and `docs` as a whole directory are ignored. A named file inside them (`tests/test_x.py`) does count. The list is a registry key, `VNX_BLAST_RADIUS_GENERIC_DIRS` (ADR-087), not a constant. Owner: B3.
+**6. Generic directories do not count.** `tests`, `changelog.d` and `docs` as a whole directory are ignored. A named file inside them (`tests/test_x.py`) does count. A path that equals such a name exactly (`tests`, no slash) is that directory. The list is a registry key, `VNX_BLAST_RADIUS_GENERIC_DIRS` (ADR-087), not a constant. Owner: B3.
 
 **7. Incomplete scope.** A spec without paths, or with only generic directories, has scope `incomplete`. That means "unknown", never "no overlap". Owner: B3.
 
@@ -66,7 +66,7 @@ This is the only source. Not `link-pr` at track level (one track has several del
 
 **17. Criterion for `refuse`.** After seven days of `warn`, B6 counts per hit whether the two deliverables later got a rebase, conflict or stacking round (`round_cause` and the round titles). If fewer than 30% of the hits are idle (no round, both merged cleanly), the advice is `refuse`; otherwise first adjust the generic directories or the overlap rule. The operator decides. Owner: B6.
 
-**18. The "fireable now" list.** `vnx deliverable fireable --project-id X` lists the deliverables on `ready` whose every hard predecessor is satisfied and that have no overlap with running work or open PRs. Within that, it greedily picks a mutually overlap-free set, by track priority and then age. Output as table and JSON, with the reason per dropped deliverable (`predecessor_open: dlv-...`, `predecessor_retired`, `overlap: <path> with #<pr>`, `scope_incomplete`). It reads `ready` deliverables across **all tracks of the project**; `--horizon now|next|later` is an optional filter that narrows the list to that band (B5, decided 2026-11-23). Owner: B5.
+**18. The "fireable now" list.** `vnx deliverable fireable --project-id X` lists the deliverables on `ready` whose every hard predecessor is satisfied and that have no overlap with running work or open PRs. Within that, it greedily picks a mutually overlap-free set, by track priority and then age. Output as table and JSON, with the reason per dropped deliverable (`predecessor_open: dlv-...`, `predecessor_retired`, `overlap: <path> with #<pr>`, `scope_incomplete`). It reads `ready` deliverables across **all tracks of the project**; `--horizon now|next|later` is an optional filter that narrows the list to that band (B5, decided 2026-11-23). A deliverable without a staged spec is judged on `metadata_json.dispatch_paths`, the fallback staging uses (B10); a spec that exists or cannot be scanned is never replaced by it, and with neither source the reason is `unknown`. Owner: B5.
 
 ## Open questions
 

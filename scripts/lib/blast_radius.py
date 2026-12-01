@@ -92,10 +92,10 @@ def normalise(paths: Iterable[str], repo_root: "str | Path") -> Tuple[str, ...]:
 
 def scope_of(paths: Optional[Sequence[str]], repo_root: "str | Path",
              generic: Sequence[str]) -> Scope:
-    """Normalise, drop whole generic directories; no paths left means ``incomplete``."""
+    """Normalise, drop whole generic directories (with or without "/"); no paths left means ``incomplete``."""
     norm = normalise(paths or (), repo_root)
     generic_set = set(generic)
-    kept = tuple(p for p in norm if not (p.endswith("/") and p.rstrip("/") in generic_set))
+    kept = tuple(p for p in norm if p.rstrip("/") not in generic_set)
     return Scope(paths=kept, incomplete=not kept)
 
 

@@ -19,6 +19,9 @@ import blast_radius as br
 import blast_radius_gate as brg
 import blast_radius_sources as brs
 import deliverable_predecessor_gate as dpg
+from dispatch_bridge import parse_metadata_paths
+from dispatch_spec import WRITE_GRANTING_PATH_ACCESS, PathAccess
+from review_vendor import dispatch_spec_paths
 
 REASON_PREFIX_OPEN, REASON_PREFIX_OVERLAP, REASON_UNKNOWN_PREFIX = "predecessor_open: ", "overlap: ", "unknown: "
 _LIVE, _OPEN_PR = "live_work", "open_pr"
@@ -45,6 +48,7 @@ class _Candidate:
     track: str
     created_at: str
     priority: Optional[str]
+    metadata_json: str
 
 
 def priority_rank(priority: Optional[str]) -> int:
@@ -79,7 +83,7 @@ def _ready(state_dir: Path, project_id: str, horizon: Optional[str]) -> List[_Ca
             continue
         if horizon is not None and track_horizon != horizon:
             continue
-        out.append(_Candidate(did, track or "", created or "", priority))
+        out.append(_Candidate(did, track or "", created or "", priority, meta))
     return out
 
 
@@ -129,10 +133,17 @@ def _source_reason(candidate: br.Subject, sources: Iterable[Tuple[str, brs.Sourc
 
 
 def _scope_or_reason(c: _Candidate, state_dir: Path, repo_root: Path) -> Tuple[Optional[br.Scope], Optional[str]]:
-    """The complete scope of the staged spec, or the reason it cannot be one."""
+    """The complete scope of the staged spec (without one: of the deliverable's metadata), or why there is none."""
     raw, reason = brs.spec_scope(state_dir.parent, c.deliverable_id)
     if raw is None:
-        return None, reason
+        # Only a proven absence ([]) falls back; a failed scan (None) or an existing spec keeps its reason.
+        specs, _why = dispatch_spec_paths(c.deliverable_id, data_dir=state_dir.parent)
+        if specs != []:
+            return None, reason
+        entries, malformed = parse_metadata_paths(c.metadata_json)
+        raw = tuple(e["path"] for e in entries or () if PathAccess(e["access"]) in WRITE_GRANTING_PATH_ACCESS)
+        if not raw:
+            return None, f"{reason} and {malformed or 'no dispatch_paths in the deliverable metadata'}"
     try:
         scope = br.scope_of(_normalised(raw, repo_root), repo_root, br.DEFAULT_GENERIC_DIRS)
     except br.ScopeInvalid as exc:

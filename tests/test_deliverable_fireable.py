@@ -62,12 +62,13 @@ def no_live_work(monkeypatch):
     return live
 
 
-def add_deliverable(state, did, track=T0, pid=PID, created="2026-01-01T00:00:00Z", status="ready"):
+def add_deliverable(state, did, track=T0, pid=PID, created="2026-01-01T00:00:00Z", status="ready", paths=None):
+    meta = {"title": did, "deliverable": True, **({} if paths is None else {"dispatch_paths": paths})}
     with sqlite3.connect(state / tracks_lib.DB_FILENAME) as conn:
         conn.execute(
             "INSERT INTO dispatches (dispatch_id, project_id, state, track, output_kind, output_ref, "
             "created_at, metadata_json) VALUES (?, ?, ?, ?, 'pr', ?, ?, ?)",
-            (did, pid, status, track, f"pr:{did}", created, json.dumps({"title": did, "deliverable": True})))
+            (did, pid, status, track, f"pr:{did}", created, json.dumps(meta)))
 
 
 def add_dependency(state, did, on, *, kind="hard", on_status="completed", pid=PID):
@@ -146,6 +147,49 @@ def test_a_missing_spec_is_unknown_never_no_overlap(store):
     add_deliverable(store, "dlv-x01")
     [reason] = reasons(run(store)).values()
     assert reason.startswith("unknown: ") and "no dispatch-spec.json" in reason
+    assert reason.endswith("and no dispatch_paths in the deliverable metadata")
+
+
+def test_metadata_paths_stand_in_for_a_missing_spec(store):
+    add_deliverable(store, "dlv-a01", paths=["scripts/same.py", "tests"])
+    add_deliverable(store, "dlv-b01", paths=["scripts/same.py"], created="2026-02-01T00:00:00Z")
+    add_deliverable(store, "dlv-c01", paths=["scripts/c01.py", "tests"])
+    selection = run(store)
+    assert fireable(selection) == ["dlv-a01", "dlv-c01"]
+    assert reasons(selection) == {"dlv-b01": "overlap: scripts/same.py with dlv-a01"}
+
+
+def test_metadata_paths_are_compared_with_open_prs(store):
+    add_deliverable(store, "dlv-x01", paths=["scripts/x01.py"])
+    gh = FakeGh([{"number": 7, "headRefName": "feature/x", "headRefOid": "aaa"}], {7: ["scripts/x01.py"]})
+    assert reasons(run(store, gh=gh)) == {"dlv-x01": "overlap: scripts/x01.py with #7"}
+
+
+@pytest.mark.parametrize("paths, why", [
+    ([], "no dispatch_paths in the deliverable metadata"),
+    ("scripts/a.py", "dispatch_paths is not a list"),
+    ([None], "not a list of non-empty strings"),
+    (["../escape.py"], "scope_invalid: ../escape.py"),
+])
+def test_unusable_metadata_paths_stay_unknown(store, paths, why):
+    add_deliverable(store, "dlv-x01", paths=paths)
+    selection = run(store)
+    assert fireable(selection) == []
+    assert reasons(selection)["dlv-x01"].startswith("unknown: ") and why in reasons(selection)["dlv-x01"]
+
+
+def test_a_staged_spec_wins_over_metadata(store):
+    add_deliverable(store, "dlv-x01", paths=["scripts/meta.py"])
+    stage_spec(store, "dlv-x01", [{"path": "scripts/x01.py", "access": "read"}])
+    assert reasons(run(store)) == {"dlv-x01": "scope_incomplete"}
+
+
+def test_an_unreadable_spec_never_falls_back_to_metadata(store):
+    add_deliverable(store, "dlv-x01", paths=["scripts/meta.py"])
+    stage_spec(store, "dlv-x01", ["scripts/x01.py"])
+    (store.parent / "dispatches" / "pending" / "dlv-x01" / "dispatch-spec.json").write_text("{broken")
+    selection = run(store)
+    assert fireable(selection) == [] and "cannot be read" in reasons(selection)["dlv-x01"]
 
 
 def test_every_unknown_reason_has_exactly_one_space_after_the_prefix(store):
