@@ -25,9 +25,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import yaml
+
 _LIB_DIR = str(Path(__file__).resolve().parent)
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
+
+from worker_registry import resolve_worker
 
 logger = logging.getLogger(__name__)
 
@@ -395,12 +399,28 @@ def _find_capable_terminal(
             continue
         try:
             from adapters import resolve_adapter  # noqa: PLC0415
-            adapter = resolve_adapter(terminal_id)
+            pair = resolve_worker(terminal_id)
+            adapter = resolve_adapter(terminal_id, provider=pair["provider"])
             if required.issubset(adapter.capabilities()):
                 return terminal_id
-        except (ValueError, ImportError) as exc:
-            logger.debug("Cannot resolve adapter for %s: %s", terminal_id, exc)
+        except (ValueError, OSError, yaml.YAMLError, ImportError) as exc:
+            logger.error("Cannot resolve adapter for %s: %s", terminal_id, exc)
+            raise
     return None
+
+
+def _execute_adapter(adapter, meta, terminal, model):
+    context = {
+        "terminal_id": terminal,
+        "dispatch_id": meta.dispatch_id,
+        "model": model,
+        "role": meta.role,
+        "gate": meta.gate or "",
+        "max_retries": 1,
+        "pr_id": meta.pr_id,  # CFX-W5-2: forward pr_id so prior_round_finding fires
+    }
+    result = adapter.execute(meta.raw_instruction, context)
+    return result.status == "done"
 
 
 def _deliver(
@@ -424,24 +444,22 @@ def _deliver(
     Returns (success, effective_terminal, effective_generation) so callers can
     release the correct lease and write accurate audit records.
     """
-    scripts_lib = _repo_root() / "scripts" / "lib"
-    sys.path.insert(0, str(scripts_lib))
-
-    # worker-provider-kimi-flip (20260723): mirrors pool_worker_runner.py's fixed
-    # fallback, which stays kimi-k3. The registry default in vnx_workers.default.yaml is
-    # claude/sonnet; the two are decided separately.
-    model = "kimi-k3"
-
     # Track effective lease target — updated if reroute + lease swap occurs
     eff_terminal = original_terminal if original_terminal is not None else meta.target_terminal
     eff_generation = original_generation if original_generation is not None else 0
+
+    try:
+        pair = resolve_worker(meta.target_terminal)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        logger.error("Worker resolution refused for %s: %s", meta.target_terminal, exc)
+        return False, eff_terminal, eff_generation
 
     # Attempt adapter-layer delivery
     try:
         from adapters import resolve_adapter  # noqa: PLC0415
 
         terminal = meta.target_terminal
-        adapter  = resolve_adapter(terminal)
+        adapter  = resolve_adapter(terminal, provider=pair["provider"])
 
         # Capability gate: find alternative terminal when provider lacks required caps
         required_caps = _classify_dispatch(meta)
@@ -462,6 +480,9 @@ def _deliver(
                 {c.value for c in required_caps},
             )
 
+            pair = resolve_worker(alt)
+            alternate_adapter = resolve_adapter(alt, provider=pair["provider"])
+
             # Acquire alt lease BEFORE releasing original — no window where both are free
             if original_generation is not None:
                 alt_generation = _acquire_lease(alt, meta.dispatch_id)
@@ -475,26 +496,23 @@ def _deliver(
                 eff_terminal = alt
                 eff_generation = alt_generation
 
-            terminal = alt
-            adapter  = resolve_adapter(terminal)
+            terminal, adapter = alt, alternate_adapter
 
-        context = {
-            "terminal_id": terminal,
-            "dispatch_id": meta.dispatch_id,
-            "model": model,
-            "role": meta.role,
-            "gate": meta.gate or "",
-            "max_retries": 1,
-            "pr_id": meta.pr_id,  # CFX-W5-2: forward pr_id so prior_round_finding fires
-        }
-        result = adapter.execute(meta.raw_instruction, context)
-        return result.status == "done", eff_terminal, eff_generation
+        return _execute_adapter(adapter, meta, terminal, pair["model"]), eff_terminal, eff_generation
 
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        logger.error("Worker resolution/delivery refused for %s: %s", meta.dispatch_id, exc)
+        return False, eff_terminal, eff_generation
     except ImportError as exc:
         logger.warning(
             "adapter layer unavailable (%s) — falling back to subprocess_dispatch", exc
         )
 
+    # The legacy transport can only execute Claude; never change a resolved provider.
+    if pair["provider"] != "claude":
+        logger.error("Adapter unavailable for resolved provider %s", pair["provider"])
+        return False, eff_terminal, eff_generation
+    model = pair["model"]
     # Fallback: direct subprocess_dispatch (backward-compatible)
     try:
         from subprocess_dispatch import deliver_with_recovery  # noqa: PLC0415

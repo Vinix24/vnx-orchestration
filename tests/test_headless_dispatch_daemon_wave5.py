@@ -133,7 +133,7 @@ class TestDeliverAdapterPathPropagatesPrId:
         with (
             patch("headless_dispatch_daemon._repo_root", return_value=tmp_path),
             patch("sys.path"),
-            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t: mock_adapter)}),
+            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t, **kw: mock_adapter)}),
             patch.object(hdd, "_classify_dispatch", return_value=set()),
         ):
             _deliver(meta, tmp_path / "active.md", state_dir)
@@ -164,7 +164,7 @@ class TestDeliverAdapterPathPropagatesPrId:
         with (
             patch("headless_dispatch_daemon._repo_root", return_value=tmp_path),
             patch("sys.path"),
-            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t: mock_adapter)}),
+            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t, **kw: mock_adapter)}),
             patch.object(hdd, "_classify_dispatch", return_value=set()),
         ):
             _deliver(meta, tmp_path / "active.md", state_dir)

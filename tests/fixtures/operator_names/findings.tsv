@@ -11,20 +11,16 @@ e5ab7a676dd36fe0	scripts/lib/append_receipt_internals/payload.py	kimi-k3	1	model
 753ba93170bedf23	scripts/lib/dispatch_cli.py	kimi-k3	1	model_catalog	Comment on the door's pin handling (sonnet is the default; kimi-k3 stays an explicit per-dispatch choice); prose about the pin, no value is set	
 b603cbbfaa326fe6	scripts/lib/dispatch_cli.py	kimi-k3	1	model_catalog	Comment on the door's pin handling (sonnet is the default; kimi-k3 stays an explicit per-dispatch choice); prose about the pin, no value is set	
 9e9f8f2127dba6ca	scripts/lib/dispatch_cli.py	kimi-k3	1	model_catalog	Comment on the door's pin handling (sonnet is the default; kimi-k3 stays an explicit per-dispatch choice); prose about the pin, no value is set	
-650c25cb5164e680	scripts/lib/dispatch_prepare.py	kimi-k3	1	te_repareren	Signature default model='kimi-k3' makes every caller that omits the model a kimi-k3 dispatch	AG-2
 c2ec10395f8dd227	scripts/lib/dispatch_spec.py	kimi-k3	1	model_catalog	Known-model allowlist entry for spec validation; a catalogue member, not a default	
 839c01e0e9298ff0	scripts/lib/gate_lane_contract.py	kimi-k3	1	model_catalog	Comment listing model context windows including kimi-k3; catalogue prose	
 afbf9abfd0f8b16d	scripts/lib/gate_lane_rows.py	kimi-k3	1	model_catalog	kimi_gate lane row: the lane is defined as running kimi-k3 (model_env VNX_KIMI_GATE_MODEL overrides); lane catalogue, not a builder default	
 022215f7319e3289	scripts/lib/gate_lane_rows.py	kimi-k3	1	model_catalog	kimi_gate lane row: the lane is defined as running kimi-k3 (model_env VNX_KIMI_GATE_MODEL overrides); lane catalogue, not a builder default	
 61ae89f24612cb02	scripts/lib/governance_emit.py	kimi-k3	1	model_catalog	Comment example of the model-name normalisation (kimi-code/k3 -> kimi-k3)	
 1de7ee7e7ac06543	scripts/lib/harness_run_cost.py	kimi-k3	1	model_catalog	Docstring: the kimi model the lane's own resolver returns; prose	
-ac1df096c475d1e2	scripts/lib/headless_dispatch_daemon.py	kimi-k3	1	te_repareren	Comment documents the kimi-k3 code fallback that AG-2b removes; must be reworded with it	AG-2
-c9a5c9853ffd4b35	scripts/lib/headless_dispatch_daemon.py	kimi-k3	1	te_repareren	Headless daemon hardcodes model kimi-k3 and ignores the registry default (sonnet); AG-2b replaces it with the registry	AG-2
 d94485efe2ecf4c5	scripts/lib/kimi_wrapper.py	kimi-k3	1	model_catalog	DEFAULT_KIMI_MODEL of the kimi CLI wrapper: applies only when the kimi provider is chosen explicitly	
 933a21cbf3bc2404	scripts/lib/merge_target.py	Vinix24	1	upstream_url	Docstring quoting the incident in which the resolved slug was the upstream repo; prose, no behaviour	
 83bfba7c234cb7a8	scripts/lib/plan_gate_panel.py	kimi-k3	1	model_catalog	Default plan-gate seat for provider kimi names its catalogue model; the seat list itself is PR-10 (phase 2)	
 6ac4ff1b2a2f1376	scripts/lib/plan_gate_panel.py	Vinix24	1	issue_link	Link to upstream issue #225 (project-root resolution) in a refusal message or docstring; a link, not a default	
-c2f69b3cf3bfdd43	scripts/lib/pool_worker_runner.py	kimi-k3	1	te_repareren	Pool runner falls back to model kimi-k3 when the bundle names none (the provider fallback is the separate `or "kimi"` at :285-288)	AG-2
 206704a85501cfa3	scripts/lib/project_root.py	Vinix24	1	issue_link	Link to upstream issue #225 (project-root resolution) in a refusal message or docstring; a link, not a default	
 c2e1ae40604dbede	scripts/lib/project_root.py	Vinix24	1	issue_link	Link to upstream issue #225 (project-root resolution) in a refusal message or docstring; a link, not a default	
 6ac4ff1b2a2f1376	scripts/lib/project_root.py	Vinix24	1	issue_link	Link to upstream issue #225 (project-root resolution) in a refusal message or docstring; a link, not a default	
@@ -56,8 +52,6 @@ ba5a05809e842665	scripts/lib/providers/wave7_models.yaml	kimi-k3	1	model_catalog
 745ecd51eda5700c	scripts/lib/subprocess_dispatch.py	kimi-k3	1	model_catalog	Comment on the fail-loud guard against `claude --model kimi-k3`; prose	
 6ac4ff1b2a2f1376	scripts/lib/vnx_paths.py	Vinix24	1	issue_link	Link to upstream issue #225 (project-root resolution) in a refusal message or docstring; a link, not a default	
 05835688f33a20f8	scripts/lib/vnx_resolve_root.sh	Vinix24	1	issue_link	Link to upstream issue #225 (project-root resolution) in a refusal message or docstring; a link, not a default	
-d1a96d68f101b552	scripts/lib/vnx_start_runtime.py	kimi-k3	1	te_repareren	T1/T2 start without VNX_T{n}_MODEL default to provider kimi and model kimi-k3 in code instead of the worker registry	AG-2
-a4a9d03cf2530126	scripts/lib/vnx_start_runtime.py	kimi-k3	1	te_repareren	T1/T2 start without VNX_T{n}_MODEL default to provider kimi and model kimi-k3 in code instead of the worker registry	AG-2
 697d82f91fbb570d	scripts/report_parser.py	kimi-k3	1	model_catalog	Comment/example of model-name shapes the report parser accepts	
 4ac9d261116567af	scripts/report_parser.py	kimi-k3	1	model_catalog	Comment/example of model-name shapes the report parser accepts	
 0c84f49590acbeb9	vnx_cli/commands/update.py	Vinix24	1	upstream_url	pip-side twin of bin/vnx VNX_ORIGIN_URL: the upstream remote `vnx update` pulls from	

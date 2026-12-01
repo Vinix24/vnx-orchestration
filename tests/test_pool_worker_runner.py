@@ -79,7 +79,7 @@ class _Base(unittest.TestCase):
         (d / "prompt.txt").write_text(instr, encoding="utf-8")
         (d / "bundle.json").write_text(
             json.dumps({"dispatch_id": did, "target_profile": (
-                {"provider": provider} if target_profile is None else target_profile), "gate": ""}),
+                {"provider": provider, "model": "sonnet"} if target_profile is None else target_profile), "gate": ""}),
             encoding="utf-8")
 
     def _run(self, tid="T1", pid="proj", **kw):
@@ -161,24 +161,24 @@ def test_whole_bundle_pair_wins(queued_pair_runner, monkeypatch, caplog,
 
 @pytest.mark.parametrize("profile,provider,missing", [
     ({"provider": "claude"}, "claude", "model"),
-    ({"model": "sonnet"}, "kimi", "provider"),
+    ({"model": "sonnet"}, "claude", "provider"),
     ({"provider": "claude", "model": None}, "claude", "model"),
     ({"provider": "claude", "model": ""}, "claude", "model"),
-    ({"provider": None, "model": "sonnet"}, "kimi", "provider"),
-    ({"provider": "", "model": "sonnet"}, "kimi", "provider"),
-    ({}, "kimi", None),
-    ({"provider": None, "model": None}, "kimi", None),
-    ({"provider": "", "model": ""}, "kimi", None),
+    ({"provider": None, "model": "sonnet"}, "claude", "provider"),
+    ({"provider": "", "model": "sonnet"}, "claude", "provider"),
+    ({}, "claude", None),
+    ({"provider": None, "model": None}, "claude", None),
+    ({"provider": "", "model": ""}, "claude", None),
 ])
 @pytest.mark.parametrize("cli_model", [None, "opus"])
 @pytest.mark.parametrize("env_model", [None, "gpt-6-astra"])
-def test_incomplete_bundle_keeps_legacy_pair(queued_pair_runner, monkeypatch, caplog,
+def test_incomplete_bundle_resolves_pair(queued_pair_runner, monkeypatch, caplog,
                                            profile, provider, missing, cli_model, env_model):
     if env_model is None:
         monkeypatch.delenv("VNX_DISPATCH_MODEL", raising=False)
     else:
         monkeypatch.setenv("VNX_DISPATCH_MODEL", env_model)
-    expected_model = "kimi-k3" if cli_model is None else cli_model
+    expected_model = "sonnet" if cli_model is None else cli_model
     assert _run_pair_cli(queued_pair_runner, profile, cli_model, caplog) == (provider, expected_model)
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(warnings) == (1 if missing else 0)
@@ -394,7 +394,8 @@ class TestSpecSkillDelivery(_Base):
         d = self.dd / did
         (d / "bundle.json").write_text(json.dumps({
             "dispatch_id": did, "gate": "",
-            "target_profile": {"provider": provider, "role": role},
+            "target_profile": {"provider": provider, "role": role,
+                               "model": "kimi-k3" if provider == "kimi" else "sonnet"},
         }), encoding="utf-8")
         spec = {"schema_version": 1, "deadline_seconds": 900}
         if skill is not None:
@@ -509,8 +510,8 @@ def _baseline_prompt(sd, root, role, did):
             skill_prefix, "build_skill_prefix",
             side_effect=AssertionError("build_skill_prefix ran with no skill")):
         ok = subprocess_dispatch.deliver_with_recovery(
-            # Same model the pool run resolves (the fixed pool default).
-            terminal_id="T1", instruction="do the task", model="kimi-k3",
+            # Same explicit model as the bundle under test.
+            terminal_id="T1", instruction="do the task", model="sonnet",
             dispatch_id=did, role=role, max_retries=0, auto_commit=False)
     assert ok is True, "the no-skill baseline delivery failed"
     return captured["prompt"]

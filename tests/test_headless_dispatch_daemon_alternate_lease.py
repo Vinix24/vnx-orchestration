@@ -61,7 +61,7 @@ class TestAlternateLease:
         mock_t2.execute.return_value = mock_result
         mock_t2.capabilities.return_value = {"code"}
 
-        def mock_resolve(terminal_id: str):
+        def mock_resolve(terminal_id: str, **kwargs):
             return mock_t1 if terminal_id == "T1" else mock_t2
 
         mock_adapters = MagicMock()
@@ -122,7 +122,7 @@ class TestAlternateLease:
         mock_t2 = MagicMock()
         mock_t2.execute.return_value = mock_result
 
-        def mock_resolve(terminal_id: str):
+        def mock_resolve(terminal_id: str, **kwargs):
             return mock_t1 if terminal_id == "T1" else mock_t2
 
         mock_adapters = MagicMock()
@@ -169,7 +169,7 @@ class TestAlternateLease:
         mock_t2 = MagicMock()
         mock_t2.execute.side_effect = lambda *a, **kw: work_done.append(True) or mock_result
 
-        def mock_resolve(terminal_id: str):
+        def mock_resolve(terminal_id: str, **kwargs):
             return mock_t1 if terminal_id == "T1" else mock_t2
 
         mock_adapters = MagicMock()
@@ -228,7 +228,7 @@ class TestAlternateLease:
         mock_t2 = MagicMock()
         mock_t2.execute.side_effect = lambda *a, **kw: work_done.append(True) or mock_result
 
-        def mock_resolve(terminal_id: str):
+        def mock_resolve(terminal_id: str, **kwargs):
             return mock_t1 if terminal_id == "T1" else mock_t2
 
         mock_adapters = MagicMock()

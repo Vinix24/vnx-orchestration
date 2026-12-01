@@ -17,6 +17,8 @@ import logging, os, re, sys, threading, time
 from pathlib import Path
 from typing import Optional
 
+import yaml
+
 _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
@@ -212,10 +214,28 @@ def _deliver_provider(provider: str, terminal_id: str, dispatch_id: str,
         return EXIT_DELIVERY_FAILED
 
 
+def _resolve_bundle_pair(tp, model, pool_id, project_id, dispatch_id):
+    # Whole bundle pairs are authoritative. Partial pairs still warn until AG-2s.
+    bundle_pair = "absent"
+    if tp.get("provider") and tp.get("model"):
+        bundle_pair = "whole"
+        provider, _model = tp["provider"].lower().strip(), tp["model"]
+    else:
+        if tp.get("provider") or tp.get("model"):
+            bundle_pair = "partial"
+            logger.warning("Dispatch %r missing target_profile.%s; resolving worker pair",
+                           dispatch_id, "model" if tp.get("provider") else "provider")
+        from worker_registry import resolve_worker
+        pair = resolve_worker(pool_id=tp.get("pool_id") or pool_id, project_id=project_id,
+                              spec={"model": model})
+        provider, _model = pair["provider"], pair["model"]
+    return provider, _model, bundle_pair
+
+
 def run(terminal_id: str, project_id: str, *,
         state_dir: Optional[Path] = None,
         dispatch_dir: Optional[Path] = None,
-        model: Optional[str] = None) -> int:
+        model: Optional[str] = None, pool_id: str = "default") -> int:
     """Claim one queued dispatch and execute it. ADR-018 Rule 2: single-claim, no loop.
 
     ADR-007: DB access scoped to project_id.
@@ -224,7 +244,6 @@ def run(terminal_id: str, project_id: str, *,
     """
     _sd = state_dir or _resolve_state_dir()
     _dd = dispatch_dir or _resolve_dispatch_dir()
-    _model = model or "kimi-k3"
 
     with get_connection(_sd) as conn:
         dispatch_id = claim_next_queued_dispatch(conn, terminal_id, project_id)
@@ -267,16 +286,11 @@ def run(terminal_id: str, project_id: str, *,
 
     instruction = prompt_path.read_text(encoding="utf-8")
     tp = bundle.get("target_profile") or {}
-    # AG-2p: whole bundle pairs win; partial/absent pairs retain the legacy fallback
-    # until producers guarantee whole pairs (AG-2c) and refusal follows (AG-2s).
-    provider = (tp.get("provider") or "kimi").lower().strip()
-    bundle_pair = "absent"
-    if tp.get("provider") and tp.get("model"):
-        bundle_pair, _model = "whole", tp["model"]
-    elif tp.get("provider") or tp.get("model"):
-        bundle_pair = "partial"
-        logger.warning("Dispatch %r missing target_profile.%s; retaining legacy pair",
-                       dispatch_id, "model" if tp.get("provider") else "provider")
+    try:
+        provider, _model, bundle_pair = _resolve_bundle_pair(tp, model, pool_id, project_id, dispatch_id)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        logger.error("Worker resolution refused for dispatch %r: %s", dispatch_id, exc)
+        return EXIT_DELIVERY_FAILED
     role: Optional[str] = tp.get("role") or None
     gate = (bundle.get("gate") or "").strip()
 
@@ -321,7 +335,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="VNX single-claim pool worker (ADR-018 Rule 2)")
     p.add_argument("--terminal-id", required=True)
     p.add_argument("--project-id", required=True)
-    p.add_argument("--pool-id", default=None)  # passed by pool_manager; reserved for future FM-4 scoping
+    p.add_argument("--pool-id", default="default")
     p.add_argument("--state-dir", default=None)
     p.add_argument("--dispatch-dir", default=None)
     p.add_argument("--model", default=None)
@@ -331,7 +345,7 @@ def main(argv=None) -> int:
     # The worker process owns its terminal lease for as long as it runs (ADR-042 §6).
     with _PoolLease(state_dir, a.project_id, a.terminal_id):
         return run(terminal_id=a.terminal_id, project_id=a.project_id,
-                   state_dir=state_dir, dispatch_dir=dispatch_dir, model=a.model)
+                   state_dir=state_dir, dispatch_dir=dispatch_dir, model=a.model, pool_id=a.pool_id)
 
 
 if __name__ == "__main__":

@@ -101,10 +101,11 @@ class TestBuildProviderCommand:
         cmd = build_provider_command(tc)
         assert cmd.startswith("codex")
 
-    def test_unknown_provider_defaults_to_claude(self):
+    def test_unknown_provider_refuses(self, caplog):
         tc = TerminalConfig("T1", "unknown_provider", "sonnet", "worker", "A")
-        cmd = build_provider_command(tc)
-        assert cmd.startswith("claude")
+        with pytest.raises(ValueError, match="Unsupported terminal provider"):
+            build_provider_command(tc)
+        assert "Unsupported terminal provider" in caplog.text
 
     def test_unified_command_for_reheal_and_fresh(self):
         """PR-3: Same function used for both re-heal and fresh start paths."""
