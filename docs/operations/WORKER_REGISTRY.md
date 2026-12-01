@@ -21,8 +21,14 @@ single shipped default; the former `.vnx/vnx_workers.default.yaml` location in
 ADR-013, ADR-018 and ADR-091 is historical. Copy the packaged file to the
 project's `.vnx/vnx_workers.yaml` to customize workers or pools.
 
-The legacy hardcoded fallback remains until AG-2d and emits a warning if both
-files are absent. A selected file that cannot be read or parsed raises instead
+There is no fallback in code. When a registry is needed and none exists,
+`resolve_worker` and the legacy loader raise `ValueError` starting with
+`worker_registry_missing`, naming both searched paths and how to restore the
+packaged default (reinstall the engine). Importing `worker_registry` never reads
+a registry; resolving, the first `WORKER_REGISTRY` access and importing
+`runtime_facade` do. A whole pair from the spec or terminal env needs no file.
+`dispatch_prepare.prepare` resolves nothing and refuses an empty model with
+`worker_model_unresolved`. A selected file that cannot be read or parsed raises instead
 of silently switching to another registry. AG-2a1 changes discovery only:
 worker roles, provider/model pairs, pools and registry callers are unchanged.
 

@@ -193,7 +193,8 @@ def test_runtime_uses_project_pair(runtime_project, start_path, path):
 @pytest.mark.parametrize("path,terminal", [
     ("vnx_start_runtime", "T1"), ("vnx_start_runtime", "T2"), ("vnx_start_runtime", "T3"),
     ("headless_dispatch_daemon", "T1"), ("headless_dispatch_daemon", "T2"),
-    ("pool_worker_runner", "pool"), ("dispatch_prepare", "T1"), ("door", "T1"),
+    ("headless_dispatch_daemon", "T3"), ("pool_worker_runner", "pool"), ("dispatch_prepare", "T1"),
+    ("door", "T1"), ("door", "T2"), ("door", "T3"), ("door", "pool"),
 ])
 @pytest.mark.parametrize("failure", ["missing", "invalid", "unreadable", "yaml", "null", "schema"])
 def test_start_paths_refuse_without_registry(runtime_project, start_path, monkeypatch, caplog, path, terminal, failure):
@@ -214,20 +215,44 @@ def test_start_paths_refuse_without_registry(runtime_project, start_path, monkey
         for worker in data["workers"]:
             worker["model"] = "unknown-model"
         write_registry(runtime_project, data)
+    reason = "worker_registry_missing" if failure == "missing" else ""
     if path == "dispatch_prepare":
+        # prepare() takes the resolved pair from its caller: it never supplies a model.
         with pytest.raises(TypeError, match="model"):
             start_path(path)
+        from dispatch_prepare import prepare
+        for empty in (None, "", " "):
+            with pytest.raises(ValueError, match="worker_model_unresolved"):
+                prepare(instruction="build", dispatch_id="runtime-test", model=empty)
+        assert "Prepare refused: worker_model_unresolved" in caplog.text
     elif path == "door":
-        result = _resolve_model(_make_spec(tmp_path=runtime_project),
-                                    RuntimeSnapshot(repo_root=runtime_project), True, [])
-        assert isinstance(result, Reject)
+        spec = _make_spec(tmp_path=runtime_project, target_slot=terminal)
+        result = _resolve_model(spec, RuntimeSnapshot(repo_root=runtime_project), True, [])
+        assert isinstance(result, Reject) and reason in result.reason
     else:
         if path == "vnx_start_runtime":
-            with pytest.raises((ValueError, OSError, yaml.YAMLError)):
+            with pytest.raises((ValueError, OSError, yaml.YAMLError), match=reason or None):
                 start_path(path, terminal)
         else:
             assert start_path(path, terminal) is None
-        assert any(r.levelname == "ERROR" and str(r.message) for r in caplog.records)
+        assert any(r.levelname == "ERROR" and reason in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("slot", ["T1", "T2", "T3", "pool"])
+@pytest.mark.parametrize("provider", list(Provider))
+def test_door_refuses_every_provider_without_registry(runtime_project, monkeypatch, slot, provider):
+    config = runtime_project / ".vnx/vnx_workers.yaml"
+    config.rename(config.with_suffix(".removed"))
+    monkeypatch.setattr(registry, "__file__", str(runtime_project / "worker_registry.py"))
+    for name in ("VNX_CODEX_MODEL", "VNX_KIMI_MODEL", "VNX_LITELLM_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    spec = _make_spec(tmp_path=runtime_project, target_slot=slot, provider=provider)
+    verdicts, _, model = _override_gate_and_effective_model(spec, provider == Provider.CLAUDE, {})
+    assert model == ""
+    assert any(v.severity == "blocking" and "worker_registry_missing" in v.message for v in verdicts)
+    plan = compile_plan(_make_vspec(tmp_path=runtime_project, target_slot=slot, provider=provider),
+                        replace(_healthy_snapshot(), repo_root=runtime_project))
+    assert isinstance(plan, Reject)
 
 
 @pytest.mark.parametrize("selection", ["argument", "bundle", "ambiguous"])

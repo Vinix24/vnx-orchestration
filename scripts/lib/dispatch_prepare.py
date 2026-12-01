@@ -19,12 +19,15 @@ lane-specific content (e.g. the tmux completion-protocol).
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
 _lib_dir = str(Path(__file__).resolve().parent)
 if _lib_dir not in sys.path:
     sys.path.insert(0, _lib_dir)
+
+logger = logging.getLogger(__name__)
 
 _WORKER_RULES_FOOTER_SENTINEL = "<!-- VNX-WORKER-RULES-FOOTER -->"
 
@@ -64,6 +67,11 @@ def prepare(
     Reuses existing injection seams from subprocess_dispatch_internals; does not
     duplicate enrichment logic. Both lanes call this when VNX_SHARED_PREPARE=1.
     """
+    if not isinstance(model, str) or not model.strip():
+        reason = f"worker_model_unresolved: dispatch {dispatch_id!r} has no resolved model ({model!r})"
+        logger.error("Prepare refused: %s", reason)
+        raise ValueError(reason)
+
     from subprocess_dispatch_internals.skill_injection import (
         _inject_permission_profile,
         _inject_skill_context,
