@@ -270,10 +270,10 @@ def generate_prevention_rule_suggestions(
     in ``refusals``. Evidence is the distinct dispatches behind the row, never
     ``occurrence_count``. A missing table/column raises ``sqlite3.OperationalError``.
     """
-    from project_scope import current_project_id
+    from project_scope import resolve_stamp_project_id
     from suggested_edit_targets import guard_target, role_target, REASON_NOT_ON_LIST
 
-    pid = project_id if project_id is not None else current_project_id()
+    pid = resolve_stamp_project_id(project_id)
     base = Path(root) if root is not None else PROJECT_ROOT
     cutoff = (datetime.now(tz=_UTC) - timedelta(days=max_age_days)).strftime("%Y-%m-%d")
 
@@ -372,6 +372,13 @@ def main():
         print(f"Database not found: {DB_PATH}", file=sys.stderr)
         return 1
 
+    from project_scope import TenantUnresolved, resolve_stamp_project_id
+    try:
+        project_id = resolve_stamp_project_id(db_path=DB_PATH)
+    except TenantUnresolved as exc:
+        print(f"Refused, nothing written: {exc}", file=sys.stderr)
+        return 1
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     since = (datetime.now() - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%d")
@@ -387,7 +394,7 @@ def main():
     all_suggestions.extend(generate_rule_suggestions(conn, since))
     refusals: dict = {}
     try:
-        all_suggestions.extend(generate_prevention_rule_suggestions(conn, refusals=refusals))
+        all_suggestions.extend(generate_prevention_rule_suggestions(conn, project_id, refusals=refusals))
     except sqlite3.OperationalError as exc:
         print(f"prevention rules not generated: {exc}", file=sys.stderr)
     all_suggestions.extend(generate_onetime_suggestions())

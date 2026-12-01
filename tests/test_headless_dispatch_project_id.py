@@ -79,12 +79,13 @@ class TestProjectIdWithEnvSet:
 
 
 class TestProjectIdWithEnvUnset:
-    """Dispatch stampers refuse; the legacy scope helper changes in AG-1z."""
+    """The scope helper and the dispatch stampers all refuse."""
 
-    def test_project_scope_returns_default(self):
+    def test_project_scope_refuses(self):
         os.environ.pop(ENV_KEY, None)
         ps, _, _ = _project_modules()
-        assert ps.current_project_id() == "vnx-dev"
+        with pytest.raises(ps.TenantUnresolved, match="vnx init"):
+            ps.current_project_id()
 
     def test_headless_dispatch_writer_matches_project_scope(self):
         os.environ.pop(ENV_KEY, None)
@@ -98,11 +99,9 @@ class TestProjectIdWithEnvUnset:
         with pytest.raises(ps.TenantUnresolved, match="vnx init"):
             pqm._get_project_id()
 
-    def test_all_three_stampers_agree_on_default(self):
+    def test_all_three_stampers_agree_on_refusal(self):
         os.environ.pop(ENV_KEY, None)
         ps, hdw, pqm = _project_modules()
-        scope_val = ps.current_project_id()
-        assert scope_val == "vnx-dev"
-        for stamper in (hdw, pqm):
+        for stamper in (ps.current_project_id, hdw._get_project_id, pqm._get_project_id):
             with pytest.raises(ps.TenantUnresolved, match="vnx init"):
-                stamper._get_project_id()
+                stamper()

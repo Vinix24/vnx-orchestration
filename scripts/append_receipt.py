@@ -20,7 +20,7 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 try:
     from vnx_paths import ensure_env
     from project_root import resolve_state_dir
-    from project_scope import current_project_id, resolve_stamp_project_id
+    from project_scope import resolve_stamp_project_id
     from quality_advisory import generate_quality_advisory, get_changed_files
     from cqs_calculator import calculate_cqs
     from receipt_provenance import enrich_receipt_provenance, validate_receipt_provenance
@@ -108,7 +108,6 @@ __all__ = [
     "_warn_if_review_gate_missing_dispatch_id",
     "append_receipt_payload",
     "calculate_cqs",
-    "current_project_id",
     "enrich_receipt_provenance",
     "ensure_env",
     "gate_events_file",

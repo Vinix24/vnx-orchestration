@@ -1371,8 +1371,9 @@ class TestApplySuggestedEdits:
         assert _parse_ids("") == []
         assert _parse_ids("a,b") == []
 
-    def test_accept_edits(self):
+    def test_accept_edits(self, monkeypatch):
         """An edit without a guarded target is not staged: accept refuses it and it stays pending (D3c)."""
+        monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")  # the mock state dir names no tenant
         data = {
             "generated_at": "2026-03-03T00:00:00Z",
             "edits": [

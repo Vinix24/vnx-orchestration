@@ -7,8 +7,7 @@ write those tables so multi-tenant data is partitioned at runtime even
 though the schema is still shared.
 
 Coverage:
-  A. ``current_project_id()`` defaults to ``vnx-dev`` when ``VNX_PROJECT_ID``
-     is unset.
+  A. ``current_project_id()`` refuses when ``VNX_PROJECT_ID`` is unset.
   B. ``current_project_id()`` honours an explicit ``VNX_PROJECT_ID``.
   C. Writers stamp ``project_id`` on the rows they create.
   D. The tenant filter has no opt-out: the deleted ``VNX_PROJECT_FILTER=0``
@@ -35,8 +34,8 @@ for _p in (_SCRIPTS_LIB, _SCRIPTS_DIR):
 
 import project_scope  # noqa: E402
 from project_scope import (  # noqa: E402
-    DEFAULT_PROJECT,
     ENV_VAR,
+    TenantUnresolved,
     current_project_id,
     project_filter_enabled,
 )
@@ -177,9 +176,10 @@ def _seed_pattern(
 # A + B — current_project_id() resolution
 # ---------------------------------------------------------------------------
 
-def test_case_a_default_when_env_unset():
+def test_case_a_refuses_when_env_unset():
     with _env(**{ENV_VAR: None}):
-        assert current_project_id() == DEFAULT_PROJECT == "vnx-dev"
+        with pytest.raises(TenantUnresolved):
+            current_project_id()
 
 
 def test_case_b_explicit_env_var():
