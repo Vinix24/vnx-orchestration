@@ -38,6 +38,7 @@ from daily_metrics.github_fetch import (
     parse_timestamp,
 )
 from daily_metrics.metric import ScalarMetric
+from daily_metrics.sources import ci_attempts
 
 SOURCE = "daily_metrics.sources.ci"
 CI_DURATION = "ci_duration_seconds_median"
@@ -155,20 +156,50 @@ def _number(row: dict[str, Any]) -> int | None:
     return number if isinstance(number, int) and not isinstance(number, bool) else None
 
 
+def _repair_rounds(ctx: CollectContext, population: MergedPopulation | None,
+                   failure: str | None) -> ScalarMetric:
+    """The repair-round rate over the day's merged PRs, unknown when that population is."""
+    source = ci_attempts.SOURCE
+    size = len(population.rows) if population else 0
+    if failure is not None:
+        details = {"population": _population_details(population)} if population else {}
+        return ScalarMetric(value=None, source=source, unknown_reason=failure,
+                            sample_size=size, details=details)
+    numbers = [_number(row) for row in population.rows]
+    if None in numbers:
+        return ScalarMetric(value=None, source=source, sample_size=size,
+                            unknown_reason=f"repair_round_unnumbered_prs_{numbers.count(None)}")
+    return ci_attempts.repair_rounds(ctx.project_id, ctx.day, numbers)
+
+
 def collect(ctx: CollectContext) -> dict[str, ScalarMetric]:
-    """The CI-duration record for ``ctx.day`` (decision 22)."""
+    """The merged-PR CI duration (decision 22) and the ADR-097 attempt metrics for ``ctx.day``."""
+    population: MergedPopulation | None = None
+    failure: str | None = None
     try:
         project_root = ctx.project_root()
     except Exception as exc:  # vnx-silent-except: an unavailable checkout is a named unknown
-        return {CI_DURATION: _unknown(GH_FAILED, error=f"{type(exc).__name__}: {exc}")}
-    population = fetch_merged(ctx.day, ctx.day, project_root=project_root, now=ctx.now)
+        duration = _unknown(GH_FAILED, error=f"{type(exc).__name__}: {exc}")
+        failure = GH_FAILED
+    else:
+        population = fetch_merged(ctx.day, ctx.day, project_root=project_root, now=ctx.now)
+        duration = _duration(population, project_root)
+        failure = (TRUNCATED_FETCH if population.truncated else GH_FAILED if population.error is not None
+                   else NO_MERGES_ON_DAY if not population.rows else None)
+    metrics = {CI_DURATION: duration}
+    metrics.update(ci_attempts.attempt_metrics(ctx.project_id, ctx.day))
+    metrics[ci_attempts.REPAIR_ROUNDS] = _repair_rounds(ctx, population, failure)
+    return metrics
+
+
+def _duration(population: MergedPopulation, project_root: Path) -> ScalarMetric:
     if population.truncated:
-        return {CI_DURATION: _unknown(TRUNCATED_FETCH, population)}
+        return _unknown(TRUNCATED_FETCH, population)
     if population.error is not None:
         # Fail-closed: every fetch error is unknown, and the code stays in details.
-        return {CI_DURATION: _unknown(GH_FAILED, population)}
+        return _unknown(GH_FAILED, population)
     if not population.rows:
-        return {CI_DURATION: _unknown(NO_MERGES_ON_DAY, population)}
+        return _unknown(NO_MERGES_ON_DAY, population)
 
     durations: list[float] = []
     unreadable: list[int] = []  # rows whose number is usable enough to list
@@ -194,12 +225,11 @@ def collect(ctx: CollectContext) -> dict[str, ScalarMetric]:
 
     if unreadable_rows:
         reason = f"{UNREADABLE_PREFIX}{unreadable_rows}_prs"
-        return {CI_DURATION: _unknown(
+        return _unknown(
             reason, population, unreadable=sorted(unreadable), no_run=sorted(no_run),
-            unreadable_rows_without_number=unreadable_without_number or None)}
+            unreadable_rows_without_number=unreadable_without_number or None)
     if not durations:
-        return {CI_DURATION: _unknown(NO_RUNS_ON_ANY_HEAD, population,
-                                      no_run=sorted(no_run))}
+        return _unknown(NO_RUNS_ON_ANY_HEAD, population, no_run=sorted(no_run))
     details: dict[str, Any] = {
         "population": _population_details(population),
         "samples": durations[:SAMPLES_CAP], "p75": baseline.quantile(durations, 0.75),
@@ -207,5 +237,5 @@ def collect(ctx: CollectContext) -> dict[str, ScalarMetric]:
     }
     if len(durations) > SAMPLES_CAP:
         details["samples_truncated"] = True
-    return {CI_DURATION: ScalarMetric(value=baseline.quantile(durations, 0.5), source=SOURCE,
-                                      sample_size=len(durations), details=details)}
+    return ScalarMetric(value=baseline.quantile(durations, 0.5), source=SOURCE,
+                        sample_size=len(durations), details=details)

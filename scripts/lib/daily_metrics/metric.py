@@ -1,4 +1,4 @@
-"""The metric contract: ten ids, a scalar and a keyed record, and day status.
+"""The metric contract: sixteen ids, a scalar and a keyed record, and day status.
 
 Missing is unknown, never 0. A record whose ``value`` is ``None`` carries an
 ``unknown_reason``; there is no path that turns ``None`` into ``0.0``.
@@ -15,6 +15,9 @@ REQUIRED: frozenset[str] = frozenset({
     "rounds_per_pr", "ci_duration_seconds_median", "gate_duration_seconds_by_seat",
     "silence_windows_over_30m", "operator_wait_hours", "cost_per_merged_pr_usd",
     "merges_without_receipt_count",
+    # ADR-097 section 4: attempt metrics (M4a), next to the merged-PR ci_duration one.
+    "ci_attempt_wall_seconds_p50", "ci_attempt_wall_seconds_p90", "ci_critical_path_job_share",
+    "ci_red_share", "ci_retry_pass_share", "ci_red_repair_rounds_per_merged_pr",
 })
 KEYED: frozenset[str] = frozenset({"gate_duration_seconds_by_seat"})
 

@@ -73,6 +73,33 @@ coverage because the four-part attempt identity is proven. Malformed association
 remain blocking. Unknown observations outside the catch-up window remain unknown;
 collecting their settled window explicitly is required to retry them.
 
+## CI attempt metrics (ADR-097 section 4)
+
+`sources/ci.py` publishes six ids next to the unchanged merged-PR `ci_duration_seconds_median`;
+`sources/ci_attempts.py` computes them. They are attempt metrics, a different population.
+Population: the attempts of `state/ci_runs.ndjson` whose UTC `day` is the collected day
+(`pull_request`, `completed`). Each record has `source`, `sample_size` and the population and
+its unknown coverage in `details`. A field an attempt does not know, which the metric needs,
+makes the value `None` with a reason; the partial figures stay in `details`.
+
+| Id | Definition | Unknown reasons |
+|---|---|---|
+| `ci_attempt_wall_seconds_p50`, `_p90` | `wall_seconds` over green first attempts (`success`, `run_attempt == 1`) | `wall_unknown_for_<n>_attempts`, `no_green_first_attempts` |
+| `ci_critical_path_job_share` | share of the job most often the critical path (tie: the name that sorts first, in `details.job`) | `critical_path_unknown_for_<n>_attempts` |
+| `ci_red_share` | `failure` and `timed_out` over completed attempts; other conclusions in `details.other_conclusions` | `conclusion_unknown_for_<n>_attempts` (any unknown conclusion) |
+| `ci_retry_pass_share` | attempts with a confirmed `retry_pass_tests` id over completed attempts | `retry_pass_unknown_for_<n>_attempts` |
+| `ci_red_repair_rounds_per_merged_pr` | dispatches `<dlv>-rN` of the day's merged PRs fired after a red head with every review seat present and none FAIL, per merged PR | `repair_round_unattributed_<n>`, `dispatch_records_missing`, `dispatch_records_unreadable` |
+
+Every id also gives `ci_runs_missing`, `ci_runs_unreadable`, `ci_runs_incomplete` (the
+`ci_runs` beacon marks the day incomplete) or `no_ci_attempts_on_day`; the repair metric
+also the merged-PR population reasons. A repair round is tied to the latest head of its
+PR whose attempts had completed before the fire time (dispatch receipt `dispatch_started`,
+else `dispatches.created_at`); a round without such a head, or without complete seat
+evidence, is listed in `details.unknown_rounds`. A round whose PR no dispatch record names
+is listed in `details.rounds_without_pr` and does not block. `baseline_7d` uses the
+existing 7-day window: pooled quantiles for the wall times, the mean of day values for the
+rest.
+
 ## Entry points
 
 [`scripts/lib/daily_metrics/collect.py::collect_day`](../../scripts/lib/daily_metrics/collect.py), [`scripts/daily_metrics.py::_run_daily`](../../scripts/daily_metrics.py).
