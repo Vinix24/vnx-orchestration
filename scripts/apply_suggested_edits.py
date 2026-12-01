@@ -292,8 +292,9 @@ def _now_z() -> str:
 
 
 def _project_id() -> str:
-    from project_scope import current_project_id
-    return current_project_id()
+    """The tenant that owns this state dir; raises TenantUnresolved rather than guess."""
+    from project_scope import resolve_stamp_project_id
+    return resolve_stamp_project_id(db_path=STATE_DIR / "quality_intelligence.db")
 
 
 def _stage_one(edit: dict, project_id: str):
@@ -716,6 +717,15 @@ def main():
 
     args = parser.parse_args()
 
+    from project_scope import TenantUnresolved
+    try:
+        return _run_command(parser, args)
+    except TenantUnresolved as exc:
+        print(f"{Colors.RED}Refused: {exc}{Colors.RESET}", file=sys.stderr)
+        return 1
+
+
+def _run_command(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if not args.command:
         parser.print_help()
         return 1

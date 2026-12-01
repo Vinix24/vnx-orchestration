@@ -142,10 +142,6 @@ a31cf1138573bd69	scripts/lib/migrations/apply_0031.py	vnx-dev	1	frozen_migration
 243ebead13135458	scripts/lib/pattern_dedup.py	vnx-dev	1	legacy_tenant_reader	Comment on the table default 'vnx-dev' of migration 0010 that a tenant-blind write would hit; prose	
 bf9402960b1521da	scripts/lib/project_id_migration.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 ebd617fc17ba1e2e	scripts/lib/project_id_migration.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
-544bfe4f836bbeae	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	Docstring documents the 'vnx-dev' default of current_project_id(); reword with the fix	AG-1
-68a0519421a3db82	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	Docstring contrasts resolve_stamp_project_id with the vnx-dev-degrading current_project_id(); reword with the fix	AG-1
-c1021c6076e9d0e1	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	Docstring documents the 'vnx-dev' default of current_project_id(); reword with the fix	AG-1
-c1fe867782fad0d7	scripts/lib/project_scope.py	vnx-dev	1	te_repareren	DEFAULT_PROJECT constant is what current_project_id() returns when VNX_PROJECT_ID is unset	AG-1
 6b6adbe801e52656	scripts/lib/provider_dispatch.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 93016fa240fbc390	scripts/lib/receipt_provenance.py	vnx-dev	1	legacy_tenant_reader	Reader of a legacy DB without a project_id column: rows there belong to the pre-tenant vnx-dev store	
 0480dc1c25b282b5	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
@@ -301,7 +297,6 @@ c1f1fa66037f4d47	scripts/lib/guard_check.py	vnx-dev	1	te_repareren	Hook guard id
 3558737bf1f8ce11	scripts/lib/operator_queue_dream_analyzer.py	vnx-dev	1	te_repareren	Fleet routing of the dream analyzer labels and opens points in the vnx-dev ledger, the fabric source project	AG-5
 179943baf5316da7	scripts/lib/operator_steering_source.py	salesminds	1	legacy_tenant_reader	Deny-list of project slug parts the steering source never reads; the operator account name is the pattern it excludes	
 22cf1a54c136a06b	scripts/lib/project_id_migration.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-137c566c663863e4	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 9a82b091f668cf21	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 f1a53801c6172a31	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 af34b1bc644bdef5	scripts/lib/provider_dispatch.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	

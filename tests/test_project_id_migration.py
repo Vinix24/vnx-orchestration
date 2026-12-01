@@ -6,7 +6,7 @@ Coverage:
   C. Re-run migration on an already-migrated DB → no-op
   D. NOT NULL constraint is enforced at INSERT time
   E. project_id index exists after migration
-  F. ``current_project_id()`` reads the env var or defaults
+  F. ``current_project_id()`` reads the env var or refuses
   G. Schema version bumped to v10 (runtime) / 8.3.0-project-id (qi)
   H. Cross-DB single-runner: tables not present in a DB are silently skipped
 """
@@ -36,8 +36,8 @@ from project_id_migration import (  # noqa: E402
     run_runtime_coordination_migration,
 )
 from project_scope import (  # noqa: E402
-    DEFAULT_PROJECT,
     ENV_VAR,
+    TenantUnresolved,
     current_project_id,
     scoped_query,
 )
@@ -289,12 +289,13 @@ def test_qi_indexes_created(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Case F: current_project_id() reads env or defaults
+# Case F: current_project_id() reads env or refuses
 # ---------------------------------------------------------------------------
 
-def test_current_project_id_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_current_project_id_unset_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(ENV_VAR, raising=False)
-    assert current_project_id() == DEFAULT_PROJECT
+    with pytest.raises(TenantUnresolved):
+        current_project_id()
 
 
 def test_current_project_id_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:

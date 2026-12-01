@@ -423,7 +423,6 @@ def test_skip_enrichment_true_still_emits_dispatch_register(tmp_path, ar):
          patch.object(ar, "get_changed_files", return_value=[]), \
          patch.object(ar, "calculate_cqs", return_value=None), \
          patch.object(ar, "resolve_state_dir", return_value=Path("/tmp/fake_state")), \
-         patch.object(ar, "current_project_id", return_value="vnx-dev"), \
          patch.object(ar, "_register_quality_open_items", return_value=0), \
          patch.object(ar, "_update_confidence_from_receipt"), \
          patch.object(ar, "_maybe_trigger_state_rebuild"), \
@@ -468,7 +467,6 @@ def test_skip_enrichment_false_emits_exactly_once(tmp_path, ar):
          patch.object(ar, "get_changed_files", return_value=[]), \
          patch.object(ar, "calculate_cqs", return_value=None), \
          patch.object(ar, "resolve_state_dir", return_value=Path("/tmp/fake_state")), \
-         patch.object(ar, "current_project_id", return_value="vnx-dev"), \
          patch.object(ar, "_register_quality_open_items", return_value=0), \
          patch.object(ar, "_update_confidence_from_receipt"), \
          patch.object(ar, "_maybe_trigger_state_rebuild"), \

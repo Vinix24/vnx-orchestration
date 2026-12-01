@@ -9,7 +9,7 @@ Usage::
 
     from project_scope import current_project_id, scoped_query
 
-    pid = current_project_id()                          # 'vnx-dev' default
+    pid = current_project_id()                          # needs VNX_PROJECT_ID
     sql = "SELECT * FROM success_patterns WHERE 1=1"
     sql = scoped_query(sql)                             # opt-in filter
 
@@ -33,7 +33,6 @@ from pathlib import Path
 
 from vnx_ids import PROJECT_ID_RE as _PROJECT_ID_RE
 
-DEFAULT_PROJECT = "vnx-dev"
 ENV_VAR = "VNX_PROJECT_ID"
 
 
@@ -47,16 +46,19 @@ def _validate(project_id: str) -> str:
 
 
 def current_project_id() -> str:
-    """Resolve the current project_id from ``VNX_PROJECT_ID`` env or default.
+    """Resolve the current project_id from the ``VNX_PROJECT_ID`` env var.
 
-    Returns ``'vnx-dev'`` when the env var is unset or empty. Raises
-    ``ValueError`` when the env var is set to a value that violates the
-    allowlist regex (Phase 0 contract: identity is attribution, not auth —
-    but bad ids are still rejected loudly so cross-project bleed is visible).
+    Raises :class:`TenantUnresolved` when the env var is unset or empty, and
+    ``ValueError`` when it is set to a value that violates the allowlist regex
+    (identity is attribution, not auth, but bad ids are still rejected loudly
+    so cross-project bleed is visible).
     """
     raw = os.environ.get(ENV_VAR)
     if not raw:
-        return DEFAULT_PROJECT
+        raise TenantUnresolved(
+            f"no project_id: {ENV_VAR} is unset or empty. "
+            f"Set {ENV_VAR} or run `vnx init` in the project."
+        )
     return _validate(raw)
 
 
@@ -67,8 +69,8 @@ class TenantUnresolved(RuntimeError):
     Fail-closed contract (ADR-007 amendment 2026-06-24, QI-write-tier): callers
     in the DB-table write regime (``dispatch_metadata``, ``adrs``) catch this,
     log at ERROR + skip the write — they never stamp a contaminating ``vnx-dev``
-    default onto a non-vnx-dev store. Unlike :func:`current_project_id`, which
-    degrades to ``'vnx-dev'`` on an unset env, this path refuses to guess.
+    default onto another tenant's store. :func:`current_project_id` raises this too
+    when ``VNX_PROJECT_ID`` is unset: no path guesses a tenant.
     """
 
 
@@ -130,7 +132,7 @@ def resolve_stamp_project_id(
 def project_filter_enabled() -> bool:
     """Return True when per-project filtering should be applied to reads.
 
-    Always True: selectors restrict reads to ``current_project_id()``. The
+    Always True: selectors restrict reads to the resolved tenant. The
     environment switch that turned the filter off is gone (config-een-oppervlak
     N5); multi-tenant safety has no opt-out.
     """
