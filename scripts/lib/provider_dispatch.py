@@ -1604,9 +1604,9 @@ def _resolve_receipt_role(args: argparse.Namespace, state_dir: Path) -> str:
     The identity imports stay lazy: this runs once per receipt, not per import.
     """
     try:
-        from dispatch_identity import resolve_effective_role  # noqa: PLC0415
+        from dispatch_identity import normalize_role, resolve_effective_role
         _project_id = vars(args).get("project_id")
-        if not _project_id:
+        if not _project_id and not normalize_role(getattr(args, "role", None)):
             from dispatch_cli import _resolve_project_id  # noqa: PLC0415
             _project_id = _resolve_project_id()
         return resolve_effective_role(

@@ -29,6 +29,9 @@ def test_no_source_refuses_and_counts(tmp_path, caplog):
     record = json.loads((tmp_path / "counters/skip_metrics.ndjson").read_text())
     assert (record["context"], record["reason"]) == ("door", "project_id_unresolved")
     assert not (tmp_path / ".vnx-data/vnx-dev").exists()
+    from argparse import Namespace
+    from provider_dispatch import _resolve_receipt_role
+    assert _resolve_receipt_role(Namespace(role="backend-developer", dispatch_id="ag1f1-role"), tmp_path) == "backend-developer"
 
 
 @pytest.mark.parametrize("source", ["explicit", "env", "marker", "store"])

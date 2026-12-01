@@ -234,7 +234,7 @@ def _run_envelope_govern(tmp_path, *, instruction, role):
     return receipt
 
 
-def test_envelope_receipt_stamps_role_applied_true(tmp_path, receipt_project):
+def test_envelope_receipt_stamps_role_applied_true(tmp_path):
     """When the resolved role source IS in the enriched instruction, the receipt
     stamps role_applied=True + role_tier='agents'."""
     role_body = (REPO_ROOT / "agents" / "quality-engineer" / "CLAUDE.md").read_text()
@@ -248,7 +248,7 @@ def test_envelope_receipt_stamps_role_applied_true(tmp_path, receipt_project):
     assert receipt.get("role_not_applied_reason") is None
 
 
-def test_envelope_receipt_stamps_role_applied_false(tmp_path, receipt_project):
+def test_envelope_receipt_stamps_role_applied_false(tmp_path):
     """When the resolved role source is absent from the enriched instruction, the
     receipt stamps role_applied=False + role_tier + role_not_applied_reason."""
     receipt = _run_envelope_govern(

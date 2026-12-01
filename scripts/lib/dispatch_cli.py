@@ -90,6 +90,7 @@ from runtime_coordination import (  # noqa: E402
 from runtime_state_machine import _PROJECT_ID_UNSET, _dispatch_row, _resolve_project_scope
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 from project_id_refusals import record_project_id_refusal
+from vnx_paths import resolve_central_data_dir
 
 
 class _InvariantViolation(Exception):
@@ -125,7 +126,7 @@ def _resolve_data_dir(project_id: "str | None" = None) -> Path:
     explicit_val = os.environ.get("VNX_DATA_DIR", "")
     if explicit_flag and explicit_val:
         return Path(explicit_val).resolve()
-    return Path.home() / ".vnx-data" / pid
+    return resolve_central_data_dir(pid)
 
 
 def _resolve_project_id(explicit: "str | None" = None) -> str:

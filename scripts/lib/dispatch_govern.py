@@ -95,10 +95,10 @@ def _resolve_govern_role(spec: "GovernSpec") -> str:
     identity join.
     """
     try:
-        from dispatch_identity import resolve_effective_role  # noqa: PLC0415
+        from dispatch_identity import normalize_role, resolve_effective_role
         from dispatch_cli import _resolve_project_id  # noqa: PLC0415
         return resolve_effective_role(
-            spec.role, spec.dispatch_id, _resolve_project_id(), state_dir=spec.state_dir,
+            spec.role, spec.dispatch_id, "" if normalize_role(spec.role) else _resolve_project_id(), state_dir=spec.state_dir,
         )
     except Exception:  # noqa: BLE001 — identity join is fail-open
         logger.debug(
