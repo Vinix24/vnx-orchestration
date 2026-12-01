@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3">
+    <testcase classname="test_sample" name="test_flaky" time="0.2"><rerunFailure message="assert False">first try</rerunFailure></testcase>
+    <testcase classname="test_sample" name="test_bad" time="0.1"><rerunFailure message="assert False">first try</rerunFailure><failure message="assert False">last try</failure></testcase>
+    <testcase classname="test_sample" name="test_ok" time="0.1" />
+  </testsuite>
+</testsuites>

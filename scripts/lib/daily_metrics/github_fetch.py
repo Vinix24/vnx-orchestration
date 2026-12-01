@@ -58,13 +58,21 @@ def parse_timestamp(value: Any) -> datetime | None:
         return None
     return stamp.astimezone(timezone.utc)
 
-def _default_runner(args: Sequence[str], cwd: Path) -> tuple:
+def _default_runner(args: Sequence[str], cwd: Path, *, text: bool = True) -> tuple:
     try:
         done = subprocess.run(list(args), cwd=str(cwd), capture_output=True,
-                              text=True, timeout=GH_TIMEOUT_SECONDS)
+                              text=text, timeout=GH_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001 - a failed launch is data, not a crash
         return None, "", f"{type(exc).__name__}: {str(exc)[:120]}"
     return done.returncode, done.stdout, done.stderr
+
+def _binary_runner(args: Sequence[str], cwd: Path) -> tuple:
+    """``_default_runner`` with stdout kept as bytes, for artifact zips."""
+    code, stdout, stderr = _default_runner(args, cwd, text=False)
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", "replace")
+    return code, stdout, stderr
+
 
 def _halves(start: datetime, end: datetime) -> tuple | None:
     first, last = int(start.timestamp()), int(end.timestamp())
@@ -174,8 +182,10 @@ class RunReader:
             raise ValueError("VNX_CI_RECORD_MAX_CALLS must be a positive integer")
         self.root, self.maximum = root, maximum
         self.runner, self.calls, self.stopped = runner or _default_runner, 0, None
+        self.binary_runner = runner or _binary_runner
 
-    def read(self, args, *, reserve=0):
+    def _call(self, runner, args, reserve):
+        """One budgeted ``gh`` call; returns stdout only on a positive zero exit."""
         if self.stopped is None and self.calls >= self.maximum:
             self.stopped = "call_budget_exhausted"
         if self.stopped:
@@ -184,13 +194,24 @@ class RunReader:
             raise RunReadFailure("call_budget_exhausted")  # Discovery cannot spend hydration's reserve.
         self.calls += 1
         try:
-            code, stdout, stderr = self.runner(["gh", *args], cwd=self.root)
+            code, stdout, stderr = runner(["gh", *args], cwd=self.root)
         except Exception as exc:
             raise RunReadFailure("source_missing") from exc
         if type(code) is not int or code != 0:
             if isinstance(stderr, str) and any(s in stderr.lower() for s in ("rate limit", "http 429")):
                 self.stopped = "rate_limited"
             raise RunReadFailure(self.stopped or "source_missing")
+        return stdout
+
+    def download(self, endpoint):
+        """The raw bytes of an artifact zip, on the same budget as every other call."""
+        data = self._call(self.binary_runner, ["api", endpoint], 0)
+        if not isinstance(data, bytes) or not data:
+            raise RunReadFailure("source_invalid")
+        return data
+
+    def read(self, args, *, reserve=0):
+        stdout = self._call(self.runner, args, reserve)
         try:
             data = json.loads(stdout)
         except (ValueError, TypeError) as exc:

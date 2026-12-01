@@ -29,18 +29,34 @@ The top-level reason is the strongest actual blocking cause, in descending order
 `rate_limited`, `call_budget_exhausted`, `source_invalid`, `source_missing`.
 A rate-limited initial repository lookup also reports `rate_limited` in the failing beacon.
 
-Each validated line has six field wrappers. Test fields remain `junit_not_configured`
-without `VNX_CI_JUNIT_ARTIFACT`; configured artifacts remain `source_missing` naming
-the artifact and M3b reader. A budget/rate stop makes all six fields unknown for
+Each validated line has six field wrappers. Test fields are `junit_not_configured`
+without `VNX_CI_JUNIT_ARTIFACT`. With it, `sources/ci_junit.py` reads the artifact with
+that exact name for each attempt, on the same call budget. GitHub lists artifacts per run
+without an attempt number, so one belongs to an attempt only when run id and head match
+and it was created between that attempt's `run_started_at` and `updated_at`. No artifact
+of that name is `junit_artifact_missing`; none, several or a doubtful one for this attempt
+is `junit_attempt_unverified`; a failed download, expired artifact, broken zip or
+unsupported XML is `junit_unreadable`. Every `*.xml` in the zip is read. A DOCTYPE, a
+suite-level failure, a count without matching testcases, an unknown testcase child or a
+zip without testcases is unreadable. Test ids are `classname::name` (`file::name` without
+a classname). `retry_pass_tests` joins tests that failed in an earlier attempt and passed
+here with passing testcases carrying `flakyFailure`, `flakyError`, `rerunFailure` or
+`rerunError`; retry attributes or properties are not recognised. Earlier results come
+from the ledger or are read again; if any is unavailable the field is
+`retry_history_unavailable` and its source lists the ids already observed. `junit_unknown`
+in the beacon details names each unknown test field written or rebuilt that night. A budget/rate stop makes all six fields unknown for
 identified completed attempts, including when the stop occurs during the PR lookup
 after the attempt and its jobs were read. Unresolved Actions fields (including transient read
 failures and records written by the earlier writer) are retried inside the catch-up
 window; they remain issues/skipped attempts with a failing beacon until resolved.
 Lines remain immutable, but one complete Actions observation may supersede an
-unresolved observation with the same repository/project/run/attempt identity. Readers
-must use `existing_records`: the latest complete Actions observation wins, unresolved
-observations cannot replace it, and an identity counts once. JUnit unknowns await M3b
-and do not cause Actions rereads. Ledger readers must hold a shared `flock`;
+unresolved observation with the same repository/project/run/attempt identity. The test
+reasons `source_missing`, `source_invalid`, `junit_unreadable` and
+`retry_history_unavailable` are retried too; `junit_not_configured`,
+`junit_artifact_missing` and `junit_attempt_unverified` are final. A successor never
+loses a known field; one that is itself unresolved must have complete Actions fields and
+resolve more than the line it replaces. Readers must use `existing_records`, which
+applies this rule and counts an identity once. Ledger readers must hold a shared `flock`;
 writers hold its exclusive lock across validation, deduplication and append, including
 short writes. A corrupt/partial existing line blocks further appends visibly.
 When GitHub omits a PR association, the writer paginates the commit-associated PR

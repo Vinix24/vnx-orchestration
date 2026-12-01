@@ -14,6 +14,7 @@ from pathlib import Path
 
 from daily_metrics import days
 from daily_metrics.github_fetch import RunReader, RunReadFailure, parse_timestamp
+from daily_metrics.sources.ci_junit import STOP_REASONS, JUnitReader
 from health_beacon import HealthBeacon
 from vnx_paths import resolve_central_data_dir
 
@@ -27,6 +28,8 @@ REPOSITORY = r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9_][\w.-]*"
 # GitHub allows reruns for 30 days after creation:
 # https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/re-running-workflows-and-jobs
 RERUN_HORIZON_DAYS = 30
+# Test reasons a later night can still resolve (a failed read); absence and unverified are final.
+OPEN_TEST_REASONS = {"source_missing", "source_invalid", "junit_unreadable", "retry_history_unavailable"}
 REASON_PRIORITY = ("rate_limited", "call_budget_exhausted", "source_invalid", "source_missing")
 
 def positive(value):
@@ -35,10 +38,22 @@ def positive(value):
 def identity(record):
     return tuple(record[k] for k in ("repository", "project_id", "run_id", "run_attempt"))
 
-def retryable(record):
-    """Validated observations with unresolved Actions evidence are not final; JUnit is M3b."""
+def actions_open(record):
     return record.get("pr_id_unknown_reason") == "source_invalid" or any(
         record[name]["unknown_reason"] is not None for name in FIELDS[:4])
+
+def retryable(record):
+    """Validated observations with unresolved Actions or JUnit evidence are not final."""
+    return actions_open(record) or any(
+        record[name]["unknown_reason"] in OPEN_TEST_REASONS for name in FIELDS[4:])
+
+def supersedes(new, old):
+    """A successor never loses a known field, and an unresolved one must add evidence."""
+    had = {name for name in FIELDS if old[name]["value"] is not None}
+    has = {name for name in FIELDS if new[name]["value"] is not None}
+    if not retryable(old) or not had <= has:
+        return False
+    return not retryable(new) or (not actions_open(new) and (actions_open(old) or had < has))
 
 def validate_record(record):
     """Strict ci_run/1 validation, including every wrapper; raises ValueError."""
@@ -105,12 +120,12 @@ def append_records(path, records):
                 existing = json.loads(line)
                 validate_record(existing)
                 key = identity(existing)
-                if key not in seen or not retryable(existing) or retryable(seen[key]):
+                if key not in seen or supersedes(existing, seen[key]):
                     seen[key] = existing
         written = 0
         for record in records:
             key = identity(record)
-            if key in seen and (not retryable(seen[key]) or retryable(record)):
+            if key in seen and not supersedes(record, seen[key]):
                 continue
             data = (json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n").encode()
             append_line(fd, data)
@@ -150,7 +165,7 @@ def existing_records(path):
             record = json.loads(line)
             validate_record(record)
             key = identity(record)
-            if key not in records or not retryable(record) or retryable(records[key]):
+            if key not in records or supersedes(record, records[key]):
                 records[key] = record
         return records
 
@@ -196,7 +211,7 @@ def job_fields(row, jobs, source, error):
         critical["value"] = {"id": chosen["id"], "name": chosen["name"]}
     return queue, critical
 
-def make_record(project, repo, row, now, source, jobs, error, artifact):
+def make_record(project, repo, row, now, source, jobs, error, artifact, tests=None):
     prs = row.get("pull_requests")
     pr = prs[0].get("number") if isinstance(prs, list) and len(prs) == 1 and isinstance(prs[0], dict) else None
     pr_reason = None if positive(pr) else "source_missing" if prs in (None, []) else "source_invalid"
@@ -214,10 +229,12 @@ def make_record(project, repo, row, now, source, jobs, error, artifact):
     record["conclusion"] = wrapper(source + " conclusion", value if known else None,
                                     None if known else "source_missing" if value in (None, "") else "source_invalid")
     record["queue_seconds"], record["critical_path_job"] = job_fields(row, jobs, source + "/jobs", error)
-    for name in FIELDS[4:]:
-        record[name] = wrapper(source + f" artifact={artifact!r}; reader=M3b",
-                               reason="source_missing" if artifact else "junit_not_configured")
-    if error in {"rate_limited", "call_budget_exhausted"}:
+    if tests is None:  # No artifact name, or the attempt was not readable enough to look.
+        unread = wrapper(source + f" artifact={artifact!r} not read",
+                         reason=(error or "source_missing") if artifact else "junit_not_configured")
+        tests = unread, dict(unread)
+    record["failed_tests"], record["retry_pass_tests"] = tests
+    if error in STOP_REASONS:
         for name in FIELDS:
             record[name] = wrapper(record[name]["source"], reason=error)
     validate_record(record)
@@ -331,7 +348,8 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
         issues.append(error)
     attempts = discover_attempts(reader, project_id, repo, rows, from_day, to_day,
                                  {name.strip() for name in workflows.split(",") if name.strip()}, issues, skipped, existing)
-    identified = 0
+    junit = JUnitReader(reader, repo, project_id, artifact, existing) if artifact else None
+    identified, junit_unknown = 0, []
     for row, source, read_error in attempts:
         identified += 1
         if source is None:
@@ -347,14 +365,26 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
             error = str(exc)
             issues.append(f"{exc}: {source}: PR association")
             skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error})
-            if error not in {"rate_limited", "call_budget_exhausted"}:
+            if error not in STOP_REASONS:
                 continue
+        tests = None
+        if junit and not read_error and error not in STOP_REASONS:
+            try:
+                tests = junit.fields(row)
+            except RunReadFailure as exc:
+                error = str(exc)
+                issues.append(f"{error}: {source}: JUnit")
+                skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error})
         try:
-            record = make_record(project_id, repo, row, now, source, jobs, read_error or error, artifact)
+            record = make_record(project_id, repo, row, now, source, jobs, read_error or error, artifact, tests)
             if read_error:
-                for name in FIELDS[:4]:
+                for name in FIELDS if artifact else FIELDS[:4]:
                     record[name] = wrapper(record[name]["source"], reason=read_error)
             records.append(record)
+            junit_unknown.extend(
+                {"run_id": record["run_id"], "run_attempt": record["run_attempt"], "field": name,
+                 "reason": record[name]["unknown_reason"]} for name in FIELDS[4:]
+                if record[name]["unknown_reason"] not in (None, "junit_not_configured"))
             reasons = {record[name]["unknown_reason"] for name in FIELDS[:4]}
             if record["pr_id_unknown_reason"] == "source_invalid":
                 reasons.add("source_invalid")
@@ -366,6 +396,7 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
                   population_total=None if issues else identified, identified_attempts=identified,
                   range=[from_day.isoformat(), to_day.isoformat()], issues=issues,
                   calls=reader.calls, budget=max_calls, skipped_attempts=skipped,
+                  junit_unknown=junit_unknown,
                   reason=next((reason for reason in REASON_PRIORITY if reason in reasons), None))
     result["written"] = append_records(state / "ci_runs.ndjson", records)
     HealthBeacon(state.parent, "ci_runs", 36 * 3600).heartbeat_strict("fail" if result["reason"] else "ok", result)

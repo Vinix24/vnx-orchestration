@@ -115,8 +115,8 @@ def test_unknown_population_stays_incomplete(writer, tmp_path, field, bad):
 def test_filter_and_configured_artifact(writer, tmp_path):
     assert not execute(writer, tmp_path, workflows="Other")[1]
     record = execute(writer, tmp_path, workflows="Other,CI", artifact="junit")[1][0]
-    assert record["failed_tests"]["unknown_reason"] == "source_missing"
-    assert "junit" in record["failed_tests"]["source"] and "M3b" in record["failed_tests"]["source"]
+    assert record["failed_tests"]["unknown_reason"] == "source_invalid"  # No artifact listing served.
+    assert "junit" in record["failed_tests"]["source"]
 
 def test_old_run_with_recent_rerun_is_read(writer, tmp_path):
     row = dict(run_row(2), run_started_at="2026-11-01T00:00:00Z")
