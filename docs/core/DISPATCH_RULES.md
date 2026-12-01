@@ -16,6 +16,12 @@
 > End-to-end architecture (door → assembly → delivery → govern → intelligence): see
 > **`DISPATCH_AND_INTELLIGENCE_ARCHITECTURE.md`**.
 
+Before routing/startup, the door resolves identity via `project_scope.resolve_stamp_project_id`
+(AG-1f1, ADR-094). Explicit ad-hoc ids win; staged bundles retain store-authority/operator-pin checks.
+Otherwise store, marker and `VNX_PROJECT_ID` sources must agree. No source raises `TenantUnresolved`,
+exits non-zero with `vnx init`/`VNX_PROJECT_ID` guidance and records a `door` refusal ERROR/counter.
+Resolved ids reach specs/plans and legacy startup; emitters retain explicit roles without ambient identity.
+
 ## 1. Decision tree (first matching rule wins)
 
 | id | condition | action |

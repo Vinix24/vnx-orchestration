@@ -46,6 +46,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 from atomic_io import atomic_write_json, atomic_write_text  # noqa: E402
+from project_scope import TenantUnresolved
 from dispatch_flags import single_entry_enabled  # noqa: E402
 from permission_policy import PermissionPolicyRefused  # noqa: E402
 from worker_permissions import resolve_worker_profile  # noqa: E402
@@ -926,7 +927,7 @@ def bridge_dispatch(*, dry_run: bool = False, **stage_kwargs) -> int:
             return 1
     try:
         spec_file = stage_spec_bundle(**stage_kwargs)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, TenantUnresolved) as exc:
         print(f"[dispatch_bridge] REJECT [staging-error]: {exc}", file=sys.stderr)
         return 1
 
@@ -1172,7 +1173,7 @@ def _main_stage(argv: list) -> int:
             round_cause=args.round_cause,
             data_dir=args.data_dir,
         )
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, TenantUnresolved) as exc:
         print(f"[dispatch_bridge stage] REJECT [staging-error]: {exc}", file=sys.stderr)
         return 1
 
