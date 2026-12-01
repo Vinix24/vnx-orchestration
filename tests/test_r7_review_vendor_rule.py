@@ -276,8 +276,9 @@ class TestVendorRuleInTheWalk:
         assert seat["builder_vendor"]["rule"] == RULE_NOT_APPLIED
         assert "contradicts" in seat["builder_vendor"]["reason"]
 
-    def test_first_choice_of_the_builders_vendor_is_passed_over(self, store):
+    def test_first_choice_of_the_builders_vendor_is_passed_over(self, store, monkeypatch):
         """A codex-built head: the codex seat's own gate is codex, so kimi reads it."""
+        monkeypatch.setenv("VNX_REVIEW_SAME_MODEL_GATES", "")
         pr = 2204
         _write_spec(store["data_dir"], "dlv-codex-built", {"provider": "codex", "model": gate_lane_contract.gate_model("codex_gate")})
 

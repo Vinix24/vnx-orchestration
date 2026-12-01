@@ -1625,14 +1625,16 @@ class GateRequestHandlerMixin:
         known-rejected ledger or a cooldown, so switching the family back on
         lets the next request dispatch it.
 
-        MODEL (R7b, operator decision 2026-10-22): a seat never gets a reviewer
-        that runs the builder's model (``builder``, ``review_vendor``); the same
+        MODEL (R7b, operator decisions 2026-10-22 and 2026-12-01): a seat skips
+        the builder's model unless VNX_REVIEW_SAME_MODEL_GATES allows that gate
+        (default codex_gate, known models only; recorded as same_model_allowed
+        with its config source by ``review_vendor``); the same
         vendor on another model may take the seat, and the seat's
-        ``builder_vendor`` record then says ``rule: model_differs``. Such a
-        reviewer is passed over like an unavailable one, first choice or
+        ``builder_vendor`` record then says ``rule: model_differs``. Non-exempt
+        same-model reviewers are passed over like unavailable ones, first choice or
         takeover alike: the seat rolls to the next gate in the chain and the
         record names it (``takeover_from``, ``takeover_reason``
-        ``model_matches_builder``). A seat whose own gate runs the builder's model and
+        ``model_matches_builder``). A seat whose own gate is blocked by R7b and
         has no successor is booked unfillable. A builder whose vendor is unknown
         applies no rule; the seat's ``builder_vendor`` field says why.
         """
@@ -1668,7 +1670,7 @@ class GateRequestHandlerMixin:
         entered and then ran out). The one exception is a gate that already
         reads another seat of this request: it has nobody to hand the seat to,
         so the seat has no distinct reviewer (``reader`` ``None``). A gate that
-        shares the builder's vendor (R7) has nobody to hand the seat to either.
+        is blocked by the model rule (R7b) has nobody to hand the seat to either.
         Nor has a gate at ``verdict_without_findings_retry_cap`` on this head
         (OI-2984, ADR-080 besluit 3): with no successor the seat ends in the
         named chain-exhausted state, never in a third run of that gate.

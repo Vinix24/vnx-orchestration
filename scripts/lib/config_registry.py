@@ -401,6 +401,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "GateProfileConfigError naming the raw value and its source; there is no fallback to "
         "standard.", approval=True,
         subsystem="governance-enforcement-stack", status="LIVE"),
+    "VNX_REVIEW_SAME_MODEL_GATES": _e(
+        "VNX_REVIEW_SAME_MODEL_GATES", "string", "codex_gate", "gate",
+        "Comma-separated model review gates allowed on the builder's known, equal model. "
+        "Empty restores strict R7b; unknown gates are refused by review_vendor. "
+        "Default codex_gate: operator decision 2026-12-01.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Track tweede-stoel-op-signaal, PR 5. The key review_seat_evaluation.active_seat_rule
     # reads through config_runtime.get (the merge door and vnx-gate/review share that one
     # reader). Registered so a project can carry the value in project_config: that row is

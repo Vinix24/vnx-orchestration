@@ -13,6 +13,8 @@ comparison from ``model_normalizer``. The one walk test goes through
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -24,6 +26,10 @@ sys.path.insert(0, str(VNX_ROOT / "scripts"))
 sys.path.insert(0, str(VNX_ROOT / "scripts" / "lib"))
 
 import gate_lane_contract
+import config_global
+import config_registry
+import config_runtime
+import config_store_db
 import review_vendor
 from providers import model_normalizer, provider_registry
 
@@ -31,12 +37,19 @@ _MODEL_ENVS = (
     "VNX_DEEPSEEK_GATE_MODEL", "VNX_CLAUDE_GATE_MODEL", "VNX_KIMI_GATE_MODEL", "VNX_GLM_GATE_MODEL",
     "VNX_CODEX_HEADLESS_MODEL", "VNX_CODEX_MODEL",
 )
+KEY = "VNX_REVIEW_SAME_MODEL_GATES"
+OVERRIDE = "VNX_OVERRIDE_REVIEW_SAME_MODEL_GATES"
 
 
 @pytest.fixture(autouse=True)
-def _clean_model_env(monkeypatch):
-    for name in _MODEL_ENVS:
+def _clean_model_env(monkeypatch, tmp_path):
+    for name in (*_MODEL_ENVS, KEY, OVERRIDE):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(config_registry, "_db_resolver", None)
+    monkeypatch.setattr(config_registry, "_default_project_id", None)
+    monkeypatch.setattr(config_runtime, "_wired_for", {})
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("VNX_PROJECT_ID", "r7b")
 
 
 def _receipt(tmp_path: Path, dispatch_id: str, **fields) -> None:
@@ -235,6 +248,10 @@ class TestServedBy:
 
 
 class TestModelMatchHop:
+    def test_codex_same_model_is_allowed_by_default(self, tmp_path):
+        builder = _builder(tmp_path, "codex", "gpt-6-astra")
+        assert review_vendor.vendor_match_hop("codex_gate", builder) is None
+
     def test_same_vendor_other_model_is_not_passed_over(self, tmp_path, monkeypatch):
         monkeypatch.setenv("VNX_DEEPSEEK_GATE_MODEL", "deepseek-v4-pro")
         builder = _builder(tmp_path, "deepseek-harness", "deepseek-flash")
@@ -345,6 +362,7 @@ class TestModelMatchHop:
     def test_an_alias_of_the_reviewers_model_is_passed_over_in_every_family(
         self, tmp_path, monkeypatch, provider, model, gate, env, reviewer,
     ):
+        monkeypatch.setenv(KEY, "")  # Strict R7b still compares aliases in every family.
         monkeypatch.setenv(env, reviewer)
         hop = review_vendor.vendor_match_hop(gate, _builder(tmp_path, provider, model))
         assert hop is not None and hop["reason"] == "model_matches_builder"
@@ -418,6 +436,101 @@ class TestModelMatchHop:
 # ---------------------------------------------------------------------------
 
 
+class TestSameModelSetting:
+    @pytest.mark.parametrize("value", ["", " "])
+    def test_empty_restores_the_original_hop(self, tmp_path, monkeypatch, value):
+        monkeypatch.setenv(KEY, value)
+        builder = _builder(tmp_path, "codex", "gpt-6-astra")
+        hop = review_vendor.vendor_match_hop("codex_gate", builder)
+        assert hop == {
+            "gate": "codex_gate", "reason": "model_matches_builder", "status": "model_match",
+            "builder_model": "gpt-6-astra", "reviewer_model": "gpt-6-astra",
+            "detail": "codex_gate is a openai reviewer on gpt-6-astra and the head was built by "
+            "codex/gpt-6-astra (openai, dispatch dlv-built): the registry answers both with "
+            "gpt-6-astra, and a reviewer never runs the model that built the head",
+        }
+        assert review_vendor.same_vendor_record("codex_gate", builder, builder.to_record())["rule"] == "applied"
+
+    @pytest.mark.parametrize("model", [None, "", 42, "unknown", "gpt-x"])
+    @pytest.mark.parametrize("value", ["codex_gate", ""])
+    def test_unknown_builder_never_gets_an_exemption(self, tmp_path, monkeypatch, model, value):
+        monkeypatch.setenv(KEY, value)
+        builder = _builder(tmp_path, "codex", model)
+        assert review_vendor.vendor_match_hop("codex_gate", builder)["reason"] == "model_unknown_for_same_vendor"
+        assert review_vendor.same_vendor_record("codex_gate", builder, builder.to_record())["rule"] == "applied"
+
+    @pytest.mark.parametrize("model", ["unknown", "gpt-x"])
+    def test_unknown_reviewer_is_not_exempt(self, tmp_path, monkeypatch, model):
+        monkeypatch.setenv("VNX_CODEX_MODEL", model)
+        builder = _builder(tmp_path, "codex", "gpt-6-astra")
+        assert review_vendor.vendor_match_hop("codex_gate", builder)["reason"] == "model_unknown_for_same_vendor"
+        assert review_vendor.same_vendor_record("codex_gate", builder, builder.to_record())["rule"] == "applied"
+
+    @pytest.mark.parametrize("value", ["codex_gate,typo_gate", "codex_gate,", ",", "ci_gate"])
+    def test_invalid_setting_refuses_the_request(self, store, monkeypatch, value):
+        monkeypatch.setenv(KEY, value)
+        _builder(store["data_dir"], "codex", "gpt-6-astra")
+        with pytest.raises(review_vendor.ReviewGateConfigError, match=f"{KEY}.*unknown model review gates"):
+            _request(2305, ["codex_gate"], "dlv-built")
+        assert not list(store["requests"].glob("*.json"))
+
+    @pytest.mark.parametrize("source", ["default", "env", "global_config", "project_config", "override"])
+    def test_precedence_and_source_are_recorded(self, tmp_path, monkeypatch, source):
+        if source != "default":
+            monkeypatch.setenv(KEY, "codex_gate, deepseek_gate")
+        if source in ("global_config", "project_config", "override"):
+            config_global.set_global(KEY, "codex_gate", actor="test", reason="r7b", approval_id="r7b")
+        if source in ("project_config", "override"):
+            with sqlite3.connect(tmp_path / "runtime_coordination.db") as conn:
+                config_store_db.set_config(conn, "r7b", KEY, "codex_gate,claude_gate", actor="test", approval_id="r7b")
+        if source == "override":
+            monkeypatch.setenv(OVERRIDE, "codex_gate,glm_gate")
+        expected = {"env": "deepseek_gate", "project_config": "claude_gate", "override": "glm_gate"}
+        assert review_vendor.same_model_gates() == ({"codex_gate", *([expected[source]] if source in expected else [])}, source)
+        builder = _builder(tmp_path, "codex", "openai/gpt-6-astra")
+        assert review_vendor.vendor_match_hop("codex_gate", builder) is None
+        record = review_vendor.same_vendor_record("codex_gate", builder, builder.to_record())
+        assert record["rule"] == "same_model_allowed" and record["same_model_gates_source"] == source
+
+    def test_empty_override_wins_over_stored_exemption(self, tmp_path, monkeypatch):
+        config_global.set_global(KEY, "codex_gate", actor="test", reason="r7b", approval_id="r7b")
+        monkeypatch.setenv(OVERRIDE, "")
+        assert review_vendor.same_model_gates() == (frozenset(), "override")
+
+    def test_explicit_list_can_exempt_deepseek(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(KEY, "codex_gate, deepseek_gate")
+        builder = _builder(tmp_path, "deepseek-harness", "deepseek-v4-pro")
+        assert review_vendor.vendor_match_hop("deepseek_gate", builder) is None
+        record = review_vendor.same_vendor_record("deepseek_gate", builder, builder.to_record())
+        assert record["rule"] == "same_model_allowed" and record["same_model_gates_source"] == "env"
+
+    def test_missing_registry_entry_is_not_an_empty_allowlist(self, monkeypatch):
+        monkeypatch.delitem(config_registry.CONFIG_REGISTRY, KEY)
+        with pytest.raises(review_vendor.ReviewGateConfigError, match=f"{KEY}.*cannot read unset"):
+            review_vendor.same_model_gates()
+
+    @pytest.mark.parametrize("source", ["project_config", "global_config"])
+    def test_unreadable_config_does_not_fall_back_to_default(self, tmp_path, source):
+        path = tmp_path / "runtime_coordination.db" if source == "project_config" else Path(os.environ["VNX_GLOBAL_CONFIG_FILE"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("unreadable config")
+        with pytest.raises(review_vendor.ReviewGateConfigError, match=f"{KEY}.*{source}_error"):
+            review_vendor.same_model_gates()
+
+    @pytest.mark.parametrize("command", ["request", "request-and-execute"])
+    def test_cli_reports_the_config_refusal(self, store, monkeypatch, capsys, command):
+        import review_gate_manager
+
+        monkeypatch.setenv(KEY, "typo_gate")
+        _builder(store["data_dir"], "codex", "gpt-6-astra")
+        assert review_gate_manager.main([
+            command, "--pr", "2306", "--branch", "fix/r7b", "--review-stack", "codex_gate",
+            "--dispatch-id", "dlv-built", "--changed-files", "scripts/lib/review_vendor.py",
+        ]) == 2
+        assert f"{KEY} (env): unknown model review gates ['typo_gate']" in capsys.readouterr().err
+        assert not list(store["requests"].glob("*.json"))
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     project_root = tmp_path / "project"
@@ -453,6 +566,20 @@ def _request(pr: int, stack: list, dispatch_id: str) -> dict:
 
 
 class TestModelRuleInTheWalk:
+    @pytest.mark.parametrize("chain", ["codex_gate,deepseek_gate,claude_gate", ""])
+    def test_codex_keeps_its_seat_and_records_the_exemption(self, store, monkeypatch, chain):
+        monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", chain)
+        _builder(store["data_dir"], "codex", "gpt-6-astra")
+        seat = _request(2300, None, "dlv-built")["requested"][0]
+        assert seat["gate"] == seat["seat"] == "codex_gate"
+        assert "takeover_reason" not in seat
+        record = seat["builder_vendor"]
+        assert record["rule"] == "same_model_allowed"
+        assert record["builder_model"] == record["reviewer_model"] == "gpt-6-astra"
+        assert record["same_model_gates_source"] == "default"
+        on_disk = json.loads((store["requests"] / "pr-2300-codex_gate.json").read_text())
+        assert on_disk["builder_vendor"] == record
+
     def test_a_deepseek_flash_build_keeps_seat_2_on_deepseek_gate_on_v4_pro(self, store):
         pr = 2301
         _builder(store["data_dir"], "deepseek-harness", "deepseek-flash", "dlv-ds-flash")

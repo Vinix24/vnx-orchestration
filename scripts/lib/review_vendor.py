@@ -12,6 +12,9 @@ same model (``model_normalizer.comparable_model_name``): ``sonnet`` and
 ``deepseek-v4-flash`` and ``deepseek-flash``. Same vendor with either model
 unknown, or a name the registry does not resolve to a model it knows, fails
 closed: the reviewer is passed over and the hop names the model.
+Operator decision 2026-12-01 exempts gates in VNX_REVIEW_SAME_MODEL_GATES
+(default codex_gate) for known equal models only, recorded as same_model_allowed
+with the setting's source. Empty restores strict R7b; unknown models stay blocked.
 
 Measured on PR #2168 (the case that started R7): kimi was at its
 weekly limit, ``deepseek_gate`` took the kimi seat, and round 5 of that PR was
@@ -58,6 +61,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import gate_lane_contract
 import provider_switch
+from dispatch_spec import ReviewGateConfigError
 from providers.model_normalizer import comparable_model_name, is_unknown_model
 
 # Family (provider_switch) -> vendor, the model maker. A family with no entry
@@ -87,6 +91,26 @@ RULE_APPLIED = "applied"
 RULE_NOT_APPLIED = "not_applied"
 # A reviewer of the builder's vendor on another model took the seat on purpose.
 RULE_MODEL_DIFFERS = "model_differs"
+SAME_MODEL_GATES_KEY = "VNX_REVIEW_SAME_MODEL_GATES"
+
+
+def same_model_gates() -> Tuple[frozenset[str], str]:
+    """Allowed reviewers and source; unreadable/invalid settings raise ReviewGateConfigError."""
+    import config_registry
+    import config_runtime
+
+    config_runtime.autowire()
+    resolver, project_id = config_runtime.strict_resolver() or (None, None)
+    raw, source = config_registry.resolve_with_source(
+        SAME_MODEL_GATES_KEY, project_id, resolver, strict_resolver=True,
+    )
+    if not isinstance(raw, str):
+        raise ReviewGateConfigError(f"{SAME_MODEL_GATES_KEY}: cannot read {source}: {raw!r}")
+    gates = frozenset(part.strip() for part in raw.split(",")) if raw.strip() else frozenset()
+    unknown = gates - ({"codex_gate"} | gate_lane_contract.MODEL_DEFAULTS.keys())
+    if unknown:
+        raise ReviewGateConfigError(f"{SAME_MODEL_GATES_KEY} ({source}): unknown model review gates {sorted(unknown)!r}")
+    return gates, source
 
 
 def vendor_of(identifier: Optional[str]) -> Optional[str]:
@@ -229,18 +253,19 @@ def vendor_match_hop(gate: str, builder: Optional[BuilderVendor]) -> Optional[Di
 
     A reviewer of another vendor, or of the builder's vendor on a different
     model, is not passed over. Same vendor with either model unknown is (fail
-    closed), and the hop says which.
+    closed), and the hop says which. Listed gates may run a known equal model.
     """
     if builder is None or not builder.applies:
         return None
     reviewer_vendor = gate_vendor(gate)
     if reviewer_vendor is None or reviewer_vendor != builder.vendor:
         return None
+    allowed, _source = same_model_gates()
     reviewer_model = gate_lane_contract.gate_model(gate) or ""
     names = (("builder", builder.effective_model), ("reviewer", reviewer_model))
     served = {who: comparable_model_name(name) for who, name in names}
     unresolved = [(who, name) for who, name in names if not served[who]]
-    if not unresolved and served["builder"] != served["reviewer"]:
+    if not unresolved and (served["builder"] != served["reviewer"] or gate in allowed):
         return None
     return {
         "gate": gate,
@@ -255,18 +280,23 @@ def vendor_match_hop(gate: str, builder: Optional[BuilderVendor]) -> Optional[Di
 def same_vendor_record(gate: str, builder: Optional[BuilderVendor], record: Dict[str, Any]) -> Dict[str, Any]:
     """``record`` (a seat's ``builder_vendor``) as it reads when ``gate`` fills the seat.
 
-    A reviewer of the builder's vendor that was not passed over runs another
-    model than the builder: the record says so (``rule: model_differs``, both
-    models), so a reader sees a DeepSeek seat on a DeepSeek build was a decision.
+    A known different model says model_differs; a permitted equal model says
+    same_model_allowed with the setting's source. Unknown models grant nothing.
     Any other record comes back unchanged.
     """
     if builder is None or not builder.applies or gate_vendor(gate) != builder.vendor:
         return record
+    allowed, source = same_model_gates()
+    reviewer_model = gate_lane_contract.gate_model(gate)
+    built, reviewed = comparable_model_name(builder.effective_model), comparable_model_name(reviewer_model)
+    if not built or not reviewed or (built == reviewed and gate not in allowed):
+        return record
     return {
         **record,
-        "rule": RULE_MODEL_DIFFERS,
+        "rule": "same_model_allowed" if built == reviewed else RULE_MODEL_DIFFERS,
+        **({"same_model_gates_source": source} if built == reviewed else {}),
         "builder_model": builder.effective_model or None,
-        "reviewer_model": gate_lane_contract.gate_model(gate),
+        "reviewer_model": reviewer_model,
     }
 
 
