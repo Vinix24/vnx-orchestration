@@ -127,8 +127,6 @@ def test_d4_preserves_door_checked_model(project):
     assert compile_plan(spec, snapshot).model == checked == "opus"
 
 
-
-
 @pytest.fixture
 def runtime_project(project):
     write_registry(project, yaml.safe_load(
