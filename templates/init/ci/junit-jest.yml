@@ -1,0 +1,17 @@
+# Paste these steps into the job of your PR workflow that runs the tests.
+# Needs the `jest-junit` package (npm install --save-dev jest-junit).
+# `vnx-junit` must equal the project's VNX_CI_JUNIT_ARTIFACT (see README.md).
+- name: Run tests (JUnit XML)
+  run: npx jest --reporters=default --reporters=jest-junit
+  env:
+    JEST_JUNIT_OUTPUT_DIR: junit-report
+    JEST_JUNIT_OUTPUT_NAME: jest.xml
+- name: Upload JUnit
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: vnx-junit
+    path: junit-report/
+    retention-days: 14
+    overwrite: true
+    if-no-files-found: error

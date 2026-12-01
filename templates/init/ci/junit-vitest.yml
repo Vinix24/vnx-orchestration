@@ -1,0 +1,13 @@
+# Paste these steps into the job of your PR workflow that runs the tests.
+# `vnx-junit` must equal the project's VNX_CI_JUNIT_ARTIFACT (see README.md).
+- name: Run tests (JUnit XML)
+  run: npx vitest run --reporter=junit --outputFile=junit-report/vitest.xml
+- name: Upload JUnit
+  if: always()
+  uses: actions/upload-artifact@v4
+  with:
+    name: vnx-junit
+    path: junit-report/
+    retention-days: 14
+    overwrite: true
+    if-no-files-found: error
