@@ -541,6 +541,14 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
+    from dispatch_cli import _resolve_project_id
+    from project_scope import TenantUnresolved
+    try:
+        _project_id = _resolve_project_id()
+    except TenantUnresolved as exc:
+        parser.exit(1, f"project_id_unresolved: {exc}\n")
+    os.environ["VNX_PROJECT_ID"] = _project_id
+
     # ADR-006: staging→pending→promote gate — must pass before any dispatch work.
     # OI-627: dispatch_id=args.dispatch_id cross-checks the id actually executed
     # against the staged id — a caller cannot stage under the real id and then
@@ -638,7 +646,6 @@ if __name__ == "__main__":
 
     _state_dir = _default_state_dir()
     _db_path = _state_dir / "runtime_coordination.db"
-    _project_id = os.environ.get("VNX_PROJECT_ID", "vnx-dev")
 
     # Signed-delegation mandate gate (VNX_SIGNED_DELEGATION, default OFF).
     # When the flag is off this block is skipped entirely, preserving the

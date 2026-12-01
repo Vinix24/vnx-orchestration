@@ -99,7 +99,7 @@ def _door(monkeypatch, tmp_path: Path, first_holds, release):
         return None
 
     patches = {
-        "_resolve_door_authority": lambda spec_file: (PID, repo_root, data_dir, state_dir),
+        "_resolve_door_authority": lambda spec_file, project_id: (PID, repo_root, data_dir, state_dir),
         "_load_spec_with_track_override": lambda spec_file, track_id_override: specs[str(spec_file)],
         "_refire_guard_reject": lambda *a, **k: None,
         "_route_provider_pre_validate": lambda spec: (None, spec, "door"),

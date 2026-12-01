@@ -428,7 +428,7 @@ def test_staged_spec_carries_canonical_provider_lane_determinant(tmp_path, emitt
     import dispatch_bridge
     spec_file = dispatch_bridge.stage_spec_bundle(
         instruction_text="do it",
-        dispatch_id="20260624-lane-A",
+        dispatch_id="20260624-lane-A", project_id="test-project",
         role="backend-developer",
         target_slot="T1",
         provider=emitted,

@@ -49,7 +49,7 @@ def _door(mp, tmp_path, *, plan=None, track_id="trk", scout_exc=None, **over):
     for name in _ENV:
         mp.delenv(name, raising=False)
     fns = {"_resolve_door_authority": rec("authority", ("vnx-dev", tmp_path, tmp_path / "data", sd)),
-           "_load_spec_with_track_override": rec("load", "S"), "_refire_guard_reject": rec("refire"),
+           "_load_spec_with_track_override": rec("load", spec), "_refire_guard_reject": rec("refire"),
            "_route_provider_pre_validate": rec("route", (None, "S", "door")), "validate": rec("validate", vspec),
            "_fill_gate_and_check_required": rec("gate", (None, vspec, "door2")),
            "build_runtime_snapshot": rec("snapshot", NS(worker_claude_override_reason="ovr")),
