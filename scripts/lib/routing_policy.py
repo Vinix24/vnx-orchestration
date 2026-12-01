@@ -1,8 +1,8 @@
 """routing_policy.py — Wave 7 cost-routing policy engine.
 
 Reads routing_policy.yaml, maps (task_class, complexity, env-flags) to provider lane.
-Stateless. Pure function. No subprocess interaction here — caller (subprocess_dispatch)
-applies the lane decision.
+Registry lanes resolve the default worker pool at load time. The caller
+(subprocess_dispatch) applies the lane decision; this module never spawns providers.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class RoutingDecision:
 
 
 def load_routing_policy(path: Path) -> dict:
-    """Load policy yaml. Raises FileNotFoundError or ValueError on bad input."""
+    """Load YAML and resolve registry lanes once; file/registry errors propagate."""
     if not path.exists():
         raise FileNotFoundError(f"routing_policy.yaml missing at {path}")
     try:
@@ -50,6 +50,20 @@ def load_routing_policy(path: Path) -> dict:
     version = data.get("version")
     if version != 1:
         raise ValueError(f"unsupported routing_policy version: {version!r}; expected 1")
+    lanes = [(data, "default_lane"), *((rule, "lane") for rule in data.get("rules", []))]
+    for owner, key in lanes:
+        if not isinstance(owner.get(key), str) or not owner[key].strip():
+            raise ValueError(f"routing_policy {key} must be a non-empty lane")
+    if any(owner[key] == "registry" for owner, key in lanes):
+        if __package__:
+            from .worker_registry import resolve_worker
+        else:
+            from worker_registry import resolve_worker
+        worker = resolve_worker(pool_id="default")
+        lane = f"{worker['provider']}/{worker['model']}"
+        for owner, key in lanes:
+            if owner[key] == "registry":
+                owner[key] = lane
     return data
 
 
@@ -106,6 +120,7 @@ def decide_lane(
     Raises:
         FileNotFoundError: when the policy yaml does not exist.
         ValueError: when the policy yaml is malformed or has an unsupported version.
+        Registry file/config errors propagate unchanged; no provider fallback.
     """
     if env is None:
         env = dict(os.environ)
@@ -113,7 +128,7 @@ def decide_lane(
         policy_path = _DEFAULT_POLICY_PATH
 
     policy = load_routing_policy(policy_path)
-    default_lane: str = policy.get("default_lane", "claude/sonnet-4-6")
+    default_lane: str = policy["default_lane"]
     fallback_map: dict = policy.get("fallback_chain", {})
 
     for rule in policy.get("rules", []):
@@ -141,7 +156,11 @@ def lane_to_claude_model(lane: str) -> Optional[str]:
     and the chosen lane is a Claude lane.  For litellm:* lanes, callers apply their
     own routing logic; this function returns None so they know no override is needed.
     """
-    return _CLAUDE_LANE_TO_MODEL.get(lane)
+    if lane in _CLAUDE_LANE_TO_MODEL:
+        return _CLAUDE_LANE_TO_MODEL[lane]
+    if lane.startswith("claude/"):
+        return lane.split("/", 1)[1] or None
+    return None
 
 
 def _rule_matches(rule: dict, task_class: str, complexity: str, env: dict) -> bool:

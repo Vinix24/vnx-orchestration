@@ -71,40 +71,39 @@ def test_non_mapping_yaml_raises(tmp_path: Path) -> None:
 
 
 def test_default_lane_unmatched() -> None:
-    """worker-provider-kimi-flip (2026-07-23): default_lane is now kimi."""
+    """The shipped default pool resolves to claude/sonnet."""
     decision = decide_lane("unknown-task-class", complexity="medium", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
     assert decision.rule_name == "default"
 
 
-def test_simple_cleanup_routes_to_kimi() -> None:
-    """worker-provider-kimi-flip: simple-cleanup no longer carves out haiku — kimi
-    covers low-complexity build-worker housekeeping too."""
+def test_simple_cleanup_routes_to_registry() -> None:
+    """Housekeeping follows the registry default pair."""
     decision = decide_lane("lint-narrow", complexity="low", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
     assert decision.rule_name == "simple-cleanup"
 
 
-def test_doc_update_routes_to_kimi() -> None:
+def test_doc_update_routes_to_registry() -> None:
     decision = decide_lane("doc-update", complexity="low", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
 
 
-def test_refactor_medium_routes_to_kimi() -> None:
+def test_refactor_medium_routes_to_registry() -> None:
     decision = decide_lane("refactor", complexity="medium", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
     assert decision.rule_name == "refactor-code-default"
 
 
-def test_refactor_high_routes_to_kimi() -> None:
+def test_refactor_high_routes_to_registry() -> None:
     decision = decide_lane("refactor", complexity="high", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
 
 
 def test_opt_in_deepseek_requires_flag() -> None:
-    # Without opt-in flag: refactor + medium -> refactor-code-default (kimi)
+    # Without opt-in flag: refactor + medium -> refactor-code-default (registry)
     without_flag = decide_lane("refactor", complexity="medium", env=_env())
-    assert without_flag.lane == "kimi"
+    assert without_flag.lane == "claude/sonnet"
     assert without_flag.rule_name == "refactor-code-default"
 
     # With opt-in flag: cost-optimized-code rule fires first because rules are ordered
@@ -117,10 +116,10 @@ def test_opt_in_deepseek_requires_flag() -> None:
     # but it has the same task_class + complexity criteria PLUS an opt_in_flag guard.
     # First-match semantics: refactor-code-default fires first (no opt_in_flag guard).
     # Cost-optimized-code only fires when the earlier rule doesn't match — but it does.
-    # So with the current yaml order, kimi still wins even with the flag.
+    # So with the current yaml order, the registry pair still wins with the flag.
     # This is intentional: operators must move cost-optimized-code above refactor-code-default
     # in the yaml to activate it for refactor tasks.
-    assert with_flag.lane == "kimi"
+    assert with_flag.lane == "claude/sonnet"
 
     # Directly validate that _rule_matches respects opt_in_flag:
     cost_rule = {
@@ -136,17 +135,15 @@ def test_opt_in_deepseek_requires_flag() -> None:
     assert _rule_matches(cost_rule, "refactor", "medium", _env(VNX_USE_CHEAP_LANE="1"))
 
 
-def test_review_routes_to_kimi() -> None:
+def test_review_routes_to_registry() -> None:
     decision = decide_lane("code-review", complexity="medium", env=_env())
-    # review-analysis must route to the kimi CLI lane, not litellm:moonshot
-    # (kimi-via-cli-only constraint: litellm:moonshot is blocking).
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
     assert decision.rule_name == "review-analysis"
 
 
-def test_analysis_routes_to_kimi() -> None:
+def test_analysis_routes_to_registry() -> None:
     decision = decide_lane("analysis", complexity="low", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
 
 
 def test_research_high_routes_to_opus() -> None:
@@ -161,10 +158,9 @@ def test_research_high_routes_to_opus() -> None:
 
 
 def test_fallback_chain_resolution_deepseek() -> None:
-    """worker-provider-kimi-flip (2026-07-23): kimi has NO fallback — a kimi-lane
-    failure must fail loud, never silently re-route onto the Claude subscription."""
+    """The shipped registry lane has no fallback chain."""
     decision = decide_lane("code-review", complexity="medium", env=_env())
-    assert decision.lane == "kimi"
+    assert decision.lane == "claude/sonnet"
     assert decision.fallback_chain == []
 
 
@@ -208,6 +204,10 @@ def test_fallback_chain_sonnet_empty() -> None:
 
 
 def test_lane_to_claude_model_mappings() -> None:
+    assert lane_to_claude_model("claude/sonnet") == "sonnet"
+    assert lane_to_claude_model("claude/claude-sonnet-5") == "claude-sonnet-5"
+    assert lane_to_claude_model("claude/") is None
+    assert lane_to_claude_model("codex/gpt-6-astra") is None
     assert lane_to_claude_model("claude/sonnet-4-6") == "sonnet"
     assert lane_to_claude_model("claude/haiku-4-5") == "haiku"
     assert lane_to_claude_model("claude/opus") == "opus"

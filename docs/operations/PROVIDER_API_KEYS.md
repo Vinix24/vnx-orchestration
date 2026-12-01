@@ -56,6 +56,15 @@ enable/disable gate in front of it. Automatic cost-aware routing policy is
 gated separately by `VNX_ROUTING_POLICY_ENABLED=1` (unset fleet-wide); see
 `scripts/lib/routing_policy.py` and `scripts/lib/subprocess_dispatch.py`.
 
+The policy's `default_lane: registry` and its `simple-cleanup`,
+`refactor-code-default` and `review-analysis` rules resolve the worker registry's
+default pool at load time via `resolve_worker(pool_id="default")`. An unrouted
+build previously selected Kimi; it now uses that provider/model pair
+(`claude/sonnet` with the shipped registry). Project registry overrides apply to
+both fields together. Registry read or resolution failures refuse routing with
+the original error, including in the subprocess caller. `research-deep` remains
+the explicit `claude/opus` tier; other lanes and fallback chains are unchanged.
+
 ## DeepSeek V4 (PR-7.1)
 
 Two model tiers available under `--provider litellm:deepseek`:

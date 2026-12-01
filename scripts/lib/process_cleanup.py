@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import shlex
@@ -50,6 +51,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
+
+import yaml
 
 # 4 hours, per the track goal.
 IDLE_THRESHOLD_SECONDS = 14400
@@ -143,7 +146,8 @@ def _headless_lane_blocked() -> bool:
     try:
         from routing_policy import is_claude_headless_blocked, load_lane_safety  # noqa: PLC0415
         return is_claude_headless_blocked(load_lane_safety())
-    except (FileNotFoundError, ValueError, OSError):
+    except (ValueError, OSError, RuntimeError, yaml.YAMLError) as exc:
+        logging.getLogger(__name__).warning("Headless lane blocked: policy/registry read failed: %s", exc)
         return True
 
 
