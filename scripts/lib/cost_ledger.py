@@ -1234,6 +1234,7 @@ def _write(ledger_path: Path, record_for: Callable[[Any], Dict[str, Any]], unbui
 def _record_unattributed(run: RunCost, ref: str) -> WrittenRecord:
     """Keep the run outside all project totals, including unknown usage and price."""
     record = asdict(run)
+    record.pop("project_id")
     record.update(schema="provider_cost_unattributed/1", dispatch_id=ref, timestamp=_now_iso())
     try:
         record["cost_usd"], record["cost_source"], record["api_equivalent_usd"] = _resolve_cost(

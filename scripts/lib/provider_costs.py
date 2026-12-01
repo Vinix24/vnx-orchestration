@@ -24,10 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+sys.path.insert(0, str(Path(__file__).parent))
+
 from project_id_refusals import data_home, record_project_id_refusal, UNATTRIBUTED_LEDGER_NAME
 from vnx_ids import PROJECT_ID_RE
-
-sys.path.insert(0, str(Path(__file__).parent))
 
 logger = logging.getLogger(__name__)
 

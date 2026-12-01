@@ -60,7 +60,7 @@ def test_explicit_project_wins(home, monkeypatch):
     assert harness.ledger_project_id(home / "unstructured") is None
 
 
-@pytest.mark.parametrize("pid", [None, "", 42, "UNKNOWN"])
+@pytest.mark.parametrize("pid", [None, "", 42, "UNKNOWN", object()])
 def test_harness_keeps_unattributed_run(home, monkeypatch, pid):
     monkeypatch.setenv("VNX_PROJECT_ID", "other")
     now = datetime.now(timezone.utc)
