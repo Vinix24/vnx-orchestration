@@ -106,7 +106,7 @@ python3 -m pytest tests/<related-file>.py -x
 python3 scripts/ci/pre_push_check.py     # targeted tests plus the CI steps
 ```
 
-Run the tests for the files you touched and their direct neighbours. CI sweeps the whole tree on every pull request, so you do not need to run it all.
+Run the tests for the files you touched and their direct neighbours. CI sweeps the whole tree on every pull request, except the files listed in `scripts/ci/test_exclusions.txt`, so you do not need to run it all. If your change touches one of those excluded files, run that file yourself.
 
 ## CI gates
 
