@@ -24,7 +24,7 @@ if str(_SCRIPTS_LIB) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_LIB))
 
 import tracks as tracks_db  # noqa: E402
-from project_scope import current_project_id  # noqa: E402
+from required_project import require_project_id
 
 # Default paths (resolved relative to repo root)
 _DEFAULT_SKILL = _REPO_ROOT / ".claude" / "skills" / "t0-orchestrator" / "SKILL.md"
@@ -122,8 +122,9 @@ def _track_goal_section(receipt: dict[str, Any], state_dir: Path | None) -> str 
     track_id = str(receipt.get("track") or "").strip()
     if not track_id or not (Path(state_dir) / tracks_db.DB_FILENAME).exists():
         return None
+    project_id = require_project_id(Path(state_dir), "replay_context_assembler")
     try:
-        track = tracks_db.get_track(Path(state_dir), track_id, current_project_id())
+        track = tracks_db.get_track(Path(state_dir), track_id, project_id)
     except (OSError, RuntimeError, sqlite3.Error) as exc:
         # An unreadable store is named in the prompt, never silently skipped:
         # T0 sees that its planning context is missing and why.

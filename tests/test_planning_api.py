@@ -25,6 +25,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "dashboard"))
 import api_planning as ap
 
 
+@pytest.fixture(autouse=True)
+def _project_source(monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "test-proj")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

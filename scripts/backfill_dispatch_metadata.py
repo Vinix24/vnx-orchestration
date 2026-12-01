@@ -12,7 +12,7 @@ Safety rules (enforced unconditionally):
   - --dry-run is the DEFAULT. Pass --apply to mutate the database.
   - Existing rows are NEVER updated unless outcome_status IS NULL
     (same rule as link_sessions_dispatches.link_receipts_to_dispatches).
-  - Every INSERT stamps project_id via project_scope.current_project_id()
+  - Every INSERT stamps project_id via the explicit id, environment or selected store
     (ADR-007: UNIQUE (project_id, dispatch_id) composite key).
   - --backup creates a timestamped .backup_<ts> copy before any write.
   - A second run is idempotent: INSERT OR IGNORE + outcome_status IS NULL
@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -431,7 +432,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument(
         "--project-id",
         default=None,
-        help="Override project_id (default: from VNX_PROJECT_ID env or 'vnx-dev').",
+        help="Override project_id (default: VNX_PROJECT_ID or store marker/layout).",
     )
     args = parser.parse_args(argv)
 
@@ -441,14 +442,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     receipts_file = Path(args.receipts_file) if args.receipts_file else state_dir / "t0_receipts.ndjson"
     db_path = Path(args.db_path) if args.db_path else state_dir / "quality_intelligence.db"
-    # Fail-closed tenant resolve: explicit --project-id, else store-derived from
-    # db_path. Refuse to backfill under a guessed 'vnx-dev' on a non-vnx-dev store.
     try:
-        from project_scope import resolve_stamp_project_id, TenantUnresolved  # noqa: PLC0415
-        project_id = resolve_stamp_project_id(explicit=args.project_id or None, db_path=db_path)
+        from required_project import require_project_id, TenantUnresolved
+        project_id = require_project_id(db_path.parent, "backfill_dispatch_metadata", args.project_id or os.environ.get("VNX_PROJECT_ID"))
     except TenantUnresolved as exc:
         print(f"ERROR: tenant_stamp_skip backfill_dispatch_metadata db_path={db_path} reason={exc}", file=sys.stderr)
-        return 1
+        return 2
 
     if not receipts_file.exists():
         print(f"ERROR: receipts file not found: {receipts_file}", file=sys.stderr)

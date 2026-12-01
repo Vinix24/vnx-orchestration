@@ -783,10 +783,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     parser.add_argument(
         "--project-id",
-        default=os.environ.get("VNX_PROJECT_ID", "vnx-dev"),
-        help="Project id to scope the backfill (default: env VNX_PROJECT_ID or 'vnx-dev').",
+        default=None,
+        help="Project id to scope the backfill (default: VNX_PROJECT_ID or store marker/layout).",
     )
     args = parser.parse_args(argv)
+    from required_project import require_project_id, TenantUnresolved
 
     if args.db:
         db_path = args.db.resolve()
@@ -803,8 +804,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         if os.environ.get("VNX_DATA_DIR_EXPLICIT") == "1" and os.environ.get("VNX_DATA_DIR"):
             data_dir = Path(os.environ["VNX_DATA_DIR"]).resolve()
         else:
-            data_dir = resolve_central_data_dir(args.project_id)
+            try:
+                pid = require_project_id(Path.cwd() / ".vnx-data" / "state", "backfill_dispatch_track_linkage", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+            except TenantUnresolved as exc:
+                parser.error(str(exc))
+            data_dir = resolve_central_data_dir(pid)
         db_path = data_dir / "state" / DB_FILENAME
+
+    try:
+        args.project_id = require_project_id(db_path.parent, "backfill_dispatch_track_linkage", args.project_id or os.environ.get("VNX_PROJECT_ID"))
+    except TenantUnresolved as exc:
+        parser.error(str(exc))
 
     roadmap_path = args.roadmap.resolve()
 

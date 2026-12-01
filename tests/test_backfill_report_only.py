@@ -40,6 +40,7 @@ def _pr(number: int, merged_days_ago, updated_days_ago=None, title="") -> Dict[s
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
     data = tmp_path / "data"
     state = data / "state"
     events = data / "events"

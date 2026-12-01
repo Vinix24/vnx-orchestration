@@ -8,7 +8,8 @@ GET /api/operator/observability returns five read-only, fail-open sections:
   - rework        : per-role first-pass success + rework-by-origin-role + recent rework edges
 
 Single-tenant: reads this dashboard's project (CANONICAL_STATE_DIR). Every section is best-effort —
-a missing table / db / command yields an empty section + a `degraded` flag, never an error.
+a missing table / db / command yields an empty section + a `degraded` flag.
+An unresolved project returns the dashboard error shape with status 500.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from api_operator import CANONICAL_STATE_DIR, _op_dashboard_project_id
+from required_project import require_project_id, TenantUnresolved
 
 _logger = logging.getLogger(__name__)
 _PROJECT_ROOT = Path(CANONICAL_STATE_DIR).resolve().parent.parent  # …/<repo or project>
@@ -238,9 +240,11 @@ def _rework(limit: int, project_id: str) -> dict:
 
 
 def operator_get_observability(params: dict, *, project_id: "str | None" = None) -> "tuple[dict, int]":
-    """GET /api/operator/observability — the five governance/audit sections. Always 200 (fail-open;
-    each section self-reports `degraded`)."""
-    pid = project_id or _op_dashboard_project_id() or "vnx-dev"
+    """GET /api/operator/observability; unresolved tenants return a 500 error."""
+    try:
+        pid = require_project_id(CANONICAL_STATE_DIR, "api_observability", project_id or _op_dashboard_project_id())
+    except TenantUnresolved as exc:
+        return {"status": "failed", "message": str(exc), "timestamp": _now()}, 500
     try:
         limit = max(1, min(int((params.get("limit") or ["25"])[0]), 200))
     except (TypeError, ValueError):
