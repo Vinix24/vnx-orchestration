@@ -376,6 +376,8 @@ def _worker_pair(provider, model):
         from provider_costs import registry_key_for_provider
     if not isinstance(provider, (str, type(None))):
         raise ValueError(f"worker_pair_conflict: invalid provider {provider!r}")
+    provider = {"claude_code": "claude", "codex_cli": "codex",
+                "gemini_cli": "gemini", "kimi_cli": "kimi"}.get(provider, provider)
     configs = catalogue.load()
     provider_key = registry_key_for_provider(provider) if provider else None
     if model in (None, ""):

@@ -132,8 +132,9 @@ class TestDeliverAdapterPathPropagatesPrId:
         import headless_dispatch_daemon as hdd
         with (
             patch("headless_dispatch_daemon._repo_root", return_value=tmp_path),
+            patch.object(hdd, "resolve_worker", return_value={"provider": "claude", "model": "sonnet"}),
             patch("sys.path"),
-            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t: mock_adapter)}),
+            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t, **kw: mock_adapter)}),
             patch.object(hdd, "_classify_dispatch", return_value=set()),
         ):
             _deliver(meta, tmp_path / "active.md", state_dir)
@@ -163,14 +164,32 @@ class TestDeliverAdapterPathPropagatesPrId:
         import headless_dispatch_daemon as hdd
         with (
             patch("headless_dispatch_daemon._repo_root", return_value=tmp_path),
+            patch.object(hdd, "resolve_worker", return_value={"provider": "claude", "model": "sonnet"}),
             patch("sys.path"),
-            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t: mock_adapter)}),
+            patch.dict("sys.modules", {"adapters": MagicMock(resolve_adapter=lambda t, **kw: mock_adapter)}),
             patch.object(hdd, "_classify_dispatch", return_value=set()),
         ):
             _deliver(meta, tmp_path / "active.md", state_dir)
 
         assert "pr_id" in captured_context
         assert captured_context["pr_id"] is None
+
+
+@pytest.mark.parametrize("error_type", [ImportError, ModuleNotFoundError])
+def test_worker_import_failure_refuses_delivery(tmp_path, caplog, error_type):
+    with patch(
+        "headless_dispatch_daemon.resolve_worker",
+        side_effect=error_type("No module named 'config_global'"),
+    ) as resolve:
+        result = _deliver(
+            _minimal_meta(), tmp_path / "active.md", tmp_path / "state",
+            original_terminal="T1", original_generation=42,
+        )
+
+    assert result == (False, "T1", 42)
+    resolve.assert_called_once_with("T1")
+    assert ("headless_dispatch_daemon", 40,
+            "Worker resolution refused for T1: No module named 'config_global'") in caplog.record_tuples
 
 
 # ---------------------------------------------------------------------------

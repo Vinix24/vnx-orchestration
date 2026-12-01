@@ -55,7 +55,7 @@ def prepare(
     dispatch_id: str,
     dispatch_paths: "list[str] | None" = None,
     pr_id: "str | None" = None,
-    model: str = "kimi-k3",
+    model: str,
     repo_map: "str | None" = None,
     skill: "str | None" = None,
 ) -> str:

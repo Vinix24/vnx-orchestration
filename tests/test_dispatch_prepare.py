@@ -50,6 +50,7 @@ def _patched_prepare(instruction="INSTRUCTION", role="backend-developer",
                 instruction=instruction,
                 role=role,
                 dispatch_id=dispatch_id,
+                model="sonnet",
                 **kw,
             )
 
@@ -229,7 +230,7 @@ class TestPrepareSubFlags(unittest.TestCase):
                 result = prepare(
                     instruction="INSTRUCTION",
                     role="dev",
-                    dispatch_id="idem-test",
+                    dispatch_id="idem-test", model="sonnet",
                 )
         # Sentinel must appear exactly once
         self.assertEqual(
@@ -258,7 +259,7 @@ class TestPrepareRepoMap(unittest.TestCase):
                 prepare(
                     instruction="DO WORK",
                     role="dev",
-                    dispatch_id="rm-test",
+                    dispatch_id="rm-test", model="sonnet",
                     repo_map="### Repo Map\n\n1. foo/bar.py",
                 )
 
@@ -286,7 +287,7 @@ class TestPrepareRepoMap(unittest.TestCase):
                 prepare(
                     instruction="PLAIN",
                     role="dev",
-                    dispatch_id="no-rm-test",
+                    dispatch_id="no-rm-test", model="sonnet",
                 )
 
         self.assertEqual(captured[0], "PLAIN")

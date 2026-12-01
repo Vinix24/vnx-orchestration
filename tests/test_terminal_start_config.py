@@ -1,7 +1,7 @@
 """Terminal start configuration (config-een-oppervlak PR-3): registry keys and the delete defaults.
 
-Registry keys (``VNX_T1/2/3_PROVIDER``, ``VNX_QUEUE_POPUP_ENABLED``): a stored value wins without
-env. Deleted names: the variable no longer steers anything and the old default path stays.
+Stored provider/model pairs win through the worker registry. Queue popup keeps
+its config reader; non-worker deleted names keep their old constant defaults.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import config_registry as cr  # noqa: E402
 import config_runtime as crt  # noqa: E402
 import config_store_db as cs  # noqa: E402
 import vnx_paths  # noqa: E402
-from vnx_start_runtime import PROVIDER_CLAUDE, PROVIDER_KIMI, StartConfig  # noqa: E402
+from vnx_start_runtime import PROVIDER_CLAUDE, StartConfig
 
 PID = "vnx-dev"
 KEYS = ("VNX_T1_PROVIDER", "VNX_T2_PROVIDER", "VNX_T3_PROVIDER", "VNX_QUEUE_POPUP_ENABLED")
@@ -62,14 +62,15 @@ def test_stored_providers_win_without_env(tmp_path, monkeypatch):
 def test_stored_provider_beats_env(tmp_path, monkeypatch):
     _store(tmp_path, monkeypatch, VNX_T1_PROVIDER="codex_cli")
     monkeypatch.setenv("VNX_T1_PROVIDER", "gemini_cli")
-    assert StartConfig.from_env().terminals["T1"].provider == "codex"
+    terminal = StartConfig.from_env().terminals["T1"]
+    assert (terminal.provider, terminal.model) == ("codex", "gpt-6-astra")
 
 
 def test_unset_providers_keep_the_start_defaults(tmp_path, monkeypatch):
     _store(tmp_path, monkeypatch, VNX_QUEUE_POPUP_ENABLED="1")
     terminals = StartConfig.from_env().terminals
-    assert terminals["T1"].provider == PROVIDER_KIMI
-    assert terminals["T2"].provider == PROVIDER_KIMI
+    assert terminals["T1"].provider == PROVIDER_CLAUDE
+    assert terminals["T2"].provider == PROVIDER_CLAUDE
     assert terminals["T3"].provider == PROVIDER_CLAUDE
 
 
@@ -83,14 +84,14 @@ def test_queue_popup_defaults_on(tmp_path, monkeypatch):
     assert StartConfig.from_env().queue_popup_enabled is True
 
 
-def test_deleted_variables_no_longer_steer_the_start(monkeypatch):
+def test_worker_model_env_is_restored_by_registry(monkeypatch):
     monkeypatch.setenv("VNX_T0_MODEL", "opus")
     monkeypatch.setenv("VNX_T1_MODEL", "opus")
     monkeypatch.setenv("VNX_T0_FLAGS", "--bad-flag")
     monkeypatch.setenv("VNX_GEMINI_MODEL", "gemini-x")
     cfg = StartConfig.from_env()
     assert cfg.terminals["T0"].model == "default" and cfg.terminals["T0"].extra_flags == ""
-    assert cfg.terminals["T1"].model == "kimi-k3"
+    assert cfg.terminals["T1"].model == "opus"
     assert cfg.gemini_model == "gemini-2.5-pro"
 
 

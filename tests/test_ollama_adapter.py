@@ -359,12 +359,12 @@ class TestDispatchRoutingNoCapableTerminal:
         assert result == "T1"
 
     def test_skips_incapable_terminal_returns_next(self, tmp_path):
-        """First terminal (Ollama, DECISION-only) lacks CODE → falls through to T2 (Claude)."""
+        """First terminal (Codex) lacks CODE → falls through to T2 (Claude)."""
         with mock.patch.dict(os.environ, {
             "VNX_ADAPTER_T1": "subprocess",
-            "VNX_PROVIDER_T1": "ollama",
+            "VNX_T1_PROVIDER": "codex", "VNX_T1_MODEL": "gpt-6-astra",
             "VNX_ADAPTER_T2": "subprocess",
-            "VNX_PROVIDER_T2": "claude",
+            "VNX_T2_PROVIDER": "claude", "VNX_T2_MODEL": "sonnet",
         }):
             with mock.patch(
                 "headless_dispatch_daemon._is_terminal_available", return_value=True

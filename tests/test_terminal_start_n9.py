@@ -89,5 +89,5 @@ def test_unreadable_store_never_enables_skip(tmp_path, monkeypatch, env, store):
     strict = cs.make_db_resolver(lambda _pid: broken, raise_on_error=True)
     with pytest.raises(sqlite3.Error):
         strict(PID, SKIP_KEYS[0])
-    # N9 preserves config_runtime's non-strict fallback; an error supplies no opt-in.
-    assert all(not t.skip_permissions for t in StartConfig.from_env().terminals.values())
+    with pytest.raises(ValueError, match="worker_config_unreadable"):
+        StartConfig.from_env()

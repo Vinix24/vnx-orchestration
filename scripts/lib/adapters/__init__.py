@@ -43,8 +43,8 @@ def format_for_provider(assembled: object, provider: str) -> dict:
     return _fmt(assembled, provider)
 
 
-def resolve_adapter(terminal_id: str) -> ProviderAdapter:
-    """Resolve adapter from VNX_PROVIDER_<terminal> env var.
+def resolve_adapter(terminal_id: str, *, provider: str | None = None) -> ProviderAdapter:
+    """Resolve an explicit provider, otherwise VNX_PROVIDER_<terminal>.
 
     Defaults to ClaudeAdapter when the env var is unset.
 
@@ -57,7 +57,8 @@ def resolve_adapter(terminal_id: str) -> ProviderAdapter:
     Raises:
         ValueError: When the configured provider name is unknown.
     """
-    provider = os.environ.get(f"VNX_PROVIDER_{terminal_id}", "claude").lower()
+    provider = (provider if provider is not None else
+                os.environ.get(f"VNX_PROVIDER_{terminal_id}", "claude")).lower()
 
     if provider == "claude":
         from adapters.claude_adapter import ClaudeAdapter  # noqa: PLC0415

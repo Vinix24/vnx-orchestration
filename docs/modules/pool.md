@@ -11,14 +11,23 @@ uses both `target_profile.provider` and `target_profile.model` when the bundle
 supplies a whole pair. Neither `--model` nor `VNX_DISPATCH_MODEL` overrides it.
 The existing `Executing` delivery log records `bundle_pair: whole`.
 
-During the AG-2p transition, a partial pair keeps the legacy behavior: provider
-from the bundle (fallback `kimi`) and model from `--model` (fallback `kimi-k3`).
-The runner does not independently read `VNX_DISPATCH_MODEL`. It emits one WARNING
-naming the dispatch and missing field, and records `bundle_pair: partial`.
-With neither field, the same fallbacks apply without a pair warning and the trace
-records `bundle_pair: absent`. Null and empty values count as absent.
-Refusing partial pairs with `bundle_pair_incomplete` belongs to AG-2s, after
-AG-2c makes producers write whole pairs; AG-2b changes the absent-pair fallback.
+Without a whole pair, AG-2b resolves through `worker_registry.resolve_worker`:
+`target_profile.pool_id`, otherwise `--pool-id` (default `default`), selects the
+pool. An explicit `--model` is the resolver's spec source. Partial bundle pairs
+still emit one WARNING naming the dispatch and missing field; their fields do
+not override the resolved pair. The log records `bundle_pair: partial` or
+`bundle_pair: absent`. Null and empty values count as absent. The runner does
+not independently read `VNX_DISPATCH_MODEL`. Registry errors log ERROR and
+return delivery failure. Refusing partial pairs belongs to AG-2s.
+
+The same resolver supplies T1–T3 in `vnx_start_runtime` and the selected terminal
+in `headless_dispatch_daemon`, including reroutes. Stored/env terminal overrides
+keep resolver precedence. The shipped registry gives these builders and the
+pool `claude`/`sonnet`. Missing or invalid registry data refuses startup instead
+of selecting a provider in code. `dispatch_prepare.prepare` requires its caller
+to supply the resolved model; the subprocess delivery caller already does so.
+If the daemon cannot import a worker-resolution dependency, it logs the terminal
+and import error and returns delivery failure while retaining the original lease identity.
 
 Inventory the actual broker bundles before that transition with
 `python3 scripts/bundle_pair_inventory.py --project-id vnx-dev --json` (omit

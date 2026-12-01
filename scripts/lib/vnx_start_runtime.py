@@ -26,6 +26,7 @@ Governance:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 from dataclasses import dataclass, field
@@ -33,11 +34,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+import yaml
+
 _LIB = str(Path(__file__).resolve().parent)
 if _LIB not in sys.path:
     sys.path.insert(0, _LIB)
 
 import config_runtime  # after the scripts/lib path guard above
+from worker_registry import resolve_worker
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -125,19 +131,22 @@ class StartConfig:
         t0_flags = ""
         queue_popup = config_runtime.get_bool("VNX_QUEUE_POPUP_ENABLED")
 
-        def _provider(key: str, default: str) -> str:
-            # Stored value > env > registry default (empty: the terminal keeps its start default).
-            return config_runtime.get(key) or default
-
         terminals = {}
-        for tid, default_provider, default_model, role, track in [
-            ("T0", _provider("VNX_T0_PROVIDER", PROVIDER_CLAUDE), "default", "orchestrator", ""),
-            ("T1", _provider("VNX_T1_PROVIDER", PROVIDER_KIMI), "kimi-k3", "worker", "A"),
-            ("T2", _provider("VNX_T2_PROVIDER", PROVIDER_KIMI), "kimi-k3", "worker", "B"),
-            ("T3", _provider("VNX_T3_PROVIDER", PROVIDER_CLAUDE), "default", "worker", "C"),
+        for tid, role, track in [
+            ("T0", "orchestrator", ""), ("T1", "worker", "A"),
+            ("T2", "worker", "B"), ("T3", "worker", "C"),
         ]:
-            raw_provider = default_provider
-            provider = PROVIDER_ALIASES.get(raw_provider, PROVIDER_CLAUDE)
+            if tid == "T0":
+                raw_provider = config_runtime.get("VNX_T0_PROVIDER") or PROVIDER_CLAUDE
+                default_model = "default"
+            else:
+                try:
+                    pair = resolve_worker(tid)
+                except (ValueError, OSError, yaml.YAMLError) as exc:
+                    logger.error("Worker resolution refused for %s: %s", tid, exc)
+                    raise
+                raw_provider, default_model = pair["provider"], pair["model"]
+            provider = PROVIDER_ALIASES.get(raw_provider, raw_provider)
             terminals[tid] = TerminalConfig(
                 terminal_id=tid,
                 provider=provider,
@@ -171,14 +180,17 @@ def build_provider_command(
     replacing the duplicated case statements in start.sh (lines 213-230
     and 664-693).
     """
-    provider = PROVIDER_ALIASES.get(tc.provider, PROVIDER_CLAUDE)
+    provider = PROVIDER_ALIASES.get(tc.provider)
+    if provider is None:
+        logger.error("Unsupported terminal provider: %s", tc.provider)
+        raise ValueError(f"Unsupported terminal provider: {tc.provider}")
 
     if provider == PROVIDER_CODEX:
         skip_flag = " --full-auto" if tc.skip_permissions else ""
-        return f"codex -m {codex_model}{skip_flag}"
+        return f"codex -m {tc.model if tc.model != 'default' else codex_model}{skip_flag}"
 
     if provider == PROVIDER_GEMINI:
-        return f"gemini --yolo -m {gemini_model} --include-directories '{project_root}'"
+        return f"gemini --yolo -m {tc.model if tc.model != 'default' else gemini_model} --include-directories '{project_root}'"
 
     if provider == PROVIDER_KIMI:
         # worker-provider-kimi-flip (20260723): kimi's only verified invocation in this
@@ -188,7 +200,7 @@ def build_provider_command(
         # flags (--yolo auto-approves tool calls, -w scopes the worktree/cwd, #1210) for a
         # best-effort interactive session; NOT smoke-tested against a live tmux pane by this
         # change (see dispatch report Open Items).
-        return f"kimi --yolo -w '{project_root}'"
+        return f"kimi --model {tc.model} --yolo -w '{project_root}'"
 
     # Default: Claude Code
     skip_flag = " --dangerously-skip-permissions" if tc.skip_permissions else ""
