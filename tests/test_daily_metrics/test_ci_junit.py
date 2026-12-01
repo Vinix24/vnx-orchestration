@@ -16,7 +16,10 @@ def zipped(*documents):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for number, document in enumerate(documents):
-            archive.writestr(f"reports/{number}.xml", document)
+            # Fixed header fields: the clock must not change the bytes between xdist workers.
+            member = zipfile.ZipInfo(f"reports/{number}.xml", date_time=(1980, 1, 1, 0, 0, 0))
+            member.create_system, member.external_attr = 3, 0o100600 << 16
+            archive.writestr(member, document)
     return buffer.getvalue()
 
 
@@ -55,11 +58,21 @@ def reasons(record):
     return [record[name]["unknown_reason"] for name in ("failed_tests", "retry_pass_tests")]
 
 
+def test_zip_bytes_ignore_the_clock(monkeypatch):
+    import time
+
+    built = []
+    for stamp in (1_000_000_000, 2_000_000_000):
+        monkeypatch.setattr(time, "time", lambda stamp=stamp: stamp)
+        built.append(zipped(suite(ok="")))
+    assert built[0] == built[1]
+
+
 @pytest.mark.parametrize("name,failed,retried", [
     ("pytest.xml", ["test_sample::test_bad", "test_sample::test_teardown"], []),
     ("pytest_rerunfailures.xml", ["test_sample::test_bad"], ["test_sample::test_flaky"]),
     ("vitest.xml", ["src/sum.test.ts::sum > fails"], ["src/sum.test.ts::sum > retries"]),
-])
+], ids=["pytest", "pytest-rerunfailures", "vitest"])
 def test_fixture_reports(writer, tmp_path, name, failed, retried):
     result, records, calls = collect(writer, tmp_path, [artifact()],
                                      {101: zipped((FIXTURES / name).read_text())})
@@ -85,7 +98,7 @@ def test_no_key_makes_no_artifact_call(writer, tmp_path):
     assert not any("artifacts" in call[2] for call in calls)
 
 
-@pytest.mark.parametrize("listing", [[], [artifact(name="junit-other")]])
+@pytest.mark.parametrize("listing", [[], [artifact(name="junit-other")]], ids=["empty", "other-name"])
 def test_missing_artifact_is_final(writer, tmp_path, listing):
     result, records, _ = collect(writer, tmp_path, listing, {})
     assert reasons(records[0]) == ["junit_artifact_missing"] * 2
@@ -101,7 +114,8 @@ def test_missing_artifact_is_final(writer, tmp_path, listing):
         ("created_at", None), ("created_at", "nonsense"), ("created_at", "2026-11-23T23:57:59Z"),
         ("workflow_run", None), ("workflow_run", {}), ("workflow_run", {"id": 8, "head_sha": "a" * 40}),
         ("workflow_run", {"id": 7, "head_sha": "b" * 40})]],
-])
+], ids=["later-attempt-only", "two-candidates", "second-undated", "undated", "bad-date", "too-early",
+        "no-workflow-run", "empty-workflow-run", "other-run", "other-head"])
 def test_unproven_attempt_is_never_downloaded(writer, tmp_path, listing):
     _, records, calls = collect(writer, tmp_path, listing, {})
     assert reasons(records[0]) == ["junit_attempt_unverified"] * 2
@@ -118,7 +132,10 @@ def test_unproven_attempt_is_never_downloaded(writer, tmp_path, listing):
     zipped('<testsuite tests="2"/>', suite(ok="")),
     zipped('<testsuite><error/><testcase classname="t" name="a"/></testsuite>'),
     zipped(suite(a="<mystery/>")), zipped('<testsuite><testcase name="a"/></testsuite>'),
-])
+], ids=["not-a-zip", "http-502", "empty-download", "timeout", "empty-zip", "truncated-xml",
+        "broken-second-member", "coverage-root", "no-testcases", "doctype", "failure-count-mismatch",
+        "error-count-not-int", "test-count-mismatch", "suite-level-error", "unknown-child",
+        "no-classname"])
 def test_unreadable_reports_stay_unknown_and_retryable(writer, tmp_path, blob):
     _, records, _ = collect(writer, tmp_path, [artifact()], {101: blob})
     assert reasons(records[0]) == ["junit_unreadable"] * 2
@@ -136,7 +153,8 @@ def test_expired_or_unproven_expiry(writer, tmp_path, expired):
 
 
 @pytest.mark.parametrize("response,reason", [((1, "", "HTTP 502"), "source_missing"),
-                                             ((0, '{"artifacts": null}', ""), "source_invalid")])
+                                             ((0, '{"artifacts": null}', ""), "source_invalid")],
+                         ids=["http-502", "null-artifacts"])
 def test_failed_listing(writer, tmp_path, response, reason):
     def extra(args, count):
         return response if "/artifacts?" in args[2] else None
@@ -157,7 +175,8 @@ def test_fail_then_pass_on_one_head(writer, tmp_path):
     assert sum(c[2].endswith("/101/zip") for c in calls) == 1
 
 
-@pytest.mark.parametrize("listing,first", [([artifact(2)], b""), (TWO, b"corrupt")])
+@pytest.mark.parametrize("listing,first", [([artifact(2)], b""), (TWO, b"corrupt")],
+                         ids=["first-not-listed", "first-corrupt"])
 def test_unavailable_history_keeps_observed_ids_as_evidence(writer, tmp_path, listing, first):
     record = collect(writer, tmp_path, listing, {101: first, 102: SECOND}, [run_row(2)])[1][1]
     assert record["failed_tests"]["value"] == ["t::b"]
