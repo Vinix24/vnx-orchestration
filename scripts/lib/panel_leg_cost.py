@@ -75,7 +75,7 @@ def billing_for(provider: str) -> Optional[str]:
     return harness_run_cost.BILLING_BY_PROVIDER.get(provider) or _FLAT_LOGIN_BILLING.get(provider)
 
 
-def project_id_for(data_dir: Optional[Path]) -> str:
+def project_id_for(data_dir: Optional[Path]) -> Optional[str]:
     """The tenant of the store the panel books into (ADR-007), through the one resolver."""
     state_dir = Path(data_dir) / "state" if data_dir is not None else None
     return harness_run_cost.ledger_project_id(state_dir)

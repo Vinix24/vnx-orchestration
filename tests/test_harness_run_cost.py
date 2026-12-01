@@ -77,6 +77,7 @@ def store(tmp_path, monkeypatch):
     data = tmp_path / "store"
     state = data / "state"
     state.mkdir(parents=True)
+    (data / ".vnx-project-id").write_text(PROJECT)
     (data / "unified_reports").mkdir()
     projects = tmp_path / "claude-projects"
     projects.mkdir()

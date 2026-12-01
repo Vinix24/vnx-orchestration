@@ -955,6 +955,7 @@ class TestEnvelopeCostUsd:
         data_dir = self.store
         state_dir = data_dir / "state"
         state_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / ".vnx-project-id").write_text("vnx-dev")
         (data_dir / "unified_reports").mkdir(parents=True, exist_ok=True)
         return EnvelopeSpec(
             dispatch_id=dispatch_id, terminal_id="T1", provider=provider, model=model,

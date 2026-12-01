@@ -1478,17 +1478,13 @@ def _emit_old_cost_event(
     """The old ``emit_provider_cost`` event for a lane not on the ledger yet; ``(cost_usd, cost_source)``.
 
     Raises on a failed write (ADR-005, fail-loud). The pid is store-derived,
-    best-effort: on an unresolved tenant emit falls back to the env (no data-loss).
+    best-effort: an unresolved tenant goes to the unattributed ledger.
     """
     from provider_costs import emit_provider_cost  # noqa: PLC0415
 
     cost_usd, cost_source = _compute_cost(provider, model_used, token_usage)
-    _cost_pid = ""
-    try:
-        from project_scope import resolve_stamp_project_id, TenantUnresolved  # noqa: PLC0415
-        _cost_pid = resolve_stamp_project_id(db_path=state_dir / "quality_intelligence.db")
-    except TenantUnresolved as _pid_exc:
-        logger.warning("cost-event project_id unresolved from store; emit falls back to env: %s", _pid_exc)
+    from harness_run_cost import ledger_project_id
+    _cost_pid = ledger_project_id(state_dir)
     emit_provider_cost(
         provider=provider,
         model=model_used,

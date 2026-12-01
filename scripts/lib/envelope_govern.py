@@ -242,12 +242,8 @@ def _receipt_cost(
         )
     try:
         from provider_costs import emit_provider_cost  # noqa: PLC0415
-        from project_scope import resolve_stamp_project_id, TenantUnresolved  # noqa: PLC0415
-        _cost_pid = ""
-        try:
-            _cost_pid = resolve_stamp_project_id(db_path=str(spec.state_dir / "quality_intelligence.db"))
-        except TenantUnresolved:  # vnx-silent-except: emit falls back to env; cost-audit must not lose the event
-            _cost_pid = ""
+        from harness_run_cost import ledger_project_id
+        _cost_pid = ledger_project_id(spec.state_dir)
         tokens = adapter_result.token_usage or {}
         emit_provider_cost(
             provider=spec.provider, model=model,

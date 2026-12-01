@@ -56,6 +56,8 @@ sys.stdout.write(%r)
 
 @pytest.fixture()
 def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(DeepSeekProvider, "switch_project_id", PROJECT)
+    monkeypatch.setattr(HaikuProvider, "switch_project_id", PROJECT)
     data = tmp_path / "store"
     (data / "state").mkdir(parents=True)
     home = tmp_path / "home"

@@ -268,18 +268,18 @@ def test_the_store_names_its_own_tenant_over_the_ambient_env(tmp_path, monkeypat
     assert harness_run_cost.ledger_project_id(state_dir) == "tenant-b"
 
 
-def test_a_store_that_names_no_project_falls_back_to_the_env(tmp_path, monkeypatch):
+def test_a_store_that_names_no_project_is_unattributed(tmp_path, monkeypatch):
     state_dir = tmp_path / "store" / "state"
     state_dir.mkdir(parents=True)
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-env")
 
-    assert harness_run_cost.ledger_project_id(state_dir) == "vnx-env"
+    assert harness_run_cost.ledger_project_id(state_dir) is None
 
 
 def test_a_path_the_layout_does_not_recognise_names_nothing(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-env")
 
-    assert harness_run_cost.ledger_project_id(tmp_path / "elsewhere") == "vnx-env"
+    assert harness_run_cost.ledger_project_id(tmp_path / "elsewhere") is None
 
 
 # ---------------------------------------------------------------------------

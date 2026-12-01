@@ -134,7 +134,7 @@ def _analyze_one_session(store, tmp_path, monkeypatch, project: str | None) -> d
 
 
 def test_analyzer_claude_lane_books_a_subscription_line(store):
-    outcome = DeepAnalyzer._try_claude_max("analyse this")
+    outcome = DeepAnalyzer._try_claude_max("analyse this", project_id=PROJECT)
     assert outcome.status == "ok" and json.loads(outcome.text) == json.loads(RESULT)
     record, = _records(store)
     assert (record["role"], record["provider"], record["billing"]) == ("intelligence", "claude", "subscription")
@@ -146,7 +146,7 @@ def test_analyzer_claude_lane_books_a_subscription_line(store):
 
 def test_analyzer_deepseek_harness_lane_books_a_metered_line(store, monkeypatch):
     _preflight(monkeypatch, "ok")
-    outcome = DeepAnalyzer._try_deepseek_harness("analyse this")
+    outcome = DeepAnalyzer._try_deepseek_harness("analyse this", project_id=PROJECT)
     assert outcome.status == "ok"
     record, = _records(store)
     assert (record["role"], record["provider"], record["billing"]) == (
@@ -162,7 +162,7 @@ def test_analyzer_missing_cli_books_a_spawn_refused_line(store, monkeypatch):
         raise FileNotFoundError("claude")
 
     monkeypatch.setattr(da_module.subprocess, "run", missing)
-    outcome = DeepAnalyzer._try_claude_max("analyse this")
+    outcome = DeepAnalyzer._try_claude_max("analyse this", project_id=PROJECT)
     assert outcome.status == "missing_cli"
     record, = _records(store)
     assert record["cost_source"] == "unavailable:spawn_refused"
@@ -172,7 +172,7 @@ def test_analyzer_missing_cli_books_a_spawn_refused_line(store, monkeypatch):
 
 def test_analyzer_failed_preflight_books_a_spawn_refused_line(store, monkeypatch):
     _preflight(monkeypatch, "key_missing")
-    outcome = DeepAnalyzer._try_deepseek_harness("analyse this")
+    outcome = DeepAnalyzer._try_deepseek_harness("analyse this", project_id=PROJECT)
     assert outcome.status == "key_missing"
     record, = _records(store)
     assert record["provider"] == "deepseek-harness" and record["billing"] == "metered"
@@ -185,7 +185,7 @@ def test_analyzer_timeout_without_a_transcript_books_unknown_never_zero(store, m
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=90)
 
     monkeypatch.setattr(da_module.subprocess, "run", timed_out)
-    outcome = DeepAnalyzer._try_claude_max("analyse this")
+    outcome = DeepAnalyzer._try_claude_max("analyse this", project_id=PROJECT)
     assert outcome.status == "timeout"
     record, = _records(store)
     assert record["usage_completeness"] == "unknown:no_transcript"
@@ -286,7 +286,7 @@ def test_ollama_call_books_nothing(store, monkeypatch):
 
     monkeypatch.setattr(DeepAnalyzer, "_probe_ollama", classmethod(lambda cls: True))
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: _Response())
-    assert DeepAnalyzer._try_ollama("analyse this").status == "ok"
+    assert DeepAnalyzer._try_ollama("analyse this", project_id=PROJECT).status == "ok"
     assert _records(store) == []
 
 
@@ -295,7 +295,7 @@ def test_ledger_refusal_leaves_the_analysis_result_unchanged(store, monkeypatch)
         raise cost_ledger.CostLedgerWriteError(28, "no space")
 
     monkeypatch.setattr(cost_ledger, "record_next_attempt", refuse)
-    outcome = DeepAnalyzer._try_claude_max("analyse this")
+    outcome = DeepAnalyzer._try_claude_max("analyse this", project_id=PROJECT)
     assert outcome.status == "ok" and json.loads(outcome.text) == json.loads(RESULT)
     assert _records(store) == []
 

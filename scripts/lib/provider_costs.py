@@ -4,7 +4,7 @@
 ADR-005: Writes append-only NDJSON events to .vnx-data/events/provider_costs.ndjson
 BEFORE any downstream state mutation.
 
-ADR-007: Every event includes project_id for multi-tenant traceability.
+ADR-007/094: Caller identity or a separate, unattributed ledger.
 
 ADR-043 §6: every actor on the ledger takes the lock file
 ``events/provider_costs.lock`` first (:func:`ledger_lock`), and the ledger's own
@@ -25,6 +25,9 @@ from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+from project_id_refusals import data_home, record_project_id_refusal, UNATTRIBUTED_LEDGER_NAME
+from vnx_ids import PROJECT_ID_RE
 
 logger = logging.getLogger(__name__)
 
@@ -197,12 +200,18 @@ def _make_record_id(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
-def _resolve_costs_path() -> Path:
-    """Resolve <central store>/events/provider_costs.ndjson.
+def cost_project_id(value: object) -> Optional[str]:
+    """A caller's valid id, excluding symlinked tenant stores; None means unattributed."""
+    if isinstance(value, str) and PROJECT_ID_RE.fullmatch(value):
+        if not (data_home() / value).is_symlink():
+            return value
+    return None
 
-    Central store = ``$HOME/.vnx-data/<project_id>`` — mirroring
-    ``provider_dispatch._resolve_data_dir`` exactly, so the cost event lands in
-    the same tenant store as the lane's report and receipt. ``VNX_DATA_DIR`` is
+
+def _resolve_costs_path() -> Path:
+    """Resolve an explicit store, otherwise the machine-wide unattributed ledger.
+
+    ``caller_costs_path`` supplies caller identity when no store is pinned. ``VNX_DATA_DIR`` is
     honored ONLY together with ``VNX_DATA_DIR_EXPLICIT=1`` (OI-126 two-key
     contract).
 
@@ -217,9 +226,17 @@ def _resolve_costs_path() -> Path:
     if explicit_flag and explicit_val:
         data_dir = Path(explicit_val).resolve()
     else:
-        project_id = os.environ.get("VNX_PROJECT_ID", "vnx-dev")
-        data_dir = Path.home() / ".vnx-data" / project_id
+        return data_home() / UNATTRIBUTED_LEDGER_NAME
     return costs_path_in(data_dir)
+
+
+def caller_costs_path(project_id: object) -> Path:
+    """Keep the existing store override; otherwise use only the caller's validated id."""
+    unattributed = data_home() / UNATTRIBUTED_LEDGER_NAME
+    if cost_project_id(project_id) is None:
+        return unattributed
+    path = _resolve_costs_path()
+    return costs_path_in(data_home() / project_id) if path == unattributed else path
 
 
 def costs_path_in(data_dir: Path) -> Path:
@@ -266,20 +283,19 @@ def emit_provider_cost(
 ) -> None:
     """Append a provider cost NDJSON event to .vnx-data/events/provider_costs.ndjson.
 
-    ADR-005: written before any downstream state mutation; raises on failure.
-    ADR-007: project_id stamped on every event.
+    ADR-005: written before any downstream state mutation.
+    ADR-007/094: caller project_id, or a separate unattributed event.
     ADR-043 §6: appended under the lock file (:func:`ledger_lock`, exclusive),
     then under the ledger's own ``flock``, the order of every ledger actor.
 
-    Raises OSError/IOError on write failure — no silent except.
+    Attributed write failures raise; unattributed failures log ERROR.
 
     Tenant resolution (best-effort, NOT fail-closed): the cost log is an
     append-only NDJSON receipt, not a central-DB table, so the ADR-007
     DEFAULT-ban does not bind it and it must NEVER skip an event (cost-audit =
     no data-loss). Callers that hold a store ``db_path`` (provider_dispatch,
-    recovery) pass a store-derived pid explicitly; absent that, this falls back
-    to the env (then ``vnx-dev``). The ``if not project_id`` trigger treats
-    ``None`` and ``""`` identically.
+    recovery) pass a store-derived pid explicitly; absent that, the event goes
+    to the machine-wide unattributed ledger (ADR-094), never an env tenant.
 
     ``cost_source`` carries the price provenance from ``price_run`` (``<model>@
     <version-date>`` or ``unavailable:no_price:<model>``), so a missing price
@@ -296,7 +312,7 @@ def emit_provider_cost(
         raise ValueError(
             f"billing_mode {billing_mode!r} is not one of {', '.join(sorted(BILLING_MODES))}"
         )
-    effective_project_id = project_id or os.environ.get("VNX_PROJECT_ID", "vnx-dev")
+    effective_project_id = cost_project_id(project_id)
     timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     record_id = _make_record_id(
         dispatch_id,
@@ -334,10 +350,15 @@ def emit_provider_cost(
     if metadata:
         event["metadata"] = metadata
 
-    costs_path = _resolve_costs_path()
-    costs_path.parent.mkdir(parents=True, exist_ok=True)
+    if effective_project_id is None:
+        append_unattributed(event, "emit_provider_cost")
+        return
+    append_cost_event(event, caller_costs_path(effective_project_id))
 
-    line = json.dumps(event, separators=(",", ":")) + "\n"
+
+def append_cost_event(event: dict, costs_path: Path) -> None:
+    """Append strict JSON under the sidecar lock, then the ledger lock."""
+    line = json.dumps(event, separators=(",", ":"), allow_nan=False) + "\n"
     with ledger_lock(costs_path, fcntl.LOCK_EX), costs_path.open("a", encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
@@ -346,7 +367,14 @@ def emit_provider_cost(
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
-    logger.debug(
-        "emit_provider_cost: provider=%s model=%s cost=%s dispatch=%s record=%s",
-        provider, model, cost_usd_estimate, dispatch_id, record_id,
-    )
+
+def append_unattributed(event: dict, context: str) -> None:
+    """Preserve an unassigned run; a failed write stays visible in ERROR and the record."""
+    event.pop("project_id", None)
+    event.update(reason="project_id_unresolved", cwd=os.getcwd())
+    record_project_id_refusal(context, data_home(), "project_id_unresolved")
+    try:
+        append_cost_event(event, data_home() / UNATTRIBUTED_LEDGER_NAME)
+    except (OSError, ValueError) as exc:  # vnx-silent-except: cost recorder must not fail the run; ERROR names the lost write
+        event.update(write_error=str(exc), cost_usd=None, cost_source="unavailable:unattributed_write_failed")
+        logger.error("%s: unattributed cost write failed: %s", context, exc)

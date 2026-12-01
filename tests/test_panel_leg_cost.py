@@ -144,7 +144,7 @@ class TestOneLinePerLeg:
         monkeypatch.setattr(provider_costs, "_resolve_costs_path", lambda: ledger)
         reports = {p: _report(p, "unused", tokens=(1200, 400, 0)) for p, _ in (GLM, DEEPSEEK, CLAUDE)}
         dp.run_deliberation(
-            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE],
+            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE], project_id="vnx-dev",
             max_workers=3, min_seats=4, receipts_path=tmp_path / "absent" / "t0_receipts.ndjson",
         )
         lines = _ledger_lines(ledger)
@@ -197,7 +197,7 @@ class TestWhereTheAmountComesFrom:
             CLAUDE[0]: _report(CLAUDE[0], "d"),
         }
         dp.run_deliberation(
-            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE],
+            "sweep", "audit src/", dispatcher=_Stub(reports), roster=[GLM, DEEPSEEK, CLAUDE], project_id="vnx-dev",
             max_workers=3, min_seats=4, receipts_path=tmp_path / "absent" / "t0_receipts.ndjson",
         )
         by_provider = {line["provider"]: line for line in _ledger_lines(ledger)}

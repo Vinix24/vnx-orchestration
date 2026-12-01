@@ -68,6 +68,7 @@ def store(tmp_path, monkeypatch):
     """
     env = review_stack_support.build_project_store(tmp_path, monkeypatch)
     monkeypatch.setenv("VNX_PROJECT_ID", PROJECT)
+    (env["data_dir"] / ".vnx-project-id").write_text(PROJECT)
     env["ledger"] = env["data_dir"] / "events" / "provider_costs.ndjson"
     env["project"] = harness_run_cost.ledger_project_id(env["state_dir"])
     return env
