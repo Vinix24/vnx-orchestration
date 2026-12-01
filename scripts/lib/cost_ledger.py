@@ -1251,7 +1251,7 @@ def record_run(run: RunCost, *, ledger_path: Optional[Path] = None) -> WrittenRe
     """Validate, price and write one run's line; return the record as written, with ``landed``.
 
     An unresolved project goes to the unattributed ledger before project validation.
-    ``ledger_path`` defaults to the caller project via ``provider_costs._resolve_costs_path``.
+    ``ledger_path`` defaults to the caller project via ``provider_costs.caller_costs_path``.
     Raises a :class:`CostLedgerRefusal` (nothing written) for a record the plan
     forbids. The line lands in the ledger, or in the spool when the ledger
     fails (ADR-043 §6, the failure contract in :func:`_land`).
@@ -1280,7 +1280,7 @@ def record_run(run: RunCost, *, ledger_path: Optional[Path] = None) -> WrittenRe
         return _record_unattributed(replace(run, run_id=run.run_id.partition(":")[2]),
                                     run.run_id.partition(":")[2].rpartition(":")[0])
     record = build_record(run)
-    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path(run.project_id)
+    path = Path(ledger_path) if ledger_path is not None else provider_costs.caller_costs_path(run.project_id)
     refuse_real_central_store_write_under_test_runner(path)
 
     def record_for(fh) -> Dict[str, Any]:
@@ -1388,7 +1388,7 @@ def record_next_attempt(
     if provider_costs.cost_project_id(project_id) is None:
         return _record_unattributed(make_run(f"{producer}:{ref}:1"), ref)
     run_id_for(project_id, producer, ref, 1)
-    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path(project_id)
+    path = Path(ledger_path) if ledger_path is not None else provider_costs.caller_costs_path(project_id)
     refuse_real_central_store_write_under_test_runner(path)
 
     def record_for(fh) -> Dict[str, Any]:
@@ -1610,7 +1610,7 @@ def record_once(
     if provider_costs.cost_project_id(project_id) is None:
         return _record_unattributed(make_run(f"{producer}:{execution_id}:1"), execution_id)
     run_id = execution_run_id(project_id, producer, execution_id)
-    path = Path(ledger_path) if ledger_path is not None else provider_costs._resolve_costs_path(project_id)
+    path = Path(ledger_path) if ledger_path is not None else provider_costs.caller_costs_path(project_id)
     refuse_real_central_store_write_under_test_runner(path)
 
     def record_for(fh) -> Dict[str, Any]:

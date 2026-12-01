@@ -208,11 +208,10 @@ def cost_project_id(value: object) -> Optional[str]:
     return None
 
 
-def _resolve_costs_path(project_id: Optional[str] = None) -> Path:
-    """Resolve <central store>/events/provider_costs.ndjson.
+def _resolve_costs_path() -> Path:
+    """Resolve an explicit store, otherwise the machine-wide unattributed ledger.
 
-    Central store = ``$HOME/.vnx-data/<project_id>`` — mirroring
-    the caller's project id, so cost events follow their caller. ``VNX_DATA_DIR`` is
+    ``caller_costs_path`` supplies caller identity when no store is pinned. ``VNX_DATA_DIR`` is
     honored ONLY together with ``VNX_DATA_DIR_EXPLICIT=1`` (OI-126 two-key
     contract).
 
@@ -227,10 +226,17 @@ def _resolve_costs_path(project_id: Optional[str] = None) -> Path:
     if explicit_flag and explicit_val:
         data_dir = Path(explicit_val).resolve()
     else:
-        if cost_project_id(project_id) is None:
-            return data_home() / UNATTRIBUTED_LEDGER_NAME
-        data_dir = data_home() / project_id
+        return data_home() / UNATTRIBUTED_LEDGER_NAME
     return costs_path_in(data_dir)
+
+
+def caller_costs_path(project_id: object) -> Path:
+    """Keep the existing store override; otherwise use only the caller's validated id."""
+    unattributed = data_home() / UNATTRIBUTED_LEDGER_NAME
+    if cost_project_id(project_id) is None:
+        return unattributed
+    path = _resolve_costs_path()
+    return costs_path_in(data_home() / project_id) if path == unattributed else path
 
 
 def costs_path_in(data_dir: Path) -> Path:
@@ -347,7 +353,7 @@ def emit_provider_cost(
     if effective_project_id is None:
         append_unattributed(event, "emit_provider_cost")
         return
-    append_cost_event(event, _resolve_costs_path(effective_project_id))
+    append_cost_event(event, caller_costs_path(effective_project_id))
 
 
 def append_cost_event(event: dict, costs_path: Path) -> None:

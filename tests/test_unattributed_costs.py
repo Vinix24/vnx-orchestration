@@ -30,6 +30,7 @@ def test_unresolved_never_uses_environment(home, monkeypatch, caplog, ambient, p
         monkeypatch.setenv("VNX_PROJECT_ID", ambient)
     costs.emit_provider_cost("codex", "gpt-5.5", 10, 5, 1.25, "dispatch-1", project_id=pid)
     event = json.loads((home / refusals.UNATTRIBUTED_LEDGER_NAME).read_text())
+    assert costs.caller_costs_path(pid) == home / refusals.UNATTRIBUTED_LEDGER_NAME
     assert "project_id" not in event
     assert (event["dispatch_id"], event["provider"], event["model"]) == ("dispatch-1", "codex", "gpt-5.5")
     assert (event["input_tokens"], event["output_tokens"]) == (10, 5)
