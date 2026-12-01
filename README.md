@@ -31,7 +31,7 @@ VNX takes a different route. I do not ask the agents to govern themselves. I put
 <table>
 <tr><td width="34%"><b>Uses the CLIs you already have</b></td><td>VNX drives <code>claude</code>, <code>codex</code>, <code>gemini</code> and <code>kimi</code> as they are. No vendor SDK. Claude Code and Codex run on the subscriptions logged in on your machine, not on per-call API credit.</td></tr>
 <tr><td><b>A second opinion by default</b></td><td>Before a change merges, a second model reads the diff and CI runs. The default reviewers are Codex and DeepSeek. A high-risk change needs both to pass on the exact commit.</td></tr>
-<tr><td><b>A receipt for every dispatch</b></td><td>Each dispatch leaves an append-only receipt: what was asked, which model did it and how it ended. The hash chain exists but is off by default per project, so the ledger is a trail you can read back, not a tamper-proof record.</td></tr>
+<tr><td><b>A receipt for every dispatch</b></td><td>Each dispatch leaves an append-only receipt: what was asked, which model did it and how it ended. The central ledger of my projects held 74,898 receipts on 22 November 2026. The hash chain exists but is off by default per project, so the ledger is a trail you can read back, not a tamper-proof record.</td></tr>
 <tr><td><b>Each worker gets its own branch</b></td><td>Every worker runs in its own git worktree and branch, so several can run at once. Unfinished work is kept, not wiped.</td></tr>
 <tr><td><b>You decide what runs</b></td><td>A plan can be reviewed by several models before anything is built. That review is advisory by default and blocking when you switch it on. More autonomy is a per-project setting.</td></tr>
 <tr><td><b>The right model per task</b></td><td>For example: Sonnet builds, Codex reviews, a local Ollama model handles private data. The model is one line in the dispatch.</td></tr>
@@ -180,7 +180,7 @@ These are open. Some are built, some are experiments, some are planned:
 
 ## Status
 
-I have used VNX every day since February 2026 to build this repo and my other products. The current release is in [`VERSION`](VERSION). What is stable, opt-in or still on paper is listed per feature in [docs/MATURITY.md](docs/MATURITY.md).
+I have used VNX every day since February 2025 to build this repo and my other products. The current release is in [`VERSION`](VERSION). What is stable, opt-in or still on paper is listed per feature in [docs/MATURITY.md](docs/MATURITY.md).
 
 ## Contribute
 
