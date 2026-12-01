@@ -244,5 +244,5 @@ def test_missing_default_and_unknown_target_refuse(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="worker_model_unresolved"):
         registry.resolve_worker("T99", repo_root=tmp_path)
     monkeypatch.setattr(registry, "__file__", str(tmp_path / "worker_registry.py"))
-    with pytest.raises(FileNotFoundError, match="vnx_workers.default.yaml"):
+    with pytest.raises(ValueError, match="worker_registry_missing.*vnx_workers.default.yaml"):
         registry.resolve_worker("T1", repo_root=tmp_path)

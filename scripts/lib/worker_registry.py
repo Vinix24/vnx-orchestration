@@ -51,25 +51,6 @@ _VALID_PROVIDERS_BASE = frozenset({"claude", "codex", "gemini", "kimi"})
 # System roles that are valid but not listed in validate_skill.py (non-worker roles).
 _SYSTEM_ROLES = frozenset({"orchestrator"})
 
-# Hardcoded fallback — mirrors default.yaml, prevents import error during install.
-_HARDCODED_FALLBACK = {
-    "schema_version": 1,
-    "workers": [
-        {"terminal_id": "T0", "role": "orchestrator", "provider": "claude",
-         "model": "opus", "pool_id": "default", "aliases": []},
-        {"terminal_id": "T1", "role": "backend-developer", "provider": "claude",
-         "model": "sonnet", "pool_id": "default", "aliases": []},
-        {"terminal_id": "T2", "role": "backend-developer", "provider": "claude",
-         "model": "sonnet", "pool_id": "default", "aliases": []},
-        {"terminal_id": "T3", "role": "reviewer", "provider": "claude",
-         "model": "sonnet", "pool_id": "default", "aliases": []},
-    ],
-    "pools": [
-        {"pool_id": "default", "min_workers": 4, "max_workers": 4,
-         "scaling_policy": "fixed", "provider_mix": []},
-    ],
-}
-
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -225,6 +206,10 @@ class WorkerRegistry:
 # YAML file discovery
 # ---------------------------------------------------------------------------
 
+def _default_yaml_path() -> Path:
+    return Path(__file__).resolve().parent / "defaults" / "vnx_workers.default.yaml"
+
+
 def _find_yaml_file(repo_root: Optional[Path] = None) -> Optional[Path]:
     """Find the project override, then the packaged default; root errors propagate."""
     if repo_root is None:
@@ -232,10 +217,19 @@ def _find_yaml_file(repo_root: Optional[Path] = None) -> Optional[Path]:
     operator_yaml = repo_root / ".vnx" / "vnx_workers.yaml"
     if operator_yaml.is_file():
         return operator_yaml
-    default_yaml = Path(__file__).resolve().parent / "defaults" / "vnx_workers.default.yaml"
+    default_yaml = _default_yaml_path()
     if default_yaml.is_file():
         return default_yaml
     return None
+
+
+def _missing_registry_error(repo_root: Path, default_yaml: Path) -> ValueError:
+    """The one refusal for an absent registry; the reason code is stable."""
+    return ValueError(
+        f"worker_registry_missing: searched {repo_root / '.vnx' / 'vnx_workers.yaml'} "
+        f"and {default_yaml}. The packaged default ships with the engine: reinstall it "
+        "(pip install --force-reinstall vnx-orchestration, or rerun install.sh)."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +329,7 @@ def _build_registry(data: dict, valid_roles: Optional[FrozenSet[str]] = None) ->
 def _load_registry(repo_root: Optional[Path] = None) -> WorkerRegistry:
     """Resolve YAML path, parse, validate, and return WorkerRegistry.
 
-    Falls back to hardcoded defaults only when neither YAML file exists.
+    Raises ValueError (worker_registry_missing) when neither YAML file exists.
     With no explicit root, project-root resolution errors propagate.
     The default validator root comes from this module, independent of the
     project YAML root. An explicit repo_root binds both roots for test callers.
@@ -352,11 +346,7 @@ def _load_registry(repo_root: Optional[Path] = None) -> WorkerRegistry:
     yaml_path = _find_yaml_file(repo_root)
 
     if yaml_path is None:
-        logger.warning(
-            "Project .vnx/vnx_workers.yaml and packaged defaults/vnx_workers.default.yaml not found; "
-            "using hardcoded fallback (T0-T3)."
-        )
-        return _build_registry(_HARDCODED_FALLBACK, valid_roles)
+        raise _missing_registry_error(repo_root, _default_yaml_path())
 
     data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     return _build_registry(data, valid_roles)
@@ -435,7 +425,8 @@ def resolve_worker(terminal_id=None, *, pool_id="default", spec=None, repo_root=
     None/empty fields are absent. Provider-only uses catalogue default_model.
     A pool request has no terminal env. Overridden lists populated lower layers
     (excluding the shipped baseline); files are only parsed when selected.
-    File/config errors propagate; the legacy loader's code fallback is untouched.
+    File/config errors propagate. When a registry is needed and the packaged
+    default is absent, refuses with worker_registry_missing.
     """
     if __package__:
         from . import config_registry, config_runtime
@@ -465,7 +456,7 @@ def resolve_worker(terminal_id=None, *, pool_id="default", spec=None, repo_root=
         env[field_name] = value
     root = Path(repo_root) if repo_root is not None else resolve_project_root()
     project = root / ".vnx" / "vnx_workers.yaml"
-    default = Path(__file__).resolve().parent / "defaults" / "vnx_workers.default.yaml"
+    default = _default_yaml_path()
     sources = [("spec", spec), ("env", env)]
     sources = [(name, value) for name, value in sources
                if any(value.get(k) not in (None, "") for k in ("provider", "model"))]
@@ -473,6 +464,8 @@ def resolve_worker(terminal_id=None, *, pool_id="default", spec=None, repo_root=
         sources.append(("registry", project))
     sources.append(("default", default))
     for index, (source, value) in enumerate(sources):
+        if source == "default" and not value.exists():
+            raise _missing_registry_error(root, value)
         pair = (_registry_pair(value, terminal_id, pool_id) if isinstance(value, Path)
                 else _worker_pair(value.get("provider"), value.get("model")))
         if pair is None:

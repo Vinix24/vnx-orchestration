@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -21,8 +24,8 @@ from worker_registry import (
     _build_registry,
     _fetch_valid_roles,
     _find_yaml_file,
-    _HARDCODED_FALLBACK,
     _load_registry,
+    resolve_worker,
 )
 
 # ---------------------------------------------------------------------------
@@ -466,7 +469,7 @@ class TestRoleValidation:
         assert result is None
 
     def test_load_registry_succeeds_when_role_tool_crashes(self, tmp_path):
-        """_load_registry uses hardcoded fallback even when validate_skill.py crashes."""
+        """_load_registry still loads the packaged default when validate_skill.py crashes."""
         scripts_dir = tmp_path / "scripts"
         scripts_dir.mkdir(parents=True)
         (scripts_dir / "validate_skill.py").write_text("# stub — exists so file check passes")
@@ -512,14 +515,6 @@ class TestProviderValidation:
         assert by_id["T0"] == ("claude", "opus")
         for terminal in ("T1", "T2", "T3"):
             assert by_id[terminal] == ("claude", "sonnet"), terminal
-
-    def test_hardcoded_fallback_mirrors_default_yaml(self):
-        """The import-time fallback must not drift from the shipped default yaml."""
-        from_yaml = _registry_from_yaml(DEFAULT_YAML_TEXT)
-        from_fallback = _build_registry(_HARDCODED_FALLBACK, _ALL_ROLES)
-        assert [(w.terminal_id, w.role, w.provider, w.model) for w in from_fallback.list_workers()] == [
-            (w.terminal_id, w.role, w.provider, w.model) for w in from_yaml.list_workers()
-        ]
 
     def test_kimi_provider_valid(self):
         """kimi stays a valid provider: it is an explicit choice, just not the default."""
@@ -590,12 +585,39 @@ class TestOperatorYamlOverride:
         assert len(workers) == 1
         assert workers[0].terminal_id == "T5"
 
-    def test_missing_yaml_falls_back_to_hardcoded_default(self, tmp_path: Path, monkeypatch, caplog):
+    @pytest.mark.parametrize("call", [
+        lambda root: _load_registry(repo_root=root),
+        lambda root: resolve_worker("T1", repo_root=root),
+        lambda root: resolve_worker(pool_id="default", repo_root=root),
+    ], ids=["loader", "terminal", "pool"])
+    def test_missing_registry_refuses(self, tmp_path: Path, monkeypatch, call):
         monkeypatch.setattr("worker_registry.__file__", str(tmp_path / "worker_registry.py"))
-        reg = _load_registry(repo_root=tmp_path)
-        ids = [w.terminal_id for w in reg.list_workers()]
-        assert ids == ["T0", "T1", "T2", "T3"]
-        assert "using hardcoded fallback" in caplog.text
+        for name in ("VNX_T1_PROVIDER", "VNX_T1_MODEL"):
+            monkeypatch.delenv(name, raising=False)
+        with pytest.raises(ValueError, match="^worker_registry_missing:") as refusal:
+            call(tmp_path)
+        assert str(tmp_path / ".vnx" / "vnx_workers.yaml") in str(refusal.value)
+        assert str(tmp_path / "defaults" / "vnx_workers.default.yaml") in str(refusal.value)
+        assert "reinstall" in str(refusal.value)
+
+    def test_import_without_registry_does_not_raise(self, tmp_path: Path):
+        for name in ("worker_registry.py", "project_root.py"):
+            shutil.copyfile(_REPO_ROOT / "scripts" / "lib" / name, tmp_path / name)
+        result = subprocess.run(
+            [sys.executable, "-c", "import worker_registry"], cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(tmp_path)}, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stderr
+
+    @pytest.mark.parametrize("target", ["T1", "T2", "T3", None])
+    def test_shipped_registry_pairs(self, tmp_path: Path, monkeypatch, target):
+        for name in ("PROVIDER", "MODEL"):
+            monkeypatch.delenv(f"VNX_{target}_{name}", raising=False)
+        pair = resolve_worker(target, repo_root=tmp_path)
+        assert (pair["provider"], pair["model"], pair["source"]) == ("claude", "sonnet", "default")
+        # T0 is no builder; its shipped pair is the registry row.
+        t0 = _load_registry(repo_root=tmp_path).by_id("T0")
+        assert (t0.provider, t0.model) == ("claude", "opus")
 
     def test_default_yaml_used_when_no_operator_override(self, tmp_path: Path):
         assert _find_yaml_file(tmp_path) == DEFAULT_YAML_PATH
