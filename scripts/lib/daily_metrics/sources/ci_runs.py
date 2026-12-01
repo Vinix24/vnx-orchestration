@@ -325,6 +325,21 @@ def resolve_pr(reader, repo, row):
             return dict(row, pull_requests=list(matches.values()))
         page += 1
 
+def read_tests(junit, row):
+    """``(test wrappers or None, stop reason or None)``; only a budget or rate stop is raised."""
+    if junit is None:
+        return None, None
+    try:
+        return junit.fields(row), None
+    except RunReadFailure as exc:
+        return None, str(exc)
+
+def unknown_tests(record):
+    """Beacon evidence for each configured test field that stayed unknown."""
+    return [{"run_id": record["run_id"], "run_attempt": record["run_attempt"], "field": name,
+             "reason": record[name]["unknown_reason"]} for name in FIELDS[4:]
+            if record[name]["unknown_reason"] not in (None, "junit_not_configured")]
+
 def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=None,
                max_calls=1000, workflows="", artifact="", runner=None):
     """Collect a settled window with one budget. Return coverage and persist its beacon."""
@@ -367,24 +382,18 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
             skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error})
             if error not in STOP_REASONS:
                 continue
-        tests = None
-        if junit and not read_error and error not in STOP_REASONS:
-            try:
-                tests = junit.fields(row)
-            except RunReadFailure as exc:
-                error = str(exc)
-                issues.append(f"{error}: {source}: JUnit")
-                skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error})
+        tests, stop = read_tests(None if read_error or error in STOP_REASONS else junit, row)
+        if stop:
+            error = stop
+            issues.append(f"{stop}: {source}: JUnit")
+            skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": stop})
         try:
             record = make_record(project_id, repo, row, now, source, jobs, read_error or error, artifact, tests)
             if read_error:
                 for name in FIELDS if artifact else FIELDS[:4]:
                     record[name] = wrapper(record[name]["source"], reason=read_error)
             records.append(record)
-            junit_unknown.extend(
-                {"run_id": record["run_id"], "run_attempt": record["run_attempt"], "field": name,
-                 "reason": record[name]["unknown_reason"]} for name in FIELDS[4:]
-                if record[name]["unknown_reason"] not in (None, "junit_not_configured"))
+            junit_unknown.extend(unknown_tests(record))
             reasons = {record[name]["unknown_reason"] for name in FIELDS[:4]}
             if record["pr_id_unknown_reason"] == "source_invalid":
                 reasons.add("source_invalid")
