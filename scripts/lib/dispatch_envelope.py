@@ -190,8 +190,7 @@ def _enforce_push_pr(
     skip_pr: bool = False,
     work_ref: "Optional[str]" = None,
     provider: "Optional[str]" = None,
-    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None,
-    remote_url: "Optional[str]" = None,
+    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None, remote_url: "Optional[str]" = None,
 ) -> "_AdapterResult":
     """Enforce the rij-7 push+PR obligation on an envelope-lane worktree.
 
@@ -279,9 +278,7 @@ def _enforce_push_pr(
         if effective_branch != branch:
             logger.info("envelope: PR-enforcement branch resolved dispatch=%s expected=%r actual=%r (OI-1372)",
                         dispatch_id, branch, effective_branch)
-        state = classify_path(
-            wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
-        )
+        state = classify_path(wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha)
         result, state = _lane_publish(
             state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir,
             remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal)
@@ -840,7 +837,6 @@ def run_envelope_plan(
 
     # ── OI-1115: skip auto-PR when the dispatch works on an existing branch ──
     _skip_pr = is_dispatch_branch_ref(_base_ref)
-    _remote_url = _capture_remote_url(_consumer_project_root)  # before the worker: it shares this config
 
     # OI-1743: a successful dispatch must write its OWN completion receipt on
     # the success path. Before this, the worker run + _enforce_push_pr lived in
@@ -864,8 +860,7 @@ def run_envelope_plan(
         _exit, plan, enriched_spec, _run_worker,
         lane_word="provider", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
-        target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity,
-        remote_url=_remote_url)
+        target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)
 
 
 def _verified_instruction(plan, handover, state_dir):
@@ -1051,7 +1046,6 @@ def run_envelope_headless_plan(
 
     # ── OI-1115: skip auto-PR when the dispatch works on an existing branch ──
     _skip_pr = is_dispatch_branch_ref(_base_ref)
-    _remote_url = _capture_remote_url(_consumer_project_root)  # before the worker: it shares this config
 
     # OI-1743: a successful dispatch must write its OWN completion receipt on
     # the success path — not rely on the background converter's safety net.
@@ -1079,8 +1073,7 @@ def run_envelope_headless_plan(
             enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks)),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
-        target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity,
-        remote_url=_remote_url)
+        target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)
 
 
 def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, lane_fn, requirement):
@@ -1119,13 +1112,14 @@ def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, 
 
 def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, state_dir, wt_path,
                       project_root, base_ref, target_branch, target_remote_head, skip_pr,
-                      integrity, remote_url=None) -> EnvelopeResult:
+                      integrity) -> EnvelopeResult:
     """The lane's work block: worker, phantom diff, push+PR, then GOVERN on every exit (OI-1743)."""
     _phantom_diff: Optional[str] = None
     _prior_result: "Optional[_AdapterResult]" = None  # worker output before any close-out stumble
     result: "Optional[_AdapterResult]" = None  # bound for the exit's end line, even if the block raises
     start = datetime.now(timezone.utc)
     end = start
+    remote_url = _capture_remote_url(project_root)  # must run before the worker: it shares this config
     try:
         result = run_worker()
         _prior_result = result
