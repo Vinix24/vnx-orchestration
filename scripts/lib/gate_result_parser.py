@@ -325,7 +325,7 @@ class GateResultParserMixin:
             state_dir=getattr(self, "state_dir", None),
         )
         if refusal is not None:
-            return (PROVIDER_SWITCHED_OFF_REASON, refusal.detail())
+            return (refusal.refusal_reason, refusal.detail())
         provider_kind, binary_name = provider
         if provider_kind == GATE_PROVIDER_HARNESS_LANE:
             return (
