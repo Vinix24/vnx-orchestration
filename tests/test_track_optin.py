@@ -136,6 +136,23 @@ def test_t0_with_opt_in_and_verified_grant_promotes_with_class_and_grant(tmp_pat
     assert meta["actor_class"] == "t0"
     assert meta["grant"] == {"track_id": TRACK, "project_id": PID, "state": "verified"}
     assert _state(state_dir) == "ready"
+    assert meta["mandate"] == "off"
+
+
+def test_t0_promotes_under_plan_gate_cleared_without_opt_in_and_the_event_names_the_mandate(
+        tmp_path, as_t0, monkeypatch):
+    import config_store_db
+    _grant(monkeypatch, GRANT.PRESENT_UNSIGNED)
+    monkeypatch.setattr(plan_gate_enforcement, "plan_gate_state", lambda *a: plan_gate_enforcement.PASSED)
+    state_dir = _bootstrap(tmp_path)
+    _seed(state_dir)
+    with sqlite3.connect(str(state_dir / "runtime_coordination.db")) as conn:
+        config_store_db.ensure_config_tables(conn)
+        conn.execute("INSERT INTO project_config (project_id, config_key, config_value, updated_by) "
+                     "VALUES (?, 'VNX_T0_PROMOTION_MANDATE', 'plan_gate_cleared', 'operator')", (PID,))
+    assert _promote(state_dir) == 0
+    assert _event(state_dir)["mandate"] == "plan_gate_cleared"
+    assert _event(state_dir)["grant"] == {"track_id": TRACK, "project_id": PID, "state": "present_unsigned"}
 
 
 def test_grant_lookup_runs_for_the_track_and_project_of_the_deliverable(tmp_path, as_t0, monkeypatch):

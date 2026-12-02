@@ -569,6 +569,18 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "Advisory logs missing/invalid evidence but never blocks; required enforces evidence before merge. "
         "Default is advisory for D3 bootstrap.", approval=True,
         subsystem="evidence-bound-gate", status="PARK"),
+    # P8, read by planning_cli._promotion_mandate (project_config row only). Placed before
+    # VNX_PLAN_GATE_ENFORCE so the last-inserted cockpit flag for plan-gate-panel stays that key.
+    "VNX_T0_PROMOTION_MANDATE": _e(
+        "VNX_T0_PROMOTION_MANDATE", "string", "off", "gate",
+        "Standing promote mandate for the T0 (ADR-056 'Wie mag promoveren', operator decision "
+        "B-20261120-4f5d8549): off | signed | plan_gate_cleared. off (default) keeps the per-track "
+        "autonomous_promotion_eligible opt-in plus a VERIFIED grant; signed drops the opt-in but "
+        "keeps VERIFIED; plan_gate_cleared drops the opt-in and accepts a VERIFIED or "
+        "PRESENT_UNSIGNED grant when the OI-PLAN blocker is resolved. Only the project_config row "
+        "counts; an unreadable or unknown value refuses.",
+        approval=True, subsystem="plan-gate-panel", status="SCOPE",
+        allowed_values=("off", "signed", "plan_gate_cleared")),
     "VNX_PLAN_GATE_ENFORCE": _e(
         "VNX_PLAN_GATE_ENFORCE", "enum", "advisory", "gate",
         "Plan-first-gate enforcement mode: off | advisory | required (ADR-030). "
@@ -576,7 +588,7 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "A stored value beats the env var; VNX_OVERRIDE_PLAN_GATE_ENFORCE beats both. "
         "Operator override VNX_OVERRIDE_PLAN_GATE=1. Default advisory.",
         approval=True,
-        subsystem="plan-gate-panel", status="SCOPE"),
+        subsystem="plan-gate-panel", status="SCOPE", cockpit_canonical=True),
     "VNX_USE_CENTRAL_DB": _e(
         "VNX_USE_CENTRAL_DB", "enum", "", "dispatch",
         "Central-DB read mode (''=per-project | '1'=central | 'shadow'). Process-start routing — "

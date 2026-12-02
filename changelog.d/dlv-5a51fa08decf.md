@@ -1,0 +1,1 @@
+- New project key `VNX_T0_PROMOTION_MANDATE` (`off` | `signed` | `plan_gate_cleared`, default `off`: unchanged behaviour) decides when a T0 may promote a deliverable without the per-track opt-in; read from the approved `project_config` row only, and the `deliverable_promoted` event now records the `mandate`.

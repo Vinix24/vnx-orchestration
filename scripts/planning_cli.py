@@ -3594,9 +3594,9 @@ def _promotion_refusal(
 ) -> tuple[Optional[str], dict]:
     """``(refusal, extra_metadata)`` for a promote by this actor (ADR-056, "Wie mag promoveren").
 
-    The operator promotes as before. Any other class is refused unless the track
-    carries the opt-in AND the plan-gate grant reads VERIFIED for this track and
-    project; then the grant travels in the event metadata. Learning and dreaming
+    The operator promotes as before. Any other class is refused unless the rule of
+    ``VNX_T0_PROMOTION_MANDATE`` lets the T0 through (``_mandate_refusal``); then the
+    mandate and the grant travel in the event metadata. Learning and dreaming
     outcomes are never promoted by an agent. Anything unreadable refuses.
     """
     cls = actor_class.derive()
@@ -3605,19 +3605,75 @@ def _promotion_refusal(
     kind = row["output_kind"] if "output_kind" in row.keys() else None
     if kind in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS:
         return f"output_kind {kind!r} is never promoted by an agent (actor class {cls!r})", {}
-    if not track_id or not tracks_lib.track_autonomous_promotion_eligible(
-        state_dir, track_id, project_id,
-    ):
-        return (
-            f"actor class {cls!r} may not promote: track {track_id!r} has no "
-            "autonomous_promotion_eligible opt-in; the operator promotes", {},
+    mandate, why = _promotion_mandate(state_dir, project_id)
+    if mandate is None:
+        return f"actor class {cls!r} may not promote: {why}; the operator promotes", {}
+    refusal, grant = _mandate_refusal(state_dir, project_id, track_id, cls, mandate, {})
+    return (refusal, {}) if refusal else (None, {
+        "mandate": mandate, "grant": {"track_id": track_id, "project_id": project_id, "state": grant.value}})
+
+
+_MANDATE_KEY = "VNX_T0_PROMOTION_MANDATE"
+_MANDATE_VALUES = ("off", "signed", "plan_gate_cleared")
+
+
+def _promotion_mandate(state_dir: Path, project_id: str) -> tuple[Optional[str], str]:
+    """``(mandate, "")`` from the approved project_config row, else ``off``; ``(None, why)`` fails closed.
+
+    No env, override or global layer: the process sets those, so a T0 could grant itself the mandate.
+    """
+    try:
+        import config_registry
+        import config_store_db
+        value, source = config_registry.resolve_with_source(
+            _MANDATE_KEY, project_id,
+            config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True),
+            strict_resolver=True, layers=("project_config", "default"),
         )
+    except Exception as exc:  # vnx-silent-except: an unreadable mandate refuses the promote; the reason is returned
+        return None, f"{_MANDATE_KEY} is unreadable ({type(exc).__name__}: {exc})"
+    if source.endswith("_error") or value not in _MANDATE_VALUES:
+        return None, f"{_MANDATE_KEY} reads {value!r} from {source}, not one of {', '.join(_MANDATE_VALUES)}"
+    return value, ""
+
+
+def _mandate_refusal(
+    state_dir: Path, project_id: str, track_id: Optional[str], cls: str, mandate: str,
+    grants: dict[str, Any],
+) -> tuple[Optional[str], Any]:
+    """``(refusal, grant)`` for a non-operator promote; ``refusal`` is None when allowed. Only the T0 class.
+
+    off: opt-in AND VERIFIED. signed: VERIFIED. plan_gate_cleared: VERIFIED or PRESENT_UNSIGNED
+    (exact project) AND no open OI-PLAN-<track> blocker. ``grants`` caches the grant per track.
+    """
+    pge = plan_gate_enforcement
+    if mandate == "off" and (not track_id or not tracks_lib.track_autonomous_promotion_eligible(
+            state_dir, track_id, project_id)):
+        return (f"actor class {cls!r} may not promote: {_MANDATE_KEY}=off and track {track_id!r} has no "
+                "autonomous_promotion_eligible opt-in; the operator promotes", None)
+    if not track_id or track_id == "-":
+        return f"actor class {cls!r} may not promote: the deliverable has no track; the operator promotes", None
     if cls != actor_class.T0:
-        return f"actor class {cls!r} may not promote, only the operator or the T0 on an opted-in track", {}
-    grant = _promotion_grant(project_id, track_id)
-    if grant != plan_gate_enforcement.PromotionGrant.VERIFIED:
-        return f"plan-gate grant for track {track_id!r} is {grant.value}, not verified", {}
-    return None, {"grant": {"track_id": track_id, "project_id": project_id, "state": grant.value}}
+        return (f"actor class {cls!r} may not promote under {_MANDATE_KEY}={mandate}, "
+                "only the operator or the T0", None)
+    if track_id not in grants:
+        grants[track_id] = _promotion_grant(project_id, track_id)
+    grant = grants[track_id]
+    accepted = (pge.PromotionGrant.VERIFIED,) + (
+        (pge.PromotionGrant.PRESENT_UNSIGNED,) if mandate == "plan_gate_cleared" else ())
+    if grant not in accepted:
+        return (f"plan-gate grant for track {track_id!r} is {grant.value}, not "
+                f"{' or '.join(g.value for g in accepted)} "
+                f"({_MANDATE_KEY}={mandate})", grant)
+    if mandate == "plan_gate_cleared":
+        try:
+            state = pge.plan_gate_state(state_dir / tracks_lib.DB_FILENAME, track_id, project_id)
+        except Exception as exc:  # vnx-silent-except: an unreadable plan-gate state refuses; the reason is returned
+            state = f"unreadable ({type(exc).__name__})"
+        if state != pge.PASSED:
+            return (f"plan gate of track {track_id!r} is {state}, not cleared "
+                    f"({_MANDATE_KEY}=plan_gate_cleared)", grant)
+    return None, grant
 
 
 def _promote_grant_view(
@@ -3627,7 +3683,7 @@ def _promote_grant_view(
     """Read-only view of who may promote a proposed row: the conditions ``_promotion_refusal`` applies to a T0.
 
     ``t0_can_promote`` is true only for a kind outside ``OPERATOR_ONLY_OUTPUT_KINDS``
-    on an opted-in track whose grant reads VERIFIED. ``grants`` caches the grant per track.
+    that the project's promote mandate lets the T0 promote. ``grants`` caches the grant per track.
     A row without a track (or the ``-`` placeholder) is never opted in.
     """
     if not track_id or track_id == "-":
@@ -3635,14 +3691,13 @@ def _promote_grant_view(
     opt_in = bool(tracks_lib.track_autonomous_promotion_eligible(state_dir, track_id, project_id))
     if track_id not in grants:
         grants[track_id] = _promotion_grant(project_id, track_id)
-    grant = grants[track_id]
-    verified = grant == plan_gate_enforcement.PromotionGrant.VERIFIED
+    mandate, _why = _promotion_mandate(state_dir, project_id)
+    refusal = mandate is None or _mandate_refusal(
+        state_dir, project_id, track_id, actor_class.T0, mandate, grants)[0] is not None
     return {
         "track_opt_in": opt_in,
-        "grant": grant.value,
-        "t0_can_promote": bool(
-            kind not in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS and opt_in and verified
-        ),
+        "grant": grants[track_id].value,
+        "t0_can_promote": bool(kind not in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS and not refusal),
     }
 
 
