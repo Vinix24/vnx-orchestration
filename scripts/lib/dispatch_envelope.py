@@ -125,10 +125,13 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _lane_publish(*, dispatch_id, wt_path, repo_root, ref, base_sha, result):
+def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
     and opens the PR; enforce_pr_exists then finds both in place (a worker that already
-    pushed the same sha is not an error). Returns (result, rejected)."""
+    pushed the same sha is not an error). Returns (result, rejected); only states that
+    hold commits are published."""
+    if state not in ("committed", "pushed"):
+        return result, False
     from lane_publication import publish  # noqa: PLC0415
     from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
     published = publish(
@@ -231,9 +234,7 @@ def _enforce_push_pr(
         from dispatch_worktree_isolation import (  # noqa: PLC0415
             read_worktree_base_sha,
         )
-        base_sha, _claim_reason = read_worktree_base_sha(
-            dispatch_id, project_root=repo_root
-        )
+        base_sha, _claim_reason = read_worktree_base_sha(dispatch_id, project_root=repo_root)
         if base_sha is None:
             # Claim unavailable (stubbed allocator in tests, or pre-L3 claim).
             # Fall back to the explicit base_ref, LOUDLY — never silently guess.
@@ -255,21 +256,14 @@ def _enforce_push_pr(
             wt=wt_path, expected_branch=branch, dispatch_id=dispatch_id,
         )
         if effective_branch != branch:
-            logger.info(
-                "envelope: PR-enforcement branch resolved dispatch=%s expected=%r "
-                "actual=%r (OI-1372)",
-                dispatch_id, branch, effective_branch,
-            )
+            logger.info("envelope: PR-enforcement branch resolved dispatch=%s expected=%r actual=%r (OI-1372)",
+                        dispatch_id, branch, effective_branch)
         state = classify_path(
             wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
         )
-        if state in ("committed", "pushed"):
-            result, rejected = _lane_publish(
-                dispatch_id=dispatch_id, wt_path=wt_path, repo_root=repo_root,
-                ref=work_ref or effective_branch, base_sha=base_sha, result=result,
-            )
-            if rejected:
-                return result
+        result, rejected = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result)
+        if rejected:
+            return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
         pr_result = enforce_pr_exists(
             dispatch_id=dispatch_id,
