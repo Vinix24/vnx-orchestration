@@ -151,7 +151,10 @@ def test_clean_worktree_without_commits_stays_success(env):
 def commit_with(env, message):
     (env["wt"] / "c.txt").write_text(message)
     git(env["wt"], "add", "c.txt")
-    git(env["wt"], "commit", "-q", "-m", message)
+    # The message goes through a file: one argv string is capped at 128 KiB on Linux.
+    msg_file = env["wt"].parent / "commit_msg.txt"
+    msg_file.write_text(message)
+    git(env["wt"], "commit", "-q", "-F", str(msg_file))
 
 
 def captured_pr(env):

@@ -203,6 +203,18 @@ def _only_untracked(wt_path) -> bool:
     return bool(lines) and all(line.startswith("?? ") for line in lines)
 
 
+def _publication_state(wt_path, branch, dispatch_id, base_sha):
+    """The shared classify_path() verdict for the worktree, ignoring untracked-only scratch."""
+    from tmux_worktree import classify_path  # noqa: PLC0415
+    state = classify_path(wt=wt_path, branch=branch, dispatch_id=dispatch_id, base_sha=base_sha)
+    if state == "dirty" and _only_untracked(wt_path):
+        # OI-3142: untracked files (the worker's .vnx/report/*) are never pushed; the push
+        # carries the pinned sha only, so the verdict comes from the commits alone.
+        state = classify_path(wt=wt_path, branch=branch, dispatch_id=dispatch_id,
+                              base_sha=base_sha, ignore_working_tree=True)
+    return state
+
+
 def _capture_remote_url(repo_root):
     """The raw push target, read before the worker starts (ADR-100 decision 3); None if unreadable."""
     from lane_publication import read_remote_url
@@ -302,7 +314,7 @@ def _enforce_push_pr(
                 dispatch_id, _claim_reason, base_ref,
                 base_sha[:12] if base_sha else None,
             )
-        from tmux_worktree import classify_path, resolve_effective_branch  # noqa: PLC0415
+        from tmux_worktree import resolve_effective_branch  # noqa: PLC0415
         # OI-1372: a dispatch instruction can prescribe its own branch name — the
         # worker then pushes THAT branch, never touching dispatch/<id> at all. Read
         # the ACTUAL checked-out branch (mirrors _resolve_phantom_diff's OI-870
@@ -314,12 +326,7 @@ def _enforce_push_pr(
         if effective_branch != branch:
             logger.info("envelope: PR-enforcement branch resolved dispatch=%s expected=%r actual=%r (OI-1372)",
                         dispatch_id, branch, effective_branch)
-        state = classify_path(wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha)
-        if state == "dirty" and _only_untracked(wt_path):
-            # OI-3142: untracked files (the worker's .vnx/report/*) are never pushed; the push
-            # carries the pinned sha only, so the verdict comes from the commits alone.
-            state = classify_path(wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id,
-                                  base_sha=base_sha, ignore_working_tree=True)
+        state = _publication_state(wt_path, effective_branch, dispatch_id, base_sha)
         result, state = _lane_publish(
             state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir,
             remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal)
