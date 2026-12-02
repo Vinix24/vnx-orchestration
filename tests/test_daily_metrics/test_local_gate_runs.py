@@ -114,6 +114,27 @@ def test_seo_truncated_junit_is_unmapped_not_empty(tmp_path):
     assert stored(tmp_path)[0]["failed_tests"]["value"] is None
 
 
+PASSING = '<testcase classname="tests.t" name="test_ok"/>'
+FAILING = '<testcase classname="tests.t.TestA" name="test_bad"><failure/></testcase>'
+
+
+@pytest.mark.parametrize("body, expected", [
+    ('<testsuites><testsuite tests="2" failures="1" errors="0"/></testsuites>', None),
+    (f'<testsuites><testsuite tests="1" failures="1">{PASSING}</testsuite></testsuites>', None),
+    ('<testsuites><testsuite tests="0"></testsuite></testsuites>', None),
+    (f'<testsuites><testsuite tests="2" failures="1">{FAILING}{PASSING}</testsuite></testsuites>',
+     {"tests/t.py::TestA::test_bad"}),
+])
+def test_junit_counts_must_be_accounted_for(tmp_path, body, expected):
+    seo_log(tmp_path, phases=("serieel",), xml={"serieel": body})
+    review(tmp_path)
+    xml_file = next((tmp_path / "claudedocs" / "local_ci_evidence").glob("*_junit.xml"))
+    assert lg.junit_failures(xml_file) == expected
+    run("seocrawler-v2", tmp_path)
+    value = stored(tmp_path)[0]["failed_tests"]["value"]
+    assert value == (None if expected is None else sorted(expected))
+
+
 def test_seo_clean_suite_is_a_known_empty_list(tmp_path):
     ok = '<testsuites><testsuite tests="1"><testcase classname="tests.t" name="test_ok"/></testsuite></testsuites>'
     seo_log(tmp_path, phases=("serieel",), xml={"serieel": ok})

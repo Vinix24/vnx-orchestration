@@ -12,9 +12,11 @@ import subprocess
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers import expat
 
 from daily_metrics import days
 from daily_metrics.github_fetch import parse_timestamp
+from daily_metrics.sources.ci_junit import Unreadable, verified_root
 from daily_metrics.sources.ci_runs import LOCAL_GATE, REPOSITORY, append_records, wrapper
 from health_beacon import HealthBeacon
 from vnx_paths import resolve_central_data_dir
@@ -82,16 +84,16 @@ def nodeid_of(classname, name):
 
 
 def junit_failures(path):
-    """Sorted failure/error ids of one complete JUnit file, or None when it is not complete."""
+    """Failure/error ids of one JUnit file whose declared counts are accounted for, else None."""
     try:
-        root = ET.parse(path).getroot()
-    except (OSError, ET.ParseError):
+        root = verified_root(Path(path).read_bytes())
+    except (OSError, ET.ParseError, expat.ExpatError, Unreadable):
         return None
-    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite")) if root.tag == "testsuites" else []
-    if not suites:
+    cases = list(root.iter("testcase"))
+    if not cases:
         return None
     failed = set()
-    for case in root.iter("testcase"):
+    for case in cases:
         if case.find("failure") is not None or case.find("error") is not None:
             failed.add(nodeid_of(case.get("classname", ""), case.get("name", "")))
     return failed
