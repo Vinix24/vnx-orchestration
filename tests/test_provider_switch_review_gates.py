@@ -5,17 +5,17 @@ the chain branch and for every candidate the walk reaches. These tests drive the
 ``request_reviews`` / ``request_and_execute`` on a tmp store with a tmp switch file
 (``VNX_PROVIDER_SWITCH_FILE``, pinned per test by ``tests/conftest.py``). The launch primitive is
 patched: the seat dispatch ``_dispatch_one_review`` records which gate would have been
-requested, and ``execute_gate`` records which gate would have been run. No test starts kimi,
+requested, and ``execute_gate`` records which gate would have been run. No test starts glm,
 codex, claude or a harness, and nothing is written outside ``tmp_path``.
 
 Appendix C, Tests:
-- kimi off, stack codex_gate,kimi_gate: codex + deepseek (takeover_from kimi_gate, failure reason
-  names provider_switched_off), no kimi launch;
-- kimi, deepseek and glm off: codex + a chain_exhausted record;
+- glm off, stack codex_gate,glm_gate: codex + deepseek (takeover_from glm_gate, failure reason
+  names provider_switched_off), no glm launch;
+- glm and deepseek off: codex + a chain_exhausted record;
 - an existing PASS of a since-disabled gate on this head is not re-dispatched;
-- kimi back on: the next request dispatches kimi on the same head with no unreachable hop, and
+- glm back on: the next request dispatches glm on the same head with no unreachable hop, and
   its result replaces the provider_switched_off record;
-- empty chain, kimi off: codex + a provider_switched_off record for kimi, no kimi launch.
+- empty chain, glm off: codex + a provider_switched_off record for glm, no glm launch.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ for _p in (str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")):
         sys.path.insert(0, _p)
 
 import config_registry as cr  # after the sys.path insert above
-from review_stack_support import pin_kimi_era_review_config
+from review_stack_support import pin_codex_glm_review_config
 
 HEAD = "c" * 40
 OTHER_HEAD = "d" * 40
@@ -106,7 +106,7 @@ def store(tmp_path, monkeypatch):
                         lambda event, **fields: receipts.append({"event": event, **fields}))
     # A landed result is published as a GitHub check-run; never from a test.
     monkeypatch.setattr(gate_recorder, "publish_forge_check_run", lambda payload, **kw: None)
-    pin_kimi_era_review_config(monkeypatch)
+    pin_codex_glm_review_config(monkeypatch)
     return {
         "state_dir": state_dir, "reports_dir": reports_dir,
         "requests_dir": state_dir / "review_gates" / "requests",
@@ -192,158 +192,160 @@ def reachability_record(store, provider: str) -> Path:
 # Appendix C, Tests
 # ---------------------------------------------------------------------------
 
-def test_kimi_off_codex_plus_claude_takeover_and_no_kimi_launch(store, launches):
-    # R7 (2026-10-22): claude_gate follows kimi_gate in the default chain.
-    set_switches(kimi=False)
+def test_glm_off_codex_plus_claude_takeover_and_no_glm_launch(store, launches):
+    # R7 (2026-10-22): claude_gate follows glm_gate in the default chain.
+    set_switches(glm=False)
 
-    result = request(["codex_gate", "kimi_gate"])
+    result = request(["codex_gate", "glm_gate"])
 
     assert launches == ["codex_gate", "claude_gate"]
     by_gate = seats(result)
     assert set(by_gate) == {"codex_gate", "claude_gate"}
     claude = by_gate["claude_gate"]
-    assert claude["takeover_from"] == "kimi_gate"
+    assert claude["takeover_from"] == "glm_gate"
     assert claude["takeover_reason"] == SWITCHED_OFF
     assert SWITCHED_OFF in claude["failure_reason"]
     assert "source=global" in claude["failure_reason"] and "tegoed sparen" in claude["failure_reason"]
     [hop] = claude["takeover_path"]
-    assert hop["gate"] == "kimi_gate" and hop["reason"] == SWITCHED_OFF and hop["status"] == "disabled"
+    assert hop["gate"] == "glm_gate" and hop["reason"] == SWITCHED_OFF and hop["status"] == "disabled"
     on_disk = json.loads((store["requests_dir"] / f"pr-{PR}-claude_gate.json").read_text(encoding="utf-8"))
-    assert on_disk["takeover_from"] == "kimi_gate"
+    assert on_disk["takeover_from"] == "glm_gate"
     # Passing a seat over books nothing for the passed-over gate and no reachability fact.
-    assert not (store["results_dir"] / f"pr-{PR}-kimi_gate.json").exists()
-    assert not reachability_record(store, "kimi").exists()
+    assert not (store["results_dir"] / f"pr-{PR}-glm_gate.json").exists()
+    assert not reachability_record(store, "glm-harness").exists()
     request_receipt = next(r for r in store["receipts"] if r.get("gate") == "claude_gate")
-    assert request_receipt["takeover_from"] == "kimi_gate" and SWITCHED_OFF in request_receipt["failure_reason"]
+    assert request_receipt["takeover_from"] == "glm_gate" and SWITCHED_OFF in request_receipt["failure_reason"]
 
 
-def test_kimi_deepseek_off_the_default_chain_still_reads_claude(store, launches, monkeypatch):
-    """R7: the switch never refuses claude (ADR-044 v1), so with kimi and deepseek off the
+def test_glm_deepseek_off_the_default_chain_still_reads_claude(store, launches, monkeypatch):
+    """R7: the switch never refuses claude (ADR-044 v1), so with glm and deepseek off the
     pinned pre-2026-11-11 chain still has a reader for the second seat."""
-    set_switches(kimi=False, deepseek=False)
+    set_switches(glm=False, deepseek=False)
 
-    result = request(["codex_gate", "kimi_gate"])
+    result = request(["codex_gate", "glm_gate"])
 
     assert launches == ["codex_gate", "claude_gate"]
     claude = seats(result)["claude_gate"]
-    assert [hop["gate"] for hop in claude["takeover_path"]] == ["kimi_gate"]
+    assert [hop["gate"] for hop in claude["takeover_path"]] == ["glm_gate"]
 
 
-def test_kimi_deepseek_off_codex_plus_chain_exhausted_without_claude(store, launches, monkeypatch):
-    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate")
-    set_switches(kimi=False, deepseek=False)
+def test_glm_deepseek_off_codex_plus_chain_exhausted_without_claude(store, launches, monkeypatch):
+    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate")
+    set_switches(glm=False, deepseek=False)
 
-    result = request(["codex_gate", "kimi_gate"])
+    result = request(["codex_gate", "glm_gate"])
 
     assert launches == ["codex_gate"]
-    exhausted = seats(result)["kimi_gate"]
+    exhausted = seats(result)["glm_gate"]
     assert exhausted["status"] == "chain_exhausted"
-    assert [hop["gate"] for hop in exhausted["takeover_path"]] == ["kimi_gate", "deepseek_gate"]
+    assert [hop["gate"] for hop in exhausted["takeover_path"]] == ["glm_gate", "deepseek_gate"]
 
 
-def test_kimi_deepseek_glm_off_codex_plus_chain_exhausted(store, launches, monkeypatch):
-    # glm_gate left the default chain (R4, operator decision 2026-10-17): name it explicitly.
-    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate")
-    set_switches(kimi=False, deepseek=False, glm=False)
+def test_glm_deepseek_off_codex_plus_chain_exhausted_books_the_marker_and_no_reachability_fact(
+    store, launches, monkeypatch,
+):
+    # Both switchable harness families off on an explicit chain: every hop is a switch refusal.
+    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate")
+    set_switches(glm=False, deepseek=False)
 
-    result = request(["codex_gate", "kimi_gate"])
+    result = request(["codex_gate", "glm_gate"])
 
     assert launches == ["codex_gate"]
     by_gate = seats(result)
     assert by_gate["codex_gate"]["status"] == "requested"
-    exhausted = by_gate["kimi_gate"]
+    exhausted = by_gate["glm_gate"]
     assert exhausted["status"] == "chain_exhausted" and exhausted["reason"] == "takeover_chain_exhausted"
-    assert [hop["gate"] for hop in exhausted["takeover_path"]] == ["kimi_gate", "deepseek_gate", "glm_gate"]
+    assert [hop["gate"] for hop in exhausted["takeover_path"]] == ["glm_gate", "deepseek_gate"]
     assert {hop["reason"] for hop in exhausted["takeover_path"]} == {SWITCHED_OFF}
-    for gate in ("kimi_gate", "deepseek_gate", "glm_gate"):
+    for gate in ("glm_gate", "deepseek_gate"):
         assert f"{gate} unavailable ({SWITCHED_OFF})" in exhausted["failure_reason"]
-    marker = store["results_dir"] / f"pr-{PR}-kimi_gate-chain-exhausted.json"
+    marker = store["results_dir"] / f"pr-{PR}-glm_gate-chain-exhausted.json"
     assert json.loads(marker.read_text(encoding="utf-8"))["failure_reason"] == exhausted["failure_reason"]
-    for provider in ("kimi", "deepseek-harness", "glm-harness"):
+    for provider in ("glm-harness", "deepseek-harness"):
         assert not reachability_record(store, provider).exists()
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
 def test_existing_verdict_of_a_disabled_gate_on_this_head_is_not_redispatched(store, launches, verdict):
-    kimi_record = write_result(store, "kimi_gate", decided_result(store, "kimi_gate", verdict))
-    before = kimi_record.read_bytes()
-    set_switches(kimi=False)
+    glm_record = write_result(store, "glm_gate", decided_result(store, "glm_gate", verdict))
+    before = glm_record.read_bytes()
+    set_switches(glm=False)
 
-    result = request(["codex_gate", "kimi_gate"])
+    result = request(["codex_gate", "glm_gate"])
 
-    # Neither kimi re-dispatched nor its seat handed to deepseek: the verdict stands, and a
-    # standing FAIL is never laundered into a successor's PASS by switching kimi off.
+    # Neither glm re-dispatched nor its seat handed to deepseek: the verdict stands, and a
+    # standing FAIL is never laundered into a successor's PASS by switching glm off.
     assert launches == ["codex_gate"]
-    kimi_seat = seats(result)["kimi_gate"]
-    assert kimi_seat["status"] == verdict
-    assert SWITCHED_OFF in kimi_seat["provider_switch"]
-    assert "takeover" not in kimi_seat
-    assert kimi_record.read_bytes() == before
-    assert not (store["requests_dir"] / f"pr-{PR}-kimi_gate.json").exists()
+    glm_seat = seats(result)["glm_gate"]
+    assert glm_seat["status"] == verdict
+    assert SWITCHED_OFF in glm_seat["provider_switch"]
+    assert "takeover" not in glm_seat
+    assert glm_record.read_bytes() == before
+    assert not (store["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
     assert not (store["requests_dir"] / f"pr-{PR}-deepseek_gate.json").exists()
 
 
 def test_a_verdict_about_another_head_does_not_hold_a_disabled_seat(store, launches):
-    write_result(store, "kimi_gate", decided_result(store, "kimi_gate", "pass", head=OTHER_HEAD))
-    set_switches(kimi=False)
+    write_result(store, "glm_gate", decided_result(store, "glm_gate", "pass", head=OTHER_HEAD))
+    set_switches(glm=False)
 
-    result = request(["kimi_gate"])
+    result = request(["glm_gate"])
 
     assert launches == ["claude_gate"]
-    assert seats(result)["claude_gate"]["takeover_from"] == "kimi_gate"
+    assert seats(result)["claude_gate"]["takeover_from"] == "glm_gate"
 
 
-def test_kimi_back_on_dispatches_kimi_and_its_result_replaces_the_switch_record(store, launches, monkeypatch):
+def test_glm_back_on_dispatches_glm_and_its_result_replaces_the_switch_record(store, launches, monkeypatch):
     import gate_recorder
 
-    # Round 1: kimi is the chain tail (no successor) and switched off.
-    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate")
-    set_switches(kimi=False)
-    first = request(["kimi_gate"])
+    # Round 1: glm is the chain tail (no successor) and switched off.
+    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate")
+    set_switches(glm=False)
+    first = request(["glm_gate"])
     assert launches == []
-    assert seats(first)["kimi_gate"]["reason"] == SWITCHED_OFF
-    kimi_result = store["results_dir"] / f"pr-{PR}-kimi_gate.json"
-    assert json.loads(kimi_result.read_text(encoding="utf-8"))["reason"] == SWITCHED_OFF
-    assert not reachability_record(store, "kimi").exists()
+    assert seats(first)["glm_gate"]["reason"] == SWITCHED_OFF
+    glm_result = store["results_dir"] / f"pr-{PR}-glm_gate.json"
+    assert json.loads(glm_result.read_text(encoding="utf-8"))["reason"] == SWITCHED_OFF
+    assert not reachability_record(store, "glm-harness").exists()
 
-    # Round 2: kimi back on, the standard chain (kimi now a chain key).
+    # Round 2: glm back on, the standard chain (glm now a chain key).
     monkeypatch.delenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN")
-    set_switches(kimi=True)
-    second = request(["kimi_gate"])
-    assert launches == ["kimi_gate"]
-    kimi_seat = seats(second)["kimi_gate"]
-    assert kimi_seat["status"] == "requested"
-    assert "takeover" not in kimi_seat and "takeover_path" not in kimi_seat
+    set_switches(glm=True)
+    second = request(["glm_gate"])
+    assert launches == ["glm_gate"]
+    glm_seat = seats(second)["glm_gate"]
+    assert glm_seat["status"] == "requested"
+    assert "takeover" not in glm_seat and "takeover_path" not in glm_seat
 
-    # The kimi run's own result -- here a less-decided outage -- replaces the switch record.
-    request_payload = json.loads((store["requests_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+    # The glm run's own result -- here a less-decided outage -- replaces the switch record.
+    request_payload = json.loads((store["requests_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
     gate_recorder.record_failure(
-        gate="kimi_gate", pr_number=PR, pr_id="",
+        gate="glm_gate", pr_number=PR, pr_id="",
         result={"reason": "harness_lane_dispatch_error", "reason_detail": "lane crashed",
                 "duration_seconds": 1.0, "partial_output_lines": 0, "runner_pid": 1},
         request_payload=request_payload,
         requests_dir=store["requests_dir"], results_dir=store["results_dir"],
     )
-    replaced = json.loads(kimi_result.read_text(encoding="utf-8"))
+    replaced = json.loads(glm_result.read_text(encoding="utf-8"))
     assert replaced["status"] == "unavailable" and replaced["reason"] == "harness_lane_dispatch_error"
 
 
-def test_empty_chain_kimi_off_books_codex_and_a_switch_record_for_kimi(store, launches, monkeypatch):
+def test_empty_chain_glm_off_books_codex_and_a_switch_record_for_glm(store, launches, monkeypatch):
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
-    set_switches(kimi=False)
+    set_switches(glm=False)
 
-    result = request(["codex_gate", "kimi_gate"])
+    result = request(["codex_gate", "glm_gate"])
 
     assert launches == ["codex_gate"]
-    kimi_seat = seats(result)["kimi_gate"]
-    assert kimi_seat["status"] == "not_executable" and kimi_seat["reason"] == SWITCHED_OFF
-    assert SWITCHED_OFF in kimi_seat["reason_detail"] and "family=kimi" in kimi_seat["reason_detail"]
-    record = json.loads((store["results_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+    glm_seat = seats(result)["glm_gate"]
+    assert glm_seat["status"] == "not_executable" and glm_seat["reason"] == SWITCHED_OFF
+    assert SWITCHED_OFF in glm_seat["reason_detail"] and "family=glm" in glm_seat["reason_detail"]
+    record = json.loads((store["results_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
     assert record["status"] == "not_executable" and record["reason"] == SWITCHED_OFF
     assert record["commit_sha"] == HEAD
-    on_disk_request = json.loads((store["requests_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+    on_disk_request = json.loads((store["requests_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
     assert on_disk_request["status"] == "not_executable" and on_disk_request["reason"] == SWITCHED_OFF
-    assert not reachability_record(store, "kimi").exists()
+    assert not reachability_record(store, "glm-harness").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -351,14 +353,14 @@ def test_empty_chain_kimi_off_books_codex_and_a_switch_record_for_kimi(store, la
 # ---------------------------------------------------------------------------
 
 def test_a_profile_stack_seat_outside_the_chain_is_covered_the_same_way(store, launches, monkeypatch):
-    """A seat that is not a chain key (here: a chain that does not name glm at all)."""
-    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate")
-    set_switches(glm=False)
+    """A seat that is not a chain key (here: a chain that does not name deepseek at all)."""
+    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate")
+    set_switches(deepseek=False)
 
-    result = request(["glm_gate"])
+    result = request(["deepseek_gate"])
 
     assert launches == []
-    assert seats(result)["glm_gate"]["reason"] == SWITCHED_OFF
+    assert seats(result)["deepseek_gate"]["reason"] == SWITCHED_OFF
 
 
 def test_request_and_execute_runs_no_switched_off_seat(store, monkeypatch):
@@ -375,16 +377,16 @@ def test_request_and_execute_runs_no_switched_off_seat(store, monkeypatch):
     monkeypatch.setattr(review_gate_manager.ReviewGateManager, "_codex_headless_available", lambda self: True)
     monkeypatch.setenv("VNX_CODEX_HEADLESS_ENABLED", "1")
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
-    set_switches(kimi=False)
+    set_switches(glm=False)
 
     outcome = manager().request_and_execute(
-        pr_number=PR, branch="feat/switch", review_stack=["codex_gate", "kimi_gate"], risk_class="medium",
+        pr_number=PR, branch="feat/switch", review_stack=["codex_gate", "glm_gate"], risk_class="medium",
         changed_files=["scripts/x.py"], mode="per_pr", dispatch_id="20261015-ps-c-test",
     )
 
     assert executed == ["codex_gate"]
-    kimi_entry = next(g for g in outcome["gates"] if g["gate"] == "kimi_gate")
-    assert kimi_entry["reason"] == SWITCHED_OFF and kimi_entry["passed"] is False
+    glm_entry = next(g for g in outcome["gates"] if g["gate"] == "glm_gate")
+    assert glm_entry["reason"] == SWITCHED_OFF and glm_entry["passed"] is False
     assert outcome["has_required_failure"] is True
 
 
@@ -395,7 +397,7 @@ def test_request_and_execute_runs_no_switched_off_seat(store, monkeypatch):
 
 @pytest.fixture
 def executor(store, launches, monkeypatch):
-    """``request_and_execute`` on kimi alone, with the executor's run patched: it records the
+    """``request_and_execute`` on glm alone, with the executor's run patched: it records the
     gate it would have run and launches nothing. ``lookups`` counts every PR-head lookup, per
     module, so a test can pin that the call looked the head up once."""
     import gate_recorder
@@ -420,14 +422,14 @@ def executor(store, launches, monkeypatch):
     monkeypatch.setattr(gate_recorder, "get_pr_head_sha", executor_head)
     monkeypatch.setattr(gate_request_handler, "get_pr_head_sha", handler_head)
     monkeypatch.setenv("VNX_CODEX_HEADLESS_ENABLED", "1")
-    set_switches(kimi=False)
+    set_switches(glm=False)
 
     def run():
         outcome = manager().request_and_execute(
-            pr_number=PR, branch="feat/switch", review_stack=["kimi_gate"], risk_class="medium",
+            pr_number=PR, branch="feat/switch", review_stack=["glm_gate"], risk_class="medium",
             changed_files=["scripts/x.py"], mode="per_pr", dispatch_id="20261015-ps-c-r2-test",
         )
-        [entry] = [g for g in outcome["gates"] if g["gate"] == "kimi_gate"]
+        [entry] = [g for g in outcome["gates"] if g["gate"] == "glm_gate"]
         return outcome, entry
 
     return {"run": run, "executed": executed, "lookups": lookups, "launches": launches}
@@ -439,7 +441,7 @@ def assert_booked_switched_off(store, outcome, entry, refused: str) -> Dict[str,
     assert entry["execution_status"] == "not_executable"
     assert entry["reason"] == SWITCHED_OFF
     assert outcome["has_required_failure"] is True
-    request_record = json.loads((store["requests_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+    request_record = json.loads((store["requests_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
     assert request_record["status"] == "not_executable" and request_record["reason"] == SWITCHED_OFF
     assert request_record["commit_sha"] == HEAD
     assert refused in request_record["standing_verdict_refused"]
@@ -449,9 +451,9 @@ def assert_booked_switched_off(store, outcome, entry, refused: str) -> Dict[str,
 @pytest.mark.parametrize("missing", ["contract_hash", "report_path"])
 def test_a_standing_pass_without_evidence_does_not_pass(store, executor, monkeypatch, missing):
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
-    record = decided_result(store, "kimi_gate", "pass")
+    record = decided_result(store, "glm_gate", "pass")
     record[missing] = ""
-    on_disk = write_result(store, "kimi_gate", record)
+    on_disk = write_result(store, "glm_gate", record)
     before = on_disk.read_bytes()
 
     outcome, entry = executor["run"]()
@@ -465,9 +467,9 @@ def test_a_standing_pass_without_evidence_does_not_pass(store, executor, monkeyp
 def test_a_standing_pass_whose_report_file_is_gone_does_not_pass(store, executor, monkeypatch):
     """The result writer's own check (gate_result_parser.evidence_error): the report is on disk."""
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
-    record = decided_result(store, "kimi_gate", "pass")
+    record = decided_result(store, "glm_gate", "pass")
     Path(record["report_path"]).unlink()
-    write_result(store, "kimi_gate", record)
+    write_result(store, "glm_gate", record)
 
     outcome, entry = executor["run"]()
 
@@ -482,7 +484,7 @@ def test_a_standing_pass_about_another_head_than_the_executor_observes_does_not_
     import gate_request_handler
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
     monkeypatch.setattr(gate_request_handler, "get_pr_head_sha", lambda pr_number: OTHER_HEAD)
-    write_result(store, "kimi_gate", decided_result(store, "kimi_gate", "pass", head=OTHER_HEAD))
+    write_result(store, "glm_gate", decided_result(store, "glm_gate", "pass", head=OTHER_HEAD))
 
     outcome, entry = executor["run"]()
 
@@ -492,7 +494,7 @@ def test_a_standing_pass_about_another_head_than_the_executor_observes_does_not_
 
 def test_a_complete_standing_pass_on_the_observed_head_stands(store, executor, monkeypatch):
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
-    on_disk = write_result(store, "kimi_gate", decided_result(store, "kimi_gate", "pass"))
+    on_disk = write_result(store, "glm_gate", decided_result(store, "glm_gate", "pass"))
     before = on_disk.read_bytes()
 
     outcome, entry = executor["run"]()
@@ -503,7 +505,7 @@ def test_a_complete_standing_pass_on_the_observed_head_stands(store, executor, m
     assert SWITCHED_OFF in entry["detail"]["provider_switch"]
     assert executor["executed"] == [] and executor["launches"] == []
     assert on_disk.read_bytes() == before
-    assert not (store["requests_dir"] / f"pr-{PR}-kimi_gate.json").exists()
+    assert not (store["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
     # One head lookup for the whole call, shared by the request round and the executor.
     assert executor["lookups"] == {"executor": 1, "handler": 0}
 
@@ -514,7 +516,7 @@ def test_a_standing_verdict_on_an_unknown_head_does_not_stand(store, executor, m
     import gate_recorder
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
     monkeypatch.setattr(gate_recorder, "get_pr_head_sha", lambda pr_number: "")
-    write_result(store, "kimi_gate", decided_result(store, "kimi_gate", "pass"))
+    write_result(store, "glm_gate", decided_result(store, "glm_gate", "pass"))
 
     outcome, entry = executor["run"]()
 
@@ -525,12 +527,12 @@ def test_a_standing_verdict_on_an_unknown_head_does_not_stand(store, executor, m
 def test_a_chain_seat_whose_standing_pass_lacks_evidence_is_booked_not_passed_over(
     store, executor, monkeypatch,
 ):
-    """With the default chain kimi is a chain key. Its own decided verdict on this head keeps the
+    """With the default chain glm is a chain key. Its own decided verdict on this head keeps the
     seat (no successor reads in its place); a verdict that does not stand is booked, never a
     pass and never handed to deepseek."""
-    record = decided_result(store, "kimi_gate", "pass")
+    record = decided_result(store, "glm_gate", "pass")
     record["contract_hash"] = ""
-    write_result(store, "kimi_gate", record)
+    write_result(store, "glm_gate", record)
 
     outcome, entry = executor["run"]()
 
@@ -552,48 +554,42 @@ def test_request_time_glm_and_deepseek_are_classified_by_name(store):
         assert record["reason"] == SWITCHED_OFF, gate
 
 
-def test_request_time_kimi_goes_through_the_availability_helper(store):
-    set_switches(kimi=False)
-    payload = manager()._request_kimi(PR, "feat/switch", "medium", ["scripts/x.py"], "per_pr", "")
-    assert payload["status"] == "not_executable" and payload["reason"] == SWITCHED_OFF
-
-
 def test_classify_unavailable_names_the_switch_never_gate_runner_missing(store):
-    set_switches(kimi=False, glm=False, deepseek=False)
+    set_switches(glm=False, deepseek=False)
     m = manager()
-    for gate in ("kimi_gate", "glm_gate", "deepseek_gate"):
+    for gate in ("glm_gate", "deepseek_gate"):
         reason, detail = m._classify_unavailable(gate)
         assert reason == SWITCHED_OFF, gate
         assert detail.startswith(f"{SWITCHED_OFF}: {gate}"), detail
     assert m._classify_unavailable("not_a_registered_gate")[0] == "unsupported_gate_type"
     set_switches()
-    assert m._classify_unavailable("glm_gate")[0] == "gate_runner_missing"
+    assert m._classify_unavailable("deepseek_gate")[0] == "gate_runner_missing"
 
 
 def test_gate_is_available_false_for_a_disabled_harness_gate(store):
     import gate_recorder
-    set_switches(kimi=False)
-    assert gate_recorder.gate_is_available("kimi_gate", state_dir=store["state_dir"]) is False
-    assert gate_recorder.gate_is_available("glm_gate", state_dir=store["state_dir"]) is True
+    set_switches(glm=False)
+    assert gate_recorder.gate_is_available("glm_gate", state_dir=store["state_dir"]) is False
+    assert gate_recorder.gate_is_available("deepseek_gate", state_dir=store["state_dir"]) is True
     m = manager()
-    assert m._kimi_gate_available() is False
-    assert m._glm_gate_available() is True and m._deepseek_gate_available() is True
-    set_switches(kimi=True)
-    assert m._kimi_gate_available() is True
+    assert m._glm_gate_available() is False
+    assert m._deepseek_gate_available() is True
+    set_switches(glm=True)
+    assert m._glm_gate_available() is True
 
 
 def test_an_unreadable_switch_file_makes_every_harness_gate_unavailable(store):
     switch_file().parent.mkdir(parents=True, exist_ok=True)
     switch_file().write_text("{broken", encoding="utf-8")
     m = manager()
-    assert (m._kimi_gate_available(), m._glm_gate_available(), m._deepseek_gate_available()) == (False, False, False)
-    reason, detail = m._classify_unavailable("kimi_gate")
+    assert (m._glm_gate_available(), m._deepseek_gate_available()) == (False, False)
+    reason, detail = m._classify_unavailable("glm_gate")
     assert reason == SWITCHED_OFF and "source=unreadable" in detail
 
 
 def test_an_override_brake_refuses_the_seat(store, launches, monkeypatch):
-    monkeypatch.setenv("VNX_OVERRIDE_PROVIDER_KIMI", "off")
-    result = request(["kimi_gate"])
+    monkeypatch.setenv("VNX_OVERRIDE_PROVIDER_GLM", "off")
+    result = request(["glm_gate"])
     assert launches == ["claude_gate"]
     assert "source=override" in seats(result)["claude_gate"]["failure_reason"]
 
@@ -613,8 +609,8 @@ def test_switch_record_is_classified_by_name_never_lane_exhausted(store):
     record as an exhausted lane."""
     m = manager()
     record = {
-        "gate": "kimi_gate", "pr_number": PR, "status": "not_executable", "reason": SWITCHED_OFF,
-        "reason_detail": "provider_switched_off: kimi_gate family=kimi source=global reason='insufficient balance'",
+        "gate": "glm_gate", "pr_number": PR, "status": "not_executable", "reason": SWITCHED_OFF,
+        "reason_detail": "provider_switched_off: glm_gate family=glm source=global reason='insufficient balance'",
         "residual_risk": "You've reached your usage limit for this billing cycle",
         "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
@@ -622,14 +618,14 @@ def test_switch_record_is_classified_by_name_never_lane_exhausted(store):
 
 
 def test_a_switch_record_does_not_hold_the_seat_once_the_family_is_back_on(store, launches):
-    write_result(store, "kimi_gate", {
-        "gate": "kimi_gate", "pr_number": PR, "status": "not_executable", "reason": SWITCHED_OFF,
-        "reason_detail": "provider_switched_off: kimi_gate family=kimi", "commit_sha": HEAD,
+    write_result(store, "glm_gate", {
+        "gate": "glm_gate", "pr_number": PR, "status": "not_executable", "reason": SWITCHED_OFF,
+        "reason_detail": "provider_switched_off: glm_gate family=glm", "commit_sha": HEAD,
         "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     })
-    result = request(["kimi_gate"])
-    assert launches == ["kimi_gate"]
-    assert "takeover" not in seats(result)["kimi_gate"]
+    result = request(["glm_gate"])
+    assert launches == ["glm_gate"]
+    assert "takeover" not in seats(result)["glm_gate"]
 
 
 def test_a_switch_refusal_never_reaches_the_reachability_record(store, launches, monkeypatch):
@@ -637,11 +633,11 @@ def test_a_switch_refusal_never_reaches_the_reachability_record(store, launches,
     unreachable fact, because the refusal was never booked as one."""
     import provider_reachability
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
-    set_switches(kimi=False)
-    request(["kimi_gate"])
-    assert provider_reachability.get("kimi", state_dir=store["state_dir"]).state.value == "unmeasured"
+    set_switches(glm=False)
+    request(["glm_gate"])
+    assert provider_reachability.get("glm-harness", state_dir=store["state_dir"]).state.value == "unmeasured"
     assert not (store["state_dir"] / "provider_reachability").exists()
     monkeypatch.delenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN")
-    set_switches(kimi=True)
-    request(["kimi_gate"])
-    assert launches == ["kimi_gate"]
+    set_switches(glm=True)
+    request(["glm_gate"])
+    assert launches == ["glm_gate"]

@@ -6,7 +6,7 @@ pinned here:
 - the seat resolver (``scripts/lib/review_seats.py``): ``VNX_DEFAULT_REVIEW_STACK`` read
   fresh, narrowed to review peers; ``ci_gate`` and optional gates are no seat; an unknown or
   retired name is refused by name; a governance profile adds and removes no seat;
-- acceptance (a): codex exhausted, kimi available: codex's seat goes to kimi and kimi's seat
+- acceptance (a): codex exhausted, glm available: codex's seat goes to glm and glm's seat
   to deepseek, two requests, two distinct gates;
 - acceptance (b): the request record carries the requested seat list and its source, so a
   later config change cannot rewrite what the request asked for;
@@ -33,7 +33,7 @@ from typing import Any, Callable, Dict, List
 import pytest
 
 import review_stack_support  # noqa: F401  (puts scripts/ and scripts/lib on sys.path)
-from review_stack_support import BRANCH, HEAD_SHA, PR, build_project_store, isolate_config_registry, pin_kimi_era_review_config
+from review_stack_support import BRANCH, HEAD_SHA, PR, build_project_store, isolate_config_registry, pin_codex_glm_review_config
 from review_seat_support import open_pr_in_ledger
 
 _FRESH = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -49,14 +49,14 @@ _CODEX_LIMIT_RECORD = {
     "commit_sha": HEAD_SHA, "recorded_at": _FRESH,
 }
 
-# The kimi record measured on 2026-10-16 01:37Z (#2072, review_gates/results/pr-2072-kimi_gate.json
-# under ~/.vnx-data/vnx-dev/state, read-only), with this test's PR, head and a fresh timestamp.
-_KIMI_WEEKLY_LIMIT_RECORD = {
-    "gate": "kimi_gate", "pr_id": str(PR), "pr_number": PR, "status": "unavailable",
+# The weekly-limit record shape measured on 2026-10-16 01:37Z (#2072, a second-seat reviewer), with this
+# test's PR, head and a fresh timestamp, for the second seat's gate.
+_GLM_WEEKLY_LIMIT_RECORD = {
+    "gate": "glm_gate", "pr_id": str(PR), "pr_number": PR, "status": "unavailable",
     "reason": "lane_exhausted",
     "reason_detail": (
-        "kimi_gate report carries failure_reason in its frontmatter (spawn layer failed before "
-        "the model ran): [quota_or_auth] provider=kimi reason=quota_or_auth msg='Expecting value: "
+        "glm_gate report carries failure_reason in its frontmatter (spawn layer failed before "
+        "the model ran): [quota_or_auth] provider=glm reason=quota_or_auth msg='Expecting value: "
         "line 1 column 1 (char 0)' raw='Error code: 403 - {'error': {'message': \"You've reached "
         "your weekly (7-day) usag'"
     ),
@@ -74,7 +74,7 @@ def _clean_config_registry(monkeypatch):
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     store = build_project_store(tmp_path, monkeypatch)
-    pin_kimi_era_review_config(monkeypatch)
+    pin_codex_glm_review_config(monkeypatch)
     import gate_request_handler
     import review_gate_manager
 
@@ -135,34 +135,34 @@ class TestSeatResolver:
         from review_seats import SOURCE_CONFIG, resolve_review_seats
 
         # An earlier test may have imported the manager under another stack.
-        monkeypatch.setattr(review_gate_manager, "DEFAULT_REVIEW_STACK", ["codex_gate", "kimi_gate"])
+        monkeypatch.setattr(review_gate_manager, "DEFAULT_REVIEW_STACK", ["codex_gate", "glm_gate"])
         monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "glm_gate,deepseek_gate")
 
         seats = resolve_review_seats()
 
         assert seats.seats == ("glm_gate", "deepseek_gate")
         assert seats.source == SOURCE_CONFIG and seats.value == "glm_gate,deepseek_gate"
-        assert review_gate_manager.DEFAULT_REVIEW_STACK == ["codex_gate", "kimi_gate"]
+        assert review_gate_manager.DEFAULT_REVIEW_STACK == ["codex_gate", "glm_gate"]
 
     def test_ci_gate_and_optional_gates_are_requested_but_are_no_seat(self, env, monkeypatch):
         from review_seats import resolve_review_seats
 
-        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,claude_github_optional,kimi_gate")
+        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,claude_github_optional,glm_gate")
         monkeypatch.setenv("VNX_OVERRIDE_CI_GATE_REQUIRED", "1")
 
         seats = resolve_review_seats()
 
-        assert seats.seats == ("codex_gate", "kimi_gate")
+        assert seats.seats == ("codex_gate", "glm_gate")
         assert seats.extra_gates == ("claude_github_optional", "ci_gate")
-        assert seats.stack == ("codex_gate", "claude_github_optional", "kimi_gate", "ci_gate")
+        assert seats.stack == ("codex_gate", "claude_github_optional", "glm_gate", "ci_gate")
 
     def test_wiring_gate_in_an_explicit_stack_is_no_seat(self):
         from review_seats import resolve_review_seats
 
-        seats = resolve_review_seats(explicit_stack=["wiring_gate", "kimi_gate", "kimi_gate"])
+        seats = resolve_review_seats(explicit_stack=["wiring_gate", "glm_gate", "glm_gate"])
 
-        assert seats.seats == ("kimi_gate",)
-        assert seats.stack == ("wiring_gate", "kimi_gate"), "a name given twice is one entry"
+        assert seats.seats == ("glm_gate",)
+        assert seats.stack == ("wiring_gate", "glm_gate"), "a name given twice is one entry"
 
     @pytest.mark.parametrize("name,said", [
         ("gemini_review", "gemini_review is a retired gate"),
@@ -194,14 +194,14 @@ class TestSeatResolver:
     def test_the_record_names_seats_source_and_value(self, env, monkeypatch):
         from review_seats import resolve_review_seats
 
-        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,kimi_gate")
+        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,glm_gate")
 
         assert resolve_review_seats().to_record() == {
-            "seats": ["codex_gate", "kimi_gate"], "extra_gates": [], "source": "config",
-            "key": "VNX_DEFAULT_REVIEW_STACK", "value": "codex_gate,kimi_gate", "profile_stack": None, "stack_source": "override",
+            "seats": ["codex_gate", "glm_gate"], "extra_gates": [], "source": "config",
+            "key": "VNX_DEFAULT_REVIEW_STACK", "value": "codex_gate,glm_gate", "profile_stack": None, "stack_source": "override",
             "profile": "standard", "profile_source": "default", "profile_error": None,
         }
-        assert resolve_review_seats(explicit_stack=["kimi_gate"]).to_record()["key"] == ""
+        assert resolve_review_seats(explicit_stack=["glm_gate"]).to_record()["key"] == ""
 
 
 class TestNoGlobProfileDecidesTheSeats:
@@ -227,7 +227,7 @@ class TestNoGlobProfileDecidesTheSeats:
 
         seats = resolve_review_seats(changed_files=changed)
 
-        assert seats.seats == ("codex_gate", "kimi_gate")
+        assert seats.seats == ("codex_gate", "glm_gate")
         assert seats.extra_gates == ()
         assert seats.profile_stack is None
         assert seats.to_record()["profile_stack"] is None
@@ -238,7 +238,7 @@ class TestNoGlobProfileDecidesTheSeats:
         monkeypatch.setenv("VNX_OVERRIDE_CI_GATE_REQUIRED", "1")
         seats = resolve_review_seats(changed_files=["scripts/lib/example.py"])
 
-        assert seats.seats == ("codex_gate", "kimi_gate")
+        assert seats.seats == ("codex_gate", "glm_gate")
         assert seats.extra_gates == ("ci_gate",)
 
 
@@ -247,92 +247,92 @@ class TestNoGlobProfileDecidesTheSeats:
 # ---------------------------------------------------------------------------
 
 class TestEverySeatGetsItsOwnReviewer:
-    def test_codex_exhausted_gives_codex_seat_to_kimi_and_kimi_seat_to_claude(self, env):
-        """Red on the base: kimi was dispatched for codex's seat and nothing for kimi's own."""
+    def test_codex_exhausted_gives_codex_seat_to_glm_and_glm_seat_to_claude(self, env):
+        """Red on the base: glm was dispatched for codex's seat and nothing for glm's own."""
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _request(None)
 
-        assert _gates(result) == ["kimi_gate", "claude_gate"]
-        codex_seat, kimi_seat = result["requested"]
+        assert _gates(result) == ["glm_gate", "claude_gate"]
+        codex_seat, glm_seat = result["requested"]
         assert (codex_seat["seat"], codex_seat["status"]) == ("codex_gate", "requested")
-        assert (kimi_seat["seat"], kimi_seat["status"]) == ("kimi_gate", "requested")
+        assert (glm_seat["seat"], glm_seat["status"]) == ("glm_gate", "requested")
         assert [hop["gate"] for hop in codex_seat["takeover_path"]] == ["codex_gate"]
-        assert kimi_seat["takeover_path"] == [{
-            "gate": "kimi_gate", "reason": "reads_another_seat", "status": "held",
-            "detail": "kimi_gate already reads seat codex_gate in this request",
+        assert glm_seat["takeover_path"] == [{
+            "gate": "glm_gate", "reason": "reads_another_seat", "status": "held",
+            "detail": "glm_gate already reads seat codex_gate in this request",
         }]
-        assert "kimi_gate reads another seat" in kimi_seat["failure_reason"]
-        assert [r["gate"] for r in env["receipts"]] == ["kimi_gate", "claude_gate"]
+        assert "glm_gate reads another seat" in glm_seat["failure_reason"]
+        assert [r["gate"] for r in env["receipts"]] == ["glm_gate", "claude_gate"]
 
     def test_every_subscription_seat_exhausted_on_the_default_chain_leaves_the_second_seat_chain_exhausted(self, env):
-        """R4 (operator decision 2026-10-17): glm_gate is not in the default chain. Since R7
-        (2026-10-22) claude_gate stands in it too, so with codex, kimi and claude all out deepseek
-        reads one seat and the other ends as chain_exhausted, never a silent re-dispatch."""
+        """R4 (operator decision 2026-10-17): the default chain is closed. With codex, glm and
+        claude all out deepseek reads one seat and the other ends as chain_exhausted, never a
+        silent re-dispatch of an exhausted reviewer."""
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        _write_result(env, "kimi_gate", _KIMI_WEEKLY_LIMIT_RECORD)
-        _write_result(env, "claude_gate", {**_KIMI_WEEKLY_LIMIT_RECORD, "gate": "claude_gate"})
-
-        result = _request(None)
-
-        assert _gates(result) == ["deepseek_gate", "kimi_gate"]
-        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "kimi_gate"]
-        second = result["requested"][1]
-        assert second["status"] == "chain_exhausted"
-        assert "glm_gate" not in [p["gate"] for p in result["requested"]]
-        assert not (env["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
-
-    def test_both_subscription_seats_exhausted_on_the_default_chain_give_claude_and_deepseek(self, env):
-        """R7 (2026-10-22): with codex and kimi both out, claude_gate reads codex's seat and
-        deepseek_gate, the next distinct reviewer, reads kimi's."""
-        _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        _write_result(env, "kimi_gate", _KIMI_WEEKLY_LIMIT_RECORD)
-
-        result = _request(None)
-
-        assert _gates(result) == ["claude_gate", "deepseek_gate"]
-        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "kimi_gate"]
-        assert "glm_gate" not in _gates(result)
-
-    def test_both_subscription_seats_exhausted_give_deepseek_and_glm(self, env, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate")
-        _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        _write_result(env, "kimi_gate", _KIMI_WEEKLY_LIMIT_RECORD)
+        _write_result(env, "glm_gate", _GLM_WEEKLY_LIMIT_RECORD)
+        _write_result(env, "claude_gate", {**_GLM_WEEKLY_LIMIT_RECORD, "gate": "claude_gate"})
 
         result = _request(None)
 
         assert _gates(result) == ["deepseek_gate", "glm_gate"]
-        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "kimi_gate"]
+        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "glm_gate"]
+        second = result["requested"][1]
+        assert second["status"] == "chain_exhausted"
+        assert "codex_gate" not in [p["gate"] for p in result["requested"]]
+        assert not (env["requests_dir"] / f"pr-{PR}-codex_gate.json").exists()
+
+    def test_both_subscription_seats_exhausted_on_the_default_chain_give_claude_and_deepseek(self, env):
+        """R7 (2026-10-22): with codex and glm both out, claude_gate reads codex's seat and
+        deepseek_gate, the next distinct reviewer, reads glm's."""
+        _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
+        _write_result(env, "glm_gate", _GLM_WEEKLY_LIMIT_RECORD)
+
+        result = _request(None)
+
+        assert _gates(result) == ["claude_gate", "deepseek_gate"]
+        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "glm_gate"]
+        assert "codex_gate" not in _gates(result)
+
+    def test_both_subscription_seats_exhausted_give_deepseek_and_glm(self, env, monkeypatch):
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate,claude_gate")
+        _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
+        _write_result(env, "glm_gate", _GLM_WEEKLY_LIMIT_RECORD)
+
+        result = _request(None)
+
+        assert _gates(result) == ["deepseek_gate", "claude_gate"]
+        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "glm_gate"]
 
     def test_healthy_seats_read_themselves(self, env):
         result = _request(None)
 
-        assert _gates(result) == ["codex_gate", "kimi_gate"]
+        assert _gates(result) == ["codex_gate", "glm_gate"]
         assert all("takeover" not in p for p in result["requested"])
 
     def test_a_seat_without_a_distinct_reviewer_is_booked_unfillable_by_name(self, env, monkeypatch):
-        """The chain ends at kimi: codex's seat takes kimi, and kimi's seat has nobody left."""
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate")
+        """The chain ends at glm: codex's seat takes glm, and glm's seat has nobody left."""
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate")
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _request(None)
 
-        assert _gates(result) == ["kimi_gate", "kimi_gate"]
+        assert _gates(result) == ["glm_gate", "glm_gate"]
         unfillable = result["requested"][1]
         assert unfillable["status"] == "chain_exhausted"
         assert unfillable["reason"] == "no_distinct_reviewer"
-        assert (unfillable["seat"], unfillable["reviewers_tried"]) == ("kimi_gate", ["kimi_gate"])
-        assert "seat kimi_gate is unfillable" in unfillable["summary"]
+        assert (unfillable["seat"], unfillable["reviewers_tried"]) == ("glm_gate", ["glm_gate"])
+        assert "seat glm_gate is unfillable" in unfillable["summary"]
         on_disk = json.loads(
-            (env["results_dir"] / f"pr-{PR}-kimi_gate-chain-exhausted.json").read_text(encoding="utf-8"),
+            (env["results_dir"] / f"pr-{PR}-glm_gate-chain-exhausted.json").read_text(encoding="utf-8"),
         )
         assert on_disk["reason"] == "no_distinct_reviewer"
-        assert _request_record(env, "kimi_gate")["seat"] == "codex_gate", (
-            "kimi's own request record is the codex seat's; the unfillable booking never overwrites it"
+        assert _request_record(env, "glm_gate")["seat"] == "codex_gate", (
+            "glm's own request record is the codex seat's; the unfillable booking never overwrites it"
         )
 
     def test_an_unfillable_seat_names_every_reviewer_it_tried(self, env, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate")
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate")
         _set_switches(deepseek=False)
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
@@ -340,7 +340,7 @@ class TestEverySeatGetsItsOwnReviewer:
 
         unfillable = result["requested"][1]
         assert unfillable["reason"] == "no_distinct_reviewer"
-        assert unfillable["reviewers_tried"] == ["kimi_gate", "deepseek_gate"]
+        assert unfillable["reviewers_tried"] == ["glm_gate", "deepseek_gate"]
         assert "provider_switched_off" in unfillable["failure_reason"]
 
 
@@ -350,39 +350,39 @@ class TestEverySeatGetsItsOwnReviewer:
 
 class TestTheRequestRecordCarriesTheSeats:
     def test_every_seat_record_names_its_seat_and_the_requested_stack(self, env, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,kimi_gate")
+        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,glm_gate")
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _request(None)
 
         expected = {
-            "seats": ["codex_gate", "kimi_gate"], "extra_gates": [], "source": "config",
-            "key": "VNX_DEFAULT_REVIEW_STACK", "value": "codex_gate,kimi_gate", "profile_stack": None, "stack_source": "override",
+            "seats": ["codex_gate", "glm_gate"], "extra_gates": [], "source": "config",
+            "key": "VNX_DEFAULT_REVIEW_STACK", "value": "codex_gate,glm_gate", "profile_stack": None, "stack_source": "override",
             "profile": "standard", "profile_source": "default", "profile_error": None,
         }
         assert result["review_seats"] == expected
-        kimi, claude = _request_record(env, "kimi_gate"), _request_record(env, "claude_gate")
-        assert (kimi["seat"], kimi["review_seats"]) == ("codex_gate", expected)
-        assert (claude["seat"], claude["review_seats"]) == ("kimi_gate", expected)
-        assert kimi["takeover_from"] == "codex_gate", "seat stamp and takeover land in one record"
+        glm, claude = _request_record(env, "glm_gate"), _request_record(env, "claude_gate")
+        assert (glm["seat"], glm["review_seats"]) == ("codex_gate", expected)
+        assert (claude["seat"], claude["review_seats"]) == ("glm_gate", expected)
+        assert glm["takeover_from"] == "codex_gate", "seat stamp and takeover land in one record"
 
     def test_a_config_change_after_the_request_leaves_the_requested_stack_on_record(self, env, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,kimi_gate")
+        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,glm_gate")
         _request(None)
 
         monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "glm_gate")
         from review_seats import resolve_review_seats
         assert resolve_review_seats().seats == ("glm_gate",)
 
-        for gate in ("codex_gate", "kimi_gate"):
+        for gate in ("codex_gate", "glm_gate"):
             recorded = _request_record(env, gate)["review_seats"]
-            assert (recorded["seats"], recorded["value"]) == (["codex_gate", "kimi_gate"], "codex_gate,kimi_gate")
+            assert (recorded["seats"], recorded["value"]) == (["codex_gate", "glm_gate"], "codex_gate,glm_gate")
 
     def test_an_explicit_stack_is_recorded_as_explicit(self, env):
-        _request(["kimi_gate"])
+        _request(["glm_gate"])
 
-        recorded = _request_record(env, "kimi_gate")["review_seats"]
-        assert (recorded["source"], recorded["seats"], recorded["key"]) == ("explicit", ["kimi_gate"], "")
+        recorded = _request_record(env, "glm_gate")["review_seats"]
+        assert (recorded["source"], recorded["seats"], recorded["key"]) == ("explicit", ["glm_gate"], "")
 
     def test_an_extra_gate_fills_no_seat_and_carries_no_seat_stamp(self, env, monkeypatch):
         import gate_request_handler
@@ -391,7 +391,7 @@ class TestTheRequestRecordCarriesTheSeats:
             gate_request_handler.GateRequestHandlerMixin, "_request_ci_gate",
             lambda self, pr, branch, risk, files, mode, dispatch_id="": {"gate": "ci_gate", "status": "requested"},
         )
-        result = _request(["kimi_gate", "ci_gate"])
+        result = _request(["glm_gate", "ci_gate"])
 
         ci = result["requested"][1]
         assert ci["gate"] == "ci_gate" and "seat" not in ci
@@ -402,39 +402,39 @@ class TestTheRequestRecordCarriesTheSeats:
 # ---------------------------------------------------------------------------
 
 class TestASwitchedOffSeatIsNeverFilled:
-    def test_kimi_off_its_seat_goes_to_claude_and_kimi_is_never_asked(self, env):
-        _set_switches(kimi=False)
+    def test_glm_off_its_seat_goes_to_claude_and_glm_is_never_asked(self, env):
+        _set_switches(glm=False)
 
         result = _request(None)
 
         assert _gates(result) == ["codex_gate", "claude_gate"]
         claude = result["requested"][1]
-        assert claude["seat"] == "kimi_gate"
-        assert [(h["gate"], h["reason"]) for h in claude["takeover_path"]] == [("kimi_gate", "provider_switched_off")]
-        assert not (env["requests_dir"] / f"pr-{PR}-kimi_gate.json").exists()
+        assert claude["seat"] == "glm_gate"
+        assert [(h["gate"], h["reason"]) for h in claude["takeover_path"]] == [("glm_gate", "provider_switched_off")]
+        assert not (env["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
 
-    def test_codex_exhausted_and_kimi_off_both_seats_move_and_kimi_fills_neither(self, env, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate")
-        _set_switches(kimi=False)
+    def test_codex_exhausted_and_glm_off_both_seats_move_and_glm_fills_neither(self, env, monkeypatch):
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate,claude_gate")
+        _set_switches(glm=False)
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _request(None)
 
-        assert _gates(result) == ["deepseek_gate", "glm_gate"]
-        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "kimi_gate"]
-        assert [h["gate"] for h in result["requested"][1]["takeover_path"]] == ["kimi_gate", "deepseek_gate"]
-        assert not (env["requests_dir"] / f"pr-{PR}-kimi_gate.json").exists()
+        assert _gates(result) == ["deepseek_gate", "claude_gate"]
+        assert [p["seat"] for p in result["requested"]] == ["codex_gate", "glm_gate"]
+        assert [h["gate"] for h in result["requested"][1]["takeover_path"]] == ["glm_gate", "deepseek_gate"]
+        assert not (env["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
 
-    def test_kimi_off_with_no_successor_is_booked_not_executable_never_passed(self, env, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate")
-        _set_switches(kimi=False)
+    def test_glm_off_with_no_successor_is_booked_not_executable_never_passed(self, env, monkeypatch):
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate")
+        _set_switches(glm=False)
 
         result = _request(None)
 
-        kimi_seat = result["requested"][1]
-        assert (kimi_seat["gate"], kimi_seat["seat"]) == ("kimi_gate", "kimi_gate")
-        assert (kimi_seat["status"], kimi_seat["reason"]) == ("not_executable", "provider_switched_off")
-        assert _request_record(env, "kimi_gate")["seat"] == "kimi_gate"
+        glm_seat = result["requested"][1]
+        assert (glm_seat["gate"], glm_seat["seat"]) == ("glm_gate", "glm_gate")
+        assert (glm_seat["status"], glm_seat["reason"]) == ("not_executable", "provider_switched_off")
+        assert _request_record(env, "glm_gate")["seat"] == "glm_gate"
 
 
 # ---------------------------------------------------------------------------
@@ -483,62 +483,62 @@ def _request_and_execute(review_stack):
 
 
 class TestAReviewerThatRunsOutDuringTheRequest:
-    def test_kimi_exhausted_mid_request_hands_its_seat_to_claude_in_the_same_call(self, env, runs):
-        """Red on the base: the call ran kimi, booked lane_exhausted and stopped; only a second
+    def test_glm_exhausted_mid_request_hands_its_seat_to_claude_in_the_same_call(self, env, runs):
+        """Red on the base: the call ran glm, booked lane_exhausted and stopped; only a second
         identical request gave the seat to deepseek (claude_gate since R7) (#2066 21:09Z and 03:55Z, #2072 00:07Z and 01:37Z)."""
-        runs["outcomes"]["kimi_gate"] = _KIMI_WEEKLY_LIMIT_RECORD
+        runs["outcomes"]["glm_gate"] = _GLM_WEEKLY_LIMIT_RECORD
 
-        result = _request_and_execute(["kimi_gate"])
+        result = _request_and_execute(["glm_gate"])
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate", "claude_gate"]
-        assert runs["ran"] == ["kimi_gate", "claude_gate"]
-        kimi, claude = result["gates"]
-        assert kimi["superseded_by"] == "claude_gate" and kimi["passed"] is False
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate", "claude_gate"]
+        assert runs["ran"] == ["glm_gate", "claude_gate"]
+        glm, claude = result["gates"]
+        assert glm["superseded_by"] == "claude_gate" and glm["passed"] is False
         assert claude["passed"] is True and "superseded_by" not in claude
         assert result["has_required_failure"] is False, "the seat's final reviewer passed"
         record = _request_record(env, "claude_gate")
-        assert record["seat"] == "kimi_gate"
-        assert [(h["gate"], h["reason"]) for h in record["takeover_path"]] == [("kimi_gate", "lane_exhausted")]
+        assert record["seat"] == "glm_gate"
+        assert [(h["gate"], h["reason"]) for h in record["takeover_path"]] == [("glm_gate", "lane_exhausted")]
 
     def test_the_handed_on_seat_skips_reviewers_other_seats_hold(self, env, runs, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate")
-        runs["outcomes"]["kimi_gate"] = _KIMI_WEEKLY_LIMIT_RECORD
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate,claude_gate")
+        runs["outcomes"]["glm_gate"] = _GLM_WEEKLY_LIMIT_RECORD
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _request_and_execute(None)
 
-        # Round: codex's seat -> kimi, kimi's seat -> deepseek. kimi runs out, so codex's
-        # seat walks on past kimi and past deepseek (kimi's seat holds it) to glm.
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate", "deepseek_gate", "glm_gate"]
-        assert result["gates"][0]["superseded_by"] == "glm_gate"
+        # Round: codex's seat -> glm, glm's seat -> deepseek. glm runs out, so codex's
+        # seat walks on past glm and past deepseek (glm's seat holds it) to glm.
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate", "deepseek_gate", "claude_gate"]
+        assert result["gates"][0]["superseded_by"] == "claude_gate"
         assert result["has_required_failure"] is False
-        assert _request_record(env, "glm_gate")["seat"] == "codex_gate"
+        assert _request_record(env, "claude_gate")["seat"] == "codex_gate"
 
     def test_a_reviewer_that_decided_keeps_its_seat(self, env, runs):
         result = _request_and_execute(None)
 
-        assert runs["ran"] == ["codex_gate", "kimi_gate"]
+        assert runs["ran"] == ["codex_gate", "glm_gate"]
         assert all("superseded_by" not in g for g in result["gates"])
 
     def test_no_distinct_reviewer_left_keeps_the_exhausted_answer_and_fails_the_call(self, env, runs, monkeypatch):
-        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "kimi_gate")
-        runs["outcomes"]["kimi_gate"] = _KIMI_WEEKLY_LIMIT_RECORD
+        monkeypatch.setenv("VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN", "glm_gate")
+        runs["outcomes"]["glm_gate"] = _GLM_WEEKLY_LIMIT_RECORD
 
-        result = _request_and_execute(["kimi_gate"])
+        result = _request_and_execute(["glm_gate"])
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate"]
         assert result["has_required_failure"] is True
-        assert result["review_seats"]["seats"] == ["kimi_gate"]
+        assert result["review_seats"]["seats"] == ["glm_gate"]
 
     def test_the_seat_line_names_the_reviewer_that_finished_the_seat(self, env, runs):
         from gate_enforcement_verify import resolve_seat_entries, verify_report
 
-        runs["outcomes"]["kimi_gate"] = _KIMI_WEEKLY_LIMIT_RECORD
-        result = _request_and_execute(["kimi_gate"])
+        runs["outcomes"]["glm_gate"] = _GLM_WEEKLY_LIMIT_RECORD
+        result = _request_and_execute(["glm_gate"])
 
         entries = resolve_seat_entries(result, pr_number=PR, state_dir=env["state_dir"])
-        assert entries["kimi_gate"]["gate"] == "claude_gate"
-        assert verify_report(result, pr_number=PR, seats=["kimi_gate"], state_dir=env["state_dir"]).ok
+        assert entries["glm_gate"]["gate"] == "claude_gate"
+        assert verify_report(result, pr_number=PR, seats=["glm_gate"], state_dir=env["state_dir"]).ok
 
 
 # ---------------------------------------------------------------------------
@@ -566,89 +566,89 @@ def _codex_limit_expires_while(env, runs, reviewer: str) -> None:
 class TestADecidedVerdictIsNeverHandedOn:
     def test_a_substitute_fail_survives_the_expiry_of_the_exhaustion_it_replaced(self, env, runs):
         """Codex's reproduction. Red on 7f70286e: the walk after the round went back to codex,
-        superseded kimi's FAIL with codex's PASS and the call reported no failure."""
-        _codex_limit_expires_while(env, runs, "kimi_gate")
-        runs["outcomes"]["kimi_gate"] = _fail_record(env, "kimi_gate")
+        superseded glm's FAIL with codex's PASS and the call reported no failure."""
+        _codex_limit_expires_while(env, runs, "glm_gate")
+        runs["outcomes"]["glm_gate"] = _fail_record(env, "glm_gate")
 
         result = _request_and_execute(["codex_gate"])
 
-        assert result["has_required_failure"] is True, "kimi's FAIL is the answer for codex's seat"
-        kimi = result["gates"][0]
-        assert "superseded_by" not in kimi, "a decided FAIL is the seat's answer, never handed on"
-        assert runs["ran"] == ["kimi_gate"], "codex is not asked again for the seat kimi decided"
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate"]
-        assert (kimi["gate"], kimi["seat"], kimi["passed"]) == ("kimi_gate", "codex_gate", False)
+        assert result["has_required_failure"] is True, "glm's FAIL is the answer for codex's seat"
+        glm = result["gates"][0]
+        assert "superseded_by" not in glm, "a decided FAIL is the seat's answer, never handed on"
+        assert runs["ran"] == ["glm_gate"], "codex is not asked again for the seat glm decided"
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate"]
+        assert (glm["gate"], glm["seat"], glm["passed"]) == ("glm_gate", "codex_gate", False)
         assert not (env["requests_dir"] / f"pr-{PR}-codex_gate.json").exists()
 
     def test_a_substitute_pass_keeps_its_seat_too(self, env, runs):
-        _codex_limit_expires_while(env, runs, "kimi_gate")
+        _codex_limit_expires_while(env, runs, "glm_gate")
 
         result = _request_and_execute(["codex_gate"])
 
-        kimi = result["gates"][0]
-        assert "superseded_by" not in kimi, "a decided PASS is the seat's answer, never handed on"
-        assert runs["ran"] == ["kimi_gate"]
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate"]
-        assert (kimi["gate"], kimi["passed"]) == ("kimi_gate", True)
+        glm = result["gates"][0]
+        assert "superseded_by" not in glm, "a decided PASS is the seat's answer, never handed on"
+        assert runs["ran"] == ["glm_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate"]
+        assert (glm["gate"], glm["passed"]) == ("glm_gate", True)
         assert result["has_required_failure"] is False
 
     def test_neither_seat_moves_when_both_reviewers_decided(self, env, runs):
-        """The default two-seat stack: kimi reads codex's seat and rejects, claude reads kimi's (R7)
-        and passes. Red on 7f70286e: codex took its seat back and kimi took its own seat from
+        """The default two-seat stack: glm reads codex's seat and rejects, claude reads glm's (R7)
+        and passes. Red on 7f70286e: codex took its seat back and glm took its own seat from
         its reader, so four gates ran for two seats."""
-        _codex_limit_expires_while(env, runs, "kimi_gate")
-        runs["outcomes"]["kimi_gate"] = _fail_record(env, "kimi_gate")
+        _codex_limit_expires_while(env, runs, "glm_gate")
+        runs["outcomes"]["glm_gate"] = _fail_record(env, "glm_gate")
 
         result = _request_and_execute(None)
 
         assert [g.get("superseded_by") for g in result["gates"]] == [None, None]
-        assert runs["ran"] == ["kimi_gate", "claude_gate"]
+        assert runs["ran"] == ["glm_gate", "claude_gate"]
         assert [(g["gate"], g["seat"]) for g in result["gates"]] == [
-            ("kimi_gate", "codex_gate"), ("claude_gate", "kimi_gate"),
+            ("glm_gate", "codex_gate"), ("claude_gate", "glm_gate"),
         ]
         assert result["has_required_failure"] is True
 
     def test_an_abstaining_reviewer_keeps_its_seat(self, env, runs):
         """No verdict, but no exhaustion either: only the reviewer's own run-out record moves a
         seat, and an abstention is not one. The call fails on the missing verdict."""
-        _codex_limit_expires_while(env, runs, "kimi_gate")
-        runs["outcomes"]["kimi_gate"] = {
-            **_KIMI_WEEKLY_LIMIT_RECORD, "reason": "no_verdict",
+        _codex_limit_expires_while(env, runs, "glm_gate")
+        runs["outcomes"]["glm_gate"] = {
+            **_GLM_WEEKLY_LIMIT_RECORD, "reason": "no_verdict",
             "reason_detail": "the model answered without a verdict block",
         }
 
         result = _request_and_execute(["codex_gate"])
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate"]
         assert "superseded_by" not in result["gates"][0]
-        assert runs["ran"] == ["kimi_gate"]
+        assert runs["ran"] == ["glm_gate"]
         assert result["has_required_failure"] is True
 
     def test_a_substitute_that_runs_out_hands_the_seat_forward_never_back(self, env, runs):
-        """kimi read codex's seat and ran out; codex's own exhaustion expired meanwhile. The seat
-        walks on from kimi to claude (R7). Red on 7f70286e: the walk restarted at codex."""
-        _codex_limit_expires_while(env, runs, "kimi_gate")
-        runs["outcomes"]["kimi_gate"] = _KIMI_WEEKLY_LIMIT_RECORD
+        """glm read codex's seat and ran out; codex's own exhaustion expired meanwhile. The seat
+        walks on from glm to claude (R7). Red on 7f70286e: the walk restarted at codex."""
+        _codex_limit_expires_while(env, runs, "glm_gate")
+        runs["outcomes"]["glm_gate"] = _GLM_WEEKLY_LIMIT_RECORD
 
         result = _request_and_execute(["codex_gate"])
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate", "claude_gate"]
-        assert runs["ran"] == ["kimi_gate", "claude_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate", "claude_gate"]
+        assert runs["ran"] == ["glm_gate", "claude_gate"]
         assert result["gates"][0]["superseded_by"] == "claude_gate"
         assert result["has_required_failure"] is False
         record = _request_record(env, "claude_gate")
         assert record["seat"] == "codex_gate"
         assert [(h["gate"], h["reason"]) for h in record["takeover_path"]] == [
-            ("codex_gate", "exit_nonzero"), ("kimi_gate", "lane_exhausted"),
+            ("codex_gate", "exit_nonzero"), ("glm_gate", "lane_exhausted"),
         ], "the successor's path names every reviewer the seat passed, starting at the seat"
 
     def test_an_own_seat_reviewer_that_runs_out_still_goes_to_the_next_link(self, env, runs):
         """Round 1's case (d) under the round-2 rule: the confirmed exhaustion still moves."""
-        runs["outcomes"]["kimi_gate"] = _KIMI_WEEKLY_LIMIT_RECORD
+        runs["outcomes"]["glm_gate"] = _GLM_WEEKLY_LIMIT_RECORD
 
-        result = _request_and_execute(["kimi_gate"])
+        result = _request_and_execute(["glm_gate"])
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate", "claude_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate", "claude_gate"]
         assert result["gates"][0]["superseded_by"] == "claude_gate"
         assert result["has_required_failure"] is False
 
@@ -691,7 +691,7 @@ def _unreadable_ledger(env) -> str:
 
 _DURING_THE_RUN = {
     # A parallel takeover in the codex seat booked its PASS on this head while codex ran.
-    "verdict_on_head": lambda env: _book_codex_seat_line(env, head=HEAD_SHA, reviewer="kimi_gate", verdict="pass", blockers=0),
+    "verdict_on_head": lambda env: _book_codex_seat_line(env, head=HEAD_SHA, reviewer="glm_gate", verdict="pass", blockers=0),
     # A slow review of the previous head finished with FAIL(3) while codex ran: B3.1 now holds.
     "b3_cap": lambda env: _book_codex_seat_line(env, head="b" * 40, reviewer="codex_gate", verdict="fail", blockers=3),
     # A writer died in the middle of its record, which names no PR.
@@ -703,8 +703,8 @@ class TestTheAdvancePathIsRefusedLikeTheFirstRequest:
     @pytest.mark.parametrize("reason", sorted(_DURING_THE_RUN))
     def test_a_ledger_that_refuses_the_seat_by_the_advance_stops_the_successor(self, env, runs, reason):
         """OI-2181 (2). Red on 2b9da5c5: the seat's first request passed the round ledger, codex ran
-        and ran out, and the ledger refused the seat by then; the advance requested kimi without
-        reading the ledger, and kimi ran."""
+        and ran out, and the ledger refused the seat by then; the advance requested glm without
+        reading the ledger, and glm ran."""
         runs["outcomes"]["codex_gate"] = _CODEX_LIMIT_RECORD
         runs["during"]["codex_gate"] = lambda: _DURING_THE_RUN[reason](env)
 
@@ -715,7 +715,7 @@ class TestTheAdvancePathIsRefusedLikeTheFirstRequest:
         assert "superseded_by" not in result["gates"][0]
         assert result["has_required_failure"] is True
         assert [r["gate"] for r in env["receipts"]] == ["codex_gate"], "a refused advance books nothing"
-        assert not (env["requests_dir"] / f"pr-{PR}-kimi_gate.json").exists()
+        assert not (env["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
 
     @pytest.mark.parametrize("ledger", [_capped_ledger, _history_on_disk, _unreadable_ledger],
                              ids=["b3-cap", "round-history-missing", "ledger-unreadable"])
@@ -733,7 +733,7 @@ class TestTheAdvancePathIsRefusedLikeTheFirstRequest:
         assert "superseded_by" not in result["gates"][0]
         assert result["has_required_failure"] is True
         assert [r["request"].get("reason") for r in env["receipts"]] == [reason], "the refusal, and nothing else"
-        assert not (env["requests_dir"] / f"pr-{PR}-kimi_gate.json").exists()
+        assert not (env["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
         assert not (env["requests_dir"] / f"pr-{PR}-codex_gate.json").exists()
 
     def test_an_override_still_travels_with_an_advanced_seat(self, env, runs):
@@ -747,9 +747,9 @@ class TestTheAdvancePathIsRefusedLikeTheFirstRequest:
             override_b3="operator: one-line fix after B3.1",
         )
 
-        assert runs["ran"] == ["codex_gate", "kimi_gate"]
-        assert result["gates"][0]["superseded_by"] == "kimi_gate"
-        assert _request_record(env, "kimi_gate")["override_b3"]["reason"] == "operator: one-line fix after B3.1"
+        assert runs["ran"] == ["codex_gate", "glm_gate"]
+        assert result["gates"][0]["superseded_by"] == "glm_gate"
+        assert _request_record(env, "glm_gate")["override_b3"]["reason"] == "operator: one-line fix after B3.1"
 
 
 # ---------------------------------------------------------------------------
@@ -757,45 +757,45 @@ class TestTheAdvancePathIsRefusedLikeTheFirstRequest:
 # ---------------------------------------------------------------------------
 
 class TestAnEntrysOwnSeatWins:
-    def test_a_standing_pass_with_an_old_codex_takeover_is_credited_to_kimis_own_seat(self, env, runs):
-        """Codex's reproduction: kimi is switched off, and its standing PASS on this head still
-        carries the codex takeover of the round in which kimi read codex's seat. A request for
-        kimi's own seat reports that PASS. Red on 7f70286e: verification credited it to codex's
-        seat and reported kimi's seat missing."""
-        _set_switches(kimi=False)
+    def test_a_standing_pass_with_an_old_codex_takeover_is_credited_to_glms_own_seat(self, env, runs):
+        """Codex's reproduction: glm is switched off, and its standing PASS on this head still
+        carries the codex takeover of the round in which glm read codex's seat. A request for
+        glm's own seat reports that PASS. Red on 7f70286e: verification credited it to codex's
+        seat and reported glm's seat missing."""
+        _set_switches(glm=False)
         codex_hop = {"gate": "codex_gate", "reason": "exit_nonzero", "status": "unavailable",
                      "detail": "You've hit your usage limit."}
         # R1: the earlier round's request opened the PR in the round ledger; without that, a
         # PASS on disk is history the ledger never counted and every seat is refused.
         open_pr_in_ledger(env["state_dir"], PR)
-        _write_result(env, "kimi_gate", {
-            **_pass_record(env, "kimi_gate"), "status": "completed", "takeover_path": [codex_hop],
+        _write_result(env, "glm_gate", {
+            **_pass_record(env, "glm_gate"), "status": "completed", "takeover_path": [codex_hop],
         })
-        # The earlier round's request record: kimi read codex's seat then. A stale seat on disk
-        # does not decide either; the entry carries the seat THIS request asked kimi for.
-        (env["requests_dir"] / f"pr-{PR}-kimi_gate.json").write_text(json.dumps({
-            "gate": "kimi_gate", "status": "completed", "pr_number": PR, "seat": "codex_gate",
+        # The earlier round's request record: glm read codex's seat then. A stale seat on disk
+        # does not decide either; the entry carries the seat THIS request asked glm for.
+        (env["requests_dir"] / f"pr-{PR}-glm_gate.json").write_text(json.dumps({
+            "gate": "glm_gate", "status": "completed", "pr_number": PR, "seat": "codex_gate",
             "takeover": True, "takeover_from": "codex_gate", "takeover_path": [codex_hop],
         }), encoding="utf-8")
 
-        result = _request_and_execute(["kimi_gate"])
+        result = _request_and_execute(["glm_gate"])
 
         from gate_enforcement_verify import resolve_seat_entries, verify_report
-        outcome = verify_report(result, pr_number=PR, seats=["kimi_gate"], state_dir=env["state_dir"])
-        assert outcome.missing == [], "kimi's own seat is answered by kimi's own standing PASS"
+        outcome = verify_report(result, pr_number=PR, seats=["glm_gate"], state_dir=env["state_dir"])
+        assert outcome.missing == [], "glm's own seat is answered by glm's own standing PASS"
         assert outcome.ok
-        kimi = result["gates"][0]
-        assert resolve_seat_entries(result, pr_number=PR, state_dir=env["state_dir"]) == {"kimi_gate": kimi}
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate"]
-        assert (kimi["seat"], kimi["passed"]) == ("kimi_gate", True)
-        assert kimi["detail"]["takeover_path"] == [codex_hop], "the history is still on the record"
+        glm = result["gates"][0]
+        assert resolve_seat_entries(result, pr_number=PR, state_dir=env["state_dir"]) == {"glm_gate": glm}
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate"]
+        assert (glm["seat"], glm["passed"]) == ("glm_gate", True)
+        assert glm["detail"]["takeover_path"] == [codex_hop], "the history is still on the record"
         assert runs["ran"] == [], "a switched-off seat's standing verdict is reported, never re-run"
 
     def test_an_entry_without_a_stated_seat_still_falls_back_to_its_takeover(self, env):
         """A record from before R5a names no seat: its walk's first hop is the seat it read."""
         from gate_enforcement_verify import resolve_seat_entries
 
-        report = {"gates": [{"gate": "kimi_gate", "request_status": "requested", "detail": {
+        report = {"gates": [{"gate": "glm_gate", "request_status": "requested", "detail": {
             "takeover_path": [{"gate": "codex_gate", "reason": "exit_nonzero", "status": "unavailable"}],
         }}]}
 
@@ -804,7 +804,7 @@ class TestAnEntrysOwnSeatWins:
     def test_a_stated_seat_that_is_not_a_plain_name_is_refused(self, env):
         from gate_enforcement_verify import VerificationError, resolve_seat_entries
 
-        report = {"gates": [{"gate": "kimi_gate", "seat": "../codex_gate", "request_status": "requested"}]}
+        report = {"gates": [{"gate": "glm_gate", "seat": "../codex_gate", "request_status": "requested"}]}
 
         with pytest.raises(VerificationError, match="not a plain identifier"):
             resolve_seat_entries(report, pr_number=PR, state_dir=env["state_dir"])

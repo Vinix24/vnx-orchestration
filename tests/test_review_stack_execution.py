@@ -3,16 +3,16 @@
 The order itself (billing classification, the guard, the obligation the door
 declares) is pinned in ``tests/test_review_stack_subscription_first.py``. Here the
 order is exercised end to end, against the real code with only the provider edge
-stubbed (the governed dispatcher, ``gh``). Nothing starts a kimi, codex, glm or
+stubbed (the governed dispatcher, ``gh``). Nothing starts a glm, codex, glm or
 deepseek process.
 
-1. ``vnx gate --only kimi_gate`` (``request_and_execute``) runs kimi through the
+1. ``vnx gate --only glm_gate`` (``request_and_execute``) runs glm through the
    governed lane and books a record with the same evidence a codex pass carries.
-2. The merge door accepts that kimi pass, declared as kimi_gate and declared as
-   codex_gate (kimi took the codex seat).
-3. With codex at its limit the codex seat goes to kimi, exactly once, before any
-   API-credit gate is asked for it; kimi's own seat then gets the next distinct
-   reviewer (deepseek, then glm), because one reviewer fills one seat (OI-2058 R5a).
+2. The merge door accepts that glm pass, declared as glm_gate and declared as
+   codex_gate (glm took the codex seat).
+3. With codex at its limit the codex seat goes to glm, exactly once, before any
+   API-credit gate is asked for it; glm's own seat then gets the next distinct
+   reviewer (deepseek, then claude), because one reviewer fills one seat (OI-2058 R5a).
 4. A gate is requested once per round, and only a request that went out holds it.
 
 The shared project-store setup is in ``tests/review_stack_support.py``.
@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 import review_stack_support  # noqa: F401  (puts scripts/ and scripts/lib on sys.path)
-from review_stack_support import BRANCH, HEAD_SHA, PR, build_project_store, isolate_config_registry, pin_kimi_era_review_config
+from review_stack_support import BRANCH, HEAD_SHA, PR, build_project_store, isolate_config_registry, pin_codex_glm_review_config
 
 import gate_recorder
 from gate_recorder import GATE_PROVIDERS
@@ -75,14 +75,14 @@ _CODEX_LIMIT_RECORD = {
     "recorded_at": _FRESH_RECORDED_AT,
 }
 
-_KIMI_LIMIT_RECORD = {
-    "gate": "kimi_gate",
+_GLM_LIMIT_RECORD = {
+    "gate": "glm_gate",
     "pr_id": str(PR),
     "pr_number": PR,
     "status": "unavailable",
     "reason": "dispatch_error",
     "residual_risk": (
-        "governed kimi dispatch failed: Error code: 403 - {'error': "
+        "governed glm dispatch failed: Error code: 403 - {'error': "
         "{'message': 'Your account has been suspended, please contact us "
         "via api-feedback@moonshot.cn', 'type': 'access_terminated_error'}}"
     ),
@@ -107,7 +107,7 @@ def _clean_config_registry(monkeypatch):
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     store = build_project_store(tmp_path, monkeypatch)
-    pin_kimi_era_review_config(monkeypatch)
+    pin_codex_glm_review_config(monkeypatch)
     return store
 
 
@@ -186,14 +186,14 @@ def _request(manager, review_stack):
 
 
 # ---------------------------------------------------------------------------
-# 3. kimi runs through `vnx gate` (request_and_execute), not a side script
+# 3. glm runs through `vnx gate` (request_and_execute), not a side script
 # ---------------------------------------------------------------------------
 
-class TestKimiThroughTheGatePath:
-    """``vnx gate <pr> --only kimi_gate`` is ``review_gate_manager.py
-    request-and-execute --review-stack kimi_gate``. It must book a real kimi verdict,
+class TestGlmThroughTheGatePath:
+    """``vnx gate <pr> --only glm_gate`` is ``review_gate_manager.py
+    request-and-execute --review-stack glm_gate``. It must book a real glm verdict,
     never ``not_executable`` / ``gate_not_subprocess_routable`` (the record of a
-    gate registered as a script runner, which kimi_gate no longer is)."""
+    gate registered as a script runner, which glm_gate no longer is)."""
 
     def _run(self, review_stack, mode="final"):
         return _manager().request_and_execute(
@@ -207,21 +207,21 @@ class TestKimiThroughTheGatePath:
         assert kind == gate_recorder.GATE_PROVIDER_HARNESS_LANE
         assert provider == "kimi"
 
-    def test_only_kimi_gate_executes_kimi_through_the_governed_lane(self, env, lane):
-        result = self._run(["kimi_gate"])
+    def test_only_glm_gate_executes_glm_through_the_governed_lane(self, env, lane):
+        result = self._run(["glm_gate"])
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate"]
         gate = result["gates"][0]
         assert gate["execution_status"] == "completed", gate["detail"].get("reason_detail")
         assert gate["passed"] is True
         assert result["has_required_failure"] is False
-        assert len(lane) == 1 and lane[0]["provider"] == "kimi" and lane[0]["role"] == "review-gate"
+        assert len(lane) == 1 and lane[0]["provider"] == "glm-harness" and lane[0]["role"] == "review-gate"
 
-    def test_the_kimi_record_carries_the_evidence_a_codex_pass_carries(self, env, lane):
+    def test_the_glm_record_carries_the_evidence_a_codex_pass_carries(self, env, lane):
         from gate_status import has_complete_evidence, is_pass
 
-        self._run(["kimi_gate"])
-        record = json.loads((env["results_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+        self._run(["glm_gate"])
+        record = json.loads((env["results_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
 
         assert record["status"] == "completed"
         assert record.get("reason") != "gate_not_subprocess_routable"
@@ -230,8 +230,8 @@ class TestKimiThroughTheGatePath:
         assert record["contract_hash"], "empty contract_hash never satisfies the merge door"
         assert record["report_path"] and Path(record["report_path"]).is_file()
         assert record["blocking_findings"] == []
-        assert record["provider"] == "kimi"
-        assert record["dispatch_id"].startswith("kimi-gate-pr"), "signed with its OWN identity, never the builder's"
+        assert record["provider"] == "glm-harness"
+        assert record["dispatch_id"].startswith("glm-gate-pr"), "signed with its OWN identity, never the builder's"
         assert has_complete_evidence(record)
         assert is_pass(record)[0]
 
@@ -249,20 +249,20 @@ class TestKimiThroughTheGatePath:
         )
         monkeypatch.setattr(gate_runner.GateRunner, "_fetch_gh_pr_diff", staticmethod(lambda _pr: _DIFF))
 
-        result = self._run(["kimi_gate"])
+        result = self._run(["glm_gate"])
 
         gate = result["gates"][0]
         assert gate["passed"] is False
         assert result["has_required_failure"] is True
-        record = json.loads((env["results_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+        record = json.loads((env["results_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
         assert record["blocking_findings"], "the blocking finding must reach the record the door reads"
 
 
 # ---------------------------------------------------------------------------
-# 4. The merge door accepts a kimi pass like a codex pass
+# 4. The merge door accepts a glm pass like a codex pass
 # ---------------------------------------------------------------------------
 
-class TestMergeDoorAcceptsKimi:
+class TestMergeDoorAcceptsGlm:
     DISPATCH = "20260926-review-stack-subscription-first"
 
     def _door(self, env, monkeypatch, declared_gate):
@@ -279,24 +279,24 @@ class TestMergeDoorAcceptsKimi:
         gate, _pr_data = pr_merge._run_review_gate(PR)
         return gate
 
-    def test_a_kimi_pass_opens_the_door_of_a_project_whose_stack_is_kimi(self, env, lane, monkeypatch):
+    def test_a_glm_pass_opens_the_door_of_a_project_whose_stack_is_glm(self, env, lane, monkeypatch):
         """The door holds a merge to the project's stack, never to the declared gate (OI-2058, R5b)."""
-        monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", "kimi_gate")
+        monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", "glm_gate")
         _manager().request_and_execute(
-            pr_number=PR, branch=BRANCH, review_stack=["kimi_gate"], risk_class="medium",
+            pr_number=PR, branch=BRANCH, review_stack=["glm_gate"], risk_class="medium",
             changed_files=["scripts/lib/example.py"], mode="final", dispatch_id=self.DISPATCH,
         )
 
-        gate = self._door(env, monkeypatch, "kimi_gate")
+        gate = self._door(env, monkeypatch, "glm_gate")
 
         assert gate["verdict"] == "GO", gate["message"]
         assert gate["overridden"] is False
-        assert gate["review_seats"]["seats"] == ["kimi_gate"]
+        assert gate["review_seats"]["seats"] == ["glm_gate"]
 
-    def test_a_kimi_pass_for_codexs_seat_fills_that_seat_and_no_other(self, env, lane, monkeypatch):
-        """kimi took codex's seat: it fills codex's seat only (OI-2058, R5b).
+    def test_a_glm_pass_for_codexs_seat_fills_that_seat_and_no_other(self, env, lane, monkeypatch):
+        """glm took codex's seat: it fills codex's seat only (OI-2058, R5b).
 
-        Under the default stack ``codex_gate,kimi_gate`` kimi's own seat is then
+        Under the default stack ``codex_gate,glm_gate`` glm's own seat is then
         still open, and the door says so by name. In a codex-only project the
         same evidence opens the door.
         """
@@ -305,15 +305,15 @@ class TestMergeDoorAcceptsKimi:
             pr_number=PR, branch=BRANCH, review_stack=["codex_gate"], risk_class="medium",
             changed_files=["scripts/lib/example.py"], mode="final", dispatch_id=self.DISPATCH,
         )
-        record = json.loads((env["results_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
-        assert record["takeover_from"] == "codex_gate", "kimi must carry the takeover it was booked under"
+        record = json.loads((env["results_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
+        assert record["takeover_from"] == "codex_gate", "glm must carry the takeover it was booked under"
 
         gate = self._door(env, monkeypatch, "codex_gate")
 
         assert gate["verdict"] == "NO-GO", gate["message"]
-        assert gate["review_seats"]["filled_by"] == {"codex_gate": "kimi_gate"}
-        assert gate["review_seats"]["unfilled"] == ["kimi_gate"]
-        assert "seat kimi_gate" in gate["message"]
+        assert gate["review_seats"]["filled_by"] == {"codex_gate": "glm_gate"}
+        assert gate["review_seats"]["unfilled"] == ["glm_gate"]
+        assert "seat glm_gate" in gate["message"]
 
         import pr_merge
 
@@ -321,9 +321,9 @@ class TestMergeDoorAcceptsKimi:
         gate, _pr_data = pr_merge._run_review_gate(PR)
 
         assert gate["verdict"] == "GO", gate["message"]
-        assert gate.get("evidence_gate") == "kimi_gate"
+        assert gate.get("evidence_gate") == "glm_gate"
 
-    def test_the_door_refuses_a_kimi_rejection_exactly_like_a_codex_rejection(self, env, monkeypatch):
+    def test_the_door_refuses_a_glm_rejection_exactly_like_a_codex_rejection(self, env, monkeypatch):
         import gate_runner
 
         fail_report = (
@@ -337,15 +337,15 @@ class TestMergeDoorAcceptsKimi:
         )
         monkeypatch.setattr(gate_runner.GateRunner, "_fetch_gh_pr_diff", staticmethod(lambda _pr: _DIFF))
         _manager().request_and_execute(
-            pr_number=PR, branch=BRANCH, review_stack=["kimi_gate"], risk_class="medium",
+            pr_number=PR, branch=BRANCH, review_stack=["glm_gate"], risk_class="medium",
             changed_files=["scripts/lib/example.py"], mode="final", dispatch_id=self.DISPATCH,
         )
 
-        assert self._door(env, monkeypatch, "kimi_gate")["verdict"] == "NO-GO"
+        assert self._door(env, monkeypatch, "glm_gate")["verdict"] == "NO-GO"
 
 
 # ---------------------------------------------------------------------------
-# 5. Codex at its limit: kimi reads codex's seat, exactly once; kimi's seat goes on
+# 5. Codex at its limit: glm reads codex's seat, exactly once; glm's seat goes on
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
@@ -357,7 +357,7 @@ def default_stack(env, monkeypatch):
 
     monkeypatch.setenv("VNX_CI_GATE_REQUIRED", "0")
     stack = rgm._build_default_review_stack()
-    assert stack == ["codex_gate", "kimi_gate"]
+    assert stack == ["codex_gate", "glm_gate"]
     monkeypatch.setattr(rgm, "DEFAULT_REVIEW_STACK", stack)
     monkeypatch.setattr(gate_request_handler.GateRequestHandlerMixin, "_codex_headless_available", lambda self: True)
     return stack
@@ -367,43 +367,43 @@ def _requested_gates(result) -> list:
     return [seat["gate"] for seat in result["requested"]]
 
 
-class TestCodexAtItsLimitGoesToKimi:
-    def test_healthy_codex_reads_beside_kimi_and_no_api_gate_is_asked(self, env, default_stack):
+class TestCodexAtItsLimitGoesToGlm:
+    def test_healthy_codex_reads_beside_glm_and_no_api_gate_is_asked(self, env, default_stack):
         result = _request(_manager(), None)
 
-        assert _requested_gates(result) == ["codex_gate", "kimi_gate"]
-        for gate in ("glm_gate", "deepseek_gate"):
+        assert _requested_gates(result) == ["codex_gate", "glm_gate"]
+        for gate in ("claude_gate", "deepseek_gate"):
             assert not (env["requests_dir"] / f"pr-{PR}-{gate}.json").exists(), (
                 f"{gate} is a fallback; nobody asked for it while both subscription seats work"
             )
 
-    def test_codex_at_its_limit_hands_the_seat_to_kimi_not_to_glm(self, env, default_stack):
+    def test_codex_at_its_limit_hands_the_seat_to_glm_not_to_deepseek(self, env, default_stack):
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _request(_manager(), None)
 
-        assert _requested_gates(result) == ["kimi_gate", "claude_gate"], (
-            "codex is exhausted: kimi takes its seat, and kimi's own seat goes to the next "
-            f"distinct reviewer, never to kimi a second time. requested={_requested_gates(result)}"
+        assert _requested_gates(result) == ["glm_gate", "claude_gate"], (
+            "codex is exhausted: glm takes its seat, and glm's own seat goes to the next "
+            f"distinct reviewer, never to glm a second time. requested={_requested_gates(result)}"
         )
-        codex_seat, kimi_seat = result["requested"]
+        codex_seat, glm_seat = result["requested"]
         assert (codex_seat["seat"], codex_seat["takeover_from"]) == ("codex_gate", "codex_gate")
         assert "usage limit" in codex_seat["failure_reason"].lower()
-        assert (kimi_seat["seat"], kimi_seat["takeover_from"]) == ("kimi_gate", "kimi_gate")
-        assert kimi_seat["takeover_path"][0]["reason"] == "reads_another_seat"
-        assert not (env["requests_dir"] / f"pr-{PR}-glm_gate.json").exists()
+        assert (glm_seat["seat"], glm_seat["takeover_from"]) == ("glm_gate", "glm_gate")
+        assert glm_seat["takeover_path"][0]["reason"] == "reads_another_seat"
+        assert not (env["requests_dir"] / f"pr-{PR}-deepseek_gate.json").exists()
 
-    def test_the_takeover_annotation_survives_on_the_kimi_request_record(self, env, default_stack):
+    def test_the_takeover_annotation_survives_on_the_glm_request_record(self, env, default_stack):
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         _request(_manager(), None)
 
-        on_disk = json.loads((env["requests_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+        on_disk = json.loads((env["requests_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
         assert on_disk["takeover"] is True
         assert on_disk["takeover_from"] == "codex_gate"
         assert [hop["gate"] for hop in on_disk["takeover_path"]] == ["codex_gate"]
 
-    def test_kimi_runs_once_when_codex_is_at_its_limit(self, env, lane, default_stack):
+    def test_glm_runs_once_when_codex_is_at_its_limit(self, env, lane, default_stack):
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
 
         result = _manager().request_and_execute(
@@ -412,50 +412,50 @@ class TestCodexAtItsLimitGoesToKimi:
             dispatch_id="20260926-review-stack-subscription-first",
         )
 
-        assert [g["gate"] for g in result["gates"]] == ["kimi_gate", "claude_gate"]
+        assert [g["gate"] for g in result["gates"]] == ["glm_gate", "claude_gate"]
         assert [g["passed"] for g in result["gates"]] == [True, True]
         providers = [call["provider"] for call in lane]
-        assert providers.count("kimi") == 1, (
-            f"kimi is a real, minutes-long provider call: it ran {providers.count('kimi')} times"
+        assert providers.count("glm-harness") == 1, (
+            f"glm is a real, minutes-long provider call: it ran {providers.count('glm')} times"
         )
-        assert providers == ["kimi", "claude"], f"one run per seat, two seats: {providers}"
+        assert providers == ["glm-harness", "claude"], f"one run per seat, two seats: {providers}"
 
     def test_every_subscription_seat_at_its_limit_on_the_default_chain_ends_the_second_seat(self, env, default_stack):
-        """R4 (operator decision 2026-10-17): the default chain has no glm_gate. With every
-        subscription reviewer out (codex, kimi and, since R7, claude), deepseek reads codex's seat
-        and kimi's seat ends as chain_exhausted: no merge until a subscription reviewer is back."""
+        """R4 (operator decision 2026-10-17): the default chain is closed. With every
+        subscription reviewer out (codex, glm and claude), deepseek reads codex's seat
+        and glm's seat ends as chain_exhausted: no merge until a subscription reviewer is back."""
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        _write_result(env, "kimi_gate", _KIMI_LIMIT_RECORD)
-        _write_result(env, "claude_gate", {**_KIMI_LIMIT_RECORD, "gate": "claude_gate"})
+        _write_result(env, "glm_gate", _GLM_LIMIT_RECORD)
+        _write_result(env, "claude_gate", {**_GLM_LIMIT_RECORD, "gate": "claude_gate"})
 
         result = _request(_manager(), None)
 
-        codex_seat, kimi_seat = result["requested"]
+        codex_seat, glm_seat = result["requested"]
         assert codex_seat["gate"] == "deepseek_gate"
-        assert kimi_seat["status"] == "chain_exhausted"
-        assert "glm_gate" not in _requested_gates(result)
+        assert glm_seat["status"] == "chain_exhausted"
+        assert "codex_gate" not in _requested_gates(result)
 
-    def test_both_subscription_seats_at_their_limit_go_to_deepseek_and_glm(self, env, default_stack, monkeypatch):
-        monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate")
+    def test_both_subscription_seats_at_their_limit_go_to_deepseek_and_claude(self, env, default_stack, monkeypatch):
+        monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate,claude_gate")
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        _write_result(env, "kimi_gate", _KIMI_LIMIT_RECORD)
+        _write_result(env, "glm_gate", _GLM_LIMIT_RECORD)
 
         result = _request(_manager(), None)
 
-        assert _requested_gates(result) == ["deepseek_gate", "glm_gate"], (
-            "both subscription seats are exhausted: deepseek reads codex's seat, and kimi's seat "
-            f"goes to the next distinct reviewer, glm. requested={_requested_gates(result)}"
+        assert _requested_gates(result) == ["deepseek_gate", "claude_gate"], (
+            "both subscription seats are exhausted: deepseek reads codex's seat, and glm's seat "
+            f"goes to the next distinct reviewer, claude. requested={_requested_gates(result)}"
         )
-        codex_seat, kimi_seat = result["requested"]
-        assert [hop["gate"] for hop in codex_seat["takeover_path"]] == ["codex_gate", "kimi_gate"]
-        assert [(hop["gate"], hop["status"]) for hop in kimi_seat["takeover_path"]] == [
-            ("kimi_gate", "unavailable"), ("deepseek_gate", "held"),
+        codex_seat, glm_seat = result["requested"]
+        assert [hop["gate"] for hop in codex_seat["takeover_path"]] == ["codex_gate", "glm_gate"]
+        assert [(hop["gate"], hop["status"]) for hop in glm_seat["takeover_path"]] == [
+            ("glm_gate", "unavailable"), ("deepseek_gate", "held"),
         ]
 
     def test_a_stack_that_names_the_same_gate_twice_requests_it_once(self, env, default_stack):
-        result = _request(_manager(), ["kimi_gate", "kimi_gate"])
+        result = _request(_manager(), ["glm_gate", "glm_gate"])
 
-        assert _requested_gates(result) == ["kimi_gate"]
+        assert _requested_gates(result) == ["glm_gate"]
 
     def test_a_chain_walked_to_a_gate_outside_the_stack_is_still_requested(self, env, default_stack):
         """The dedupe removes only a repeat. A takeover to a gate no earlier seat asked for
@@ -464,7 +464,7 @@ class TestCodexAtItsLimitGoesToKimi:
 
         result = _request(_manager(), ["codex_gate"])
 
-        assert _requested_gates(result) == ["kimi_gate"]
+        assert _requested_gates(result) == ["glm_gate"]
         assert result["requested"][0]["status"] == "requested"
 
 
@@ -478,74 +478,74 @@ class TestOneRequestPerGateCountsOnlyRequestsThatWentOut:
     resolves to the same gate must still try it instead of being skipped behind a refusal."""
 
     @pytest.fixture
-    def kimi_requests(self, env, monkeypatch):
-        """The real ``_request_kimi``, counted, with the takeover chain off so a seat
+    def glm_requests(self, env, monkeypatch):
+        """The real ``_request_glm``, counted, with the takeover chain off so a seat
         resolves to exactly the gate it names. Only availability is stubbed."""
         import gate_request_handler
 
         monkeypatch.setenv("VNX_CI_GATE_REQUIRED", "0")
         monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "")
         mixin = gate_request_handler.GateRequestHandlerMixin
-        real_request_kimi = mixin._request_kimi
+        real_request_glm = mixin._request_glm
         calls: list = []
 
         def counting(self, *args, **kwargs):
             calls.append(args[0])
-            return real_request_kimi(self, *args, **kwargs)
+            return real_request_glm(self, *args, **kwargs)
 
-        monkeypatch.setattr(mixin, "_request_kimi", counting)
+        monkeypatch.setattr(mixin, "_request_glm", counting)
         return calls
 
     @staticmethod
-    def _kimi_available(monkeypatch, available: bool) -> None:
+    def _glm_available(monkeypatch, available: bool) -> None:
         import gate_request_handler
         monkeypatch.setattr(
-            gate_request_handler.GateRequestHandlerMixin, "_kimi_gate_available", lambda self: available,
+            gate_request_handler.GateRequestHandlerMixin, "_glm_gate_available", lambda self: available,
         )
 
-    def test_a_repeat_of_an_accepted_request_is_skipped(self, kimi_requests, monkeypatch):
-        self._kimi_available(monkeypatch, True)
+    def test_a_repeat_of_an_accepted_request_is_skipped(self, glm_requests, monkeypatch):
+        self._glm_available(monkeypatch, True)
 
-        result = _request(_manager(), ["kimi_gate", "kimi_gate"])
+        result = _request(_manager(), ["glm_gate", "glm_gate"])
 
-        assert len(kimi_requests) == 1
-        assert [(seat["gate"], seat["status"]) for seat in result["requested"]] == [("kimi_gate", "requested")]
+        assert len(glm_requests) == 1
+        assert [(seat["gate"], seat["status"]) for seat in result["requested"]] == [("glm_gate", "requested")]
 
-    def test_a_seat_named_twice_is_one_seat_also_when_its_request_is_refused(self, kimi_requests, monkeypatch):
-        """A seat is a name (OI-2058 R5a): naming kimi twice asks for one kimi review, so kimi
+    def test_a_seat_named_twice_is_one_seat_also_when_its_request_is_refused(self, glm_requests, monkeypatch):
+        """A seat is a name (OI-2058 R5a): naming glm twice asks for one glm review, so glm
         is asked once whether that request goes out or is refused. That a refusal never holds a
-        gate is pinned by the takeover case below, where two DIFFERENT seats meet in kimi."""
-        self._kimi_available(monkeypatch, False)
+        gate is pinned by the takeover case below, where two DIFFERENT seats meet in glm."""
+        self._glm_available(monkeypatch, False)
 
-        result = _request(_manager(), ["kimi_gate", "kimi_gate"])
+        result = _request(_manager(), ["glm_gate", "glm_gate"])
 
-        assert len(kimi_requests) == 1
+        assert len(glm_requests) == 1
         assert [seat["status"] for seat in result["requested"]] == ["not_executable"]
 
     @staticmethod
-    def _kimi_stub(monkeypatch, statuses: list) -> list:
-        """``_request_kimi`` answering with one status per call and writing nothing, so the
-        second seat's chain walk sees no kimi record of its own."""
+    def _glm_stub(monkeypatch, statuses: list) -> list:
+        """``_request_glm`` answering with one status per call and writing nothing, so the
+        second seat's chain walk sees no glm record of its own."""
         import gate_request_handler
 
         calls: list = []
 
         def stub(self, pr_number, branch, risk_class, changed_files, mode, dispatch_id=""):
             calls.append(len(calls))
-            return {"gate": "kimi_gate", "status": statuses[len(calls) - 1], "pr_number": pr_number}
+            return {"gate": "glm_gate", "status": statuses[len(calls) - 1], "pr_number": pr_number}
 
-        monkeypatch.setattr(gate_request_handler.GateRequestHandlerMixin, "_request_kimi", stub)
+        monkeypatch.setattr(gate_request_handler.GateRequestHandlerMixin, "_request_glm", stub)
         return calls
 
     def test_a_seat_taken_over_to_a_gate_whose_earlier_request_was_refused_is_requested(
         self, env, default_stack, monkeypatch,
     ):
-        """codex is at its limit, so the codex seat resolves to kimi. kimi's own seat, earlier in
+        """codex is at its limit, so the codex seat resolves to glm. glm's own seat, earlier in
         the same round, was refused at request time: the takeover must still be attempted."""
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        calls = self._kimi_stub(monkeypatch, ["not_executable", "requested"])
+        calls = self._glm_stub(monkeypatch, ["not_executable", "requested"])
 
-        result = _request(_manager(), ["kimi_gate", "codex_gate"])
+        result = _request(_manager(), ["glm_gate", "codex_gate"])
 
         assert len(calls) == 2
         assert [seat["status"] for seat in result["requested"]] == ["not_executable", "requested"]
@@ -554,17 +554,17 @@ class TestOneRequestPerGateCountsOnlyRequestsThatWentOut:
     def test_a_seat_taken_over_to_a_gate_whose_earlier_request_was_accepted_walks_on(
         self, env, default_stack, monkeypatch,
     ):
-        """kimi went out for its own seat, so the codex seat may not reuse it: it walks on to
-        the next distinct reviewer, and kimi is still asked only once (OI-2058 R5a)."""
+        """glm went out for its own seat, so the codex seat may not reuse it: it walks on to
+        the next distinct reviewer, and glm is still asked only once (OI-2058 R5a)."""
         _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
-        calls = self._kimi_stub(monkeypatch, ["requested", "requested"])
+        calls = self._glm_stub(monkeypatch, ["requested", "requested"])
 
-        result = _request(_manager(), ["kimi_gate", "codex_gate"])
+        result = _request(_manager(), ["glm_gate", "codex_gate"])
 
         assert len(calls) == 1
-        assert _requested_gates(result) == ["kimi_gate", "claude_gate"]
+        assert _requested_gates(result) == ["glm_gate", "claude_gate"]
         assert [(hop["gate"], hop["reason"]) for hop in result["requested"][1]["takeover_path"]] == [
-            ("codex_gate", "exit_nonzero"), ("kimi_gate", "reads_another_seat"),
+            ("codex_gate", "exit_nonzero"), ("glm_gate", "reads_another_seat"),
         ]
 
     @pytest.mark.parametrize("status", [
@@ -573,7 +573,7 @@ class TestOneRequestPerGateCountsOnlyRequestsThatWentOut:
     def test_a_refused_status_never_counts_as_requested(self, status):
         from gate_request_handler import _held_reviewers
 
-        assert _held_reviewers([{"gate": "kimi_gate", "status": status}]) == {}
+        assert _held_reviewers([{"gate": "glm_gate", "status": status}]) == {}
 
     @pytest.mark.parametrize("status", [
         "requested", "queued", "configured_dry_run", "pass", "fail", "advisory",
@@ -581,17 +581,17 @@ class TestOneRequestPerGateCountsOnlyRequestsThatWentOut:
     def test_any_other_status_counts_as_requested(self, status):
         from gate_request_handler import _held_reviewers
 
-        assert _held_reviewers([{"gate": "kimi_gate", "status": status}]) == {"kimi_gate": "kimi_gate"}
+        assert _held_reviewers([{"gate": "glm_gate", "status": status}]) == {"glm_gate": "glm_gate"}
 
     def test_a_payload_without_a_status_counts_as_requested_and_keeps_its_gate(self):
         from gate_request_handler import _held_reviewers
 
         payloads = [
             {"gate": "codex_gate", "status": "not_executable"},
-            {"gate": "kimi_gate"},
-            {"gate": "glm_gate", "status": "requested", "seat": "kimi_gate"},
+            {"gate": "glm_gate"},
+            {"gate": "deepseek_gate", "status": "requested", "seat": "glm_gate"},
         ]
 
-        assert _held_reviewers(payloads) == {"kimi_gate": "kimi_gate", "glm_gate": "kimi_gate"}, (
+        assert _held_reviewers(payloads) == {"glm_gate": "glm_gate", "deepseek_gate": "glm_gate"}, (
             "a held gate maps to the seat it reads: its own name when the payload names no seat"
         )

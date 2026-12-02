@@ -45,7 +45,7 @@ VNX_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = VNX_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
-from review_stack_support import pin_kimi_era_review_config
+from review_stack_support import pin_codex_glm_review_config
 
 # OI-1569 tak 1+2: _classify_review_seat_failure now recency-gates a
 # lane_exhausted classification (TTL 3600s) -- the fixtures below must carry
@@ -78,7 +78,7 @@ def manager_env(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_PIDS_DIR", str(data_dir / "pids"))
     monkeypatch.setenv("VNX_LOCKS_DIR", str(data_dir / "locks"))
     monkeypatch.setenv("VNX_DB_DIR", str(data_dir / "database"))
-    pin_kimi_era_review_config(monkeypatch)
+    pin_codex_glm_review_config(monkeypatch)
     return {
         "project_root": project_root,
         "state_dir": state_dir,
@@ -99,30 +99,30 @@ def _write_result(results_dir: Path, pr_number: int, gate: str, payload: dict) -
     return path
 
 
-# A real kimi_gate lane-exhaustion body (toestand 1), shaped exactly like
-# kimi_gate.py's own "dispatch_error" record -- residual_risk carries the raw
+# A real glm_gate lane-exhaustion body (toestand 1), shaped exactly like
+# glm_gate.py's own "dispatch_error" record -- residual_risk carries the raw
 # 403 body, never a parser-side "msg" field.
-_KIMI_LANE_EXHAUSTED_RESULT = {
-    "gate": "kimi_gate",
+_GLM_LANE_EXHAUSTED_RESULT = {
+    "gate": "glm_gate",
     "pr_id": "501",
     "pr_number": 501,
     "test_run": False,
     "status": "unavailable",
     "reason": "dispatch_error",
     "duration_seconds": 4.2,
-    "summary": "kimi gate: UNAVAILABLE (provider outage/no verdict — NOT a review fail)",
+    "summary": "glm gate: UNAVAILABLE (provider outage/no verdict — NOT a review fail)",
     "contract_hash": "",
     "report_path": "",
-    "provider": "kimi",
-    "model": "kimi-k3",
-    "dispatch_id": "kimi-gate-pr501-1755852660",
+    "provider": "glm",
+    "model": "glm-5.2",
+    "dispatch_id": "glm-gate-pr501-1755852660",
     "blocking_findings": [],
     "advisory_findings": [],
     "required_reruns": [],
     "residual_risk": (
-        "governed kimi dispatch failed: Error code: 403 - "
+        "governed glm dispatch failed: Error code: 403 - "
         "{'error': {'message': 'Your account has been suspended, please "
-        "contact us via api-feedback@moonshot.cn', "
+        "contact us via api-feedback@example.invalid', "
         "'type': 'access_terminated_error'}}"
     ),
     "recorded_at": _FRESH_RECORDED_AT,
@@ -131,8 +131,8 @@ _KIMI_LANE_EXHAUSTED_RESULT = {
 }
 
 # toestand 2 -- a real response came back, the verdict block just didn't parse.
-_KIMI_UNREADABLE_VERDICT_RESULT = {
-    "gate": "kimi_gate",
+_GLM_UNREADABLE_VERDICT_RESULT = {
+    "gate": "glm_gate",
     "pr_id": "502",
     "pr_number": 502,
     "test_run": False,
@@ -140,20 +140,20 @@ _KIMI_UNREADABLE_VERDICT_RESULT = {
     "reason": "parse_error",
     "duration_seconds": 61.0,
     "summary": (
-        "kimi gate: UNAVAILABLE (parse_error — kimi returned a 812-char "
+        "glm gate: UNAVAILABLE (parse_error — glm returned a 812-char "
         "report, but it contained no readable verdict block — NOT a review fail)"
     ),
     "contract_hash": "",
     "report_path": "",
-    "provider": "kimi",
-    "model": "kimi-k3",
-    "dispatch_id": "kimi-gate-pr502-1755852700",
+    "provider": "glm",
+    "model": "glm-5.2",
+    "dispatch_id": "glm-gate-pr502-1755852700",
     "blocking_findings": [],
     "advisory_findings": [],
     "required_reruns": [],
     "residual_risk": (
-        "kimi returned a 812-char report, but it contained no readable "
-        "```json``` verdict block (parse miss — kimi did respond)"
+        "glm returned a 812-char report, but it contained no readable "
+        "```json``` verdict block (parse miss — glm did respond)"
     ),
     "recorded_at": "2026-08-22T09:52:00Z",
     "branch": "fix/takeover-test",
@@ -161,23 +161,23 @@ _KIMI_UNREADABLE_VERDICT_RESULT = {
 }
 
 
-class TestKimiTakeoverToTheNextLink:
-    """Deliverable 8: a failed kimi seat (toestand 1) falls over to the next
+class TestGlmTakeoverToTheNextLink:
+    """Deliverable 8: a failed glm seat (toestand 1) falls over to the next
     link of the chain (deepseek_gate since OI-1984, claude_gate since R7 of
     2026-10-22) and is not left undecided."""
 
-    def test_kimi_lane_exhausted_takes_over_to_the_next_link(self, manager_env, monkeypatch):
+    def test_glm_lane_exhausted_takes_over_to_the_next_link(self, manager_env, monkeypatch):
         monkeypatch.chdir(manager_env["project_root"])
         manager = _make_manager()
         pr_number = 501
 
-        _write_result(manager_env["results_dir"], pr_number, "kimi_gate", _KIMI_LANE_EXHAUSTED_RESULT)
+        _write_result(manager_env["results_dir"], pr_number, "glm_gate", _GLM_LANE_EXHAUSTED_RESULT)
 
         with patch("governance_receipts.emit_governance_receipt"):
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/takeover-test",
-                review_stack=["kimi_gate"],
+                review_stack=["glm_gate"],
                 risk_class="medium",
                 changed_files=["scripts/lib/gate_request_handler.py"],
                 mode="per_pr",
@@ -185,7 +185,7 @@ class TestKimiTakeoverToTheNextLink:
             )
 
         # The seat is filled by the next link, claude_gate since R7 (2026-10-22),
-        # not left as an undecided kimi_gate.
+        # not left as an undecided glm_gate.
         assert len(result["requested"]) == 1
         assert result["requested"][0]["gate"] == "claude_gate"
 
@@ -196,24 +196,24 @@ class TestKimiTakeoverToTheNextLink:
         # Split asserts (no compound judgement): "deepseek heeft overgenomen" and
         # "de reden is niet leeg" are two independent claims and must fail
         # independently if either half regresses.
-        assert record.get("takeover_from") == "kimi_gate", (
-            f"expected claude_gate's record to name kimi_gate as the takeover source, got: {record.get('takeover_from')!r}"
+        assert record.get("takeover_from") == "glm_gate", (
+            f"expected claude_gate's record to name glm_gate as the takeover source, got: {record.get('takeover_from')!r}"
         )
         assert record.get("failure_reason", "").strip() != "", (
             "failure_reason must be a non-empty, mandatory field on a takeover record — "
             "an empty reason here is a silent refusal, not a documented overname"
         )
-        assert "kimi_gate" in record["failure_reason"], (
+        assert "glm_gate" in record["failure_reason"], (
             f"failure_reason must name the failed seat, got: {record['failure_reason']!r}"
         )
         assert "access_terminated_error" in record["failure_reason"] or "403" in record["failure_reason"], (
-            "failure_reason must carry the kimi outage's own detail, not a generic placeholder: "
+            "failure_reason must carry the glm outage's own detail, not a generic placeholder: "
             f"{record['failure_reason']!r}"
         )
 
-    def test_kimi_never_taken_over_when_it_just_succeeds(self, manager_env, monkeypatch):
-        """Control case 1: a kimi seat with no recorded failure is dispatched
-        normally — never routed to glm."""
+    def test_glm_never_taken_over_when_it_just_succeeds(self, manager_env, monkeypatch):
+        """Control case 1: a glm seat with no recorded failure is dispatched
+        normally — never routed to claude."""
         monkeypatch.chdir(manager_env["project_root"])
         manager = _make_manager()
         pr_number = 601
@@ -223,46 +223,46 @@ class TestKimiTakeoverToTheNextLink:
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/control-success",
-                review_stack=["kimi_gate"],
+                review_stack=["glm_gate"],
                 risk_class="low",
                 changed_files=["scripts/foo.py"],
                 mode="per_pr",
                 dispatch_id="dlv5-control-success",
             )
 
-        assert result["requested"][0]["gate"] == "kimi_gate"
+        assert result["requested"][0]["gate"] == "glm_gate"
         assert "takeover" not in result["requested"][0]
 
-        glm_request_file = manager_env["requests_dir"] / f"pr-{pr_number}-glm_gate.json"
-        assert not glm_request_file.exists(), "a healthy kimi seat must never spawn a glm_gate takeover request"
+        next_link_request_file = manager_env["requests_dir"] / f"pr-{pr_number}-claude_gate.json"
+        assert not next_link_request_file.exists(), "a healthy glm seat must never spawn a claude_gate takeover request"
 
-    def test_kimi_unreadable_verdict_never_taken_over(self, manager_env, monkeypatch):
+    def test_glm_unreadable_verdict_never_taken_over(self, manager_env, monkeypatch):
         """Control case 2: toestand 2 (a response existed, verdict block
         corrupted) abstains — it must never be treated as toestand 1."""
         monkeypatch.chdir(manager_env["project_root"])
         manager = _make_manager()
         pr_number = 502
 
-        _write_result(manager_env["results_dir"], pr_number, "kimi_gate", _KIMI_UNREADABLE_VERDICT_RESULT)
+        _write_result(manager_env["results_dir"], pr_number, "glm_gate", _GLM_UNREADABLE_VERDICT_RESULT)
 
         with patch("governance_receipts.emit_governance_receipt"):
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/control-unreadable",
-                review_stack=["kimi_gate"],
+                review_stack=["glm_gate"],
                 risk_class="medium",
                 changed_files=["scripts/foo.py"],
                 mode="per_pr",
                 dispatch_id="dlv5-control-unreadable",
             )
 
-        assert result["requested"][0]["gate"] == "kimi_gate", (
-            "an unreadable-verdict (toestand 2) seat must abstain, never take over to glm_gate"
+        assert result["requested"][0]["gate"] == "glm_gate", (
+            "an unreadable-verdict (toestand 2) seat must abstain, never take over to claude_gate"
         )
         assert "takeover" not in result["requested"][0]
 
-        glm_request_file = manager_env["requests_dir"] / f"pr-{pr_number}-glm_gate.json"
-        assert not glm_request_file.exists(), "toestand 2 must never spawn a glm_gate takeover request"
+        next_link_request_file = manager_env["requests_dir"] / f"pr-{pr_number}-claude_gate.json"
+        assert not next_link_request_file.exists(), "toestand 2 must never spawn a claude_gate takeover request"
 
     def test_no_available_fallback_stays_unavailable_never_a_pass(self, manager_env, monkeypatch):
         """Control case 3: when the configured fallback is itself unavailable,
@@ -271,8 +271,8 @@ class TestKimiTakeoverToTheNextLink:
         manager = _make_manager()
         pr_number = 503
 
-        _write_result(manager_env["results_dir"], pr_number, "kimi_gate", {
-            **_KIMI_LANE_EXHAUSTED_RESULT, "pr_id": "503", "pr_number": 503,
+        _write_result(manager_env["results_dir"], pr_number, "glm_gate", {
+            **_GLM_LANE_EXHAUSTED_RESULT, "pr_id": "503", "pr_number": 503,
         })
         # Force the next link of the chain (claude_gate since R7) unavailable
         # too, so the takeover attempt itself fails.
@@ -282,7 +282,7 @@ class TestKimiTakeoverToTheNextLink:
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/control-no-fallback",
-                review_stack=["kimi_gate"],
+                review_stack=["glm_gate"],
                 risk_class="medium",
                 changed_files=["scripts/foo.py"],
                 mode="per_pr",
@@ -304,22 +304,24 @@ class TestKimiTakeoverToTheNextLink:
         assert recorded["status"] != "pass"
         assert recorded.get("failure_reason", "").strip() != ""
 
-    def test_kimi_and_deepseek_exhausted_walk_lands_on_glm(self, manager_env, monkeypatch):
+    def test_claude_and_deepseek_exhausted_walk_lands_on_glm(self, manager_env, monkeypatch):
         """glm is reached only through an explicit chain since R4 (operator
-        decision 2026-10-17): with kimi and deepseek both exhausted the walk
+        decision 2026-10-17): with claude and deepseek both exhausted the walk
         continues to glm_gate, and that seat is never a pass either."""
         monkeypatch.setenv(
-            "VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate"
+            "VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,claude_gate,deepseek_gate,glm_gate"
         )
         monkeypatch.chdir(manager_env["project_root"])
         manager = _make_manager()
         pr_number = 504
 
-        _write_result(manager_env["results_dir"], pr_number, "kimi_gate", {
-            **_KIMI_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
+        _write_result(manager_env["results_dir"], pr_number, "claude_gate", {
+            **_GLM_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
+            "gate": "claude_gate", "provider": "claude", "model": "sonnet",
+            "dispatch_id": "claude-gate-pr504-1755852660",
         })
         _write_result(manager_env["results_dir"], pr_number, "deepseek_gate", {
-            **_KIMI_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
+            **_GLM_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
             "gate": "deepseek_gate", "provider": "deepseek", "model": "deepseek-flash",
             "dispatch_id": "deepseek-gate-pr504-1755852660",
             "residual_risk": "governed deepseek dispatch failed: Error code: 402 - Insufficient Balance",
@@ -330,7 +332,7 @@ class TestKimiTakeoverToTheNextLink:
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/control-walk-to-glm",
-                review_stack=["kimi_gate"],
+                review_stack=["claude_gate"],
                 risk_class="medium",
                 changed_files=["scripts/foo.py"],
                 mode="per_pr",
@@ -342,37 +344,36 @@ class TestKimiTakeoverToTheNextLink:
         assert seat["status"] != "pass"
         assert seat["status"] == "not_executable"
 
-    def test_kimi_and_deepseek_exhausted_default_chain_ends_exhausted(self, manager_env, monkeypatch):
-        """On the pre-2026-11-11 default chain (codex, kimi, claude, deepseek; R4, operator
-        decision 2026-10-17, and R7, 2026-10-22) kimi, claude and deepseek
+    def test_glm_claude_and_deepseek_exhausted_default_chain_ends_exhausted(self, manager_env, monkeypatch):
+        """On the pinned chain (codex, glm, claude, deepseek; R4, operator
+        decision 2026-10-17, and R7, 2026-10-22) glm, claude and deepseek
         exhausted leave no successor: the seat is booked chain_exhausted, never
-        a pass and never re-dispatched to glm."""
+        a pass and never re-dispatched to codex, which sits before it in the chain."""
         monkeypatch.delenv("VNX_OVERRIDE_VNX_REVIEW_GATE_TAKEOVER_CHAIN", raising=False)
         monkeypatch.chdir(manager_env["project_root"])
         manager = _make_manager()
         pr_number = 504
 
-        _write_result(manager_env["results_dir"], pr_number, "kimi_gate", {
-            **_KIMI_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
+        _write_result(manager_env["results_dir"], pr_number, "glm_gate", {
+            **_GLM_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
         })
         _write_result(manager_env["results_dir"], pr_number, "claude_gate", {
-            **_KIMI_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
+            **_GLM_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
             "gate": "claude_gate", "provider": "claude", "model": "sonnet",
             "dispatch_id": "claude-gate-pr504-1755852660",
         })
         _write_result(manager_env["results_dir"], pr_number, "deepseek_gate", {
-            **_KIMI_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
+            **_GLM_LANE_EXHAUSTED_RESULT, "pr_id": "504", "pr_number": 504,
             "gate": "deepseek_gate", "provider": "deepseek", "model": "deepseek-flash",
             "dispatch_id": "deepseek-gate-pr504-1755852660",
             "residual_risk": "governed deepseek dispatch failed: Error code: 402 - Insufficient Balance",
         })
-        monkeypatch.setattr(manager, "_glm_gate_available", lambda: False)
 
         with patch("governance_receipts.emit_governance_receipt"):
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/control-walk-to-glm",
-                review_stack=["kimi_gate"],
+                review_stack=["glm_gate"],
                 risk_class="medium",
                 changed_files=["scripts/foo.py"],
                 mode="per_pr",
@@ -380,12 +381,12 @@ class TestKimiTakeoverToTheNextLink:
             )
 
         seat = result["requested"][0]
-        assert seat["reviewers_tried"] == ["kimi_gate", "claude_gate", "deepseek_gate"]
+        assert seat["reviewers_tried"] == ["glm_gate", "claude_gate", "deepseek_gate"]
         assert seat["status"] == "chain_exhausted"
         assert seat["reason"] == "takeover_chain_exhausted"
         assert seat["status"] != "pass"
-        assert seat["gate"] != "glm_gate"
-        assert "glm_gate" not in seat["reviewers_tried"]
+        assert seat["gate"] != "codex_gate"
+        assert "codex_gate" not in seat["reviewers_tried"]
 
 
 class TestMarkGateUnavailableStampsCanonicalFailureReason:
@@ -433,21 +434,21 @@ class TestMarkGateUnavailableStampsCanonicalFailureReason:
         assert None is not None
     """
 
-    def test_kimi_not_executable_first_round_stamps_failure_reason(self, manager_env, monkeypatch):
+    def test_glm_not_executable_first_round_stamps_failure_reason(self, manager_env, monkeypatch):
         monkeypatch.chdir(manager_env["project_root"])
         manager = _make_manager()
         pr_number = 701
         # No pre-existing result file -- this is the seat's first attempt, so
         # `_dispatch_review_seat` never reaches the takeover branch; the
         # refusal comes straight from `_mark_gate_unavailable` inside
-        # `_request_kimi`.
-        monkeypatch.setattr(manager, "_kimi_gate_available", lambda: False)
+        # `_request_glm`.
+        monkeypatch.setattr(manager, "_glm_gate_available", lambda: False)
 
         with patch("governance_receipts.emit_governance_receipt"):
             result = manager.request_reviews(
                 pr_number=pr_number,
                 branch="fix/mark-unavailable-failure-reason",
-                review_stack=["kimi_gate"],
+                review_stack=["glm_gate"],
                 risk_class="medium",
                 changed_files=["scripts/lib/gate_request_handler.py"],
                 mode="per_pr",
@@ -455,7 +456,7 @@ class TestMarkGateUnavailableStampsCanonicalFailureReason:
             )
 
         seat = result["requested"][0]
-        assert seat["gate"] == "kimi_gate"
+        assert seat["gate"] == "glm_gate"
         assert seat["status"] == "not_executable"
         assert seat["reason"] == "gate_runner_missing", (
             "OI-1490: a script-runner gate whose runner file is absent is not a "
@@ -471,14 +472,14 @@ class TestMarkGateUnavailableStampsCanonicalFailureReason:
             f"not a second formulation: {seat['failure_reason']!r} != {seat['reason_detail']!r}"
         )
 
-        request_file = manager_env["requests_dir"] / f"pr-{pr_number}-kimi_gate.json"
+        request_file = manager_env["requests_dir"] / f"pr-{pr_number}-glm_gate.json"
         assert request_file.exists()
         on_disk_request = json.loads(request_file.read_text(encoding="utf-8"))
         assert on_disk_request.get("failure_reason") == seat["reason_detail"], (
             "failure_reason must be persisted on disk, not only in the in-memory payload"
         )
 
-        result_file = manager_env["results_dir"] / f"pr-{pr_number}-kimi_gate.json"
+        result_file = manager_env["results_dir"] / f"pr-{pr_number}-glm_gate.json"
         assert result_file.exists()
         on_disk_result = json.loads(result_file.read_text(encoding="utf-8"))
         assert on_disk_result.get("failure_reason") == seat["reason_detail"], (

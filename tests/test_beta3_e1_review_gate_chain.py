@@ -59,7 +59,7 @@ for _p in (str(SCRIPTS_DIR), str(LIB_DIR)):
         sys.path.insert(0, _p)
 
 import config_registry as cr  # noqa: E402
-from review_stack_support import pin_kimi_era_review_config
+from review_stack_support import pin_codex_glm_review_config, pin_legacy_review_config
 
 # OI-1569 tak 1+2: _classify_review_seat_failure now recency-gates a
 # lane_exhausted classification (gate_request_handler._lane_exhausted_or_expired,
@@ -122,7 +122,7 @@ def manager_env(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_PIDS_DIR", str(data_dir / "pids"))
     monkeypatch.setenv("VNX_LOCKS_DIR", str(data_dir / "locks"))
     monkeypatch.setenv("VNX_DB_DIR", str(data_dir / "database"))
-    pin_kimi_era_review_config(monkeypatch)
+    pin_legacy_review_config(monkeypatch)
     return {
         "project_root": project_root,
         "data_dir": data_dir,
@@ -391,14 +391,15 @@ def test_pr1696_real_codex_exhaustion_classifies_lane_exhausted():
     )
 
 
-def test_codex_exhausted_real_record_rolls_to_kimi_gate(manager_env, monkeypatch):
+def test_codex_exhausted_real_record_rolls_to_glm_gate(manager_env, monkeypatch):
     """GEMETEN 26-08: with the real pr-1696 codex usage-limit record on
     disk, request_reviews for codex_gate must walk the takeover chain
-    (BETA3-E1's codex_gate -> kimi_gate hop) to kimi_gate, carrying the real
+    (BETA3-E1's codex_gate -> second-seat hop) to glm_gate, carrying the real
     usage-limit detail into the annotation -- proving the chain fires on
     genuine production data, not just on the AANGENOMEN 429 fixture.
     """
     monkeypatch.chdir(manager_env["project_root"])
+    pin_codex_glm_review_config(monkeypatch)
     pr_number = 1696
     _write_result(manager_env["results_dir"], pr_number, "codex_gate", _PR1696_REAL_CODEX_RECORD)
 
@@ -415,13 +416,13 @@ def test_codex_exhausted_real_record_rolls_to_kimi_gate(manager_env, monkeypatch
         )
 
     seat = result["requested"][0]
-    assert seat["gate"] == "kimi_gate", f"expected the walk to land on kimi_gate, got {seat['gate']!r}"
+    assert seat["gate"] == "glm_gate", f"expected the walk to land on glm_gate, got {seat['gate']!r}"
     assert seat["takeover_from"] == "codex_gate"
     assert "usage limit" in seat["failure_reason"].lower(), (
         f"expected the actual usage-limit detail embedded in failure_reason: {seat['failure_reason']!r}"
     )
 
-    on_disk_path = manager_env["requests_dir"] / f"pr-{pr_number}-kimi_gate.json"
+    on_disk_path = manager_env["requests_dir"] / f"pr-{pr_number}-glm_gate.json"
     assert on_disk_path.exists()
     on_disk = json.loads(on_disk_path.read_text())
     assert on_disk["takeover_from"] == "codex_gate"
@@ -512,6 +513,7 @@ def test_reason_field_is_shared_infra_not_a_codex_specific_exhaustion_signal():
 
 def test_three_step_chain_carries_full_path_in_annotation(manager_env, monkeypatch):
     monkeypatch.chdir(manager_env["project_root"])
+    pin_codex_glm_review_config(monkeypatch)
     manager = _make_manager()
     pr_number = 9501
 
@@ -521,10 +523,10 @@ def test_three_step_chain_carries_full_path_in_annotation(manager_env, monkeypat
         "residual_risk": _REAL_EXHAUSTION_TEXT["codex"],
         "recorded_at": _FRESH_RECORDED_AT,
     })
-    _write_result(manager_env["results_dir"], pr_number, "kimi_gate", {
-        "gate": "kimi_gate", "pr_number": pr_number, "status": "unavailable",
+    _write_result(manager_env["results_dir"], pr_number, "glm_gate", {
+        "gate": "glm_gate", "pr_number": pr_number, "status": "unavailable",
         "reason": "dispatch_error",
-        "residual_risk": _REAL_EXHAUSTION_TEXT["kimi"],
+        "residual_risk": _REAL_EXHAUSTION_TEXT["glm"],
         "recorded_at": _FRESH_RECORDED_AT,
     })
 
@@ -540,22 +542,22 @@ def test_three_step_chain_carries_full_path_in_annotation(manager_env, monkeypat
         )
 
     seat = result["requested"][0]
-    # R7 (2026-10-22): claude_gate follows kimi_gate in the default chain.
+    # R7 (2026-10-22): claude_gate follows glm_gate in the default chain.
     assert seat["gate"] == "claude_gate", f"expected the walk to land on claude_gate, got {seat['gate']!r}"
-    assert seat["takeover_from"] == "kimi_gate"
+    assert seat["takeover_from"] == "glm_gate"
     path = seat["takeover_path"]
-    assert [hop["gate"] for hop in path] == ["codex_gate", "kimi_gate"], (
+    assert [hop["gate"] for hop in path] == ["codex_gate", "glm_gate"], (
         f"expected the FULL walked path, not just the last hop: {path!r}"
     )
-    assert "codex_gate" in seat["failure_reason"] and "kimi_gate" in seat["failure_reason"], (
+    assert "codex_gate" in seat["failure_reason"] and "glm_gate" in seat["failure_reason"], (
         f"failure_reason must name every gate on the path, not only the last: {seat['failure_reason']!r}"
     )
     assert "insufficient_quota" in path[0]["detail"] or "429" in path[0]["detail"]
-    assert "access_terminated_error" in path[1]["detail"] or "403" in path[1]["detail"]
+    assert "openrouter_credits" in path[1]["detail"] or "402" in path[1]["detail"]
 
     # On-disk: claude_gate's OWN request record also carries the full path.
     on_disk = json.loads((manager_env["requests_dir"] / f"pr-{pr_number}-claude_gate.json").read_text())
-    assert [hop["gate"] for hop in on_disk["takeover_path"]] == ["codex_gate", "kimi_gate"]
+    assert [hop["gate"] for hop in on_disk["takeover_path"]] == ["codex_gate", "glm_gate"]
 
 
 # ---------------------------------------------------------------------------

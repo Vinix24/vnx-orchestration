@@ -1303,7 +1303,7 @@ class TestHarnessLaneDelegation:
         factory, calls = self._fake_dispatcher(report_text)
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         real_popen = gate_runner.subprocess.Popen
 
@@ -1330,9 +1330,9 @@ class TestHarnessLaneDelegation:
             encoding="utf-8",
         )
 
-        report_path = str(gate_env["reports_dir"] / "kimi-gate-pr1.md")
+        report_path = str(gate_env["reports_dir"] / "glm-gate-pr1.md")
         payload = _make_request_payload(
-            gate="kimi_gate",
+            gate="glm_gate",
             prompt="Review this diff for correctness and security",
             report_path=report_path,
             dispatch_id=builder_dispatch_id,
@@ -1342,7 +1342,7 @@ class TestHarnessLaneDelegation:
             state_dir=gate_env["state_dir"],
             reports_dir=gate_env["reports_dir"],
         )
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1)
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1)
 
         # Receipt: a completed result record with contract evidence.
         assert result["status"] == "completed", result.get("reason_detail")
@@ -1352,21 +1352,21 @@ class TestHarnessLaneDelegation:
         # builder's. The tail is int(time.time()) digits, so assert on shape.
         gate_dispatch_id = result["dispatch_id"]
         assert gate_dispatch_id != builder_dispatch_id
-        assert gate_dispatch_id.startswith("kimi-gate-pr1-"), gate_dispatch_id
+        assert gate_dispatch_id.startswith("glm-gate-pr1-"), gate_dispatch_id
         assert gate_dispatch_id.rsplit("-", 1)[-1].isdigit(), gate_dispatch_id
 
         # Provider + model are stamped on the result record, exactly like the
         # standalone glm_gate/kimi_gate write path.
-        assert result["provider"] == "kimi"
-        assert result["model"] == "kimi-k3"
+        assert result["provider"] == "glm-harness"
+        assert result["model"] == "glm-5.2"
 
-        result_file = gate_env["results_dir"] / "pr-1-kimi_gate.json"
+        result_file = gate_env["results_dir"] / "pr-1-glm_gate.json"
         assert result_file.exists()
         saved = json.loads(result_file.read_text(encoding="utf-8"))
         assert saved["status"] == "completed"
         assert saved["dispatch_id"] == gate_dispatch_id
-        assert saved["provider"] == "kimi"
-        assert saved["model"] == "kimi-k3"
+        assert saved["provider"] == "glm-harness"
+        assert saved["model"] == "glm-5.2"
 
         # The gate materialized ITS OWN report, with the verdict block — and it
         # provably did not read the builder's report that sits beside it.
@@ -1380,9 +1380,9 @@ class TestHarnessLaneDelegation:
         # Delegation, once, through the governed seam with the lane's args and
         # the gate-eigen id (not the builder's).
         assert len(calls) == 1
-        assert calls[0]["provider"] == "kimi"
+        assert calls[0]["provider"] == "glm-harness"
         assert calls[0]["role"] == "review-gate"
-        assert calls[0]["model"] == "kimi-k3"
+        assert calls[0]["model"] == "glm-5.2"
         assert calls[0]["dispatch_id"] == gate_dispatch_id
         assert calls[0]["instruction"] == "Review this diff for correctness and security"
         # OI-1887: isolated on the PR's own branch, never the default origin/main.
@@ -1404,16 +1404,16 @@ class TestHarnessLaneDelegation:
         factory, calls = self._fake_dispatcher(report_text)
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
         monkeypatch.setattr(
             GateRunner, "_fetch_gh_pr_diff",
             staticmethod(lambda pr: "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new"),
         )
 
-        report_path = str(gate_env["reports_dir"] / "kimi-gate-pr2.md")
-        dispatch_id = "kimi-gate-pr2-1788815205"
+        report_path = str(gate_env["reports_dir"] / "glm-gate-pr2.md")
+        dispatch_id = "glm-gate-pr2-1788815205"
         payload = _make_request_payload(
-            gate="kimi_gate", report_path=report_path, dispatch_id=dispatch_id,
+            gate="glm_gate", report_path=report_path, dispatch_id=dispatch_id,
         )
         payload.pop("prompt")  # production request payloads carry no prompt key
 
@@ -1421,7 +1421,7 @@ class TestHarnessLaneDelegation:
             state_dir=gate_env["state_dir"],
             reports_dir=gate_env["reports_dir"],
         )
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=2)
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=2)
 
         assert result["status"] == "completed", result.get("reason_detail")
         assert result["contract_hash"] != ""
@@ -1600,8 +1600,8 @@ class TestHarnessLaneDelegation:
         failure_reason is a spawn-layer failure, not a model reply, and must
         never be booked `completed`.
 
-        Measured incident: pr-1852-kimi_gate.json carried
-        status="completed" / summary="kimi_gate execution completed
+        Measured incident: pr-1852-glm_gate.json carried
+        status="completed" / summary="glm_gate execution completed
         successfully" while the report the record itself pointed at was a
         403 weekly-quota refusal — the dispatcher returned that report as
         TEXT (no exception), and materialize_artifacts stamped `completed`
@@ -1610,14 +1610,14 @@ class TestHarnessLaneDelegation:
         OI-1748 fix in gate_runner._run_harness_lane_path) this fails with
         the measured value: result["status"] == "completed".
 
-        OI-2623: the weekly-limit text in this fixture is kimi's exhausted
+        OI-2623: the weekly-limit text in this fixture is glm's exhausted
         lane, so the reason is `lane_exhausted`; the spawn failure without
         quota wording is pinned by the sibling test below.
         """
         report_text = (
             "---\n"
-            "dispatch_id: kimi-gate-pr1852-1789378665\n"
-            "failure_reason: '[quota_or_auth] provider=kimi reason=quota_or_auth "
+            "dispatch_id: glm-gate-pr1852-1789378665\n"
+            "failure_reason: '[quota_or_auth] provider=glm reason=quota_or_auth "
             "msg=Error code: 403 - You have reached your weekly (7-day) usage limit'\n"
             "---\n"
             "\n"
@@ -1630,11 +1630,11 @@ class TestHarnessLaneDelegation:
         factory, calls = self._fake_dispatcher(report_text)
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
-        report_path = str(gate_env["reports_dir"] / "kimi-gate-pr1852.md")
+        report_path = str(gate_env["reports_dir"] / "glm-gate-pr1852.md")
         payload = _make_request_payload(
-            gate="kimi_gate",
+            gate="glm_gate",
             prompt="Review this diff for correctness and security",
             report_path=report_path,
         )
@@ -1643,7 +1643,7 @@ class TestHarnessLaneDelegation:
             state_dir=gate_env["state_dir"],
             reports_dir=gate_env["reports_dir"],
         )
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1852)
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1852)
 
         assert result["status"] != "completed", result
         assert "completed successfully" not in result.get("summary", "")
@@ -1651,7 +1651,7 @@ class TestHarnessLaneDelegation:
         assert result["reason"] == "lane_exhausted"
         assert "quota_or_auth" in result["reason_detail"]
 
-        result_file = gate_env["results_dir"] / "pr-1852-kimi_gate.json"
+        result_file = gate_env["results_dir"] / "pr-1852-glm_gate.json"
         assert result_file.exists()
         saved = json.loads(result_file.read_text(encoding="utf-8"))
         assert saved["status"] == "unavailable"
@@ -1667,8 +1667,8 @@ class TestHarnessLaneDelegation:
         (OI-2623 widened only the weekly-limit markers)."""
         report_text = (
             "---\n"
-            "dispatch_id: kimi-gate-pr1853-1789378666\n"
-            "failure_reason: '[spawn_error] provider=kimi reason=spawn_error "
+            "dispatch_id: glm-gate-pr1853-1789378666\n"
+            "failure_reason: '[spawn_error] provider=glm reason=spawn_error "
             "msg=subprocess exited with code 1'\n"
             "---\n"
             "\n"
@@ -1681,11 +1681,11 @@ class TestHarnessLaneDelegation:
         factory, calls = self._fake_dispatcher(report_text)
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
-        report_path = str(gate_env["reports_dir"] / "kimi-gate-pr1853.md")
+        report_path = str(gate_env["reports_dir"] / "glm-gate-pr1853.md")
         payload = _make_request_payload(
-            gate="kimi_gate",
+            gate="glm_gate",
             prompt="Review this diff for correctness and security",
             report_path=report_path,
         )
@@ -1694,14 +1694,14 @@ class TestHarnessLaneDelegation:
             state_dir=gate_env["state_dir"],
             reports_dir=gate_env["reports_dir"],
         )
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1853)
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1853)
 
         assert result["status"] == "unavailable", result
         assert result["reason"] == "harness_lane_no_model_response"
         assert "spawn_error" in result["reason_detail"]
 
         saved = json.loads(
-            (gate_env["results_dir"] / "pr-1853-kimi_gate.json").read_text(encoding="utf-8")
+            (gate_env["results_dir"] / "pr-1853-glm_gate.json").read_text(encoding="utf-8")
         )
         assert saved["status"] == "unavailable"
         assert len(calls) == 1
@@ -1723,11 +1723,11 @@ class TestHarnessLaneDelegation:
         factory, calls = self._fake_dispatcher(report_text)
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
-        report_path = str(gate_env["reports_dir"] / "kimi-gate-pr3.md")
+        report_path = str(gate_env["reports_dir"] / "glm-gate-pr3.md")
         payload = _make_request_payload(
-            gate="kimi_gate",
+            gate="glm_gate",
             prompt="Review this diff for correctness and security",
             report_path=report_path,
         )
@@ -1736,7 +1736,7 @@ class TestHarnessLaneDelegation:
             state_dir=gate_env["state_dir"],
             reports_dir=gate_env["reports_dir"],
         )
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=3)
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=3)
 
         assert result["status"] == "completed", result.get("reason_detail")
         assert "completed successfully" in result["summary"]

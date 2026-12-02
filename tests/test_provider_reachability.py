@@ -34,7 +34,7 @@ import pytest
 
 import provider_reachability as pr
 from provider_reachability import ReachabilityState as State
-from review_stack_support import pin_kimi_era_review_config
+from review_stack_support import pin_codex_glm_review_config, pin_legacy_review_config
 
 VNX_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = VNX_ROOT / "scripts"
@@ -648,7 +648,7 @@ def manager(state_dir, tmp_path, monkeypatch):
     monkeypatch.chdir(project_root)
     import review_gate_manager as rgm
 
-    pin_kimi_era_review_config(monkeypatch)
+    pin_legacy_review_config(monkeypatch)
     return rgm.ReviewGateManager()
 
 
@@ -678,10 +678,11 @@ class TestSeatWalkSkipsAnUnreachableSeat:
     def test_a_seat_whose_provider_is_out_of_quota_is_passed_over_and_the_reason_reported(
         self, manager, state_dir, monkeypatch,
     ):
+        pin_codex_glm_review_config(monkeypatch)
         pr.record_failure("codex", _CODEX_QUOTA_TEXT, source="gate_result:codex_gate", state_dir=state_dir)
         asked, requested = _walk(manager, monkeypatch, ["codex_gate"], 902)
 
-        assert asked == ["kimi_gate"], "the walk must not ask the seat that cannot give a verdict"
+        assert asked == ["glm_gate"], "the walk must not ask the seat that cannot give a verdict"
         seat = requested[0]
         assert seat["takeover"] is True
         assert seat["takeover_from"] == "codex_gate"
@@ -693,7 +694,7 @@ class TestSeatWalkSkipsAnUnreachableSeat:
         assert "quota_exhausted" in seat["failure_reason"]
         assert "usage limit" in seat["failure_reason"]
         assert "gate_result:codex_gate" in seat["failure_reason"]
-        assert "kimi_gate substituted as reader" in seat["failure_reason"]
+        assert "glm_gate substituted as reader" in seat["failure_reason"]
 
     def test_the_default_chain_ends_when_all_four_of_its_seats_are_unreachable(self, manager, state_dir, monkeypatch):
         pr.record_failure("codex", _CODEX_QUOTA_TEXT, source="test", state_dir=state_dir)
@@ -718,16 +719,17 @@ class TestSeatWalkSkipsAnUnreachableSeat:
         assert [h["gate"] for h in requested[0]["takeover_path"]] == ["codex_gate", "kimi_gate", "deepseek_gate"]
 
     def test_a_credential_refusal_is_reported_as_auth_not_as_quota(self, manager, state_dir, monkeypatch):
-        pr.record_failure("kimi", "Error code: 401 - invalid api key", source="test", state_dir=state_dir)
-        asked, requested = _walk(manager, monkeypatch, ["kimi_gate"], 904)
+        pin_codex_glm_review_config(monkeypatch)
+        pr.record_failure("glm-harness", "Error code: 401 - invalid api key", source="test", state_dir=state_dir)
+        asked, requested = _walk(manager, monkeypatch, ["glm_gate"], 904)
         assert asked == ["claude_gate"]
         assert requested[0]["takeover_path"][0]["reason"] == pr.REASON_AUTH_401
 
     def test_when_every_seat_is_unreachable_the_chain_ends_named_and_asks_nobody(self, manager, state_dir, monkeypatch):
-        monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,deepseek_gate,glm_gate")
+        monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,deepseek_gate,claude_gate")
         pr.record_failure("codex", _CODEX_QUOTA_TEXT, source="test", state_dir=state_dir)
-        pr.record_failure("kimi", "Error code: 401 - invalid api key", source="test", state_dir=state_dir)
-        pr.record_failure("glm-harness", "402 requires more credits", source="test", state_dir=state_dir)
+        pr.record_failure("glm-harness", "Error code: 401 - invalid api key", source="test", state_dir=state_dir)
+        pr.record_failure("claude", "402 requires more credits", source="test", state_dir=state_dir)
         pr.record_failure("deepseek-harness", _DEEPSEEK_402_TEXT, source="test", state_dir=state_dir)
 
         asked, requested = _walk(manager, monkeypatch, ["codex_gate"], 905)
@@ -736,8 +738,8 @@ class TestSeatWalkSkipsAnUnreachableSeat:
         seat = requested[0]
         assert seat["status"] == "chain_exhausted"
         assert seat["reason"] == "takeover_chain_exhausted"
-        for gate, reason in (("codex_gate", "quota_exhausted"), ("kimi_gate", "auth_401"),
-                             ("glm_gate", "insufficient_balance"), ("deepseek_gate", "insufficient_balance")):
+        for gate, reason in (("codex_gate", "quota_exhausted"), ("glm_gate", "auth_401"),
+                             ("claude_gate", "insufficient_balance"), ("deepseek_gate", "insufficient_balance")):
             assert f"{gate} unavailable ({reason})" in seat["reason_detail"]
 
     def test_an_expired_record_is_not_a_reason_to_skip_the_seat(self, manager, state_dir, monkeypatch):
