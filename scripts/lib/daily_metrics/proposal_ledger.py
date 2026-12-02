@@ -185,6 +185,7 @@ def _event(candidate: Candidate, *, proposal_id_value: str, project_id: str,
         "exceedance": candidate.exceedance,
         "recorded_at": recorded_at,
         **({"deliverable": candidate.deliverable} if candidate.deliverable is not None else {}),
+        **({"expected_effect": candidate.expected_effect} if candidate.expected_effect is not None else {}),
     }
 
 

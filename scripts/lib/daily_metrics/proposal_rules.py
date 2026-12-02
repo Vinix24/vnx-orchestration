@@ -14,12 +14,15 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, timedelta
 from types import MappingProxyType
 from typing import Any
 
-from .baseline import baseline, keyed_baselines
+from .baseline import WINDOW_DAYS, baseline, keyed_baselines
 from .metric import KEYED, REQUIRED, ScalarMetric
+from .sources.ci_attempts import (
+    CRITICAL_SHARE, RED_SHARE, REPAIR_ROUNDS, RETRY_SHARE, WALL_P50, WALL_P90,
+)
 
 _LOWER = "lower"
 _HIGHER = "higher"
@@ -31,6 +34,11 @@ BASELINE_UNKNOWN = "baseline_unknown"
 SAMPLE_TOO_SMALL = "sample_too_small"
 BELOW_TRIGGER = "below_trigger"
 DAY_NOT_FINAL = "day_not_final"
+BASELINE_NOT_FULL = "baseline_not_full"
+
+#: ADR-097 section 4: the CI proposals name this track and need seven full days.
+CI_TRACK = "ci-cost-and-merge-cadence"
+CI_FULL_DAYS = 7
 
 
 @dataclass(frozen=True)
@@ -44,6 +52,8 @@ class Rule:
     min_baseline_n: int | None = None
     min_baseline_value: float | None = None
     min_value: float | None = None
+    min_full_days: int | None = None
+    expected_effect: str | None = None
 
     def __post_init__(self) -> None:
         if self.direction not in (_LOWER, _HIGHER):
@@ -64,7 +74,26 @@ RULES: Mapping[str, Rule] = MappingProxyType({
         _LOWER, ratio=1.5, difference=60.0, min_day_n=5),
     "silence_windows_over_30m": Rule(_LOWER, difference=2.0, min_value=2.0),
     "merges": Rule(_HIGHER, ratio=0.5, min_baseline_value=10.0),
+    # ADR-097 section 4, M4b: the CI attempt metrics. ``CRITICAL_SHARE`` names a
+    # job and does not say better or worse, so it has no row.
+    WALL_P50: Rule(
+        _LOWER, ratio=1.25, difference=120.0, min_day_n=8, min_full_days=CI_FULL_DAYS,
+        expected_effect="brings the median CI attempt wall time back towards the 7-day baseline"),
+    WALL_P90: Rule(
+        _LOWER, ratio=1.25, difference=300.0, min_day_n=8, min_full_days=CI_FULL_DAYS,
+        expected_effect="brings the p90 CI attempt wall time back towards the 7-day baseline"),
+    RED_SHARE: Rule(
+        _LOWER, difference=0.15, min_day_n=8, min_full_days=CI_FULL_DAYS,
+        expected_effect="brings the share of red CI attempts back towards the 7-day baseline"),
+    RETRY_SHARE: Rule(
+        _LOWER, difference=0.10, min_day_n=8, min_full_days=CI_FULL_DAYS,
+        expected_effect="brings the share of attempts that pass only on retry back towards the 7-day baseline"),
+    REPAIR_ROUNDS: Rule(
+        _LOWER, ratio=1.5, difference=0.25, min_day_n=5, min_full_days=CI_FULL_DAYS,
+        expected_effect="brings the red-CI repair rounds per merged PR back towards the 7-day baseline"),
 })
+
+_WALL_IDS = frozenset({WALL_P50, WALL_P90})
 
 
 def rule_version(rules: Mapping[str, Rule] | None = None) -> str:
@@ -94,6 +123,7 @@ class Candidate:
     day_n: int
     exceedance: float
     deliverable: dict[str, str] | None = None
+    expected_effect: str | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +160,34 @@ def _day_seats(doc: Any, metric_id: str) -> set[str]:
     record = metrics.get(metric_id) if isinstance(metrics, Mapping) else None
     entries = record.get("entries") if isinstance(record, Mapping) else None
     return {name for name in entries if isinstance(name, str)} if isinstance(entries, Mapping) else set()
+
+
+def _full_window(metric_id: str, day: date, days: Mapping[date, Mapping]) -> bool:
+    """Each of the 7 UTC days before ``day`` is final and carries a numeric value."""
+    for offset in range(1, CI_FULL_DAYS + 1):
+        doc = days.get(day - timedelta(days=offset))
+        if not (isinstance(doc, Mapping) and doc.get("status") == "final"):
+            return False
+        record = _record(metric_id, doc, None)
+        if not (isinstance(record, Mapping) and _is_number(record.get("value"))):
+            return False
+    return True
+
+
+def _critical_job(doc: Mapping[str, Any]) -> str | None:
+    record = _record(CRITICAL_SHARE, doc, None)
+    details = record.get("details") if isinstance(record, Mapping) else None
+    job = details.get("job") if isinstance(details, Mapping) else None
+    return job if isinstance(job, str) and job else None
+
+
+def _deliverable(metric_id: str, value: float, base: float, doc: Mapping[str, Any]) -> dict[str, str]:
+    title = (f"CI: {metric_id} is {value:.4g} against a 7-day baseline of {base:.4g}")
+    if metric_id in _WALL_IDS:
+        job = _critical_job(doc)
+        title += f"; critical-path job: {job}" if job else "; critical-path job unknown"
+    return {"track": CI_TRACK, "title": title, "output_kind": "pr",
+            "task_class": "01_code_generation"}
 
 
 def _keys(day: date, days: Mapping[date, Mapping], doc: Any) -> dict[str, tuple[str, str | None]]:
@@ -198,6 +256,9 @@ def evaluate(day: date, days: Mapping[date, Mapping]) -> Evaluation:
         if not _is_number(value):
             skipped[key] = VALUE_UNKNOWN
             continue
+        if rule.min_full_days is not None and not _full_window(metric_id, day, days):
+            skipped[key] = BASELINE_NOT_FULL
+            continue
         base = _baseline(metric_id, seat, day, days)
         if not _is_number(base.value):
             skipped[key] = BASELINE_UNKNOWN
@@ -212,6 +273,9 @@ def evaluate(day: date, days: Mapping[date, Mapping]) -> Evaluation:
         candidates.append(Candidate(
             key=key, metric_id=metric_id, seat=seat, value=float(value),
             baseline=float(base.value), baseline_n=base.sample_size, day_n=day_n,
-            exceedance=_exceedance(rule, float(value), float(base.value))))
+            exceedance=_exceedance(rule, float(value), float(base.value)),
+            deliverable=(None if rule.expected_effect is None else _deliverable(
+                metric_id, float(value), float(base.value), doc)),
+            expected_effect=rule.expected_effect))
     candidates.sort(key=lambda candidate: (-candidate.exceedance, candidate.key))
     return Evaluation(tuple(candidates), MappingProxyType(skipped))

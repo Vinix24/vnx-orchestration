@@ -100,6 +100,30 @@ is listed in `details.rounds_without_pr` and does not block. `baseline_7d` uses 
 existing 7-day window: pooled quantiles for the wall times, the mean of day values for the
 rest.
 
+## CI proposal rules (ADR-097 section 4, M4b)
+
+Rows of `proposal_rules.RULES` for the M4a metrics. Thresholds are the T0's starting values.
+
+| metric | direction | trigger | day minimum |
+|---|---|---|---|
+| `ci_attempt_wall_seconds_p50` | lower | ratio 1.25 and difference 120 s | 8 attempts |
+| `ci_attempt_wall_seconds_p90` | lower | ratio 1.25 and difference 300 s | 8 attempts |
+| `ci_red_share` | lower | difference 0.15 | 8 attempts |
+| `ci_retry_pass_share` | lower | difference 0.10 | 8 attempts |
+| `ci_red_repair_rounds_per_merged_pr` | lower | ratio 1.5 and difference 0.25 | 5 merged PRs |
+
+`ci_critical_path_job_share` has no row: it names a job, not better or worse. Its `details.job`
+goes into the deliverable title of the two wall-time rules.
+
+- **Seven full days.** `Rule.min_full_days = 7` on these rows only: each of the 7 UTC days before
+  the metric day needs a `final` day file with a numeric value for the metric, else the key is
+  skipped with `baseline_not_full`. `baseline.MIN_FINAL_DAYS` (4) is unchanged.
+- **Shared cap.** Still `proposal_ledger.SLOTS_PER_DAY = 3` per project per day, across all rules.
+- **Deliverable.** Track `ci-cost-and-merge-cadence`, `output_kind` `pr`, `task_class`
+  `01_code_generation`; the title names the metric, the day value against the baseline and, for
+  wall times, the critical-path job. The `proposed` event also carries `expected_effect`. The
+  older rows write neither field.
+
 ## Entry points
 
 [`scripts/lib/daily_metrics/collect.py::collect_day`](../../scripts/lib/daily_metrics/collect.py), [`scripts/daily_metrics.py::_run_daily`](../../scripts/daily_metrics.py).
