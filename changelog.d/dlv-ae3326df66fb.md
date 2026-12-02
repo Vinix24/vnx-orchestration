@@ -1,1 +1,0 @@
-- Routing policy (AG-2e): an unrouted build previously selected Kimi and now uses the worker registry's default provider/model pair (`claude/sonnet` with the shipped registry). Cleanup, refactor/build and review/analysis rules follow the same pair; deep research remains `claude/opus`. Registry failures refuse routing with their original reason.

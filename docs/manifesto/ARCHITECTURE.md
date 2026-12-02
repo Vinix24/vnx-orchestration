@@ -2,7 +2,7 @@
 
 **Author**: Vincent van Deth
 **Date**: February 2026
-**Status**: Reference Architecture, released to PyPI (`pip install vnx-orchestration`), last release 1.10.0. Work merged after 1.10.0 is marked "on main, not yet released".
+**Status**: Reference Architecture, released to PyPI (`pip install vnx-orchestration`), last release 1.11.0. Work merged after 1.11.0 is marked "on main, not yet released".
 **Verified against `origin/main` at c41411fea on 2026-11-12.**
 **Usage**: extended daily use on a local system · governed receipts accumulate in the audit trail · ephemeral per-dispatch workers (the fixed 4-terminal layout is only the rollback route)
 

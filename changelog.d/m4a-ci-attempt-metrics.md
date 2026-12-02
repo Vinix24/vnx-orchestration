@@ -1,1 +1,0 @@
-- Daily metrics: six CI attempt metrics (wall time p50/p90, critical-path job share, red share, retry-pass share, red-CI repair rounds per merged PR) from `ci_runs.ndjson`, each with a 7-day baseline; `ci_duration_seconds_median` is unchanged (M4a, ADR-097).
