@@ -436,8 +436,6 @@ def _chain_from_spec(spec: TierRouteSpec) -> TierRoute:
     """Build the primary + fallback linked chain for a tier spec."""
     fallback: Optional[TierRoute] = None
     for step in reversed(spec.fallback):
-        if step.provider == "kimi" or step.lane == "kimi_cli":
-            continue  # ADR-100 decision 5: the door refuses kimi in every role, so never offer it
         step_spec = TierRouteSpec(
             tier=spec.tier,
             provider=step.provider,

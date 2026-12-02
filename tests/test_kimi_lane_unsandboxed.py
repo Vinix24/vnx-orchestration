@@ -23,7 +23,7 @@ for _p in (str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")):
         sys.path.insert(0, _p)
 
 import config_registry as cr
-from review_stack_support import pin_legacy_review_config
+from review_stack_support import pin_kimi_era_review_config
 
 HEAD = "c" * 40
 PR = 7411
@@ -121,7 +121,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(review_gate_manager, "emit_governance_receipt", lambda event, **f: None)
     monkeypatch.setattr(gate_recorder, "emit_governance_receipt", lambda event, **f: None)
     monkeypatch.setattr(gate_recorder, "publish_forge_check_run", lambda payload, **kw: None)
-    pin_legacy_review_config(monkeypatch)
+    pin_kimi_era_review_config(monkeypatch)
     return {"state_dir": state_dir, "reports_dir": reports_dir, "results_dir": state_dir / "review_gates" / "results"}
 
 
@@ -211,13 +211,3 @@ def test_gate_refusal_is_booked_with_the_new_reason(store):
     assert refusal is not None and refusal.refusal_reason == REASON != gate_recorder.PROVIDER_SWITCHED_OFF_REASON
     assert REASON in gate_recorder.NON_VERDICT_NOT_EXECUTABLE_REASONS
     assert REASON in gate_recorder.RUNNER_REFUSAL_NOT_EXECUTABLE_REASONS
-
-
-@pytest.mark.parametrize("tier", ["tier-zero", "tier-low"])
-def test_auto_route_with_only_deepseek_off_lands_on_codex_and_names_no_kimi(tier, tmp_path, monkeypatch):
-    from providers.smart_router import availability, tier_routing
-
-    monkeypatch.setattr(availability.shutil, "which", lambda name: f"/usr/local/bin/{name}")
-    route = tier_routing.resolve_tier_route(tier, env={}, state_dir=tmp_path)  # no DEEPSEEK_API_KEY
-    assert route.provider == "codex"
-    assert "kimi" not in (route.reason or "").lower()

@@ -299,15 +299,20 @@ def _skill_reject(spec: DispatchSpec, snapshot: RuntimeSnapshot) -> Optional[Rej
     return Reject("unknown-skill", f"skill {slug!r} not found; looked for {searched}")
 
 
-def _kimi_reject(provider: Provider) -> Reject | None:
-    """ADR-100 decision 5: kimi runs with --yolo, no path scope and no sandbox."""
-    if provider != Provider.KIMI:
-        return None
-    return Reject(
-        "lane_unsandboxed",
-        "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
-        "and no sandbox (ADR-100 decision 5, builder sandbox)",
-    )
+def _provider_reject(provider: Provider) -> Reject | None:
+    """The providers the door never compiles: an unresolved AUTO and kimi (ADR-100 decision 5)."""
+    if provider == Provider.AUTO:
+        return Reject(
+            "unresolved-provider",
+            "AUTO must be resolved by the capability seam before compile_plan",
+        )
+    if provider == Provider.KIMI:  # kimi runs with --yolo, no path scope and no sandbox
+        return Reject(
+            "lane_unsandboxed",
+            "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
+            "and no sandbox (ADR-100 decision 5, builder sandbox)",
+        )
+    return None
 
 
 def compile_plan(vspec: ValidatedSpec, snapshot: RuntimeSnapshot) -> ExecutionPlan | Reject:
@@ -368,14 +373,9 @@ def compile_plan(vspec: ValidatedSpec, snapshot: RuntimeSnapshot) -> ExecutionPl
 
     # D1 — lane resolution from provider
     provider = spec.provider
-    if provider == Provider.AUTO:
-        return Reject(
-            "unresolved-provider",
-            "AUTO must be resolved by the capability seam before compile_plan",
-        )
-    kimi_reject = _kimi_reject(provider)
-    if kimi_reject is not None:
-        return kimi_reject
+    provider_reject = _provider_reject(provider)
+    if provider_reject is not None:
+        return provider_reject
     is_claude_lane = provider == Provider.CLAUDE
     if is_claude_lane:
         lane, adapter, lane_warning = resolve_claude_lane(spec)
