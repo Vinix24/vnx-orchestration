@@ -125,7 +125,8 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None):
+def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None, *,
+                  remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
     and opens the PR; enforce_pr_exists then finds both in place (a worker that already
     pushed the same sha is not an error). Returns (result, state); state is None when the
@@ -146,24 +147,34 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
     published = publish(
         dispatch_id=dispatch_id, wt_path=wt_path, repo_root=repo_root,
         ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
+        remote_url=remote_url, skip_pr=skip_pr,
     )
     if not published.ok:
         logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
                        dispatch_id, published.reason, published.detail)
-        return _AdapterResult(
-            returncode=1, completion_text=result.completion_text, status="failure",
-            token_usage=result.token_usage, error=f"{published.reason}: {published.detail}".rstrip(": "),
-            session_id=result.session_id, model=result.model,
-        ), None
-    if published.detail and published.detail != "nothing_to_publish":
+        error = f"{published.reason}: {published.detail}".rstrip(": ")
+        if receipts_file is not None:
+            from pr_enforcement import _record_corrective_receipt
+            _record_corrective_receipt(
+                dispatch_id=dispatch_id, branch=ref, reason=error, receipts_file=receipts_file,
+                kind=published.reason, provider=provider, terminal=terminal)
+        # replace(): the failure keeps model_resolved, governed_status and every other field.
+        return dataclasses.replace(result, returncode=1, status="failure", error=error), None
+    if published.detail and published.detail not in ("nothing_to_publish", "pr_skipped"):
         logger.warning("envelope: lane publication fallback dispatch=%s: %s", dispatch_id, published.detail)
-        result = _AdapterResult(
-            returncode=result.returncode,
-            completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}",
-            status=result.status, token_usage=result.token_usage, error=result.error,
-            session_id=result.session_id, model=result.model,
-        )
+        result = dataclasses.replace(
+            result, completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}")
     return result, ("pushed" if published.detail != "nothing_to_publish" else state)
+
+
+def _capture_remote_url(repo_root):
+    """The raw push target, read before the worker starts (ADR-100 decision 3); None if unreadable."""
+    from lane_publication import read_remote_url
+    try:
+        return read_remote_url(Path(repo_root))
+    except Exception as exc:  # vnx-silent-except: logged; None makes the lane push fail closed with remote_url_unresolved
+        logger.warning("envelope: remote url capture failed: %s", exc)
+        return None
 
 
 def _enforce_push_pr(
@@ -179,7 +190,7 @@ def _enforce_push_pr(
     skip_pr: bool = False,
     work_ref: "Optional[str]" = None,
     provider: "Optional[str]" = None,
-    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None,
+    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None, remote_url: "Optional[str]" = None,
 ) -> "_AdapterResult":
     """Enforce the rij-7 push+PR obligation on an envelope-lane worktree.
 
@@ -267,10 +278,10 @@ def _enforce_push_pr(
         if effective_branch != branch:
             logger.info("envelope: PR-enforcement branch resolved dispatch=%s expected=%r actual=%r (OI-1372)",
                         dispatch_id, branch, effective_branch)
-        state = classify_path(
-            wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
-        )
-        result, state = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir)
+        state = classify_path(wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha)
+        result, state = _lane_publish(
+            state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir,
+            remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal)
         if state is None:
             return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
@@ -1108,6 +1119,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
     result: "Optional[_AdapterResult]" = None  # bound for the exit's end line, even if the block raises
     start = datetime.now(timezone.utc)
     end = start
+    remote_url = _capture_remote_url(project_root)  # must run before the worker: it shares this config
     try:
         result = run_worker()
         _prior_result = result
@@ -1140,6 +1152,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 provider=enriched_spec.provider,
                 terminal=enriched_spec.terminal_id,
                 data_dir=enriched_spec.data_dir,
+                remote_url=remote_url,
             )
     except Exception as _work_exc:  # noqa: BLE001 — never let a close-out error skip GOVERN
         logger.exception(
