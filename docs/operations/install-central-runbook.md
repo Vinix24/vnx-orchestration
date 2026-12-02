@@ -317,6 +317,14 @@ Four steps stay operator actions. VNX does not do them for you:
 
 ## Rollback procedure
 
+### Migrations in release v1.11.0
+
+Release 1.11.0 migrates no store: no migration file, no `user_version` change
+(`runtime_coordination.db` stays at 39, `quality_intelligence.db` at 37) and no table or
+column change. What a re-pin to 1.10.1 does is in the "Migrations and rollback" paragraph
+of the [1.11.0 section of the CHANGELOG](../../CHANGELOG.md); that paragraph is the source
+and is not copied here.
+
 ### Migrations in release v1.10.0
 
 Release 1.10.0 migrates one store, `runtime_coordination.db`: migration 0039 adds the table
