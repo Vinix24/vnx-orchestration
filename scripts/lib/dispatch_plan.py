@@ -299,6 +299,17 @@ def _skill_reject(spec: DispatchSpec, snapshot: RuntimeSnapshot) -> Optional[Rej
     return Reject("unknown-skill", f"skill {slug!r} not found; looked for {searched}")
 
 
+def _kimi_reject(provider: Provider) -> Reject | None:
+    """ADR-100 decision 5: kimi runs with --yolo, no path scope and no sandbox."""
+    if provider != Provider.KIMI:
+        return None
+    return Reject(
+        "lane_unsandboxed",
+        "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
+        "and no sandbox (ADR-100 decision 5, builder sandbox)",
+    )
+
+
 def compile_plan(vspec: ValidatedSpec, snapshot: RuntimeSnapshot) -> ExecutionPlan | Reject:
     """Map ValidatedSpec + RuntimeSnapshot to exactly one ExecutionPlan or one Reject.
 
@@ -362,13 +373,9 @@ def compile_plan(vspec: ValidatedSpec, snapshot: RuntimeSnapshot) -> ExecutionPl
             "unresolved-provider",
             "AUTO must be resolved by the capability seam before compile_plan",
         )
-    if provider == Provider.KIMI:
-        # ADR-100 decision 5: kimi runs with --yolo, no path scope and no sandbox.
-        return Reject(
-            "lane_unsandboxed",
-            "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
-            "and no sandbox (ADR-100 decision 5, builder sandbox)",
-        )
+    kimi_reject = _kimi_reject(provider)
+    if kimi_reject is not None:
+        return kimi_reject
     is_claude_lane = provider == Provider.CLAUDE
     if is_claude_lane:
         lane, adapter, lane_warning = resolve_claude_lane(spec)
