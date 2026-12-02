@@ -32,13 +32,16 @@ def metric():
     return module
 
 
-def test_required_has_exactly_ten_ids(metric):
-    assert len(metric.REQUIRED) == 10
+def test_required_has_exactly_sixteen_ids(metric):
+    assert len(metric.REQUIRED) == 16
     assert set(metric.REQUIRED) == {
         "merges", "pr_open_to_merge_median_hours", "pr_open_to_merge_p75_hours",
         "rounds_per_pr", "ci_duration_seconds_median", "gate_duration_seconds_by_seat",
         "silence_windows_over_30m", "operator_wait_hours", "cost_per_merged_pr_usd",
         "merges_without_receipt_count",
+        "ci_attempt_wall_seconds_p50", "ci_attempt_wall_seconds_p90",
+        "ci_critical_path_job_share", "ci_red_share", "ci_retry_pass_share",
+        "ci_red_repair_rounds_per_merged_pr",
     }
     assert metric.KEYED == frozenset({"gate_duration_seconds_by_seat"})
 

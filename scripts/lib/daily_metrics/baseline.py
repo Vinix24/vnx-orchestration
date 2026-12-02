@@ -28,6 +28,12 @@ KIND: Mapping[str, str] = {
     "merges_without_receipt_count": "mean",
     "operator_wait_hours": "mean",
     "cost_per_merged_pr_usd": "mean",
+    "ci_attempt_wall_seconds_p50": "quantile",
+    "ci_attempt_wall_seconds_p90": "quantile",
+    "ci_critical_path_job_share": "mean",
+    "ci_red_share": "mean",
+    "ci_retry_pass_share": "mean",
+    "ci_red_repair_rounds_per_merged_pr": "mean",
 }
 assert set(KIND) == REQUIRED, "KIND must cover exactly the required metric ids"
 
@@ -37,6 +43,8 @@ _QUANTILE_Q: Mapping[str, float] = {
     "rounds_per_pr": 0.5,
     "ci_duration_seconds_median": 0.5,
     "gate_duration_seconds_by_seat": 0.5,
+    "ci_attempt_wall_seconds_p50": 0.5,
+    "ci_attempt_wall_seconds_p90": 0.9,
 }
 
 WINDOW_DAYS = 7
