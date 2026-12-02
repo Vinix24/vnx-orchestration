@@ -203,3 +203,54 @@ def test_nothing_ahead_of_base_is_not_published(env):
     out = lp.publish(dispatch_id=DID, wt_path=env["wt"], repo_root=env["repo"],
                      ref=f"dispatch/{DID}", base_sha=git(env["wt"], "rev-parse", "HEAD"))
     assert out.ok and out.detail == "nothing_to_publish" and remote_sha(env) == ""
+
+
+def enforce(env, outcome=None, git_error=None):
+    """Run _enforce_push_pr on a committed worktree; return (result, enforce_pr_exists, _push_branch)."""
+    from unittest.mock import MagicMock
+    from dispatch_envelope import _enforce_push_pr
+    from envelope_types import _AdapterResult
+    ok = _AdapterResult(returncode=0, completion_text="done", status="success", token_usage={})
+    ctx = [patch("dispatch_worktree_isolation.read_worktree_base_sha", return_value=(env["base"], None)),
+           patch("tmux_worktree.classify_path", return_value="committed"),
+           patch("tmux_worktree.resolve_effective_branch", return_value=f"dispatch/{DID}"),
+           patch("pr_enforcement.enforce_pr_exists", return_value=MagicMock(applicable=True, ok=True)),
+           patch("pr_enforcement._push_branch")]
+    if outcome:
+        ctx.append(patch("lane_publication.publish", return_value=outcome))
+    if git_error:
+        ctx.append(patch("lane_publication._git", side_effect=git_error))
+    mocks = [c.__enter__() for c in ctx]
+    try:
+        res = _enforce_push_pr(dispatch_id=DID, branch=f"dispatch/{DID}", wt_path=env["wt"], repo_root=env["repo"],
+                               receipts_file=env["tmp"] / "r.ndjson", result=ok)
+    finally:
+        for c in reversed(ctx):
+            c.__exit__(None, None, None)
+    return res, mocks[3], mocks[4]
+
+
+@pytest.mark.parametrize("outcome,state,status", [
+    (lp.PublishOutcome(True, pr_number=7, sha="a" * 40), "pushed", "success"),
+    (lp.PublishOutcome(False, "lane_push_failed", sha="a" * 40), None, "failure"),
+])
+def test_no_untrusted_push_after_the_lane_publication(env, outcome, state, status):
+    res, enforce_mock, push_mock = enforce(env, outcome)
+    assert res.status == status and push_mock.call_count == 0
+    if state:
+        assert enforce_mock.call_args.kwargs["worktree_state"] == state
+    else:
+        assert enforce_mock.call_count == 0
+
+
+@pytest.mark.parametrize("error,reason", [
+    (subprocess.TimeoutExpired(["git"], 30), "lane_git_timeout"),
+    (OSError("no git"), "lane_git_os_error"),
+])
+def test_git_timeout_and_os_error_are_a_failed_publication(env, error, reason):
+    with patch("lane_publication._git", side_effect=error):
+        out = run(env)
+    assert not out.ok and out.reason == reason
+    res, enforce_mock, push_mock = enforce(env, git_error=error)
+    assert res.status == "failure" and reason in res.error
+    assert enforce_mock.call_count == 0 and push_mock.call_count == 0

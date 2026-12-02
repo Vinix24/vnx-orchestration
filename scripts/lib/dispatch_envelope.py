@@ -128,10 +128,12 @@ logger = logging.getLogger(__name__)
 def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
     and opens the PR; enforce_pr_exists then finds both in place (a worker that already
-    pushed the same sha is not an error). Returns (result, rejected); only states that
-    hold commits are published."""
+    pushed the same sha is not an error). Returns (result, state); state is None when the
+    publication was rejected, and "pushed" after a real publication so that
+    enforce_pr_exists never runs its own, untrusted push. Only states that hold commits
+    are published."""
     if state not in ("committed", "pushed"):
-        return result, False
+        return result, state
     from lane_publication import publish  # noqa: PLC0415
     from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
     published = publish(
@@ -145,7 +147,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result)
             returncode=1, completion_text=result.completion_text, status="failure",
             token_usage=result.token_usage, error=f"{published.reason}: {published.detail}".rstrip(": "),
             session_id=result.session_id, model=result.model,
-        ), True
+        ), None
     if published.detail and published.detail != "nothing_to_publish":
         logger.warning("envelope: lane publication fallback dispatch=%s: %s", dispatch_id, published.detail)
         result = _AdapterResult(
@@ -154,7 +156,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result)
             status=result.status, token_usage=result.token_usage, error=result.error,
             session_id=result.session_id, model=result.model,
         )
-    return result, False
+    return result, ("pushed" if published.detail != "nothing_to_publish" else state)
 
 
 def _enforce_push_pr(
@@ -261,8 +263,8 @@ def _enforce_push_pr(
         state = classify_path(
             wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
         )
-        result, rejected = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result)
-        if rejected:
+        result, state = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result)
+        if state is None:
             return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
         pr_result = enforce_pr_exists(

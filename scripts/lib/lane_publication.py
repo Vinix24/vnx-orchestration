@@ -137,11 +137,23 @@ def trusted_push(*, wt_path: Path, repo_root: Path, sha: str, ref: str) -> Optio
     return None
 
 
-def publish(
+def publish(**kwargs) -> PublishOutcome:
+    """Pin the worktree HEAD, push it, open or update the PR. Applicable only past *base_sha*.
+
+    A git timeout or OS error is a failed outcome with a reason code, never an escape.
+    """
+    try:
+        return _publish(**kwargs)
+    except subprocess.TimeoutExpired as exc:
+        return PublishOutcome(False, "lane_git_timeout", detail=f"{exc.cmd!r} after {exc.timeout}s")
+    except OSError as exc:
+        return PublishOutcome(False, "lane_git_os_error", detail=f"{type(exc).__name__}: {exc}")
+
+
+def _publish(
     *, dispatch_id: str, wt_path: Path, repo_root: Path, ref: str,
     base_sha: Optional[str] = None, draft: bool = False,
 ) -> PublishOutcome:
-    """Pin the worktree HEAD, push it, open or update the PR. Applicable only past *base_sha*."""
     head = _git("rev-parse", "HEAD", cwd=wt_path)
     sha = head.stdout.strip()
     if head.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
