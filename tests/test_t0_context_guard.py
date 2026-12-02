@@ -697,3 +697,58 @@ def test_is_t0_session_identity(cwd, env, expected):
     import t0_context_guard
 
     assert t0_context_guard._is_t0_session(cwd, env) is expected
+
+
+# ── auto-compact rule (dispatch fix-20261202-t0-autocompact-window) ─────────────────────────────
+
+
+def _compacted_run(tmp_path, env, event, trigger, post_tokens=21_789, **extra):
+    """A transcript whose last entry is a compact boundary with ``trigger`` and a small count."""
+    project = _vnx_project(tmp_path / "project")
+    boundary = {"type": "system", "subtype": "compact_boundary", "isSidechain": False,
+                "compactMetadata": {"trigger": trigger, "preTokens": 400_000, "postTokens": post_tokens}}
+    transcript = tmp_path / "c.jsonl"
+    transcript.write_text(json.dumps({"type": "user"}) + "\n" + json.dumps(boundary) + "\n",
+                          encoding="utf-8")
+    payload = {"hook_event_name": event, "session_id": SESSION, "cwd": str(project),
+               "transcript_path": str(transcript)}
+    payload.update(extra)
+    proc = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), env=env,
+                          cwd=project, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    out = proc.stdout.strip()
+    return json.loads(out) if out else None
+
+
+def test_an_auto_compacted_session_gets_the_force_context(tmp_path, env_base):
+    out = _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto")
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert "automatisch gecompact" in text and "Voer de rotatie NU uit" in text
+
+
+def test_an_auto_compacted_session_may_not_start_a_dispatch(tmp_path, env_base):
+    out = _compacted_run(tmp_path, env_base, "PreToolUse", "auto", tool_name="Bash",
+                         tool_input={"command": "vnx dispatch --id x"})
+    assert _denied(out)
+
+
+def test_an_auto_compact_marks_the_rotation_pending_as_at_force(tmp_path, env_base):
+    _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto")
+    sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
+    assert rotation_state.pending_session_id(sdir, PANE) == SESSION
+    assert [r.get("level") for r in _receipts(env_base)] == ["force"]
+
+
+@pytest.mark.parametrize("trigger", ["manual", None, "unknown"])
+def test_a_manual_or_unknown_trigger_is_silent(tmp_path, env_base, trigger):
+    assert _compacted_run(tmp_path, env_base, "UserPromptSubmit", trigger) is None
+    assert _denied(_compacted_run(tmp_path, env_base, "PreToolUse", trigger, tool_name="Bash",
+                                  tool_input={"command": "vnx dispatch --id x"})) is False
+
+
+def test_a_latched_auto_compacted_session_is_silent(tmp_path, env_base):
+    sdir = Path(env_base["VNX_T0_ROTATION_STATE_DIR"])
+    rotation_state.write_latch(sdir, session_id=SESSION, pane="", old_window="@1", new_window="@2")
+    assert _compacted_run(tmp_path, env_base, "UserPromptSubmit", "auto") is None
+    assert _compacted_run(tmp_path, env_base, "PreToolUse", "auto", tool_name="Bash",
+                          tool_input={"command": "vnx dispatch --id x"}) is None

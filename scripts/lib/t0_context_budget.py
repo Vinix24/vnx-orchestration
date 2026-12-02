@@ -73,6 +73,8 @@ LEVEL_HARD = "hard"
 SOURCE_USAGE = "usage"
 SOURCE_COMPACT_BOUNDARY = "compact_boundary"
 
+COMPACT_MARGIN_TOKENS = 100_000
+
 _BLOCK_SIZE = 64 * 1024
 _USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 _LOWER_BOUND_NOTE = (
@@ -149,6 +151,32 @@ def _is_compact_boundary(entry: object) -> bool:
             and entry.get("subtype") == "compact_boundary" and entry.get("isSidechain") is not True)
 
 
+def has_auto_compact(transcript_path: Union[str, Path, None]) -> bool:
+    """True when the transcript holds a compact boundary whose trigger is ``auto``.
+
+    A manual ``/compact`` (trigger ``manual``), a missing or malformed trigger and an unreadable
+    transcript are all False: only a positively read ``"auto"`` counts.
+    """
+    if not transcript_path:
+        return False
+    try:
+        for raw in _read_lines_backwards(Path(transcript_path).expanduser()):
+            if b"compact_boundary" not in raw:
+                continue
+            try:
+                entry = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if not _is_compact_boundary(entry):
+                continue
+            meta = entry.get("compactMetadata")
+            if isinstance(meta, dict) and meta.get("trigger") == "auto":
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def _post_tokens(entry: dict) -> Optional[int]:
     meta = entry.get("compactMetadata")
     value = meta.get("postTokens") if isinstance(meta, dict) else None
@@ -204,6 +232,11 @@ def thresholds() -> Thresholds:
     return Thresholds(warn=_threshold(WARN_KEY), force=_threshold(FORCE_KEY), hard=_threshold(HARD_KEY))
 
 
+def compact_window(th: Thresholds) -> int:
+    """Claude Code ``autoCompactWindow`` for a T0: above the HARD band, so a rotation fires first."""
+    return th.hard + COMPACT_MARGIN_TOKENS
+
+
 def level(tokens: Optional[int], th: Thresholds) -> str:
     """Rotation band for ``tokens``. Unmeasurable (None) is always ``ok``: never act on no data."""
     if tokens is None:
@@ -219,8 +252,11 @@ def level(tokens: Optional[int], th: Thresholds) -> str:
 
 def main(argv: Optional[list] = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
+    if args == ["--compact-window"]:
+        sys.stdout.write(f"{compact_window(thresholds())}\n")
+        return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
-        sys.stderr.write("usage: t0_context_budget.py <transcript_path>\n")
+        sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window\n")
         return 2
     th = thresholds()
     result = measure(args[0])

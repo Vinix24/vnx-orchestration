@@ -266,6 +266,15 @@ def _force_context(tokens: int, th: budget.Thresholds, level: str) -> str:
     )
 
 
+def _auto_compact_context(tokens: int) -> str:
+    return (
+        f"[VNX T0 context-guard] Deze T0 is automatisch gecompact in plaats van geroteerd; de "
+        f"context ({_k(tokens)} tokens) is nu een samenvatting met verlies. Voer de rotatie NU "
+        f"uit. Start niets nieuws (geen dispatch, geen staging, geen gh pr create, geen nieuwe "
+        f"/goal). {ROTATE_HOW}"
+    )
+
+
 def _deny_reason(rule: BlockedStart, tokens: int, th: budget.Thresholds) -> str:
     return (
         f"[VNX T0 context-guard] Geweigerd: {rule.name} {rule.why}. Context is {_k(tokens)} "
@@ -332,19 +341,31 @@ def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
     tokens = budget.context_tokens(transcript_path)
     th = budget.thresholds()
     level = budget.level(tokens, th)
-    if level == budget.LEVEL_OK or tokens is None:
+    auto_compacted = (level in (budget.LEVEL_OK, budget.LEVEL_WARN)
+                      and budget.has_auto_compact(transcript_path))
+    if auto_compacted:
+        # An automatic compaction replaced the rotation: the post-compact count is small, so no
+        # band fires. Treat the session as FORCE until a rotation latch exists.
+        level = budget.LEVEL_FORCE
+        tokens = tokens or 0
+    elif level == budget.LEVEL_OK or tokens is None:
         return None
 
     pending = level in (budget.LEVEL_FORCE, budget.LEVEL_HARD)
     session_id = str(payload.get("session_id") or "")
     pane = env.get("TMUX_PANE", "")
     latched = _mark_pending(root, session_id, pane, tokens, level, transcript_path) if pending else False
+    if auto_compacted and latched:
+        return None
 
     if event == "UserPromptSubmit":
         if pending and _is_goal_prompt(str(payload.get("prompt") or "")):
             return {"decision": "block",
                     "reason": _deny_reason(BLOCKED_STARTS[-1], tokens, th)}
-        text = _force_context(tokens, th, level) if pending else _warn_context(tokens, th)
+        if auto_compacted:
+            text = _auto_compact_context(tokens)
+        else:
+            text = _force_context(tokens, th, level) if pending else _warn_context(tokens, th)
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                        "additionalContext": text}}
 

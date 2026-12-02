@@ -678,6 +678,25 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
   CLAUDE.md "Event Streams"). T0 is tmux-routed and produces no such stream, and a rotation
   is a session event, not a dispatch event.
 
+## Auto-compact window
+
+Claude Code compacts a session on its own at 400k tokens by default (`autoCompactWindow`). That is
+below the FORCE and HARD bands, and after a compaction the guard measures the small post-compact
+count, so no band would ever fire. A T0 therefore starts with `--settings '{"autoCompactWindow":<n>}'`,
+where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the HARD band plus 100000
+(700000 with the default bands; `t0_context_budget.py --compact-window` prints it). No config key:
+the window follows the bands. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
+`scripts/commands/start.sh` (claude branch only). A flag is used, not an exported env var, because a
+flag applies to that session only; an env var would reach every `claude -p` the T0 starts. A failed
+budget call launches with 700000 and logs one line; it never blocks a rotation or a start.
+
+Auto-compaction stays on as a safety net. If it fires anyway, the transcript holds a compact
+boundary with `compactMetadata.trigger == "auto"` (a manual `/compact` writes `"manual"` and does not
+count). A guarded T0 with such a boundary and no rotation latch for the session is treated as FORCE
+whatever the post-compact count: the prompt context says the session auto-compacted instead of
+rotating, new work is refused as at FORCE, and the pending rotation is marked. The rotation latch
+ends the rule.
+
 ## The retired worker monitor
 
 `hooks/vnx_context_monitor.sh` read `context_window_T{1,2,3}.json`, which nothing writes any

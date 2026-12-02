@@ -549,9 +549,14 @@ def _launch_line(rig) -> str:
     return next(t for t in _typed(rig) if "--session-id" in t)
 
 
+SETTINGS_FLAG_RE = re.compile(r""" --settings '\{"autoCompactWindow":\d+\}'""")
+
+
 def _launch(rig) -> str:
-    """The typed launch line without its start arguments: what is left is the old launch line."""
-    return LAUNCH_TAIL_RE.sub("", _launch_line(rig)).replace(ROLE_EXPORT, "", 1)
+    """The typed launch line without its start arguments and the --settings window flag (pinned
+    by the auto-compact window tests below): what is left is the old launch line."""
+    line = LAUNCH_TAIL_RE.sub("", _launch_line(rig)).replace(ROLE_EXPORT, "", 1)
+    return SETTINGS_FLAG_RE.sub("", line, count=1)
 
 
 def _run_dir(rig) -> Path:
@@ -2129,3 +2134,35 @@ def test_the_let_op_line_repeats_a_long_goal_in_pieces_too(rig):
     # the receipt measures the /goal line, not the LET OP line that repeats it
     assert int(outcome["goal_bytes"]) == len(goal.encode("utf-8"))
     assert outcome["typed_in_pieces"] == "1"
+
+
+# ── auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────────
+
+
+def _settings_arg(rig) -> str:
+    argv = shlex.split(_launch_line(rig))
+    return argv[argv.index("--settings") + 1]
+
+
+def test_the_launch_line_carries_the_auto_compact_window_above_the_hard_band(rig):
+    _handoff(rig, HANDOFF_BASE)
+    assert _spawn(rig).returncode == 0
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000}
+
+
+def test_the_window_follows_a_changed_hard_band(rig):
+    _handoff(rig, HANDOFF_BASE)
+    assert _spawn(rig, env_extra={"VNX_T0_ROTATE_HARD_TOKENS": "650000"}).returncode == 0
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 750000}
+
+
+def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
+    _handoff(rig, HANDOFF_BASE)
+    broken = rig["tmp"] / "budget_failing_python"
+    # fails only for the budget script; the rotation's own state helpers keep working
+    broken.write_text('#!/bin/sh\ncase "$*" in *t0_context_budget*) exit 3;; esac\n'
+                      f'exec {sys.executable} "$@"\n')
+    broken.chmod(0o755)
+    proc = _spawn(rig, env_extra={"VNX_PYTHON": str(broken)})
+    assert "compact-window: t0_context_budget.py --compact-window failed" in proc.stderr
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000}
