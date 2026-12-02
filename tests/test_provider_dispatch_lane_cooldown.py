@@ -172,7 +172,8 @@ class TestKimi403WritesRealLaneCooldown:
         state_dir = pd._resolve_state_dir()
         route = resolve_tier_route("kimi-k3", env={}, state_dir=state_dir)
         assert route.provider == "codex"
-        assert "kimi unavailable" in route.reason
+        # The router drops kimi before walking (ADR-100 decision 5), so no skip reason names it.
+        assert route.reason is None or "kimi" not in route.reason
 
 
 class TestDeepSeekCreditExhaustionWritesRealLaneCooldown:

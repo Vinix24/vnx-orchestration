@@ -488,8 +488,8 @@ def _route_auto(tmp_path: Path, monkeypatch, capsys) -> str:
 
 def test_an_auto_spec_routes_past_a_switched_off_lane_and_names_the_skip(switch_file, store, tmp_path,
                                                                         monkeypatch, capsys):
-    """kimi is switched off beside deepseek: the router still lists it as the next cheap lane, and
-    the door refuses it as an unsandboxed lane (ADR-100 decision 5), so the walk must land on codex."""
+    """kimi is switched off beside deepseek: the router never offers kimi (ADR-100 decision 5), so
+    the walk goes from the switched-off deepseek lane straight to codex."""
     write_switches(switch_file, global_={"deepseek": False, _K: False})
     out = _route_auto(tmp_path, monkeypatch, capsys)
 
@@ -508,7 +508,7 @@ def test_an_auto_spec_with_deepseek_and_kimi_off_lands_on_codex(switch_file, sto
 
     assert "provider:     codex" in out
     assert "deepseek-harness unavailable (provider_switched_off" in out
-    assert f"{_K} unavailable (provider_switched_off: {_K} family={_K}" in out
+    assert _K not in out  # kimi is never named as a candidate
 
 
 # ---------------------------------------------------------------------------

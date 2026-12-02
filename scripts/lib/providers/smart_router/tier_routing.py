@@ -432,10 +432,25 @@ def _route_from_spec(
     )
 
 
+def _is_kimi_step(step) -> bool:
+    """True for a kimi step: the door refuses kimi as builder (ADR-100 decision 5, `lane_unsandboxed`)."""
+    return step.provider in ("kimi", "kimi_cli") or step.lane == "kimi_cli"
+
+
 def _chain_from_spec(spec: TierRouteSpec) -> TierRoute:
-    """Build the primary + fallback linked chain for a tier spec."""
+    """Build the primary + fallback linked chain for a tier spec.
+
+    Kimi is never a candidate of an automatic route (ADR-100 decision 5): a kimi
+    fallback step is skipped, and a kimi primary (the ``kimi-k3`` tier) is replaced
+    by the first non-kimi fallback. With nothing else left the kimi primary stays,
+    so the door refuses it loudly instead of the router inventing a route.
+    """
+    steps = [s for s in spec.fallback if not _is_kimi_step(s)]
+    if _is_kimi_step(spec) and steps:
+        head, steps = steps[0], steps[1:]
+        spec = dataclasses.replace(spec, provider=head.provider, model=head.model, lane=head.lane)
     fallback: Optional[TierRoute] = None
-    for step in reversed(spec.fallback):
+    for step in reversed(steps):
         step_spec = TierRouteSpec(
             tier=spec.tier,
             provider=step.provider,

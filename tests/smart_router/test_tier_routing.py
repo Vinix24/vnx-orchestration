@@ -55,11 +55,9 @@ def test_tier_zero_uses_deepseek_with_key():
     assert route.lane == "claude_harness_keyed"
     assert "DEEPSEEK_API_KEY" in route.env_requirements
     assert route.fallback is not None
-    assert route.fallback.provider == "kimi"
-    assert route.fallback.model == "kimi-k3"
-    assert route.fallback.fallback is not None
-    assert route.fallback.fallback.provider == "codex"
-    assert route.fallback.fallback.model == "gpt-5.5"
+    assert route.fallback.provider == "codex"  # kimi is never offered (ADR-100 decision 5)
+    assert route.fallback.model == "gpt-5.5"
+    assert route.fallback.fallback is None
 
 
 def test_tier_mid_uses_sonnet():
@@ -123,13 +121,13 @@ def test_unknown_tier_defaults_to_opus():
 # Fallback-chain walking — missing key and cooldown share one chain (OI-1185)
 # ---------------------------------------------------------------------------
 
-def test_missing_key_lands_on_kimi_when_kimi_present(monkeypatch):
-    """Missing DEEPSEEK_API_KEY walks the same chain as cooldown: kimi next."""
+def test_missing_key_lands_on_codex_even_when_kimi_present(monkeypatch):
+    """Missing DEEPSEEK_API_KEY walks the same chain as cooldown: codex next, kimi never."""
     _force_kimi(monkeypatch, present=True)
     route = resolve_tier_route(TIER_LOW, env={})
-    assert route.provider == "kimi"
-    assert route.model == "kimi-k3"
-    assert route.lane == "kimi_cli"
+    assert route.provider == "codex"
+    assert route.model == "gpt-5.5"
+    assert route.lane == "provider"
 
 
 def test_primary_quota_failure_lands_on_fallback(tmp_path, monkeypatch):
@@ -150,14 +148,14 @@ def test_primary_quota_failure_lands_on_fallback(tmp_path, monkeypatch):
     route = resolve_tier_route(
         TIER_LOW, env={"DEEPSEEK_API_KEY": "sk-test"}, state_dir=state_dir, now=now,
     )
-    assert route.provider == "kimi"
-    assert route.model == "kimi-k3"
-    assert route.lane == "kimi_cli"
+    assert route.provider == "codex"
+    assert route.model == "gpt-5.5"
+    assert route.lane == "provider"
     assert "deepseek-harness unavailable" in route.reason
 
 
 def test_missing_key_and_cooldown_follow_same_chain(tmp_path, monkeypatch):
-    """Missing key and cooldown both land on kimi — the SAME chain (OI-1185)."""
+    """Missing key and cooldown both land on codex — the SAME chain (OI-1185)."""
     from providers.smart_router.availability import record_lane_failure
 
     _force_kimi(monkeypatch, present=True)
@@ -174,8 +172,8 @@ def test_missing_key_and_cooldown_follow_same_chain(tmp_path, monkeypatch):
         TIER_LOW, env={}, state_dir=state_dir, now=now,
     )
 
-    assert cooldown_route.provider == "kimi"
-    assert missing_key_route.provider == "kimi"
+    assert cooldown_route.provider == "codex"
+    assert missing_key_route.provider == "codex"
     assert cooldown_route.lane == missing_key_route.lane
     assert cooldown_route.model == missing_key_route.model
 
@@ -218,7 +216,7 @@ def test_tier_low_deepseek_cooldown_kimi_unavailable_falls_back_to_codex(tmp_pat
     assert route.provider == "codex"
     assert route.model == "gpt-5.5"
     assert "deepseek-harness unavailable" in route.reason
-    assert "kimi unavailable" in route.reason
+    assert "kimi" not in route.reason
 
 
 def test_tier_low_deepseek_reengages_after_cooldown(tmp_path):
@@ -253,7 +251,7 @@ def test_auth_failure_keeps_lane_out_past_waiting(tmp_path, monkeypatch):
         TIER_LOW, env={"DEEPSEEK_API_KEY": "sk-test"},
         state_dir=state_dir, now=now + 999_999,
     )
-    assert route.provider == "kimi"
+    assert route.provider == "codex"
 
 
 def test_terminal_lane_cooldown_never_returned_silently(tmp_path, monkeypatch):
@@ -288,7 +286,7 @@ def test_terminal_lane_cooldown_never_returned_silently(tmp_path, monkeypatch):
     )
     assert "codex unavailable" in route.reason
     assert "deepseek-harness unavailable" in route.reason
-    assert "kimi unavailable" in route.reason
+    assert "kimi" not in route.reason
 
 
 # ---------------------------------------------------------------------------

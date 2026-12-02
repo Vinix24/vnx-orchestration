@@ -211,3 +211,24 @@ def test_gate_refusal_is_booked_with_the_new_reason(store):
     assert refusal is not None and refusal.refusal_reason == REASON != gate_recorder.PROVIDER_SWITCHED_OFF_REASON
     assert REASON in gate_recorder.NON_VERDICT_NOT_EXECUTABLE_REASONS
     assert REASON in gate_recorder.RUNNER_REFUSAL_NOT_EXECUTABLE_REASONS
+
+
+def _chain(route) -> List[Any]:
+    out = []
+    while route is not None:
+        out.append(route)
+        route = route.fallback
+    return out
+
+
+@pytest.mark.parametrize("tier, providers", [
+    ("tier-zero", ["deepseek-harness", "codex"]),
+    ("tier-low", ["deepseek-harness", "codex"]),
+    ("kimi-k3", ["codex"]),
+])
+def test_router_never_offers_kimi_as_an_automatic_candidate(tier, providers):
+    from providers.smart_router.tier_routing import resolve_tier_route
+
+    chain = _chain(resolve_tier_route(tier, env={"DEEPSEEK_API_KEY": "k"}))
+    assert [r.provider for r in chain] == providers
+    assert all(r.lane != "kimi_cli" for r in chain)

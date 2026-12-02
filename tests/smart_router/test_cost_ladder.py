@@ -548,7 +548,7 @@ def test_a_bounded_escalation_gets_the_milder_marker(monkeypatch):
     import providers.smart_router.availability as _av
 
     monkeypatch.setattr(_av, "lane_available", lambda p, **k: (p == "codex", "down"))
-    route = resolve_tier_route("kimi-k3", {})
+    route = resolve_tier_route(TIER_LOW, {})
     assert route.provider == "codex"
     assert _tr.ESCALATING_FALLBACK_MARKER in route.reason
     assert _tr.OVER_CAP_FALLBACK_MARKER not in route.reason

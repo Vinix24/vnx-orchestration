@@ -350,8 +350,8 @@ def test_provider_routes_to_envelope(mock_envelope, mock_snapshot, tmp_path):
 # OI-1248: known-rejected lane refuses at the door, before spawn
 # ---------------------------------------------------------------------------
 
-def _seed_kimi_rejection(state_dir: Path) -> None:
-    """Write a recent auth_rejected kimi receipt into the resolved ledger."""
+def _seed_rejection(state_dir: Path, provider: str = "codex") -> None:
+    """Write a recent auth_rejected receipt for ``provider`` (never kimi: the door refuses kimi, ADR-100 decision 5) into the resolved ledger."""
     from datetime import datetime, timedelta, timezone
 
     ts = (datetime.now(tz=timezone.utc) - timedelta(minutes=1)).isoformat()
@@ -362,7 +362,7 @@ def _seed_kimi_rejection(state_dir: Path) -> None:
                 {
                     "receipt_kind": "dispatch",
                     "dispatch_id": "20260816-p2-blocked-split",
-                    "provider": "kimi",
+                    "provider": provider,
                     "failure_class": "auth_rejected",
                     "failure_reason": (
                         "kimi-cli: [quota_or_auth] provider=kimi reason=quota_or_auth "
@@ -379,7 +379,7 @@ def _seed_kimi_rejection(state_dir: Path) -> None:
 
 @patch("dispatch_cli.build_runtime_snapshot")
 def test_dry_run_rejects_known_rejected_lane(mock_snapshot, tmp_path, monkeypatch, capsys):
-    """A kimi dry-run whose provider has a recent auth_rejected receipt in the
+    """A codex dry-run whose provider has a recent auth_rejected receipt in the
     ledger is REJECTED (lane-known-rejected) with the quota reason on the
     surface — the same outcome the 2026-08-16 stampede would have produced had
     the door read the ledger before firing."""
@@ -388,9 +388,9 @@ def test_dry_run_rejects_known_rejected_lane(mock_snapshot, tmp_path, monkeypatc
     data_dir = tmp_path / "vnx-data"
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
-    _seed_kimi_rejection(data_dir / "state")
+    _seed_rejection(data_dir / "state")
 
-    spec_file = _make_spec_file(tmp_path, provider="kimi", target_slot="T1")
+    spec_file = _make_spec_file(tmp_path, provider="codex", target_slot="T1")
     rc = run_dispatch(spec_file, dry_run=True)
 
     assert rc == 1
@@ -404,7 +404,7 @@ def test_dry_run_rejects_known_rejected_lane(mock_snapshot, tmp_path, monkeypatc
 def test_run_dispatch_rejects_known_rejected_lane_before_spawn(
     mock_envelope, mock_snapshot, tmp_path, monkeypatch, capsys
 ):
-    """A real (non-dry-run) kimi fire whose provider is a known-rejected fact
+    """A real (non-dry-run) codex fire whose provider is a known-rejected fact
     returns 1 and NEVER reaches run_envelope_plan — the second dispatch that
     would die on the same lane error is refused before a worker spawns."""
     mock_snapshot.return_value = _clean_snapshot()
@@ -412,9 +412,9 @@ def test_run_dispatch_rejects_known_rejected_lane_before_spawn(
     data_dir = tmp_path / "vnx-data"
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
-    _seed_kimi_rejection(data_dir / "state")
+    _seed_rejection(data_dir / "state")
 
-    spec_file = _make_spec_file(tmp_path, provider="kimi", target_slot="T1")
+    spec_file = _make_spec_file(tmp_path, provider="codex", target_slot="T1")
     rc = run_dispatch(spec_file)
 
     assert rc == 1
@@ -2871,15 +2871,15 @@ def test_no_override_claude_on_build_worker_dispatches_on_sonnet(tmp_path, monke
     assert "worker-claude-override" not in err
 
 
-def test_no_override_kimi_build_dispatch_unchanged(tmp_path, monkeypatch):
-    """DEFAULT INTACT: a normal kimi build dispatch on T1 (no override env) routes
+def test_no_override_provider_build_dispatch_unchanged(tmp_path, monkeypatch):
+    """DEFAULT INTACT: a normal codex build dispatch on T1 (no override env) routes
     to the provider lane exactly as before — no override artifacts on the plan."""
     data_dir, spec_file = _make_bundle_spec(
         tmp_path,
-        instruction_text="# Normal kimi build dispatch\n\nUnchanged path.\n",
-        staging_id="20260723-staging-kimi-default",
-        dispatch_id="20260723-kimi-default",
-        provider="kimi",
+        instruction_text="# Normal codex build dispatch\n\nUnchanged path.\n",
+        staging_id="20260723-staging-codex-default",
+        dispatch_id="20260723-codex-default",
+        provider="codex",
         target_slot="T1",
     )
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
@@ -2896,7 +2896,7 @@ def test_no_override_kimi_build_dispatch_unchanged(tmp_path, monkeypatch):
     mock_envelope.assert_called_once()
     plan_arg = mock_envelope.call_args[0][0]
     assert plan_arg.lane == "provider"
-    assert plan_arg.provider == Provider.KIMI
+    assert plan_arg.provider == Provider.CODEX
     assert not any("worker-claude-override" in w for w in plan_arg.warnings)
 
 
@@ -3540,11 +3540,11 @@ class TestSmartRouterPreValidate:
         (worker-provider-free-choice, pin_semantics=default)."""
         data_dir, spec_file = _make_bundle_spec(
             tmp_path,
-            instruction_text="# Explicit kimi dispatch\n\nRun a standard task.\n",
+            instruction_text="# Explicit codex dispatch\n\nRun a standard task.\n",
             staging_id="20260802-oi962-explicit",
             dispatch_id="20260802-oi962-explicit",
-            provider="kimi",
-            model="kimi-k3",
+            provider="codex",
+            model="gpt-5.5",
             target_slot="T1",
         )
         monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
@@ -3564,10 +3564,10 @@ class TestSmartRouterPreValidate:
         mock_envelope.assert_called_once()
         plan_arg = mock_envelope.call_args[0][0]
         # Explicit provider must be preserved — router must not overwrite.
-        assert plan_arg.provider == Provider.KIMI, (
+        assert plan_arg.provider == Provider.CODEX, (
             f"explicit provider was overwritten by router: {plan_arg.provider}"
         )
-        assert plan_arg.model == "kimi-k3", (
+        assert plan_arg.model == "gpt-5.5", (
             f"explicit model was overwritten by router: {plan_arg.model}"
         )
 
