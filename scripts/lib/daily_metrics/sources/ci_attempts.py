@@ -303,11 +303,19 @@ def _red_head(records: list[dict[str, Any]], pr: int, fired: datetime) -> tuple[
     return (None, "head_conclusion_unknown") if None in outcomes else (None, "green")
 
 
-def _seat_state(ledger: Any, project_id: str, pr: int, head: str, seats: frozenset) -> str:
-    """``fail``, ``clear`` (every seat passed), or ``incomplete``; an unreadable PR is incomplete."""
+def _seat_state(ledger: Any, project_id: str, pr: int, head: str, seats: frozenset,
+                fired: datetime) -> str:
+    """``fail``, ``clear`` (every seat passed), or ``incomplete``, from lines recorded by ``fired``.
+
+    An unreadable PR is incomplete; so is a line on the head whose ``recorded_at`` cannot be read.
+    """
     if unreadable_text(ledger, pr):
         return "incomplete"
-    lines = [line for line in ledger.for_pr(project_id, pr) if line.head_sha == head]
+    on_head = [line for line in ledger.for_pr(project_id, pr) if line.head_sha == head]
+    stamped = [(line, parse_timestamp(line.recorded_at)) for line in on_head]
+    lines = [line for line, stamp in stamped if stamp is not None and stamp <= fired]
+    if any(stamp is None for _line, stamp in stamped) and not any(l.verdict == "fail" for l in lines):
+        return "incomplete"
     if any(line.verdict == "fail" for line in lines):
         return "fail"
     return "clear" if seats <= {line.seat for line in lines} else "incomplete"
@@ -316,7 +324,7 @@ def _seat_state(ledger: Any, project_id: str, pr: int, head: str, seats: frozens
 def repair_rounds(project_id: str, day: date, merged: list[int]) -> ScalarMetric:
     """``ci_red_repair_rounds_per_merged_pr`` over the day's merged PR numbers ``merged``."""
     _attempts, reason, extra, records = read_attempts(project_id, day)
-    if reason in (CI_RUNS_MISSING, CI_RUNS_UNREADABLE):
+    if reason is not None:
         return _unknown(REPAIR_ROUNDS, reason, **extra)
     facts, reason, extra = round_facts(project_id)
     if reason is not None:
@@ -344,7 +352,7 @@ def repair_rounds(project_id: str, day: date, merged: list[int]) -> ScalarMetric
         if ledger is None:
             unknown[dispatch] = "round_ledger_unreadable"
             continue
-        state = _seat_state(ledger, project_id, fact["pr"], head, seats)
+        state = _seat_state(ledger, project_id, fact["pr"], head, seats, fact["fired_at"])
         if state == "clear":
             counted.append(dispatch)
         elif state == "fail":

@@ -302,6 +302,35 @@ def test_an_unreadable_round_ledger_makes_the_round_unknown(attempts, central):
         "round_ledger_unreadable", "seat_evidence_incomplete")
 
 
+@pytest.mark.parametrize("stamp, value", [("2026-11-23T13:00:00Z", None), ("2026-11-23T11:30:00Z", 1.0),
+                                          ("not-a-time", None)])
+def test_seat_evidence_recorded_after_the_fire_or_unparseable_is_not_clear(attempts, central, stamp, value):
+    write(central, red_head_records())
+    dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
+    ledger(central, [{**line, "recorded_at": stamp} for line in both_pass(7, "a")])
+    got = rounds(attempts, central, [7])
+    assert got.value == value
+    if value is None:
+        assert got.unknown_reason == "repair_round_unattributed_1"
+        assert got.details["unknown_rounds"] == {"dlv-x-r1": "seat_evidence_incomplete"}
+
+
+def test_a_seat_fail_recorded_before_the_fire_stays_a_review_round(attempts, central):
+    write(central, red_head_records())
+    dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
+    ledger(central, [verdict(7, "a", "codex_gate", "fail"), verdict(7, "a", "deepseek_gate")])
+    assert rounds(attempts, central, [7]).details["review_rounds"] == ["dlv-x-r1"]
+
+
+def test_an_incomplete_beacon_makes_the_repair_metric_unknown(attempts, central):
+    write(central, red_head_records())
+    dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
+    ledger(central, both_pass(7, "a"))
+    beacon(central, json.dumps({"details": {"coverage": "incomplete", "range": ["2026-11-20", "2026-11-24"]}}))
+    got = rounds(attempts, central, [7])
+    assert got.value is None and got.unknown_reason == "ci_runs_incomplete"
+
+
 def test_a_missing_ci_runs_file_makes_the_repair_metric_unknown(attempts, central):
     dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
     got = rounds(attempts, central, [7])
