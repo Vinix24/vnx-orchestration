@@ -1233,11 +1233,12 @@ class GateRunner:
         return self._record_switched_off(
             gate=gate, pr_number=pr_number, pr_id=pr_id,
             detail=refusal.detail(), request_payload=request_payload,
+            reason=refusal.refusal_reason,
         )
 
     def _record_switched_off(
         self, *, gate: str, pr_number: Optional[int], pr_id: str, detail: str,
-        request_payload: Dict[str, Any],
+        request_payload: Dict[str, Any], reason: str = _rec.PROVIDER_SWITCHED_OFF_REASON,
     ) -> Dict[str, Any]:
         """Book a provider-switch refusal: ``not_executable``/``provider_switched_off``.
 
@@ -1252,7 +1253,7 @@ class GateRunner:
         )
         return self._not_executable(
             gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
-            reason=_rec.PROVIDER_SWITCHED_OFF_REASON, reason_detail=detail,
+            reason=reason, reason_detail=detail,
         )
 
     def _resolve_prompt(
@@ -1349,6 +1350,7 @@ class GateRunner:
             return self._record_switched_off(
                 gate=gate, pr_number=pr_number, pr_id=pr_id,
                 detail=exc.decision.detail(), request_payload=request_payload,
+                reason=exc.decision.refusal_reason,
             )
         except provider_registry.CodexModelResolutionError as exc:
             # The gate never started: no model to launch it with (OI-2062). Booked

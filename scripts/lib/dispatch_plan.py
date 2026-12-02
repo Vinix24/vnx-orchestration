@@ -362,6 +362,13 @@ def compile_plan(vspec: ValidatedSpec, snapshot: RuntimeSnapshot) -> ExecutionPl
             "unresolved-provider",
             "AUTO must be resolved by the capability seam before compile_plan",
         )
+    if provider == Provider.KIMI:
+        # ADR-100 decision 5: kimi runs with --yolo, no path scope and no sandbox.
+        return Reject(
+            "lane_unsandboxed",
+            "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
+            "and no sandbox (ADR-100 decision 5, builder sandbox)",
+        )
     is_claude_lane = provider == Provider.CLAUDE
     if is_claude_lane:
         lane, adapter, lane_warning = resolve_claude_lane(spec)

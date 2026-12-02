@@ -1896,7 +1896,9 @@ def _chain_exhausted(scope: SeatScope, seat: str) -> Optional[Dict[str, Any]]:
 
 def _unfilled_hint(scope: SeatScope, seat: str, seated: Dict[str, SeatedRecord]) -> str:
     """The chain and switch facts a refusal for an unfilled seat names."""
-    from provider_switch import REASON_SWITCHED_OFF as PROVIDER_SWITCHED_OFF_REASON
+    from provider_switch import REASON_LANE_UNSANDBOXED, REASON_SWITCHED_OFF
+
+    refusal_reasons = (REASON_SWITCHED_OFF, REASON_LANE_UNSANDBOXED)
 
     parts: List[str] = []
     exhausted = _chain_exhausted(scope, seat)
@@ -1905,10 +1907,10 @@ def _unfilled_hint(scope: SeatScope, seat: str, seated: Dict[str, SeatedRecord])
         parts.append(f"de overnameketen is uitgeput ({exhausted.get('reason') or 'chain_exhausted'}), geprobeerd: {tried}")
     switched = []
     own = seated.get(seat)
-    if own is not None and own.record.get("reason") == PROVIDER_SWITCHED_OFF_REASON:
+    if own is not None and own.record.get("reason") in refusal_reasons:
         switched.append((seat, str(own.record.get("reason_detail") or "")))
     for hop in (exhausted or {}).get("takeover_path") or []:
-        if isinstance(hop, dict) and hop.get("reason") == PROVIDER_SWITCHED_OFF_REASON and hop.get("gate"):
+        if isinstance(hop, dict) and hop.get("reason") in refusal_reasons and hop.get("gate"):
             switched.append((str(hop["gate"]), str(hop.get("detail") or "")))
     seen = set()
     for gate, detail in switched:

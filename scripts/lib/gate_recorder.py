@@ -146,6 +146,7 @@ def resolve_gate_provider(gate: str) -> Optional[Tuple[str, str]]:
 # reason is ``not_executable``, which neither the reachability feed nor the takeover walk's
 # exhaustion check reads as quota, credit or auth.
 PROVIDER_SWITCHED_OFF_REASON = provider_switch.REASON_SWITCHED_OFF
+LANE_UNSANDBOXED_REASON = provider_switch.REASON_LANE_UNSANDBOXED
 
 
 def switch_project_id(state_dir: Optional[Path]) -> Optional[str]:
@@ -1072,6 +1073,7 @@ def result_is_for_head(result: Dict[str, Any], head_sha: str) -> bool:
 NON_VERDICT_NOT_EXECUTABLE_REASONS: frozenset = frozenset({
     "gate_not_subprocess_routable",
     PROVIDER_SWITCHED_OFF_REASON,
+    LANE_UNSANDBOXED_REASON,
 })
 
 
@@ -1126,6 +1128,7 @@ RUNNER_REFUSAL_NOT_EXECUTABLE_REASONS: frozenset = frozenset({
     "gate_runner_missing",
     "unsupported_gate_type",
     PROVIDER_SWITCHED_OFF_REASON,
+    LANE_UNSANDBOXED_REASON,
 })
 
 

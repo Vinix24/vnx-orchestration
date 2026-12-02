@@ -20,6 +20,7 @@ from dispatch_spec import REGISTERED_GATE_NAMES, RETIRED_GATE_NAMES, retired_gat
 from review_contract import ReviewContract
 from gemini_prompt_renderer import render_gemini_prompt
 from gate_recorder import (
+    LANE_UNSANDBOXED_REASON,
     PROVIDER_SWITCHED_OFF_REASON,
     QUOTA_REFUSAL_REASON,
     annotate_result_guarded,
@@ -939,7 +940,7 @@ class GateRequestHandlerMixin:
                                      Dispatch normally.
         """
         status = result.get("status", "")
-        if status in ("not_executable", "unavailable") and result.get("reason") == PROVIDER_SWITCHED_OFF_REASON:
+        if status in ("not_executable", "unavailable") and result.get("reason") in (PROVIDER_SWITCHED_OFF_REASON, LANE_UNSANDBOXED_REASON):
             return "switched_off"
         if status == "not_executable":
             # A code-not-shipped refusal is not a provider outage -- taking
@@ -1320,7 +1321,7 @@ class GateRequestHandlerMixin:
         )
         return {
             "gate": gate,
-            "reason": PROVIDER_SWITCHED_OFF_REASON,
+            "reason": decision.refusal_reason,
             "status": "disabled",
             "detail": decision.detail(),
         }
@@ -1440,7 +1441,9 @@ class GateRequestHandlerMixin:
                     (existing_result.get("commit_sha") or ""), head_sha,
                 )
             elif current_refusal is not None:
-                if _verdict_stands(existing_result, head_sha):
+                # A seat refused as unsandboxed holds nothing: its old verdict never counts.
+                if (current_refusal.refusal_reason != LANE_UNSANDBOXED_REASON
+                        and _verdict_stands(existing_result, head_sha)):
                     logger.info(
                         "gate_request_handler: gate=%s is switched off, but its own "
                         "%s on pr=%s head=%r holds the seat -- not re-dispatched and "
@@ -1759,6 +1762,8 @@ class GateRequestHandlerMixin:
         """
         existing = self._read_existing_gate_result(gate, pr_number)
         verdict = decided_verdict(existing) if existing is not None else ""
+        if decision.refusal_reason == LANE_UNSANDBOXED_REASON:
+            verdict = ""  # ADR-100 decision 5: the seat is never run and never counts as PASS
         gap = ""
         if verdict:
             # The head lookup is a gh round-trip, so it runs only when there is a verdict to bind.
@@ -1806,7 +1811,7 @@ class GateRequestHandlerMixin:
 
         logger.warning(
             "gate_request_handler: switched-off seat %s for pr=%s is not passed over -- "
-            "booking %s (%s)", gate, pr_number, PROVIDER_SWITCHED_OFF_REASON, decision.detail(),
+            "booking %s (%s)", gate, pr_number, decision.refusal_reason, decision.detail(),
         )
         provider = resolve_gate_provider(gate)
         requested_at = _utc_now()
@@ -1829,7 +1834,7 @@ class GateRequestHandlerMixin:
             payload["standing_verdict_refused"] = standing_verdict_refused
         self._mark_gate_unavailable(
             payload, gate=gate, pr_number=pr_number, pr_id="", dispatch_id=dispatch_id,
-            classification=(PROVIDER_SWITCHED_OFF_REASON, decision.detail()),
+            classification=(decision.refusal_reason, decision.detail()),
         )
         payload.update(seat_fields or {})
         self._write_request_record(self._request_path(gate, pr_number), payload)
