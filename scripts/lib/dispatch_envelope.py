@@ -179,8 +179,7 @@ def _enforce_push_pr(
     skip_pr: bool = False,
     work_ref: "Optional[str]" = None,
     provider: "Optional[str]" = None,
-    terminal: "Optional[str]" = None,
-    data_dir: "Optional[Path]" = None,
+    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None,
 ) -> "_AdapterResult":
     """Enforce the rij-7 push+PR obligation on an envelope-lane worktree.
 
