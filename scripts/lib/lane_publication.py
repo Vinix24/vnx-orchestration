@@ -2,9 +2,10 @@
 
 The builder only commits. After the worker exits the lane pins the worktree HEAD,
 pushes that sha with an explicit refspec through *trusted git*, and opens or
-updates the PR through ``gh_pr_ensure.ensure_pr``. Title and body are lane-owned
-(an auto title and a body naming the dispatch id): PR metadata written by the
-worker (``.vnx/pr/*``) is never read; taking the title from the pinned commit is a follow-up item.
+updates the PR through ``gh_pr_ensure.ensure_pr``. The title is the pinned commit's
+subject and the body its body, read through the trusted bare repository (never a file in
+the worktree); the body always names the dispatch id, and an empty or unreadable subject
+falls back to the auto title. PR metadata written by the worker (``.vnx/pr/*``) is never read.
 
 Trusted git: the push runs from a lane-owned bare repository whose object store
 is the worktree's common dir (``objects/info/alternates``). Git therefore reads no
@@ -40,6 +41,8 @@ REPORT_SUBDIR = (".vnx", "report")
 REPORT_SUFFIXES = (".md", ".junit.xml")
 REPORT_MAX_BYTES = 2 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+PR_TITLE_MAX_CHARS = 256
+PR_BODY_MAX_BYTES = 64 * 1024
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +129,36 @@ def trusted_push(*, wt_path: Path, sha: str, ref: str, remote_url: Optional[str]
     return None
 
 
+def commit_message(wt_path: Path, sha: str) -> "tuple[str, str]":
+    """``(subject, body)`` of *sha*, read through the trusted bare repo; ``("", "")`` when unreadable.
+
+    ``--no-replace-objects`` keeps a worker-written ``refs/replace/*`` from changing the text.
+    An unreadable message is the same as an empty subject: the caller falls back to the auto title.
+    """
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            return "", ""
+        proc = subprocess.run(
+            ["git", "--no-replace-objects", "log", "-1", "--format=%s%x00%b", sha],
+            cwd=tmp, env=env, capture_output=True, timeout=30,
+        )
+    if proc.returncode != 0:
+        return "", ""
+    subject, _, body = proc.stdout.decode("utf-8", "replace").partition("\x00")
+    return subject.strip()[:PR_TITLE_MAX_CHARS], body.strip()
+
+
+def _pr_text(dispatch_id: str, wt_path: Path, sha: str) -> "tuple[str, str, str]":
+    """``(title, body, fallback_detail)``; the dispatch id is always in the body."""
+    footer = f"Opened by the VNX lane for dispatch `{dispatch_id}`."
+    subject, body = commit_message(wt_path, sha)
+    if not subject:
+        return f"dispatch({dispatch_id}): auto-created by VNX envelope lane", footer, "auto_title"
+    room = PR_BODY_MAX_BYTES - len(footer.encode()) - 2
+    body = body.encode("utf-8")[:room].decode("utf-8", "ignore")
+    return subject, (f"{body}\n\n{footer}" if body else footer), ""
+
+
 def publish(**kwargs) -> PublishOutcome:
     """Pin the worktree HEAD, push it, open or update the PR. Applicable only past *base_sha*.
 
@@ -158,12 +191,11 @@ def _publish(
         return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err)
     if skip_pr:
         return PublishOutcome(True, sha=sha, detail="pr_skipped")
-    title = f"dispatch({dispatch_id}): auto-created by VNX envelope lane"
-    body = f"Opened by the VNX lane for dispatch `{dispatch_id}`."
+    title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
         return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]))
-    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha)
+    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=fallback)
 
 
 def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[bytes], str]":

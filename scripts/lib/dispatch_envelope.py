@@ -141,7 +141,8 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         except Exception as exc:  # vnx-silent-except: logged; collection never blocks publication, the report gate still reports report_missing
             logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
     if state not in ("committed", "pushed"):
-        return result, state
+        return _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
+                                         provider, terminal, ref), state
     from lane_publication import publish  # noqa: PLC0415
     from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
     published = publish(
@@ -165,6 +166,53 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         result = dataclasses.replace(
             result, completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}")
     return result, ("pushed" if published.detail != "nothing_to_publish" else state)
+
+
+def _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
+                              provider, terminal, ref):
+    """A worker success with commits past base whose state the lane did not publish is a failure.
+
+    ``dirty`` keeps its salvage path (enforce_pr_exists); ``None`` is a rejected publication.
+    Any other state (``clean`` or unknown) with HEAD != base is ``lane_not_published``.
+    """
+    if state in ("dirty", None) or not base_sha or getattr(result, "status", None) != "success":
+        return result
+    import subprocess  # noqa: PLC0415
+    head = subprocess.run(["git", "--no-replace-objects", "-C", str(wt_path), "rev-parse", "HEAD"],
+                          capture_output=True, text=True)
+    sha = head.stdout.strip()
+    if head.returncode != 0 or not sha or sha == base_sha:
+        return result
+    error = f"lane_not_published: HEAD {sha[:12]} is past base {base_sha[:12]} but state={state!r}"
+    logger.warning("envelope: %s dispatch=%s", error, dispatch_id)
+    if receipts_file is not None:
+        from pr_enforcement import _record_corrective_receipt  # noqa: PLC0415
+        _record_corrective_receipt(
+            dispatch_id=dispatch_id, branch=ref, reason=error, receipts_file=receipts_file,
+            kind="lane_not_published", provider=provider, terminal=terminal)
+    return dataclasses.replace(result, returncode=1, status="failure", error=error)
+
+
+def _only_untracked(wt_path) -> bool:
+    """True only when ``git status --porcelain`` succeeded and every entry is untracked (``??``)."""
+    import subprocess  # noqa: PLC0415
+    proc = subprocess.run(
+        ["git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input", "-C", str(wt_path),
+         "status", "--porcelain"], capture_output=True, text=True)
+    lines = proc.stdout.splitlines() if proc.returncode == 0 else []
+    return bool(lines) and all(line.startswith("?? ") for line in lines)
+
+
+def _publication_state(wt_path, branch, dispatch_id, base_sha):
+    """The shared classify_path() verdict for the worktree, ignoring untracked-only scratch."""
+    from tmux_worktree import classify_path  # noqa: PLC0415
+    state = classify_path(wt=wt_path, branch=branch, dispatch_id=dispatch_id, base_sha=base_sha)
+    if state == "dirty" and _only_untracked(wt_path):
+        # OI-3142: untracked files (the worker's .vnx/report/*) are never pushed; the push
+        # carries the pinned sha only, so the verdict comes from the commits alone.
+        state = classify_path(wt=wt_path, branch=branch, dispatch_id=dispatch_id,
+                              base_sha=base_sha, ignore_working_tree=True)
+    return state
 
 
 def _capture_remote_url(repo_root):
@@ -266,7 +314,7 @@ def _enforce_push_pr(
                 dispatch_id, _claim_reason, base_ref,
                 base_sha[:12] if base_sha else None,
             )
-        from tmux_worktree import classify_path, resolve_effective_branch  # noqa: PLC0415
+        from tmux_worktree import resolve_effective_branch  # noqa: PLC0415
         # OI-1372: a dispatch instruction can prescribe its own branch name — the
         # worker then pushes THAT branch, never touching dispatch/<id> at all. Read
         # the ACTUAL checked-out branch (mirrors _resolve_phantom_diff's OI-870
@@ -278,7 +326,7 @@ def _enforce_push_pr(
         if effective_branch != branch:
             logger.info("envelope: PR-enforcement branch resolved dispatch=%s expected=%r actual=%r (OI-1372)",
                         dispatch_id, branch, effective_branch)
-        state = classify_path(wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha)
+        state = _publication_state(wt_path, effective_branch, dispatch_id, base_sha)
         result, state = _lane_publish(
             state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir,
             remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal)

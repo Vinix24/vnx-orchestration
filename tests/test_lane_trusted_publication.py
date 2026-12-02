@@ -135,7 +135,7 @@ def test_worker_pr_metadata_is_never_read_the_lane_owns_title_and_body(env, plan
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout.strip().splitlines()[-1])
     assert got["ok"] and got["pr"] == 7
-    assert got["title"] == AUTO_TITLE
+    assert got["title"] == "work"  # the pinned commit's subject, never the planted metadata
     assert DID in got["body"] and "SECRET" not in got["body"] and "worker" not in got["body"]
     assert "body_file" not in got["kwargs"]
     assert got["touched"] == []
