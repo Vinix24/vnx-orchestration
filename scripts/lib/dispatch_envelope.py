@@ -125,6 +125,35 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _lane_publish(*, dispatch_id, wt_path, repo_root, ref, base_sha, result):
+    """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
+    and opens the PR; enforce_pr_exists then finds both in place (a worker that already
+    pushed the same sha is not an error). Returns (result, rejected)."""
+    from lane_publication import publish  # noqa: PLC0415
+    from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
+    published = publish(
+        dispatch_id=dispatch_id, wt_path=wt_path, repo_root=repo_root,
+        ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
+    )
+    if not published.ok:
+        logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
+                       dispatch_id, published.reason, published.detail)
+        return _AdapterResult(
+            returncode=1, completion_text=result.completion_text, status="failure",
+            token_usage=result.token_usage, error=f"{published.reason}: {published.detail}".rstrip(": "),
+            session_id=result.session_id, model=result.model,
+        ), True
+    if published.detail and published.detail != "nothing_to_publish":
+        logger.warning("envelope: lane publication fallback dispatch=%s: %s", dispatch_id, published.detail)
+        result = _AdapterResult(
+            returncode=result.returncode,
+            completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}",
+            status=result.status, token_usage=result.token_usage, error=result.error,
+            session_id=result.session_id, model=result.model,
+        )
+    return result, False
+
+
 def _enforce_push_pr(
     *,
     dispatch_id: str,
@@ -234,37 +263,13 @@ def _enforce_push_pr(
         state = classify_path(
             wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
         )
-        # ADR-100 decision 3 (S3): the lane itself pushes the pinned commit through
-        # trusted git and opens the PR; enforce_pr_exists below then finds both in
-        # place (a worker that already pushed the same sha is not an error).
         if state in ("committed", "pushed"):
-            from lane_publication import publish  # noqa: PLC0415
-            from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
-            published = publish(
+            result, rejected = _lane_publish(
                 dispatch_id=dispatch_id, wt_path=wt_path, repo_root=repo_root,
-                ref=_normalize_work_ref(work_ref) or effective_branch, base_sha=base_sha,
+                ref=work_ref or effective_branch, base_sha=base_sha, result=result,
             )
-            if not published.ok:
-                logger.warning(
-                    "envelope: lane publication REJECTED dispatch=%s reason=%s %s",
-                    dispatch_id, published.reason, published.detail,
-                )
-                return _AdapterResult(
-                    returncode=1, completion_text=result.completion_text, status="failure",
-                    token_usage=result.token_usage,
-                    error=f"{published.reason}: {published.detail}".rstrip(": "),
-                    session_id=result.session_id, model=result.model,
-                )
-            if published.detail and published.detail != "nothing_to_publish":
-                logger.warning(
-                    "envelope: lane publication fallback dispatch=%s: %s", dispatch_id, published.detail,
-                )
-                result = _AdapterResult(
-                    returncode=result.returncode,
-                    completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}",
-                    status=result.status, token_usage=result.token_usage, error=result.error,
-                    session_id=result.session_id, model=result.model,
-                )
+            if rejected:
+                return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
         pr_result = enforce_pr_exists(
             dispatch_id=dispatch_id,
