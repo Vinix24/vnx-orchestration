@@ -46,7 +46,10 @@ class PublishOutcome:
 
 
 def _git(*args: str, cwd: "Path | str", timeout: int = 30) -> "subprocess.CompletedProcess[str]":
-    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+    # --no-replace-objects: a worker-writable refs/replace/* must not change what the lane
+    # inspects; the inspected tree has to be the tree that gets published.
+    return subprocess.run(["git", "--no-replace-objects", *args], cwd=str(cwd),
+                          capture_output=True, text=True, timeout=timeout)
 
 
 def _read_plain_file(path: Path, root: Path, max_bytes: int) -> Optional[str]:
@@ -75,8 +78,8 @@ def _read_plain_file(path: Path, root: Path, max_bytes: int) -> Optional[str]:
         return None
 
 
-def read_pr_metadata(wt_path: Path, dispatch_id: str) -> "tuple[str, Optional[Path], str]":
-    """Return (title, body_file, detail). Falls back to the auto title/body, naming why."""
+def read_pr_metadata(wt_path: Path, dispatch_id: str) -> "tuple[str, Optional[str], str]":
+    """Return (title, body_text, detail): validated contents, read once. Falls back to the auto title/body, naming why."""
     auto_title = f"dispatch({dispatch_id}): auto-created by VNX envelope lane"
     detail = []
     raw = _read_plain_file(wt_path / ".vnx" / "pr" / "title", wt_path, TITLE_MAX_BYTES)
@@ -84,11 +87,10 @@ def read_pr_metadata(wt_path: Path, dispatch_id: str) -> "tuple[str, Optional[Pa
     if not title.strip() or any(ord(c) < 32 or ord(c) == 127 for c in title):
         title = auto_title
         detail.append("pr_title_fallback: .vnx/pr/title missing or invalid")
-    body_path = wt_path / ".vnx" / "pr" / "body.md"
-    body_ok = _read_plain_file(body_path, wt_path, BODY_MAX_BYTES) is not None
-    if not body_ok:
+    body = _read_plain_file(wt_path / ".vnx" / "pr" / "body.md", wt_path, BODY_MAX_BYTES)
+    if body is None:
         detail.append("pr_body_fallback: .vnx/pr/body.md missing or invalid")
-    return title, (body_path if body_ok else None), "; ".join(detail)
+    return title, body, "; ".join(detail)
 
 
 def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
@@ -166,11 +168,15 @@ def _publish(
     err = trusted_push(wt_path=wt_path, repo_root=repo_root, sha=sha, ref=ref)
     if err:
         return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err)
-    title, body_file, detail = read_pr_metadata(wt_path, dispatch_id)
-    pr = ensure_pr(
-        ref, repo_root, title=title, draft=draft, body_file=body_file,
-        body=f"Opened by the VNX lane for dispatch `{dispatch_id}`; the worker supplied no usable PR body.",
-    )
+    title, body_text, detail = read_pr_metadata(wt_path, dispatch_id)
+    fallback = f"Opened by the VNX lane for dispatch `{dispatch_id}`; the worker supplied no usable PR body."
+    # gh gets a lane-owned copy outside the worktree, never the worker-controlled path.
+    with tempfile.TemporaryDirectory(prefix="vnx-lane-pr-") as tmp:
+        body_file = None
+        if body_text is not None:
+            body_file = Path(tmp) / "body.md"
+            body_file.write_text(body_text, encoding="utf-8")
+        pr = ensure_pr(ref, repo_root, title=title, draft=draft, body_file=body_file, body=fallback)
     if pr["pr_number"] is None:
         return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]))
     return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=detail)

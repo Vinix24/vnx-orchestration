@@ -74,13 +74,19 @@ def meta(env, title, body="body text"):
 
 def test_publishes_pinned_sha_once_with_worker_title(env):
     meta(env, "feat: worker title")
-    with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
+    bodies = []
+
+    def capture(*a, **k):
+        bodies.append(Path(k["body_file"]).read_text())
+        return ok_pr()
+
+    with patch("lane_publication.ensure_pr", side_effect=capture) as m:
         out = run(env)
     assert out.ok and out.pr_number == 7
     assert remote_sha(env) == git(env["wt"], "rev-parse", "HEAD") == out.sha
     assert m.call_count == 1
     assert m.call_args.kwargs["title"] == "feat: worker title"
-    assert m.call_args.kwargs["body_file"] == env["wt"] / ".vnx" / "pr" / "body.md"
+    assert bodies == ["body text"]
 
 
 def test_worker_already_pushed_same_sha_is_not_an_error(env):
@@ -189,6 +195,44 @@ def test_lane_paths_in_pinned_tree_fail_with_reason(env, path, reason):
         out = run(env)
     assert not out.ok and out.reason == reason
     assert m.call_count == 0 and remote_sha(env) == ""
+
+
+@pytest.mark.parametrize("path,reason", [(".vnx/pr/body.md", "pr_metadata_in_commit"),
+                                         (".vnx/report/x.md", "report_in_commit")])
+def test_replace_ref_cannot_hide_lane_paths_from_the_tree_check(env, path, reason):
+    wt = env["wt"]
+    clean = git(wt, "rev-parse", "HEAD")
+    f = wt / path
+    f.parent.mkdir(parents=True)
+    f.write_text("x")
+    git(wt, "add", "-f", path), git(wt, "commit", "-qm", "oops")
+    git(wt, "replace", git(wt, "rev-parse", "HEAD"), clean)  # the worker hides the forbidden commit
+    with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
+        out = run(env)
+    assert not out.ok and out.reason == reason
+    assert m.call_count == 0 and remote_sha(env) == ""
+
+
+def test_swapping_body_for_a_symlink_after_validation_does_not_change_what_gh_gets(env):
+    meta(env, "T", body="validated body")
+    outside = env["tmp"] / "outside.txt"
+    outside.write_text("SECRET")
+    seen = {}
+
+    def swap_then_read(*a, **k):
+        body = env["wt"] / ".vnx" / "pr" / "body.md"
+        body.unlink()
+        body.symlink_to(outside)
+        seen["path"] = Path(k["body_file"])
+        seen["text"] = seen["path"].read_text()
+        return ok_pr()
+
+    with patch("lane_publication.ensure_pr", side_effect=swap_then_read):
+        out = run(env)
+    assert out.ok
+    assert seen["text"] == "validated body"
+    assert env["wt"] not in seen["path"].parents
+    assert not seen["path"].exists()  # removed after gh returned
 
 
 def test_push_failure_and_bad_ref_stay_visible(env):
