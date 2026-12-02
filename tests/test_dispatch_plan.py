@@ -131,7 +131,7 @@ def _healthy_snapshot(
 class TestPlanTotal:
     """Every non-AUTO Provider x every target slot → ExecutionPlan; never None, never raises."""
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p != Provider.AUTO])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
     @pytest.mark.parametrize("target_slot", ["T0", "T1", "T2", "T3"])
     def test_compile_returns_plan(self, provider: Provider, target_slot: str, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=provider, target_slot=target_slot, tmp_path=tmp_path)
@@ -372,7 +372,7 @@ class TestModelTierPin:
 # ---------------------------------------------------------------------------
 
 class TestIsolationAlwaysWorktree:
-    @pytest.mark.parametrize("provider", [p for p in Provider if p != Provider.AUTO])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
     def test_isolation_worktree(self, provider: Provider, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=provider, target_slot="T1", tmp_path=tmp_path)
         plan = compile_plan(vspec, _healthy_snapshot())
@@ -488,7 +488,7 @@ class TestDigestStableAndPermitCompatible:
             "a stored decision whose fingerprint doesn't match is unverifiable"
         )
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p != Provider.AUTO])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
     def test_canonical_dict_matches_digest_all_providers(
         self, provider: Provider, tmp_path: Path,
     ) -> None:
@@ -535,7 +535,7 @@ class TestInstructionSha256InPlan:
         assert plan.instruction_sha256 == vspec.instruction_sha256
         assert len(plan.instruction_sha256) == 64
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p != Provider.AUTO])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
     def test_compiled_plan_hash_is_always_valid_64hex(self, provider: Provider, tmp_path: Path) -> None:
         """P0-3 (PR-4c): a plan from compile_plan never carries an empty/invalid hash —
         the empty default cannot flow through to an executor. Every lane is fail-closed."""

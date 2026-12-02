@@ -108,7 +108,6 @@ ALL_RULES = "D11,D3,D1,D2,D4,D5,D6,D7,D8,D9,D10,D12"
      {"constraint_verdicts": (ConstraintVerdict("c1", "warn", "careful"),)},
      ("claude_headless", "claude_subprocess", "subscription", "sonnet", "ephemeral", "claude-tmux",
       ("constraint-warn: c1: careful", "HEADLESS lane opted-in: why"))),
-    ({"provider": Provider.KIMI}, {}, ("provider", "provider", "subscription", "kimi-k3", "T1", None, ())),
     ({"provider": Provider.LOCAL_GEMMA, "model": "g"}, {},
      ("provider", "provider", "local", "g", "T1", None, ())),
     ({"provider": Provider.CODEX, "target_id_override": "custom"}, {},

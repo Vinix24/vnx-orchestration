@@ -144,9 +144,9 @@ def _gate_env(tmp_path):
 
 def _payload(branch, report_path, pr_number=1950):
     return {
-        "gate": "kimi_gate",
+        "gate": "glm_gate",
         "status": "requested",
-        "provider": "kimi",
+        "provider": "glm-harness",
         "branch": branch,
         "pr_number": pr_number,
         "report_path": str(report_path),
@@ -187,15 +187,15 @@ class TestNormalRunIsolatesAndLeavesMainCheckoutUntouched:
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         head_before = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], checkout).strip()
         branches_before = _run_git(["branch", "--list"], checkout)
         status_before = _run_git(["status", "--porcelain"], checkout)
 
         runner = _make_runner(env, checkout)
-        payload = _payload("feature/pr-1950", env["reports_dir"] / "kimi-gate-pr1950.md")
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1950)
+        payload = _payload("feature/pr-1950", env["reports_dir"] / "glm-gate-pr1950.md")
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1950)
 
         assert result["status"] == "completed", result.get("reason_detail")
 
@@ -219,11 +219,11 @@ class TestNormalRunIsolatesAndLeavesMainCheckoutUntouched:
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         runner = _make_runner(env, checkout)
-        payload = _payload("feature/pr-1950", env["reports_dir"] / "kimi-gate-pr1950.md")
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1950)
+        payload = _payload("feature/pr-1950", env["reports_dir"] / "glm-gate-pr1950.md")
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1950)
 
         assert result["status"] == "completed", result.get("reason_detail")
         assert len(calls) == 1
@@ -256,11 +256,11 @@ class TestAgentTouchingMainCheckoutIsCaught:
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         runner = _make_runner(env, checkout)
-        payload = _payload("feature/pr-1950", env["reports_dir"] / "kimi-gate-pr1950.md")
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1950)
+        payload = _payload("feature/pr-1950", env["reports_dir"] / "glm-gate-pr1950.md")
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1950)
 
         # The dispatch DID run (the agent produced a PASS) — the vangnet must
         # override that outcome, not merely fail to record one.
@@ -269,7 +269,7 @@ class TestAgentTouchingMainCheckoutIsCaught:
         assert result["reason"] == "harness_lane_touched_main_checkout"
         assert "pr1950" in result["reason_detail"]
 
-        result_file = env["state_dir"] / "review_gates" / "results" / "pr-1950-kimi_gate.json"
+        result_file = env["state_dir"] / "review_gates" / "results" / "pr-1950-glm_gate.json"
         saved = json.loads(result_file.read_text(encoding="utf-8"))
         assert saved["status"] == "unavailable"
         assert saved["reason"] == "harness_lane_touched_main_checkout"
@@ -303,21 +303,21 @@ class TestDispatchBranchChurnIsExcludedFromTheVangnet:
             def dispatch(provider, model, instruction, dispatch_id):
                 _run_git(
                     ["worktree", "add", str(provider_worktree), "-b",
-                     "dispatch/kimi-gate-pr1950", base_ref],
+                     "dispatch/glm-gate-pr1950", base_ref],
                     checkout,
                 )
                 return _pass_report_text()
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         runner = _make_runner(env, checkout)
-        payload = _payload("feature/pr-1950", env["reports_dir"] / "kimi-gate-pr1950.md")
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1950)
+        payload = _payload("feature/pr-1950", env["reports_dir"] / "glm-gate-pr1950.md")
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1950)
 
         assert result["status"] == "completed", result.get("reason_detail")
-        assert "dispatch/kimi-gate-pr1950" in _run_git(["branch", "--list"], checkout)
+        assert "dispatch/glm-gate-pr1950" in _run_git(["branch", "--list"], checkout)
 
     def test_concurrent_sibling_dispatch_branch_does_not_trip_vangnet(
         self, orchestrator_repo, monkeypatch, tmp_path,
@@ -340,11 +340,11 @@ class TestDispatchBranchChurnIsExcludedFromTheVangnet:
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         runner = _make_runner(env, checkout)
-        payload = _payload("feature/pr-1950", env["reports_dir"] / "kimi-gate-pr1950.md")
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1950)
+        payload = _payload("feature/pr-1950", env["reports_dir"] / "glm-gate-pr1950.md")
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1950)
 
         assert result["status"] == "completed", result.get("reason_detail")
 
@@ -379,7 +379,7 @@ class TestDispatchBranchChurnIsExcludedFromTheVangnet:
 
 
 def _run_seat(orchestrator_repo, monkeypatch, tmp_path, during_seat):
-    """Run one kimi harness-lane seat on ``feature/pr-1950``; *during_seat* runs inside the dispatch."""
+    """Run one glm harness-lane seat on ``feature/pr-1950``; *during_seat* runs inside the dispatch."""
     env = _gate_env(tmp_path)
     calls = []
 
@@ -392,10 +392,10 @@ def _run_seat(orchestrator_repo, monkeypatch, tmp_path, during_seat):
         return dispatch
 
     monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-    monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+    monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
     runner = _make_runner(env, orchestrator_repo["checkout"])
-    payload = _payload("feature/pr-1950", env["reports_dir"] / "kimi-gate-pr1950.md")
-    return runner.run(gate="kimi_gate", request_payload=payload, pr_number=1950), calls
+    payload = _payload("feature/pr-1950", env["reports_dir"] / "glm-gate-pr1950.md")
+    return runner.run(gate="glm_gate", request_payload=payload, pr_number=1950), calls
 
 
 @pytest.fixture
@@ -484,13 +484,13 @@ class TestMissingBranchNeverDispatches:
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+        monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
 
         head_before = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], checkout).strip()
 
         runner = _make_runner(env, checkout)
-        payload = _payload("does/not/exist", env["reports_dir"] / "kimi-gate-pr1951.md", pr_number=1951)
-        result = runner.run(gate="kimi_gate", request_payload=payload, pr_number=1951)
+        payload = _payload("does/not/exist", env["reports_dir"] / "glm-gate-pr1951.md", pr_number=1951)
+        result = runner.run(gate="glm_gate", request_payload=payload, pr_number=1951)
 
         assert result["status"] == "unavailable", result
         assert result["reason"] == "harness_lane_branch_unavailable"
@@ -498,7 +498,7 @@ class TestMissingBranchNeverDispatches:
         assert _run_git(["rev-parse", "--abbrev-ref", "HEAD"], checkout).strip() == head_before
 
 
-@pytest.mark.parametrize("provider", ["glm", "kimi"])
+@pytest.mark.parametrize("provider", ["glm"])
 @pytest.mark.parametrize("branch", ["feature/pr-1950", "absent", "", None, "--upload-pack=bad", "../bad"])
 def test_standalone_fetches_consumer_head_before_dispatch(
     orchestrator_repo, separate_vnx_install, tmp_path, monkeypatch, branch, provider,
@@ -540,7 +540,7 @@ def test_standalone_fetches_consumer_head_before_dispatch(
     assert (checkout / "marker.txt").read_text() == "BASE\n"
 
 
-@pytest.mark.parametrize("gate,provider", [("glm_gate", "glm-harness"), ("kimi_gate", "kimi"), ("deepseek_gate", "deepseek")])
+@pytest.mark.parametrize("gate,provider", [("glm_gate", "glm-harness"), ("deepseek_gate", "deepseek")])
 def test_review_fetch_uses_runner_consumer_root(
     orchestrator_repo, separate_vnx_install, tmp_path, monkeypatch, gate, provider,
 ):

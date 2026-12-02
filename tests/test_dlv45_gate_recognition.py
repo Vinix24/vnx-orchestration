@@ -123,24 +123,24 @@ class TestKimiGateNoLongerUnknown:
         assert result["status"] != "blocked"
         assert result["gate"] == "kimi_gate"
 
-    def test_kimi_gate_request_is_requested_because_runner_exists(self, manager_env, monkeypatch):
-        """scripts/kimi_gate.py exists in this repo, so the request must be
+    def test_deepseek_gate_request_is_requested_because_runner_exists(self, manager_env, monkeypatch):
+        """deepseek_gate is a registered harness-lane gate, so the request must be
         marked 'requested', not 'not_executable' — the runner-presence check
         actually inspects the filesystem, it is not hardcoded true."""
         monkeypatch.setattr(gate_request_handler, "get_pr_head_sha", lambda pr_number: "a" * 40)
         manager = _make_manager()
 
         result = manager._dispatch_one_review(
-            "kimi_gate", pr_number=8, branch="feature/dlv45",
+            "deepseek_gate", pr_number=8, branch="feature/dlv45",
             risk_class="low", changed_files=[],
-            mode="per_pr", dispatch_id="dlv45-kimi-available",
+            mode="per_pr", dispatch_id="dlv45-deepseek-available",
         )
 
         assert result["status"] == "requested"
-        req_file = manager_env["requests_dir"] / "pr-8-kimi_gate.json"
+        req_file = manager_env["requests_dir"] / "pr-8-deepseek_gate.json"
         assert req_file.exists()
         payload = json.loads(req_file.read_text())
-        assert payload["gate"] == "kimi_gate"
+        assert payload["gate"] == "deepseek_gate"
         assert payload["commit_sha"] == "a" * 40
 
 
@@ -190,27 +190,27 @@ class TestGlmGateSpeakingRejection:
         assert result.get("reason") != "gate_runner_missing"
         assert result.get("reason") != "unknown_review_gate"
 
-    def test_kimi_and_glm_rejections_are_distinguishable_side_by_side(self, manager_env, monkeypatch):
-        """Evidence #2: the kimi (available) and glm (runner missing) outcomes
+    def test_deepseek_and_glm_rejections_are_distinguishable_side_by_side(self, manager_env, monkeypatch):
+        """Evidence #2: the deepseek (available) and glm (runner missing) outcomes
         must differ from each other AND from the old unknown_review_gate
         rejection — never collapse to the same string."""
         monkeypatch.setattr(gate_request_handler, "get_pr_head_sha", lambda pr_number: "c" * 40)
         manager = _make_manager()
         monkeypatch.setattr(manager, "_glm_gate_available", lambda: False)
 
-        kimi_result = manager._dispatch_one_review(
-            "kimi_gate", pr_number=10, branch="feature/dlv45",
-            risk_class="low", changed_files=[], mode="per_pr", dispatch_id="dlv45-side-kimi",
+        deepseek_result = manager._dispatch_one_review(
+            "deepseek_gate", pr_number=10, branch="feature/dlv45",
+            risk_class="low", changed_files=[], mode="per_pr", dispatch_id="dlv45-side-deepseek",
         )
         glm_result = manager._dispatch_one_review(
             "glm_gate", pr_number=11, branch="feature/dlv45",
             risk_class="low", changed_files=[], mode="per_pr", dispatch_id="dlv45-side-glm",
         )
 
-        assert kimi_result["status"] == "requested"
+        assert deepseek_result["status"] == "requested"
         assert glm_result["status"] == "not_executable"
         assert glm_result["reason"] == "gate_runner_missing"
-        assert {kimi_result["status"], glm_result.get("reason")} & {"unknown_review_gate"} == set()
+        assert {deepseek_result["status"], glm_result.get("reason")} & {"unknown_review_gate"} == set()
 
 
 # ---------------------------------------------------------------------------

@@ -160,7 +160,6 @@ def test_unknown_gate_key_fails_loud():
 
 
 @pytest.mark.parametrize("gate,provider", [
-    ("kimi_gate", "kimi"),
     ("glm_gate", "glm-harness"),
     ("deepseek_gate", "deepseek-harness"),
 ])

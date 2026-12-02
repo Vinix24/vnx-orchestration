@@ -247,15 +247,13 @@ class TestGateBranchDerivation:
 
     @pytest.mark.parametrize("short,gate", [
         ("codex", "codex_gate"),
-        ("kimi", "kimi_gate"),
         ("glm", "glm_gate"),
         ("deepseek", "deepseek_gate"),
-        ("kimi_gate", "kimi_gate"),
+        ("glm_gate", "glm_gate"),
     ])
     def test_only_reviewer_names_reach_review_gate_manager_as_gate_names(self, env, short, gate):
         """The reviewers read as `--only <short>` and arrive as the registered gate name.
-        kimi is a subscription reviewer and the first fallback behind codex, so
-        `vnx gate <pr> --only kimi` has to work without knowing the suffix."""
+        `vnx gate <pr> --only glm` has to work without knowing the suffix."""
         result = _run_cmd_gate(env, "1281", "--only", short)
         assert result.returncode == 0, result.stderr
         assert _captured_review_stack(env) == gate

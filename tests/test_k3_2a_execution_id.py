@@ -248,17 +248,17 @@ def test_a_takeover_run_gets_its_own_id(store, monkeypatch):
     """A successor gate taking a seat over is a run of its own, not a re-stamp of the seat it took."""
     runner = _harness_runner(store, monkeypatch, _PASS_BODY)
     seat = runner.run(
-        gate="kimi_gate", pr_number=4242, pr_id="",
-        request_payload=_gate_request(store, "kimi_gate", 4242),
+        gate="glm_gate", pr_number=4242, pr_id="",
+        request_payload=_gate_request(store, "glm_gate", 4242),
     )
     takeover = runner.run(
         gate="deepseek_gate", pr_number=4242, pr_id="",
         request_payload=_gate_request(
-            store, "deepseek_gate", 4242, takeover=True, takeover_from="kimi_gate",
+            store, "deepseek_gate", 4242, takeover=True, takeover_from="glm_gate",
         ),
     )
 
-    assert takeover["takeover"] is True and takeover["takeover_from"] == "kimi_gate"
+    assert takeover["takeover"] is True and takeover["takeover_from"] == "glm_gate"
     _assert_minted(seat[FIELD])
     _assert_minted(takeover[FIELD])
     assert seat[FIELD] != takeover[FIELD]
@@ -383,14 +383,14 @@ def test_a_retry_that_reaches_execution_mints_a_new_id(store, monkeypatch):
     runner = _harness_runner(store, monkeypatch, _PASS_BODY)
 
     record = runner.run(
-        gate="kimi_gate", pr_number=4242, pr_id="",
-        request_payload=_gate_request(store, "kimi_gate", 4242, **{FIELD: inherited}),
+        gate="glm_gate", pr_number=4242, pr_id="",
+        request_payload=_gate_request(store, "glm_gate", 4242, **{FIELD: inherited}),
     )
 
     assert record["status"] == "completed"
     _assert_minted(record[FIELD])
     assert record[FIELD] != inherited
-    assert _request_on_disk(store, "kimi_gate", 4242)[FIELD] == record[FIELD]
+    assert _request_on_disk(store, "glm_gate", 4242)[FIELD] == record[FIELD]
 
 
 # ---------------------------------------------------------------------------

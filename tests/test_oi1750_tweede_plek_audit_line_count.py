@@ -94,16 +94,16 @@ class TestRecordNotExecutableAuditCount:
         requests_dir.mkdir(parents=True, exist_ok=True)
         results_dir.mkdir(parents=True, exist_ok=True)
 
-        rf = results_dir / "pr-9001-kimi_gate.json"
+        rf = results_dir / "pr-9001-glm_gate.json"
         rf.write_text(
-            json.dumps(_decided_pass("kimi_gate", "", _HEAD, pr_number=9001)),
+            json.dumps(_decided_pass("glm_gate", "", _HEAD, pr_number=9001)),
             encoding="utf-8",
         )
 
         record_not_executable(
-            gate="kimi_gate", pr_number=9001, pr_id="",
+            gate="glm_gate", pr_number=9001, pr_id="",
             reason="gate_runner_missing",
-            reason_detail="kimi_gate is not available",
+            reason_detail="glm_gate is not available",
             request_payload={"commit_sha": _HEAD},
             requests_dir=requests_dir, results_dir=results_dir, state_dir=state_dir,
         )
@@ -160,7 +160,7 @@ def manager_env(tmp_path, monkeypatch):
 class TestMarkGateUnavailableAuditCount:
     """Path 2/4: gate_request_handler._mark_gate_unavailable -- shared by
     _request_codex/_request_gemini/_request_kimi/_request_ci_gate. Called
-    directly with gate="kimi_gate" (a harness-lane gate,
+    directly with gate="glm_gate" (a harness-lane gate,
     GATE_PROVIDER_HARNESS_LANE) so gate_result_parser._classify_unavailable's
     reason is deterministically "gate_runner_missing" regardless of what
     binaries actually exist on PATH in the test environment -- codex_gate
@@ -173,9 +173,9 @@ class TestMarkGateUnavailableAuditCount:
         import review_gate_manager as rgm
         manager = rgm.ReviewGateManager()
 
-        rf = manager_env["results_dir"] / "pr-9002-kimi_gate.json"
+        rf = manager_env["results_dir"] / "pr-9002-glm_gate.json"
         rf.write_text(
-            json.dumps(_decided_pass("kimi_gate", "", _HEAD, pr_number=9002)),
+            json.dumps(_decided_pass("glm_gate", "", _HEAD, pr_number=9002)),
             encoding="utf-8",
         )
 
@@ -185,7 +185,7 @@ class TestMarkGateUnavailableAuditCount:
             "requested_at": "2026-09-17T00:00:00Z",
         }
         manager._mark_gate_unavailable(
-            payload, gate="kimi_gate", pr_number=9002, pr_id="",
+            payload, gate="glm_gate", pr_number=9002, pr_id="",
         )
 
         assert json.loads(rf.read_text(encoding="utf-8"))["status"] == "pass"
@@ -283,14 +283,14 @@ class TestFourPathsAgreeOnShape:
         requests_dir.mkdir(parents=True, exist_ok=True)
         results_dir.mkdir(parents=True, exist_ok=True)
 
-        rf = results_dir / "pr-9005-kimi_gate.json"
+        rf = results_dir / "pr-9005-glm_gate.json"
         rf.write_text(
-            json.dumps(_decided_pass("kimi_gate", "", _HEAD, pr_number=9005)),
+            json.dumps(_decided_pass("glm_gate", "", _HEAD, pr_number=9005)),
             encoding="utf-8",
         )
         record_not_executable(
-            gate="kimi_gate", pr_number=9005, pr_id="",
-            reason="gate_runner_missing", reason_detail="kimi_gate is not available",
+            gate="glm_gate", pr_number=9005, pr_id="",
+            reason="gate_runner_missing", reason_detail="glm_gate is not available",
             request_payload={"commit_sha": _HEAD},
             requests_dir=requests_dir, results_dir=results_dir, state_dir=state_dir,
         )

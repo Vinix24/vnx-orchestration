@@ -227,12 +227,12 @@ class TestRefusalWhereARunStarts:
     def test_a_second_run_on_a_head_with_a_verdict_is_refused_in_every_seat(self, env):
         _write_ledger(env["ledger"], [
             _line("codex_gate", HEAD_SHA, "fail", 1, at=1),
-            _line("kimi_gate", HEAD_SHA, "pass", 0, at=2),
+            _line("glm_gate", HEAD_SHA, "pass", 0, at=2),
         ])
 
-        seats = _request(env, ["codex_gate", "kimi_gate"])
+        seats = _request(env, ["codex_gate", "glm_gate"])
 
-        for seat in ("codex_gate", "kimi_gate"):
+        for seat in ("codex_gate", "glm_gate"):
             assert seats[seat]["status"] == "blocked", seats[seat]
             assert seats[seat]["reason"] == "verdict_on_head"
             assert "second run on a head with a verdict is refused" in seats[seat]["reason_detail"]
@@ -302,8 +302,8 @@ class TestRefusalWhereARunStarts:
 
     def test_a_blocker_of_the_second_seat_does_not_count(self, env):
         _write_ledger(env["ledger"], _codex_rounds(1, 1) + [
-            _line("kimi_gate", OLD_HEADS[0], "fail", 3, at=10, reviewer="deepseek_gate", takeover_from="kimi_gate"),
-            _line("kimi_gate", OLD_HEADS[1], "fail", 3, at=11, reviewer="deepseek_gate", takeover_from="kimi_gate"),
+            _line("glm_gate", OLD_HEADS[0], "fail", 3, at=10, reviewer="deepseek_gate", takeover_from="glm_gate"),
+            _line("glm_gate", OLD_HEADS[1], "fail", 3, at=11, reviewer="deepseek_gate", takeover_from="glm_gate"),
         ])
 
         seats = _request(env, ["codex_gate"])
@@ -317,9 +317,9 @@ class TestRefusalWhereARunStarts:
     def test_an_unreadable_ledger_refuses_the_round_and_names_the_way_out(self, env):
         _write_ledger(env["ledger"], _codex_rounds(1), extra='{"project_id":"","pr_number":%d,"head_sh' % PR)
 
-        seats = _request(env, ["codex_gate", "kimi_gate"])
+        seats = _request(env, ["codex_gate", "glm_gate"])
 
-        for seat in ("codex_gate", "kimi_gate"):
+        for seat in ("codex_gate", "glm_gate"):
             assert seats[seat]["reason"] == "round_ledger_unreadable", seats[seat]
             assert f"set {env['ledger']} aside, then reopen every open PR" in seats[seat]["reason_detail"]
             assert 'vnx review rounds open --pr N --reason "..."' in seats[seat]["reason_detail"]
@@ -424,10 +424,10 @@ class TestTheWriter:
         assert len(_ledger_lines(env["ledger"])) == 1
 
     def test_a_rewrite_of_the_same_verdict_is_no_second_verdict(self, env):
-        payload = _verdict(env, "kimi_gate")
-        _write_result(env, "kimi_gate", payload)
+        payload = _verdict(env, "glm_gate")
+        _write_result(env, "glm_gate", payload)
 
-        _on_disk, landed = _write_result(env, "kimi_gate", dict(payload, failure_reason="annotated", takeover=False))
+        _on_disk, landed = _write_result(env, "glm_gate", dict(payload, failure_reason="annotated", takeover=False))
 
         assert landed is True
         assert len(_ledger_lines(env["ledger"])) == 1
@@ -468,7 +468,7 @@ def door(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(key, str(value))
     no_config_store(monkeypatch)
-    pin_review_stack(monkeypatch, "codex_gate,kimi_gate")
+    pin_review_stack(monkeypatch, "codex_gate,glm_gate")
     return {
         "data": data_dir, "state": state, "results": state / "review_gates" / "results",
         "ledger": state / "review_gates" / "rounds.ndjson", "headless": data_dir / "unified_reports" / "headless",
@@ -538,8 +538,8 @@ def _stub_door_edges(monkeypatch, door) -> None:
 
 class TestTheMergeDoor:
     def test_two_passes_in_the_ledger_pass_the_door(self, door):
-        codex, kimi = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "kimi_gate", tag="02")
-        _write_ledger(door["ledger"], [_opened(), _line_for(codex, at=1), _line_for(kimi, at=2)])
+        codex, glm = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "glm_gate", tag="02")
+        _write_ledger(door["ledger"], [_opened(), _line_for(codex, at=1), _line_for(glm, at=2)])
 
         verdict = _check(door)
 
@@ -548,8 +548,8 @@ class TestTheMergeDoor:
 
     def test_a_pass_that_is_not_in_the_ledger_does_not_count(self, door):
         _door_pass(door, "codex_gate", tag="01")
-        kimi = _door_pass(door, "kimi_gate", tag="02")
-        _write_ledger(door["ledger"], [_opened(), _line_for(kimi, at=2)])
+        glm = _door_pass(door, "glm_gate", tag="02")
+        _write_ledger(door["ledger"], [_opened(), _line_for(glm, at=2)])
 
         verdict = _check(door)
 
@@ -561,7 +561,7 @@ class TestTheMergeDoor:
         import review_rounds_cli
 
         _door_pass(door, "codex_gate", tag="01")
-        _door_pass(door, "kimi_gate", tag="02")
+        _door_pass(door, "glm_gate", tag="02")
         door["ledger"].write_text("", encoding="utf-8")
 
         refused = _check(door)
@@ -575,21 +575,21 @@ class TestTheMergeDoor:
         assert "staat niet in het rondegrootboek" in after["message"]
 
     def test_the_codex_seat_of_a_pr_at_the_cap_is_not_filled(self, door):
-        codex, kimi = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "kimi_gate", tag="02")
-        _write_ledger(door["ledger"], [_opened()] + _codex_rounds(2, 1, 1, 1, 1) + [_line_for(codex, at=20), _line_for(kimi, at=21)])
+        codex, glm = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "glm_gate", tag="02")
+        _write_ledger(door["ledger"], [_opened()] + _codex_rounds(2, 1, 1, 1, 1) + [_line_for(codex, at=20), _line_for(glm, at=21)])
 
         verdict = _check(door)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
         assert "B3-cap" in verdict["message"] and "B3.2" in verdict["message"]
-        assert "kimi_gate" in verdict["review_seats"]["filled_by"], "the second seat is not held by the cap"
+        assert "glm_gate" in verdict["review_seats"]["filled_by"], "the second seat is not held by the cap"
 
     def test_vnx_gate_review_agrees_with_the_door(self, door):
         import forge_gate_publisher
 
         _door_pass(door, "codex_gate", tag="01")
-        kimi = _door_pass(door, "kimi_gate", tag="02")
-        _write_ledger(door["ledger"], [_line_for(kimi, at=2)])
+        glm = _door_pass(door, "glm_gate", tag="02")
+        _write_ledger(door["ledger"], [_line_for(glm, at=2)])
 
         summary = forge_gate_publisher.review_verdict(PR, HEAD_SHA, results_dir=door["results"], branch=BRANCH)
 
@@ -598,8 +598,8 @@ class TestTheMergeDoor:
     def test_the_door_override_passes_the_cap_and_lands_in_the_merge_receipt(self, door, monkeypatch):
         import pr_merge
 
-        codex, kimi = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "kimi_gate", tag="02")
-        _write_ledger(door["ledger"], [_opened()] + _codex_rounds(3) + [_line_for(codex, at=20), _line_for(kimi, at=21)])
+        codex, glm = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "glm_gate", tag="02")
+        _write_ledger(door["ledger"], [_opened()] + _codex_rounds(3) + [_line_for(codex, at=20), _line_for(glm, at=21)])
         _stub_door_edges(monkeypatch, door)
 
         refused = _rc(pr_merge.main, ["--pr", str(PR), "--dispatch-id", "20261018-rs-r1-door"])
@@ -628,16 +628,16 @@ class TestTheMergeDoor:
         from review_contract import Deliverable, ReviewContract
 
         _door_pass(door, "codex_gate", tag="01")
-        _door_pass(door, "kimi_gate", tag="02")
+        _door_pass(door, "glm_gate", tag="02")
         door["ledger"].write_text("", encoding="utf-8")
         contract = ReviewContract(
             pr_id=str(PR), pr_title="R1", feature_title="stopregel", branch=BRANCH, track="A", risk_class="low",
             merge_policy="standard", closure_stage="ready", deliverables=[Deliverable(category="impl", description="r1")],
-            review_stack=["codex_gate", "kimi_gate"],
+            review_stack=["codex_gate", "glm_gate"],
         )
         merged = {"event_type": "pr_merged", "pr_number": PR, "conclusion": "merged", "review_seats": {
             "rule": "every_seat_distinct_reviewer", "pr_id": str(PR), "head_sha": HEAD_SHA,
-            "seats": ["codex_gate", "kimi_gate"], "source": "config"}}
+            "seats": ["codex_gate", "glm_gate"], "source": "config"}}
 
         checks = closure_verifier._validate_review_evidence(contract, door["results"], branch=BRANCH, merge_record=merged)
 
@@ -993,10 +993,10 @@ H1 = OLD_HEADS[0]
 
 
 def _env_door(env, monkeypatch, *, head: str = HEAD_SHA, pr: int = PR, **kwargs: Any) -> Dict[str, Any]:
-    """The merge door's review-seat verdict on the env store (codex and kimi seats)."""
+    """The merge door's review-seat verdict on the env store (codex and glm seats)."""
     import closure_verifier
 
-    pin_review_stack(monkeypatch, "codex_gate,kimi_gate")
+    pin_review_stack(monkeypatch, "codex_gate,glm_gate")
     monkeypatch.setenv("VNX_OVERRIDE_CI_GATE_REQUIRED", "0")
     return closure_verifier.check_review_gate_for_merge(
         str(pr), "codex_gate", env["results_dir"], branch=BRANCH, head_sha=head, **kwargs,
@@ -1037,8 +1037,8 @@ class TestLedgerIntegrity:
     @pytest.mark.parametrize("kind", ["directory", "symlink"])
     def test_a_ledger_path_that_is_no_file_refuses_the_door(self, door, kind):
         """Codex blocker 3: a non-file ledger was read as absent, and two PASSes merged."""
-        codex, kimi = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "kimi_gate", tag="02")
-        _not_a_file(door["ledger"], kind, [_line_for(codex, at=1), _line_for(kimi, at=2)])
+        codex, glm = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "glm_gate", tag="02")
+        _not_a_file(door["ledger"], kind, [_line_for(codex, at=1), _line_for(glm, at=2)])
 
         verdict = _check(door)
 
@@ -1050,9 +1050,9 @@ class TestLedgerIntegrity:
     def test_a_ledger_path_that_is_no_file_refuses_every_seat(self, env, kind):
         _not_a_file(env["ledger"], kind, _codex_rounds(1))
 
-        seats = _request(env, ["codex_gate", "kimi_gate"])
+        seats = _request(env, ["codex_gate", "glm_gate"])
 
-        for seat in ("codex_gate", "kimi_gate"):
+        for seat in ("codex_gate", "glm_gate"):
             assert seats[seat]["status"] == "blocked", seats[seat]
             assert seats[seat]["reason"] == "round_ledger_unreadable"
             assert f"is not a regular file ({kind})" in seats[seat]["reason_detail"]
@@ -1097,7 +1097,7 @@ def _legacy_codex_fail(env, *, head: str = H1, blockers: int = 3, tag: str = "00
 
 def _backstop_passes(env) -> None:
     """PASSes on the current head written by the writer alone: the path without a request."""
-    for gate, tag in (("codex_gate", "02"), ("kimi_gate", "03")):
+    for gate, tag in (("codex_gate", "02"), ("glm_gate", "03")):
         _payload, landed = _write_result(env, gate, _verdict(env, gate, tag=tag))
         assert landed is True, gate
 
@@ -1108,15 +1108,15 @@ class TestTheOpenedLine:
         report = _legacy_codex_fail(env)
         env["ledger"].write_text("", encoding="utf-8")
 
-        seats = _request(env, ["codex_gate", "kimi_gate"])
+        seats = _request(env, ["codex_gate", "glm_gate"])
         overridden = _request(env, ["codex_gate"], override_b3="operator: try anyway")
 
-        for payload in (seats["codex_gate"], seats["kimi_gate"], overridden["codex_gate"]):
+        for payload in (seats["codex_gate"], seats["glm_gate"], overridden["codex_gate"]):
             assert payload["status"] == "blocked", payload
             assert payload["reason"] == "round_history_missing", payload
             assert f"first: {report.name}" in payload["reason_detail"]
             assert f'vnx review rounds open --pr {PR} --reason "..."' in payload["reason_detail"]
-        for seat in ("codex_gate", "kimi_gate"):
+        for seat in ("codex_gate", "glm_gate"):
             assert not (env["requests_dir"] / f"pr-{PR}-{seat}.json").exists(), "no lane is reached"
         assert _opened_lines(env["ledger"]) == []
 
@@ -1135,9 +1135,9 @@ class TestTheOpenedLine:
 
     def test_a_new_pr_is_opened_by_its_first_request_and_its_pass_counts(self, env, monkeypatch):
         """Codex blocker 2 (d): a PR without earlier reviews runs, and the door counts its PASS."""
-        seats = _request(env, ["codex_gate", "kimi_gate"])
+        seats = _request(env, ["codex_gate", "glm_gate"])
         assert {seat: payload["status"] for seat, payload in seats.items()} == {
-            "codex_gate": "requested", "kimi_gate": "requested",
+            "codex_gate": "requested", "glm_gate": "requested",
         }
         _backstop_passes(env)
 
@@ -1222,32 +1222,32 @@ class TestEarlierHistoryFailsClosed:
         import review_rounds
 
         evidence = _HISTORY_SOURCES[source](env)
-        seats = _request(env, ["codex_gate", "kimi_gate"], head_sha=NEW_HEAD)
+        seats = _request(env, ["codex_gate", "glm_gate"], head_sha=NEW_HEAD)
 
-        for seat in ("codex_gate", "kimi_gate"):
+        for seat in ("codex_gate", "glm_gate"):
             assert seats[seat]["status"] == "blocked", seats[seat]
             assert seats[seat]["reason"] == "round_history_missing", seats[seat]
             assert evidence in seats[seat]["reason_detail"]
             assert f'vnx review rounds open --pr {PR} --reason "..."' in seats[seat]["reason_detail"]
         assert _opened_lines(env["ledger"]) == [], "no opened line for a PR with history"
-        for gate, tag in (("codex_gate", "02"), ("kimi_gate", "03")):
+        for gate, tag in (("codex_gate", "02"), ("glm_gate", "03")):
             assert _write_result(env, gate, _verdict(env, gate, tag=tag, head=NEW_HEAD))[1] is True, gate
         assert _env_door(env, monkeypatch, head=NEW_HEAD)["verdict"] == "NO-GO", "two PASSes do not merge past it"
         assert evidence in review_rounds.prior_evidence(env["data_dir"], PR)
 
         assert _open_cli(env) == 0
         reopened_head = "8" * 40
-        reopened = _request(env, ["codex_gate", "kimi_gate"], head_sha=reopened_head)
+        reopened = _request(env, ["codex_gate", "glm_gate"], head_sha=reopened_head)
 
         assert {seat: payload["status"] for seat, payload in reopened.items()} == {
-            "codex_gate": "requested", "kimi_gate": "requested",
+            "codex_gate": "requested", "glm_gate": "requested",
         }
         assert [(line["basis"], line["source"], line["reason"]) for line in _opened_lines(env["ledger"])] == [
             ("attested", "operator", OPEN_REASON),
         ]
         # R1c: what was booked before the attested line counts for nothing, the PASSes included.
         assert _env_door(env, monkeypatch, head=NEW_HEAD)["verdict"] == "NO-GO"
-        for gate, tag in (("codex_gate", "04"), ("kimi_gate", "05")):
+        for gate, tag in (("codex_gate", "04"), ("glm_gate", "05")):
             assert _write_result(env, gate, _verdict(env, gate, tag=tag, head=reopened_head))[1] is True, gate
         assert _env_door(env, monkeypatch, head=reopened_head)["verdict"] == "GO", "the cap starts at zero from that line"
 
@@ -1274,12 +1274,12 @@ class TestEarlierHistoryFailsClosed:
         paths = {"headless": env["headless"], "results": env["results_dir"]}
         lines: List[Dict[str, Any]] = [_opened(PR), _opened(other)]
         for pr in (PR, other):
-            for at, (gate, tag) in enumerate((("codex_gate", "01"), ("kimi_gate", "02")), start=1):
+            for at, (gate, tag) in enumerate((("codex_gate", "01"), ("glm_gate", "02")), start=1):
                 lines.append(_line_for(_door_pass(paths, gate, tag=tag, pr=pr), at=at))
         _write_ledger(env["ledger"], lines, extra="not json at all\n")
         before = env["ledger"].read_bytes()
 
-        seats = _request(env, ["codex_gate", "kimi_gate"], pr=other)
+        seats = _request(env, ["codex_gate", "glm_gate"], pr=other)
         doors = [_env_door(env, monkeypatch, pr=pr) for pr in (PR, other)]
         opened = _open_cli(env, other)
         rebuilt = _rc(review_rounds_cli.main, ["rounds", "rebuild", "--pr", str(other), "--data-dir", str(env["data_dir"])])
@@ -1287,7 +1287,7 @@ class TestEarlierHistoryFailsClosed:
         assert env["ledger"].read_bytes() == before, "no line was removed, moved or rewritten"
         assert not (env["ledger"].parent / "rounds.ndjson.quarantine").exists()
         assert (opened, rebuilt) == (2, 2), "neither verb opens or rebuilds past an unreadable ledger"
-        for seat in ("codex_gate", "kimi_gate"):
+        for seat in ("codex_gate", "glm_gate"):
             assert seats[seat]["reason"] == "round_ledger_unreadable", seats[seat]
         for door_verdict in doors:
             assert door_verdict["verdict"] == "NO-GO", door_verdict["message"]
@@ -1424,7 +1424,7 @@ class TestReviewCliSpawnFailure:
 # R1c (OI-2180, OI-2185): a re-anchor, the opened boundary, one store per command
 # ---------------------------------------------------------------------------
 
-KIMI_ID = f"kimi-gate-pr{PR}-20261019100002"
+GLM_ID = f"glm-gate-pr{PR}-20261019100002"
 
 
 def _reanchor(env, monkeypatch, gate: str, *, new_head: str) -> int:
@@ -1452,27 +1452,27 @@ class TestAReanchorIsBooked:
     def test_a_reanchored_pass_gets_a_line_for_its_new_head_and_counts_at_the_door(self, env, monkeypatch):
         """OI-2180 (1). Red on 2b9da5c5: the re-anchored record was taken for a rewrite of the record
         it replaced, no line was booked for the new head, and two valid PASSes on it were NO-GO."""
-        _request(env, ["codex_gate", "kimi_gate"])
-        assert _write_result(env, "kimi_gate", _verdict(env, "kimi_gate", tag="02", dispatch_id=KIMI_ID))[1] is True
+        _request(env, ["codex_gate", "glm_gate"])
+        assert _write_result(env, "glm_gate", _verdict(env, "glm_gate", tag="02", dispatch_id=GLM_ID))[1] is True
         assert _write_result(env, "codex_gate", _verdict(env, "codex_gate", tag="03", head=NEW_HEAD))[1] is True
 
-        rc = _reanchor(env, monkeypatch, "kimi_gate", new_head=NEW_HEAD)
+        rc = _reanchor(env, monkeypatch, "glm_gate", new_head=NEW_HEAD)
         verdict = _env_door(env, monkeypatch, head=NEW_HEAD)
 
         assert rc == 0
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert _seat_lines(env["ledger"], "kimi_gate") == [(HEAD_SHA, ""), (NEW_HEAD, HEAD_SHA)]
+        assert _seat_lines(env["ledger"], "glm_gate") == [(HEAD_SHA, ""), (NEW_HEAD, HEAD_SHA)]
 
     def test_a_reanchored_codex_seat_verdict_is_no_second_round(self, env, monkeypatch):
         """The relocated verdict is the one already counted on its own head: its blockers count once."""
         import review_rounds
 
         _request(env, ["codex_gate"])
-        takeover = {"takeover": True, "takeover_from": "codex_gate", "dispatch_id": KIMI_ID}
-        fail = _verdict(env, "kimi_gate", tag="02", blocking=2, seat="codex_gate", **takeover)
-        assert _write_result(env, "kimi_gate", fail)[1] is True
+        takeover = {"takeover": True, "takeover_from": "codex_gate", "dispatch_id": GLM_ID}
+        fail = _verdict(env, "glm_gate", tag="02", blocking=2, seat="codex_gate", **takeover)
+        assert _write_result(env, "glm_gate", fail)[1] is True
 
-        assert _reanchor(env, monkeypatch, "kimi_gate", new_head=NEW_HEAD) == 0
+        assert _reanchor(env, monkeypatch, "glm_gate", new_head=NEW_HEAD) == 0
 
         assert _seat_lines(env["ledger"], "codex_gate") == [(HEAD_SHA, ""), (NEW_HEAD, HEAD_SHA)]
         ledger = review_rounds.read_ledger(env["ledger"])
@@ -1481,14 +1481,14 @@ class TestAReanchorIsBooked:
     def test_a_reanchor_of_a_verdict_the_ledger_does_not_count_is_refused(self, env, monkeypatch):
         """A verdict booked before an attested ``opened`` line is not counted; carrying it to a new head
         would make it count there. The write is refused and the record stays on its own head."""
-        assert _write_result(env, "kimi_gate", _verdict(env, "kimi_gate", tag="02", dispatch_id=KIMI_ID))[1] is True
+        assert _write_result(env, "glm_gate", _verdict(env, "glm_gate", tag="02", dispatch_id=GLM_ID))[1] is True
         assert _open_cli(env) == 0
 
-        rc = _reanchor(env, monkeypatch, "kimi_gate", new_head=NEW_HEAD)
+        rc = _reanchor(env, monkeypatch, "glm_gate", new_head=NEW_HEAD)
 
         assert rc == 20, "the guarded write refused"
-        assert _seat_lines(env["ledger"], "kimi_gate") == [(HEAD_SHA, "")]
-        record = json.loads((env["results_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+        assert _seat_lines(env["ledger"], "glm_gate") == [(HEAD_SHA, "")]
+        record = json.loads((env["results_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
         assert record["commit_sha"] == HEAD_SHA
 
 
@@ -1501,12 +1501,12 @@ class TestTheOpenedBoundary:
         assert _write_result(env, "codex_gate", _verdict(env, "codex_gate", tag="01", blocking=3))[1] is True
         assert _open_cli(env) == 0
 
-        seats = _request(env, ["codex_gate", "kimi_gate"])
+        seats = _request(env, ["codex_gate", "glm_gate"])
 
         assert {seat: payload["status"] for seat, payload in seats.items()} == {
-            "codex_gate": "requested", "kimi_gate": "requested",
+            "codex_gate": "requested", "glm_gate": "requested",
         }, "neither the cap nor the FAIL on this head is counted from before the line"
-        for gate, tag in (("codex_gate", "02"), ("kimi_gate", "03")):
+        for gate, tag in (("codex_gate", "02"), ("glm_gate", "03")):
             assert _write_result(env, gate, _verdict(env, gate, tag=tag))[1] is True, gate
         verdict = _env_door(env, monkeypatch)
         assert verdict["verdict"] == "GO", verdict["message"]
