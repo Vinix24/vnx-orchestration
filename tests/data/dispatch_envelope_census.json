@@ -2157,6 +2157,55 @@
       "symbol": "_AdapterResult"
     },
     {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 88,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_enforce_push_pr"
+    },
+    {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 89,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 123,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_only_untracked"
+    },
+    {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 129,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 130,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 142,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
+      "file": "tests/test_lane_publication_followups.py",
+      "line": 143,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
       "file": "tests/test_lane_report_collection.py",
       "line": 157,
       "mechanism": "direct-call",
@@ -3063,12 +3112,14 @@
     "dispatch_envelope::_envelope_outcome",
     "dispatch_envelope::_isolated_worktree",
     "dispatch_envelope::_lane_publish",
+    "dispatch_envelope::_only_untracked",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
     "dispatch_envelope::_receipts_file_for",
     "dispatch_envelope::_resolve_base_sha",
     "dispatch_envelope::_spawn_marker",
     "dispatch_envelope::_stamp_headless_start",
+    "dispatch_envelope::_unpublished_commits_fail",
     "dispatch_envelope::_verified_instruction",
     "dispatch_envelope::_work_then_govern",
     "dispatch_envelope::run_envelope",
