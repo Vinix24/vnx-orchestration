@@ -2,7 +2,7 @@
 
 ``test_review_stack_subscription_first.py`` pins the order (subscription
 reviewers first) and ``test_review_stack_execution.py`` pins how that order
-runs (kimi through ``vnx gate``, the merge door, codex at its limit, one request
+runs (glm through ``vnx gate``, the merge door, codex at its limit, one request
 per gate). Both build on the same throwaway project store and the same registry
 isolation, so the setup lives here once and the two files cannot drift apart.
 
@@ -51,9 +51,22 @@ def isolate_config_registry(monkeypatch):
     cr.set_default_project_id(None)
 
 
-def pin_kimi_era_review_config(monkeypatch):
-    """The stack, chain and deepseek model of every project until 2026-11-11 (mission-control still sets
-    them): a seat or takeover test written against that default keeps testing the mechanism."""
+def pin_codex_glm_review_config(monkeypatch):
+    """A two-seat stack (codex, glm), a takeover chain that walks codex, glm, claude, deepseek and the
+    ``deepseek-flash`` model, with no kimi anywhere (ADR-100 decision 5 refuses kimi as a seat). A seat or
+    takeover test that needs a second distinct working seat uses ``glm_gate`` in the slot kimi once held, and
+    keeps testing the mechanism."""
+    monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", "codex_gate,glm_gate")
+    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,glm_gate,claude_gate,deepseek_gate")
+    monkeypatch.setenv("VNX_DEEPSEEK_GATE_MODEL", "deepseek-flash")
+
+
+def pin_legacy_review_config(monkeypatch):
+    """The five-reviewer config of every project until 2026-11-11 (mission-control still sets it): stack
+    ``codex_gate,kimi_gate``, chain codex, kimi, claude, deepseek, and ``deepseek-flash``. For test files whose
+    records, chains and reachability facts name ``kimi_gate`` as a gate NAME and that never launch it: they pass
+    before and after the door refuses kimi as a seat (ADR-100 decision 5). A test that needs a working second
+    seat uses ``pin_codex_glm_review_config`` instead."""
     monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", "codex_gate,kimi_gate")
     monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,kimi_gate,claude_gate,deepseek_gate")
     monkeypatch.setenv("VNX_DEEPSEEK_GATE_MODEL", "deepseek-flash")

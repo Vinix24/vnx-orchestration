@@ -46,6 +46,7 @@ PROJECT = "proj-door"
 OTHER = "proj-other"
 CLI = REPO / "scripts" / "providers_cli.py"
 _K = "ki" + "mi"
+_G = "deepseek-harness"
 
 
 @pytest.fixture(autouse=True)
@@ -487,11 +488,13 @@ def _route_auto(tmp_path: Path, monkeypatch, capsys) -> str:
 
 def test_an_auto_spec_routes_past_a_switched_off_lane_and_names_the_skip(switch_file, store, tmp_path,
                                                                         monkeypatch, capsys):
-    write_switches(switch_file, global_={"deepseek": False})
+    """kimi is switched off beside deepseek: the router still lists it as the next cheap lane, and
+    the door refuses it as an unsandboxed lane (ADR-100 decision 5), so the walk must land on codex."""
+    write_switches(switch_file, global_={"deepseek": False, _K: False})
     out = _route_auto(tmp_path, monkeypatch, capsys)
 
     assert "provider:     deepseek-harness" not in out
-    assert "provider:     kimi" in out
+    assert "provider:     codex" in out
     assert (f"deepseek-harness unavailable (provider_switched_off: deepseek-harness family=deepseek "
             f"source=global scope={PROJECT} consumer=smart_router.lane_available") in out
 
@@ -514,34 +517,34 @@ def test_an_auto_spec_with_deepseek_and_kimi_off_lands_on_codex(switch_file, sto
 
 def test_after_switching_back_on_every_sink_accepts_the_next_call(switch_file, store, tmp_path,
                                                                  monkeypatch, capsys):
-    write_switches(switch_file, global_={_K: False})
+    write_switches(switch_file, global_={"deepseek": False})
     pd_dispatched: List[str] = []
     monkeypatch.setattr(provider_dispatch, "_check_constraints", lambda *a: None)
-    monkeypatch.setattr(provider_dispatch, "_dispatch_kimi", lambda args: pd_dispatched.append(args.dispatch_id) or 0)
+    monkeypatch.setattr(provider_dispatch, "_dispatch_deepseek_harness", lambda args: pd_dispatched.append(args.dispatch_id) or 0)
     monkeypatch.setattr(availability.shutil, "which", lambda name: f"/usr/local/bin/{name}")
-    env = {"VNX_PROJECT_ID": PROJECT}
-    spec = make_spec(tmp_path, provider=_K)
+    env = {"VNX_PROJECT_ID": PROJECT, "DEEPSEEK_API_KEY": "sk-test"}
+    spec = make_spec(tmp_path, provider=_G)
 
     # Off: every entry point refuses.
     assert Door().run(spec, dry_run=True) == 1
-    assert provider_dispatch.main(["--provider", _K, "--terminal-id", "T1", "--dispatch-id", "d-off",
+    assert provider_dispatch.main(["--provider", _G, "--terminal-id", "T1", "--dispatch-id", "d-off",
                                    "--instruction", "x"]) == provider_switch.EXIT_PROVIDER_SWITCHED_OFF
-    assert availability.lane_available(_K, env=env, state_dir=store)[0] is False
+    assert availability.lane_available(_G, env=env, state_dir=store)[0] is False
 
     # The refusal left no fact behind in any sink.
-    assert dispatch_cli._recent_blocking_rejection(_K, store) is None
-    assert availability.lane_cooldown_remaining(_K, state_dir=store) == 0.0
-    assert not provider_reachability.get(_K, state_dir=store).is_known_unreachable
+    assert dispatch_cli._recent_blocking_rejection(_G, store) is None
+    assert availability.lane_cooldown_remaining(_G, state_dir=store) == 0.0
+    assert not provider_reachability.get(_G, state_dir=store).is_known_unreachable
     assert not (store / "provider_reachability").exists()
 
     # On again: the next call proceeds at once.
-    write_switches(switch_file, global_={_K: True})
+    write_switches(switch_file, global_={"deepseek": True})
     door = Door()
     assert door.run(spec, dry_run=True) == 0 and door.reachability.called
-    assert provider_dispatch.main(["--provider", _K, "--terminal-id", "T1", "--dispatch-id", "d-on",
+    assert provider_dispatch.main(["--provider", _G, "--terminal-id", "T1", "--dispatch-id", "d-on",
                                    "--instruction", "x"]) == 0
     assert pd_dispatched == ["d-on"]
-    assert availability.lane_available(_K, env=env, state_dir=store) == (True, "available")
+    assert availability.lane_available(_G, env=env, state_dir=store) == (True, "available")
     capsys.readouterr()
 
 

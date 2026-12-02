@@ -41,7 +41,7 @@ from review_vendor import (
     resolve_builder_vendor,
     vendor_from_spec,
 )
-from review_stack_support import pin_kimi_era_review_config
+from review_stack_support import pin_codex_glm_review_config
 
 
 @pytest.fixture(autouse=True)
@@ -57,8 +57,8 @@ def _isolate_model_normalizer_caches(monkeypatch):
 
 
 _FRESH = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-_KIMI_WEEKLY_LIMIT = (
-    "governed kimi dispatch failed: Error code: 403 - You've reached your weekly (7-day) usage "
+_GLM_WEEKLY_LIMIT = (
+    "governed glm dispatch failed: Error code: 403 - You've reached your weekly (7-day) usage "
     "limit. Your quota will reset when the current 7-day window ends"
 )
 _CLAUDE_EXHAUSTED = "claude seat: Error code: 403 - {'error': {'type': 'access_terminated_error'}}"
@@ -189,7 +189,7 @@ def store(tmp_path, monkeypatch):
     for key in ("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "VNX_OVERRIDE_REVIEW_GATE_TAKEOVER_CHAIN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(project_root)
-    pin_kimi_era_review_config(monkeypatch)
+    pin_codex_glm_review_config(monkeypatch)
     return {"data_dir": data_dir, "requests": state_dir / "review_gates" / "requests",
             "results": state_dir / "review_gates" / "results"}
 
@@ -218,34 +218,34 @@ def _record(requests: Path, pr: int, gate: str) -> dict:
 
 
 class TestVendorRuleInTheWalk:
-    def test_deepseek_built_head_with_kimi_out_gets_claude_not_deepseek(self, store):
-        """The #2168 shape: kimi at its weekly limit, the head built by deepseek-v4-pro."""
+    def test_deepseek_built_head_with_glm_out_gets_claude_not_deepseek(self, store):
+        """The #2168 shape: glm at its weekly limit, the head built by deepseek-v4-pro."""
         pr = 2168
         _write_spec(store["data_dir"], "dlv-c089a8e32893-r5",
                     {"provider": "deepseek-harness", "model": "deepseek-v4-pro"})
-        _exhausted(store["results"], pr, "kimi_gate", _KIMI_WEEKLY_LIMIT)
+        _exhausted(store["results"], pr, "glm_gate", _GLM_WEEKLY_LIMIT)
 
-        seat = _request(pr, ["kimi_gate"], "dlv-c089a8e32893-r5")["requested"][0]
+        seat = _request(pr, ["glm_gate"], "dlv-c089a8e32893-r5")["requested"][0]
 
         assert seat["gate"] == "claude_gate"
-        assert seat["seat"] == "kimi_gate"
-        assert seat["takeover_from"] == "kimi_gate"
+        assert seat["seat"] == "glm_gate"
+        assert seat["takeover_from"] == "glm_gate"
         assert seat["builder_vendor"]["vendor"] == "deepseek"
         assert seat["builder_vendor"]["rule"] == RULE_APPLIED
-        assert _record(store["requests"], pr, "claude_gate")["takeover_from"] == "kimi_gate"
+        assert _record(store["requests"], pr, "claude_gate")["takeover_from"] == "glm_gate"
         assert not (store["requests"] / f"pr-{pr}-deepseek_gate.json").exists()
 
-    def test_claude_built_head_with_kimi_out_gets_deepseek_not_claude(self, store):
+    def test_claude_built_head_with_glm_out_gets_deepseek_not_claude(self, store):
         pr = 2201
         _write_spec(store["data_dir"], "dlv-claude-built", {"provider": "claude", "model": "sonnet"})
-        _exhausted(store["results"], pr, "kimi_gate", _KIMI_WEEKLY_LIMIT)
+        _exhausted(store["results"], pr, "glm_gate", _GLM_WEEKLY_LIMIT)
 
-        seat = _request(pr, ["kimi_gate"], "dlv-claude-built")["requested"][0]
+        seat = _request(pr, ["glm_gate"], "dlv-claude-built")["requested"][0]
 
         assert seat["gate"] == "deepseek_gate"
         assert seat["takeover_from"] == "claude_gate"
         assert seat["takeover_reason"] == MODEL_MATCH_REASON
-        assert [hop["gate"] for hop in seat["takeover_path"]] == ["kimi_gate", "claude_gate"]
+        assert [hop["gate"] for hop in seat["takeover_path"]] == ["glm_gate", "claude_gate"]
         assert "a reviewer never runs the model that built the head" in seat["failure_reason"]
         assert not (store["requests"] / f"pr-{pr}-claude_gate.json").exists()
         on_disk = _record(store["requests"], pr, "deepseek_gate")
@@ -254,12 +254,12 @@ class TestVendorRuleInTheWalk:
 
     def test_unknown_builder_vendor_applies_no_rule_and_says_so(self, store):
         pr = 2202
-        _exhausted(store["results"], pr, "kimi_gate", _KIMI_WEEKLY_LIMIT)
+        _exhausted(store["results"], pr, "glm_gate", _GLM_WEEKLY_LIMIT)
 
-        seat = _request(pr, ["kimi_gate"], "dlv-no-spec-anywhere")["requested"][0]
+        seat = _request(pr, ["glm_gate"], "dlv-no-spec-anywhere")["requested"][0]
 
         assert seat["gate"] == "claude_gate"
-        assert seat["takeover_from"] == "kimi_gate"
+        assert seat["takeover_from"] == "glm_gate"
         assert seat["builder_vendor"]["rule"] == RULE_NOT_APPLIED
         assert seat["builder_vendor"]["vendor"] is None
         assert "no dispatch-spec.json for dlv-no-spec-anywhere" in seat["builder_vendor"]["reason"]
@@ -268,23 +268,23 @@ class TestVendorRuleInTheWalk:
     def test_a_contradictory_spec_applies_no_rule(self, store):
         pr = 2203
         _write_spec(store["data_dir"], "dlv-mixed", {"provider": "claude", "model": "kimi"})
-        _exhausted(store["results"], pr, "kimi_gate", _KIMI_WEEKLY_LIMIT)
+        _exhausted(store["results"], pr, "glm_gate", _GLM_WEEKLY_LIMIT)
 
-        seat = _request(pr, ["kimi_gate"], "dlv-mixed")["requested"][0]
+        seat = _request(pr, ["glm_gate"], "dlv-mixed")["requested"][0]
 
         assert seat["gate"] == "claude_gate"
         assert seat["builder_vendor"]["rule"] == RULE_NOT_APPLIED
         assert "contradicts" in seat["builder_vendor"]["reason"]
 
     def test_first_choice_of_the_builders_vendor_is_passed_over(self, store, monkeypatch):
-        """A codex-built head: the codex seat's own gate is codex, so kimi reads it."""
+        """A codex-built head: the codex seat's own gate is codex, so glm reads it."""
         monkeypatch.setenv("VNX_REVIEW_SAME_MODEL_GATES", "")
         pr = 2204
         _write_spec(store["data_dir"], "dlv-codex-built", {"provider": "codex", "model": gate_lane_contract.gate_model("codex_gate")})
 
         seat = _request(pr, ["codex_gate"], "dlv-codex-built")["requested"][0]
 
-        assert seat["gate"] == "kimi_gate"
+        assert seat["gate"] == "glm_gate"
         assert seat["seat"] == "codex_gate"
         assert seat["takeover_from"] == "codex_gate"
         assert seat["takeover_reason"] == MODEL_MATCH_REASON
@@ -293,13 +293,13 @@ class TestVendorRuleInTheWalk:
     def test_only_same_vendor_reviewers_left_ends_unfilled_never_on_deepseek(self, store):
         pr = 2205
         _write_spec(store["data_dir"], "dlv-ds-built", {"provider": "deepseek-harness", "model": "deepseek-flash"})
-        _exhausted(store["results"], pr, "kimi_gate", _KIMI_WEEKLY_LIMIT)
+        _exhausted(store["results"], pr, "glm_gate", _GLM_WEEKLY_LIMIT)
         _exhausted(store["results"], pr, "claude_gate", _CLAUDE_EXHAUSTED)
 
-        seat = _request(pr, ["kimi_gate"], "dlv-ds-built")["requested"][0]
+        seat = _request(pr, ["glm_gate"], "dlv-ds-built")["requested"][0]
 
         assert seat["status"] == "chain_exhausted"
-        assert [hop["gate"] for hop in seat["takeover_path"]] == ["kimi_gate", "claude_gate", "deepseek_gate"]
+        assert [hop["gate"] for hop in seat["takeover_path"]] == ["glm_gate", "claude_gate", "deepseek_gate"]
         assert seat["takeover_path"][-1]["reason"] == MODEL_MATCH_REASON
         assert not (store["requests"] / f"pr-{pr}-deepseek_gate.json").exists()
 
@@ -320,8 +320,8 @@ class TestVendorRuleInTheWalk:
         pr = 2207
         _write_spec(store["data_dir"], "dlv-ds-built-2", {"provider": "deepseek-harness", "model": "deepseek-v4-pro"})
 
-        seats = _request(pr, ["codex_gate", "kimi_gate"], "dlv-ds-built-2")["requested"]
+        seats = _request(pr, ["codex_gate", "glm_gate"], "dlv-ds-built-2")["requested"]
 
-        assert [seat["gate"] for seat in seats] == ["codex_gate", "kimi_gate"]
+        assert [seat["gate"] for seat in seats] == ["codex_gate", "glm_gate"]
         assert all("takeover" not in seat for seat in seats)
         assert all(seat["builder_vendor"]["vendor"] == "deepseek" for seat in seats)

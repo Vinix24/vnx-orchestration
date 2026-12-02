@@ -240,7 +240,7 @@ class TestOverwriteGuardIsHeadScoped:
 # ---------------------------------------------------------------------------
 
 
-_CHAIN = {"codex_gate": "kimi_gate"}
+_CHAIN = {"codex_gate": "glm_gate"}
 
 
 class _StubHandler(GateRequestHandlerMixin):
@@ -327,7 +327,7 @@ class TestTakeoverWalkIsHeadScoped:
 
         payload = _seat(handler)
 
-        assert handler.dispatched == ["kimi_gate"]
+        assert handler.dispatched == ["glm_gate"]
         assert payload["takeover"] is True
         assert payload["takeover_from"] == "codex_gate"
 
@@ -344,7 +344,7 @@ class TestTakeoverWalkIsHeadScoped:
 
         payload = _seat(handler)
 
-        assert handler.dispatched == ["kimi_gate"]
+        assert handler.dispatched == ["glm_gate"]
         assert payload["takeover"] is True
 
     def test_head_sha_is_not_resolved_when_there_is_no_prior_result(self, tmp_path, monkeypatch):

@@ -127,16 +127,16 @@ def no_reachability_fact(env) -> bool:
 # ---------------------------------------------------------------------------
 
 def test_run_refuses_a_switched_off_harness_gate_before_any_dispatch(env, dispatcher):
-    set_switches(kimi=False)
+    set_switches(glm=False)
     dispatcher["behaviour"] = lambda dispatch_id: pytest.fail("the harness lane was dispatched")
 
-    result = runner(env).run(gate="kimi_gate", request_payload=payload("kimi_gate"), pr_number=PR)
+    result = runner(env).run(gate="glm_gate", request_payload=payload("glm_gate"), pr_number=PR)
 
     assert result["status"] == "not_executable" and result["reason"] == SWITCHED_OFF
-    assert "family=kimi" in result["reason_detail"] and "consumer=gate_runner" in result["reason_detail"]
+    assert "family=glm" in result["reason_detail"] and "consumer=gate_runner" in result["reason_detail"]
     assert dispatcher["calls"] == [] and dispatcher["fetched"] == []
-    assert result_record(env, "kimi_gate")["reason"] == SWITCHED_OFF
-    request = json.loads((env["requests_dir"] / f"pr-{PR}-kimi_gate.json").read_text(encoding="utf-8"))
+    assert result_record(env, "glm_gate")["reason"] == SWITCHED_OFF
+    request = json.loads((env["requests_dir"] / f"pr-{PR}-glm_gate.json").read_text(encoding="utf-8"))
     assert request["status"] == "not_executable" and "started_at" not in request
     assert no_reachability_fact(env)
 
@@ -152,12 +152,12 @@ def test_run_refuses_a_switched_off_path_binary_gate_without_popen(env, popen, m
 
 
 def test_run_lets_an_allowed_harness_gate_through(env, dispatcher):
-    set_switches(kimi=True)
+    set_switches(glm=True)
     dispatcher["behaviour"] = lambda dispatch_id: (
         "Reviewed.\n```json\n" + json.dumps({"verdict": "pass", "findings": [], "residual_risk": None}) + "\n```\n"
     )
 
-    result = runner(env).run(gate="kimi_gate", request_payload=payload("kimi_gate"), pr_number=PR)
+    result = runner(env).run(gate="glm_gate", request_payload=payload("glm_gate"), pr_number=PR)
 
     assert len(dispatcher["calls"]) == 1
     assert result["status"] != "not_executable"
@@ -245,26 +245,26 @@ def test_codex_is_never_refused_by_layer_one(env):
 def _lane_refused(dispatch_id: str) -> str:
     raise RuntimeError(
         f"no report for {dispatch_id} (rc={provider_switch.EXIT_PROVIDER_SWITCHED_OFF}): stdout:  | "
-        "stderr: provider_switched_off: kimi family=kimi source=global scope=runner-test "
+        "stderr: provider_switched_off: glm family=glm source=global scope=runner-test "
         "consumer=provider_dispatch reason='insufficient balance'"
     )
 
 
 def test_lane_exit_provider_switched_off_is_booked_as_the_switch_not_a_dispatch_error(env, dispatcher):
-    """kimi was on when run() decided, the lane refused it (exit 4). The refusal is not a
+    """glm was on when run() decided, the lane refused it (exit 4). The refusal is not a
     harness_lane_dispatch_error, so the operator's reason text ("insufficient balance") is never
     read as a quota refusal and never becomes a reachability fact."""
-    set_switches(kimi=True)
+    set_switches(glm=True)
     dispatcher["behaviour"] = _lane_refused
 
-    result = runner(env).run(gate="kimi_gate", request_payload=payload("kimi_gate"), pr_number=PR)
+    result = runner(env).run(gate="glm_gate", request_payload=payload("glm_gate"), pr_number=PR)
 
     assert len(dispatcher["calls"]) == 1
     assert result["status"] == "not_executable" and result["reason"] == SWITCHED_OFF
     assert f"rc={provider_switch.EXIT_PROVIDER_SWITCHED_OFF}" in result["reason_detail"]
-    record = result_record(env, "kimi_gate")
+    record = result_record(env, "glm_gate")
     assert record["reason"] == SWITCHED_OFF and "reason_before_classification" not in record
-    assert provider_reachability.get("kimi", state_dir=env["state_dir"]).state.value == "unmeasured"
+    assert provider_reachability.get("glm", state_dir=env["state_dir"]).state.value == "unmeasured"
     assert no_reachability_fact(env)
 
 
@@ -278,22 +278,22 @@ def test_a_lane_refusal_raised_with_its_argv_books_the_switch_without_the_diff(e
     """A ``CalledProcessError`` carries the lane's argv, the diff under review included. The
     refusal is still booked as the switch, and ``reason_detail`` names the exception and the exit
     code but never the argv: the quota words in the diff never reach the record (#2060)."""
-    set_switches(kimi=True)
-    request = {**payload("kimi_gate"), "prompt": f"Review the PR diff below.\n{DIFF_UNDER_REVIEW}"}
+    set_switches(glm=True)
+    request = {**payload("glm_gate"), "prompt": f"Review the PR diff below.\n{DIFF_UNDER_REVIEW}"}
 
     def refused_with_argv(dispatch_id):
         raise subprocess.CalledProcessError(
             provider_switch.EXIT_PROVIDER_SWITCHED_OFF,
-            ["python3", "/repo/scripts/lib/provider_dispatch.py", "--provider", "kimi",
+            ["python3", "/repo/scripts/lib/provider_dispatch.py", "--provider", "glm",
              "--dispatch-id", dispatch_id, "--instruction", request["prompt"], "--no-auto-commit"],
         )
 
     dispatcher["behaviour"] = refused_with_argv
 
-    result = runner(env).run(gate="kimi_gate", request_payload=request, pr_number=PR)
+    result = runner(env).run(gate="glm_gate", request_payload=request, pr_number=PR)
 
     assert result["status"] == "not_executable" and result["reason"] == SWITCHED_OFF
-    record = result_record(env, "kimi_gate")
+    record = result_record(env, "glm_gate")
     for detail in (result["reason_detail"], record["reason_detail"]):
         assert "insufficient balance" not in detail and "diff --git" not in detail
         assert "--instruction" not in detail
@@ -303,29 +303,29 @@ def test_a_lane_refusal_raised_with_its_argv_books_the_switch_without_the_diff(e
 
 
 def test_any_other_lane_exit_stays_a_dispatch_error(env, dispatcher):
-    set_switches(kimi=True)
+    set_switches(glm=True)
 
     def crashed(dispatch_id):
         raise RuntimeError(f"no report for {dispatch_id} (rc=1): stdout: boom | stderr: ")
 
     dispatcher["behaviour"] = crashed
 
-    result = runner(env).run(gate="kimi_gate", request_payload=payload("kimi_gate"), pr_number=PR)
+    result = runner(env).run(gate="glm_gate", request_payload=payload("glm_gate"), pr_number=PR)
 
     assert result["status"] == "unavailable" and result["reason"] == "harness_lane_dispatch_error"
 
 
 def test_a_lane_report_that_names_the_refusal_is_booked_as_the_switch(env, dispatcher):
-    set_switches(kimi=True)
+    set_switches(glm=True)
     dispatcher["behaviour"] = lambda dispatch_id: (
         "---\n"
         f"dispatch_id: {dispatch_id}\n"
-        "failure_reason: \"provider_switched_off: kimi family=kimi source=global\"\n"
+        "failure_reason: \"provider_switched_off: glm family=glm source=global\"\n"
         "exit_code: 4\n"
         "---\n\nThe provider switch refused the call.\n"
     )
 
-    result = runner(env).run(gate="kimi_gate", request_payload=payload("kimi_gate"), pr_number=PR)
+    result = runner(env).run(gate="glm_gate", request_payload=payload("glm_gate"), pr_number=PR)
 
     assert result["status"] == "not_executable" and result["reason"] == SWITCHED_OFF
     assert no_reachability_fact(env)

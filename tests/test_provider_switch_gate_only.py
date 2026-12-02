@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -113,14 +114,14 @@ def run_gate(harness, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=60)
 
 
-@pytest.mark.parametrize("short,gate", [("kimi", "kimi_gate"), ("kimi_gate", "kimi_gate"), ("glm", "glm_gate")])
+@pytest.mark.parametrize("short,gate", [("glm", "glm_gate"), ("glm_gate", "glm_gate")])
 def test_only_a_switched_off_gate_refuses_before_anything_runs(harness, short, gate):
-    switch_off(harness, "kimi", "glm")
+    switch_off(harness, "glm")
 
     result = run_gate(harness, PR, "--only", short)
 
     assert result.returncode == 4, result.stderr
-    assert f"'{gate}' is switched off by the provider switch" in result.stderr
+    assert re.search(rf"'{gate}' is (switched off|refused) by the provider switch", result.stderr), result.stderr
     assert f"provider_switched_off: {gate} family=" in result.stderr
     assert "consumer=vnx gate --only" in result.stderr
     assert not harness["capture"].exists(), "review_gate_manager ran for a switched-off gate"
@@ -149,7 +150,7 @@ def test_only_codex_is_never_refused(harness):
 def test_only_with_an_unreadable_switch_file_refuses_a_switchable_gate(harness):
     write_switch(harness, "{broken")
 
-    result = run_gate(harness, PR, "--only", "kimi")
+    result = run_gate(harness, PR, "--only", "glm")
 
     assert result.returncode == 4
     assert "source=unreadable" in result.stderr
@@ -174,18 +175,18 @@ def test_only_a_switched_off_gate_records_its_refusal_in_the_gate_audit_ledger(h
     """ADR-005: the refusal is a gate decision, so it is a GATE-9 line in
     gate_execution_audit.ndjson, written by gate_recorder.write_skip_rationale, before the
     command returns 4."""
-    switch_off(harness, "kimi")
+    switch_off(harness, "glm")
 
-    result = run_gate(harness, PR, "--only", "kimi")
+    result = run_gate(harness, PR, "--only", "glm")
 
     assert result.returncode == 4, result.stderr
     [record] = audit_records(harness)
     assert record["event_type"] == "gate_skip_rationale"
-    assert record["gate"] == "kimi_gate"
+    assert record["gate"] == "glm_gate"
     assert record["pr_id"] == PR
     assert record["reason"] == "provider_switched_off"
     detail = record["reason_detail"]
-    assert detail.startswith("provider_switched_off: kimi_gate family=kimi ")
+    assert detail.startswith("provider_switched_off: glm_gate family=glm ")
     assert "source=global" in detail and "scope=global" in detail
     assert "consumer=vnx gate --only" in detail
     assert "reason='tegoed'" in detail
@@ -207,13 +208,13 @@ def test_only_an_allowed_gate_writes_no_refusal_line(harness):
 
 def test_only_a_refusal_that_cannot_be_recorded_returns_1_and_launches_nothing(harness):
     """An unrecorded decision never reads as an ordinary switch refusal (exit 4)."""
-    switch_off(harness, "kimi")
+    switch_off(harness, "glm")
     harness["audit"].mkdir()  # the ledger path is a directory: the append fails
 
-    result = run_gate(harness, PR, "--only", "kimi")
+    result = run_gate(harness, PR, "--only", "glm")
 
     assert result.returncode == 1
-    assert "'kimi_gate' is switched off by the provider switch" in result.stderr
+    assert re.search(r"'glm_gate' is (switched off|refused) by the provider switch", result.stderr), result.stderr
     assert "Could not record the refusal in the gate audit ledger" in result.stderr
     assert not harness["capture"].exists()
     assert not harness["gh_log"].exists()
