@@ -1,16 +1,16 @@
-"""End to end: a ``kimi_gate`` obligation the door declares is fulfilled by the
+"""End to end: a ``glm_gate`` obligation the door declares is fulfilled by the
 obligation runner, with complete evidence (track ``provider-agnostic-review-lane``, P7).
 
 Three real parts run together, only the provider edge is faked:
 
 1. the door: ``_resolve_gate_via_router`` + ``_register_gate_obligation`` on a
-   project whose review stack puts kimi in the primary seat;
+   project whose review stack puts glm in the primary seat;
 2. the obligation runner: ``fulfill_obligation`` through its real launch guard,
    evidence decision and booking;
 3. the review-gate manager and GateRunner: the real harness-lane path, with the
    governed dispatcher replaced by a fake lane that returns a report.
 
-No kimi process, no network, no ``gh``. The expected gate is read from the stack
+No glm process, no network, no ``gh``. The expected gate is read from the stack
 the test configures, never typed as the answer to a question the door should
 decide (the same rule as ``tests/test_gate_obligation_follows_review_stack.py``).
 """
@@ -31,8 +31,8 @@ from dispatch_spec import DispatchSpec, ValidatedSpec
 from gate_obligations import STATUS_FULFILLED, STATUS_NOT_EXECUTABLE, STATUS_PENDING
 from gate_status import has_complete_evidence, is_pass
 
-KIMI_STACK = "kimi_gate,glm_gate"
-DISPATCH_ID = "dlv-p7-kimi-e2e"
+GLM_STACK = "glm_gate,deepseek_gate"
+DISPATCH_ID = "dlv-p7-glm-e2e"
 OWNER_REPO = "example-owner/example-repo"
 
 _DIFF = (
@@ -61,7 +61,7 @@ def _clean_config_registry(monkeypatch):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", KIMI_STACK)
+    monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", GLM_STACK)
     monkeypatch.setenv("VNX_OVERRIDE_CI_GATE_REQUIRED", "0")
     return build_project_store(tmp_path, monkeypatch)
 
@@ -132,20 +132,20 @@ def _declared_and_fulfilled(env) -> tuple[Path, Dict[str, Any]]:
     return path, outcome
 
 
-class TestTheDoorDeclaresAKimiObligation:
-    def test_a_kimi_primary_stack_declares_kimi_gate(self, env):
+class TestTheDoorDeclaresAGlmObligation:
+    def test_a_glm_primary_stack_declares_glm_gate(self, env):
         record = _read(_door_declares(env["state_dir"]))
 
-        assert record["gate"] == "kimi_gate", (
-            f"stack {KIMI_STACK!r} puts kimi in the primary seat, the door declared {record['gate']!r}"
+        assert record["gate"] == "glm_gate", (
+            f"stack {GLM_STACK!r} puts glm in the primary seat, the door declared {record['gate']!r}"
         )
         assert record["status"] == STATUS_PENDING
         assert record["dispatch_id"] == DISPATCH_ID
 
-    def test_kimi_behind_codex_is_not_declared_the_door_declares_one_seat(self, env, monkeypatch):
-        """Measured on main: a stack with codex first declares codex only, so kimi
+    def test_glm_behind_codex_is_not_declared_the_door_declares_one_seat(self, env, monkeypatch):
+        """Measured on main: a stack with codex first declares codex only, so glm
         is never an obligation there. This pins the one-obligation-per-dispatch fact."""
-        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,kimi_gate")
+        monkeypatch.setenv("VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,glm_gate")
 
         record = _read(_door_declares(env["state_dir"]))
 
@@ -157,19 +157,19 @@ class TestTheRunnerFulfilsItWithCompleteEvidence:
         path, outcome = _declared_and_fulfilled(env)
 
         assert outcome["action"] == STATUS_FULFILLED, outcome
-        assert outcome["gate"] == "kimi_gate"
+        assert outcome["gate"] == "glm_gate"
         stored = _read(path)
         assert stored["status"] == STATUS_FULFILLED
         assert stored["attempts"] == 1
-        assert [c["provider"] for c in lane] == ["kimi"], "the fake lane was reached exactly once, as kimi"
+        assert [c["provider"] for c in lane] == ["glm-harness"], "the fake lane was reached exactly once, as glm-harness"
 
     def test_the_result_record_carries_the_complete_evidence(self, env, lane, runner_edges):
         _declared_and_fulfilled(env)
 
-        result_path = env["results_dir"] / f"pr-{PR}-kimi_gate.json"
+        result_path = env["results_dir"] / f"pr-{PR}-glm_gate.json"
         result = _read(result_path)
         assert result["status"] == "completed"
-        assert result["provider"] == "kimi"
+        assert result["provider"] == "glm-harness"
         assert result["commit_sha"] == HEAD_SHA, "a verdict is about ONE commit: the PR head"
         assert result["contract_hash"], "an empty contract_hash never satisfies the merge door"
         assert result["report_path"] and Path(result["report_path"]).is_file()
@@ -180,7 +180,7 @@ class TestTheRunnerFulfilsItWithCompleteEvidence:
     def test_the_obligation_points_at_that_result(self, env, lane, runner_edges):
         path, outcome = _declared_and_fulfilled(env)
 
-        result_path = env["results_dir"] / f"pr-{PR}-kimi_gate.json"
+        result_path = env["results_dir"] / f"pr-{PR}-glm_gate.json"
         assert outcome["result_path"] == str(result_path)
         assert _read(path)["result_path"] == str(result_path)
 
@@ -189,7 +189,7 @@ class TestAGateThatCouldNotRunDoesNotFulfil:
     def test_a_lane_that_fails_leaves_the_obligation_unfulfilled(self, env, lane, runner_edges, monkeypatch):
         def broken_factory(data_dir, timeout_seconds, **kw):
             def dispatch(provider, model, instruction, dispatch_id):
-                raise RuntimeError("kimi lane down")
+                raise RuntimeError("glm lane down")
             return dispatch
 
         monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", broken_factory)
@@ -198,7 +198,7 @@ class TestAGateThatCouldNotRunDoesNotFulfil:
 
         assert outcome["action"] != STATUS_FULFILLED, outcome
         assert _read(path)["status"] != STATUS_FULFILLED
-        result_path = env["results_dir"] / f"pr-{PR}-kimi_gate.json"
+        result_path = env["results_dir"] / f"pr-{PR}-glm_gate.json"
         if result_path.exists():
             assert not has_complete_evidence(_read(result_path))
             assert not is_pass(_read(result_path))[0]
@@ -212,7 +212,7 @@ class TestAGateThatCouldNotRunDoesNotFulfil:
 
         def run_then_leave_not_executable(self, **kw):
             out = real(self, **kw)
-            result_file = self._result_path("kimi_gate", kw["pr_number"])
+            result_file = self._result_path("glm_gate", kw["pr_number"])
             record = json.loads(result_file.read_text(encoding="utf-8"))
             record.update(status=STATUS_NOT_EXECUTABLE, reason="gate_not_subprocess_routable")
             result_file.write_text(json.dumps(record), encoding="utf-8")
@@ -236,7 +236,7 @@ class TestAGateThatCouldNotRunDoesNotFulfil:
 def test_evidence_with_a_broken_field_stays_incomplete(env, lane, runner_edges, field, value):
     """Fail-closed: a result whose evidence field is missing, None, blank or malformed is not complete."""
     _declared_and_fulfilled(env)
-    record = _read(env["results_dir"] / f"pr-{PR}-kimi_gate.json")
+    record = _read(env["results_dir"] / f"pr-{PR}-glm_gate.json")
     assert has_complete_evidence(record), "precondition: the booked result is complete"
 
     if value == "missing":
@@ -250,7 +250,7 @@ def test_evidence_with_a_broken_field_stays_incomplete(env, lane, runner_edges, 
 @pytest.mark.parametrize("status", [None, "", "unknown_status", "unavailable", "in_flight", 7])
 def test_a_result_without_a_decided_status_is_not_complete(env, lane, runner_edges, status):
     _declared_and_fulfilled(env)
-    record = _read(env["results_dir"] / f"pr-{PR}-kimi_gate.json")
+    record = _read(env["results_dir"] / f"pr-{PR}-glm_gate.json")
     record["status"] = status
 
     assert not has_complete_evidence(record)

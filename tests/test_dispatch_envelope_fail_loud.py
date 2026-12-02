@@ -257,11 +257,11 @@ def test_dispatch_cli_prints_provider_lane_error_on_failure(tmp_path, capsys):
         report_path=None,
         receipt_path=None,
         completion_text="",
-        error="provider=kimi returned an empty completion with returncode=0 — "
+        error="provider=glm-harness returned an empty completion with returncode=0 — "
               "refusing to report a silent empty success",
     )
 
-    spec_file = _make_spec_file(tmp_path, provider="kimi", target_slot="T1")
+    spec_file = _make_spec_file(tmp_path, provider="glm-harness", target_slot="T1")
 
     with patch("dispatch_cli.build_runtime_snapshot", return_value=_clean_snapshot()), \
          patch("dispatch_cli.run_envelope_plan", return_value=failing_result):

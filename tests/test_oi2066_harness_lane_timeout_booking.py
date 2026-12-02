@@ -38,7 +38,6 @@ import config_registry
 import config_runtime
 import gate_runner
 import glm_gate
-import kimi_gate
 import plan_gate_panel
 import vnx_paths
 from gate_request_handler import GateRequestHandlerMixin
@@ -109,7 +108,7 @@ def gate_dirs(tmp_path, monkeypatch, isolated_config):
     # branch exists on no remote, so keep the run hermetic.
     monkeypatch.setattr(gate_runner, "fetch_branch", lambda *a, **kw: None)
     monkeypatch.setattr("gate_worktree.fetch_branch", lambda *a, **kw: None)
-    monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
+    monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
     monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
     return {"state": state, "reports": reports, "results": state / "review_gates" / "results"}
 
@@ -193,7 +192,7 @@ class TestDispatcherTimeoutIsBookedAsTimeout:
         def raise_timeout(call, timeout_seconds):
             raise subprocess.TimeoutExpired(_provider_dispatch_argv(call), timeout_seconds)
 
-        result, on_disk, calls = _run(gate_dirs, monkeypatch, "kimi_gate", raise_timeout, diff=diff)
+        result, on_disk, calls = _run(gate_dirs, monkeypatch, "glm_gate", raise_timeout, diff=diff)
 
         # The argv really carried the diff, quota fixtures included.
         assert QUOTA_PHRASE_A in calls[0]["instruction"]
@@ -210,12 +209,12 @@ class TestDispatcherTimeoutIsBookedAsTimeout:
             assert record["timeout_seconds"] == 1500
 
         assert result["reason_detail"] == (
-            "harness lane kimi_gate exceeded 1500 s (diff 163,891 chars): TimeoutExpired: "
+            "harness lane glm_gate exceeded 1500 s (diff 163,891 chars): TimeoutExpired: "
             "provider_dispatch.py timed out after 1560 s, the outer timeout (60 s above "
             "the lane deadline)"
         )
         # 15-10 wrote a 513 KB result file.
-        result_file = gate_dirs["results"] / "pr-2058-kimi_gate.json"
+        result_file = gate_dirs["results"] / "pr-2058-glm_gate.json"
         assert result_file.stat().st_size < 10_000
 
     def test_the_dispatcher_got_the_resolved_deadline_and_the_margin(self, gate_dirs, monkeypatch):
@@ -235,7 +234,7 @@ class TestDispatcherTimeoutIsBookedAsTimeout:
             raise subprocess.TimeoutExpired(_provider_dispatch_argv(call), timeout_seconds)
 
         _result, on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", raise_timeout, diff=_pr2058_shaped_diff(),
+            gate_dirs, monkeypatch, "glm_gate", raise_timeout, diff=_pr2058_shaped_diff(),
         )
         assert GateRequestHandlerMixin._classify_review_seat_failure(None, on_disk) == "no_response"
 
@@ -249,7 +248,7 @@ class TestDispatcherTimeoutIsBookedAsTimeout:
             )
 
         result, on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", raise_runtime, diff=_pr2058_shaped_diff(),
+            gate_dirs, monkeypatch, "glm_gate", raise_runtime, diff=_pr2058_shaped_diff(),
         )
         for record in (result, on_disk):
             assert record["reason"] == "harness_lane_dispatch_error"
@@ -301,7 +300,7 @@ _DEEPSEEK_402 = f"[quota_or_auth] provider=deepseek msg=API Error: 402 {QUOTA_PH
 
 class TestLaneDeadlineIsBookedAsTimeout:
     def test_a_report_stopped_by_the_lane_deadline_books_timeout(self, gate_dirs, monkeypatch):
-        """kimi's shape: the drainer killed the run at its total deadline and
+        """glm's shape: the drainer killed the run at its total deadline and
         said so (deadline_exceeded + deadline_seconds); its 'total deadline Ns
         exceeded' also became the report's failure_reason. Before OI-2066 this
         booked harness_lane_no_model_response."""
@@ -310,14 +309,14 @@ class TestLaneDeadlineIsBookedAsTimeout:
             deadline_exceeded="true", deadline_seconds=900.0,
         )
         result, on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", lambda *_: report, diff=_SMALL_DIFF,
+            gate_dirs, monkeypatch, "glm_gate", lambda *_: report, diff=_SMALL_DIFF,
         )
         for record in (result, on_disk):
             assert record["reason"] == "timeout"
             assert record["status"] == "unavailable"
             assert record["timeout_seconds"] == 900
         assert result["reason_detail"] == (
-            f"harness lane kimi_gate exceeded 900 s (diff {len(_SMALL_DIFF.strip())} chars): "
+            f"harness lane glm_gate exceeded 900 s (diff {len(_SMALL_DIFF.strip())} chars): "
             "the lane reported its own deadline of 900 s stopped the run; it ran 900 s "
             "(report exit_code=1)"
         )
@@ -354,7 +353,7 @@ class TestLaneDeadlineIsBookedAsTimeout:
             deadline_exceeded="true", deadline_seconds=600.0,
         )
         result, _on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", lambda *_: report, diff=_SMALL_DIFF,
+            gate_dirs, monkeypatch, "glm_gate", lambda *_: report, diff=_SMALL_DIFF,
         )
         assert result["reason"] == "timeout"
         assert "deadline of 600 s" in result["reason_detail"]
@@ -419,10 +418,10 @@ class TestDurationIsNotADeadlineSignal:
         kill is not a timeout."""
         report = _lane_report(
             exit_code=1, duration=4.2,
-            failure_reason="[quota_or_auth] provider=kimi msg=Error code: 403",
+            failure_reason="[quota_or_auth] provider=glm-harness msg=Error code: 403",
         )
         result, _on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", lambda *_: report, diff=_SMALL_DIFF,
+            gate_dirs, monkeypatch, "glm_gate", lambda *_: report, diff=_SMALL_DIFF,
         )
         assert result["reason"] != "timeout"
         assert result["status"] == "unavailable"
@@ -431,7 +430,7 @@ class TestDurationIsNotADeadlineSignal:
         """OI-1753 is unchanged too."""
         report = _lane_report(exit_code=1, duration=31.0, body="API Error: 500\n")
         result, _on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", lambda *_: report, diff=_SMALL_DIFF,
+            gate_dirs, monkeypatch, "glm_gate", lambda *_: report, diff=_SMALL_DIFF,
         )
         assert result["reason"] == "harness_lane_exit_nonzero"
 
@@ -442,7 +441,7 @@ class TestDurationIsNotADeadlineSignal:
         )
         report = _lane_report(exit_code=0, duration=899.9, body=body)
         result, on_disk, _calls = _run(
-            gate_dirs, monkeypatch, "kimi_gate", lambda *_: report, diff=_SMALL_DIFF,
+            gate_dirs, monkeypatch, "glm_gate", lambda *_: report, diff=_SMALL_DIFF,
         )
         assert result["status"] == "completed", result.get("reason_detail")
         # The success record carries the applied deadline too.
@@ -487,7 +486,7 @@ class TestChildEnvironment:
 
         runner = GateRunner(state_dir=gate_dirs["state"], reports_dir=gate_dirs["reports"])
         result = runner.run(
-            gate="kimi_gate", request_payload=_payload("kimi_gate", 2058, gate_dirs["reports"]),
+            gate="glm_gate", request_payload=_payload("glm_gate", 2058, gate_dirs["reports"]),
             pr_number=2058,
         )
 
@@ -518,7 +517,7 @@ class TestPanelsAreUnchanged:
 
         monkeypatch.setattr(plan_gate_panel.subprocess, "run", fake_run)
         dispatcher = plan_gate_panel._make_default_dispatcher(str(tmp_path), 900, role=role)
-        assert dispatcher("kimi", "kimi-k3", "review this plan", "plan-gate-oi2066-1") == "ok"
+        assert dispatcher("glm-harness", "glm-5.2", "review this plan", "plan-gate-oi2066-1") == "ok"
 
         expected = dict(os.environ)
         expected["VNX_DATA_DIR"] = str(plan_gate_panel._resolve_data_dir(str(tmp_path)))
@@ -563,7 +562,7 @@ def _standalone_timeout(call_args):
     )
 
 
-@pytest.mark.parametrize("module", [kimi_gate, glm_gate], ids=["kimi_gate", "glm_gate"])
+@pytest.mark.parametrize("module", [glm_gate], ids=["glm_gate"])
 class TestStandaloneGates:
     def test_the_deadline_is_resolved_for_the_diff(self, module, tmp_path, monkeypatch, isolated_config):
         record, timeout, deadline = _standalone(

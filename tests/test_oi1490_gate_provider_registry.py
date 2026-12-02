@@ -126,7 +126,6 @@ def _run_harness(gate_dirs, monkeypatch, gate: str, report_text: str, pr_number:
 
 
 @pytest.mark.parametrize("gate,provider", [
-    ("kimi_gate", "kimi"),
     ("glm_gate", "glm-harness"),
 ])
 def test_a_harness_lane_gate_delegates_to_the_governed_dispatcher(
@@ -175,10 +174,10 @@ def test_a_harness_lane_run_never_consults_path(gate_dirs, monkeypatch):
     """Migrated from the invented-binary audit-trail test for C6 step 1.
 
     The old assertion pinned what the refusal writer logged when this runner
-    could not drive kimi_gate. Now kimi_gate/glm_gate are harness-lane: their
-    provider string ("kimi"/"glm-harness") is a lane identifier the governed
+    could not drive glm_gate. Now glm_gate is harness-lane: its
+    provider string ("glm-harness") is a lane identifier the governed
     dispatcher routes on, not a PATH binary. A PATH lookup on it is exactly
-    the OI-1490 mistake again (shutil.which("kimi_gate")), so the runner must
+    the OI-1490 mistake again (shutil.which("glm_gate")), so the runner must
     never call shutil.which for these gates.
     """
     monkeypatch.setattr(
@@ -189,7 +188,7 @@ def test_a_harness_lane_run_never_consults_path(gate_dirs, monkeypatch):
     )
 
     result, _calls, _report_path = _run_harness(
-        gate_dirs, monkeypatch, "kimi_gate",
+        gate_dirs, monkeypatch, "glm_gate",
         report_text=(
             "Review complete.\nNo blocking findings.\nApproved.\n\n"
             "```json\n"
@@ -490,17 +489,17 @@ def _classify(gate: str):
     return _P()._classify_unavailable(gate)
 
 
-def test_request_time_kimi_is_not_a_missing_binary():
-    """The caller passed binary_name="kimi_gate.py" — not a binary, never was,
+def test_request_time_glm_is_not_a_missing_binary():
+    """The caller passed binary_name="glm_gate.py" — not a binary, never was,
     so the lookup could only fail and the gate could only be booked
     provider_not_installed.
 
-    C6 step 1 note: kimi_gate is now harness-lane, so the detail names the
+    C6 step 1 note: glm_gate is now harness-lane, so the detail names the
     lane ("harness-lane") instead of the runner file. The invariant that
     matters is unchanged: this is still never a PATH lookup on an invented
     binary name.
     """
-    reason, detail = _classify("kimi_gate")
+    reason, detail = _classify("glm_gate")
 
     assert reason != "provider_not_installed"
     assert reason == "gate_runner_missing"
