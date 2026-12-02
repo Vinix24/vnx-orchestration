@@ -30,7 +30,7 @@ import gate_lane_contract
 import gate_runner
 from gate_runner import GateRunner
 from gate_status import has_complete_evidence, is_pass
-from review_seat_support import open_pr_in_ledger
+from review_seat_support import file_record_as, open_pr_in_ledger
 
 TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
@@ -129,7 +129,7 @@ def _run_standalone(module, gate: str, tmp_path, monkeypatch, *, diff: str, repo
     return rc, record, results_dir
 
 
-@pytest.fixture(params=["glm_gate", "kimi_gate"])
+@pytest.fixture(params=["glm_gate"])
 def standalone_gate(request, monkeypatch):
     monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
     monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
@@ -252,7 +252,6 @@ def test_full_peer_pass_is_the_way_out_of_a_partial_review(tmp_path, monkeypatch
     monkeypatch.delenv("VNX_GLM_GATE_MODEL", raising=False)
     monkeypatch.delenv("VNX_KIMI_GATE_MODEL", raising=False)
     import glm_gate
-    import kimi_gate
 
     _rc, glm_record, results_dir = _run_standalone(
         glm_gate, "glm_gate", tmp_path, monkeypatch, diff=BIG_DIFF, report=PASS_REPORT, pr="1917",
@@ -260,12 +259,15 @@ def test_full_peer_pass_is_the_way_out_of_a_partial_review(tmp_path, monkeypatch
     assert glm_record["status"] == "partial_review"
     assert _merge_door(results_dir, "1917", "glm_gate")["verdict"] == "NO-GO"
 
-    _run_standalone(
-        kimi_gate, "kimi_gate", tmp_path, monkeypatch, diff=SMALL_DIFF, report=PASS_REPORT, pr="1917",
+    # The peer's full pass: a complete single-shot pass of the same head, filed as deepseek_gate's record
+    # (kimi is no review seat, ADR-100 decision 5, so it cannot be the peer).
+    _, peer, _ = _run_standalone(
+        glm_gate, "glm_gate", tmp_path / "peer", monkeypatch, diff=SMALL_DIFF, report=PASS_REPORT, pr="1917",
     )
+    file_record_as(results_dir, peer, "deepseek_gate")
     verdict = _merge_door(results_dir, "1917", "glm_gate")
     assert verdict["verdict"] == "GO", verdict["message"]
-    assert verdict["evidence_gate"] == "kimi_gate"
+    assert verdict["evidence_gate"] == "deepseek_gate"
 
 
 # --- Harness lane through gate_runner (the path PR #1915 actually took)

@@ -9,13 +9,13 @@ the vnx-dev store ``state/review_gates/results/``:
     same branch + commit_sha, no takeover claim.
   - ``pr-1818-codex_gate.json`` status=unavailable (usage limit), empty
     contract_hash/report_path.
-  - ``pr-1818-kimi_gate.json``  status=not_executable,
+  - ``pr-1818-deepseek_gate.json``  status=not_executable,
     reason='gate_not_subprocess_routable', empty contract_hash/report_path,
     ``takeover: true`` with ``takeover_path`` naming ``codex_gate``.
 
 The merge door refused with::
 
-    overname-route voor codex_gate: kimi_gate resultaat mist contract_hash
+    overname-route voor codex_gate: deepseek_gate resultaat mist contract_hash
     en/of report_path: bewijs onvolledig
 
 A fully proven pass existed on the exact head, and a record that only says
@@ -89,14 +89,14 @@ def _declared_unavailable(**overrides) -> dict:
 
 
 def _kimi_not_executable(**overrides) -> dict:
-    """pr-1818-kimi_gate.json as measured: a takeover claim carrying no verdict.
+    """pr-1818-deepseek_gate.json as measured: a takeover claim carrying no verdict.
 
     ``not_executable`` is terminal (the chain finally classified this lane as
     unable to run) but is neither pass nor fail — the record says something
     about the runner's routing, never about the code.
     """
     data = {
-        "gate": "kimi_gate",
+        "gate": "deepseek_gate",
         "pr_id": PR_ID,
         "status": "not_executable",
         "reason": "gate_not_subprocess_routable",
@@ -155,7 +155,7 @@ class TestSuccessorWithoutVerdictDoesNotDisplaceSigner:
         results_dir = tmp_path / "results"
         report = _report_file(tmp_path)
         _write_result(results_dir, "codex_gate", _declared_unavailable())
-        _write_result(results_dir, "kimi_gate", _kimi_not_executable())
+        _write_result(results_dir, "deepseek_gate", _kimi_not_executable())
         _write_result(results_dir, "glm_gate", _glm_pass(report))
 
         verdict = _check(results_dir)
@@ -176,7 +176,7 @@ class TestSuccessorWithoutVerdictDoesNotDisplaceSigner:
         _write_result(results_dir, "codex_gate", _declared_unavailable())
         _write_result(
             results_dir,
-            "kimi_gate",
+            "deepseek_gate",
             _kimi_not_executable(status="unavailable", reason="exit_nonzero"),
         )
         _write_result(results_dir, "glm_gate", _glm_pass(report))
@@ -192,7 +192,7 @@ class TestSuccessorWithoutVerdictDoesNotDisplaceSigner:
         'resultaat mist contract_hash', which describes a botched attempt."""
         results_dir = tmp_path / "results"
         _write_result(results_dir, "codex_gate", _declared_unavailable())
-        _write_result(results_dir, "kimi_gate", _kimi_not_executable())
+        _write_result(results_dir, "deepseek_gate", _kimi_not_executable())
 
         verdict = _check(results_dir)
 
@@ -216,7 +216,7 @@ class TestRealRejectionStillBlocks:
         _write_result(results_dir, "codex_gate", _declared_unavailable())
         _write_result(
             results_dir,
-            "kimi_gate",
+            "deepseek_gate",
             _kimi_not_executable(
                 status="fail",
                 reason="verdict",
@@ -231,7 +231,7 @@ class TestRealRejectionStillBlocks:
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
         assert "overname-route voor codex_gate" in verdict["message"]
-        assert "kimi_gate" in verdict["message"]
+        assert "deepseek_gate" in verdict["message"]
 
     def test_decided_pass_successor_still_takes_over(self, tmp_path):
         """The OI-1576 route itself is untouched: a successor that rendered a
@@ -242,7 +242,7 @@ class TestRealRejectionStillBlocks:
         _write_result(results_dir, "codex_gate", _declared_unavailable())
         _write_result(
             results_dir,
-            "kimi_gate",
+            "deepseek_gate",
             _kimi_not_executable(
                 status="pass",
                 reason="verdict",
@@ -255,7 +255,7 @@ class TestRealRejectionStillBlocks:
         verdict = _check(results_dir)
 
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert verdict["evidence_gate"] == "kimi_gate"
+        assert verdict["evidence_gate"] == "deepseek_gate"
         assert "bewezen via overname" in verdict["message"]
 
     def test_decided_pass_without_evidence_still_blocks(self, tmp_path):
@@ -266,7 +266,7 @@ class TestRealRejectionStillBlocks:
         report = _report_file(tmp_path)
         _write_result(results_dir, "codex_gate", _declared_unavailable())
         _write_result(
-            results_dir, "kimi_gate", _kimi_not_executable(status="pass", reason="verdict")
+            results_dir, "deepseek_gate", _kimi_not_executable(status="pass", reason="verdict")
         )
         _write_result(results_dir, "glm_gate", _glm_pass(report))
 
@@ -301,7 +301,7 @@ class TestDeclaredGateWithOwnVerdictUnchanged:
         )
         _write_result(
             results_dir,
-            "kimi_gate",
+            "deepseek_gate",
             _kimi_not_executable(
                 status="fail",
                 reason="verdict",
@@ -316,8 +316,8 @@ class TestDeclaredGateWithOwnVerdictUnchanged:
         assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate"}
         assert "evidence_gate" not in verdict
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert verdict["review_seats"]["blocking"] == ["kimi_gate"]
-        assert "kimi_gate" in verdict["message"] and "blokkeert" in verdict["message"]
+        assert verdict["review_seats"]["blocking"] == ["deepseek_gate"]
+        assert "deepseek_gate" in verdict["message"] and "blokkeert" in verdict["message"]
 
     def test_declared_fail_stands_on_its_own(self, tmp_path):
         """Symmetric: a declared gate that rejected the head is never rescued by
@@ -337,7 +337,7 @@ class TestDeclaredGateWithOwnVerdictUnchanged:
                 blocking_findings=[{"title": "real rejection"}],
             ),
         )
-        _write_result(results_dir, "kimi_gate", _kimi_not_executable())
+        _write_result(results_dir, "deepseek_gate", _kimi_not_executable())
         _write_result(results_dir, "glm_gate", _glm_pass(report))
 
         verdict = _check(results_dir)
