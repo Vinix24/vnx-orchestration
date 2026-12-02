@@ -125,6 +125,40 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result):
+    """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
+    and opens the PR; enforce_pr_exists then finds both in place (a worker that already
+    pushed the same sha is not an error). Returns (result, state); state is None when the
+    publication was rejected, and "pushed" after a real publication so that
+    enforce_pr_exists never runs its own, untrusted push. Only states that hold commits
+    are published."""
+    if state not in ("committed", "pushed"):
+        return result, state
+    from lane_publication import publish  # noqa: PLC0415
+    from pr_enforcement import _normalize_work_ref  # noqa: PLC0415
+    published = publish(
+        dispatch_id=dispatch_id, wt_path=wt_path, repo_root=repo_root,
+        ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
+    )
+    if not published.ok:
+        logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
+                       dispatch_id, published.reason, published.detail)
+        return _AdapterResult(
+            returncode=1, completion_text=result.completion_text, status="failure",
+            token_usage=result.token_usage, error=f"{published.reason}: {published.detail}".rstrip(": "),
+            session_id=result.session_id, model=result.model,
+        ), None
+    if published.detail and published.detail != "nothing_to_publish":
+        logger.warning("envelope: lane publication fallback dispatch=%s: %s", dispatch_id, published.detail)
+        result = _AdapterResult(
+            returncode=result.returncode,
+            completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}",
+            status=result.status, token_usage=result.token_usage, error=result.error,
+            session_id=result.session_id, model=result.model,
+        )
+    return result, ("pushed" if published.detail != "nothing_to_publish" else state)
+
+
 def _enforce_push_pr(
     *,
     dispatch_id: str,
@@ -202,9 +236,7 @@ def _enforce_push_pr(
         from dispatch_worktree_isolation import (  # noqa: PLC0415
             read_worktree_base_sha,
         )
-        base_sha, _claim_reason = read_worktree_base_sha(
-            dispatch_id, project_root=repo_root
-        )
+        base_sha, _claim_reason = read_worktree_base_sha(dispatch_id, project_root=repo_root)
         if base_sha is None:
             # Claim unavailable (stubbed allocator in tests, or pre-L3 claim).
             # Fall back to the explicit base_ref, LOUDLY — never silently guess.
@@ -226,14 +258,14 @@ def _enforce_push_pr(
             wt=wt_path, expected_branch=branch, dispatch_id=dispatch_id,
         )
         if effective_branch != branch:
-            logger.info(
-                "envelope: PR-enforcement branch resolved dispatch=%s expected=%r "
-                "actual=%r (OI-1372)",
-                dispatch_id, branch, effective_branch,
-            )
+            logger.info("envelope: PR-enforcement branch resolved dispatch=%s expected=%r actual=%r (OI-1372)",
+                        dispatch_id, branch, effective_branch)
         state = classify_path(
             wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
         )
+        result, state = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result)
+        if state is None:
+            return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
         pr_result = enforce_pr_exists(
             dispatch_id=dispatch_id,

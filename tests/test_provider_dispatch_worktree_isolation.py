@@ -1503,3 +1503,11 @@ class TestProviderBaseRefThreading:
         assert exit_code == 1
         assert spawn_called == [], "spawn_codex must NOT run when base_ref is unresolvable"
         assert not (local / ".vnx-data" / "worktrees" / "dispatch-oi1176-bad-ref").exists()
+
+
+@pytest.fixture(autouse=True)
+def _lane_publication_out_of_scope():
+    """These tests stub the worktree; lane publication has its own real-git tests."""
+    from lane_publication import PublishOutcome
+    with patch("lane_publication.publish", return_value=PublishOutcome(True, detail="nothing_to_publish")):
+        yield

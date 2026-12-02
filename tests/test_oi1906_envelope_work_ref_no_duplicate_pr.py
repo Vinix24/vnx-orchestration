@@ -15,6 +15,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+import pytest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
@@ -133,3 +134,11 @@ def test_work_ref_without_open_pr_creates_exactly_one_pr_for_work_ref(tmp_path):
         else mock_create.call_args.kwargs.get("branch")
     assert created == REAL_PR_BRANCH
     assert LOCAL_NAME not in _remote_branches(local)
+
+
+@pytest.fixture(autouse=True)
+def _lane_publication_out_of_scope():
+    """These tests stub the worktree; lane publication has its own real-git tests."""
+    from lane_publication import PublishOutcome
+    with patch("lane_publication.publish", return_value=PublishOutcome(True, detail="nothing_to_publish")):
+        yield

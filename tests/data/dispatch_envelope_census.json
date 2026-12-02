@@ -2143,6 +2143,20 @@
       "symbol": "ProviderAdapter.run"
     },
     {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 211,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_enforce_push_pr"
+    },
+    {
+      "file": "tests/test_lane_trusted_publication.py",
+      "line": 212,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
       "file": "tests/test_oi1372_pr_enforcement_branch_resolution.py",
       "line": 144,
       "mechanism": "direct-call",
@@ -3012,6 +3026,7 @@
     "dispatch_envelope::_enforce_push_pr",
     "dispatch_envelope::_envelope_outcome",
     "dispatch_envelope::_isolated_worktree",
+    "dispatch_envelope::_lane_publish",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
     "dispatch_envelope::_receipts_file_for",
