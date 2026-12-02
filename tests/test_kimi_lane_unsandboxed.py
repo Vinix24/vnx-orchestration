@@ -23,7 +23,7 @@ for _p in (str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")):
         sys.path.insert(0, _p)
 
 import config_registry as cr
-from review_stack_support import pin_kimi_era_review_config
+from review_stack_support import pin_legacy_review_config
 
 HEAD = "c" * 40
 PR = 7411
@@ -121,7 +121,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(review_gate_manager, "emit_governance_receipt", lambda event, **f: None)
     monkeypatch.setattr(gate_recorder, "emit_governance_receipt", lambda event, **f: None)
     monkeypatch.setattr(gate_recorder, "publish_forge_check_run", lambda payload, **kw: None)
-    pin_kimi_era_review_config(monkeypatch)
+    pin_legacy_review_config(monkeypatch)
     return {"state_dir": state_dir, "reports_dir": reports_dir, "results_dir": state_dir / "review_gates" / "results"}
 
 
