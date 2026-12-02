@@ -4,15 +4,17 @@ The builder only commits. After the worker exits the lane pins the worktree HEAD
 pushes that sha with an explicit refspec through *trusted git*, and opens or
 updates the PR through ``gh_pr_ensure.ensure_pr``. Title and body are lane-owned
 (an auto title and a body naming the dispatch id): PR metadata written by the
-worker (``.vnx/pr/*``) is never read; ingesting it is a follow-up item.
+worker (``.vnx/pr/*``) is never read; taking the title from the pinned commit is a follow-up item.
 
 Trusted git: the push runs from a lane-owned bare repository whose object store
 is the worktree's common dir (``objects/info/alternates``). Git therefore reads no
 configuration of the project's repository (no ``core.hooksPath``,
-``credential.helper``, ``url.*.insteadOf`` or ``remote.*.url`` from the worktree or
-common dir), only the operator's global configuration. ``core.hooksPath`` is
-additionally pointed at an empty lane-owned directory, and the remote URL is read
-raw (no ``insteadOf`` applied) from the project root and passed explicitly.
+``credential.helper`` or ``url.*.insteadOf`` from the worktree or common dir), only the
+operator's global configuration. ``core.hooksPath`` is additionally pointed at an empty
+lane-owned directory. The push target is not read here at all: the envelope captures the raw
+remote URL (``read_remote_url``, no ``insteadOf`` applied) BEFORE the worker starts and passes
+it in, because a worktree shares ``remote.origin.url`` with the project through the common dir
+and the worker could rewrite it.
 
 BILLING SAFETY: No Anthropic SDK. CLI-only (git/gh via subprocess).
 """
@@ -25,6 +27,7 @@ import re
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -68,32 +71,52 @@ def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
     return None
 
 
-def trusted_push(*, wt_path: Path, repo_root: Path, sha: str, ref: str) -> Optional[str]:
-    """Push ``<sha>:refs/heads/<ref>``; return an error string, or None on success."""
-    if not _REF_RE.match(ref) or ".." in ref or ref.endswith(".lock"):
-        return f"invalid_ref: {ref!r}"
-    # Raw read: no insteadOf applied, taken from the project root's own config.
-    url_proc = _git("config", "--local", "--get", "remote.origin.url", cwd=repo_root)
-    url = url_proc.stdout.strip()
-    if url_proc.returncode != 0 or not url or url.startswith("-"):
-        return "remote_url_unresolved"
+def read_remote_url(repo_root: Path) -> Optional[str]:
+    """Raw ``remote.origin.url`` (no insteadOf) of the project root; None when unusable.
+
+    Call this BEFORE the worker starts: the worker shares this config through the common dir.
+    """
+    proc = _git("config", "--local", "--get", "remote.origin.url", cwd=repo_root)
+    url = proc.stdout.strip()
+    if proc.returncode != 0 or not url or url.startswith("-"):
+        return None
+    return url
+
+
+@contextmanager
+def _trusted_bare(wt_path: Path):
+    """Yield ``(env, hooks, tmp, error)``: a lane-owned bare repo borrowing the worktree's objects."""
     common = _git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=wt_path)
     if common.returncode != 0:
-        return "git_common_dir_unresolved"
+        yield None, None, None, "git_common_dir_unresolved"
+        return
     with tempfile.TemporaryDirectory(prefix="vnx-lane-push-") as tmp:
         bare, hooks = Path(tmp) / "git", Path(tmp) / "hooks"
         hooks.mkdir()
         if _git("init", "--bare", "-q", f"--template={hooks}", str(bare), cwd=tmp).returncode != 0:
-            return "trusted_git_init_failed"
+            yield None, None, None, "trusted_git_init_failed"
+            return
         alt = bare / "objects" / "info"
         alt.mkdir(parents=True, exist_ok=True)
         (alt / "alternates").write_text(str(Path(common.stdout.strip()) / "objects") + "\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_SSH_COMMAND"}
         env["GIT_DIR"] = str(bare)
+        yield env, hooks, tmp, None
+
+
+def trusted_push(*, wt_path: Path, sha: str, ref: str, remote_url: Optional[str]) -> Optional[str]:
+    """Push ``<sha>:refs/heads/<ref>`` to *remote_url*; return an error string, or None on success."""
+    if not _REF_RE.match(ref) or ".." in ref or ref.endswith(".lock"):
+        return f"invalid_ref: {ref!r}"
+    if not remote_url or remote_url.startswith("-"):
+        return "remote_url_unresolved"
+    with _trusted_bare(wt_path) as (env, hooks, tmp, error):
+        if error:
+            return error
         try:
             proc = subprocess.run(
                 ["git", "-c", f"core.hooksPath={hooks}", "-c", "protocol.ext.allow=never",
-                 "push", "--no-verify", url, f"{sha}:refs/heads/{ref}"],
+                 "push", "--no-verify", remote_url, f"{sha}:refs/heads/{ref}"],
                 cwd=tmp, env=env, capture_output=True, text=True, timeout=PUSH_TIMEOUT_S,
             )
         except subprocess.TimeoutExpired:
@@ -119,6 +142,7 @@ def publish(**kwargs) -> PublishOutcome:
 def _publish(
     *, dispatch_id: str, wt_path: Path, repo_root: Path, ref: str,
     base_sha: Optional[str] = None, draft: bool = False,
+    remote_url: Optional[str] = None, skip_pr: bool = False,
 ) -> PublishOutcome:
     head = _git("rev-parse", "HEAD", cwd=wt_path)
     sha = head.stdout.strip()
@@ -129,9 +153,11 @@ def _publish(
     reason = check_pinned_tree(wt_path, sha)
     if reason:
         return PublishOutcome(False, reason, sha=sha)
-    err = trusted_push(wt_path=wt_path, repo_root=repo_root, sha=sha, ref=ref)
+    err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
         return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err)
+    if skip_pr:
+        return PublishOutcome(True, sha=sha, detail="pr_skipped")
     title = f"dispatch({dispatch_id}): auto-created by VNX envelope lane"
     body = f"Opened by the VNX lane for dispatch `{dispatch_id}`."
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)

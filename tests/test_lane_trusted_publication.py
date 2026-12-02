@@ -62,6 +62,8 @@ def ok_pr(*a, **k):
 
 
 def run(env, **kw):
+    if "remote_url" not in kw:
+        kw["remote_url"] = lp.read_remote_url(env["repo"])
     return lp.publish(dispatch_id=DID, wt_path=env["wt"], repo_root=env["repo"],
                       ref=f"dispatch/{DID}", base_sha=env["base"], **kw)
 
@@ -85,7 +87,8 @@ def fake_ensure(ref, root, **k):
 builtins.open, os.open = spy_open, spy_osopen
 with patch("lane_publication.ensure_pr", side_effect=fake_ensure):
     out = lp.publish(dispatch_id=sys.argv[3], wt_path=wt, repo_root=Path(sys.argv[4]),
-                     ref="dispatch/" + sys.argv[3], base_sha=sys.argv[5])
+                     ref="dispatch/" + sys.argv[3], base_sha=sys.argv[5],
+                     remote_url=lp.read_remote_url(Path(sys.argv[4])))
 builtins.open, os.open = real_open, real_osopen
 print(json.dumps({"ok": out.ok, "pr": out.pr_number, "title": seen.get("title"), "body": seen.get("body"),
                   "kwargs": sorted(seen), "touched": [p for p in opened if "/.vnx/pr" in p]}))
@@ -225,12 +228,13 @@ def test_push_failure_and_bad_ref_stay_visible(env):
     with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
         out = run(env)
     assert not out.ok and out.reason == "lane_push_failed" and m.call_count == 0
-    assert lp.trusted_push(wt_path=env["wt"], repo_root=env["repo"], sha="0" * 40, ref="../x")
+    assert lp.trusted_push(wt_path=env["wt"], sha="0" * 40, ref="../x", remote_url="x")
 
 
 def test_nothing_ahead_of_base_is_not_published(env):
     out = lp.publish(dispatch_id=DID, wt_path=env["wt"], repo_root=env["repo"],
-                     ref=f"dispatch/{DID}", base_sha=git(env["wt"], "rev-parse", "HEAD"))
+                     ref=f"dispatch/{DID}", base_sha=git(env["wt"], "rev-parse", "HEAD"),
+                     remote_url=lp.read_remote_url(env["repo"]))
     assert out.ok and out.detail == "nothing_to_publish" and remote_sha(env) == ""
 
 
@@ -277,9 +281,10 @@ def test_no_untrusted_push_after_the_lane_publication(env, outcome, state, statu
     (OSError("no git"), "lane_git_os_error"),
 ])
 def test_git_timeout_and_os_error_are_a_failed_publication(env, error, reason):
+    url = lp.read_remote_url(env["repo"])
     with patch("lane_publication._git", side_effect=error):
-        out = run(env)
+        out = run(env, remote_url=url)
     assert not out.ok and out.reason == reason
-    res, enforce_mock, push_mock = enforce(env, git_error=error)
+    res, enforce_mock, push_mock = enforce(env, git_error=error)  # the url is captured before the patch
     assert res.status == "failure" and reason in res.error
     assert enforce_mock.call_count == 0 and push_mock.call_count == 0
