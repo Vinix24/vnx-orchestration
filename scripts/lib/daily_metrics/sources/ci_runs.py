@@ -32,6 +32,10 @@ RERUN_HORIZON_DAYS = 30
 OPEN_TEST_REASONS = {"source_missing", "source_invalid", "junit_unreadable", "retry_history_unavailable"}
 REASON_PRIORITY = ("rate_limited", "call_budget_exhausted", "source_invalid", "source_missing")
 
+# ADR-097 section 1 amendment (M9): only a record that says gate == "local" may carry a
+# string invocation key as run_id and a null run_attempt. A GitHub record stays strict.
+LOCAL_GATE = "local"
+
 def positive(value):
     return type(value) is int and value > 0
 
@@ -51,6 +55,10 @@ def supersedes(new, old):
     """A successor never loses a known field, and an unresolved one must add evidence."""
     had = {name for name in FIELDS if old[name]["value"] is not None}
     has = {name for name in FIELDS if new[name]["value"] is not None}
+    if new.get("gate") == LOCAL_GATE and old.get("gate") == LOCAL_GATE:
+        # Local records always keep queue/critical path unknown, so actions_open never clears:
+        # the successor is accepted exactly when its known fields strictly extend the old ones.
+        return had < has
     if not retryable(old) or not had <= has:
         return False
     return not retryable(new) or (not actions_open(new) and (actions_open(old) or had < has))
@@ -62,7 +70,15 @@ def validate_record(record):
     resolve_central_data_dir(record.get("project_id"))
     if not re.fullmatch(REPOSITORY, str(record.get("repository", ""))):
         raise ValueError("invalid repository")
-    if not all(positive(record.get(k)) for k in ("run_id", "run_attempt")):
+    gate = record.get("gate")
+    if gate not in (None, "github", LOCAL_GATE):
+        raise ValueError("unknown gate")
+    if gate == LOCAL_GATE:
+        key = record.get("run_id")
+        if (not isinstance(key, str) or not key.strip() or record.get("run_attempt") is not None
+                or record.get("run_attempt_unknown_reason") != "local_gate_unmapped"):
+            raise ValueError("unresolved local gate identity")
+    elif not all(positive(record.get(k)) for k in ("run_id", "run_attempt")):
         raise ValueError("unresolved attempt identity")
     if record.get("pr_id") is None:
         if record.get("pr_id_unknown_reason") not in {"source_missing", "source_invalid"}:

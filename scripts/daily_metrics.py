@@ -300,7 +300,9 @@ def _run_daily(args: argparse.Namespace) -> int:
         if not acquired:
             print("skipped: locked")
             return EXIT_OK
-        collect_mod.collect_ci_runs(project_id, now, _state_dir(args, project_id))
+        github_result = collect_mod.collect_ci_runs(project_id, now, _state_dir(args, project_id))
+        collect_mod.collect_local_gate_runs(project_id, now, _state_dir(args, project_id),
+                                            github_result=github_result)
         _collect_window(store, project_id, now)
         failures = _run_daily_commands(args, project_id, now, store)
         for failure in failures:

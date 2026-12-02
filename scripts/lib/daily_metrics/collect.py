@@ -285,3 +285,35 @@ def collect_ci_runs(project_id, now, state_dir, *, project_root=None, runner=Non
             result["beacon_error"] = str(beacon_error)
     print(json.dumps({"ci_runs": result}), file=sys.stderr)
     return result
+
+
+def collect_local_gate_runs(project_id, now, state_dir, *, github_result=None, project_root=None):
+    """Isolated nightly writer for a project whose PR gate is local (ADR-097 M9).
+
+    Runs next to ``collect_ci_runs``; the shared ``ci_runs`` beacon carries both results
+    (the GitHub one as written, the local one under ``local_gate``). A failure is a beacon,
+    never an exception, so the other metrics continue.
+    """
+    from daily_metrics.sources.local_gate_runs import LOCAL_GATE_PROJECTS
+
+    if project_id not in LOCAL_GATE_PROJECTS:
+        return None
+    try:
+        from daily_metrics.sources.local_gate_runs import write_local_runs
+
+        window = days.completed_days(now)
+        root = project_root if project_root is not None else CollectContext(project_id, window[0], now).project_root()
+        result = write_local_runs(project_id, window[0], window[-1], now=now, project_root=root,
+                                  state_dir=state_dir, beacon=False)
+    except Exception as exc:  # vnx-silent-except: nightly local-gate writer failure is reported; other metrics must continue
+        result = dict(project_id=project_id, gate="local", coverage="incomplete", reason="writer_failed",
+                      error=f"{type(exc).__name__}: {exc}")
+    merged = dict(github_result or {}, local_gate=result)
+    failed = bool(result.get("reason") or (github_result or {}).get("reason"))
+    try:
+        HealthBeacon(Path(state_dir).parent, "ci_runs", BEACON_MAX_AGE_SECONDS).heartbeat_strict(
+            "fail" if failed else "ok", merged)
+    except OSError as beacon_error:  # vnx-silent-except: stderr retains evidence when the beacon store is unwritable
+        result["beacon_error"] = str(beacon_error)
+    print(json.dumps({"ci_runs_local_gate": result}), file=sys.stderr)
+    return result

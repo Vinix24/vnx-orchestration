@@ -111,6 +111,18 @@ def _case_result(case):
     return f"{owner}::{name}", outcome, bool(tags & RETRY_MARKERS)
 
 
+Unreadable = _Unreadable
+
+
+def verified_root(data):
+    """Root of one JUnit file whose declared counts every suite accounts for; raises ``Unreadable``."""
+    root = _parse_xml(data)
+    for suite in root.iter():
+        if suite.tag in ("testsuites", "testsuite"):
+            _check_counts(suite)
+    return root
+
+
 def parse_junit_zip(blob):
     """``(failed, passed, marked, files)`` over every XML file; raises on anything unproven."""
     outcomes, marked = {}, set()
@@ -121,10 +133,7 @@ def parse_junit_zip(blob):
         if sum(i.file_size for i in files) > MAX_XML_BYTES:
             raise _Unreadable("JUnit XML exceeds the size limit")
         for info in files:
-            root = _parse_xml(archive.read(info))
-            for suite in root.iter():
-                if suite.tag in ("testsuites", "testsuite"):
-                    _check_counts(suite)
+            root = verified_root(archive.read(info))
             for case in root.iter("testcase"):
                 ident, outcome, retried = _case_result(case)
                 outcomes.setdefault(ident, set()).add(outcome)
