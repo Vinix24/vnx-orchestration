@@ -63,7 +63,7 @@ def env(tmp_path, monkeypatch):
     import gate_result_parser
     import review_risk_class
 
-    pin_review_stack(monkeypatch, "codex_gate,kimi_gate")
+    pin_review_stack(monkeypatch, "codex_gate,deepseek_gate")
     for key, value in (
         ("VNX_OVERRIDE_CI_GATE_REQUIRED", "0"), ("VNX_OVERRIDE_REVIEW_ROUND_CAP", "999"),
         ("VNX_PROJECT_ID", PID), ("VNX_PROJECT_ROOT", str(store["project_root"])),
@@ -134,14 +134,14 @@ def _record(env, gate: str, *, tag: str, blocking: int = 0) -> Dict[str, Any]:
 
 
 def _capped_world(env, *, kimi: str = "pass") -> None:
-    codex, kimi_record = _record(env, "codex_gate", tag="01", blocking=2), _record(env, "kimi_gate", tag="02")
+    codex, kimi_record = _record(env, "codex_gate", tag="01", blocking=2), _record(env, "deepseek_gate", tag="02")
     _write_ledger(env["ledger"], [
         {"kind": "opened", "project_id": PID, "pr_number": PR, "basis": "new", "evidence": 0,
          "recorded_at": "2026-10-28T08:00:00Z", "source": "gate"},
         _line("codex_gate", OLD_HEADS[0], "fail", 2, at=1),
         _line("codex_gate", OLD_HEADS[1], "fail", 2, at=2),
         _line("codex_gate", HEAD, "fail", 2, at=3, report=codex["report_path"]),
-        _line("kimi_gate", HEAD, kimi, 0, at=4, report=kimi_record["report_path"]),
+        _line("deepseek_gate", HEAD, kimi, 0, at=4, report=kimi_record["report_path"]),
     ])
 
 
@@ -315,29 +315,29 @@ class TestTheSecondSeatKeepsItsVeto:
     def test_a_high_pr_still_needs_its_kimi_pass(self, env, monkeypatch):
         _capped_world(env)
         _book(env)
-        (env["results_dir"] / f"pr-{PR}-kimi_gate.json").unlink()
+        (env["results_dir"] / f"pr-{PR}-deepseek_gate.json").unlink()
         lines = [json.loads(raw) for raw in env["ledger"].read_text(encoding="utf-8").splitlines()]
-        _write_ledger(env["ledger"], [line for line in lines if line.get("seat") != "kimi_gate"])
+        _write_ledger(env["ledger"], [line for line in lines if line.get("seat") != "deepseek_gate"])
 
         evaluation = _evaluation(env)
 
         assert evaluation.go is False, "the kimi seat is required at high and has no PASS"
-        assert evaluation.fill_for("kimi_gate").filled is False
+        assert evaluation.fill_for("deepseek_gate").filled is False
         assert evaluation.fill_for("codex_gate").filled is True
-        assert "kimi_gate" in evaluation.message()
+        assert "deepseek_gate" in evaluation.message()
         assert _review_gate(env, monkeypatch)["verdict"] == "NO-GO"
 
     def test_a_kimi_fail_stays_a_veto(self, env):
         _capped_world(env, kimi="fail")
-        _record(env, "kimi_gate", tag="02", blocking=1)
+        _record(env, "deepseek_gate", tag="02", blocking=1)
         _book(env)
 
         evaluation = _evaluation(env)
 
         assert evaluation.go is False
         assert evaluation.fill_for("codex_gate").filled is True, "the verdict lifts the codex seat only"
-        assert [rejection.gate for rejection in evaluation.blocking] == ["kimi_gate"]
-        assert "kimi_gate" in evaluation.message() and "keurde deze kop af" in evaluation.message()
+        assert [rejection.gate for rejection in evaluation.blocking] == ["deepseek_gate"]
+        assert "deepseek_gate" in evaluation.message() and "keurde deze kop af" in evaluation.message()
 
 
 # ---------------------------------------------------------------------------
@@ -415,7 +415,7 @@ class TestTheLedgerBoundaryBoundsTheVerdict:
         }
         codex, kimi = (
             json.loads((env["results_dir"] / f"pr-{PR}-{gate}.json").read_text(encoding="utf-8"))
-            for gate in ("codex_gate", "kimi_gate")
+            for gate in ("codex_gate", "deepseek_gate")
         )
         fresh = [
             dict(_line("codex_gate", head, "fail", 2, at=at, report=codex["report_path"] if head == HEAD else ""),
@@ -423,7 +423,7 @@ class TestTheLedgerBoundaryBoundsTheVerdict:
             for at, head in ((6, HEAD), (7, OLD_HEADS[0]), (8, OLD_HEADS[1]))
         ]
         fresh.append(dict(
-            _line("kimi_gate", HEAD, "pass", 0, at=9, report=kimi["report_path"]),
+            _line("deepseek_gate", HEAD, "pass", 0, at=9, report=kimi["report_path"]),
             recorded_at="2026-10-28T10:09:00Z",
         ))
         _write_ledger(env["ledger"], [*lines, reopened, *fresh])
@@ -446,7 +446,7 @@ class TestThePublishedConclusionMustBeGreen:
 
         _capped_world(env)
         _book(env)
-        record_path = env["results_dir"] / f"pr-{PR}-kimi_gate.json"
+        record_path = env["results_dir"] / f"pr-{PR}-deepseek_gate.json"
         record = json.loads(record_path.read_text(encoding="utf-8"))
         record_path.write_text(json.dumps({**record, "evidence_source": "reprocessed"}), encoding="utf-8")
         # The real mapping runs; the network edges around it stay stubbed.
@@ -488,7 +488,7 @@ def _contract():
         pr_id=str(PR), pr_title="RG-4", feature_title="rg4", branch=BRANCH, track="A",
         risk_class="high", merge_policy="standard", closure_stage="ready",
         deliverables=[Deliverable(category="impl", description="RG-4 closure")],
-        review_stack=["codex_gate", "kimi_gate"], content_hash="",
+        review_stack=["codex_gate", "deepseek_gate"], content_hash="",
     )
 
 
@@ -528,7 +528,7 @@ class TestClosureJudgesTheMergeUnderItsVerdict:
         by_name = {check.name: check for check in checks}
 
         assert by_name["seat_codex_gate"].status == "PASS", by_name["seat_codex_gate"].detail
-        assert by_name["seat_kimi_gate"].status == "PASS", by_name["seat_kimi_gate"].detail
+        assert by_name["seat_deepseek_gate"].status == "PASS", by_name["seat_deepseek_gate"].detail
         assert "review_seats_blocking" not in by_name, [
             check.detail for check in checks if check.name == "review_seats_blocking"
         ]
@@ -584,7 +584,7 @@ class TestClosureJudgesTheMergeUnderItsVerdict:
         # and that rejection still blocks — exactly the pre-OI-2506 reading.
         assert by_name["seat_codex_gate"].status == "FAIL"
         assert by_name["review_seats_blocking"].status == "FAIL"
-        assert by_name["seat_kimi_gate"].status == "PASS"
+        assert by_name["seat_deepseek_gate"].status == "PASS"
         assert "seat_merge_with_oi" not in by_name
 
 

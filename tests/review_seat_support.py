@@ -58,3 +58,22 @@ def open_pr_in_ledger(state_dir: Path, pr) -> None:
         review_rounds.ledger_path(review_gates), review_rounds.store_project_id(review_gates), int(pr),
         basis=review_rounds.BASIS_NEW, evidence=0,
     )
+
+
+def file_record_as(results_dir: Path, record: dict, gate: str) -> None:
+    """Land ``record`` as the verdict of ``gate`` on its head: the result file and its round-ledger line.
+
+    For a test that needs a working review seat's PASS on the head, built from the evidence another gate run
+    produced (kimi is no review seat, ADR-100 decision 5). The ledger line is what the result writer books.
+    """
+    import json
+
+    import review_rounds
+
+    results_dir = Path(results_dir)
+    payload = dict(record, gate=gate)
+    (results_dir / f"pr-{payload['pr_number']}-{gate}.json").write_text(json.dumps(payload), encoding="utf-8")
+    line = review_rounds.line_from_payload(
+        payload, gate=gate, project_id=review_rounds.store_project_id(results_dir.parent),
+    )
+    review_rounds.append_verdict(review_rounds.ledger_path(results_dir.parent), line)

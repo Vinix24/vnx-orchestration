@@ -32,7 +32,7 @@ from review_seat_support import pin_review_stack
 PR, PR_ID, BRANCH, HEAD = 4409, "4409", "dispatch/ge-4c-golden", "e" * 40
 DISPATCH = "codex-gate-pr4409-1"
 GOLDEN = Path(__file__).resolve().parent / "goldens" / "ge4c_pr_merge_dry_run.json"
-STACK = ["codex_gate", "kimi_gate"]
+STACK = ["codex_gate", "deepseek_gate"]
 CLEAN = "# review\n\nThe reviewer read the whole diff and found nothing that holds the merge.\n"
 
 _PR_DATA = {
@@ -120,7 +120,7 @@ def _dry_run(tmp_path, monkeypatch, *, booked_by: str) -> tuple[dict, dict]:
     """The dry-run payload and the obligation record, with the obligation fulfilled ``booked_by``."""
     store = _store(tmp_path, monkeypatch)
     _write_pass(store, "codex_gate")
-    _write_pass(store, "kimi_gate")
+    _write_pass(store, "deepseek_gate")
     path = _register(store)
     fields = {**FULFILLED, "result_path": str(store["results"] / f"pr-{PR}-codex_gate.json")}
     if booked_by == "old_way":

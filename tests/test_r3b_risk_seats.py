@@ -7,7 +7,7 @@ the stack) at low and medium, every seat at high and critical. What is pinned he
 - D2: the door, ``vnx pr-ready`` and ``vnx-gate/review`` read the class of the head they judge
   after fetching it into a checkout that did not have it; a head that cannot be fetched or
   read is high;
-- D3: ``kimi_gate,codex_gate`` makes kimi the first seat; a named seat list keeps every seat;
+- D3: ``deepseek_gate,codex_gate`` makes kimi the first seat; a named seat list keeps every seat;
 - D5: the merge record carries the class, its reason and source, the stack and the required
   seats under ``first_seat_or_every_seat_by_risk``; a record under the older rule is judged
   by that rule at track closure;
@@ -56,7 +56,7 @@ _REAL_FETCH = review_risk_class.fetch_merge_refs
 
 PR = 3107
 PR_ID = str(PR)
-STACK = ["codex_gate", "kimi_gate"]
+STACK = ["codex_gate", "deepseek_gate"]
 DISPATCH = "20261023-r3b-test"
 CLEAN = "# review\n\nThe reviewer read the whole diff and found nothing that holds the merge.\n"
 GIT_ENV = {
@@ -216,17 +216,17 @@ def test_a_high_head_needs_a_pass_of_every_seat(store, forge, branch, path, cate
 
     assert refused["verdict"] == "NO-GO"
     assert f"risicoklasse high ({category} path {path})" in refused["message"]
-    assert "vereiste seats codex_gate, kimi_gate" in refused["message"]
+    assert "vereiste seats codex_gate, deepseek_gate" in refused["message"]
     assert refused["review_seats"]["required_seats"] == STACK
 
-    _pass(store, "kimi_gate", head, branch)
+    _pass(store, "deepseek_gate", head, branch)
     assert _door(store, forge, branch, head)["verdict"] == "GO"
 
 
 def test_a_kimi_pass_on_another_head_does_not_fill_the_seat(store, forge):
     head = forge["heads"]["pr/gate"]
     _pass(store, "codex_gate", head, "pr/gate")
-    _pass(store, "kimi_gate", forge["heads"]["pr/schema"], "pr/gate")
+    _pass(store, "deepseek_gate", forge["heads"]["pr/schema"], "pr/gate")
 
     assert _door(store, forge, "pr/gate", head)["verdict"] == "NO-GO"
 
@@ -301,17 +301,17 @@ def test_ready_and_the_summary_check_give_the_door_verdict(store, forge):
 
 
 def test_with_kimi_first_kimi_is_the_one_seat_at_medium(store, forge, monkeypatch):
-    pin_review_stack(monkeypatch, "kimi_gate,codex_gate")
+    pin_review_stack(monkeypatch, "deepseek_gate,codex_gate")
     head = forge["heads"]["pr/medium"]
     _pass(store, "codex_gate", head, "pr/medium")
     assert _door(store, forge, "pr/medium", head)["verdict"] == "NO-GO"
 
-    _pass(store, "kimi_gate", head, "pr/medium")
+    _pass(store, "deepseek_gate", head, "pr/medium")
     (store["results"] / f"pr-{PR}-codex_gate.json").unlink()
     gate = _door(store, forge, "pr/medium", head)
 
     assert gate["verdict"] == "GO", gate["message"]
-    assert gate["review_seats"]["required_seats"] == ["kimi_gate"]
+    assert gate["review_seats"]["required_seats"] == ["deepseek_gate"]
 
 
 def test_a_named_seat_list_keeps_every_seat_at_medium(store, forge):
@@ -435,9 +435,9 @@ def test_closure_keeps_judging_an_older_merge_by_the_older_rule(store, forge):
     head = forge["heads"]["pr/medium"]
     _pass(store, "codex_gate", head, "pr/medium")
 
-    assert _closure(store, rse.SEAT_RULE, STACK, head) == {"seat_codex_gate": "PASS", "seat_kimi_gate": "FAIL"}
+    assert _closure(store, rse.SEAT_RULE, STACK, head) == {"seat_codex_gate": "PASS", "seat_deepseek_gate": "FAIL"}
     # An overridden merge before R3b recorded no seats: still every seat, no class.
-    assert _closure(store, rse.SEAT_RULE, [], head) == {"seat_codex_gate": "PASS", "seat_kimi_gate": "FAIL"}
+    assert _closure(store, rse.SEAT_RULE, [], head) == {"seat_codex_gate": "PASS", "seat_deepseek_gate": "FAIL"}
 
 
 def test_closure_of_a_merge_under_the_new_rule_reads_its_required_seats(store, forge):
@@ -459,12 +459,12 @@ FAIL_REPORT = (
 def _kimi(store, status: str, head: str, branch: str) -> None:
     """kimi's own record on ``head``: a PASS with a clean report, or a FAIL whose report says so too."""
     fails = status == "fail"
-    report = store["reports"] / f"kimi_gate-{status}-{head[:8]}.md"
+    report = store["reports"] / f"deepseek_gate-{status}-{head[:8]}.md"
     report.write_text(FAIL_REPORT if fails else CLEAN, encoding="utf-8")
     blocking = [{"severity": "blocking", "message": "breaks every caller"}] if fails else []
-    (store["results"] / f"pr-{PR}-kimi_gate.json").write_text(json.dumps({
-        "gate": "kimi_gate", "pr_id": PR_ID, "pr_number": PR, "status": status, "commit_sha": head,
-        "branch": branch, "contract_hash": "sha256:kimi_gate", "report_path": str(report),
+    (store["results"] / f"pr-{PR}-deepseek_gate.json").write_text(json.dumps({
+        "gate": "deepseek_gate", "pr_id": PR_ID, "pr_number": PR, "status": status, "commit_sha": head,
+        "branch": branch, "contract_hash": "sha256:deepseek_gate", "report_path": str(report),
         "blocking_findings": blocking, "blocking_count": len(blocking), "advisory_findings": [],
         "evidence_source": "live", "test_run": False,
     }), encoding="utf-8")
@@ -513,7 +513,7 @@ def test_a_medium_merge_on_codex_alone_passes_track_closure(store, forge, tmp_pa
 
     assert closure["verdict"] == "pass", [c for c in closure["checks"] if c["status"] != "PASS"]
     not_required = next(c for c in closure["checks"] if c["name"] == "review_seats_not_required")
-    assert "kimi_gate" in not_required["detail"] and "risicoklasse medium" in not_required["detail"]
+    assert "deepseek_gate" in not_required["detail"] and "risicoklasse medium" in not_required["detail"]
 
 
 # The door's verdict on a non-required seat that did run (measured, not assumed): a FAIL on the
@@ -546,20 +546,20 @@ def test_closure_gives_the_door_verdict_on_a_seat_the_class_did_not_require(
 def test_a_high_merge_still_needs_every_seat_at_track_closure(store, forge, tmp_path, monkeypatch):
     head = forge["heads"]["pr/gate"]
     _pass(store, "codex_gate", head, "pr/gate")
-    _pass(store, "kimi_gate", head, "pr/gate")
+    _pass(store, "deepseek_gate", head, "pr/gate")
     seats = _merge_through_main(store, forge, monkeypatch, "pr/gate", head)
     assert (seats["risk_class"], seats["required_seats"]) == ("high", STACK)
 
     assert _track_closure(store, tmp_path, monkeypatch, "pr/gate")["verdict"] == "pass"
 
-    (store["results"] / f"pr-{PR}-kimi_gate.json").unlink()
+    (store["results"] / f"pr-{PR}-deepseek_gate.json").unlink()
     closure = _track_closure(store, tmp_path, monkeypatch, "pr/gate")
-    assert (closure["verdict"], _failed(closure)) == ("fail", {"seat_kimi_gate"})
+    assert (closure["verdict"], _failed(closure)) == ("fail", {"seat_deepseek_gate"})
 
 
 @pytest.mark.parametrize("review_seats, failing", [
-    ({"rule": rse.SEAT_RULE, "pr_id": PR_ID, "head_sha": "", "seats": STACK, "source": "config"}, "seat_kimi_gate"),
-    (None, "gate_kimi_gate"),
+    ({"rule": rse.SEAT_RULE, "pr_id": PR_ID, "head_sha": "", "seats": STACK, "source": "config"}, "seat_deepseek_gate"),
+    (None, "gate_deepseek_gate"),
 ], ids=["older-seat-rule", "no-seat-record"])
 def test_an_older_merge_keeps_demanding_every_gate_at_track_closure(
     store, forge, tmp_path, monkeypatch, review_seats, failing,
@@ -580,23 +580,23 @@ def _without(key: str):
 
 
 # A record narrows the per-gate checks only when it says so positively; every other shape
-# leaves kimi_gate demanded, as on the head before this round (fail-closed). With its seats
+# leaves deepseek_gate demanded, as on the head before this round (fail-closed). With its seats
 # kept, kimi is demanded by the per-gate check; without them closure resolves the seats the
 # way the door does, and a store whose checkout cannot be established reads high (every seat).
 MALFORMED_RECORDS = {
-    "stack-missing": (_without("stack"), "gate_kimi_gate"),
-    "stack-none": (lambda r: dict(r, stack=None), "gate_kimi_gate"),
-    "stack-a-string": (lambda r: dict(r, stack="codex_gate,kimi_gate"), "gate_kimi_gate"),
-    "risk-class-missing": (_without("risk_class"), "gate_kimi_gate"),
-    "risk-class-none": (lambda r: dict(r, risk_class=None), "gate_kimi_gate"),
-    "risk-class-unknown": (lambda r: dict(r, risk_class="moderate"), "gate_kimi_gate"),
-    "risk-class-high-with-one-seat": (lambda r: dict(r, risk_class="high"), "gate_kimi_gate"),
-    "required-seats-missing": (_without("required_seats"), "gate_kimi_gate"),
-    "required-seats-none": (lambda r: dict(r, required_seats=None), "gate_kimi_gate"),
-    "required-seats-differ": (lambda r: dict(r, required_seats=STACK), "gate_kimi_gate"),
-    "seats-missing": (_without("seats"), "seat_kimi_gate"),
-    "seats-none": (lambda r: dict(r, seats=None), "seat_kimi_gate"),
-    "seats-empty": (lambda r: dict(r, seats=[], required_seats=[]), "seat_kimi_gate"),
+    "stack-missing": (_without("stack"), "gate_deepseek_gate"),
+    "stack-none": (lambda r: dict(r, stack=None), "gate_deepseek_gate"),
+    "stack-a-string": (lambda r: dict(r, stack="codex_gate,deepseek_gate"), "gate_deepseek_gate"),
+    "risk-class-missing": (_without("risk_class"), "gate_deepseek_gate"),
+    "risk-class-none": (lambda r: dict(r, risk_class=None), "gate_deepseek_gate"),
+    "risk-class-unknown": (lambda r: dict(r, risk_class="moderate"), "gate_deepseek_gate"),
+    "risk-class-high-with-one-seat": (lambda r: dict(r, risk_class="high"), "gate_deepseek_gate"),
+    "required-seats-missing": (_without("required_seats"), "gate_deepseek_gate"),
+    "required-seats-none": (lambda r: dict(r, required_seats=None), "gate_deepseek_gate"),
+    "required-seats-differ": (lambda r: dict(r, required_seats=STACK), "gate_deepseek_gate"),
+    "seats-missing": (_without("seats"), "seat_deepseek_gate"),
+    "seats-none": (lambda r: dict(r, seats=None), "seat_deepseek_gate"),
+    "seats-empty": (lambda r: dict(r, seats=[], required_seats=[]), "seat_deepseek_gate"),
 }
 
 
@@ -661,8 +661,8 @@ def test_vnx_gate_names_the_class_and_the_seats_the_door_requires(store, capsys)
 
     err = capsys.readouterr().err.splitlines()
     assert err == [
-        "RISK CLASS medium: no high-risk path; the merge door requires codex_gate of stack codex_gate, kimi_gate",
-        "RISK CLASS high: schema path x; the merge door requires codex_gate, kimi_gate of stack codex_gate, kimi_gate",
+        "RISK CLASS medium: no high-risk path; the merge door requires codex_gate of stack codex_gate, deepseek_gate",
+        "RISK CLASS high: schema path x; the merge door requires codex_gate, deepseek_gate of stack codex_gate, deepseek_gate",
     ]
 
 
@@ -742,13 +742,13 @@ def test_the_door_refuses_a_release_pr_on_its_first_seat_alone(store, release_fo
     review = next(gate for gate in refused["preflight_gates"] if gate["gate"] == "review")
     assert review["verdict"] == "NO-GO"
     assert "risicoklasse high (gate-merge path scripts/pr_merge.py)" in review["message"]
-    assert "vereiste seats codex_gate, kimi_gate" in review["message"]
+    assert "vereiste seats codex_gate, deepseek_gate" in review["message"]
 
 
 def test_a_release_pr_with_every_seat_merges_and_the_record_names_its_base(store, release_forge, monkeypatch):
     head = release_forge["head"]
     _pass(store, "codex_gate", head, RELEASE_PR_BRANCH)
-    _pass(store, "kimi_gate", head, RELEASE_PR_BRANCH)
+    _pass(store, "deepseek_gate", head, RELEASE_PR_BRANCH)
 
     code, rows = _merge_through_door(store, release_forge["door"], monkeypatch, RELEASE_PR_BRANCH, head, base="release")
 

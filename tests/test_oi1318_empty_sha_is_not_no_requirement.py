@@ -100,10 +100,10 @@ def _seed_merge_door(monkeypatch, tmp_path, *, head_oid, record_sha):
     results_dir.mkdir(parents=True, exist_ok=True)
     report = tmp_path / "kimi-gate-1710.md"
     report.write_text(
-        "# kimi_gate\n\nReviewed the diff. No blocking findings.\n", encoding="utf-8"
+        "# deepseek_gate\n\nReviewed the diff. No blocking findings.\n", encoding="utf-8"
     )
-    (results_dir / "pr-1710-kimi_gate.json").write_text(json.dumps({
-        "gate": "kimi_gate", "pr_id": "1710", "pr_number": 1710,
+    (results_dir / "pr-1710-deepseek_gate.json").write_text(json.dumps({
+        "gate": "deepseek_gate", "pr_id": "1710", "pr_number": 1710,
         "status": "pass", "commit_sha": record_sha, "branch": "fix/x",
         "contract_hash": "183bed973031720a", "report_path": str(report),
         "dispatch_id": "kimi-gate-pr1710-old",
@@ -115,12 +115,12 @@ def _seed_merge_door(monkeypatch, tmp_path, *, head_oid, record_sha):
         lambda _n: {"headRefName": "fix/x", "headRefOid": head_oid},
     )
     monkeypatch.setattr(pr_merge, "_resolve_declared_gate",
-                        lambda *_a, **_k: "kimi_gate")
+                        lambda *_a, **_k: "deepseek_gate")
     monkeypatch.setattr(pr_merge, "ensure_env",
                         lambda *_a, **_k: {"VNX_STATE_DIR": str(state_dir)})
     monkeypatch.setattr(pr_merge, "_resolve_override_reason", lambda _r: None)
     # A one-seat project: since OI-2058 R5b the door needs every seat of the stack.
-    pin_review_stack(monkeypatch, "kimi_gate")
+    pin_review_stack(monkeypatch, "deepseek_gate")
 
 
 def test_an_unresolvable_head_does_not_green_light_a_stale_result(monkeypatch, tmp_path):
@@ -202,8 +202,8 @@ def test_a_contract_without_a_branch_is_not_treated_as_unresolvable(tmp_path):
     results_dir.mkdir(parents=True, exist_ok=True)
     report = tmp_path / "r.md"
     report.write_text("# gate\n\nNo blocking findings.\n", encoding="utf-8")
-    (results_dir / "pr-77-kimi_gate.json").write_text(json.dumps({
-        "gate": "kimi_gate", "pr_id": "77", "status": "pass",
+    (results_dir / "pr-77-deepseek_gate.json").write_text(json.dumps({
+        "gate": "deepseek_gate", "pr_id": "77", "status": "pass",
         "branch": "feature/whatever", "commit_sha": HEAD_SHA,
         "contract_hash": "abc123", "report_path": str(report),
         "blocking_findings": [], "advisory_findings": [],
@@ -211,11 +211,11 @@ def test_a_contract_without_a_branch_is_not_treated_as_unresolvable(tmp_path):
 
     contract = ReviewContract(
         pr_id="77", branch="", risk_class="medium",
-        review_stack=["kimi_gate"], changed_files=[], content_hash="e" * 16,
+        review_stack=["deepseek_gate"], changed_files=[], content_hash="e" * 16,
     )
 
     found = closure_verifier._find_gate_result(
-        "kimi_gate", contract.pr_id, results_dir, branch=contract.branch or None,
+        "deepseek_gate", contract.pr_id, results_dir, branch=contract.branch or None,
     )
     assert found is not None, (
         "a contract with no branch rejected a valid result — the default empty "

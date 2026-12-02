@@ -64,7 +64,6 @@ import pr_merge
 import pr_ready
 import pr_readiness
 from review_seat_support import no_config_store, pin_review_stack
-from review_stack_support import pin_legacy_review_config
 
 PR = 2074
 PR_ID = str(PR)
@@ -72,7 +71,7 @@ BRANCH = "dispatch/20261016-rg-r5b-merge-seats"
 HEAD = "e" * 40
 OTHER_HEAD = "f" * 40
 DISPATCH = "20261016-rg-r5b-test"
-STACK = ["codex_gate", "kimi_gate"]
+STACK = ["codex_gate", "deepseek_gate"]
 CLEAN = "# review\n\nThe reviewer read the whole diff and found nothing that holds the merge.\n"
 
 
@@ -101,7 +100,9 @@ def store(tmp_path, monkeypatch) -> Dict[str, Path]:
     }.items():
         monkeypatch.setenv(key, str(value))
     no_config_store(monkeypatch)
-    pin_legacy_review_config(monkeypatch)
+    monkeypatch.setenv("VNX_DEFAULT_REVIEW_STACK", "codex_gate,deepseek_gate")
+    monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate,deepseek_gate,claude_gate")
+    monkeypatch.setenv("VNX_DEEPSEEK_GATE_MODEL", "deepseek-flash")
     return {
         "tmp": tmp_path,
         "state": state,
@@ -245,7 +246,7 @@ class TestRedRuns:
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert "kimi_gate" in verdict["message"]
+        assert "deepseek_gate" in verdict["message"]
 
     def test_a_codex_pass_without_a_kimi_record_is_not_merged_by_the_door(self, store, monkeypatch, capsys):
         _write(store, "codex_gate", _record(store, "codex_gate"))
@@ -257,11 +258,11 @@ class TestRedRuns:
 
         assert rc == pr_merge.EXIT_ERROR, payload
         assert payload["refused_by"] == "review"
-        assert "kimi_gate" in payload["error"]
+        assert "deepseek_gate" in payload["error"]
 
     def test_b_a_codex_rejection_next_to_a_kimi_pass_is_never_success(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate", status="completed", blocking=True))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
 
         verdict = _summary(store)
 
@@ -271,13 +272,13 @@ class TestRedRuns:
     def test_c_kimi_reading_codexs_seat_leaves_kimis_own_seat_open(self, store):
         _write(store, "codex_gate", _absent("codex_gate"))
         _request(store, "codex_gate", seat="codex_gate", seats=STACK)
-        _request(store, "kimi_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", **_took_over("codex_gate")))
+        _request(store, "deepseek_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate")))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert "seat kimi_gate" in verdict["message"]
+        assert "seat deepseek_gate" in verdict["message"]
 
     def test_d_pr_ready_does_not_say_ready_for_a_codex_pass_alone(self, store, monkeypatch):
         _write(store, "codex_gate", _record(store, "codex_gate"))
@@ -291,18 +292,18 @@ class TestRedRuns:
         report = pr_readiness.assess(PR, store["tmp"], store["state"])
 
         assert report.verdict != pr_readiness.VERDICT_READY, report.to_dict()
-        assert any(gate.gate == "kimi_gate" and not gate.satisfied for gate in report.gates)
+        assert any(gate.gate == "deepseek_gate" and not gate.satisfied for gate in report.gates)
 
     def test_e_two_single_seat_requests_with_only_codex_passed_are_refused(self, store):
         _request(store, "codex_gate", seat="codex_gate", seats=["codex_gate"], source="explicit")
-        _request(store, "kimi_gate", seat="kimi_gate", seats=["kimi_gate"], source="explicit",
+        _request(store, "deepseek_gate", seat="deepseek_gate", seats=["deepseek_gate"], source="explicit",
                  requested_at="2026-10-16T10:05:00Z")
         _write(store, "codex_gate", _record(store, "codex_gate"))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert "kimi_gate" in verdict["message"]
+        assert "deepseek_gate" in verdict["message"]
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +339,7 @@ class TestWhichSeatsAreRequired:
 
         pin_review_stack(monkeypatch, "codex_gate")
         assert _door(store)["verdict"] == "GO"
-        pin_review_stack(monkeypatch, "codex_gate,kimi_gate")
+        pin_review_stack(monkeypatch, "codex_gate,deepseek_gate")
         assert _door(store)["verdict"] == "NO-GO"
 
     def test_a_request_about_another_head_records_nothing_for_this_one(self, store):
@@ -369,34 +370,34 @@ class TestOneReviewerOneSeat:
     def test_the_first_hop_names_the_seat_never_a_later_one(self, store):
         """deepseek walked past codex, then kimi: it read codex's seat, not kimi's."""
         _write(store, "codex_gate", _absent("codex_gate"))
-        _write(store, "kimi_gate", _absent("kimi_gate"))
-        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate", "kimi_gate")))
+        _write(store, "deepseek_gate", _absent("deepseek_gate"))
+        _write(store, "claude_gate", _record(store, "claude_gate", **_took_over("codex_gate", "deepseek_gate")))
 
         verdict = _door(store)
         successors, _notes = closure_verifier._find_takeover_successor_results(
-            "kimi_gate", PR_ID, store["results"], branch=BRANCH, head_sha=HEAD,
+            "deepseek_gate", PR_ID, store["results"], branch=BRANCH, head_sha=HEAD,
         )
 
         assert successors == []
         assert verdict["verdict"] == "NO-GO"
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "deepseek_gate"}
-        assert "deepseek_gate telt al voor een andere seat" in verdict["message"]
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "claude_gate"}
+        assert "claude_gate telt al voor een andere seat" in verdict["message"]
 
     def test_a_stated_seat_beats_an_earlier_takeover_path(self, store):
         """A standing kimi PASS from a round where it read codex's seat; this round asked it for its own."""
         _request(store, "codex_gate", seat="codex_gate", seats=STACK)
-        _request(store, "kimi_gate", seat="kimi_gate", seats=STACK)
+        _request(store, "deepseek_gate", seat="deepseek_gate", seats=STACK)
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", **_took_over("codex_gate")))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate")))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "kimi_gate"}
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "deepseek_gate"}
 
     def test_one_independent_peer_fills_one_absent_seat_only(self, store):
         _write(store, "codex_gate", _absent("codex_gate"))
-        _write(store, "kimi_gate", _absent("kimi_gate"))
+        _write(store, "deepseek_gate", _absent("deepseek_gate"))
         _write(store, "glm_gate", _record(store, "glm_gate"))
 
         verdict = _door(store)
@@ -407,9 +408,9 @@ class TestOneReviewerOneSeat:
 
     def test_two_distinct_peers_fill_two_absent_seats(self, store):
         _write(store, "codex_gate", _absent("codex_gate"))
-        _write(store, "kimi_gate", _absent("kimi_gate"))
+        _write(store, "deepseek_gate", _absent("deepseek_gate"))
         _write(store, "glm_gate", _record(store, "glm_gate"))
-        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
+        _write(store, "claude_gate", _record(store, "claude_gate"))
 
         verdict = _door(store)
 
@@ -426,28 +427,28 @@ class TestOneReviewerOneSeat:
 class TestBlockingAndSwitchedOff:
     def test_a_rejection_by_a_reviewer_outside_the_stack_blocks_a_full_house(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         _write(store, "glm_gate", _record(store, "glm_gate", status="fail", blocking=True))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "kimi_gate"}
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "deepseek_gate"}
         assert verdict["review_seats"]["blocking"] == ["glm_gate"]
         assert _summary(store).conclusion == fgp.CONCLUSION_FAILURE
 
     def test_a_switched_off_seat_without_a_successor_names_the_switch_and_both_ways_out(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        detail = "provider_switched_off: kimi_gate family=kimi source=project scope=vnx-dev consumer=review_gate"
-        _write(store, "kimi_gate", _absent(
-            "kimi_gate", status="not_executable", reason="provider_switched_off", reason_detail=detail,
+        detail = "provider_switched_off: deepseek_gate family=deepseek source=project scope=vnx-dev consumer=review_gate"
+        _write(store, "deepseek_gate", _absent(
+            "deepseek_gate", status="not_executable", reason="provider_switched_off", reason_detail=detail,
         ))
-        (store["results"] / f"pr-{PR}-kimi_gate-chain-exhausted.json").write_text(json.dumps({
-            "gate": "kimi_gate", "pr_number": PR, "status": "chain_exhausted",
-            "reason": "takeover_chain_exhausted", "reviewers_tried": ["kimi_gate", "deepseek_gate", "glm_gate"],
+        (store["results"] / f"pr-{PR}-deepseek_gate-chain-exhausted.json").write_text(json.dumps({
+            "gate": "deepseek_gate", "pr_number": PR, "status": "chain_exhausted",
+            "reason": "takeover_chain_exhausted", "reviewers_tried": ["deepseek_gate", "claude_gate", "glm_gate"],
             "takeover": True, "takeover_path": [
-                {"gate": "kimi_gate", "reason": "provider_switched_off", "status": "disabled", "detail": detail},
-                {"gate": "deepseek_gate", "reason": "credit_exhausted", "status": "unreachable", "detail": "402"},
+                {"gate": "deepseek_gate", "reason": "provider_switched_off", "status": "disabled", "detail": detail},
+                {"gate": "claude_gate", "reason": "credit_exhausted", "status": "unreachable", "detail": "402"},
                 {"gate": "glm_gate", "reason": "credit_exhausted", "status": "unreachable", "detail": "402"},
             ],
         }), encoding="utf-8")
@@ -455,11 +456,11 @@ class TestBlockingAndSwitchedOff:
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert "kimi_gate" not in verdict["review_seats"]["filled_by"]
+        assert "deepseek_gate" not in verdict["review_seats"]["filled_by"]
         message = verdict["message"]
-        assert "seat kimi_gate" in message and "provider-schakelaar" in message
-        assert "`vnx providers on kimi`" in message and "VNX_DEFAULT_REVIEW_STACK" in message
-        assert "geprobeerd: kimi_gate, deepseek_gate, glm_gate" in message
+        assert "seat deepseek_gate" in message and "provider-schakelaar" in message
+        assert "`vnx providers on deepseek`" in message and "VNX_DEFAULT_REVIEW_STACK" in message
+        assert "geprobeerd: deepseek_gate, claude_gate, glm_gate" in message
 
 
 # ---------------------------------------------------------------------------
@@ -470,32 +471,32 @@ class TestBlockingAndSwitchedOff:
 class TestEvidenceRoutes:
     def test_direct_each_seat_its_own_record(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert verdict["review_seats"]["routes"] == {"codex_gate": "direct", "kimi_gate": "direct"}
+        assert verdict["review_seats"]["routes"] == {"codex_gate": "direct", "deepseek_gate": "direct"}
 
     def test_takeover_every_seat_its_own_successor(self, store):
         """R5a's shape: codex exhausted, kimi reads codex's seat, deepseek reads kimi's."""
         _write(store, "codex_gate", _absent("codex_gate"))
         _request(store, "codex_gate", seat="codex_gate", seats=STACK)
-        _request(store, "kimi_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
-        _request(store, "deepseek_gate", seat="kimi_gate", seats=STACK, **_took_over("kimi_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", **_took_over("codex_gate")))
-        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("kimi_gate")))
+        _request(store, "deepseek_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
+        _request(store, "claude_gate", seat="deepseek_gate", seats=STACK, **_took_over("deepseek_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate")))
+        _write(store, "claude_gate", _record(store, "claude_gate", **_took_over("deepseek_gate")))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "GO", verdict["message"]
         seats = verdict["review_seats"]
-        assert seats["filled_by"] == {"codex_gate": "kimi_gate", "kimi_gate": "deepseek_gate"}
-        assert seats["routes"] == {"codex_gate": "takeover", "kimi_gate": "takeover"}
+        assert seats["filled_by"] == {"codex_gate": "deepseek_gate", "deepseek_gate": "claude_gate"}
+        assert seats["routes"] == {"codex_gate": "takeover", "deepseek_gate": "takeover"}
 
     def test_booking_fills_the_seat_it_was_booked_for(self, store):
         _write(store, "codex_gate", _absent("codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         _write(store, "glm_gate", _record(store, "glm_gate"))
         _booking(store, "glm_gate")
 
@@ -507,23 +508,23 @@ class TestEvidenceRoutes:
 
     def test_booking_never_points_at_a_reviewer_another_seat_counts(self, store):
         _write(store, "codex_gate", _absent("codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
-        _booking(store, "kimi_gate")
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
+        _booking(store, "deepseek_gate")
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert "kimi_gate, dat al voor een andere seat telt" in verdict["message"]
+        assert "deepseek_gate, dat al voor een andere seat telt" in verdict["message"]
 
     def test_independent_peer_fills_only_the_absent_seat(self, store):
         _write(store, "codex_gate", _absent("codex_gate", status="not_executable", reason="quota_exceeded"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         _write(store, "glm_gate", _record(store, "glm_gate"))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "glm_gate", "kimi_gate": "kimi_gate"}
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "glm_gate", "deepseek_gate": "deepseek_gate"}
         assert verdict["review_seats"]["routes"]["codex_gate"] == "independent_peer"
 
     def test_out_of_scope_absence_opens_the_same_peer_route(self, store):
@@ -531,7 +532,7 @@ class TestEvidenceRoutes:
         for key in ("commit_sha", "branch"):
             del record[key]
         _write(store, "codex_gate", record)
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         _write(store, "glm_gate", _record(store, "glm_gate"))
 
         verdict = _door(store)
@@ -540,16 +541,16 @@ class TestEvidenceRoutes:
         assert verdict["review_seats"]["filled_by"]["codex_gate"] == "glm_gate"
 
     def test_a_partial_review_fills_no_seat_and_names_the_cut(self, store, monkeypatch):
-        pin_review_stack(monkeypatch, "kimi_gate,codex_gate")
+        pin_review_stack(monkeypatch, "deepseek_gate,codex_gate")
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(
-            store, "kimi_gate", status="partial_review", reason_detail="diff cut at 800000 of 912345 chars",
+        _write(store, "deepseek_gate", _record(
+            store, "deepseek_gate", status="partial_review", reason_detail="diff cut at 800000 of 912345 chars",
         ))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert "kimi_gate" not in verdict["review_seats"]["filled_by"]
+        assert "deepseek_gate" not in verdict["review_seats"]["filled_by"]
         assert "zag maar een deel van de diff" in verdict["message"]
         assert "800000" in verdict["message"]
 
@@ -557,7 +558,7 @@ class TestEvidenceRoutes:
         verdict = _door(store)
 
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert verdict["review_seats"]["filled_by"]["kimi_gate"] == "glm_gate"
+        assert verdict["review_seats"]["filled_by"]["deepseek_gate"] == "glm_gate"
 
 
 # ---------------------------------------------------------------------------
@@ -572,7 +573,7 @@ class TestReviewSummary:
         verdict = _summary(store)
 
         assert verdict.conclusion == fgp.CONCLUSION_ACTION_REQUIRED
-        assert "kimi_gate" in verdict.reason
+        assert "deepseek_gate" in verdict.reason
 
     def test_a_seat_that_spoke_and_did_not_hold_is_failure(self, store):
         blocking_report = _report(store, "kimi-contradicted.md", (
@@ -580,18 +581,18 @@ class TestReviewSummary:
                 {"severity": "blocking", "title": "dit mag niet mergen"}]}) + "\n```\n"
         ))
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", report_path=blocking_report))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", report_path=blocking_report))
 
         assert _summary(store).conclusion == fgp.CONCLUSION_FAILURE
 
     def test_every_seat_filled_by_a_distinct_reviewer_is_success(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
 
         verdict = _summary(store)
 
         assert verdict.conclusion == fgp.CONCLUSION_SUCCESS, verdict.reason
-        assert "codex_gate=codex_gate" in verdict.reason and "kimi_gate=kimi_gate" in verdict.reason
+        assert "codex_gate=codex_gate" in verdict.reason and "deepseek_gate=deepseek_gate" in verdict.reason
 
 
 # ---------------------------------------------------------------------------
@@ -610,7 +611,7 @@ def _receipts(store, event_type: str) -> List[Dict[str, Any]]:
 class TestMergeRecord:
     def test_the_pr_merged_receipt_carries_the_seat_list_and_its_source(self, store, monkeypatch):
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         _obligation(store)
         _stub_door_edges(monkeypatch)
         monkeypatch.setattr(pr_merge, "_do_merge", lambda n, m, h="": (True, ""))
@@ -624,7 +625,7 @@ class TestMergeRecord:
         assert seats["rule"] == "first_seat_or_every_seat_by_risk"
         assert (seats["seats"], seats["source"], seats["head_sha"]) == (STACK, "config_fresh", HEAD)
         assert seats["risk_class"] == "high"
-        assert seats["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "kimi_gate"}
+        assert seats["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "deepseek_gate"}
 
     def test_an_overridden_review_records_that_no_seat_was_judged(self, store, monkeypatch):
         _obligation(store)
@@ -682,21 +683,21 @@ class TestTrackClosure:
         by_name = {check.name: check for check in checks}
 
         assert by_name["seat_codex_gate"].status == "PASS"
-        assert by_name["seat_kimi_gate"].status == "FAIL"
+        assert by_name["seat_deepseek_gate"].status == "FAIL"
 
     def test_a_takeover_merge_closes_without_the_old_per_gate_reading(self, store):
         _write(store, "codex_gate", _absent("codex_gate", status="not_executable", reason="quota_exceeded"))
-        _request(store, "kimi_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
-        _request(store, "deepseek_gate", seat="kimi_gate", seats=STACK, **_took_over("kimi_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", **_took_over("codex_gate")))
-        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("kimi_gate")))
+        _request(store, "deepseek_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
+        _request(store, "claude_gate", seat="deepseek_gate", seats=STACK, **_took_over("deepseek_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate")))
+        _write(store, "claude_gate", _record(store, "claude_gate", **_took_over("deepseek_gate")))
 
         checks = closure_verifier._validate_review_evidence(
             _contract(STACK), store["results"], branch=BRANCH, merge_record=_merged(_seat_rule(STACK)),
         )
 
         assert all(check.status == "PASS" for check in checks), [c.__dict__ for c in checks if c.status != "PASS"]
-        assert {"seat_codex_gate", "seat_kimi_gate"} <= {check.name for check in checks}
+        assert {"seat_codex_gate", "seat_deepseek_gate"} <= {check.name for check in checks}
 
     def test_the_merge_record_is_found_by_number_and_the_latest_wins(self, store):
         lines = [
@@ -727,7 +728,7 @@ checks:
   codex_gate_required:
     level: 2
     description: "codex seat"
-  kimi_gate_required:
+  deepseek_gate_required:
     level: 2
     description: "kimi seat"
 presets:
@@ -750,12 +751,12 @@ class TestEveryReaderUsesTheSameSeat:
 
         monkeypatch.setattr(governance_enforcer, "GATE_RESULTS_DIR", store["results"])
         _write(store, "codex_gate", _absent("codex_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", **_took_over("codex_gate")))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate")))
         enforcer = self._enforcer(store)
         ctx = {"pr_number": PR, "head_sha": HEAD}
 
         assert enforcer.check("codex_gate_required", ctx).passed is True
-        kimi = enforcer.check("kimi_gate_required", ctx)
+        kimi = enforcer.check("deepseek_gate_required", ctx)
         assert kimi.passed is False
         assert "read seat codex_gate" in kimi.message
 
@@ -763,19 +764,19 @@ class TestEveryReaderUsesTheSameSeat:
         import governance_enforcer
 
         monkeypatch.setattr(governance_enforcer, "GATE_RESULTS_DIR", store["results"])
-        _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate", "kimi_gate")))
+        _write(store, "claude_gate", _record(store, "claude_gate", **_took_over("codex_gate", "deepseek_gate")))
         enforcer = self._enforcer(store)
         ctx = {"pr_number": PR, "head_sha": HEAD}
 
         assert enforcer.check("codex_gate_required", ctx).passed is True
-        assert enforcer.check("kimi_gate_required", ctx).passed is False
+        assert enforcer.check("deepseek_gate_required", ctx).passed is False
 
     def test_the_verifier_resolves_its_default_seats_fresh(self, store, monkeypatch):
         import gate_enforcement_verify
         import review_gate_manager
 
         monkeypatch.setattr(review_gate_manager, "DEFAULT_REVIEW_STACK", ["glm_gate"])
-        pin_review_stack(monkeypatch, "codex_gate,kimi_gate")
+        pin_review_stack(monkeypatch, "codex_gate,deepseek_gate")
 
         assert list(gate_enforcement_verify._default_stack()) == STACK
 
@@ -819,17 +820,17 @@ def _ready(store, monkeypatch) -> "pr_readiness.Readiness":
 
 def _full_house(store) -> None:
     _write(store, "codex_gate", _record(store, "codex_gate"))
-    _write(store, "kimi_gate", _record(store, "kimi_gate"))
+    _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
 
 
 def _rejection_beside_a_filled_seat(store) -> None:
     """codex reads its own seat, kimi rejects while reading codex's seat, deepseek reads kimi's."""
     _request(store, "codex_gate", seat="codex_gate", seats=STACK)
-    _request(store, "kimi_gate", seat="codex_gate", seats=STACK)
-    _request(store, "deepseek_gate", seat="kimi_gate", seats=STACK, **_took_over("kimi_gate"))
+    _request(store, "deepseek_gate", seat="codex_gate", seats=STACK)
+    _request(store, "claude_gate", seat="deepseek_gate", seats=STACK, **_took_over("deepseek_gate"))
     _write(store, "codex_gate", _record(store, "codex_gate"))
-    _write(store, "kimi_gate", _record(store, "kimi_gate", status="completed", blocking=True))
-    _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("kimi_gate")))
+    _write(store, "deepseek_gate", _record(store, "deepseek_gate", status="completed", blocking=True))
+    _write(store, "claude_gate", _record(store, "claude_gate", **_took_over("deepseek_gate")))
 
 
 class TestARejectionInTheReportBlocks:
@@ -842,7 +843,7 @@ class TestARejectionInTheReportBlocks:
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "kimi_gate"}
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "deepseek_gate"}
         assert verdict["review_seats"]["blocking"] == ["glm_gate"]
         assert "glm_gate (reviewer voor seat glm_gate)" in verdict["message"]
         assert "spreekt de JSON tegen" in verdict["message"]
@@ -871,19 +872,19 @@ class TestARejectionInTheReportBlocks:
 
     def test_a_seats_own_reviewer_whose_report_contradicts_its_pass_blocks_and_fills_nothing(self, store, monkeypatch):
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _contradicted(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _contradicted(store, "deepseek_gate"))
         _obligation(store)
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert "kimi_gate" not in verdict["review_seats"]["filled_by"]
-        assert verdict["review_seats"]["blocking"] == ["kimi_gate"]
-        assert "kimi_gate (reviewer voor seat kimi_gate)" in verdict["message"]
+        assert "deepseek_gate" not in verdict["review_seats"]["filled_by"]
+        assert verdict["review_seats"]["blocking"] == ["deepseek_gate"]
+        assert "deepseek_gate (reviewer voor seat deepseek_gate)" in verdict["message"]
         assert _summary(store).conclusion == fgp.CONCLUSION_FAILURE
         report = _ready(store, monkeypatch)
         assert report.verdict != pr_readiness.VERDICT_READY
-        assert [gate.gate for gate in report.gates].count("kimi_gate") == 1, "the seat line already names kimi"
+        assert [gate.gate for gate in report.gates].count("deepseek_gate") == 1, "the seat line already names kimi"
 
     @pytest.mark.parametrize("report_path", ["", "missing"], ids=["empty_report_path", "no_report_on_disk"])
     def test_an_incomplete_stray_record_is_no_rejection(self, store, monkeypatch, report_path):
@@ -909,25 +910,25 @@ class TestARejectionInTheReportBlocks:
         report = _ready(store, monkeypatch)
 
         assert verdict["verdict"] == "NO-GO"
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "deepseek_gate"}
-        assert verdict["review_seats"]["blocking"] == ["kimi_gate"]
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "claude_gate"}
+        assert verdict["review_seats"]["blocking"] == ["deepseek_gate"]
         assert report.verdict != pr_readiness.VERDICT_READY, report.to_dict()
-        blocking_lines = [g for g in report.gates if g.gate == "kimi_gate" and g.verdict == "NO-GO"]
+        blocking_lines = [g for g in report.gates if g.gate == "deepseek_gate" and g.verdict == "NO-GO"]
         assert len(blocking_lines) == 1
         assert blocking_lines[0].rejected is True
         assert "reviewer voor seat codex_gate" in blocking_lines[0].message
-        assert "kimi_gate REJECTED on head" in pr_ready._gate_line(report)
+        assert "deepseek_gate REJECTED on head" in pr_ready._gate_line(report)
         assert _summary(store).conclusion == fgp.CONCLUSION_FAILURE
 
     def test_a_seat_rejected_by_its_own_reviewer_gets_one_readiness_line(self, store, monkeypatch):
         _write(store, "codex_gate", _record(store, "codex_gate", status="completed", blocking=True))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         _obligation(store)
 
         report = _ready(store, monkeypatch)
 
         assert report.verdict != pr_readiness.VERDICT_READY
-        assert [gate.gate for gate in report.gates] == ["codex_gate", "kimi_gate"]
+        assert [gate.gate for gate in report.gates] == ["codex_gate", "deepseek_gate"]
 
 
 # ---------------------------------------------------------------------------
@@ -954,7 +955,7 @@ def _named(by_name: Dict[str, Any], name: str) -> "closure_verifier.CheckResult"
 class TestClosureChecksEverySeatsEvidence:
     def test_a_stale_hash_on_a_seats_own_record_fails_that_seat(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate", contract_hash=STALE_HASH))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", contract_hash=CONTRACT_HASH))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", contract_hash=CONTRACT_HASH))
 
         by_name, _checks = _closure_checks(store, _merged(_seat_rule(STACK)))
 
@@ -963,33 +964,33 @@ class TestClosureChecksEverySeatsEvidence:
         assert hash_check.status == "FAIL"
         assert "codex_gate" in hash_check.detail
         assert "c0ffee01" in hash_check.detail and "deadbeef" in hash_check.detail
-        assert _named(by_name, "hash_kimi_gate").status == "PASS"
+        assert _named(by_name, "hash_deepseek_gate").status == "PASS"
 
     def test_a_stale_hash_names_the_reviewer_that_filled_the_seat(self, store):
         _write(store, "codex_gate", _absent("codex_gate", status="not_executable", reason="quota_exceeded"))
-        _request(store, "kimi_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
-        _request(store, "deepseek_gate", seat="kimi_gate", seats=STACK, **_took_over("kimi_gate"))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", contract_hash=STALE_HASH, **_took_over("codex_gate")))
-        _write(store, "deepseek_gate", _record(
-            store, "deepseek_gate", contract_hash=CONTRACT_HASH, **_took_over("kimi_gate"),
+        _request(store, "deepseek_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
+        _request(store, "claude_gate", seat="deepseek_gate", seats=STACK, **_took_over("deepseek_gate"))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", contract_hash=STALE_HASH, **_took_over("codex_gate")))
+        _write(store, "claude_gate", _record(
+            store, "claude_gate", contract_hash=CONTRACT_HASH, **_took_over("deepseek_gate"),
         ))
 
         by_name, _checks = _closure_checks(store, _merged(_seat_rule(STACK)))
 
         assert by_name["seat_codex_gate"].status == "PASS"
         assert by_name["hash_codex_gate"].status == "FAIL"
-        assert "kimi_gate" in by_name["hash_codex_gate"].detail
-        assert _named(by_name, "hash_kimi_gate").status == "PASS"
-        assert "deepseek_gate" in _named(by_name, "hash_kimi_gate").detail
+        assert "deepseek_gate" in by_name["hash_codex_gate"].detail
+        assert _named(by_name, "hash_deepseek_gate").status == "PASS"
+        assert "claude_gate" in _named(by_name, "hash_deepseek_gate").detail
 
     def test_matching_hashes_pass(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate", contract_hash=CONTRACT_HASH))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", contract_hash=CONTRACT_HASH))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", contract_hash=CONTRACT_HASH))
 
         by_name, checks = _closure_checks(store, _merged(_seat_rule(STACK)))
 
         assert all(check.status == "PASS" for check in checks), [c.__dict__ for c in checks if c.status != "PASS"]
-        assert by_name["report_codex_gate"].status == "PASS" and by_name["report_kimi_gate"].status == "PASS"
+        assert by_name["report_codex_gate"].status == "PASS" and by_name["report_deepseek_gate"].status == "PASS"
 
     def test_a_grandfathered_merge_keeps_the_old_hash_check(self, store):
         _write(store, "codex_gate", _record(store, "codex_gate", contract_hash=STALE_HASH))
@@ -1003,7 +1004,7 @@ class TestClosureChecksEverySeatsEvidence:
     def test_a_filling_record_that_lost_its_report_fails_its_seats_report_check(self, store):
         """The report existed when the door merged; at closure it is gone."""
         _write(store, "codex_gate", _record(store, "codex_gate", contract_hash=CONTRACT_HASH))
-        _write(store, "kimi_gate", _record(store, "kimi_gate", contract_hash=CONTRACT_HASH))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate", contract_hash=CONTRACT_HASH))
         (store["reports"] / "codex_gate.md").unlink()
 
         by_name, _checks = _closure_checks(store, _merged(_seat_rule(STACK)))
@@ -1012,7 +1013,7 @@ class TestClosureChecksEverySeatsEvidence:
         report_check = by_name["report_codex_gate"]
         assert report_check.status == "FAIL"
         assert "does not exist" in report_check.detail and "codex_gate.md" in report_check.detail
-        assert by_name["report_kimi_gate"].status == "PASS"
+        assert by_name["report_deepseek_gate"].status == "PASS"
 
 
 # ---------------------------------------------------------------------------
@@ -1028,21 +1029,21 @@ def _head_a_and_d(store) -> str:
 
 def _head_b(store) -> str:
     _write(store, "codex_gate", _record(store, "codex_gate", status="completed", blocking=True))
-    _write(store, "kimi_gate", _record(store, "kimi_gate"))
+    _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
     return "codex_gate"
 
 
 def _head_c(store) -> str:
     _write(store, "codex_gate", _absent("codex_gate"))
     _request(store, "codex_gate", seat="codex_gate", seats=STACK)
-    _request(store, "kimi_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
-    _write(store, "kimi_gate", _record(store, "kimi_gate", **_took_over("codex_gate")))
+    _request(store, "deepseek_gate", seat="codex_gate", seats=STACK, **_took_over("codex_gate"))
+    _write(store, "deepseek_gate", _record(store, "deepseek_gate", **_took_over("codex_gate")))
     return "codex_gate"
 
 
 def _head_e(store) -> str:
     _request(store, "codex_gate", seat="codex_gate", seats=["codex_gate"], source="explicit")
-    _request(store, "kimi_gate", seat="kimi_gate", seats=["kimi_gate"], source="explicit",
+    _request(store, "deepseek_gate", seat="deepseek_gate", seats=["deepseek_gate"], source="explicit",
              requested_at="2026-10-16T10:05:00Z")
     _write(store, "codex_gate", _record(store, "codex_gate"))
     return "codex_gate"
@@ -1066,7 +1067,7 @@ def _head_declared_contradicted(store) -> str:
 
 def _head_seat_contradicted(store) -> str:
     _write(store, "codex_gate", _record(store, "codex_gate"))
-    _write(store, "kimi_gate", _contradicted(store, "kimi_gate"))
+    _write(store, "deepseek_gate", _contradicted(store, "deepseek_gate"))
     return "codex_gate"
 
 
@@ -1098,9 +1099,9 @@ def _stray_fail_behind_an_unavailable_contract(store) -> None:
 def _seat_fail_behind_an_unavailable_contract(store) -> None:
     """kimi's contract record is an outage and its legacy record rejects; deepseek's pass could sign kimi's seat."""
     _write(store, "codex_gate", _record(store, "codex_gate"))
-    _contract_record(store, "kimi_gate", _absent("kimi_gate"))
-    _write(store, "kimi_gate", _record(store, "kimi_gate", status="completed", blocking=True))
-    _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
+    _contract_record(store, "deepseek_gate", _absent("deepseek_gate"))
+    _write(store, "deepseek_gate", _record(store, "deepseek_gate", status="completed", blocking=True))
+    _write(store, "claude_gate", _record(store, "claude_gate"))
 
 
 def _head_stray_fail_behind_an_unavailable_contract(store) -> str:
@@ -1174,7 +1175,7 @@ class TestAFailedConfigReadIsReported:
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert verdict["message"].endswith("kan nog gevuld worden door: kimi_gate"), verdict["message"]
+        assert verdict["message"].endswith("kan nog gevuld worden door: deepseek_gate"), verdict["message"]
         err = capsys.readouterr().err
         assert "_takeover_chain" in err
         assert "RuntimeError: config store locked" in err
@@ -1188,19 +1189,19 @@ class TestAFailedConfigReadIsReported:
 
         monkeypatch.setattr(provider_switch, "family_of", family_of)
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _write(store, "kimi_gate", _absent(
-            "kimi_gate", status="not_executable", reason="provider_switched_off",
-            reason_detail="provider_switched_off: kimi_gate family=kimi",
+        _write(store, "deepseek_gate", _absent(
+            "deepseek_gate", status="not_executable", reason="provider_switched_off",
+            reason_detail="provider_switched_off: deepseek_gate family=deepseek",
         ))
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO"
-        assert "`vnx providers on kimi`" in verdict["message"]
+        assert "`vnx providers on deepseek`" in verdict["message"]
         err = capsys.readouterr().err
         assert "_family_of" in err
         assert "RuntimeError: family table unreadable" in err
-        assert "kale poortnaam kimi_gate" in err
+        assert "kale poortnaam deepseek_gate" in err
 
 
 def _booked_glm(store, legacy_hash: str) -> None:
@@ -1211,7 +1212,7 @@ def _booked_glm(store, legacy_hash: str) -> None:
     booking accepted.
     """
     _write(store, "codex_gate", _absent("codex_gate"))
-    _write(store, "kimi_gate", _record(store, "kimi_gate", contract_hash=CONTRACT_HASH))
+    _write(store, "deepseek_gate", _record(store, "deepseek_gate", contract_hash=CONTRACT_HASH))
     (store["results"] / f"{PR_ID}-glm_gate-contract.json").write_text(
         json.dumps(_absent("glm_gate")), encoding="utf-8",
     )
@@ -1280,7 +1281,7 @@ class TestEveryRejectionOnTheHeadIsSeen:
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "kimi_gate"}
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "deepseek_gate"}
         assert verdict["review_seats"]["blocking"] == ["glm_gate"]
         assert "glm_gate keurde deze kop af" in verdict["message"]
 
@@ -1309,7 +1310,7 @@ class TestEveryRejectionOnTheHeadIsSeen:
         verdict = _door(store)
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
-        assert verdict["review_seats"]["blocking"] == ["kimi_gate"]
+        assert verdict["review_seats"]["blocking"] == ["deepseek_gate"]
         assert _summary(store).conclusion == fgp.CONCLUSION_FAILURE
         assert _ready(store, monkeypatch).verdict != pr_readiness.VERDICT_READY
 
@@ -1326,7 +1327,7 @@ class TestEveryRejectionOnTheHeadIsSeen:
         _stray_fail_behind_an_unavailable_contract(store)
         enforcer = _enforcer_for(store, monkeypatch)
 
-        for check in ("codex_gate_required", "kimi_gate_required"):
+        for check in ("codex_gate_required", "deepseek_gate_required"):
             result = enforcer.check(check, _ON_HEAD)
             assert result.passed is False, result.message
             assert "glm_gate keurde deze kop af" in result.message
@@ -1334,14 +1335,14 @@ class TestEveryRejectionOnTheHeadIsSeen:
     def test_the_enforcer_sees_a_rejection_in_the_contract_record_beside_a_legacy_pass(self, store, monkeypatch):
         """The door judges the contract record first; the enforcer read only the legacy file."""
         _write(store, "codex_gate", _record(store, "codex_gate"))
-        _contract_record(store, "kimi_gate", _record(store, "kimi_gate", status="completed", blocking=True))
-        _write(store, "kimi_gate", _record(store, "kimi_gate"))
+        _contract_record(store, "deepseek_gate", _record(store, "deepseek_gate", status="completed", blocking=True))
+        _write(store, "deepseek_gate", _record(store, "deepseek_gate"))
         enforcer = _enforcer_for(store, monkeypatch)
 
         assert _door(store)["verdict"] == "NO-GO"
-        kimi = enforcer.check("kimi_gate_required", _ON_HEAD)
+        kimi = enforcer.check("deepseek_gate_required", _ON_HEAD)
         assert kimi.passed is False, kimi.message
-        assert "kimi_gate keurde deze kop af" in kimi.message
+        assert "deepseek_gate keurde deze kop af" in kimi.message
 
     def test_a_reviewer_that_rejects_in_two_records_is_named_once(self, store):
         _full_house(store)
@@ -1384,7 +1385,7 @@ class TestTheTestRunMarkerIsReadOneWay:
 
         assert verdict["verdict"] == "NO-GO", verdict["message"]
         assert (verdict["review_seats"]["seats"], verdict["review_seats"]["source"]) == (STACK, "config_fresh")
-        assert "kimi_gate" in verdict["message"]
+        assert "deepseek_gate" in verdict["message"]
         assert _summary(store).conclusion == fgp.CONCLUSION_ACTION_REQUIRED
         assert _ready(store, monkeypatch).verdict != pr_readiness.VERDICT_READY
         _stub_door_edges(monkeypatch)
@@ -1396,13 +1397,13 @@ class TestTheTestRunMarkerIsReadOneWay:
     def test_a_test_run_request_states_no_seat(self, store, monkeypatch, marker):
         """An offline request saying kimi read codex's seat is no request on this PR: kimi keeps its own seat."""
         _full_house(store)
-        _request(store, "kimi_gate", seat="codex_gate", test_run=marker)
+        _request(store, "deepseek_gate", seat="codex_gate", test_run=marker)
 
         verdict = _door(store)
 
         assert verdict["verdict"] == "GO", verdict["message"]
-        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "kimi_gate": "kimi_gate"}
-        kimi = _enforcer_for(store, monkeypatch).check("kimi_gate_required", _ON_HEAD)
+        assert verdict["review_seats"]["filled_by"] == {"codex_gate": "codex_gate", "deepseek_gate": "deepseek_gate"}
+        kimi = _enforcer_for(store, monkeypatch).check("deepseek_gate_required", _ON_HEAD)
         assert kimi.passed is True, kimi.message
 
     def test_readiness_observes_no_test_run_result(self, store, marker):

@@ -41,11 +41,12 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 import kimi_gate
+from review_seat_support import file_record_as, open_pr_in_ledger
 import closure_verifier
 import gate_artifacts
 import gate_lane_contract
 from gate_status import has_complete_evidence, is_terminal
-from review_seat_support import open_pr_in_ledger
+from review_seat_support import file_record_as, open_pr_in_ledger
 
 
 _REAL_PASS_REPORT = (
@@ -137,7 +138,11 @@ def test_pass_verdict_clears_closure_verifier_merge_check(tmp_path, monkeypatch)
     assert rc == 0
 
     results_dir = data_dir / "state" / "review_gates" / "results"
-    gate = closure_verifier.check_review_gate_for_merge("4242", "kimi_gate", results_dir, seats=["kimi_gate"])
+    open_pr_in_ledger(data_dir / "state", "4242")
+    # The merge check is gate-generic: it judges the evidence fields, not whose record it is. kimi is no
+    # review seat (ADR-100 decision 5), so the evidence kimi_gate stamped is filed under a seat that is one.
+    file_record_as(results_dir, record, "glm_gate")
+    gate = closure_verifier.check_review_gate_for_merge("4242", "glm_gate", results_dir, seats=["glm_gate"])
 
     assert gate["verdict"] == "GO", gate["message"]
     assert "mist contract_hash" not in gate["message"]

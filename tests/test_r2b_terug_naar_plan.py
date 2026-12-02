@@ -500,11 +500,11 @@ def _overridden_door(door) -> Dict[str, Any]:
     import closure_verifier
 
     codex = _door_record(door, "codex_gate", tag="01")
-    kimi = _door_record(door, "kimi_gate", tag="02")
+    kimi = _door_record(door, "deepseek_gate", tag="02")
     _write_ledger(door["ledger"], [
         _opened(), _line("codex_gate", CAP, "fail", 3, at=1),
         _line("codex_gate", HEAD, "pass", 0, at=2, report=codex["report_path"]),
-        _line("kimi_gate", HEAD, "pass", 0, at=3, report=kimi["report_path"]),
+        _line("deepseek_gate", HEAD, "pass", 0, at=3, report=kimi["report_path"]),
     ])
     return closure_verifier.check_review_gate_for_merge(
         str(PR), "codex_gate", door["results"], branch=BRANCH, head_sha=HEAD, b3_override="operator: go on",

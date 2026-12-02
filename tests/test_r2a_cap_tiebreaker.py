@@ -355,7 +355,7 @@ def door(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(key, str(value))
     no_config_store(monkeypatch)
-    pin_review_stack(monkeypatch, "codex_gate,kimi_gate")
+    pin_review_stack(monkeypatch, "codex_gate,deepseek_gate")
     _create_verdicts_table(state)
     return {
         "state": state, "results": state / "review_gates" / "results",
@@ -379,12 +379,12 @@ def _door_record(door, gate: str, *, tag: str, verdict: str = "pass") -> Dict[st
 
 def _door_ledger(door, codex_verdict: str, *, granted_by: str) -> None:
     codex = _door_record(door, "codex_gate", tag="01", verdict=codex_verdict)
-    kimi = _door_record(door, "kimi_gate", tag="02")
+    kimi = _door_record(door, "deepseek_gate", tag="02")
     _write_ledger(door["ledger"], [
         _opened(), _line("codex_gate", CAP, "fail", 3, at=1),
         _line("codex_gate", HEAD, codex_verdict, 0 if codex_verdict == "pass" else 1, at=2,
               report=codex["report_path"], granted_by=granted_by),
-        _line("kimi_gate", HEAD, "pass", 0, at=3, report=kimi["report_path"]),
+        _line("deepseek_gate", HEAD, "pass", 0, at=3, report=kimi["report_path"]),
     ])
 
 
@@ -537,7 +537,7 @@ class TestTheStateContract:
         _capped(env)
         vid = _store_verkleinen(env["state_dir"], env["cap_head"])
 
-        _on_disk, kimi_landed = _write_result(env, "kimi_gate", _verdict(env, "kimi_gate", tag="41", head=x1, blocking=2))
+        _on_disk, kimi_landed = _write_result(env, "deepseek_gate", _verdict(env, "deepseek_gate", tag="41", head=x1, blocking=2))
         still_open = _codex_request(env, x1)
         _on_disk, codex_landed = _write_result(env, "codex_gate", _verdict(env, "codex_gate", tag="42", head=x1, blocking=1))
         monkeypatch.setattr(review_cap_tiebreaker, "_default_dispatcher", _no_model)

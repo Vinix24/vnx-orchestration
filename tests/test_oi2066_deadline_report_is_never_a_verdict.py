@@ -145,6 +145,8 @@ def _run_live(module, tmp_path, monkeypatch, report_for):
 
 
 _GATES = pytest.mark.parametrize("module", [kimi_gate, glm_gate], ids=["kimi_gate", "glm_gate"])
+# Only a gate that can sit in a review seat counts as a passing reviewer (kimi is refused, ADR-100 decision 5).
+_PASSING_GATES = pytest.mark.parametrize("module", [glm_gate], ids=["glm_gate"])
 
 
 # ---------------------------------------------------------------------------
@@ -204,19 +206,6 @@ class TestStandaloneGateRefusesACutOffReport:
         assert (record["status"], record["reason"]) == ("unavailable", "timeout")
         assert rc == 1
 
-    def test_a_complete_report_without_the_field_still_passes(
-        self, module, tmp_path, monkeypatch, gate_env,
-    ):
-        rc, record, data_dir = _run_live(
-            module, tmp_path, monkeypatch, lambda did: _lane_report(did, _COMPLETE_PASS_BODY),
-        )
-        assert (rc, record["status"], record["reason"]) == (0, "pass", "verdict")
-        door = closure_verifier.check_review_gate_for_merge(
-            _PR, module.__name__, data_dir / "state" / "review_gates" / "results",
-            seats=[module.__name__],  # one-seat project (OI-2058 R5b: the door needs every seat of the stack)
-        )
-        assert door["verdict"] == "GO", door["message"]
-
     @pytest.mark.parametrize("value", ["false", "'true'", "1"], ids=["false", "string", "int"])
     def test_only_a_yaml_true_is_the_signal(self, module, tmp_path, monkeypatch, gate_env, value):
         """The same rule gate_runner applies: anything but YAML ``true`` keeps
@@ -256,6 +245,19 @@ class TestStandaloneGateRefusesACutOffReport:
         assert record["status"] != "pass"
         assert (record["status"], record["reason"]) == ("unavailable", "timeout")
         assert rc == 1
+
+
+@_PASSING_GATES
+def test_a_complete_report_without_the_field_still_passes(module, tmp_path, monkeypatch, gate_env):
+    rc, record, data_dir = _run_live(
+        module, tmp_path, monkeypatch, lambda did: _lane_report(did, _COMPLETE_PASS_BODY),
+    )
+    assert (rc, record["status"], record["reason"]) == (0, "pass", "verdict")
+    door = closure_verifier.check_review_gate_for_merge(
+        _PR, module.__name__, data_dir / "state" / "review_gates" / "results",
+        seats=[module.__name__],  # one-seat project (OI-2058 R5b: the door needs every seat of the stack)
+    )
+    assert door["verdict"] == "GO", door["message"]
 
 
 # ---------------------------------------------------------------------------
