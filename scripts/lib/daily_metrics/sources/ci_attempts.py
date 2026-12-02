@@ -12,17 +12,11 @@ every metric ``None`` with its reason, never 0. A field that is unknown on an
 attempt a metric needs makes the whole value ``None`` (a partial value is not
 the population's value); the partial figures stay in ``details``.
 
-Rules stated once:
+The metric rules (critical path, red share) are in docs/modules/daily-metrics.md.
 
-* Critical path: the job named most often; a tie goes to the name that sorts
-  first. The share is over all completed PR attempts of the day.
-* Red share: ``failure`` and ``timed_out`` are red, ``success`` is green, other
-  recognised conclusions are counted in ``details.other_conclusions`` and sit
-  in the denominator. One attempt with an unknown conclusion makes the value
-  ``None``, because it could be red or green; ``details.bounds`` shows both ends.
 * Repair round: a dispatch ``<dlv>-rN`` of a merged PR of the day, fired after
   the latest head of that PR whose attempts had completed, when that head has a
-  red attempt and every review seat has a verdict on it, none FAIL. A FAIL is a
+  red attempt and every review seat has a verdict on it recorded by the fire time, none FAIL. A FAIL is a
   review round, not counted. A round of a merged PR that cannot be tied to a
   head, or whose seat evidence is incomplete, is unknown. A round whose PR
   cannot be resolved from any dispatch record is listed in
@@ -305,10 +299,7 @@ def _red_head(records: list[dict[str, Any]], pr: int, fired: datetime) -> tuple[
 
 def _seat_state(ledger: Any, project_id: str, pr: int, head: str, seats: frozenset,
                 fired: datetime) -> str:
-    """``fail``, ``clear`` (every seat passed), or ``incomplete``, from lines recorded by ``fired``.
-
-    An unreadable PR is incomplete; so is a line on the head whose ``recorded_at`` cannot be read.
-    """
+    """``fail``, ``clear`` or ``incomplete``, from lines recorded by ``fired`` (unreadable stamp: incomplete)."""
     if unreadable_text(ledger, pr):
         return "incomplete"
     on_head = [line for line in ledger.for_pr(project_id, pr) if line.head_sha == head]

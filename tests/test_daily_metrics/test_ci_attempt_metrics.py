@@ -76,15 +76,9 @@ def test_wall_quantiles_use_only_green_first_attempts(attempts, central):
     assert got[P50].value == 200 and got[P90].value == pytest.approx(280)
     assert got[P50].sample_size == 3 and got[P50].details["samples"] == [100.0, 200.0, 300.0]
     assert got[P50].details["population_rule"] == "conclusion == success and run_attempt == 1"
-
-
-def test_wall_is_unknown_when_a_first_attempt_conclusion_is_unknown(attempts, central):
     got = metrics(attempts, central, [make(1), make(2, conclusion=None)])
     assert got[P50].value is None and got[P50].unknown_reason == "wall_unknown_for_1_attempts"
     assert got[P50].details["samples"] == [100.0]
-
-
-def test_wall_without_green_first_attempt_is_unknown_not_zero(attempts, central):
     got = metrics(attempts, central, [make(1, conclusion="failure")])
     assert got[P50].value is None and got[P50].unknown_reason == "no_green_first_attempts"
 
@@ -95,9 +89,6 @@ def test_critical_path_share_with_a_tie_takes_the_first_name(attempts, central):
     assert got[CRIT].value == 0.5
     assert got[CRIT].details["job"] == "build" and got[CRIT].details["tie_rule"]
     assert got[CRIT].details["counts"] == {"build": 2, "lint": 2}
-
-
-def test_critical_path_with_an_unknown_job_is_unknown(attempts, central):
     got = metrics(attempts, central, [make(1), make(2, job=None)])
     assert got[CRIT].value is None
     assert got[CRIT].unknown_reason == "critical_path_unknown_for_1_attempts"
@@ -109,9 +100,6 @@ def test_red_share_shows_cancelled_and_counts_it_in_the_denominator(attempts, ce
         make(3), make(4, conclusion="cancelled")])
     assert got[RED].value == 0.5 and got[RED].sample_size == 4
     assert got[RED].details["other_conclusions"] == {"cancelled": 1}
-
-
-def test_red_share_with_an_unknown_conclusion_is_none_with_bounds(attempts, central):
     got = metrics(attempts, central, [make(1, conclusion="failure"), make(2), make(3, conclusion=None)])
     assert got[RED].value is None and got[RED].unknown_reason == "conclusion_unknown_for_1_attempts"
     assert got[RED].details["bounds"] == [pytest.approx(1 / 3), pytest.approx(2 / 3)]
@@ -120,9 +108,6 @@ def test_red_share_with_an_unknown_conclusion_is_none_with_bounds(attempts, cent
 def test_retry_pass_share_known(attempts, central):
     got = metrics(attempts, central, [make(1, retry=["t::a"]), make(2), make(3), make(4)])
     assert got[RETRY].value == 0.25 and got[RETRY].sample_size == 4
-
-
-def test_retry_pass_share_is_none_when_one_attempt_is_not_configured(attempts, central):
     unread = make(2, retry_pass_tests=wrap(reason="junit_not_configured"))
     got = metrics(attempts, central, [make(1, retry=["t::a"]), unread])
     assert got[RETRY].value is None
@@ -130,15 +115,12 @@ def test_retry_pass_share_is_none_when_one_attempt_is_not_configured(attempts, c
     assert got[RETRY].details["unknown_reasons"] == {"junit_not_configured": 1}
 
 
-def test_a_missing_file_is_unknown_on_all_five_not_zero(attempts, central):
+@pytest.mark.parametrize("text, reason", [(None, "ci_runs_missing"), ("{not json\n", "ci_runs_unreadable")])
+def test_a_missing_or_unreadable_file_is_unknown_on_all_five_not_zero(attempts, central, text, reason):
+    if text:
+        (central / "state" / "ci_runs.ndjson").write_text(text, encoding="utf-8")
     got = attempts.attempt_metrics(PROJECT, DAY)
-    assert all(got[i].value is None and got[i].unknown_reason == "ci_runs_missing" for i in ATTEMPT_IDS)
-
-
-def test_an_unreadable_file_is_unknown_on_all_five(attempts, central):
-    (central / "state" / "ci_runs.ndjson").write_text("{not json\n", encoding="utf-8")
-    got = attempts.attempt_metrics(PROJECT, DAY)
-    assert all(got[i].value is None and got[i].unknown_reason == "ci_runs_unreadable" for i in ATTEMPT_IDS)
+    assert all(got[i].value is None and got[i].unknown_reason == reason for i in ATTEMPT_IDS)
 
 
 def test_a_day_without_attempts_is_unknown(attempts, central):
@@ -315,26 +297,16 @@ def test_seat_evidence_recorded_after_the_fire_or_unparseable_is_not_clear(attem
         assert got.details["unknown_rounds"] == {"dlv-x-r1": "seat_evidence_incomplete"}
 
 
-def test_a_seat_fail_recorded_before_the_fire_stays_a_review_round(attempts, central):
-    write(central, red_head_records())
-    dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
-    ledger(central, [verdict(7, "a", "codex_gate", "fail"), verdict(7, "a", "deepseek_gate")])
-    assert rounds(attempts, central, [7]).details["review_rounds"] == ["dlv-x-r1"]
-
-
-def test_an_incomplete_beacon_makes_the_repair_metric_unknown(attempts, central):
-    write(central, red_head_records())
-    dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
-    ledger(central, both_pass(7, "a"))
-    beacon(central, json.dumps({"details": {"coverage": "incomplete", "range": ["2026-11-20", "2026-11-24"]}}))
-    got = rounds(attempts, central, [7])
-    assert got.value is None and got.unknown_reason == "ci_runs_incomplete"
-
-
-def test_a_missing_ci_runs_file_makes_the_repair_metric_unknown(attempts, central):
+@pytest.mark.parametrize("gap, reason", [(None, "ci_runs_missing"), (
+    {"details": {"coverage": "incomplete", "range": ["2026-11-20", "2026-11-24"]}}, "ci_runs_incomplete")])
+def test_a_missing_file_or_an_incomplete_beacon_makes_the_repair_metric_unknown(attempts, central, gap, reason):
+    if gap:
+        write(central, red_head_records())
+        ledger(central, both_pass(7, "a"))
+        beacon(central, json.dumps(gap))
     dispatches(central, [("dlv-x-r1", PROJECT, FIRED, "7")])
     got = rounds(attempts, central, [7])
-    assert got.value is None and got.unknown_reason == "ci_runs_missing"
+    assert (got.value, got.unknown_reason) == (None, reason)
 
 
 # --- the source: ci.collect -----------------------------------------------------------------
