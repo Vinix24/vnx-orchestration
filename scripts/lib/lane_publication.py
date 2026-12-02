@@ -19,8 +19,10 @@ BILLING SAFETY: No Anthropic SDK. CLI-only (git/gh via subprocess).
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -31,6 +33,12 @@ from gh_pr_ensure import ensure_pr
 
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 PUSH_TIMEOUT_S = 120
+REPORT_SUBDIR = (".vnx", "report")
+REPORT_SUFFIXES = (".md", ".junit.xml")
+REPORT_MAX_BYTES = 2 * 1024 * 1024
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -130,3 +138,81 @@ def _publish(
     if pr["pr_number"] is None:
         return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]))
     return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha)
+
+
+def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[bytes], str]":
+    """Read ``wt_path/<parts>`` through a descriptor walk. Returns (data, why).
+
+    ``data`` is None with ``why`` "absent" (nothing there) or a refusal reason. Every
+    component is opened relative to its parent descriptor with O_NOFOLLOW, so a parent
+    swapped for a symlink is refused, never followed; the leaf is opened O_NONBLOCK (a
+    FIFO cannot hang the open) and only read after fstat proves a regular file.
+    """
+    fds = []
+    try:
+        fds.append(os.open(str(wt_path), os.O_RDONLY | os.O_DIRECTORY))
+        for part in parts[:-1]:
+            fds.append(os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fds[-1]))
+        fds.append(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fds[-1]))
+        info = os.fstat(fds[-1])
+        if not stat.S_ISREG(info.st_mode):
+            return None, "not_a_regular_file"
+        if info.st_size > REPORT_MAX_BYTES:
+            return None, "too_large"
+        chunks, total = [], 0
+        while True:
+            chunk = os.read(fds[-1], 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > REPORT_MAX_BYTES:
+                return None, "too_large"
+            chunks.append(chunk)
+        return b"".join(chunks), "ok"
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError as exc:
+        # ELOOP (symlink), ENOTDIR (parent is not a directory) and the rest: refused.
+        return None, f"refused: {type(exc).__name__}: {exc.strerror}"
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path) -> "list[str]":
+    """Copy the worker's ``.vnx/report/<id>.md`` and ``<id>.junit.xml`` into ``unified_reports/``.
+
+    Only those two names, built from the lane's own *dispatch_id*. An existing file at the
+    destination is never replaced (a report the worker wrote straight to the store stays
+    as it is). Returns the names copied. Refusals and skips are logged, never raised.
+    """
+    if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
+        logger.warning("lane report collection skipped: invalid dispatch id %r", dispatch_id)
+        return []
+    dest_dir = Path(data_dir) / "unified_reports"
+    copied = []
+    for suffix in REPORT_SUFFIXES:
+        name = f"{dispatch_id}{suffix}"
+        data, why = _read_regular(Path(wt_path), (*REPORT_SUBDIR, name))
+        if data is None:
+            if why != "absent":
+                logger.warning("lane report collection refused %s dispatch=%s: %s", name, dispatch_id, why)
+            continue
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=str(dest_dir))
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.link(tmp, dest_dir / name)  # fails when the name exists: never overwrites
+                copied.append(name)
+            except FileExistsError:
+                logger.info("lane report collection kept existing %s dispatch=%s; worktree copy ignored",
+                            name, dispatch_id)
+            finally:
+                os.unlink(tmp)
+        except OSError as exc:
+            logger.warning("lane report collection failed %s dispatch=%s: %s", name, dispatch_id, exc)
+    return copied

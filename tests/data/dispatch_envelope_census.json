@@ -2143,6 +2143,27 @@
       "symbol": "ProviderAdapter.run"
     },
     {
+      "file": "tests/test_lane_report_collection.py",
+      "line": 157,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
+      "file": "tests/test_lane_report_collection.py",
+      "line": 161,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
+      "file": "tests/test_lane_report_collection.py",
+      "line": 164,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
       "file": "tests/test_lane_trusted_publication.py",
       "line": 211,
       "mechanism": "direct-call",
