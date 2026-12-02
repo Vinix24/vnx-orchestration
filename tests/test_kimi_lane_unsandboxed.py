@@ -232,3 +232,37 @@ def test_router_never_offers_kimi_as_an_automatic_candidate(tier, providers):
     chain = _chain(resolve_tier_route(tier, env={"DEEPSEEK_API_KEY": "k"}))
     assert [r.provider for r in chain] == providers
     assert all(r.lane != "kimi_cli" for r in chain)
+
+
+def _persist_kimi_pass(store) -> None:
+    import review_rounds
+
+    report = store["reports_dir"] / f"kimi_gate-pr{PR}.md"
+    report.write_text("verdict\n", encoding="utf-8")
+    (store["results_dir"] / f"pr-{PR}-kimi_gate.json").write_text(json.dumps({
+        "gate": "kimi_gate", "project_id": "kimi-test", "pr_number": PR, "pr_id": str(PR), "status": "pass", "branch": "feat/kimi",
+        "commit_sha": HEAD, "contract_hash": "0123456789abcdef", "report_path": str(report),
+        "blocking_findings": [], "recorded_at": "2026-12-01T10:00:00Z", "dispatch_id": f"kimi-gate-pr{PR}-1790000000",
+    }), encoding="utf-8")
+    review_rounds.append_verdict(review_rounds.ledger_path(store["state_dir"] / "review_gates"), review_rounds.RoundLine(
+        project_id="kimi-test", pr_number=PR, head_sha=HEAD, seat="kimi_gate", reviewer="kimi_gate", takeover_from="",
+        verdict="pass", blocking_count=0, report_path=str(report), dispatch_id=f"kimi-gate-pr{PR}-1790000000",
+        recorded_at="2026-12-01T10:00:00Z", branch="feat/kimi", source="gate"))
+
+
+def test_persisted_kimi_pass_and_round_line_is_not_reported_as_the_seat_answer(store, launches, monkeypatch):
+    monkeypatch.setenv(CHAIN, "codex_gate,kimi_gate")
+    _persist_kimi_pass(store)
+    seat = _seats(["kimi_gate"])["kimi_gate"]
+    assert launches == [] and seat["status"] == "not_executable" and seat["reason"] == REASON
+
+
+def test_persisted_kimi_pass_never_fills_a_seat_in_the_merge_evaluation(store):
+    from review_seat_evaluation import evaluate_review_seats
+
+    _persist_kimi_pass(store)
+    evaluation = evaluate_review_seats(
+        str(PR), store["results_dir"], branch="feat/kimi", project_id="kimi-test", head_sha=HEAD, seats=["kimi_gate"],
+    )
+
+    assert not evaluation.fills[0].filled

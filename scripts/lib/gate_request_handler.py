@@ -2024,8 +2024,10 @@ class GateRequestHandlerMixin:
                 seat, pr_number=pr_number, branch=branch, head_sha="",
                 reason=review_rounds.REFUSED_HISTORY_MISSING, detail=rounds.history_missing, seat_fields=seat_fields,
             )
+        import provider_switch
         standing = rounds.line_on_head(seat, head)
-        if standing is not None:
+        # ADR-100 decision 5: a disqualified reviewer's standing verdict is never reported; the seat reaches the refusal.
+        if standing is not None and standing.reviewer not in provider_switch.UNSANDBOXED_SEAT_GATES:
             return self._standing_round_payload(standing, pr_number=pr_number, branch=branch, seat_fields=seat_fields)
         cap = rounds.cap
         if seat != review_rounds.CODEX_SEAT or not cap.capped:

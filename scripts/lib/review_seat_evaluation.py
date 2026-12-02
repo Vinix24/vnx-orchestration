@@ -1261,6 +1261,15 @@ def _taken(settled: Dict[str, Tuple[str, Dict[str, Any]]]) -> Dict[str, str]:
     }
 
 
+def _disqualify(seats: Sequence[str], settled) -> None:
+    from provider_switch import REASON_LANE_UNSANDBOXED, UNSANDBOXED_SEAT_GATES  # ADR-100 decision 5
+
+    for seat in seats:
+        route, verdict = settled[seat]
+        if verdict.get("verdict") == "GO" and _reviewer_of(seat, verdict) in UNSANDBOXED_SEAT_GATES:
+            settled[seat] = (route, {"verdict": "NO-GO", "gate": seat, "message": f"{REASON_LANE_UNSANDBOXED}: never fills seat {seat}"})
+
+
 def _distinct(seats: Sequence[str], settled) -> None:
     """A reviewer that the routes counted for two seats fills only the first of them."""
     holder: Dict[str, str] = {}
@@ -1316,6 +1325,7 @@ def fill_seats(scope: SeatScope, seats: Sequence[str], seated, stated) -> Tuple[
     settled = _claimed_round(scope, seats, seated, stated)
     _booking_round(scope, seats, seated, settled)
     _absence_round(scope, seats, seated, settled)
+    _disqualify(seats, settled)
     _distinct(seats, settled)
     taken = _taken(settled)
     fills: List[SeatFill] = []
