@@ -441,7 +441,7 @@ def _chain_from_spec(spec: TierRouteSpec) -> TierRoute:
     """Build the primary + fallback linked chain for a tier spec.
 
     Kimi is never a candidate of an automatic route (ADR-100 decision 5): a kimi
-    fallback step is skipped, and a kimi primary (the ``kimi-k3`` tier) is replaced
+    fallback step is skipped, and a kimi primary (a kimi-only tier) is replaced
     by the first non-kimi fallback. With nothing else left the kimi primary stays,
     so the door refuses it loudly instead of the router inventing a route.
     """
