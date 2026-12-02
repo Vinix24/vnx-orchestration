@@ -224,7 +224,16 @@ cmd_start() {
       t0_provider_label="Gemini CLI" ;;
     *)
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --dangerously-skip-permissions"
-      t0_cmd="claude --model $t0_model $t0_flags$t0_skip_flag" ;;
+      # The T0 auto-compacts above the HARD rotation band (flag: this session only, not inherited
+      # by the `claude -p` workers the T0 starts). A failed budget call must not block the start.
+      local t0_compact_window
+      t0_compact_window="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --compact-window 2>/dev/null)" || t0_compact_window=""
+      case "$t0_compact_window" in
+        ''|*[!0-9]*)
+          log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_compact_window}'); launching with 700000"
+          t0_compact_window=700000 ;;
+      esac
+      t0_cmd="claude --model $t0_model --settings '{\"autoCompactWindow\":$t0_compact_window}' $t0_flags$t0_skip_flag" ;;
   esac
 
   if ! command -v tmux >/dev/null 2>&1; then

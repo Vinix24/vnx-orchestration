@@ -138,3 +138,39 @@ def test_bash_readers_use_the_fabric_binary_never_path(rel):
     text = (REPO / rel).read_text()
     assert '"$VNX_HOME/bin/vnx" config get --raw VNX_QUEUE_POPUP_ENABLED' in text
     assert "${VNX_QUEUE_POPUP_ENABLED" not in text
+
+
+# ── T0 auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────
+
+
+def _claude_t0_cmd(vnx_home: Path) -> tuple:
+    """Run the real claude branch of cmd_start (its text, cut out of start.sh) in bash."""
+    text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
+    start = text.index("      local t0_compact_window")
+    end = text.index(";;", text.index("t0_cmd=\"claude --model", start))
+    branch = text[start:end]
+    script = ('log() { echo "LOG: $*" >&2; }\n'
+              't0_model=default; t0_flags=""; t0_skip_flag=""\n'
+              f"{branch}\n"
+              'printf "%s" "$t0_cmd"\n')
+    proc = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "VNX_HOME": str(vnx_home)},
+                          capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout, proc.stderr
+
+
+def test_the_claude_t0_launch_carries_the_auto_compact_window():
+    cmd, _ = _claude_t0_cmd(REPO)
+    assert cmd.startswith("claude --model default --settings '{\"autoCompactWindow\":700000}'")
+
+
+def test_start_sh_builds_t0_cmd_once_for_both_launch_sites():
+    text = (REPO / "scripts" / "commands" / "start.sh").read_text(encoding="utf-8")
+    assert text.count("&& $t0_cmd\" C-m") == 2
+    assert text.count("--settings '{\\\"autoCompactWindow\\\":") == 1
+
+
+def test_a_failing_budget_call_still_starts_with_700000_and_logs_it(tmp_path):
+    cmd, err = _claude_t0_cmd(tmp_path)  # no scripts/lib/t0_context_budget.py under this home
+    assert '"autoCompactWindow":700000' in cmd
+    assert "compact-window: t0_context_budget.py --compact-window failed" in err

@@ -468,7 +468,15 @@ if [ "$START_IN_T0" -eq 1 ]; then
   fi
 fi
 
-launch="claude --model opus"
+# The T0 auto-compacts above the HARD band, so a rotation always fires first. A flag, not an env var:
+# it applies to this session only and is not inherited by the `claude -p` workers the T0 starts.
+compact_window="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --compact-window 2>/dev/null)" || compact_window=""
+case "$compact_window" in
+  ''|*[!0-9]*)
+    log "compact-window: t0_context_budget.py --compact-window failed (got '${compact_window}'); launching with 700000"
+    compact_window=700000 ;;
+esac
+launch="claude --model opus --settings '{\"autoCompactWindow\":$compact_window}'"
 case "$RC_MODE" in
   on) launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;
   auto) [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;
