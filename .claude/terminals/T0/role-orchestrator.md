@@ -454,7 +454,8 @@ Every dispatch instruction MUST include the following footer (codified — don't
 - Run your targeted pytest with `--junitxml=<report path without .md>.junit.xml -o junit_suite_name=<dispatch_id>` and leave that file beside the report — the receipt counts read it
 - The red run (new tests on the OLD code) goes in the report under a line or heading that STARTS with `Red run` / `Rode run` / `Before the fix` / `Voor de fix` (e.g. `**Red run** on <old sha>:`). Only a run under that label is left out of the receipt's test count; every other failure shown counts (`report_body_contract.RED_RUN_LABELS`)
 - DO NOT abort if first sub-task succeeds — continue with rest
-- After commit: PUSH and CREATE PR (or update if existing) — dispatch is INCOMPLETE without PR
+- After commit: stop. The lane pushes the commit and opens the PR with its own title (it reads no `.vnx/pr/` metadata, OI-3133); do not push or open a PR yourself
+- Write the report to `.vnx/report/<dispatch-id>.md` and the junit file beside it as `.vnx/report/<dispatch-id>.junit.xml`; do not commit either — the lane collects both
 - DO NOT suppress with `# noqa:` — the Lint Patterns gate rejects it. Use a PLAIN marker comment on the line: `# vnx-silent-except: <reason>` (silent except) / `# vnx-atomic-write: <reason>` (non-atomic state write)
 
 ## Codex unavailable note

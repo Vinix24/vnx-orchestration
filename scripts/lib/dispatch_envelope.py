@@ -125,13 +125,20 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result):
+def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
     and opens the PR; enforce_pr_exists then finds both in place (a worker that already
     pushed the same sha is not an error). Returns (result, state); state is None when the
     publication was rejected, and "pushed" after a real publication so that
     enforce_pr_exists never runs its own, untrusted push. Only states that hold commits
-    are published."""
+    are published. Before that, whatever the worker left as ``.vnx/report/<id>.md`` and
+    ``<id>.junit.xml`` is collected into the store's unified_reports (S3b), in every state."""
+    if data_dir is not None:
+        from lane_publication import collect_report
+        try:
+            collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir))
+        except Exception as exc:  # vnx-silent-except: logged; collection never blocks publication, the report gate still reports report_missing
+            logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
     if state not in ("committed", "pushed"):
         return result, state
     from lane_publication import publish  # noqa: PLC0415
@@ -173,6 +180,7 @@ def _enforce_push_pr(
     work_ref: "Optional[str]" = None,
     provider: "Optional[str]" = None,
     terminal: "Optional[str]" = None,
+    data_dir: "Optional[Path]" = None,
 ) -> "_AdapterResult":
     """Enforce the rij-7 push+PR obligation on an envelope-lane worktree.
 
@@ -263,7 +271,7 @@ def _enforce_push_pr(
         state = classify_path(
             wt=wt_path, branch=effective_branch, dispatch_id=dispatch_id, base_sha=base_sha,
         )
-        result, state = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result)
+        result, state = _lane_publish(state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir)
         if state is None:
             return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
@@ -1132,6 +1140,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 work_ref=plan.work_ref,
                 provider=enriched_spec.provider,
                 terminal=enriched_spec.terminal_id,
+                data_dir=enriched_spec.data_dir,
             )
     except Exception as _work_exc:  # noqa: BLE001 — never let a close-out error skip GOVERN
         logger.exception(
