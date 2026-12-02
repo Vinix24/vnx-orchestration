@@ -120,6 +120,23 @@ def _e(key, type_, default, category, description, *, writable=True, approval=Fa
 # flag-BACKED subsystems; the flag-LESS kernel subsystems (dispatch-plan, phantom_guard, etc.) live
 # in CONFIG_REGISTRY_SUBSYSTEMS below so the two sets never collide on the same subsystem name.
 CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
+    # Placed first like the rows below, so the cockpit canonical flags stay unchanged.
+    # ADR-101 (scratch-volume SV-1): read only by scripts/lib/worktree_location.py (phase 2).
+    "VNX_WORKTREE_ROOT": _e(
+        "VNX_WORKTREE_ROOT", "string", "", "dispatch",
+        "Root for new dispatch, gate and pool worktrees (ADR-101). May contain {project}, filled with "
+        "the project id. Empty means <repo>/.vnx-data/worktrees. An unreadable configuration refuses "
+        "with worktree_root_unreadable; a missing storage parent (the part before {project}) refuses "
+        "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
+        "first use (mode 755).", scope="project",
+        subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_DISPATCH_TMP_ROOT": _e(
+        "VNX_DISPATCH_TMP_ROOT", "string", "", "dispatch",
+        "Root of the per-dispatch TMPDIR (ADR-101). May contain {project}; the dispatch directory is "
+        "<root>/<dispatch-id>. Empty means off: builders inherit TMPDIR. Same refusals as "
+        "VNX_WORKTREE_ROOT: worktree_root_unreadable, worktree_root_parent_missing; a missing "
+        "project directory is created on first use.", scope="project",
+        subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     # config-een-oppervlak PR-1 (ADR-087): rows for the keys the reader PRs move onto config_runtime.
     # Placed first on purpose: _canonical_flags lets the last-inserted key per subsystem win, so these
     # rows must stay before the existing master flags to leave the cockpit ledger unchanged.

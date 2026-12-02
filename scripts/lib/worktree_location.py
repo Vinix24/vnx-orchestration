@@ -1,0 +1,115 @@
+"""Phase 2 of ADR-101: one resolver for the worktree and dispatch-tmp location.
+
+Phase 1 (project id, repo root, store) is the existing path resolution and is passed in.
+This module reads ``VNX_WORKTREE_ROOT`` / ``VNX_DISPATCH_TMP_ROOT`` through
+``config_runtime.get(..., strict=True)`` and never falls back silently: an unset key gives the
+documented default, a readable key gives its value, an unreadable configuration refuses.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Tuple
+
+import config_runtime
+
+WORKTREE_ROOT_KEY = "VNX_WORKTREE_ROOT"
+DISPATCH_TMP_ROOT_KEY = "VNX_DISPATCH_TMP_ROOT"
+REASON_UNREADABLE = "worktree_root_unreadable"
+REASON_PARENT_MISSING = "worktree_root_parent_missing"
+_PLACEHOLDER = "{project}"
+
+
+class WorktreeLocationError(RuntimeError):
+    """A location could not be resolved; ``reason`` is the machine-readable code."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(f"{reason}: {message}")
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class WorktreeLocation:
+    create_root: Path
+    discovery_roots: Tuple[Path, ...]
+
+
+def default_worktree_root(repo_root: Path) -> Path:
+    return Path(repo_root) / ".vnx-data" / "worktrees"
+
+
+def _read_key(key: str) -> str:
+    try:
+        value = config_runtime.get(key, strict=True)
+    except Exception as exc:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{key} could not be read: {exc}") from exc
+    return (value or "").strip()
+
+
+def _expand(key: str, raw: str, project_id: str) -> Tuple[Path, Path, bool]:
+    """Return (root, storage parent, has_project_dir) for a set value."""
+    if _PLACEHOLDER in raw:
+        if not project_id or "/" in project_id or project_id in (".", "..") or ".." in project_id:
+            raise WorktreeLocationError(REASON_UNREADABLE, f"{key}: invalid project id {project_id!r}")
+        head = raw.split(_PLACEHOLDER, 1)[0]
+        parent = Path(head).expanduser()
+        root = Path(raw.replace(_PLACEHOLDER, project_id)).expanduser()
+        return root, parent, True
+    root = Path(raw).expanduser()
+    return root, root.parent, False
+
+
+def _prepare(key: str, raw: str, project_id: str) -> Path:
+    root, parent, has_project_dir = _expand(key, raw, project_id)
+    if not root.is_absolute():
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{key}={raw!r} is not an absolute path")
+    if not parent.is_dir():
+        raise WorktreeLocationError(
+            REASON_PARENT_MISSING, f"{key}: storage parent {parent} does not exist (volume not mounted?)")
+    if has_project_dir and not root.is_dir():
+        root.mkdir(mode=0o755, parents=False, exist_ok=True)
+        os.chmod(root, 0o755)
+    return root
+
+
+def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocation:
+    """Resolve create_root and discovery_roots; raises WorktreeLocationError on refusal."""
+    default = default_worktree_root(repo_root)
+    raw = _read_key(WORKTREE_ROOT_KEY)
+    create = _prepare(WORKTREE_ROOT_KEY, raw, project_id) if raw else default
+    roots = [create]
+    if default != create and default.exists():
+        roots.append(default)
+    return WorktreeLocation(create_root=create, discovery_roots=tuple(roots))
+
+
+def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
+    """Per-dispatch TMPDIR path, or None when VNX_DISPATCH_TMP_ROOT is unset (inherit TMPDIR)."""
+    raw = _read_key(DISPATCH_TMP_ROOT_KEY)
+    if not raw:
+        return None
+    if not dispatch_id or "/" in dispatch_id or dispatch_id in (".", "..") or ".." in dispatch_id:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"invalid dispatch id {dispatch_id!r}")
+    return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) / dispatch_id
+
+
+def worktree_dir_for_override(override_root: str, dirname: str) -> Path:
+    """Worktree path under an explicit override root (VNX_BENCH_WORKTREE_ROOT)."""
+    return Path(override_root).expanduser().resolve() / dirname
+
+
+def repo_root_from_worktree(path: Path) -> Path:
+    """Main checkout of a worktree, derived through git (no path-name parsing)."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise WorktreeLocationError("git_common_dir_unreadable", f"{path}: {exc}") from exc
+    out = proc.stdout.strip()
+    if proc.returncode != 0 or not out:
+        raise WorktreeLocationError(
+            "git_common_dir_unreadable", f"{path}: git exit {proc.returncode}: {proc.stderr.strip()}")
+    return Path(out).parent
