@@ -28,9 +28,9 @@ LANES = (
 )
 
 _CLAUDE_FLAGS = {
-    "filesystem_read": (DEGRADED, "no read flag: the cwd worktree and the PreToolUse scope hook"),
+    "filesystem_read": (SUPPORTED, "sandbox.filesystem.denyRead for Bash plus Read(<path>/**) in --disallowedTools (ADR-100 decision 1)"),
     "filesystem_write": (SUPPORTED, "--permission-mode acceptEdits plus file_write_scope in the hook"),
-    "filesystem_deny": (DEGRADED, "isolation denied_paths reach the hook only, no claude flag"),
+    "filesystem_deny": (SUPPORTED, "sandbox denyRead plus Read/Edit/Write(<path>/**) in --disallowedTools (claude_sandbox.py)"),
     "tools_allow": (SUPPORTED, "--allowedTools"),
     "tools_deny": (SUPPORTED, "--disallowedTools"),
     "mcp": (SUPPORTED, "--mcp-config empty plus --strict-mcp-config plus the mcp__* deny"),
