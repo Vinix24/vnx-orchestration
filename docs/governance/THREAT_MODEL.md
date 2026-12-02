@@ -1,0 +1,60 @@
+# VNX threat model: builders and reviewers
+
+**Status:** 2026-12-02, scope of track `bouwer-sandbox`. Mechanism and measurements: `docs/governance/decisions/ADR-100-builder-sandbox.md`. `Q<n>` below means "S1 measurement, Q<n>", listed in that ADR's references.
+
+## What this is about
+
+VNX runs AI coding agents ("builders") that edit a repository and AI reviewers that read a diff. Both are programs driven by text they did not write: the task, the repository, and the diff under review. That text can contain instructions (prompt injection), and the agent may follow them. This model asks what such an agent can reach, and what stops it.
+
+Before ADR-100 the only boundary was the operator's operating-system account. Anything the operator can do, a builder could do.
+
+## Scope choice
+
+**In scope now: local use by one operator** on one macOS machine, who is also the person who approves every dispatch. The threats are accidents and injected text, not a hostile co-tenant. The answer is an OS sandbox around the agent's commands, with the agent's working copy as the only place it may write, and no credentials inside.
+
+**Not in scope now: external adoption** (other organisations, several operators, a shared host). That needs separate operating-system identities per role and an externally anchored audit trail. Those are phase 2 and are not claimed here. Linux is unmeasured. Until a platform has a measured run, it is reported unsupported.
+
+## Assets
+
+| Asset | Where | Why it matters |
+|---|---|---|
+| GitHub token | `~/.config/gh`, `~/.ssh`, git credential helpers | push or merge as the operator |
+| GitHub App key | the macOS keychain, `~/Library/Keychains` | acts as the project's automation identity |
+| Provider logins | `~/.codex`, the claude account directories | spend money and impersonate the operator to model providers |
+| Other projects' stores | `~/.vnx-data` and other repositories | cross-project data, other projects' work |
+| The main checkout | the repository outside the dispatch worktree, including its git hooks and config | code that runs on the operator's next command |
+| The ledgers | the receipt and audit files of each project | the evidence that governance happened |
+| Environment variables | the spawning shell | carry tokens and provider keys into child processes |
+
+## Attackers
+
+**A. An injected or misbehaving builder.** A claude (or other) agent that follows instructions hidden in the task, a file, or a web page. It runs shell commands and file edits as the operator.
+
+**B. A hostile diff in front of a reviewer.** A pull request whose content tries to steer the reviewer into reading secrets or running commands. The reviewer runs on the operator's account.
+
+**C. A compromised provider CLI.** The agent program itself (claude, codex, a harness) or its update channel is malicious or buggy. It runs outside any sandbox it applies to the commands it launches.
+
+## Per attacker: what answers it, what is left
+
+**A. Injected builder.**
+
+- *Answered:* commands run in an OS sandbox that can write only the dispatch worktree and its scratch directory (ADR-100 decision 1). Measured: hooks, git config and other worktrees in the shared git directory are refused (Q2); reading `~/.codex` is refused (Q3); `gh auth token` fails (Q4); the keychain answers only until `~/Library/Keychains` is denied, then it does not (Q4); github.com and pypi.org are unreachable with an empty network list (Q7); a secret environment variable is hidden from commands when declared under `credentials.envVars` (QE). The builder holds no publishing credentials: it only commits, and the lane pushes and opens the PR with trusted git settings (decision 3). The builder cannot write to any ledger or report store: it writes its report inside the worktree and the lane copies it into the store afterwards, outside the sandbox, so a builder cannot write or overwrite another dispatch's report (decision 1). If the sandbox cannot be used, the lane refuses (decision 6).
+- *Left open:* (1) The builder can move any local branch during its run (Q2); the lane detects it afterwards and discards the result (decision 2), but does not prevent it. (2) The agent's own file tools are not part of the sandbox; they are limited by permission deny rules on the same paths (Q5), a second mechanism that must not be skipped. (3) The agent process itself keeps its provider login and can call the model (Q7). (4) A builder runs as the operator's account, so an escape from the sandbox inherits everything. (5) The report handoff (decision 1) leaves one thing open: the copied report is the builder's own text, so its content is untrusted data to the receipt processor; the lane controls only where it lands and under which dispatch id.
+
+**B. Hostile diff before a reviewer.**
+
+- *Answered:* the codex reviewer runs with `--sandbox read-only` on every call, which overrides the operator's permissive config file (Q9, Q10). It cannot write (Q9). Reviewers do not run tests, so the diff is never executed. A kimi reviewer seat, which has no sandbox at all, is refused (decision 5).
+- *Left open:* what read-only does not stop is **unmeasured**: whether a read-only codex process can read `~/.codex/auth.json`, reach the keychain or use the network (ADR-100 decision 4; S5 measures it). Until then assume a reviewer can read what the operator can read, and treat exfiltration as limited only by whatever network restriction the later measurement shows. The measured codex workspace-write mode is *not* a defence: it can read the auth file, run `gh auth token`, reach github.com, and see environment secrets (Q10, QE), which is why codex is not admitted as a builder.
+
+**C. Compromised provider CLI.**
+
+- *Answered:* very little, by design. The sandbox wraps the commands an agent runs, not the agent (Q7). The claude process keeps its login and network to the model provider. What is limited is what the process's own tools may touch (deny rules) and what is stored where (no GitHub or App credentials are handed to it).
+- *Left open:* everything the CLI can do as the operator's account. Closing this needs a separate operating-system identity or container for the process itself (phase 2), not an in-process setting.
+
+## Not covered
+
+Separate identities per role, an external anchor for the ledgers, Linux, a rotating list of credential paths (new tools, new paths: the deny list is maintained, not discovered), and any attacker with write access to the operator's repository settings before a dispatch starts.
+
+## Evidence rule
+
+A boundary counts only when a negative probe through a real lane entry point shows the operating system refusing the forbidden action (told apart from a skipped command or a broken login). A table of declared capabilities proves no boundary. The probe uses synthetic canary credentials and never exports a real secret to a report, log or pull request. It is deliverable S7 of the track.
