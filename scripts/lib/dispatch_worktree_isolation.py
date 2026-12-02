@@ -134,7 +134,8 @@ def _dispatch_worktree_dir(project_root: Path, dispatch_id: str) -> Path:
     # Default (unset): the in-repo path — production dispatch behaviour is unchanged.
     root_override = os.environ.get("VNX_BENCH_WORKTREE_ROOT", "").strip()
     if root_override:
-        return Path(root_override).expanduser().resolve() / f"dispatch-{safe_id}"
+        import worktree_location  # deferred: keeps config_runtime off module load
+        return worktree_location.worktree_dir_for_override(root_override, f"dispatch-{safe_id}")
     return project_root / ".vnx-data" / "worktrees" / f"dispatch-{safe_id}"
 
 
