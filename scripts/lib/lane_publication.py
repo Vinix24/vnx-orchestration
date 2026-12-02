@@ -2,9 +2,9 @@
 
 The builder only commits. After the worker exits the lane pins the worktree HEAD,
 pushes that sha with an explicit refspec through *trusted git*, and opens or
-updates the PR through ``gh_pr_ensure.ensure_pr``. Title and body written by the
-worker are untrusted data: read as plain files, passed to ``gh`` as argv and
-``--body-file``, never through a shell.
+updates the PR through ``gh_pr_ensure.ensure_pr``. Title and body are lane-owned
+(an auto title and a body naming the dispatch id): PR metadata written by the
+worker (``.vnx/pr/*``) is never read; ingesting it is a follow-up item.
 
 Trusted git: the push runs from a lane-owned bare repository whose object store
 is the worktree's common dir (``objects/info/alternates``). Git therefore reads no
@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import os
 import re
-import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -30,8 +29,6 @@ from typing import Optional
 
 from gh_pr_ensure import ensure_pr
 
-TITLE_MAX_BYTES = 256
-BODY_MAX_BYTES = 64 * 1024
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 PUSH_TIMEOUT_S = 120
 
@@ -50,47 +47,6 @@ def _git(*args: str, cwd: "Path | str", timeout: int = 30) -> "subprocess.Comple
     # inspects; the inspected tree has to be the tree that gets published.
     return subprocess.run(["git", "--no-replace-objects", *args], cwd=str(cwd),
                           capture_output=True, text=True, timeout=timeout)
-
-
-def _read_plain_file(path: Path, root: Path, max_bytes: int) -> Optional[str]:
-    """Return UTF-8 text of a regular, non-symlink file under *root*, else None.
-
-    None covers missing, symlink (also via a parent directory), not a regular
-    file, over the size cap and invalid UTF-8: all are 'not usable', never a pass.
-    """
-    try:
-        cur = root
-        for part in path.relative_to(root).parts[:-1]:
-            cur = cur / part
-            if stat.S_ISLNK(os.lstat(cur).st_mode):
-                return None
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return None
-            data = os.read(fd, max_bytes + 1)
-        finally:
-            os.close(fd)
-        if len(data) > max_bytes:
-            return None
-        return data.decode("utf-8")
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
-
-
-def read_pr_metadata(wt_path: Path, dispatch_id: str) -> "tuple[str, Optional[str], str]":
-    """Return (title, body_text, detail): validated contents, read once. Falls back to the auto title/body, naming why."""
-    auto_title = f"dispatch({dispatch_id}): auto-created by VNX envelope lane"
-    detail = []
-    raw = _read_plain_file(wt_path / ".vnx" / "pr" / "title", wt_path, TITLE_MAX_BYTES)
-    title = (raw or "").rstrip("\n")
-    if not title.strip() or any(ord(c) < 32 or ord(c) == 127 for c in title):
-        title = auto_title
-        detail.append("pr_title_fallback: .vnx/pr/title missing or invalid")
-    body = _read_plain_file(wt_path / ".vnx" / "pr" / "body.md", wt_path, BODY_MAX_BYTES)
-    if body is None:
-        detail.append("pr_body_fallback: .vnx/pr/body.md missing or invalid")
-    return title, body, "; ".join(detail)
 
 
 def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
@@ -168,15 +124,9 @@ def _publish(
     err = trusted_push(wt_path=wt_path, repo_root=repo_root, sha=sha, ref=ref)
     if err:
         return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err)
-    title, body_text, detail = read_pr_metadata(wt_path, dispatch_id)
-    fallback = f"Opened by the VNX lane for dispatch `{dispatch_id}`; the worker supplied no usable PR body."
-    # gh gets a lane-owned copy outside the worktree, never the worker-controlled path.
-    with tempfile.TemporaryDirectory(prefix="vnx-lane-pr-") as tmp:
-        body_file = None
-        if body_text is not None:
-            body_file = Path(tmp) / "body.md"
-            body_file.write_text(body_text, encoding="utf-8")
-        pr = ensure_pr(ref, repo_root, title=title, draft=draft, body_file=body_file, body=fallback)
+    title = f"dispatch({dispatch_id}): auto-created by VNX envelope lane"
+    body = f"Opened by the VNX lane for dispatch `{dispatch_id}`."
+    pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
         return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]))
-    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=detail)
+    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha)

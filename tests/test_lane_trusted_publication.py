@@ -1,6 +1,7 @@
 """Lane trusted publication (ADR-100 decision 3): real git repos, `gh` patched."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -65,28 +66,76 @@ def run(env, **kw):
                       ref=f"dispatch/{DID}", base_sha=env["base"], **kw)
 
 
-def meta(env, title, body="body text"):
+AUTO_TITLE = f"dispatch({DID}): auto-created by VNX envelope lane"
+CHILD = """
+import builtins, json, os, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import lane_publication as lp
+wt = Path(sys.argv[2]); opened = []
+real_open, real_osopen = builtins.open, os.open
+def spy_open(f, *a, **k):
+    opened.append(str(f)); return real_open(f, *a, **k)
+def spy_osopen(f, *a, **k):
+    opened.append(str(f)); return real_osopen(f, *a, **k)
+seen = {}
+def fake_ensure(ref, root, **k):
+    seen.update(k); return {"pr_number": 7, "created": True, "reason": None}
+builtins.open, os.open = spy_open, spy_osopen
+with patch("lane_publication.ensure_pr", side_effect=fake_ensure):
+    out = lp.publish(dispatch_id=sys.argv[3], wt_path=wt, repo_root=Path(sys.argv[4]),
+                     ref="dispatch/" + sys.argv[3], base_sha=sys.argv[5])
+builtins.open, os.open = real_open, real_osopen
+print(json.dumps({"ok": out.ok, "pr": out.pr_number, "title": seen.get("title"), "body": seen.get("body"),
+                  "kwargs": sorted(seen), "touched": [p for p in opened if "/.vnx/pr" in p]}))
+"""
+
+
+def _plant_regular(env, d):
+    (d / "title").write_text("worker title")
+    (d / "body.md").write_text("worker body")
+
+
+def _plant_symlink(env, d):
+    outside = env["tmp"] / "outside.txt"
+    outside.write_text("SECRET")
+    (d / "title").symlink_to(outside)
+    (d / "body.md").symlink_to(outside)
+
+
+def _plant_fifo(env, d):
+    os.mkfifo(d / "title")
+    os.mkfifo(d / "body.md")
+
+
+def _plant_dir_symlink(env, d):
+    outside = env["tmp"] / "outdir"
+    outside.mkdir()
+    (outside / "title").write_text("SECRET")
+    (outside / "body.md").write_text("SECRET")
+    d.rmdir()
+    d.symlink_to(outside)
+
+
+@pytest.mark.parametrize("plant", [_plant_regular, _plant_symlink, _plant_fifo, _plant_dir_symlink])
+def test_worker_pr_metadata_is_never_read_the_lane_owns_title_and_body(env, plant):
     d = env["wt"] / ".vnx" / "pr"
     d.mkdir(parents=True)
-    (d / "title").write_text(title)
-    (d / "body.md").write_text(body)
-
-
-def test_publishes_pinned_sha_once_with_worker_title(env):
-    meta(env, "feat: worker title")
-    bodies = []
-
-    def capture(*a, **k):
-        bodies.append(Path(k["body_file"]).read_text())
-        return ok_pr()
-
-    with patch("lane_publication.ensure_pr", side_effect=capture) as m:
-        out = run(env)
-    assert out.ok and out.pr_number == 7
-    assert remote_sha(env) == git(env["wt"], "rev-parse", "HEAD") == out.sha
-    assert m.call_count == 1
-    assert m.call_args.kwargs["title"] == "feat: worker title"
-    assert bodies == ["body text"]
+    plant(env, d)
+    proc = subprocess.run(
+        [sys.executable, "-c", CHILD, str(Path(lp.__file__).parent), str(env["wt"]), DID,
+         str(env["repo"]), env["base"]],
+        capture_output=True, text=True, timeout=5,  # a FIFO hang is a failure, not a skip
+        env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got["ok"] and got["pr"] == 7
+    assert got["title"] == AUTO_TITLE
+    assert DID in got["body"] and "SECRET" not in got["body"] and "worker" not in got["body"]
+    assert "body_file" not in got["kwargs"]
+    assert got["touched"] == []
 
 
 def test_worker_already_pushed_same_sha_is_not_an_error(env):
@@ -122,48 +171,6 @@ def test_repo_config_cannot_run_hooks_or_redirect_the_push(env):
     assert remote_sha(env) == out.sha
     assert subprocess.run(["git", "-C", str(decoy), "rev-parse", "-q", "--verify", f"refs/heads/dispatch/{DID}"]).returncode != 0
     assert not list(env["tmp"].glob("marker*"))
-
-
-def test_title_with_shell_metacharacters_is_one_literal_argument(env, monkeypatch):
-    evil = "x $(touch pwned) `touch pwned2`; touch pwned3"
-    meta(env, evil)
-    monkeypatch.chdir(env["tmp"])
-    calls = []
-
-    def fake_run(cmd):
-        calls.append(cmd)
-        if cmd[:3] == ["gh", "pr", "list"]:
-            return subprocess.CompletedProcess(cmd, 0, "[]", "")
-        return subprocess.CompletedProcess(cmd, 0, "https://github.com/o/r/pull/9\n", "")
-
-    with patch("gh_pr_ensure.subprocess.run", side_effect=gh_only(fake_run)):
-        out = run(env)
-    create = next(c for c in calls if c[:3] == ["gh", "pr", "create"])
-    assert create[create.index("--title") + 1] == evil
-    assert "--body-file" in create and "--body" not in create
-    assert out.pr_number == 9
-    assert not list(env["tmp"].glob("pwned*")) and not list(env["wt"].glob("pwned*"))
-
-
-@pytest.mark.parametrize("title", [None, "", "two\nlines", "bell\x07", "a" * 300])
-def test_invalid_title_falls_back_and_says_so(env, title):
-    if title is not None:
-        meta(env, title)
-    with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
-        out = run(env)
-    assert m.call_args.kwargs["title"] == f"dispatch({DID}): auto-created by VNX envelope lane"
-    assert "pr_title_fallback" in out.detail
-
-
-def test_symlinked_title_is_refused(env):
-    d = env["wt"] / ".vnx" / "pr"
-    d.mkdir(parents=True)
-    secret = env["tmp"] / "secret"
-    secret.write_text("stolen")
-    (d / "title").symlink_to(secret)
-    with patch("lane_publication.ensure_pr", side_effect=ok_pr) as m:
-        run(env)
-    assert m.call_args.kwargs["title"] != "stolen"
 
 
 def test_rerun_after_lost_gh_response_finds_the_same_pr(env):
@@ -211,28 +218,6 @@ def test_replace_ref_cannot_hide_lane_paths_from_the_tree_check(env, path, reaso
         out = run(env)
     assert not out.ok and out.reason == reason
     assert m.call_count == 0 and remote_sha(env) == ""
-
-
-def test_swapping_body_for_a_symlink_after_validation_does_not_change_what_gh_gets(env):
-    meta(env, "T", body="validated body")
-    outside = env["tmp"] / "outside.txt"
-    outside.write_text("SECRET")
-    seen = {}
-
-    def swap_then_read(*a, **k):
-        body = env["wt"] / ".vnx" / "pr" / "body.md"
-        body.unlink()
-        body.symlink_to(outside)
-        seen["path"] = Path(k["body_file"])
-        seen["text"] = seen["path"].read_text()
-        return ok_pr()
-
-    with patch("lane_publication.ensure_pr", side_effect=swap_then_read):
-        out = run(env)
-    assert out.ok
-    assert seen["text"] == "validated body"
-    assert env["wt"] not in seen["path"].parents
-    assert not seen["path"].exists()  # removed after gh returned
 
 
 def test_push_failure_and_bad_ref_stay_visible(env):

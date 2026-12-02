@@ -59,7 +59,6 @@ def create_pr(
     body: str,
     draft: bool = False,
     timeout: int = 60,
-    body_file: "Optional[Path]" = None,
 ) -> Optional[int]:
     """Create a GitHub PR for *branch*; return the PR number, or None on failure.
 
@@ -67,9 +66,7 @@ def create_pr(
     None return, not propagated — a transient GitHub outage must not crash a
     dispatch lane.
     """
-    # body_file: untrusted text goes to gh as a file, never inline through a shell.
-    body_args = ["--body-file", str(body_file)] if body_file else ["--body", body]
-    cmd = ["gh", "pr", "create", "--title", title, *body_args, "--head", branch]
+    cmd = ["gh", "pr", "create", "--title", title, "--body", body, "--head", branch]
     if draft:
         cmd.append("--draft")
     try:
@@ -98,7 +95,6 @@ def ensure_pr(
     title: str,
     body: str,
     draft: bool = False,
-    body_file: "Optional[Path]" = None,
 ) -> Dict[str, Any]:
     """Idempotently ensure an open PR exists for *branch*.
 
@@ -114,7 +110,7 @@ def ensure_pr(
     if pr_number is not None:
         return {"pr_number": pr_number, "created": False, "reason": None}
 
-    pr_number = create_pr(branch, repo_root, title=title, body=body, draft=draft, body_file=body_file)
+    pr_number = create_pr(branch, repo_root, title=title, body=body, draft=draft)
     if pr_number is not None:
         return {"pr_number": pr_number, "created": True, "reason": None}
 
