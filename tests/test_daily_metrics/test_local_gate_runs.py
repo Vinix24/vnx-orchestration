@@ -316,3 +316,64 @@ def test_collect_local_gate_runs_success_merges_both_results_into_the_beacon(tmp
     beacon = json.loads((tmp_path / "health" / "ci_runs.json").read_text())
     assert result["coverage"] == "complete" and beacon["status"] == "ok"
     assert beacon["details"]["written"] == 0 and beacon["details"]["local_gate"]["records"] == 0
+
+
+def end_marker(root, text="gate-rc=0 einde 2026-12-01T10:12:25Z"):
+    outer = root / "outer"
+    outer.mkdir(exist_ok=True)
+    (outer / "poort.log").write_text(f"start\n{MC_HEADER}\nGROEN\n{text}\n")
+    return outer
+
+
+def test_later_end_marker_adds_wall_seconds_across_two_runs(tmp_path):
+    mc_log(tmp_path)
+    assert run("mission-control", tmp_path)["written"] == 1
+    assert stored(tmp_path)[-1]["wall_seconds"]["value"] is None
+    second = run("mission-control", tmp_path, end_marker(tmp_path))
+    assert second["written"] == 1
+    assert stored(tmp_path)[-1]["wall_seconds"]["value"] == 745.0
+
+
+def test_later_junit_file_adds_failed_tests_across_two_runs(tmp_path):
+    seo_log(tmp_path, xml={"parallel": None})
+    review(tmp_path)
+    assert run("seocrawler-v2", tmp_path)["written"] == 1
+    assert stored(tmp_path)[-1]["failed_tests"]["value"] is None
+    folder = tmp_path / "claudedocs" / "local_ci_evidence"
+    (junit,) = [p for p in folder.glob("*_serieel_junit.xml")]
+    (folder / junit.name.replace("serieel", "parallel")).write_text(junit.read_text())
+    assert run("seocrawler-v2", tmp_path)["written"] == 1
+    assert stored(tmp_path)[-1]["failed_tests"]["value"] == ["tests/t.py::TestA::test_one"]
+
+
+def test_identical_second_run_writes_nothing_after_evidence_grew(tmp_path):
+    mc_log(tmp_path)
+    outer = end_marker(tmp_path)
+    assert run("mission-control", tmp_path, outer)["written"] == 1
+    assert run("mission-control", tmp_path, outer)["written"] == 0
+    assert len(stored(tmp_path)) == 1
+
+
+def test_successor_that_loses_a_known_field_is_not_written(tmp_path):
+    mc_log(tmp_path)
+    outer = end_marker(tmp_path)
+    assert run("mission-control", tmp_path, outer)["written"] == 1
+    (outer / "poort.log").unlink()
+    assert run("mission-control", tmp_path, outer)["written"] == 0
+    rows = stored(tmp_path)
+    assert len(rows) == 1 and rows[0]["wall_seconds"]["value"] == 745.0
+
+
+def test_local_supersedes_needs_a_strict_superset_of_known_fields(tmp_path):
+    mc_log(tmp_path)
+    run("mission-control", tmp_path)
+    old = stored(tmp_path)[0]
+    new = json.loads(json.dumps(old))
+    new["wall_seconds"] = dict(value=745.0, source="s", unknown_reason=None)
+    assert ci_runs.supersedes(new, old) is True
+    assert ci_runs.supersedes(old, new) is False
+    assert ci_runs.supersedes(old, old) is False
+    gone = json.loads(json.dumps(new))
+    gone["conclusion"] = dict(value=None, source="s", unknown_reason="local_gate_unmapped")
+    gone["failed_tests"] = dict(value=["x"], source="s", unknown_reason=None)
+    assert ci_runs.supersedes(gone, new) is False

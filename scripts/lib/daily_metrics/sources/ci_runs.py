@@ -55,6 +55,10 @@ def supersedes(new, old):
     """A successor never loses a known field, and an unresolved one must add evidence."""
     had = {name for name in FIELDS if old[name]["value"] is not None}
     has = {name for name in FIELDS if new[name]["value"] is not None}
+    if new.get("gate") == LOCAL_GATE and old.get("gate") == LOCAL_GATE:
+        # Local records always keep queue/critical path unknown, so actions_open never clears:
+        # the successor is accepted exactly when its known fields strictly extend the old ones.
+        return had < has
     if not retryable(old) or not had <= has:
         return False
     return not retryable(new) or (not actions_open(new) and (actions_open(old) or had < has))
