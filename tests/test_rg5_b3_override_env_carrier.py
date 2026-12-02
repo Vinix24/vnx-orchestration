@@ -37,8 +37,8 @@ def _no_override_env(monkeypatch):
 
 def _capped_door(door):
     """A capped PR (three B3.1 blockers) whose two PASSes are in the ledger."""
-    codex, kimi = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "kimi_gate", tag="02")
-    _write_ledger(door["ledger"], [_opened()] + _codex_rounds(3) + [_line_for(codex, at=20), _line_for(kimi, at=21)])
+    codex, glm = _door_pass(door, "codex_gate", tag="01"), _door_pass(door, "glm_gate", tag="02")
+    _write_ledger(door["ledger"], [_opened()] + _codex_rounds(3) + [_line_for(codex, at=20), _line_for(glm, at=21)])
 
 
 def _merged_receipts(door):
