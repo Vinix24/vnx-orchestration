@@ -22,6 +22,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+import pytest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
@@ -209,3 +210,11 @@ def test_envelope_lane_pr_creation_failure_on_custom_branch_is_still_loud(tmp_pa
 
     assert outcome.status == "failure"
     assert outcome.error and "gh auth expired" in outcome.error
+
+
+@pytest.fixture(autouse=True)
+def _lane_publication_out_of_scope():
+    """These tests stub the worktree; lane publication has its own real-git tests."""
+    from lane_publication import PublishOutcome
+    with patch("lane_publication.publish", return_value=PublishOutcome(True, detail="nothing_to_publish")):
+        yield

@@ -283,3 +283,11 @@ def test_envelope_lane_clean_failure_path_skips_enforcement(tmp_path):
     assert result.status == "success"
     _spec, gov_result = govern_seen[0]
     assert gov_result.status == "success"
+
+
+@pytest.fixture(autouse=True)
+def _lane_publication_out_of_scope():
+    """These tests stub the worktree; lane publication has its own real-git tests."""
+    from lane_publication import PublishOutcome
+    with patch("lane_publication.publish", return_value=PublishOutcome(True, detail="nothing_to_publish")):
+        yield
