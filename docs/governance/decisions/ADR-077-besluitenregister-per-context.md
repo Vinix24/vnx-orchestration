@@ -40,7 +40,7 @@ Eén regel per gebeurtenis, UTF-8, één JSON-object per regel, afgesloten met `
 | `event` | een van `vastgelegd`, `vervangen`, `ingetrokken`, `herzien`, `bevestigd` |
 | `betreft` | het `besluit_id` waar de gebeurtenis over gaat; op `vastgelegd` het eigen nieuwe id |
 | `event_id` | `E-` plus 64 hex: sha256 over de canonieke regel (zie onder) |
-| `context` | slug van de context: `vnx-orchestration`, `klant:renewance`, `content:linkedin` |
+| `context` | slug van de context: `vnx-orchestration`, `klant:client-d`, `content:linkedin` |
 | `besloten_op` | wanneer deze gebeurtenis besloten is (niet wanneer ze werd vastgelegd): `JJJJ-MM-DD` of `JJJJ-MM-DDTHH:MM:SSZ`, UTC |
 | `vastgelegd_op` | tijd van het schrijven van deze regel, `JJJJ-MM-DDTHH:MM:SSZ`, UTC |
 | `vastgelegd_door` | `operator`, `t0`, `skill:<naam>` of `agent:<naam>` |

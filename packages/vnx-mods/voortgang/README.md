@@ -127,8 +127,8 @@ claude plugin install voortgang@vnx-mods
 For a second account, the same with its config directory in front:
 
 ```
-CLAUDE_CONFIG_DIR=~/.claude-salesminds claude plugin marketplace add ~/.vnx-system/current/packages/vnx-mods
-CLAUDE_CONFIG_DIR=~/.claude-salesminds claude plugin install voortgang@vnx-mods
+CLAUDE_CONFIG_DIR=~/.claude-account-b claude plugin marketplace add ~/.vnx-system/current/packages/vnx-mods
+CLAUDE_CONFIG_DIR=~/.claude-account-b claude plugin install voortgang@vnx-mods
 ```
 
 The marketplace is a folder, so an update of VNX that rewrites `current` reaches the mod after `/reload-plugins`.

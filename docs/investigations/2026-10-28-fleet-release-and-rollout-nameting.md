@@ -39,13 +39,13 @@ T0 decision **OI-2369** (27-10, recorded in `claudedocs/2026-10-24-nachtrun-golf
 $ cat VERSION
 1.7.6
 $ readlink ~/.vnx-system/current
-/Users/vincentvandeth/.vnx-system/versions/v1.7.6
+/Users/x/.vnx-system/versions/v1.7.6
 $ git rev-list --count v1.7.6..origin/main
 137
 $ git rev-list --count v1.7.6..origin/main -- scripts
 112
 $ vnx release verify v1.7.6
-OK: /Users/vincentvandeth/.vnx-system/versions/v1.7.6 matches tag 'v1.7.6' (dc7cd34a): every file in the tag is byte-identical on disk, and no extra file exists there — apart from the generated .vnx-project-id (stripped) and .vnx-install-mode (written).
+OK: /Users/x/.vnx-system/versions/v1.7.6 matches tag 'v1.7.6' (dc7cd34a): every file in the tag is byte-identical on disk, and no extra file exists there — apart from the generated .vnx-project-id (stripped) and .vnx-install-mode (written).
 ```
 
 So the release itself is intact and **verifiable**: the dir equals its tag. The drift is between the release and `main`. The 25-10 numbers (29 commits / 67 scripts) have grown to **137 / 112** because PR-1..PR-9 plus unrelated merges landed after the tag. `claim 1-2` is not a defect in the release; it is the reason a new release is required.
@@ -53,7 +53,7 @@ So the release itself is intact and **verifiable**: the dir equals its tag. The 
 The goal's second half — "a drift check that fails" — holds:
 
 ```
-$ vnx doctor --json --project-dir /Users/vincentvandeth/Development/vnx-orchestration
+$ vnx doctor --json --project-dir /Users/x/Development/vnx-orchestration
 exit 1 · summary {"pass":24,"warn":10,"fail":1}
 FAIL release:main-drift: release v1.7.6 is 137 commits behind origin/main in …/worktrees/dispatch-dlv-ffb65a8df377 (release dir from current -> v1.7.6)
 ```
@@ -239,7 +239,7 @@ Three patterns explain the measurements.
 
 - **Uncertain:** I found the OI-2369 decision in the draaiboek and the PR-7 opdracht, but not in the runtime stores (`track_open_items` has only OI-2057; `tracks.goal_state` still names business-os). The decision's authority is the draaiboek, not a stored receipt I could quote.
 - **Measurement caveat:** `vnx-dev`'s `hooks` findings (12) embed this dispatch worktree's paths. The class count is real; the exact `new` strings would differ from the project checkout. Re-measure before acting.
-- **Not judged:** `com.vnx.ledger-health.pacompany-engine` is installed but `pacompany-engine` is not in `~/.vnx/projects.json`, so the preflight cannot judge it. It is outside the fleet this track names.
+- **Not judged:** `com.vnx.ledger-health.client-a-engine` is installed but `client-a-engine` is not in `~/.vnx/projects.json`, so the preflight cannot judge it. It is outside the fleet this track names.
 - **Not comparable 1:1 with 25-10:** `42 plists` → `43`; `29 commits / 67 scripts` → `137 / 112`; `0 of 6 jobs` stayed `0 of 6` but the finding count is `7` because the bare `gate-obligation-runner` is counted. The deltas are growth, not reversal.
 - **Inferred:** OI-1532's formal closure (no closure receipt quoted); the claim rests on the code in v1.7.6 and the triage note.
 - **Track bookkeeping:** `tracks.pr_ref` is `#2288,#2292,#2290,#2325,#2324,#2321,#2314,#2289` — it omits PR-8 **#2335** and PR-9 **#2344**, and includes the ADR #2324. Not a goal failure, but the track's PR list does not name its last two deliveries.

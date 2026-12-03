@@ -39,7 +39,7 @@ From the dispatch worktree (`FABRIC_SOURCE` is this worktree, so the registered 
 
 ```
 $ python3 scripts/fleet_pin_audit.py
-store: /Users/vincentvandeth/.vnx-system  current: 1.7.6
+store: /Users/x/.vnx-system  current: 1.7.6
 [WARN] mission-control  lagging  pin=1.7.5 behind=1 link=store lag=0  (.../mission-control)
 [ok  ] sales-copilot  current  pin=1.7.6 behind=0 link=store lag=0  (.../sales-copilot)
 [ok  ] seocrawler-v2  current  pin=1.7.6 behind=0 link=store lag=0  (.../SEOcrawler_v2)
@@ -51,7 +51,7 @@ exit 0
 From the fabric checkout itself, the same registered project reports `fabric-source`:
 
 ```
-$ cd /Users/vincentvandeth/Development/vnx-orchestration && python3 scripts/fleet_pin_audit.py
+$ cd /Users/x/Development/vnx-orchestration && python3 scripts/fleet_pin_audit.py
 [ok  ] vnx-orchestration  fabric-source  pin=- behind=unknown link=- lag=0  (.../vnx-orchestration)
 fleet: 4 projects, 0 dead, 1 lagging, 1 warnings
 exit 0
@@ -128,7 +128,7 @@ Outside-store fixture (`.claude/vnx-system` -> `/tmp/.../other-install`, which h
 $ python3 vnx_cli/main.py doctor --project-dir /tmp/fpa-outside.r8c3kh/proj --json
 install:dual  FAIL  dual install conflict: embedded at /private/tmp/fpa-outside.r8c3kh/proj/.claude/vnx-system
                     (resolves to /private/tmp/fpa-outside.r8c3kh/other-install) AND central at
-                    /Users/vincentvandeth/.vnx-system/current (resolves to …/versions/v1.7.6)
+                    /Users/x/.vnx-system/current (resolves to …/versions/v1.7.6)
 exit 1
 ```
 
@@ -147,7 +147,7 @@ The real registry has no dead link, so the end-to-end path is exercised with a t
 $ HOME=/tmp/fpa-home.9hj4ES python3 vnx_cli/main.py providers list --json   # branch code
 "project_id": "mc-wt-seclock",
 "engine_root": null,
-"engine_source": "dead .claude/vnx-system link -> /Users/vincentvandeth/.vnx-system/versions/v1.0.0-rc9 (target missing)",
+"engine_source": "dead .claude/vnx-system link -> /Users/x/.vnx-system/versions/v1.0.0-rc9 (target missing)",
 "knows_switch": false
 exit 0
 ```
@@ -157,7 +157,7 @@ Before/after on the installed release (v1.7.6), same fixture:
 ```
 $ cd /tmp && HOME=/tmp/fpa-home.9hj4ES vnx providers list --json
 "project_id": "mc-wt-seclock",
-"engine_root": "/Users/vincentvandeth/.vnx-system/versions/v1.0.0-rc9",
+"engine_root": "/Users/x/.vnx-system/versions/v1.0.0-rc9",
 "engine_source": "linked engine"
 ```
 
@@ -188,7 +188,7 @@ $ cat /tmp/fpa-data.77gIzr/health/fleet_pin_audit.json
  "status": "fail", "last_run_iso": "2026-10-27T07:21:10Z",
  "details": {"projects": 18, "dead": 0, "lagging": 11, "warnings": 5,
              "unregistered": 4, "worktrees": 10, "max_lag_releases": 3,
-             "scan_roots": ["/Users/vincentvandeth"]}}
+             "scan_roots": ["/Users/x"]}}
 ```
 
 The digest's reader reads it. `hooks/sessionstart.sh` shells out to `health_check.py` (lines 219-224) with `--expected` from `beacon_register.expected_component_names()` (lines 123-139):

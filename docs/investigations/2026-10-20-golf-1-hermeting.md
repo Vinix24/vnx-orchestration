@@ -54,7 +54,7 @@ Op `9f3f1e2c` reproduceerde ik de regeltelling per bestand met `git show`, omdat
 Per regel vier kanten. Het commando staat in de CSV-kolom `kantN_cmd`, de uitkomst in `kantN_uitkomst`.
 
 1. **Statisch in de repo:** `git grep -n -E` met een woordgrens als POSIX-klasse (`(^|[^A-Za-z0-9_])naam([^A-Za-z0-9_]|$)`), zonder `\b` of `\s`. Dat dekt `import`, `from ... import`, `importlib`-strings, `-m`, paden in `subprocess`, shell, yaml, json en plist-sjablonen. `claudedocs/` sluit ik uit, want daar staan de drie bronbestanden zelf. De uitkomst splitst code, tests en docs.
-2. **Runtime op deze machine:** `grep` over `~/Library/LaunchAgents/com.vnx.*.plist` (41 agents) en de hook-commando's uit `~/.claude/settings.json` en `~/.claude-salesminds/settings.json` via `jq`. Alleen commando's, geen env-waarden.
+2. **Runtime op deze machine:** `grep` over `~/Library/LaunchAgents/com.vnx.*.plist` (41 agents) en de hook-commando's uit `~/.claude/settings.json` en `~/.claude-account-b/settings.json` via `jq`. Alleen commando's, geen env-waarden.
 3. **Geïnstalleerde vloot:** `grep -r` over `.claude/`, `scripts/` en `bin/` van de drie consumers, een `find -type l` naar symlinks met dezelfde naam, en de aanwezigheid in `~/.vnx-system/current` (v1.7.2) en `~/.vnx-system/versions/v1.7.1`.
 4. **Alternatieve kiezers:** welke `VNX_`-variabelen het pad leest, en voor de echte kiezers een settercontrole in code, shellprofielen en de tmux-omgeving (alleen aanwezigheid).
 
@@ -225,7 +225,7 @@ P12 is samen circa 2.980 regels en wordt gesplitst langs de subcommando's van `v
 
 **Migratiestap vóór C4c.** Open escalaties per store, gemeten met
 `for d in ~/.vnx-data/*/state/permission_escalations; do echo "$d $(cat $d/*.json | jq -s 'map(select((.status // "pending")=="pending"))|length')"; done`:
-seocrawler-v2 21, mission-control 16, sales-copilot 1, pacompany-engine 1, vnx-dev 0. In vnx-dev is op 2026-10-07 nog een `resolve-stale` gedaan. Eerst per store `vnx permission resolve-stale`, dan C4c en C4d. Anders verdwijnen open records uit `t0_state.json` zonder dat iemand ze heeft afgehandeld.
+seocrawler-v2 21, mission-control 16, sales-copilot 1, client-a-engine 1, vnx-dev 0. In vnx-dev is op 2026-10-07 nog een `resolve-stale` gedaan. Eerst per store `vnx permission resolve-stale`, dan C4c en C4d. Anders verdwijnen open records uit `t0_state.json` zonder dat iemand ze heeft afgehandeld.
 
 | | C4a: `scan` | C4b: `window-*` en de tick-lus | C4c: de t0_state-sectie | C4d: `approve`, `deny`, `escalations`, `resolve-stale` en de store |
 |---|---|---|---|---|
@@ -284,7 +284,7 @@ Op 22-10 koos Vincent op alle vijf de vragen van §6 en §7 voor het geadviseerd
 
 **Klasse B: golf 2.** P07 gaat samen met P05 en P06 naar golf 2. De freeze-test blijft tot dan uitgesloten; C3 hangt niet van P07 af.
 
-**Manifest: akkoord**, zoals beschreven in §7. Vóór C4c krijgen de vier stores met open escalaties (seocrawler-v2 21, mission-control 16, sales-copilot 1, pacompany-engine 1, gemeten op 20-10) eerst een backup, dan per store `vnx permission resolve-stale`, daarna C4c en C4d.
+**Manifest: akkoord**, zoals beschreven in §7. Vóór C4c krijgen de vier stores met open escalaties (seocrawler-v2 21, mission-control 16, sales-copilot 1, client-a-engine 1, gemeten op 20-10) eerst een backup, dan per store `vnx permission resolve-stale`, daarna C4c en C4d.
 
 **ADR-042: aangenomen.** Het harness-contract is nu `docs/governance/decisions/ADR-042-harness-contract.md`. Het `terminals`-blok in `t0_state.json` wordt in golf 2 vervangen door `live_work`, niet zonder vervanging weggehaald. Zijn lezers (`feature_state_machine.py:286-296`, `append_receipt_internals/enrichment.py:166`, `commands/dispatch.sh:79`, `commands/status.sh:104`) gaan daar mee naar `live_work`.
 

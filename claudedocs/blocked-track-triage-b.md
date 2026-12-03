@@ -106,7 +106,7 @@ Goal: ephemere judge schrijft decision_advisory, T0 beslist zelf, comparator log
 - **glm-5-2-fleet-default** — provider_constraints (#1513), wave7-registry en `glm_harness_litellm_proxy.yaml` zijn op glm-5.2-allowlist; `scripts/lib/providers/routing_recommendations.yaml:67,189,288,386` bevat nog `model_id: glm-5` (base) die niet naar 5.2 is geremapped.
 - **light-audit-intelligence-layer** — `task_class` (`smart_router.py:188-228` `classify_task`) en `target_id`→terminal-routing zijn functioneel; de kolommen `target_type`, `channel_origin`, `intelligence_payload` zijn niet als gevuld aangetoond (alleen task_class/target_id).
 - **review-floor-enforcer** — SCOPE skip is geshipt (`VNX_PLAN_GATE_COMPLEX_ONLY` read-site, `plan_gate_enforcement.py:240`, #1412); het eerste deel ("plan_gate_evidence.py ENFORCE de per-PR review floors, advisory→blocking") is niet gedaan — `plan_gate_evidence.py` recordt nog alleen `plan_gate_pass`, enforcement blijft advisory.
-- **sc-central-cutover-hook-rewire** — de embedded install is vervangen door een centrale symlink (`.claude/vnx-system` → `/Users/vincentvandeth/.vnx-system/current`, hooks resolven naar central v1.4.7), maar `vnx doctor` op de SC-projectmap meldt nog `[FAIL] install:dual` (de symlink op `.claude/vnx-system` telt als "embedded"), dus "dual-FAIL wegnemen + doctor clean" is niet gehaald.
+- **sc-central-cutover-hook-rewire** — de embedded install is vervangen door een centrale symlink (`.claude/vnx-system` → `/Users/x/.vnx-system/current`, hooks resolven naar central v1.4.7), maar `vnx doctor` op de SC-projectmap meldt nog `[FAIL] install:dual` (de symlink op `.claude/vnx-system` telt als "embedded"), dus "dual-FAIL wegnemen + doctor clean" is niet gehaald.
 
 ---
 

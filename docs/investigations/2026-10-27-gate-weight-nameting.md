@@ -179,7 +179,7 @@ Regression test: `tests/test_governance_receipts_import_path.py` — one subproc
   both `d80d748f`. No state in `~/.vnx-data/vnx-dev` was written: every store read is read-only
   (SQLite `SELECT`s, the attest ledger, the open-items JSON), and the analysis scripts write
   only to stdout.
-- `VNX_DATA_DIR=/Users/vincentvandeth/.vnx-data/vnx-dev`.
+- `VNX_DATA_DIR=/Users/x/.vnx-data/vnx-dev`.
 - Targeted pytest runs for the evidence files: 28 + 4 + 14 + 25 + 29 + 22 + 32 (effectiveness)
   + 2 (new regression) = 156 passed after the fix; the red run of the new test on the old
   `governance_receipts.py` is `1 failed, 1 passed`.

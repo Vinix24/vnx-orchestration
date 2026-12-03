@@ -46,7 +46,7 @@ In geen van de drie bestanden, en niet in een rapport, een gestagede spec of een
 - ruwe commandotekst vóór de normalisatie van besluit 4;
 - het pad van het transcriptbestand en het pad van de worktree (die bepalen `origin`, maar worden niet bewaard).
 
-`account` is uitsluitend een van de drie slots `vnx`, `sm` of `unknown`. Het slot volgt uit het vergelijken van de `accountUuid` van de `session-owner`-regel met het `oauthAccount`-blok van `~/.claude.json` en `~/.claude-salesminds/.claude.json`; die vergelijking gebeurt in geheugen en de uuid verlaat de functie niet. Geen treffer, een onleesbaar bestand of een ontbrekende regel geeft `unknown`. `reden` bevat de `reasonCode` plus hooguit 120 tekens van de weigeringstekst, en die 120 tekens gaan eerst door besluit 3 en 4.
+`account` is uitsluitend een van de drie slots `vnx`, `sm` of `unknown`. Het slot volgt uit het vergelijken van de `accountUuid` van de `session-owner`-regel met het `oauthAccount`-blok van `~/.claude.json` en `~/.claude-account-b/.claude.json`; die vergelijking gebeurt in geheugen en de uuid verlaat de functie niet. Geen treffer, een onleesbaar bestand of een ontbrekende regel geeft `unknown`. `reden` bevat de `reasonCode` plus hooguit 120 tekens van de weigeringstekst, en die 120 tekens gaan eerst door besluit 3 en 4.
 
 **Test (L1, L2):** een fixture met een bekende uuid, een e-mailadres, een prompttekst en een tool-uitvoer van 40 unieke tekens; na een scan geeft een grep op elk van die vier waarden over de drie bestanden nul treffers, en `account` heeft geen andere waarde dan `vnx`, `sm` of `unknown`.
 
@@ -89,9 +89,9 @@ Normaliseren is deterministisch en idempotent: de vorm van een vorm is dezelfde 
 
 ### 5. Transcripts buiten het bereik
 
-De lezer van L2 en L3 leest alleen gebonden transcriptmappen, met de binding en de containment per bestand van ADR-072 besluit 2. Er is geen glob over `~/.claude/projects/`. Een slug die `clients`, `business` of `salesminds` bevat (kleine letters vergeleken) weigert de binding, zoals ADR-072 al doet. De track leest nooit:
+De lezer van L2 en L3 leest alleen gebonden transcriptmappen, met de binding en de containment per bestand van ADR-072 besluit 2. Er is geen glob over `~/.claude/projects/`. Een slug die `clients`, `business` of `client-b` bevat (kleine letters vergeleken) weigert de binding, zoals ADR-072 al doet. De track leest nooit:
 
-- een klantmap of een SalesMinds-map (ook niet via de symlink `~/.claude-salesminds/projects`);
+- een klantmap of een client B-map (ook niet via de symlink `~/.claude-account-b/projects`);
 - `~/.zsh_history` of een andere shellgeschiedenis;
 - een bestand buiten de gebonden mappen, ook niet via een symlink.
 

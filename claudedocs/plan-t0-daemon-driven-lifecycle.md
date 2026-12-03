@@ -1111,13 +1111,13 @@ $ sed -n '30p' scripts/commands/start.sh
 
 # Levende tmux-sessies (gemeten 2026-08-02) — geen enkele matcht "^vnx-t0-"
 $ tmux ls
-ConeyBox: 1 windows (created Fri Jul 24 15:28:30 2026) (attached)
-legio: 1 windows (created Sun Jul 26 08:42:10 2026)
+client-e: 1 windows (created Fri Jul 24 15:28:30 2026) (attached)
+client-f: 1 windows (created Sun Jul 26 08:42:10 2026)
 linkedin-oncue: 1 windows (created Mon Jul 27 13:28:23 2026)
 mc-t0: 2 windows (created Fri Jul 24 09:09:23 2026) (attached)
-onlineplasticgroup: 1 windows (created Mon Jul 27 11:38:18 2026)
+client-g: 1 windows (created Mon Jul 27 11:38:18 2026)
 orch-t0: 1 windows (created Fri Jul 24 09:09:23 2026) (attached)
-salesminds-bu: 1 windows (created Fri Jul 24 11:49:54 2026)
+client-b-bu: 1 windows (created Fri Jul 24 11:49:54 2026)
 seo-t0: 1 windows (created Fri Jul 31 11:50:54 2026) (attached)
 t0-sales-copilot: 1 windows (created Fri Jul 24 09:09:23 2026)
 vnx-D-1ee94ba6: 1 windows (created Fri Jul 24 09:44:13 2026)

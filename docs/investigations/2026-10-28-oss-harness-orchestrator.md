@@ -85,11 +85,11 @@ VNX_DATA_DIR="$TMPSTORE" VNX_DATA_DIR_EXPLICIT=1 python3 scripts/lib/vnx_paths.p
 ```
 
 ```
-PROJECT_ROOT=/Users/vincentvandeth/Development/vnx-orchestration
-VNX_CANONICAL_ROOT=/Users/vincentvandeth/Development/vnx-orchestration
+PROJECT_ROOT=/Users/x/Development/vnx-orchestration
+VNX_CANONICAL_ROOT=/Users/x/Development/vnx-orchestration
 VNX_DATA_DIR=/private/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA
 ... (VNX_DB_DIR and the other subdirs print the ambient central paths; the door's own state_dir below is the throwaway)
-VNX_STATE_DIR=/Users/vincentvandeth/.vnx-data/vnx-dev/state
+VNX_STATE_DIR=/Users/x/.vnx-data/vnx-dev/state
 ```
 
 The door itself proves the store: the first line of both dry-runs is `spec=/var/folders/.../vnx-oh1-store.jUoIdA/dispatches/pending/...`, and `config_runtime` reports `state_dir=/var/folders/.../vnx-oh1-store.jUoIdA/state`.
@@ -109,7 +109,7 @@ Output verbatim (exit 0):
 config_runtime: no runtime_coordination.db under state_dir=/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA/state (project_id=vnx-dev); operator config in project_config will NOT be read this process — reads fall back to env vars / registry defaults only
 config_runtime: no runtime_coordination.db under state_dir=/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA/state (project_id=vnx-dev); operator config in project_config will NOT be read this process — reads fall back to env vars / registry defaults only
 [dispatch_cli] [stop-conditions] unmeasurable (not a green light, not a refusal): provider_exhausted, repeated_gate_failure_cause
-/Users/vincentvandeth/Development/vnx-orchestration/.vnx-data/worktrees/dispatch-dlv-6449538590c3-r2/scripts/lib/vnx_paths.py:674: VNXDataDirMismatchWarning: VNX data-dir mismatch: resolved data-dir /private/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA does not belong to project 'vnx-dev' (expected central dir /Users/vincentvandeth/.vnx-data/vnx-dev). Running with the wrong data directory can write receipts/state into another project's store or a stray repo-local tree. Fix: ensure VNX_PROJECT_ID matches the intended project, add a .vnx-project-id marker in the project root, or stop pinning a repo-local VNX_DATA_DIR / VNX_STATE_DIR. Set VNX_DATA_DIR_GUARD=enforce to abort on this condition, or =off to silence this warning.
+/Users/x/Development/vnx-orchestration/.vnx-data/worktrees/dispatch-dlv-6449538590c3-r2/scripts/lib/vnx_paths.py:674: VNXDataDirMismatchWarning: VNX data-dir mismatch: resolved data-dir /private/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA does not belong to project 'vnx-dev' (expected central dir /Users/x/.vnx-data/vnx-dev). Running with the wrong data directory can write receipts/state into another project's store or a stray repo-local tree. Fix: ensure VNX_PROJECT_ID matches the intended project, add a .vnx-project-id marker in the project root, or stop pinning a repo-local VNX_DATA_DIR / VNX_STATE_DIR. Set VNX_DATA_DIR_GUARD=enforce to abort on this condition, or =off to silence this warning.
   data_dir_guard.check_data_dir_project_id_guard(vnx_data_dir, _state_project_id)
 [dispatch_cli] [reachability] lane=claude_headless — no cheap endpoint check available (claude runs on the operator's subscription headless; it has no network endpoint the door can probe, and its auth state is the operator's keychain, not an env key).
 [dispatch_cli] DRY RUN — fingerprint: de46ed248ea0-20261028-000000-oh1-dryrun-probe
@@ -148,7 +148,7 @@ Output verbatim (exit 0):
 config_runtime: could not resolve a project_id for state_dir=/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA/state; operator config in project_config will NOT be read this process — reads fall back to env vars / registry defaults only
 config_runtime: could not resolve a project_id for state_dir=/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA/state; operator config in project_config will NOT be read this process — reads fall back to env vars / registry defaults only
 [dispatch_cli] [stop-conditions] unmeasurable (not a green light, not a refusal): provider_exhausted, repeated_gate_failure_cause
-/Users/vincentvandeth/Development/vnx-orchestration/.vnx-data/worktrees/dispatch-dlv-6449538590c3-r2/scripts/lib/vnx_paths.py:674: VNXDataDirMismatchWarning: VNX data-dir mismatch: resolved data-dir /private/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA does not belong to project 'vnx-dev' (expected central dir /Users/vincentvandeth/.vnx-data/vnx-dev). ... Set VNX_DATA_DIR_GUARD=enforce to abort on this condition, or =off to silence this warning.
+/Users/x/Development/vnx-orchestration/.vnx-data/worktrees/dispatch-dlv-6449538590c3-r2/scripts/lib/vnx_paths.py:674: VNXDataDirMismatchWarning: VNX data-dir mismatch: resolved data-dir /private/var/folders/q5/n9hzhbvx3zv05t09g426yblh0000gn/T/vnx-oh1-store.jUoIdA does not belong to project 'vnx-dev' (expected central dir /Users/x/.vnx-data/vnx-dev). ... Set VNX_DATA_DIR_GUARD=enforce to abort on this condition, or =off to silence this warning.
   data_dir_guard.check_data_dir_project_id_guard(vnx_data_dir, _state_project_id)
 [dispatch_cli] [reachability] lane=claude_headless — no cheap endpoint check available (claude runs on the operator's subscription headless; it has no network endpoint the door can probe, and its auth state is the operator's keychain, not an env key).
 [dispatch_cli] DRY RUN — fingerprint: f08a26482e57-20261028-000000-oh1-dryrun-probe
@@ -239,9 +239,9 @@ ADR-042 **does** list the mandatory T0 capabilities, in the `T0` column of the t
 - **C5** — Een startinjectie van de state (hook of gelijkwaardig)
 - **C6** — Contextgebruik te meten of te begrenzen, zodat rotatie kan
 
-Installed locally and therefore measurable: `codex` 0.164.0 (`/Users/vincentvandeth/.local/bin/codex`), `kimi` 1.46.0 (`/Users/vincentvandeth/.local/bin/kimi`).
+Installed locally and therefore measurable: `codex` 0.164.0 (`/Users/x/.local/bin/codex`), `kimi` 1.46.0 (`/Users/x/.local/bin/kimi`).
 
-The kimi package root for every `kimi_cli/...` citation below is `/Users/vincentvandeth/.local/share/uv/tools/kimi-cli/lib/python3.12/site-packages/kimi_cli`. The codex README is `/opt/homebrew/lib/node_modules/@openai/codex/README.md`.
+The kimi package root for every `kimi_cli/...` citation below is `/Users/x/.local/share/uv/tools/kimi-cli/lib/python3.12/site-packages/kimi_cli`. The codex README is `/opt/homebrew/lib/node_modules/@openai/codex/README.md`.
 
 **Not installed:** `opencode`, `aider`, `goose`, `crush` (checked with `command -v` and `/opt/homebrew/bin`). Rows: codex CLI, kimi CLI, OpenCode, Aider. Aider is the "at least one more OSS harness"; OpenCode is the OSS harness the plan names.
 
@@ -320,6 +320,6 @@ If the operator wants codex first for reasons outside these cells (for example t
 
 - Internal only; no external claim. It does not say VNX "works with" any harness.
 - No live T0 ran on another harness on this project.
-- Nothing here writes to `~/.claude`, `~/.claude-salesminds`, or a consumer repo.
+- Nothing here writes to `~/.claude`, `~/.claude-account-b`, or a consumer repo.
 - The dry-run evidence covers the plan compiler only. Firing, the lanes themselves, rotation and hooks were not measured (section 2.6).
 - The matrix's "covered" means "the local source shows the capability exists"; it does not mean an adapter has been built or tested.

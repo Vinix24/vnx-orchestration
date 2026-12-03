@@ -9,7 +9,7 @@
 **Plan**: `claudedocs/2026-10-24-nachtrun-golf-1-3/plannen/audit-spoor-kern.md`, sectie "Doel", punten 1 en 3. Die map is gitignored: het plan is een planningsartefact, geen getrackte bron.
 **Voorganger**: `docs/investigations/2026-11-06-audit-spoor-kern-nameting.md` (#2426, "K-meet"). Dit document herhaalt uitsluitend punt 1 en punt 3; de punten 2, 4 en 5 zijn hier niet gemeten.
 
-Alles in dit document is een meting. Er is niets besloten en niets gerepareerd. Elke teller komt uit een commando dat in dit document staat. Er is uitsluitend gelezen: het grootboek `/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson`, de health-beacon van de converter en de rapportmap. Geen sweep, geen finalizer, geen `decide`, geen `acknowledge`, geen `--apply`, en niets aan `.vnx-data/` geschreven.
+Alles in dit document is een meting. Er is niets besloten en niets gerepareerd. Elke teller komt uit een commando dat in dit document staat. Er is uitsluitend gelezen: het grootboek `/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson`, de health-beacon van de converter en de rapportmap. Geen sweep, geen finalizer, geen `decide`, geen `acknowledge`, geen `--apply`, en niets aan `.vnx-data/` geschreven.
 
 ## Executive Summary
 
@@ -49,7 +49,7 @@ Drie `writer_sha`-waarden kwalificeren: `82e8076e` (16 starts), `48c575f0` (6 st
 ```
 python3 - <<'PY'
 import json, collections
-LEDGER = '/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
+LEDGER = '/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
 COHORT_SHAS = {
  '82e8076ec6f40f093622900cd10b5794d241ca35',
  '48c575f060008891349d0879b6628370297264a5',
@@ -120,7 +120,7 @@ Som: 22 eindregels op 23 starts. De twee "geen eindregel"-gevallen in de nummeri
 ```
 python3 - <<'PY'
 import json, collections
-LEDGER = '/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
+LEDGER = '/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
 COHORT_SHAS = {'82e8076ec6f40f093622900cd10b5794d241ca35',
                '48c575f060008891349d0879b6628370297264a5',
                '131634493dac7c536c65a5d0f6a538834de2aee0'}
@@ -211,7 +211,7 @@ Tellingen:
 ```
 python3 - <<'PY'
 import json, collections
-LEDGER = '/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
+LEDGER = '/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
 COHORT_SHAS = {'82e8076ec6f40f093622900cd10b5794d241ca35',
                '48c575f060008891349d0879b6628370297264a5',
                '131634493dac7c536c65a5d0f6a538834de2aee0'}
@@ -254,11 +254,11 @@ PY
 
 ```
 python3 scripts/receipt_query.py by-dispatch dlv-b0b3e1c884c1 \
-  --state-dir /Users/vincentvandeth/.vnx-data/vnx-dev/state
+  --state-dir /Users/x/.vnx-data/vnx-dev/state
 python3 scripts/receipt_query.py by-dispatch 20261107-inv-test-exclusions \
-  --state-dir /Users/vincentvandeth/.vnx-data/vnx-dev/state
+  --state-dir /Users/x/.vnx-data/vnx-dev/state
 python3 scripts/receipt_query.py by-dispatch dlv-255899898b51-r2 \
-  --state-dir /Users/vincentvandeth/.vnx-data/vnx-dev/state
+  --state-dir /Users/x/.vnx-data/vnx-dev/state
 ```
 
 `by-dispatch` print alle regels van de dispatch; welke van die regels als *einde* geldt, is af te lezen aan het `event_type` (dezelfde opdracht met `--json` laat het zien):
@@ -271,7 +271,7 @@ python3 scripts/receipt_query.py by-dispatch dlv-255899898b51-r2 \
 
 Dat is geen toeval van de uitvoer: `ledger_end_line.end_line(records, 'vnx-dev', <id>)` geeft voor alle drie letterlijk `dispatch_finished` terug (`completed`, `failed`, `completed`) en nooit het `dispatch_governed`-record. De classificatie staat expliciet in de code: `dispatch_governed` zit in `NON_OUTCOME_EVENT_TYPES` (`scripts/lib/completion_reading.py:46-47`, `scripts/lib/receipt_outcome.py:101-102`) en in de niet-uitkomstverzameling van `scripts/lib/event_outcome_semantics.py:126-128`; `scripts/lib/ledger_end_line.py:12-14` zegt met zoveel woorden dat het `dispatch_governed`-record nooit de getuige kan zijn. **Verdict op dit subpunt: houdt.**
 
-**De vijf ontbrekende `report_ingested`-regels waren conversie-achterstand, geen ontbrekend rapport.** Alle vijf rapportbestanden bestaan in `/Users/vincentvandeth/.vnx-data/vnx-dev/unified_reports/` (schrijftijd UTC: `20261107-inv-ci-annulering-15` 23:47:57Z, `dlv-9957f40c97c3-r3` 23:51:30Z, `20261107-inv-test-exclusions` 23:51:38Z, `dlv-6a3327d02117` 23:52:23Z, `dlv-255899898b51-r2` 00:01:14Z). Het health-bestand van de converter is exact `/Users/vincentvandeth/.vnx-data/vnx-dev/health/report_to_receipt_converter.json`: `_write_scan_heartbeat` schrijft naar `<state_dir>.parent/health/`, niet naar `<state_dir>/health/` (`scripts/lib/report_to_receipt_converter.py:2192-2209`). Op het meetmoment gaf dat bestand `last_run_iso: 2026-11-06T23:38:55Z` bij `expected_interval_seconds: 3600` — het grootboek bevestigt die run met negen `report_ingested`-regels tussen 23:38:26Z en 23:38:49Z. Het bestand is daarna overschreven en zegt nu `last_run_iso: 2026-11-07T05:01:09Z`, `status: ok`. Het bestand `/Users/vincentvandeth/.vnx-data/vnx-dev/state/health/report_to_receipt_converter.json` is een verouderd artefact van vóór die padcorrectie: het staat op `last_run_iso: 2026-08-30T14:32:53Z`, `status: fail`, en geen enkele lezer kijkt er nog (lezers resolven `state_dir.parent` vóór `all_beacons()`, zie de docstring op `scripts/lib/report_to_receipt_converter.py:2192-2209`). De converter schrijft de `report_ingested`-regel via `report_to_receipt_converter._lifecycle_report_line` (`scripts/lib/report_to_receipt_converter.py:1084`) → `report_lifecycle_mode.report_line` (`scripts/lib/report_lifecycle_mode.py:311`, `event_type` op regel 323). De volgende run is nu wél afgewacht en gemeten: de vijf kregen hun `report_ingested` tussen **00:08:07Z en 00:08:25Z**, waarmee de telling op 20/20 staat.
+**De vijf ontbrekende `report_ingested`-regels waren conversie-achterstand, geen ontbrekend rapport.** Alle vijf rapportbestanden bestaan in `/Users/x/.vnx-data/vnx-dev/unified_reports/` (schrijftijd UTC: `20261107-inv-ci-annulering-15` 23:47:57Z, `dlv-9957f40c97c3-r3` 23:51:30Z, `20261107-inv-test-exclusions` 23:51:38Z, `dlv-6a3327d02117` 23:52:23Z, `dlv-255899898b51-r2` 00:01:14Z). Het health-bestand van de converter is exact `/Users/x/.vnx-data/vnx-dev/health/report_to_receipt_converter.json`: `_write_scan_heartbeat` schrijft naar `<state_dir>.parent/health/`, niet naar `<state_dir>/health/` (`scripts/lib/report_to_receipt_converter.py:2192-2209`). Op het meetmoment gaf dat bestand `last_run_iso: 2026-11-06T23:38:55Z` bij `expected_interval_seconds: 3600` — het grootboek bevestigt die run met negen `report_ingested`-regels tussen 23:38:26Z en 23:38:49Z. Het bestand is daarna overschreven en zegt nu `last_run_iso: 2026-11-07T05:01:09Z`, `status: ok`. Het bestand `/Users/x/.vnx-data/vnx-dev/state/health/report_to_receipt_converter.json` is een verouderd artefact van vóór die padcorrectie: het staat op `last_run_iso: 2026-08-30T14:32:53Z`, `status: fail`, en geen enkele lezer kijkt er nog (lezers resolven `state_dir.parent` vóór `all_beacons()`, zie de docstring op `scripts/lib/report_to_receipt_converter.py:2192-2209`). De converter schrijft de `report_ingested`-regel via `report_to_receipt_converter._lifecycle_report_line` (`scripts/lib/report_to_receipt_converter.py:1084`) → `report_lifecycle_mode.report_line` (`scripts/lib/report_lifecycle_mode.py:311`, `event_type` op regel 323). De volgende run is nu wél afgewacht en gemeten: de vijf kregen hun `report_ingested` tussen **00:08:07Z en 00:08:25Z**, waarmee de telling op 20/20 staat.
 
 **Verdict: houdt** voor beide vragen (A: 0 `task_complete`; B: de planszin is op dit cohort letterlijk waar), voor de structuur (20/20 precies één `dispatch_governed`, 20/20 precies één `dispatch_finished`) en voor de verwachting "één `report_ingested` per dispatch": **15/20 om 2026-11-07T00:02:37Z, 20/20 om 2026-11-07T05:01:40Z**. De eerste telling was converter-achterstand — nu gemeten, niet afgeleid.
 
@@ -284,7 +284,7 @@ Dat is geen toeval van de uitvoer: `ledger_end_line.end_line(records, 'vnx-dev',
 ```
 python3 - <<'PY'
 import json, collections
-LEDGER = '/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
+LEDGER = '/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
 COHORT_SHAS = {'82e8076ec6f40f093622900cd10b5794d241ca35',
                '48c575f060008891349d0879b6628370297264a5',
                '131634493dac7c536c65a5d0f6a538834de2aee0'}
@@ -332,7 +332,7 @@ De twee metingen die op het K-meet-cohort van #2426 zouden zakken, opnieuw gedra
 ```
 python3 - <<'PY'
 import json
-LEDGER = '/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
+LEDGER = '/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
 KMEET = ['dlv-a280eb9f257a','dlv-00b11eda4d1e','dlv-99ad20f425f6','dlv-e85d19dec674',
          'dlv-ef1b2b363973','dlv-5b580f824d80','dlv-4bb0c1e1a048','dlv-c203d43060c9',
          'dlv-6b934e3a8b3e','dlv-3501f5463293','dlv-1437a92da352','dlv-a6f3b3356b2e',

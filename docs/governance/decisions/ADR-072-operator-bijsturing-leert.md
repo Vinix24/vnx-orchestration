@@ -16,7 +16,7 @@ Vincent stuurt de T0 bij via prompts en niets in VNX leest die prompts. Wat het 
 - 477 memory-notities, waarvan 71 met `OPERATOR` en 53 met `EIGEN MISSER`: de handmatige versie van wat dit spoor automatiseert. Het systeem leest ze niet terug.
 - Herhaling is zichtbaar en wordt niet geteld: drie varianten van "hoe ver zijn we tot 1.9" in verschillende sessies, twee keer "je mag promoten". Een herhaalde statusvraag wijst op een ontbrekend overzicht, een herhaalde vrijgave op een poort die de T0 zelf mag nemen. Dat zijn voorstellen voor een feature of instructie, geen preventieregels.
 - ADR-065 leert van receipts en eindigt in `prevention_rules`. ADR-067 controleert verwijzingen tussen bakken. Geen van beide leest een operatorprompt of eindigt in een voorstel voor een skill, `CLAUDE.md`, rolbestand of tool.
-- `~/.claude-salesminds/projects` is een symlink naar `~/.claude/projects`. Klantsessies schrijven dus in dezelfde boom onder een andere slug. Een lezer die op een glob vertrouwt, leest klantdata.
+- `~/.claude-account-b/projects` is een symlink naar `~/.claude/projects`. Klantsessies schrijven dus in dezelfde boom onder een andere slug. Een lezer die op een glob vertrouwt, leest klantdata.
 
 ## Besluit
 
@@ -26,7 +26,7 @@ De regels van het plan staan in dit ADR: bron, binding, klassen, drempel, voorst
 
 ### 2. De bron is gebonden, nooit gegokt
 
-Lezen gebeurt alleen via `state/steering_sources.json` in de store van het project, schema `steering_sources/1`, met `schema`, `project_id`, `transcript_dirs` (een lijst slugs), `memory_dir` en `bound_at`. Dezelfde regel als ADR-067 besluit 9: `project_id` is gelijk aan `project_id_from_state_dir` en elk pad ligt na `resolve()` onder `~/.claude/projects/`, anders staat de bron op `unbound`. Een slug die `clients`, `Business` of `salesminds` bevat (kleine letters) weigert `bind` met exit 2. Er is geen glob over `projects/`. De staat per bron is `ok`, `absent`, `unbound` of `error`.
+Lezen gebeurt alleen via `state/steering_sources.json` in de store van het project, schema `steering_sources/1`, met `schema`, `project_id`, `transcript_dirs` (een lijst slugs), `memory_dir` en `bound_at`. Dezelfde regel als ADR-067 besluit 9: `project_id` is gelijk aan `project_id_from_state_dir` en elk pad ligt na `resolve()` onder `~/.claude/projects/`, anders staat de bron op `unbound`. Een slug die `clients`, `Business` of `client-b` bevat (kleine letters) weigert `bind` met exit 2. Er is geen glob over `projects/`. De staat per bron is `ok`, `absent`, `unbound` of `error`.
 
 **Containment per bestand:** elk transcript- en notitiebestand wordt na `resolve(strict=True)` opnieuw getoetst. Ligt het opgeloste pad buiten zijn gebonden map, ook via een symlink of een symlink-lus, dan is die bron `error` met de bestandsnaam en wordt er niets uit gelezen. Eigenaar: OB-1.
 

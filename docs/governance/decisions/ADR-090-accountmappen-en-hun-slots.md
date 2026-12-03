@@ -11,12 +11,12 @@
 
 Twee lezers kennen vandaag de accountmappen van de operator als letterlijke paden (gemeten op `e2d1fc8b`):
 
-- `scripts/lib/permission_events_sources.py:22-23`: `DEFAULT_ACCOUNT_CONFIGS` is `~/.claude.json` en `~/.claude-salesminds/.claude.json`, en `ACCOUNT_SLOTS = ("vnx", "sm")`. Regel 90 koppelt die twee met `zip`: het eerste bestand is `vnx`, het tweede `sm`.
-- `scripts/lib/permission_applied_check.py:25`: `USER_FILES` is `vnx` → `.claude/settings.json` en `sm` → `.claude-salesminds/settings.json`, onder de thuismap.
+- `scripts/lib/permission_events_sources.py:22-23`: `DEFAULT_ACCOUNT_CONFIGS` is `~/.claude.json` en `~/.claude-account-b/.claude.json`, en `ACCOUNT_SLOTS = ("vnx", "sm")`. Regel 90 koppelt die twee met `zip`: het eerste bestand is `vnx`, het tweede `sm`.
+- `scripts/lib/permission_applied_check.py:25`: `USER_FILES` is `vnx` → `.claude/settings.json` en `sm` → `.claude-account-b/settings.json`, onder de thuismap.
 
 ADR-075 legt vast dat `account` uitsluitend `vnx`, `sm` of `unknown` is, en dat het slot volgt uit het `oauthAccount`-blok van die twee `.claude.json`-bestanden. ADR-086 besluit 2 noemt voor het bewijs van `applied` met bereik `user` dezelfde twee mappen.
 
-Voor een buitenstaander is `~/.claude-salesminds` een privémap van de operator. Op zijn machine bestaat hij niet, en een tweede account staat daar in de map die hij zelf in `CLAUDE_CONFIG_DIR` zet. AG-3 haalt de vaste map uit de code. Deze ADR legt eerst het contract vast waartegen AG-3 bouwt.
+Voor een buitenstaander is `~/.claude-account-b` een privémap van de operator. Op zijn machine bestaat hij niet, en een tweede account staat daar in de map die hij zelf in `CLAUDE_CONFIG_DIR` zet. AG-3 haalt de vaste map uit de code. Deze ADR legt eerst het contract vast waartegen AG-3 bouwt.
 
 ## Besluit
 
@@ -38,7 +38,7 @@ Geen enkele andere map wordt in code genoemd. Reden: `~/.claude` is de standaard
 
 Reden: zo blijft de gesloten set van ADR-075 het contract, en verandert alleen waar een slot vandaan komt. Met de standaardmapping en de regel uit besluit 7 levert de machine van de operator dezelfde slots als vandaag.
 
-**3. Welk bestand per map.** Het accountbestand van een map is `<map>/.claude.json`, behalve voor `~/.claude`: dat is `~/.claude.json`, in de thuismap ernaast. Dat is de regel die Claude Code zelf volgt, en het is wat de code vandaag leest: `Path.home() / ".claude.json"` voor de standaardmap en `Path.home() / ".claude-salesminds" / ".claude.json"` voor de tweede (`permission_events_sources.py:22`). De lezer bouwt het pad uit de map met deze regel; er staat geen accountbestand meer als letterlijk pad in de code.
+**3. Welk bestand per map.** Het accountbestand van een map is `<map>/.claude.json`, behalve voor `~/.claude`: dat is `~/.claude.json`, in de thuismap ernaast. Dat is de regel die Claude Code zelf volgt, en het is wat de code vandaag leest: `Path.home() / ".claude.json"` voor de standaardmap en `Path.home() / ".claude-account-b" / ".claude.json"` voor de tweede (`permission_events_sources.py:22`). De lezer bouwt het pad uit de map met deze regel; er staat geen accountbestand meer als letterlijk pad in de code.
 
 **4. Waar de lijst leeft: de registersleutel `VNX_ACCOUNT_DIRS`, scope `global`.** Type `string`, met als waarde de lijst als JSON, standaard `[]`. De sleutel valt onder config-een-oppervlak, dat elke registersleutel bezit en de globale laag `~/.vnx/config.json` levert (ADR-087 besluit 1 en 2). Een projectrij wordt geweigerd. AG-3 wacht op de registratie van deze sleutel in `scripts/lib/config_registry.py` en leest hem via `config_registry.get`, dat de globale laag ook zonder gekoppelde store leest.
 
@@ -46,11 +46,11 @@ Reden: welke accountmappen er zijn, is een eigenschap van de machine en haar ope
 
 **5. Privacy.** Een gebeurtenis draagt alleen het slot, nooit het pad van een map, de `accountUuid` of een e-mailadres. Het pad staat alleen in de lokale configuratie (`~/.vnx/config.json` en zijn auditlog, beide buiten de repo). Een weigering bij het laden noemt de sleutel en de waarde in een melding op de console of in het log van het proces, nooit in een gebeurtenis, rapport of PR-tekst. De vergelijking van de uuid gebeurt in geheugen, zoals ADR-075 al besloot.
 
-**6. Het bewijspad voor `applied` volgt dezelfde mapping.** Voor bereik `user` is het toegestane pad: slot → map → `<map>/settings.json`. Met de standaardmapping en de regel uit besluit 7 zijn dat de twee paden van ADR-086 besluit 2: `vnx` → `~/.claude/settings.json`, `sm` → `~/.claude-salesminds/settings.json`. Een slot zonder map in de mapping heeft geen toegestaan pad, en de controle weigert het `applied`-record. Bereik `project` verandert niet. ADR-086 blijft bevroren; deze ADR wijzigt de tabel van besluit 2 voor bereik `user` via deze cross-ref.
+**6. Het bewijspad voor `applied` volgt dezelfde mapping.** Voor bereik `user` is het toegestane pad: slot → map → `<map>/settings.json`. Met de standaardmapping en de regel uit besluit 7 zijn dat de twee paden van ADR-086 besluit 2: `vnx` → `~/.claude/settings.json`, `sm` → `~/.claude-account-b/settings.json`. Een slot zonder map in de mapping heeft geen toegestaan pad, en de controle weigert het `applied`-record. Bereik `project` verandert niet. ADR-086 blijft bevroren; deze ADR wijzigt de tabel van besluit 2 voor bereik `user` via deze cross-ref.
 
 Reden: de map die het slot bepaalt, is dezelfde map waar de operator de regel toepast. Twee bronnen voor één koppeling zouden uit elkaar lopen.
 
-**7. De overgang op de machine van de operator.** Vóór AG-3 de vaste `~/.claude-salesminds` uit de code haalt, staat de regel `{map: ~/.claude-salesminds, slot: sm}` in `VNX_ACCOUNT_DIRS` op vnx-dev. De T0 zet die regel en meet vóór de merge van AG-3 dat de lezer hem ziet. AG-3 heeft een toets die bewijst dat een gebeurtenis uit die map met de regel het slot `sm` houdt, en dat de bewijscontrole met de regel `~/.claude-salesminds/settings.json` toestaat.
+**7. De overgang op de machine van de operator.** Vóór AG-3 de vaste `~/.claude-account-b` uit de code haalt, staat de regel `{map: ~/.claude-account-b, slot: sm}` in `VNX_ACCOUNT_DIRS` op vnx-dev. De T0 zet die regel en meet vóór de merge van AG-3 dat de lezer hem ziet. AG-3 heeft een toets die bewijst dat een gebeurtenis uit die map met de regel het slot `sm` houdt, en dat de bewijscontrole met de regel `~/.claude-account-b/settings.json` toestaat.
 
 Reden: zonder die regel valt elke sessie van het tweede account na de merge op `unknown`, en meet de effectmeting van ADR-086 een daling die er niet is.
 
@@ -68,7 +68,7 @@ Reden: zonder die regel valt elke sessie van het tweede account na de merge op `
 
 - `permission_events_sources.py`: de mappen uit besluit 1, de slots uit besluit 2, het bestand per map uit besluit 3; `DEFAULT_ACCOUNT_CONFIGS` als letterlijke tweede map verdwijnt;
 - `permission_applied_check.py`: `USER_FILES` komt uit dezelfde mapping (besluit 6);
-- toetsen: zonder lijst en zonder `CLAUDE_CONFIG_DIR` alleen `vnx`; met alleen `CLAUDE_CONFIG_DIR=<tmp>` is zijn slot `unknown` en wordt `~/.claude-salesminds` niet gelezen; de overgangsregel van besluit 7 geeft `sm`; met de standaardmapping zijn de paden gelijk aan ADR-086; met een andere map voor `sm` leest de controle die map; een onbekende slotnaam, een dubbele map, een dubbel slot en een waarde die geen geldige lijst is weigeren elk, met de sleutel in de melding en zonder gebeurtenis.
+- toetsen: zonder lijst en zonder `CLAUDE_CONFIG_DIR` alleen `vnx`; met alleen `CLAUDE_CONFIG_DIR=<tmp>` is zijn slot `unknown` en wordt `~/.claude-account-b` niet gelezen; de overgangsregel van besluit 7 geeft `sm`; met de standaardmapping zijn de paden gelijk aan ADR-086; met een andere map voor `sm` leest de controle die map; een onbekende slotnaam, een dubbele map, een dubbel slot en een waarde die geen geldige lijst is weigeren elk, met de sleutel in de melding en zonder gebeurtenis.
 
 **Wat deze ADR niet toestaat:**
 
@@ -85,5 +85,5 @@ Reden: zonder die regel valt elke sessie van het tweede account na de merge op `
 
 - **Een vrije slotnaam per map.** Nu afgewezen: zie besluit 8. Het kost een nieuwe gebeurtenisversie en minstens drie PR's op een permissiepad, voor een behoefte die in fase 1 niet bestaat.
 - **Automatisch elke `~/.claude*`-map ontdekken.** Afgewezen: dat raadt. Een map die de operator niet genoemd heeft, zou gelezen worden, en het slot zou afhangen van de volgorde waarin het bestandssysteem de mappen teruggeeft.
-- **De twee letterlijke paden houden.** Afgewezen: op de machine van een buitenstaander bestaat `~/.claude-salesminds` niet, en zijn tweede account blijft dan altijd `unknown`.
+- **De twee letterlijke paden houden.** Afgewezen: op de machine van een buitenstaander bestaat `~/.claude-account-b` niet, en zijn tweede account blijft dan altijd `unknown`.
 - **De lijst als eigen bestand of omgevingsvariabele.** Afgewezen: dat is een tweede configuratie-oppervlak naast ADR-087, zonder audit en zonder vaste voorrang.
