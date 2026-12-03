@@ -1,4 +1,4 @@
-"""Receipt-processor liveness, read from its heartbeat file in five states.
+"""Receipt-processor liveness, read from its heartbeat file in six states.
 
 The processor writes ``$VNX_STATE_DIR/receipt_processor_heartbeat.json``
 (contract: ADR-055). This module is the reader. It answers one question that
@@ -16,12 +16,17 @@ unknown   unreadable, not JSON, unknown ``schema``, a bad ``pid``, a  unknown
           than ``CLOCK_SKEW_SECONDS`` in the future
 dead      ``os.kill(pid, 0)`` raises ``ProcessLookupError``           fail
 stalled   process exists and ``now - updated_at > WINDOW_SECONDS``     fail
+blocked   heartbeat within window, but the flood lock is active:      fail
+          ``receipt_flood.lock`` exists in ``state_dir`` or the
+          heartbeat says ``flood_lock: true``
 fresh     process exists and ``now - updated_at <= WINDOW_SECONDS``    ok
 ========  ==========================================================  =========
 
 ``PermissionError`` from ``os.kill`` means the process exists under another
 owner, so it counts as alive. Freshness comes only from the ``updated_at``
-field inside the file, never from an mtime.
+field inside the file, never from an mtime. ``flood_lock`` is optional (a
+writer older than the field omits it, and the lock file still decides); when
+present it must be a boolean, otherwise the heartbeat is ``unknown``.
 """
 from __future__ import annotations
 
@@ -32,6 +37,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 HEARTBEAT_FILENAME = "receipt_processor_heartbeat.json"
+# Written by check_flood_protection (scripts/lib/receipt_processor/rp_dedup.sh).
+FLOOD_LOCK_FILENAME = "receipt_flood.lock"
 SCHEMA_VERSION = 1
 # One constant. Three times the measured p99 cycle (314 s, n = 171, 2026-11-08
 # 21:29Z to 2026-11-09 08:51Z, PID 75922), by the ADR-055 section 5 rule. A later
@@ -43,6 +50,7 @@ _TIME_FIELDS = ("started_at", "updated_at", "last_progress_at")
 _OVERALL = {
     "fresh": "ok",
     "stalled": "fail",
+    "blocked": "fail",
     "dead": "fail",
     "absent": "unknown",
     "unknown": "unknown",
@@ -95,6 +103,8 @@ def _validate(data: Any) -> Optional[str]:
     for field in _TIME_FIELDS:
         if _parse_time(data.get(field)) is None:
             return f"heartbeat field {field} is missing or does not parse"
+    if "flood_lock" in data and not isinstance(data["flood_lock"], bool):
+        return f"heartbeat flood_lock {data['flood_lock']!r} is not a boolean"
     return None
 
 
@@ -142,11 +152,17 @@ def read_processor_liveness(
             "stalled", f"pid {pid} alive but no heartbeat for {age:.0f}s (window {window_seconds}s)",
             pid=pid, age_seconds=round(age, 1),
         )
+    if data.get("flood_lock") is True or (Path(state_dir) / FLOOD_LOCK_FILENAME).exists():
+        return _result(
+            "blocked", f"pid {pid} alive but flood protection is active ({FLOOD_LOCK_FILENAME})",
+            pid=pid, age_seconds=round(max(age, 0.0), 1),
+        )
     return _result("fresh", "heartbeat within window", pid=pid, age_seconds=round(max(age, 0.0), 1))
 
 
 __all__ = [
     "CLOCK_SKEW_SECONDS",
+    "FLOOD_LOCK_FILENAME",
     "HEARTBEAT_FILENAME",
     "WINDOW_SECONDS",
     "read_processor_liveness",

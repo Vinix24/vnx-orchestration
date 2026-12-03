@@ -1,6 +1,6 @@
 #!/bin/bash
 # receipt_processor.sh - Time-aware receipt processing with flood protection
-# Prevents reprocessing of historical reports and handles pane changes gracefully
+# Prevents reprocessing of historical reports; a flood goes to the log and the heartbeat
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR
@@ -43,11 +43,6 @@ source "$SCRIPTS_DIR/singleton_enforcer.sh"
 if [ "${_RP_LIB_MODE:-0}" != "1" ]; then
     enforce_singleton "receipt_processor.sh"
 fi
-
-# Source the smart pane manager
-# shellcheck source-path=SCRIPTDIR
-# shellcheck source=pane_manager.sh
-source "$SCRIPTS_DIR/pane_manager.sh"
 
 # Configuration (can be overridden by environment variables)
 MAX_AGE_HOURS="${VNX_MAX_AGE_HOURS:-24}"        # Only process reports from last N hours
@@ -459,7 +454,8 @@ process_pending_reports() {
 # cycle: at the top of _poll_new_reports_cycle and right after the converter
 # scan block. updated_at moves on every write; last_progress_at moves only when
 # a report was ingested; last_cycle_seconds is the duration of the previous full
-# cycle (0.0 until one has finished). A write failure is logged and the cycle
+# cycle (0.0 until one has finished); flood_lock is true while $FLOOD_LOCKFILE
+# exists (the flood alert, read as "blocked"). A write failure is logged and the cycle
 # continues: a missing or stale heartbeat is what the reader reports.
 _RP_HB_STARTED_AT=""
 _RP_HB_LAST_PROGRESS=""
@@ -487,11 +483,11 @@ _write_processor_heartbeat() {
         _RP_HB_LAST_PROGRESS="$_RP_HB_STARTED_AT"
     fi
     python3 - "$STATE_DIR" "$$" "$_cycle" "$_RP_HB_STARTED_AT" "$_now" \
-        "$_RP_HB_LAST_PROGRESS" "$_RP_HB_PREV_SECONDS" "$WATERMARK_FILE" <<'PYEOF' \
+        "$_RP_HB_LAST_PROGRESS" "$_RP_HB_PREV_SECONDS" "$WATERMARK_FILE" "$FLOOD_LOCKFILE" <<'PYEOF' \
         || log "WARN" "Failed to write receipt processor heartbeat (non-fatal)"
 import datetime, hashlib, json, os, sys, tempfile
 
-state_dir, pid, cycle, started, now, progress, prev, watermark = sys.argv[1:9]
+state_dir, pid, cycle, started, now, progress, prev, watermark, flood_lock = sys.argv[1:10]
 
 
 def iso(ts):
@@ -521,6 +517,7 @@ doc = {
     "schema": 1, "pid": int(pid), "cycle": int(cycle), "started_at": started,
     "updated_at": iso(now), "last_progress_at": progress,
     "last_cycle_seconds": float(prev), "watermark_hash": wm_hash,
+    "flood_lock": os.path.exists(flood_lock),
     "converter": {
         "rejected": count(details, "rejected_count"),
         "malformed": count(details, "malformed_count"),
@@ -757,12 +754,6 @@ trap cleanup EXIT INT TERM
 # Main execution
 log "INFO" "Receipt Processor v4 starting (PID: $$)"
 log "INFO" "Mode: $MODE | Max age: ${MAX_AGE_HOURS}h | Rate limit: ${RATE_LIMIT}/min"
-
-# Check pane health first
-if ! check_pane_health >/dev/null 2>&1; then
-    log "WARN" "Some panes are not healthy, attempting setup..."
-    setup_pane_titles
-fi
 
 case "$MODE" in
     monitor)
