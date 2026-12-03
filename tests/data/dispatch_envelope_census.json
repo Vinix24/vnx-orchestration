@@ -37,42 +37,21 @@
     },
     {
       "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 17,
+      "line": 18,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 98,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "_worker_extra_env"
-    },
-    {
-      "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 109,
+      "line": 106,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 111,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "_worker_extra_env"
-    },
-    {
-      "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 118,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter"
-    },
-    {
-      "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 156,
+      "line": 146,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_work_then_govern"
@@ -3176,6 +3155,7 @@
     "envelope_adapters_claude::_codex_skill_inputs",
     "envelope_adapters_claude::_materialize_shadow_skills",
     "envelope_adapters_claude::_memory_excludes",
+    "envelope_adapters_claude::_report_block",
     "envelope_adapters_claude::_setting_sources",
     "envelope_adapters_claude::_switch_stamps",
     "envelope_adapters_claude::_worker_extra_env",

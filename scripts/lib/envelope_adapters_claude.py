@@ -131,6 +131,13 @@ class CodexAdapter:
         )
 
 
+def _report_block(spec: EnvelopeSpec) -> str:
+    base = f".vnx/report/{spec.dispatch_id}"
+    return (f"\n\n## Report location (overrides any other report path above)\n"
+            f"Write your report to `{base}.md` and the junit file to `{base}.junit.xml`, relative to your "
+            "working directory. The sandbox refuses the unified_reports store. Leave both files uncommitted.\n")
+
+
 def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_in_worktree: bool = False) -> Dict[str, str]:
     """The env the claude worker gets on top of the scrubbed ambient one."""
     # A-bis-2: the headless lane never exported VNX_DATA_DIR into the
@@ -295,7 +302,7 @@ class ClaudeSubprocessAdapter:
 
         try:
             result = spawn_claude(
-                prompt=spec.instruction,
+                prompt=spec.instruction + (_report_block(spec) if report_in_worktree else ""),
                 model=spec.model,
                 dispatch_id=spec.dispatch_id,
                 terminal_id=spec.terminal_id,

@@ -1,6 +1,7 @@
 """ADR-100 decisions 1 and 6: the claude lanes start in the sandbox; the report path follows the lane."""
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import sys
@@ -95,44 +96,33 @@ def test_prompt_and_env_point_at_worktree_report(tmp_path: Path, worktree: Path,
                                          "data_dir": str(tmp_path / "data")}, "do it")
     prompt = prompt.context + prompt.instruction
     assert ".vnx/report/d-9.md" in prompt and "{{REPORT_PATH}}" not in prompt
-    env = eac._worker_extra_env(_spec(tmp_path), worktree, report_in_worktree=True)
-    assert env["VNX_REPORT_PATH"] == str(worktree / ".vnx" / "report" / "d-9.md")
 
 
-def test_a_panel_seat_keeps_its_report_path_in_the_store(tmp_path: Path) -> None:
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    spec = _spec(tmp_path)
-    seen = {}
-    fake = MagicMock(side_effect=lambda **kw: seen.update(kw) or (_ for _ in ()).throw(BrokenPipeError("stop")))
-    with patch("provider_spawns.claude_spawn.spawn_claude", fake):
-        eac.ClaudeSubprocessAdapter().run(spec, cwd=checkout)  # the panel call: no report_in_worktree
-    assert seen["extra_env"]["VNX_REPORT_PATH"] == str(tmp_path / "data" / "unified_reports" / "d-9.md")
-    assert eac._worker_extra_env(spec, checkout)["VNX_REPORT_PATH"] == seen["extra_env"]["VNX_REPORT_PATH"]
-
-
-def _run_adapter(tmp_path: Path, cwd: Path, **kw) -> dict:
+def _run_adapter(tmp_path: Path, cwd: Path, role: str = "backend-developer", **kw) -> dict:
     seen = {}
     fake = MagicMock(side_effect=lambda **k: seen.update(k) or (_ for _ in ()).throw(BrokenPipeError("stop")))
+    spec = dataclasses.replace(_spec(tmp_path), role=role)
     with patch("provider_spawns.claude_spawn.spawn_claude", fake):
-        eac.ClaudeSubprocessAdapter().run(_spec(tmp_path), cwd=cwd, **kw)
+        eac.ClaudeSubprocessAdapter().run(spec, cwd=cwd, **kw)
     return seen
 
 
-def test_a_panel_seat_spawn_is_not_sandboxed(tmp_path: Path) -> None:
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    seen = _run_adapter(tmp_path, checkout)
-    assert seen["sandbox"] is False
-    assert seen["extra_env"]["VNX_REPORT_PATH"] == str(tmp_path / "data" / "unified_reports" / "d-9.md")
-    _, cmd, _ = _deliver(checkout, sandbox=False)
+def test_a_panel_seat_is_not_sandboxed_and_keeps_the_store_path(tmp_path: Path, worktree: Path) -> None:
+    seen = _run_adapter(tmp_path, worktree)  # the panel call: no report_in_worktree
+    store = str(tmp_path / "data" / "unified_reports" / "d-9.md")
+    assert seen["sandbox"] is False and seen["extra_env"]["VNX_REPORT_PATH"] == store
+    assert "Report location" not in seen["prompt"] and ".vnx/report" not in seen["prompt"]
+    _, cmd, _ = _deliver(worktree, sandbox=False)
     assert "--settings" not in cmd and f"Read({Path.home() / '.ssh'})" not in " ".join(cmd)
 
 
-def test_a_dispatch_builder_gets_the_sandbox_and_the_worktree_report(tmp_path: Path, worktree: Path) -> None:
-    seen = _run_adapter(tmp_path, worktree, report_in_worktree=True)
+@pytest.mark.parametrize("role", ["quality-engineer", "backend-developer", "system-architect"])
+def test_every_sandboxed_builder_gets_the_worktree_report_block(tmp_path: Path, worktree: Path, role: str) -> None:
+    seen = _run_adapter(tmp_path, worktree, role, report_in_worktree=True)
     assert seen["sandbox"] is True
     assert seen["extra_env"]["VNX_REPORT_PATH"] == str(worktree / ".vnx" / "report" / "d-9.md")
+    assert seen["prompt"].startswith("x") and "overrides any other report path" in seen["prompt"]
+    assert all(t in seen["prompt"] for t in (".vnx/report/d-9.md", ".vnx/report/d-9.junit.xml", "uncommitted"))
 
 
 @pytest.mark.parametrize("status", ["failure", "timeout", "raises"])
