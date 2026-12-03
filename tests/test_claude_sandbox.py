@@ -15,6 +15,7 @@ from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_a
 @pytest.fixture(autouse=True)
 def _sandbox_probe(monkeypatch) -> None:
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")  # the resolver now refuses when no project is known
 
 
 @pytest.fixture
