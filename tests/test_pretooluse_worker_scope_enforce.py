@@ -505,6 +505,72 @@ class TestDefaultEnforcement(HookTestCase):
             self.assertEqual(hook.evaluate(payload), ("allow", None))
 
 
+class TestLaneReportPath(HookTestCase):
+    """VNX_REPORT_PATH: the lane-assigned report file (and its junit sibling) is writable."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.rdir = self.tmp / ".vnx" / "report"
+        self.rdir.mkdir(parents=True)
+
+    def _decide(self, path, tool="Write", report_path="UNSET"):
+        key = "file_path"
+        payload = {"tool_name": tool, "tool_input": {key: str(path)}, "cwd": "/wt"}
+        env = {
+            "VNX_WORKER_ROLE": ROLE,
+            "PROJECT_ROOT": "",
+            "VNX_PROJECT_ROOT": "",
+            "VNX_HOME": "",
+            "VNX_DATA_DIR": str(self.data_dir),
+            "VNX_DATA_DIR_EXPLICIT": "1",
+            "VNX_ENFORCE_WORKER_PERMISSIONS": "1",
+        }
+        if report_path != "UNSET":
+            env["VNX_REPORT_PATH"] = report_path
+        with patch.dict(os.environ, env, clear=False):
+            os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
+            if report_path == "UNSET":
+                os.environ.pop("VNX_REPORT_PATH", None)
+            return hook.evaluate(payload)[0]
+
+    def test_a_report_and_junit_allowed(self):
+        rp = str(self.rdir / "d-1.md")
+        self.assertEqual(self._decide(rp, report_path=rp), "allow")
+        self.assertEqual(self._decide(self.rdir / "d-1.junit.xml", report_path=rp), "allow")
+        self.assertEqual(self._decide(rp, tool="Edit", report_path=rp), "allow")
+
+    def test_b_everything_else_refused(self):
+        rp = str(self.rdir / "d-1.md")
+        for name in ("d-2.md", "other.txt", "d-1.md.bak", "d-2.junit.xml"):
+            self.assertEqual(self._decide(self.rdir / name, report_path=rp), "block", name)
+        self.assertEqual(self._decide(self.rdir, report_path=rp), "block")
+        self.assertEqual(self._decide(self.tmp / ".vnx" / "d-1.md", report_path=rp), "block")
+
+    def test_c_dotdot_and_symlinks_judged_by_target(self):
+        rp = str(self.rdir / "d-1.md")
+        same = self.rdir / "sub" / ".." / "d-1.md"
+        self.assertEqual(self._decide(same, report_path=rp), "allow")
+        other = self.rdir / "sub" / ".." / "d-2.md"
+        self.assertEqual(self._decide(other, report_path=rp), "block")
+        elsewhere = self.tmp / "elsewhere.txt"
+        evil = self.rdir / "evil.md"
+        evil.symlink_to(elsewhere)
+        self.assertEqual(self._decide(evil, report_path=rp), "block")
+        alias = self.rdir / "alias.md"
+        alias.symlink_to(self.rdir / "d-1.md")
+        self.assertEqual(self._decide(alias, report_path=rp), "allow")
+
+    def test_d_unset_or_empty_refused_as_before(self):
+        target = self.rdir / "d-1.md"
+        self.assertEqual(self._decide(target), "block")
+        self.assertEqual(self._decide(target, report_path=""), "block")
+
+    def test_e_unified_reports_exemption_holds(self):
+        target = self.data_dir / "unified_reports" / "d-1.md"
+        self.assertEqual(self._decide(target), "allow")
+        self.assertEqual(self._decide(target, report_path=str(self.rdir / "d-1.md")), "allow")
+
+
 class TestHookContract(HookTestCase):
     """Hook contract: exit 0 always; stdout empty unless blocking."""
 
