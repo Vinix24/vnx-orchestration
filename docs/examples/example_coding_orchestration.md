@@ -86,7 +86,7 @@ T0 stages dispatches for each PR. You review and promote:
 ./bin/vnx staging-list        # See what's queued
 ```
 
-Press `Ctrl+G` to open the dispatch queue popup. Each dispatch shows:
+`staging-list` shows each queued dispatch with:
 - **Track**: Which terminal gets it (A → T1, B → T2, C → T3)
 - **Priority**: P0 (critical) through P3 (low)
 - **Gate**: What quality standard applies

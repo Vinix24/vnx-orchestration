@@ -1,0 +1,7 @@
+# Row C8a of track `tmux-laag-opruimen` (dispatch dlv-093c62dd74a9, inventory
+# row P19): `vnx start` no longer launches `vnx_supervisor_simple.sh` (nor its
+# no-supervisor fallback daemons) and no longer binds the queue-popup keys or
+# writes the runtime popup resolver. No repository file, symbol or env var is
+# gone in this row: the supervisor script stays until its own removal row, and
+# VNX_QUEUE_POPUP_ENABLED is removed with all its readers in row C3. This
+# fragment records the row; it lists no entry, so it checks nothing yet.

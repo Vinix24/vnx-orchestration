@@ -322,41 +322,9 @@ TSJSON
           2>/dev/null || log "[start] WARN: session profile save failed (non-fatal)"
       fi
 
-      # Re-start orchestration processes (they were killed by vnx_kill_all_orchestration above)
-      if [ -f "$scripts_dir/vnx_supervisor_simple.sh" ]; then
-        cd "$scripts_dir"
-        VNX_QUEUE_POPUP_ENABLED="$queue_popup_enabled" nohup bash ./vnx_supervisor_simple.sh start > "$log_dir/supervisor.log" 2>&1 &
-        log "Supervisor re-started (PID: $!)"
-        cd "$PROJECT_ROOT"
-        sleep 2
-      else
-        # Fallback mode only: without supervisor, start critical services directly.
-        if [ -f "$scripts_dir/smart_tap_json_translator.sh" ]; then
-          cd "$scripts_dir"
-          nohup bash ./smart_tap_json_translator.sh > "$log_dir/tap.log" 2>&1 &
-          log "Smart tap V7 re-started (PID: $!)"
-          cd "$PROJECT_ROOT"
-        fi
-        if [ -f "$scripts_dir/dispatcher_minimal.sh" ]; then
-          cd "$scripts_dir"
-          nohup bash ./dispatcher_minimal.sh > "$log_dir/dispatcher.log" 2>&1 &
-          log "Dispatcher V8 re-started (PID: $!)"
-          cd "$PROJECT_ROOT"
-        fi
-        _vnx_maybe_start_receipt_processor "$scripts_dir" "$log_dir" "re-started"
-        if [ -f "$scripts_dir/generate_valid_dashboard.sh" ]; then
-          cd "$scripts_dir"
-          nohup bash ./generate_valid_dashboard.sh > "$log_dir/dashboard_gen.log" 2>&1 &
-          log "Dashboard generator re-started (PID: $!)"
-          cd "$PROJECT_ROOT"
-        fi
-        if [ -f "$scripts_dir/unified_state_manager.py" ]; then
-          cd "$scripts_dir"
-          nohup python3 ./unified_state_manager.py > "$log_dir/state_manager.log" 2>&1 &
-          log "State manager re-started (PID: $!)"
-          cd "$PROJECT_ROOT"
-        fi
-      fi
+      # Re-start the receipt processor (killed by vnx_kill_all_orchestration above); the
+      # supervisor launch is retired (P19).
+      _vnx_maybe_start_receipt_processor "$scripts_dir" "$log_dir" "re-started"
 
       # Re-heal is complete — do NOT fall through to fresh-start path.
       log "Session re-heal complete. Attaching..."
@@ -446,139 +414,8 @@ TSJSON
   tmux pipe-pane -o -t "$T0" "cat >> '$state_dir/t0_conversation.log'"
   log "Conversation capture enabled for T0"
 
-  # ── Orchestration components (if available) ────────────────────────────
-  if [ -f "$scripts_dir/vnx_supervisor_simple.sh" ]; then
-    cd "$scripts_dir"
-    VNX_QUEUE_POPUP_ENABLED="$queue_popup_enabled" nohup bash ./vnx_supervisor_simple.sh start > "$log_dir/supervisor.log" 2>&1 &
-    log "Supervisor started (PID: $!)"
-    cd "$PROJECT_ROOT"
-    sleep 2
-  else
-    # Fallback mode only: without supervisor, start critical services directly.
-    if [ -f "$scripts_dir/smart_tap_json_translator.sh" ]; then
-      cd "$scripts_dir"
-      nohup bash ./smart_tap_json_translator.sh > "$log_dir/tap.log" 2>&1 &
-      log "Smart tap V7 started (PID: $!)"
-      cd "$PROJECT_ROOT"
-    fi
-    if [ -f "$scripts_dir/dispatcher_minimal.sh" ]; then
-      cd "$scripts_dir"
-      nohup bash ./dispatcher_minimal.sh > "$log_dir/dispatcher.log" 2>&1 &
-      log "Dispatcher V8 started (PID: $!)"
-      cd "$PROJECT_ROOT"
-    fi
-    _vnx_maybe_start_receipt_processor "$scripts_dir" "$log_dir" "started"
-    if [ -f "$scripts_dir/generate_valid_dashboard.sh" ]; then
-      cd "$scripts_dir"
-      nohup bash ./generate_valid_dashboard.sh > "$log_dir/dashboard_gen.log" 2>&1 &
-      log "Dashboard generator started (PID: $!)"
-      cd "$PROJECT_ROOT"
-    fi
-    if [ -f "$scripts_dir/unified_state_manager.py" ]; then
-      cd "$scripts_dir"
-      nohup python3 ./unified_state_manager.py > "$log_dir/state_manager.log" 2>&1 &
-      log "State manager started (PID: $!)"
-      cd "$PROJECT_ROOT"
-    fi
-  fi
-
-  # ── Popup queue keybindings ────────────────────────────────────────────
-  local popup_script=""
-  if [ -f "$scripts_dir/queue_ui_enhanced.sh" ]; then
-    popup_script="$scripts_dir/queue_ui_enhanced.sh"
-  fi
-  if [ -n "$popup_script" ]; then
-    # CRITICAL: tmux keybindings are server-wide — the last `vnx start` wins.
-    # To support multiple VNX projects on the same tmux server, we store the
-    # popup command as a per-session option (@vnx_popup_cmd) and bind a single
-    # global key that reads the CURRENT session's option at invocation time.
-    local popup_env="unset PROJECT_ROOT VNX_HOME VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_LOGS_DIR VNX_SKILLS_DIR VNX_PIDS_DIR VNX_LOCKS_DIR VNX_REPORTS_DIR VNX_DB_DIR; export PROJECT_ROOT='$PROJECT_ROOT' VNX_HOME='$VNX_HOME' VNX_DATA_DIR='$VNX_DATA_DIR'"
-    local popup_full_cmd="$popup_env; bash '$popup_script'"
-
-    # Store per-session so Ctrl+G resolves the correct project at runtime.
-    tmux set-option -t "$session_name" @vnx_popup_cmd "$popup_full_cmd" 2>/dev/null || true
-
-    # Backfill: ensure all other VNX sessions also have @vnx_popup_cmd set.
-    # Without this, old sessions (started before the resolver existed) have no
-    # popup cmd and Ctrl+G shows "No VNX popup configured" instead of the queue.
-    for _other_session in $(tmux list-sessions -F '#{session_name}' 2>/dev/null); do
-      [ "$_other_session" = "$session_name" ] && continue
-      # Skip sessions that already have a popup cmd
-      _existing_cmd=$(tmux show-option -t "$_other_session" -v @vnx_popup_cmd 2>/dev/null || true)
-      [ -n "$_existing_cmd" ] && continue
-      # Detect project root from pane paths in that session
-      _other_root=$(tmux list-panes -t "$_other_session" -F '#{pane_current_path}' 2>/dev/null \
-        | head -1 | sed 's|/\.claude/terminals/.*||' || true)
-      # Detect VNX layout: prefer .vnx/ primary, fall back to legacy layout
-      local _other_vnx_home=""
-      if [ -n "$_other_root" ] && [ -d "$_other_root/.vnx" ]; then
-        _other_vnx_home="$_other_root/.vnx"
-      elif [ -n "$_other_root" ] && [ -d "$_other_root/.claude"/"vnx-system" ]; then
-        _other_vnx_home="$_other_root/.claude"/"vnx-system"
-      fi
-      if [ -n "$_other_vnx_home" ]; then
-        _other_cmd="unset PROJECT_ROOT VNX_HOME VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_LOGS_DIR VNX_SKILLS_DIR VNX_PIDS_DIR VNX_LOCKS_DIR VNX_SOCKETS_DIR VNX_REPORTS_DIR VNX_DB_DIR; export PROJECT_ROOT='$_other_root' VNX_HOME='$_other_vnx_home' VNX_DATA_DIR='$_other_root/.vnx-data'; bash '$_other_vnx_home/scripts/queue_ui_enhanced.sh'"
-        tmux set-option -t "$_other_session" @vnx_popup_cmd "$_other_cmd" 2>/dev/null || true
-        log "Backfilled @vnx_popup_cmd on session: $_other_session (project: $_other_root)"
-      fi
-    done
-
-    # Create resolver script that reads @vnx_popup_cmd from the current client session.
-    # Falls back to scanning all sessions by pane path if the current session has no cmd set.
-    # Keep this compatible with tmux variants that do not support `run-shell -F`.
-    # Project-scoped path (OI-1067 / W4G): each project owns its own resolver
-    # under VNX_DATA_DIR/sockets/, so concurrent VNX projects don't clobber.
-    mkdir -p "$VNX_DATA_DIR/sockets"
-    local resolver="$VNX_DATA_DIR/sockets/vnx_popup_resolver.sh"
-    cat > "$resolver" <<'RESOLVER'
-#!/usr/bin/env bash
-session=""
-session=$(tmux display-message -p '#{client_session}' 2>/dev/null || true)
-if [ -z "$session" ]; then
-    session=$(tmux list-clients -F '#{client_session}' 2>/dev/null | head -n1 || true)
-fi
-if [ -z "$session" ]; then
-    echo "Could not determine tmux session."
-    sleep 2
-    exit 1
-fi
-
-# Primary: read popup cmd from current session.
-cmd=$(tmux show-option -t "$session" -v @vnx_popup_cmd 2>/dev/null || true)
-
-# Fallback: if current session has no cmd (e.g. old session before naming change),
-# scan all sessions and pick the one whose PROJECT_ROOT matches the current pane path.
-if [ -z "$cmd" ]; then
-    current_path=$(tmux display-message -p '#{pane_current_path}' 2>/dev/null || true)
-    for s in $(tmux list-sessions -F '#{session_name}' 2>/dev/null); do
-        candidate=$(tmux show-option -t "$s" -v @vnx_popup_cmd 2>/dev/null || true)
-        if [ -z "$candidate" ]; then continue; fi
-        project_root=$(echo "$candidate" | grep -oE "PROJECT_ROOT='[^']+'" | head -1 | cut -d"'" -f2 || true)
-        if [ -n "$project_root" ] && [[ "$current_path" == "$project_root"* ]]; then
-            cmd="$candidate"
-            # Also set it on current session for future Ctrl+G calls.
-            tmux set-option -t "$session" @vnx_popup_cmd "$cmd" 2>/dev/null || true
-            break
-        fi
-    done
-fi
-
-if [ -n "$cmd" ]; then
-    eval "$cmd"
-else
-    echo "No VNX popup configured for session: $session"
-    echo "Start VNX first: vnx start"
-    sleep 2
-fi
-RESOLVER
-    chmod +x "$resolver"
-
-    tmux bind-key -n C-g display-popup -E -w 80% -h 60% "bash $resolver" 2>/dev/null || true
-    tmux bind-key -n 'C-\' display-popup -E -w 80% -h 60% "bash $resolver" 2>/dev/null || true
-    tmux bind-key q display-popup -E -w 80% -h 60% "bash $resolver" 2>/dev/null || true
-    tmux bind-key p display-popup -E -w 80% -h 60% "bash $resolver" 2>/dev/null || true
-    log "Popup queue bound to Ctrl+G, Ctrl+\\, Ctrl+B Q/P (resolver-based)"
-  fi
+  # ── Receipt processor (launchd-guarded; the supervisor launch is retired, P19) ──
+  _vnx_maybe_start_receipt_processor "$scripts_dir" "$log_dir" "started"
 
   # ── Clean tmux environment (prevent cross-project contamination) ──────
   # PR-3: VNX_VARS list is canonical in vnx_start_runtime.py. Shell reads it
@@ -635,8 +472,6 @@ RESOLVER
 
   echo ""
   echo "Controls:"
-  echo "  Ctrl+G ......... Open dispatch queue popup"
-  echo "  Ctrl+B Q ....... Open popup (tmux prefix style)"
   echo "  Ctrl+B D ....... Detach (keep running)"
   echo ""
   echo "Logs: $log_dir/"
