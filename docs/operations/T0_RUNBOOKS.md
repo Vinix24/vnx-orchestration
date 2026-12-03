@@ -254,6 +254,12 @@ no longer exist (`queue_status.sh`, `deliverable_review.sh`, `provider_capabilit
 6. `python3 scripts/runtime_core_cli.py` and `bin/vnx pool {status,scale,config,reap}`
    - runtime-core operator tooling and the Wave 6 elastic pool
 
+7. Intelligence pipeline opt-in flags (build-steps 0-5; it runs in the daemon/selector, T0 does
+   not invoke it per dispatch): `VNX_INTEL_RANK_THEN_BUDGET` (rank candidates by tag overlap,
+   then budget), `VNX_TAGGER_ENABLED` / `VNX_TAGGER_PROVIDER` (default `deepseek`; persist-time
+   LLM tagging over the closed VNX vocabulary), `VNX_SCOUT_PREPASS` (cheap-model recon pre-pass
+   in the door, fail-open; `docs/intelligence/SCOUT_PREPASS.md`).
+
 ## 7. Decision Outputs
 
 When not dispatching, provide explicit status to user:
@@ -345,3 +351,25 @@ their sessions. When a worker crashes mid-task:
 ```
 
 No exceptions. This must appear before any other content.
+
+## 10. Naming and history
+
+Moved from the T0 role (context diet, 2026-12-03).
+
+### 10.1 Cluster naming convention
+
+- **P0**: critical fix unblocking the chain (≤200 LOC each, ≤3 PRs at a time)
+- **P1**: mid-priority improvement
+- **CFX-N**: cross-cutting refactor PRs (one theme each)
+- **OBS-N**: observability gap fixes (per `.../headless-feature-parity-mapping.md`)
+- **SUP-N**: supervisor pack PRs (per the supervisor research doc)
+- **PR-T-N**: test infrastructure
+
+### 10.2 Convergence patterns (when codex finds new things every iteration)
+
+If a codex regate finds new blocking findings after the round-1 fix:
+1. Round 2: dispatch an Opus worker (deeper reasoning) for the new findings.
+2. If the round-2 regate is still dirty, defer with an OI per B3. Do not iterate further.
+3. Watch for recurring categories: when several PRs hit the same theme, dispatch one thematic refactor PR (CFX pattern).
+
+The 2026-04-28 → 04-30 chain showed codex iteration does not converge for many PR types. The fix was severity tightening (#324) plus accepting a round-2 OI defer.

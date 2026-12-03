@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Maximum bytes per file. Later diet PRs lower these; never raise them without an operator decision.
 MAX_BYTES = {
-    ".claude/terminals/T0/role-orchestrator.md": 34593,
+    ".claude/terminals/T0/role-orchestrator.md": 11664,
     "CLAUDE.md": 10903,
     ".claude/terminals/T0/CLAUDE.md": 1428,
     "skills/t0-orchestrator/SKILL.md": 8108,
@@ -51,3 +51,32 @@ def test_report_path_text_matches_the_lane():
 def test_decision_rules_live_in_the_skill_only():
     assert "1. risk ≤ 0.3 + success + work pending" not in ROLE.read_text()
     assert "DEFAULT     receipt valid AND work pending" in (ROOT / "skills/t0-orchestrator/SKILL.md").read_text()
+
+
+# Lossless check of the role cut (diet PR 3): every section moved out of the role lands under
+# this heading in this file. Copy of the "moved:" rows of the inventory's Lossless check table.
+MOVED_TO = [
+    ("docs/core/DISPATCH_RULES.md", "### 2.6 The seven review invariants"),
+    ("docs/core/DISPATCH_RULES.md", "## 13. Open outcomes"),
+    ("docs/core/DISPATCH_RULES.md", "### 13.1 `live_work` in `t0_index.json`"),
+    ("skills/fabric-reference/SKILL.md", "### T0 state files"),
+    ("skills/fabric-reference/SKILL.md", "### Store (ADR-026)"),
+    ("skills/fabric-reference/SKILL.md", "### Elastic worker pool (ADR-018)"),
+    ("skills/fabric-reference/SKILL.md", "### Horizon object model, rollup and seeding"),
+    ("skills/fabric-reference/SKILL.md", "## Runbook: stale leases"),
+    ("skills/fabric-reference/SKILL.md", "## Runbook: crash recovery and the role-file load check"),
+    ("docs/operations/T0_RUNBOOKS.md", "### 10.1 Cluster naming convention"),
+    ("docs/operations/T0_RUNBOOKS.md", "### 10.2 Convergence patterns"),
+    ("docs/operations/T0_RUNBOOKS.md", "7. Intelligence pipeline opt-in flags"),
+]
+
+
+@pytest.mark.parametrize("rel,heading", MOVED_TO)
+def test_moved_role_section_has_a_home(rel, heading):
+    lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith(heading) for line in lines), f"{rel} lost {heading!r}"
+
+
+@pytest.mark.parametrize("pointer", ["DISPATCH_RULES §2.6", "DISPATCH_RULES §13.1", "`docs/operations/T0_RUNBOOKS.md` §10", "`fabric-reference`"])
+def test_role_points_at_the_moved_text(pointer):
+    assert pointer in ROLE.read_text()
