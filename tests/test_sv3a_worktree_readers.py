@@ -98,34 +98,21 @@ def test_inventory_refuses_when_location_unreadable(proj):
 # --------------------------------------------------------------------------- build_t0_state
 
 
-def test_t0_state_finds_a_dispatch_worktree_in_either_root(proj, tmp_path):
+@pytest.mark.parametrize("mode,name,expected", [
+    ("both", "old", True), ("both", "new", True), ("both", "absent", False),
+    ("unset", "old", True), ("unset", "new", False),
+    # No positive evidence of "no worktree": an unreadable location never flags the dispatch stale.
+    ("refused", "absent", True),
+])
+def test_t0_state_dispatch_worktree_follows_the_roots(proj, tmp_path, mode, name, expected):
     import build_t0_state as bts
 
-    state = tmp_path / "state"
-    state.mkdir()
-    assert bts._has_dispatch_worktree("old", proj["repo"], state) is True
-    assert bts._has_dispatch_worktree("new", proj["repo"], state) is True
-    assert bts._has_dispatch_worktree("absent", proj["repo"], state) is False
-
-
-def test_t0_state_key_unset_does_not_see_new_root(proj, tmp_path):
-    import build_t0_state as bts
-
-    _unset(proj)
-    state = tmp_path / "state"
-    state.mkdir()
-    assert bts._has_dispatch_worktree("old", proj["repo"], state) is True
-    assert bts._has_dispatch_worktree("new", proj["repo"], state) is False
-
-
-def test_t0_state_unreadable_location_never_reads_as_no_worktree(proj, tmp_path):
-    import build_t0_state as bts
-
-    proj["mp"].setenv(KEY, f"{tmp_path}/gone/{{project}}")
-    state = tmp_path / "state"
-    state.mkdir()
-    # No positive evidence of "no worktree": the dispatch must not be flagged stale.
-    assert bts._has_dispatch_worktree("absent", proj["repo"], state) is True
+    if mode == "unset":
+        _unset(proj)
+    elif mode == "refused":
+        proj["mp"].setenv(KEY, f"{tmp_path}/gone/{{project}}")
+    (tmp_path / "state").mkdir()
+    assert bts._has_dispatch_worktree(name, proj["repo"], tmp_path / "state") is expected
 
 
 # --------------------------------------------------------------------------- doctor
@@ -240,8 +227,8 @@ def _second_project(proj, project_id="svproj2"):
     repo = proj["tmp"] / project_id
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "config", "user.email", "t@example.com")
-    _git(repo, "config", "user.name", "tester")
+    for key, value in (("user.email", "t@example.com"), ("user.name", "tester")):
+        _git(repo, "config", key, value)
     (repo / ".vnx-project-id").write_text(project_id + "\n", encoding="utf-8")
     (repo / ".vnx-version").write_text("1.0.0-rc9\n", encoding="utf-8")
     _git(repo, "add", "-A")
@@ -259,14 +246,11 @@ def test_fleet_pin_audit_discovers_the_roots_of_every_audited_project(proj, caps
 
 
 def test_fleet_pin_audit_a_shared_root_is_listed_once(proj):
-    shared = proj["vol"] / "shared"
-    shared.mkdir()
-    proj["mp"].setenv(KEY, str(shared))
     import fleet_pin_audit as fpa
 
-    entries = [{"name": PROJECT, "path": str(proj["repo"])},
-               {"name": "svproj2", "path": str(_second_project(proj))}]
-    assert fpa._worktree_scan_roots(entries, []) == [shared.resolve()]
+    proj["mp"].setenv(KEY, str(proj["vol"]))
+    entries = [{"name": n, "path": str(p)} for n, p in ((PROJECT, proj["repo"]), ("svproj2", _second_project(proj)))]
+    assert fpa._worktree_scan_roots(entries, []) == [proj["vol"].resolve()]
 
 
 def test_fleet_pin_audit_refused_location_exits_two(proj, capsys):
@@ -281,25 +265,16 @@ def test_fleet_pin_audit_refused_location_exits_two(proj, capsys):
 def test_hook_coverage_a_worktree_in_either_root_is_not_a_t0_project(proj):
     import hook_coverage as hc
 
-    assert hc.session_project_root(str(proj["old"]), {}) is None
-    assert hc.session_project_root(str(proj["new"]), {}) is None
-    assert hc.session_project_root(str(proj["new"]), {"CLAUDE_PROJECT_DIR": str(proj["repo"])}) is None
-    assert hc.session_project_root(str(proj["repo"]), {}) == proj["repo"].resolve()
+    def root(path, env=None):
+        return hc.session_project_root(str(path), env or {})
 
-
-def test_hook_coverage_key_unset_main_checkout_unchanged(proj):
-    import hook_coverage as hc
-
-    _unset(proj)
-    assert hc.session_project_root(str(proj["old"]), {}) is None
-    assert hc.session_project_root(str(proj["repo"]), {}) == proj["repo"].resolve()
-
-
-def test_hook_coverage_unreadable_location_stays_silent(proj):
-    import hook_coverage as hc
-
-    proj["mp"].setenv(KEY, f"{proj['tmp']}/gone/{{project}}")
-    assert hc.session_project_root(str(proj["new"]), {}) is None
+    assert root(proj["old"]) is None and root(proj["new"]) is None
+    assert root(proj["new"], {"CLAUDE_PROJECT_DIR": str(proj["repo"])}) is None
+    assert root(proj["repo"]) == proj["repo"].resolve()
+    proj["mp"].setenv(KEY, f"{proj['tmp']}/gone/{{project}}")  # unreadable location stays silent
+    assert root(proj["new"]) is None
+    _unset(proj)  # key unset: the main checkout is unchanged
+    assert root(proj["old"]) is None and root(proj["repo"]) == proj["repo"].resolve()
 
 
 # --------------------------------------------------------------------------- folder_scope / dashboard_actions
@@ -401,26 +376,16 @@ def _slug(path):
 def test_permission_origin_of_a_worker_in_either_root(proj):
     import permission_events_sources as pes
 
-    assert pes.origin_of(_slug(proj["new"])) == "worker"
-    assert pes.origin_of(_slug(proj["old"])) == "worker"
-    assert pes.origin_of(_slug(proj["repo"])) != "worker"
+    def origin(path):
+        return pes.origin_of(_slug(path))
 
-
-def test_permission_origin_key_unset_is_unchanged(proj):
-    import permission_events_sources as pes
-
-    _unset(proj)
-    assert pes.origin_of(_slug(proj["old"])) == "worker"
-    assert pes.origin_of(_slug(proj["new"])) != "worker"
-    assert pes.origin_of(_slug(proj["repo"])) != "worker"
-
-
-def test_permission_origin_unreadable_location_keeps_the_marker_rules(proj):
-    import permission_events_sources as pes
-
-    proj["mp"].setenv(KEY, f"{proj['tmp']}/gone/{{project}}")
-    assert pes.origin_of(_slug(proj["old"])) == "worker"
+    assert origin(proj["new"]) == "worker" and origin(proj["old"]) == "worker"
+    assert origin(proj["repo"]) != "worker"
+    proj["mp"].setenv(KEY, f"{proj['tmp']}/gone/{{project}}")  # unreadable: the marker rules stay
+    assert origin(proj["old"]) == "worker"
     assert pes.origin_of("-Volumes-x-worktrees-svproj-dispatch-new") == "unknown"
+    _unset(proj)  # key unset: the new root is not seen
+    assert origin(proj["old"]) == "worker" and origin(proj["new"]) != "worker"
 
 
 # --------------------------------------------------------------------------- worktree_discovery
