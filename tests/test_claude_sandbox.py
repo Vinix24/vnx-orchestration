@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 import claude_sandbox
-from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_args
+from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_args, deny_read_paths
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +61,18 @@ def test_every_claude_config_location_is_denied(worktree: Path, tmp_path: Path, 
     (home / ".clauded").mkdir()
     deny = set(build_sandbox(worktree, "d-1", home=home).settings["sandbox"]["filesystem"]["denyRead"])
     assert {str(home / n) for n in (".claude", ".claude-other", ".claude.json")} <= deny
+
+
+def test_claude_json_is_denied_even_before_it_exists(worktree: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    home = tmp_path / "empty-home"
+    home.mkdir()
+    target = home / ".claude.json"
+    assert not target.exists()
+    assert str(target) in deny_read_paths(home=home)
+    sb = build_sandbox(worktree, "d-1", home=home)
+    assert f"Read(/{target})" in sb.deny_rules
+    assert f"Edit(/{target})" in sb.deny_rules
 
 
 def test_deny_rules_use_absolute_double_slash_read_and_edit_only(worktree: Path) -> None:
