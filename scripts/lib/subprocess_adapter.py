@@ -515,7 +515,6 @@ class SubprocessAdapter:
         requires_mcp: bool = False,
         scrub_env_keys: Optional[frozenset] = None,
         scope_args: Optional[List[str]] = None, on_spawn: Optional[Callable[[int], None]] = None,
-        sandbox: bool = False,
         **kwargs: Any,
     ) -> DeliveryResult:
         """Spawn a claude subprocess with the dispatch instruction.
@@ -569,9 +568,8 @@ class SubprocessAdapter:
         effective_model = model or config.get("model", "sonnet")
         effective_role = role or config.get("role")
 
-        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, sandbox)
+        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, kwargs.get("sandbox", False))
         if refused: return _refused_delivery(terminal_id, dispatch_id, refused)
-
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.
         cmd = [
             "claude",
