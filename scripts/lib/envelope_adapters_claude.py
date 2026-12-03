@@ -311,6 +311,7 @@ class ClaudeSubprocessAdapter:
                 # claude actually spawned, so it can record start-time evidence.
                 extra_env=extra_env, on_spawn=on_spawn,
                 extra_cli_args=_builder_cli_args() or None,
+                sandbox=report_in_worktree,  # one predicate: the sandbox and the worktree report path go together
             )
         except BrokenPipeError as exc:
             return _AdapterResult(

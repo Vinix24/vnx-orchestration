@@ -64,6 +64,20 @@
       "symbol": "_worker_extra_env"
     },
     {
+      "file": "tests/test_claude_sandbox_wiring.py",
+      "line": 118,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_claude_sandbox_wiring.py",
+      "line": 156,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_work_then_govern"
+    },
+    {
       "file": "tests/test_claude_skill_materialize.py",
       "line": 22,
       "mechanism": "direct-call",
@@ -3135,6 +3149,7 @@
     "dispatch_envelope._LaneExit::close",
     "dispatch_envelope._LaneExit::govern",
     "dispatch_envelope::_capture_remote_url",
+    "dispatch_envelope::_collect_lane_report",
     "dispatch_envelope::_dispatch_branch_name",
     "dispatch_envelope::_enforce_push_pr",
     "dispatch_envelope::_envelope_outcome",

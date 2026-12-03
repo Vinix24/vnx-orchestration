@@ -205,6 +205,7 @@ def spawn_claude(
     scrub_env_keys: frozenset,
     base_url_family: Optional[str] = None,
     scope_args: Optional[List[str]] = None, on_spawn: Optional[Callable[[int], None]] = None,
+    sandbox: bool = False,
     **kwargs: Any,
 ) -> ClaudeSpawnResult:
     """Spawn ``claude -p --output-format stream-json`` and consume the event stream.
@@ -335,7 +336,7 @@ def spawn_claude(
         requires_mcp=requires_mcp,
         scrub_env_keys=scrub_env_keys,
         # K-4c (ADR-045 §5): the child's pid, the moment it exists.
-        scope_args=scope_args, on_spawn=on_spawn,
+        scope_args=scope_args, on_spawn=on_spawn, sandbox=sandbox,
     )
 
     if not deliver_result.success:

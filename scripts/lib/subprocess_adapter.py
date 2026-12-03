@@ -244,16 +244,16 @@ def _write_policy_record(
         )
 
 
-def _sandbox_step(cwd, dispatch_id: str, extra_cli_args):
-    """(deny_args, argv, refusal): every claude spawn starts in the sandbox or is refused (ADR-100 decision 1/6).
+def _sandbox_step(cwd, dispatch_id: str, extra_cli_args, sandbox: bool = False):
+    """(deny_args, argv, refusal): ``sandbox=True`` (a dispatch builder in its worktree) starts sandboxed or is refused (ADR-100).
 
-    The harness lanes (``--bare``) stay unsandboxed. ``deny_args`` go after the prompt: --disallowedTools is variadic.
+    Seats in the shared checkout and ``--bare`` harness lanes stay unsandboxed. ``deny_args`` go after the prompt: --disallowedTools is variadic.
     """
-    if "--bare" in (extra_cli_args or []):
+    if not sandbox or "--bare" in (extra_cli_args or []):
         return [], extra_cli_args, ""
     try:
-        sandbox = claude_sandbox.build_sandbox(cwd, dispatch_id)
-        return claude_sandbox.deny_args(sandbox), claude_sandbox.apply_to_argv(extra_cli_args, sandbox), ""
+        block = claude_sandbox.build_sandbox(cwd, dispatch_id)
+        return claude_sandbox.deny_args(block), claude_sandbox.apply_to_argv(extra_cli_args, block), ""
     except claude_sandbox.LaneUnsandboxed as exc:
         return [], extra_cli_args, str(exc)
 
@@ -515,6 +515,7 @@ class SubprocessAdapter:
         requires_mcp: bool = False,
         scrub_env_keys: Optional[frozenset] = None,
         scope_args: Optional[List[str]] = None, on_spawn: Optional[Callable[[int], None]] = None,
+        sandbox: bool = False,
         **kwargs: Any,
     ) -> DeliveryResult:
         """Spawn a claude subprocess with the dispatch instruction.
@@ -568,7 +569,7 @@ class SubprocessAdapter:
         effective_model = model or config.get("model", "sonnet")
         effective_role = role or config.get("role")
 
-        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args)
+        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, sandbox)
         if refused: return _refused_delivery(terminal_id, dispatch_id, refused)
 
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.

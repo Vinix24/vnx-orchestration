@@ -26,7 +26,7 @@ def worktree(tmp_path: Path) -> Path:
     return wt
 
 
-def _deliver(worktree: Path, extra_cli_args=None):
+def _deliver(worktree: Path, extra_cli_args=None, sandbox: bool = True):
     calls = {}
 
     def fake_popen(cmd, **kwargs):
@@ -41,7 +41,7 @@ def _deliver(worktree: Path, extra_cli_args=None):
         adapter = SubprocessAdapter()
         adapter._get_event_store = lambda: None
         result = adapter.deliver("T1", "disp-1", instruction="do", model="sonnet",
-                                 role="backend-developer", cwd=worktree, extra_cli_args=extra_cli_args)
+                                 role="backend-developer", cwd=worktree, extra_cli_args=extra_cli_args, sandbox=sandbox)
     return result, calls.get("cmd"), popen
 
 
@@ -109,3 +109,51 @@ def test_a_panel_seat_keeps_its_report_path_in_the_store(tmp_path: Path) -> None
         eac.ClaudeSubprocessAdapter().run(spec, cwd=checkout)  # the panel call: no report_in_worktree
     assert seen["extra_env"]["VNX_REPORT_PATH"] == str(tmp_path / "data" / "unified_reports" / "d-9.md")
     assert eac._worker_extra_env(spec, checkout)["VNX_REPORT_PATH"] == seen["extra_env"]["VNX_REPORT_PATH"]
+
+
+def _run_adapter(tmp_path: Path, cwd: Path, **kw) -> dict:
+    seen = {}
+    fake = MagicMock(side_effect=lambda **k: seen.update(k) or (_ for _ in ()).throw(BrokenPipeError("stop")))
+    with patch("provider_spawns.claude_spawn.spawn_claude", fake):
+        eac.ClaudeSubprocessAdapter().run(_spec(tmp_path), cwd=cwd, **kw)
+    return seen
+
+
+def test_a_panel_seat_spawn_is_not_sandboxed(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    seen = _run_adapter(tmp_path, checkout)
+    assert seen["sandbox"] is False
+    assert seen["extra_env"]["VNX_REPORT_PATH"] == str(tmp_path / "data" / "unified_reports" / "d-9.md")
+    _, cmd, _ = _deliver(checkout, sandbox=False)
+    assert "--settings" not in cmd and f"Read({Path.home() / '.ssh'})" not in " ".join(cmd)
+
+
+def test_a_dispatch_builder_gets_the_sandbox_and_the_worktree_report(tmp_path: Path, worktree: Path) -> None:
+    seen = _run_adapter(tmp_path, worktree, report_in_worktree=True)
+    assert seen["sandbox"] is True
+    assert seen["extra_env"]["VNX_REPORT_PATH"] == str(worktree / ".vnx" / "report" / "d-9.md")
+
+
+@pytest.mark.parametrize("status", ["failure", "timeout", "raises"])
+def test_report_is_collected_before_governance_on_every_outcome(tmp_path: Path, status: str) -> None:
+    import dispatch_envelope as de
+    wt = tmp_path / "wt"
+    (wt / ".vnx" / "report").mkdir(parents=True)
+    (wt / ".vnx" / "report" / "d-9.md").write_text("authored report")
+    store = tmp_path / "data" / "unified_reports" / "d-9.md"
+    at_govern = []
+    exit_ = MagicMock()
+    exit_.govern.side_effect = lambda *a, **kw: at_govern.append(store.read_text() if store.exists() else None)
+
+    def worker():
+        if status == "raises":
+            raise RuntimeError("boom")
+        return MagicMock(status=status, returncode=1)
+
+    with patch.object(de, "_capture_remote_url", return_value=None), \
+            patch.object(de, "_resolve_phantom_diff", return_value=None):
+        de._work_then_govern(exit_, MagicMock(dispatch_id="d-9"), _spec(tmp_path), worker, lane_word="headless",
+                             state_dir=tmp_path, wt_path=wt, project_root=tmp_path, base_ref="main",
+                             target_branch="b", target_remote_head=None, skip_pr=True, integrity=None)
+    assert at_govern == ["authored report"]
