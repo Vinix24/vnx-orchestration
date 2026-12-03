@@ -697,23 +697,28 @@ class SubprocessAdapter:
 
     @staticmethod
     def _record_worktree_pgid(dispatch_id: str, cwd: Optional[Any], process: Any) -> None:
-        """OI-877: best-effort record of a dispatch-worktree worker's process group."""
+        """OI-877: best-effort record of a dispatch-worktree worker's process group.
+
+        SV-1c: the repo comes from git, so a worktree outside ``<repo>/.vnx-data/worktrees``
+        is recorded too. A path git cannot classify keeps the repo-default layout answer;
+        anything else is not recorded and logged at warning (as before: no registry entry).
+        """
         if dispatch_id and cwd is not None:
             try:
                 _wt = Path(cwd).resolve()
-                if (
-                    len(_wt.parts) >= 3
-                    and _wt.parts[-3] == ".vnx-data"
-                    and _wt.parts[-2] == "worktrees"
-                    and _wt.name.startswith("dispatch-")
-                ):
-                    from dispatch_process_registry import (  # noqa: PLC0415
-                        record_dispatch_pgids,
-                    )
+                if _wt.name.startswith("dispatch-"):
+                    from dispatch_process_registry import record_dispatch_pgids
+                    from worktree_location import repo_root_of_worktree
+                    _repo = repo_root_of_worktree(_wt)
+                    if _repo is None:
+                        logger.warning(
+                            "subprocess_adapter: no repo for worktree %s; pgid of %s not recorded",
+                            _wt, dispatch_id)
+                        return
                     record_dispatch_pgids(
                         dispatch_id,
                         [os.getpgid(process.pid)],
-                        repo_root=_wt.parents[2],
+                        repo_root=_repo,
                     )
             except Exception as _rec_exc:
                 logger.debug(
