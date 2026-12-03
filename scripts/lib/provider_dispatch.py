@@ -1617,28 +1617,6 @@ def _resolve_receipt_role(args: argparse.Namespace, state_dir: Path) -> str:
         return _IDENTITY_UNRESOLVED
 
 
-def _resolve_toolcall_signals(args: argparse.Namespace, signal_dir: Optional[str] = None) -> Dict[str, int]:
-    """Aggregate this dispatch's PreToolUse-hook tool-call signals (step B).
-
-    The ``toolcalls.ndjson`` under ``signal_dir`` (None: no signal dir, nothing to fold) is folded by
-    ``toolcall_signals.aggregate_toolcall_signals`` into the three additive
-    receipt fields. FAIL-OPEN — an aggregation error or absent signal log must
-    never break receipt emission; the dict stays empty and ReceiptV2 omits the
-    fields. The import stays lazy: only signal-carrying lanes pay for it.
-    """
-    try:
-        if signal_dir:
-            from toolcall_signals import aggregate_toolcall_signals  # noqa: PLC0415
-            return aggregate_toolcall_signals(signal_dir) or {}
-    except Exception:  # noqa: BLE001 — observability signal must never break receipt emission
-        logger.debug(
-            "_emit_governance: toolcall signal aggregation failed dispatch=%s (non-fatal)",
-            getattr(args, "dispatch_id", "?"),
-            exc_info=True,
-        )
-    return {}
-
-
 def _record_dispatch_outcome(
     *,
     provider: str,
@@ -1799,10 +1777,6 @@ def _emit_governance(
     # against the SAME role value stamped as "role". FAIL-OPEN.
     _role_app, _skill_app = _application_verdicts(args, _enriched_instruction, _role, _role_app)
 
-    # receipt-quality PR-B2: aggregate PreToolUse-hook tool-call signals for
-    # this dispatch; fail-open, see _resolve_toolcall_signals.
-    _toolcall_signals = _resolve_toolcall_signals(args)
-
     # Delivery-state (dispatch 20260816-p10b-provider-observability): derive
     # the four-way delivery/reporting state from status + spawn returncode so
     # the receipt distinguishes "never delivered" from "delivered but nothing
@@ -1812,7 +1786,7 @@ def _emit_governance(
     _fail_reason, _fail_class = _emit_receipt_with_retry(
         emit_dispatch_receipt, receipt_token_fields, args, provider, model_used, result, status,
         duration, token_usage, cost_usd, cost_source, _run_ids, state_dir, report_path, events_path,
-        permission_posture, _integrity, _role, _role_app, _skill_app, _toolcall_signals, _delivery_state,
+        permission_posture, _integrity, _role, _role_app, _skill_app, _delivery_state,
     )
     _finish_governance(
         emit_unified_report, args, provider, model_used, result, status, duration, token_usage,
@@ -1823,7 +1797,7 @@ def _emit_governance(
 def _emit_receipt_with_retry(
     emit_dispatch_receipt, receipt_token_fields, args, provider, model_used, result, status,
     duration, token_usage, cost_usd, cost_source, _run_ids, state_dir, report_path, events_path,
-    permission_posture, _integrity, _role, _role_app, _skill_app, _toolcall_signals, _delivery_state,
+    permission_posture, _integrity, _role, _role_app, _skill_app, _delivery_state,
 ) -> tuple:
     """The receipt step of ``_emit_governance``: classify, emit, retry; returns (failure_reason, failure_class)."""
     for attempt in range(_EMIT_MAX_RETRIES):
@@ -1885,9 +1859,6 @@ def _emit_receipt_with_retry(
                     getattr(result, "session_id", None)
                     or getattr(args, "session_id", None)
                 ),
-                tool_call_count=_toolcall_signals.get("tool_call_count"),
-                tool_call_failures=_toolcall_signals.get("tool_call_failures"),
-                tool_call_retries=_toolcall_signals.get("tool_call_retries"),
                 deadline_seconds=getattr(args, "deadline_seconds", None),
                 failure_reason=_fail_reason,
                 failure_class=_fail_class,

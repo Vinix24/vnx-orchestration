@@ -146,10 +146,8 @@ class ReceiptV2:
     injection_reconstructs: Optional[bool] = None
     verification: Optional[Dict[str, Any]] = None
     warnings: Optional[List[Dict[str, Any]]] = None
-    # receipt-quality PR-B2: PreToolUse-hook tool-call signals, aggregated by
-    # toolcall_signals.aggregate_toolcall_signals() from the per-dispatch
-    # tmux-signal-dir NDJSON log. None (omitted) when no signal log exists for
-    # this dispatch -- distinct from "confirmed zero tool calls".
+    # receipt-quality PR-B2: tool-call counts. None (omitted) when no
+    # observation exists -- distinct from "confirmed zero tool calls".
     tool_call_count: Optional[int] = None
     tool_call_failures: Optional[int] = None
     tool_call_retries: Optional[int] = None

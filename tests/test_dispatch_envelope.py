@@ -857,55 +857,24 @@ class TestClaudeAdapterCapturesCompletionText:
 
 
 # ---------------------------------------------------------------------------
-# receipt-quality PR-B2 fix-forward (Finding C): _govern() aggregates
-# PreToolUse-hook tool-call signals (toolcall_signals.py) onto the receipt
-# for the claude/subprocess-adapter lane, mirroring the wiring
-# provider_dispatch._emit_governance already had
-# (tests/test_receipt_v2_pr_b2_wiring.py) and the tmux-interactive lane's
-# worker-authored receipt now also has
-# (tests/test_toolcall_signals_tmux_lane_wiring.py).
+# The envelope lane passes no tool-call counts to the receipt (the signal-dir
+# aggregation is gone); ReceiptV2 omits the fields, so they stay absent.
 # ---------------------------------------------------------------------------
 
 
-class TestClaudeEnvelopeToolcallSignals:
-    def _run(self, spec, claude_result):
-        report_path, receipt_path, mock_report, mock_receipt = _stub_governance(spec)
+class TestClaudeEnvelopeNoToolcallFields:
+    def test_receipt_call_carries_no_tool_call_fields(self, spec_claude, monkeypatch):
+        monkeypatch.setenv("VNX_TMUX_SIGNAL_DIR", "/nonexistent-signal-dir")
+        report_path, receipt_path, mock_report, mock_receipt = _stub_governance(spec_claude)
 
-        with patch("provider_spawns.claude_spawn.spawn_claude", return_value=claude_result), \
+        with patch("provider_spawns.claude_spawn.spawn_claude", return_value=_FakeClaudeResult(returncode=0)), \
              patch("governance_emit.emit_unified_report", mock_report), \
              patch("governance_emit.emit_dispatch_receipt", mock_receipt):
-            result = run_envelope(spec, lane="claude-subprocess")
-
-        return result, mock_receipt
-
-    def test_deleted_signal_dir_variable_no_longer_feeds_the_receipt(self, spec_claude, monkeypatch, tmp_path):
-        from toolcall_signals import record_toolcall_event
-
-        signal_dir = tmp_path / "tmux-signal"
-        record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "ls"}}, blocked=False)
-        record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "claude -p x"}}, blocked=True)
-        record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "pytest"}}, blocked=False)
-        record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "pytest"}}, blocked=False)
-        monkeypatch.setenv("VNX_TMUX_SIGNAL_DIR", str(signal_dir))
-
-        claude_result = _FakeClaudeResult(returncode=0)
-        _, mock_receipt = self._run(spec_claude, claude_result)
+            run_envelope(spec_claude, lane="claude-subprocess")
 
         mock_receipt.assert_called_once()
-        assert mock_receipt.call_args[1]["tool_call_count"] is None
-        assert mock_receipt.call_args[1]["tool_call_failures"] is None
-        assert mock_receipt.call_args[1]["tool_call_retries"] is None
-
-    def test_toolcall_signals_absent_when_signal_dir_unset(self, spec_claude, monkeypatch):
-        monkeypatch.delenv("VNX_TMUX_SIGNAL_DIR", raising=False)
-
-        claude_result = _FakeClaudeResult(returncode=0)
-        _, mock_receipt = self._run(spec_claude, claude_result)
-
-        mock_receipt.assert_called_once()
-        assert mock_receipt.call_args[1]["tool_call_count"] is None
-        assert mock_receipt.call_args[1]["tool_call_failures"] is None
-        assert mock_receipt.call_args[1]["tool_call_retries"] is None
+        for field in ("tool_call_count", "tool_call_failures", "tool_call_retries"):
+            assert field not in mock_receipt.call_args[1]
 
 
 class TestEnvelopeCostUsd:

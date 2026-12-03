@@ -6,14 +6,14 @@ in this PR:
   - OI-819 (codex PR-B1 review, Finding 2): the ``session_id`` kwarg passed to
     ``governance_emit.emit_dispatch_receipt`` now prefers the spawn result's own
     ``session_id`` over ``args.session_id``/``$VNX_SESSION_ID``.
-  - Tool-call signal aggregation: ``VNX_TMUX_SIGNAL_DIR``'s ``toolcalls.ndjson``
-    (scripts/lib/toolcall_signals.py) is folded into ``tool_call_count`` /
-    ``tool_call_failures`` / ``tool_call_retries`` on the emitted ReceiptV2.
+  - Tool-call fields: the lane passes none; ``tool_call_count`` /
+    ``tool_call_failures`` / ``tool_call_retries`` stay on ReceiptV2 and are
+    stamped when a caller supplies them.
 
 Mirrors tests/test_receipt_v2_pr4_wiring.py's capture-the-real-kwargs pattern
 (patch governance_emit.emit_dispatch_receipt with a side_effect that both
 records and delegates) so these prove the WIRING, not just the pure functions
-already unit-tested in isolation (test_toolcall_signals.py).
+already unit-tested in isolation.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 import governance_emit  # noqa: E402
 import provider_dispatch  # noqa: E402
-from toolcall_signals import record_toolcall_event  # noqa: E402
+from receipt_schema import ReceiptV2  # noqa: E402
 
 
 def _read_lines(receipts_path: Path) -> list:
@@ -123,65 +123,12 @@ def test_session_id_none_when_nothing_set(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Tool-call signal aggregation wiring
+# Tool-call fields: absent from the lane, kept on ReceiptV2
 # ---------------------------------------------------------------------------
 
 
-def test_toolcall_signals_aggregated_from_an_explicit_signal_dir(tmp_path):
-    signal_dir = tmp_path / "tmux-signal"
-    record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "ls"}}, blocked=False)
-    record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "claude -p x"}}, blocked=True)
-    record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "pytest"}}, blocked=False)
-    record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "pytest"}}, blocked=False)
-
-    signals = provider_dispatch._resolve_toolcall_signals(argparse.Namespace(dispatch_id="d"), str(signal_dir))
-
-    assert signals["tool_call_count"] == 4
-    assert signals["tool_call_failures"] == 1
-    assert signals["tool_call_retries"] == 1
-
-
-def test_toolcall_signals_from_the_resolver_land_on_the_receipt(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        provider_dispatch, "_resolve_toolcall_signals",
-        lambda args, signal_dir=None: {"tool_call_count": 4, "tool_call_failures": 1, "tool_call_retries": 1},
-    )
-    args = argparse.Namespace(
-        dispatch_id="b2-toolcalls-present", terminal_id="T1", instruction="do thing",
-        pr_id=None, mandate_id=None,
-    )
-    result = SimpleNamespace(completion_text="done", token_usage={"input_tokens": 1, "output_tokens": 1})
-
-    captured, lines = _run_emit_governance(monkeypatch, tmp_path, args=args, result=result)
-
-    assert captured["tool_call_count"] == 4
-    assert captured["tool_call_failures"] == 1
-    assert captured["tool_call_retries"] == 1
-    line = lines[-1]
-    assert line["tool_call_count"] == 4
-    assert line["tool_call_failures"] == 1
-    assert line["tool_call_retries"] == 1
-
-
-def test_deleted_signal_dir_variable_no_longer_feeds_the_receipt(monkeypatch, tmp_path):
-    signal_dir = tmp_path / "tmux-signal-ignored"
-    record_toolcall_event(signal_dir, {"tool_name": "Bash", "tool_input": {"command": "ls"}}, blocked=False)
-    monkeypatch.setenv("VNX_TMUX_SIGNAL_DIR", str(signal_dir))
-    args = argparse.Namespace(
-        dispatch_id="b2-toolcalls-env-ignored", terminal_id="T1", instruction="do thing",
-        pr_id=None, mandate_id=None,
-    )
-    result = SimpleNamespace(completion_text="done", token_usage={"input_tokens": 1, "output_tokens": 1})
-
-    captured, lines = _run_emit_governance(monkeypatch, tmp_path, args=args, result=result)
-
-    assert captured["tool_call_count"] is None
-    assert "tool_call_count" not in lines[-1]
-
-
-def test_toolcall_signals_absent_when_signal_dir_unset(monkeypatch, tmp_path):
-    monkeypatch.delenv("VNX_TMUX_SIGNAL_DIR", raising=False)
-
+def test_lane_receipt_carries_no_tool_call_fields(monkeypatch, tmp_path):
+    monkeypatch.setenv("VNX_TMUX_SIGNAL_DIR", str(tmp_path / "ignored"))
     args = argparse.Namespace(
         dispatch_id="b2-toolcalls-absent", terminal_id="T1", instruction="do thing",
         pr_id=None, mandate_id=None,
@@ -190,28 +137,20 @@ def test_toolcall_signals_absent_when_signal_dir_unset(monkeypatch, tmp_path):
 
     captured, lines = _run_emit_governance(monkeypatch, tmp_path, args=args, result=result)
 
-    assert captured["tool_call_count"] is None
-    assert captured["tool_call_failures"] is None
-    assert captured["tool_call_retries"] is None
-    line = lines[-1]
-    assert "tool_call_count" not in line
-    assert "tool_call_failures" not in line
-    assert "tool_call_retries" not in line
+    for field in ("tool_call_count", "tool_call_failures", "tool_call_retries"):
+        assert field not in captured
+        assert field not in lines[-1]
 
 
-def test_toolcall_signals_absent_when_signal_dir_empty(monkeypatch, tmp_path):
-    """VNX_TMUX_SIGNAL_DIR set but no toolcalls.ndjson written -> still None,
-    never a crash, never a fabricated zero."""
-    signal_dir = tmp_path / "tmux-signal-empty"
-    signal_dir.mkdir()
-    monkeypatch.setenv("VNX_TMUX_SIGNAL_DIR", str(signal_dir))
-
-    args = argparse.Namespace(
-        dispatch_id="b2-toolcalls-empty-dir", terminal_id="T1", instruction="do thing",
-        pr_id=None, mandate_id=None,
+def test_receipt_v2_keeps_the_tool_call_fields():
+    base = dict(
+        dispatch_id="b2-v2-kept", terminal_id="T1", provider="claude", model="sonnet",
+        role=None, receipt_kind="build", status="success", completion_pct=100, risk=0.0,
+        duration_seconds=1.0, token_usage={"input": 0, "output": 0, "cache_hit": 0},
+        cost_usd=None, findings=[], pr_id=None, report_path=None, events_path=None,
     )
-    result = SimpleNamespace(completion_text="done", token_usage={"input_tokens": 1, "output_tokens": 1})
-
-    captured, _ = _run_emit_governance(monkeypatch, tmp_path, args=args, result=result)
-
-    assert captured["tool_call_count"] is None
+    omitted = ReceiptV2(**base).to_dict()
+    for field in ("tool_call_count", "tool_call_failures", "tool_call_retries"):
+        assert field not in omitted
+    stamped = ReceiptV2(**base, tool_call_count=4, tool_call_failures=1, tool_call_retries=1).to_dict()
+    assert (stamped["tool_call_count"], stamped["tool_call_failures"], stamped["tool_call_retries"]) == (4, 1, 1)
