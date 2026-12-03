@@ -15,11 +15,10 @@ tree is its own test.
 
 Two independently-generated sections, each sourced from the one place that
 actually decides the fact it displays:
-  - Supervised Components: ``daemon_register.read_daemon_register()`` (D2),
-    which itself parses ``vnx_supervisor_simple.sh``'s ``start_all()`` -- the
-    only place that decides which processes VNX starts. D6 reads this same
-    module rather than parsing ``start_all()`` a second time, so there is
-    exactly one register, not two (D2's own dispatch note).
+  - Supervised Components: ``daemon_register.read_daemon_register()``, an
+    explicit table of daemon rows with a state each (active, parked, retired).
+    The doc lists the active rows. This reads the same module as the liveness
+    doc, so there is exactly one register, not two.
   - Hooks: ``.claude/settings.json``'s own ``hooks`` block -- the only place
     that decides which hook scripts Claude Code actually runs.
 
@@ -35,7 +34,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:
@@ -44,10 +43,10 @@ if str(_LIB_DIR) not in sys.path:
 import daemon_register  # noqa: E402
 import project_root  # noqa: E402
 
-SUPERVISOR_RELATIVE_PATH = "scripts/vnx_supervisor_simple.sh"
+REGISTER_RELATIVE_PATH = "scripts/lib/daemon_register.py"
 SETTINGS_RELATIVE_PATH = ".claude/settings.json"
 
-# name (daemon_register.DaemonSpec.name) -> doc prose. Every start_all() daemon
+# name (daemon_register.DaemonSpec.name) -> doc prose. Every active register daemon
 # must have exactly one entry; every entry must name a real daemon (see
 # build_daemon_rows). Names, not scripts, are the key: queue_watcher's two
 # candidate scripts (VNX_QUEUE_POPUP_ENABLED branch) share one description.
@@ -67,29 +66,29 @@ DAEMON_DESCRIPTIONS: Dict[str, str] = {
 }
 
 
-def build_daemon_rows(supervisor_script: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """One row per daemon ``start_all()`` declares, in declaration order.
+def build_daemon_rows(table: Optional[Sequence[daemon_register.DaemonSpec]] = None) -> List[Dict[str, Any]]:
+    """One row per active daemon in the register table, in table order.
 
     Raises ``ValueError`` when ``DAEMON_DESCRIPTIONS`` and the live register
     disagree in either direction -- a daemon renamed or removed in
-    ``start_all()`` must not silently vanish from (or linger in) the
+    the register table must not silently vanish from (or linger in) the
     generated doc; it must fail generation instead (dispatch requirement).
     """
-    register = daemon_register.read_daemon_register(supervisor_script)
+    register = daemon_register.read_daemon_register(table=table)
 
     live_names = {spec.name for spec in register}
     stale_descriptions = set(DAEMON_DESCRIPTIONS) - live_names
     if stale_descriptions:
         raise ValueError(
             "architecture_components.DAEMON_DESCRIPTIONS names daemons no "
-            f"longer in start_all(): {sorted(stale_descriptions)} -- remove "
+            f"longer in the daemon register: {sorted(stale_descriptions)} -- remove "
             "the stale entry, or the daemon was renamed and this key must "
             "follow it."
         )
     missing_descriptions = live_names - set(DAEMON_DESCRIPTIONS)
     if missing_descriptions:
         raise ValueError(
-            f"start_all() declares daemons with no description: "
+            f"the daemon register has active daemons with no description: "
             f"{sorted(missing_descriptions)} -- add an entry to "
             "architecture_components.DAEMON_DESCRIPTIONS before it can render."
         )
@@ -111,7 +110,7 @@ def render_daemon_md(rows: List[Dict[str, Any]]) -> str:
     for row in rows:
         scripts = " or ".join(f"`{s}`" for s in row["scripts"])
         cond = " (conditional)" if row["conditional"] else ""
-        cite = f"{SUPERVISOR_RELATIVE_PATH}:{row['line']}"
+        cite = f"{REGISTER_RELATIVE_PATH}:{row['line']}"
         lines.append(f"- {row['description']} — {scripts}{cond} — `{cite}`")
     return "\n".join(lines)
 

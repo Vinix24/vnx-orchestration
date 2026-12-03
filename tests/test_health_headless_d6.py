@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
-import textwrap
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,26 +31,6 @@ import daemon_register as dr  # noqa: E402
 from health_beacon import beacon_summary  # noqa: E402
 
 SYSTEM_HEALTH_MAX_BYTES = 8 * 1024
-
-_SUPERVISOR = textwrap.dedent(
-    """\
-    RECEIPT_SERVICE_NAME="receipt_processor"
-    RECEIPT_SCRIPT="receipt_processor.sh"
-
-    start_all() {
-        start_process "dispatcher" "dispatcher_minimal.sh"
-        start_process "smart_tap" "smart_tap_json_translator.sh"
-        start_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
-        start_process "heartbeat_ack_monitor" "heartbeat_ack_monitor.py"
-        start_process "queue_watcher" "queue_popup_watcher.sh"
-        start_process "dashboard" "generate_valid_dashboard.sh"
-        start_process "state_manager" "unified_state_manager.py"
-        start_process "intelligence_daemon" "intelligence_daemon.py"
-        start_process "recommendations_engine" "recommendations_engine_daemon.sh"
-    }
-    """
-)
-
 
 def _fake_procs(*scripts: str) -> List[Any]:
     return [
@@ -76,32 +55,26 @@ def _write_beacon(data_dir: Path, component: str, *, details: Dict[str, Any], st
 
 
 class TestDaemonExpectation:
-    def test_only_receipt_processor_running_is_ok(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_only_receipt_processor_running_is_ok(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import psutil
-        script = tmp_path / "vnx_supervisor_simple.sh"
-        script.write_text(_SUPERVISOR, encoding="utf-8")
         monkeypatch.setattr(psutil, "process_iter", lambda *_a, **_k: _fake_procs("receipt_processor.sh"))
 
-        result = dr.measure_daemon_liveness(supervisor_script=script)
+        result = dr.measure_daemon_liveness()
 
         assert result["overall"] == "ok"
         assert set(result["daemons"]) == {"receipt_processor"}
 
-    def test_receipt_processor_absent_is_still_a_fail(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_receipt_processor_absent_is_still_a_fail(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import psutil
-        script = tmp_path / "vnx_supervisor_simple.sh"
-        script.write_text(_SUPERVISOR, encoding="utf-8")
         monkeypatch.setattr(psutil, "process_iter", lambda *_a, **_k: _fake_procs("dispatcher_minimal.sh"))
 
-        result = dr.measure_daemon_liveness(supervisor_script=script)
+        result = dr.measure_daemon_liveness()
 
         assert result["overall"] == "fail"
         assert result["daemons"]["receipt_processor"]["state"] == "absent"
 
-    def test_register_still_lists_every_supervised_daemon(self, tmp_path: Path) -> None:
-        script = tmp_path / "vnx_supervisor_simple.sh"
-        script.write_text(_SUPERVISOR, encoding="utf-8")
-        assert len(dr.read_daemon_register(script)) == 9
+    def test_register_still_lists_every_supervised_daemon(self) -> None:
+        assert len(dr.read_daemon_register()) == 9
 
 
 def _health_with_giant_beacon(tmp_path: Path, name: str = "report_to_receipt_converter") -> Dict[str, Any]:
