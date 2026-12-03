@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -27,7 +28,7 @@ def worktree(tmp_path: Path) -> Path:
     return wt
 
 
-def _deliver(worktree: Path, extra_cli_args=None, sandbox: bool = True):
+def _deliver(worktree: Path, extra_cli_args=None, sandbox: bool = True, extra_env=None):
     calls = {}
 
     def fake_popen(cmd, **kwargs):
@@ -42,7 +43,8 @@ def _deliver(worktree: Path, extra_cli_args=None, sandbox: bool = True):
         adapter = SubprocessAdapter()
         adapter._get_event_store = lambda: None
         result = adapter.deliver("T1", "disp-1", instruction="do", model="sonnet",
-                                 role="backend-developer", cwd=worktree, extra_cli_args=extra_cli_args, sandbox=sandbox)
+                                 role="backend-developer", cwd=worktree, extra_cli_args=extra_cli_args,
+                                 sandbox=sandbox, extra_env=extra_env)
     return result, calls.get("cmd"), popen
 
 
@@ -56,10 +58,32 @@ def test_subprocess_argv_carries_sandbox_and_deny_rules(worktree: Path) -> None:
     assert cmd[-2] == "--disallowedTools" and f"Read({Path.home() / '.ssh'})" in cmd[-1]
 
 
+@pytest.mark.parametrize("ambient_project", [None, "other-project"])
+def test_subprocess_passes_dispatch_project(worktree: Path, tmp_path: Path, monkeypatch, ambient_project) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    if ambient_project is not None:
+        monkeypatch.setenv("VNX_PROJECT_ID", ambient_project)
+    with patch.object(claude_sandbox, "build_sandbox", wraps=claude_sandbox.build_sandbox) as build:
+        result, cmd, _ = _deliver(worktree, extra_env={"VNX_PROJECT_ID": "p1"})
+    build.assert_called_once_with(worktree, "disp-1", project_id="p1")
+    assert result.success
+    block = json.loads(cmd[cmd.index("--settings") + 1])["sandbox"]
+    assert str(tmp_path.resolve() / "p1" / "disp-1") in block["filesystem"]["allowWrite"]
+    assert os.environ.get("VNX_PROJECT_ID") == ambient_project
+
+
 def test_subprocess_refuses_before_spawn_when_unsandboxed(worktree: Path, monkeypatch) -> None:
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: False)
     result, cmd, popen = _deliver(worktree)
     assert result.success is False and "lane_unsandboxed" in result.failure_reason
+    popen.assert_not_called()
+    assert cmd is None
+
+
+def test_subprocess_refuses_tmp_root_without_project(worktree: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    result, cmd, popen = _deliver(worktree)
+    assert result.success is False and "lane_unsandboxed: tmp location unresolved: no project_id" in result.failure_reason
     popen.assert_not_called()
     assert cmd is None
 

@@ -12,14 +12,10 @@ import claude_sandbox
 from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_args
 
 
-_REAL_TMP_DIR = claude_sandbox._tmp_dir  # captured at import, before the conftest stand-in
-
-
 @pytest.fixture(autouse=True)
 def _sandbox_probe(monkeypatch) -> None:
-    monkeypatch.setattr(claude_sandbox, "_tmp_dir", _REAL_TMP_DIR)
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
-    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")  # the resolver now refuses when no project is known
+    monkeypatch.delenv("VNX_DISPATCH_TMP_ROOT", raising=False)
 
 
 @pytest.fixture
@@ -37,12 +33,19 @@ def worktree(tmp_path: Path) -> Path:
 def test_block_keys_and_values(worktree: Path, monkeypatch) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/acct/cfg")
     monkeypatch.setenv("SOME_API_TOKEN", "x")
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
     sb = build_sandbox(worktree, "d-1", home=Path("/home/u")).settings["sandbox"]
     assert sb["enabled"] is True and sb["failIfUnavailable"] is True
     assert sb["allowUnsandboxedCommands"] is False
     assert sb["network"]["allowedDomains"] == []
     assert sb["credentials"]["mode"] == "deny" and "env" not in sb["credentials"]
-    assert {"GH_TOKEN", "GITHUB_TOKEN", "SOME_API_TOKEN"} <= set(sb["credentials"]["envVars"])
+    entries = sb["credentials"]["envVars"]
+    assert all(isinstance(item, dict) and set(item) == {"name", "mode"} for item in entries)
+    assert all(isinstance(item["name"], str) and item["mode"] in {"deny", "mask"} for item in entries)
+    names = [item["name"] for item in entries]
+    assert names == sorted(set(names)) == claude_sandbox._env_deny_names()
+    assert {"GH_TOKEN", "GITHUB_TOKEN", "SOME_API_TOKEN"} <= set(names)
+    assert all(item["mode"] == "deny" for item in entries)
     deny = set(sb["filesystem"]["denyRead"])
     for p in ("/home/u/.codex", "/home/u/.config/gh", "/home/u/.ssh", "/home/u/.claude",
               "/home/u/.vnx-data", "/home/u/Library/Keychains", "/acct/cfg"):
@@ -74,15 +77,51 @@ def test_allow_write_is_resolved_worktree_not_vnx_data_path(worktree: Path) -> N
     assert not any(".vnx-data/worktrees" in p for p in allow)
 
 
-def test_dispatch_tmp_dir_joins_allow_write(worktree: Path, tmp_path: Path) -> None:
-    tmp = tmp_path / "dtmp" / "d-1"
-    with patch("worktree_location.dispatch_tmp_dir", return_value=tmp):
-        allow = build_sandbox(worktree, "d-1").settings["sandbox"]["filesystem"]["allowWrite"]
-    assert str(tmp.resolve()) in allow
+def test_dispatch_tmp_dir_joins_allow_write(worktree: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+    allow = build_sandbox(worktree, "d-1").settings["sandbox"]["filesystem"]["allowWrite"]
+    assert str(tmp_path.resolve() / "vnx-dev" / "d-1") in allow
 
 
-@pytest.mark.parametrize("target", ["worktree_location.dispatch_tmp_dir", "project_scope.resolve_stamp_project_id"])
-def test_unreadable_tmp_location_refuses(worktree: Path, target: str) -> None:
+def test_unset_tmp_root_needs_no_project(worktree: Path, monkeypatch) -> None:
+    monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+    with patch("project_scope.resolve_stamp_project_id", side_effect=AssertionError("must not resolve")) as resolver:
+        sb = build_sandbox(worktree, "d-1")
+    resolver.assert_not_called()
+    assert sb.settings["sandbox"]["enabled"] is True
+
+
+def test_configured_tmp_root_without_project_refuses(worktree: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+    with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed: tmp location unresolved: no project_id"):
+        build_sandbox(worktree, "d-1")
+
+
+def test_explicit_project_selects_tmp_dir(worktree: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    monkeypatch.setenv("VNX_PROJECT_ID", "other-project")
+    with patch("project_scope.resolve_stamp_project_id", side_effect=AssertionError("must not resolve")) as resolver:
+        allow = build_sandbox(worktree, "d-1", project_id="p1").settings["sandbox"]["filesystem"]["allowWrite"]
+    resolver.assert_not_called()
+    assert str(tmp_path.resolve() / "p1" / "d-1") in allow
+    assert not (tmp_path / "other-project").exists()
+
+
+@pytest.mark.parametrize("project_id", ["", "..", "/p1"])
+def test_invalid_explicit_project_refuses(worktree: Path, tmp_path: Path, monkeypatch, project_id: str) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    monkeypatch.setenv("VNX_PROJECT_ID", "valid-project")
+    with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed: tmp location unresolved: .*invalid project id"):
+        build_sandbox(worktree, "d-1", project_id=project_id)
+
+
+@pytest.mark.parametrize("target", ["worktree_location._read_key", "worktree_location.dispatch_tmp_dir",
+                                   "project_scope.resolve_stamp_project_id"])
+def test_unreadable_tmp_location_refuses(worktree: Path, tmp_path: Path, monkeypatch, target: str) -> None:
+    monkeypatch.setenv("VNX_DISPATCH_TMP_ROOT", str(tmp_path / "{project}"))
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
     with patch(target, side_effect=RuntimeError("boom")):
         with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed"):
             build_sandbox(worktree, "d-1")
