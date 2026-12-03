@@ -101,3 +101,44 @@ def test_apply_to_argv_one_settings_merged(worktree: Path) -> None:
         merged = json.loads(out[out.index("--settings") + 1])
         assert merged["sandbox"]["enabled"] is True
         assert ("claudeMdExcludes" in merged) == (given is not None)
+
+
+def test_file_path_gets_exact_and_descendant_deny_rules(worktree: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".claude.json").write_text("{}")
+    rules = set(build_sandbox(worktree, "d-1", home=home).deny_rules)
+    for p in (home / ".claude.json", home / ".ssh"):
+        for tool in ("Read", "Edit", "Write"):
+            assert f"{tool}({p})" in rules
+            assert f"{tool}({p}/**)" in rules
+
+
+def _only_settings(out: list) -> dict:
+    assert out.count("--settings") == 1 and not any(a.startswith("--settings=") for a in out)
+    return json.loads(out[out.index("--settings") + 1])
+
+
+def test_two_settings_collapse_to_one_and_sandbox_wins(worktree: Path) -> None:
+    sb = build_sandbox(worktree, "d-1")
+    given = ["--settings", json.dumps({"claudeMdExcludes": ["x"]}), "--model", "m",
+             "--settings", json.dumps({"sandbox": {"enabled": False}})]
+    out = apply_to_argv(given, sb)
+    merged = _only_settings(out)
+    assert merged["sandbox"]["enabled"] is True
+    assert merged["claudeMdExcludes"] == ["x"]
+    assert out[out.index("--model") + 1] == "m"
+
+
+def test_equals_form_settings_is_merged(worktree: Path) -> None:
+    sb = build_sandbox(worktree, "d-1")
+    given = ["--settings={\"sandbox\": {\"enabled\": false}, \"k\": 1}", "--settings", "{\"j\": 2}"]
+    merged = _only_settings(apply_to_argv(given, sb))
+    assert merged["sandbox"]["enabled"] is True and merged["k"] == 1 and merged["j"] == 2
+
+
+@pytest.mark.parametrize("given", [["--settings", "not json"], ["--settings", "[1]"], ["--settings"]])
+def test_unreadable_settings_refuses(worktree: Path, given: list) -> None:
+    with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed"):
+        apply_to_argv(given, build_sandbox(worktree, "d-1"))

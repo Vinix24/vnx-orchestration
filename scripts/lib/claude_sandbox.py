@@ -110,19 +110,43 @@ def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path]
         "filesystem": {"denyRead": denied, "allowWrite": sorted(set(allow_write))},
         "network": {"allowedDomains": []},
     }}
-    rules = [f"{tool}({p}/**)" for p in denied for tool in ("Read", "Edit", "Write")]
+    # Exact path and descendants: covers a file (~/.claude.json) and a path not created yet.
+    rules = [f"{tool}({p}{suffix})" for p in denied for tool in ("Read", "Edit", "Write")
+             for suffix in ("", "/**")]
     return Sandbox(settings=settings, deny_rules=rules)
 
 
+def _parse_settings(value: str) -> Dict[str, Any]:
+    try:
+        parsed = json.loads(value)
+    except ValueError as exc:
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: --settings is not JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: --settings is not a JSON object")
+    return parsed
+
+
 def apply_to_argv(extra_cli_args: Optional[Sequence[str]], sandbox: Sandbox) -> List[str]:
-    """``extra_cli_args`` with the sandbox merged into one ``--settings`` JSON (never two)."""
+    """``extra_cli_args`` with every ``--settings`` (both forms) merged into one, sandbox block last."""
+    rest: List[str] = []
+    merged: Dict[str, Any] = {}
     args = list(extra_cli_args or [])
-    for i, a in enumerate(args):
-        if a == "--settings" and i + 1 < len(args):
-            merged = {**json.loads(args[i + 1]), **sandbox.settings}
-            args[i + 1] = json.dumps(merged, sort_keys=True)
-            return args
-    return args + ["--settings", json.dumps(sandbox.settings, sort_keys=True)]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--settings":
+            if i + 1 >= len(args):
+                raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: --settings has no value")
+            merged.update(_parse_settings(args[i + 1]))
+            i += 2
+        elif a.startswith("--settings="):
+            merged.update(_parse_settings(a[len("--settings="):]))
+            i += 1
+        else:
+            rest.append(a)
+            i += 1
+    merged.update(sandbox.settings)
+    return rest + ["--settings", json.dumps(merged, sort_keys=True)]
 
 
 def deny_args(sandbox: Sandbox) -> List[str]:
