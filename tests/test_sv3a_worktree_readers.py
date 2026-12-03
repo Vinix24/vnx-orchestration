@@ -201,8 +201,8 @@ def test_doctor_key_unset_has_no_old_root(proj):
 # --------------------------------------------------------------------------- fleet_pin_audit
 
 
-def _fleet_run(proj, capsys):
-    """Audit the one-project registry with a scan root that holds nothing."""
+def _fleet_run(proj, capsys, extra=()):
+    """Audit the registry (the fixture project plus *extra* paths) with a scan root that holds nothing."""
     import fleet_pin_audit as fpa
 
     store = proj["tmp"] / "store"
@@ -213,7 +213,8 @@ def _fleet_run(proj, capsys):
     elsewhere = proj["tmp"] / "elsewhere"
     elsewhere.mkdir()
     registry = proj["tmp"] / "projects.json"
-    registry.write_text(json.dumps({"projects": [{"name": PROJECT, "path": str(proj["repo"])}]}))
+    registry.write_text(json.dumps({"projects": [{"name": PROJECT, "path": str(proj["repo"])}]
+                                          + [{"name": p.name, "path": str(p)} for p in extra]}))
     fpa.FABRIC_SOURCE = proj["tmp"] / "fabric-src"
     code = fpa.main(["--store-root", str(store), "--registry", str(registry),
                      "--scan-root", str(elsewhere), "--json"])
@@ -232,6 +233,40 @@ def test_fleet_pin_audit_key_unset_adds_no_implicit_root(proj, capsys):
     _unset(proj)
     _, rows, _ = _fleet_run(proj, capsys)
     assert set(rows) == {PROJECT}
+
+
+def _second_project(proj, project_id="svproj2"):
+    """A second repo whose worktree in the shared volume holds a dead pin."""
+    repo = proj["tmp"] / project_id
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "tester")
+    (repo / ".vnx-project-id").write_text(project_id + "\n", encoding="utf-8")
+    (repo / ".vnx-version").write_text("1.0.0-rc9\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    (proj["vol"] / project_id).mkdir()
+    _git(repo, "worktree", "add", "-q", "-b", "b-two", str(proj["vol"] / project_id / "dispatch-two"))
+    return repo
+
+
+def test_fleet_pin_audit_discovers_the_roots_of_every_audited_project(proj, capsys):
+    code, rows, _ = _fleet_run(proj, capsys, extra=[_second_project(proj)])
+    assert rows["dispatch-new"]["owner"] == PROJECT
+    assert rows["dispatch-two"]["owner"] == "svproj2" and rows["dispatch-two"]["verdict"] == "dead"
+    assert code == 1
+
+
+def test_fleet_pin_audit_a_shared_root_is_listed_once(proj):
+    shared = proj["vol"] / "shared"
+    shared.mkdir()
+    proj["mp"].setenv(KEY, str(shared))
+    import fleet_pin_audit as fpa
+
+    entries = [{"name": PROJECT, "path": str(proj["repo"])},
+               {"name": "svproj2", "path": str(_second_project(proj))}]
+    assert fpa._worktree_scan_roots(entries, []) == [shared.resolve()]
 
 
 def test_fleet_pin_audit_refused_location_exits_two(proj, capsys):
