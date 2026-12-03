@@ -55,7 +55,7 @@ def test_subprocess_argv_carries_sandbox_and_deny_rules(worktree: Path) -> None:
     block = json.loads(cmd[cmd.index("--settings") + 1])["sandbox"]
     assert block["enabled"] is True and block["failIfUnavailable"] is True
     assert str(worktree.resolve()) in block["filesystem"]["allowWrite"]
-    assert cmd[-2] == "--disallowedTools" and f"Read({Path.home() / '.ssh'})" in cmd[-1]
+    assert cmd[-2] == "--disallowedTools" and f"Read(/{Path.home() / '.ssh'})" in cmd[-1]
 
 
 @pytest.mark.parametrize("ambient_project", [None, "other-project"])
@@ -137,7 +137,7 @@ def test_a_panel_seat_is_not_sandboxed_and_keeps_the_store_path(tmp_path: Path, 
     assert seen["sandbox"] is False and seen["extra_env"]["VNX_REPORT_PATH"] == store
     assert "Report location" not in seen["prompt"] and ".vnx/report" not in seen["prompt"]
     _, cmd, _ = _deliver(worktree, sandbox=False)
-    assert "--settings" not in cmd and f"Read({Path.home() / '.ssh'})" not in " ".join(cmd)
+    assert "--settings" not in cmd and f"Read(/{Path.home() / '.ssh'})" not in " ".join(cmd)
 
 
 @pytest.mark.parametrize("role", ["quality-engineer", "backend-developer", "system-architect"])
