@@ -1,14 +1,14 @@
 """tests/test_orphan_sweep_worktree_pass.py — characterisation of kind 2.
 
-``orphan_sweep.sweep`` runs three kinds after its setup; the second — worktrees
-whose tmux session is gone — is the pass this file pins before that block moves
+``orphan_sweep.sweep`` runs two kinds after its setup; the first — worktrees
+whose dispatch is not provably in flight — is the pass this file pins before that block moves
 into its own helpers (golf-2-hardenen, G2-10). Every branch of the pass gets one
 test, each asserting the exact ``OrphanSweepResult`` lists and the log records
 ``caplog`` captured, so the move has a baseline to stay green against.
 
 Fixtures and injectables mirror ``tests/test_orphan_sweep.py``: real git only
-inside ``tmp_path`` (classify/reap run their real code), injected liveness and
-a pinned tmp data/state dir. No real tmux.
+inside ``tmp_path`` (classify/reap run their real code), a pinned tmp
+data/state dir. No real tmux.
 """
 
 from __future__ import annotations
@@ -165,7 +165,7 @@ def test_non_directory_and_foreign_name_entries_are_ignored(env, tmp_path, caplo
     (worktrees_dir / "not-a-dispatch").mkdir()
 
     caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_scanned == []
     assert res.worktrees_removed == []
@@ -179,47 +179,8 @@ def test_non_directory_and_foreign_name_entries_are_ignored(env, tmp_path, caplo
 # Skips — unmeasurable listing, surviving session, in-flight/unmeasurable register
 # ---------------------------------------------------------------------------
 
-def test_unmeasurable_listing_skips_every_worktree(env, tmp_path, caplog):
-    local = _git_repo(tmp_path)
-    handle = _alloc(local, "unmeasured-1")
-
-    caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: None)
-
-    assert res.worktrees_scanned == [str(handle.path)]
-    assert res.worktrees_skipped_live == [str(handle.path)]
-    assert res.worktrees_removed == []
-    assert res.worktrees_preserved == []
-    assert [e["kind"] for e in res.errors] == ["tmux"]
-    assert handle.path.is_dir()
-    # The per-entry skip branch is silent; the only worktree record is the
-    # kind-1 listing warning recorded before the pass runs.
-    assert _worktree_records(caplog) == [(
-        logging.WARNING,
-        "orphan_sweep: tmux session listing unmeasurable — skipping worktree "
-        "reap this run (fail-open)",
-    )]
 
 
-def test_surviving_session_id_skips_its_worktree(env, tmp_path, caplog):
-    local = _git_repo(tmp_path)
-    handle = _alloc(local, "survivor-1")
-
-    caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(
-        repo_root=local,
-        data_dir=env,
-        list_sessions=lambda: ["vnx-survivor-1"],
-        probe_liveness=lambda s: True,
-        project_id="vnx-dev",
-    )
-
-    assert res.worktrees_scanned == [str(handle.path)]
-    assert res.worktrees_skipped_live == [str(handle.path)]
-    assert res.worktrees_removed == []
-    assert res.errors == []
-    assert handle.path.is_dir()
-    assert _worktree_records(caplog) == []
 
 
 def test_register_in_flight_skips_worktree_with_log(env, tmp_path, caplog):
@@ -228,7 +189,7 @@ def test_register_in_flight_skips_worktree_with_log(env, tmp_path, caplog):
     _write_register_event(env, "dispatch_created", "inflight-1")
 
     caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_scanned == [str(handle.path)]
     assert res.worktrees_skipped_live == [str(handle.path)]
@@ -237,8 +198,8 @@ def test_register_in_flight_skips_worktree_with_log(env, tmp_path, caplog):
     assert handle.path.is_dir()
     assert _worktree_records(caplog, logging.INFO) == [(
         logging.INFO,
-        "orphan_sweep: SKIP worktree dispatch-inflight-1 — no tmux session "
-        "but register shows it in flight",
+        "orphan_sweep: SKIP worktree dispatch-inflight-1 — "
+        "register shows it in flight",
     )]
 
 
@@ -253,7 +214,7 @@ def test_register_unmeasurable_skips_worktree_with_log(env, tmp_path, caplog, mo
     handle = _alloc(local, "unmeasurable-reg-1")
 
     caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_scanned == [str(handle.path)]
     assert res.worktrees_skipped_live == [str(handle.path)]
@@ -262,8 +223,8 @@ def test_register_unmeasurable_skips_worktree_with_log(env, tmp_path, caplog, mo
     assert handle.path.is_dir()
     assert _worktree_records(caplog, logging.INFO) == [(
         logging.INFO,
-        "orphan_sweep: SKIP worktree dispatch-unmeasurable-reg-1 — no tmux "
-        "session but register was unmeasurable",
+        "orphan_sweep: SKIP worktree dispatch-unmeasurable-reg-1 — "
+        "register was unmeasurable",
     )]
 
 
@@ -280,7 +241,7 @@ def test_classify_exception_recorded_and_loop_continues(env, tmp_path, monkeypat
 
     monkeypatch.setattr(tmux_worktree, "classify_path", _raise)
 
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_scanned == [str(handle.path)]
     assert res.worktrees_removed == []
@@ -309,7 +270,7 @@ def test_dry_run_dirty_preserved_and_clean_removed_without_reaping(env, tmp_path
     monkeypatch.setattr(tmux_worktree, "reap", _record)
 
     caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [], dry_run=True)
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, dry_run=True)
 
     # sorted(worktrees_dir.iterdir()): dry-clean-1 before dry-dirty-1.
     assert res.worktrees_scanned == [str(clean.path), str(dirty.path)]
@@ -336,7 +297,7 @@ def test_reap_removes_clean_worktree(env, tmp_path, caplog):
     handle = _alloc(local, "reap-clean-1")
 
     caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_scanned == [str(handle.path)]
     assert res.worktrees_removed == [str(handle.path)]
@@ -354,7 +315,7 @@ def test_reap_preserves_dirty_worktree(env, tmp_path, caplog):
     (handle.path / "uncommitted.txt").write_text("wip\n")
 
     caplog.set_level(logging.INFO, logger=_LOGGER)
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_scanned == [str(handle.path)]
     assert res.worktrees_removed == []
@@ -377,7 +338,7 @@ def test_reap_exception_recorded(env, tmp_path, monkeypatch):
 
     monkeypatch.setattr(tmux_worktree, "reap", _raise)
 
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_removed == []
     assert res.worktrees_preserved == []
@@ -398,7 +359,7 @@ def test_reap_returned_errors_recorded(env, tmp_path, monkeypatch):
 
     monkeypatch.setattr(tmux_worktree, "reap", _partial)
 
-    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env, list_sessions=lambda: [])
+    res = osweep.sweep(project_id="vnx-dev", repo_root=local, data_dir=env)
 
     assert res.worktrees_removed == []
     assert res.worktrees_preserved == []

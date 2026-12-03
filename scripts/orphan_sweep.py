@@ -2,13 +2,12 @@
 """CLI: idempotent orphan sweep for teardown leftovers (OI-1192).
 
 OPT-IN. Not wired into the dispatch hot path. Run it manually after a wrapper
-crash, or from a deliberately enabled supervisor tick, to clean/mark the three
+crash, or from a deliberately enabled supervisor tick, to clean/mark the two
 kinds of objects in-process teardown would have removed but a killed wrapper
 left behind:
 
-  * tmux sessions ``vnx-<id>`` whose worker pane is provably dead,
-  * worktrees ``<repo>/.vnx-data/worktrees/dispatch-<id>`` whose tmux session is
-    gone (dirty worktrees are LOCKED/marked, never deleted),
+  * worktrees ``<repo>/.vnx-data/worktrees/dispatch-<id>`` whose dispatch is not
+    provably in flight (dirty worktrees are LOCKED/marked, never deleted),
   * ``dispatches/active/<id>/manifest.json`` entries whose orchestrator is gone
     (delegated to crash_recovery_sweep).
 
@@ -69,7 +68,6 @@ def main(argv: "list[str] | None" = None) -> int:
     # instead of this CLI's own (formerly repo-relative) guess.
     data_dir = _optional_path(args.data_dir)
     state_dir = _optional_path(args.state_dir)
-    account_data_root = _optional_path(args.account_data_root)
     try:
         anchor = state_dir or (data_dir / "state" if data_dir else resolve_state_dir())
         args.project_id = resolve_stamp_project_id(
@@ -85,7 +83,6 @@ def main(argv: "list[str] | None" = None) -> int:
         current_dispatch_id=args.current_dispatch,
         max_orphans=args.max_orphans,
         dry_run=args.dry_run,
-        account_data_root=account_data_root,
     )
 
     _emit_result(result, args)
@@ -98,7 +95,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="orphan_sweep",
         description=(
             "Idempotently clean/mark orphaned teardown leftovers "
-            "(tmux sessions, worktrees, active manifests)."
+            "(worktrees, active manifests)."
         ),
     )
     parser.add_argument(
@@ -120,14 +117,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Path to runtime state dir (default: <data-dir>/state when "
              "--data-dir is given; otherwise the fabric's canonical "
              "central-store resolver, same as --data-dir).",
-    )
-    parser.add_argument(
-        "--account-data-root",
-        default=None,
-        help="Account-wide root under which every project's central store "
-             "lives, for the kind-1b OI-1424 cross-project owner lookup "
-             "(<root>/<project_id>/state/...). Default: $VNX_DATA_HOME or "
-             "~/.vnx-data.",
     )
     parser.add_argument(
         "--project-id",
@@ -174,8 +163,7 @@ def _emit_result(result, args: argparse.Namespace) -> None:
     else:
         verb = "would" if args.dry_run else "did"
         print(
-            f"orphan_sweep: {verb} kill {len(result.tmux_killed)} tmux session(s), "
-            f"reap {len(result.worktrees_removed)} worktree(s), "
+            f"orphan_sweep: {verb} reap {len(result.worktrees_removed)} worktree(s), "
             f"mark {len(result.worktrees_preserved)} dirty worktree(s), "
             f"recover {len(result.active_recovered)} active manifest(s)"
             + (f" (CAPPED at {args.max_orphans})" if result.active_capped else "")
