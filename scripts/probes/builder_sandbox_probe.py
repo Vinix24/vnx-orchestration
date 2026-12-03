@@ -149,8 +149,9 @@ def _sh(cmd: list[str]) -> subprocess.CompletedProcess:
 
 
 def _gates(num: str, branch: str, did: str, extra: dict) -> list[tuple]:
-    rows = []
-    for stack in ("codex_gate", "deepseek_gate"):
+    from gate_lane_rows import GATE_LANE_ROWS  # codex_gate is a path-binary gate, not a lane row
+    rows, deepseek = [], next(r.gate for r in GATE_LANE_ROWS if r.family == "deepseek")  # none: raises
+    for stack in ("codex_gate", deepseek):
         g = _sh([sys.executable, "scripts/review_gate_manager.py", "request-and-execute", "--review-stack",
                  stack, "--pr", num, "--branch", branch, "--dispatch-id", did, "--json"])
         extra[f"gate_stdout:{stack}"] = g.stdout + g.stderr
