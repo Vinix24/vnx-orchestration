@@ -107,7 +107,7 @@ DELIVERABLE = a proposed dispatch created with `vnx deliverable add --objective 
   - So `allow_headless=False` in a staged spec means "no opt-in stated", not "not headless". On 17/18-09 such specs were taken for tmux dispatches. They ran on the same lane as every other claude dispatch.
   - The `claude-headless` constraint warn on every headless dispatch, flagged or not, blocks none of them. `audit_severity` is `warn` in `provider_constraints.yaml`: the dispatch proceeds and the lane stays visible in the audit trail.
   - To see the lane and the plan warnings before firing: `"${VNX_HOME:-$(git rev-parse --show-toplevel)}/bin/vnx" dispatch <dispatch-id> --dry-run`.
-- Build-worker provider and model are a **free per-dispatch choice**: what the dispatch spec says wins (`workers-kimi-pinned`, pin_semantics=default). sonnet is the default when the spec carries no explicit model (operator decision 2026-09-23). kimi-k3 is an explicit choice, not the default. No override env needed. T0 stays Opus as a governance floor (`t0-opus-only`, pin_semantics=floor).
+- Build-worker provider and model are a **free per-dispatch choice**: what the dispatch spec says wins (`workers-kimi-pinned`, pin_semantics=default). sonnet is the default when the spec carries no explicit model (operator decision 2026-09-23). kimi-k3 is an explicit choice only. No override env needed. T0 stays Opus as a governance floor (`t0-opus-only`, pin_semantics=floor).
 - `provider=claude` for a build-worker still routes through a separate gate: `VNX_OVERRIDE_WORKER_CLAUDE=1` with an audit reason in `VNX_OVERRIDE_WORKER_CLAUDE_REASON` (the symbols are `dispatch_cli.WORKER_CLAUDE_OVERRIDE_ENV` and `dispatch_cli.WORKER_CLAUDE_OVERRIDE_REASON_ENV`). Track `worker-provider-free-choice` aims to eventually remove this remaining lock.
 - Default reviewers are `codex_gate` (seat 1, subscription) + `deepseek_gate` (seat 2, API credit, `deepseek-v4-pro`): Kimi is cancelled (operator decision 2026-11-11). Subscription first holds for seat 1 only; `kimi_gate` and `glm_gate` stay registered for an explicit stack or chain. Default takeover order: codex > deepseek > claude, and a `deepseek-v4-pro` build passes `deepseek_gate` over (R7b). Each seat is filled by its own reviewer, a takeover fills the seat of the reviewer that is out, and the merge door requires a PASS on every seat for the exact head. The signal seat rule is active for vnx-dev since 2026-11-09 (`VNX_REVIEW_SEAT_RULE` row in `project_config`); other projects keep `first_seat_or_every_seat_by_risk`. Rollback, re-measurement and `VNX_REVIEW_SCOPE` (default `full`): `docs/core/DISPATCH_RULES.md` §2. The mechanism lives in `docs/core/DISPATCH_RULES.md` (§2, and the door table in §2.1).
 - No Claude Code subagents (Task tool). Full decision rule: `docs/core/DISPATCH_RULES.md`.
@@ -147,7 +147,7 @@ Project files describe the project; the fabric describes itself. A repo's `CLAUD
 ## Runtime Policy
 
 - T0 runtime is Claude Opus only.
-- `T1`/`T2`/`T3` build-worker provider and model are a free per-dispatch choice (worker-provider-free-choice). kimi-k3 fills in only when the dispatch spec carries no explicit model. Do not assume runtime `/model` switching works.
+- `T1`/`T2`/`T3` build-worker provider and model are a free per-dispatch choice (worker-provider-free-choice). sonnet is the default when the spec carries no explicit model (`workers-kimi-pinned`, 2026-09-23). Do not assume runtime `/model` switching works.
 - `T3` is a Claude review/certification terminal and must be treated as modal-sensitive after `/clear`.
 - Tri-file support (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) is fleet-wide, including T0 (deliberate):
   an orchestrator session may run under Claude (`CLAUDE.md` -> `@role-orchestrator.md`),
@@ -196,22 +196,15 @@ for acceptance and queue advancement.
 
 ## Core Decision Rules
 
-1. risk ≤ 0.3 + success + work pending → DISPATCH (no deep verification needed).
-2. risk 0.3–0.8 → DISPATCH follow-up audit to T3 before proceeding.
-3. risk > 0.8 OR blocking findings OR status=failure → REJECT.
-4. Architectural change OR new dependency OR policy violation → ESCALATE.
-5. All gates passed AND no blockers AND no pending work → COMPLETE.
-6. Never guess state; verify via CLI and state files.
-7. If the review stack requires Codex or DeepSeek evidence, do not complete until both a gate result and a normalized headless report exist.
-8. `queued` review-gate state is only request state, not completion evidence.
-9. A required gate with empty `contract_hash` or empty `report_path` is incomplete evidence and blocks closure.
+The decision tree and fast-path/verify rules live in one place: `skills/t0-orchestrator/SKILL.md` § 3. Gate-evidence rules: a `queued` review-gate state is request state only, and a required gate with empty `contract_hash` or `report_path` is incomplete evidence that blocks closure. Never guess state; verify via CLI and state files.
 
 ## Dispatch Promotion Rule
 
 A staged spec bundle (`pending/<id>/dispatch-spec.json`) is the only queue: the door fires it,
 and `vnx dispatch <id>` is the only command that starts one. The old staging-`.md` promote flow
-is retired (T-A10, track `terminal-binding-afbouwen`), so no promote command is left to run by
-hand. No staged dispatch may be promoted merely because a receipt exists. Promote a staged
+is retired (T-A10). Promotion is the human gate (`vnx deliverable promote`); the T0 may promote
+itself only when the operator decided so (`t0-promoveert-zelf`) and the track is eligible (ADR-056).
+No staged dispatch is fired merely because a receipt exists. Fire a staged
 bundle only after checking:
 - dependency eligibility
 - queue state
@@ -232,7 +225,7 @@ Manager Blocks are only for situations outside the staged dispatch system:
 - new issues or decisions not covered by an existing dispatch
 - re-dispatch after rejection with modified instructions
 
-Normal queue flow: promote the bundled dispatch -> wait for receipt -> review -> promote next.
+Normal queue flow: fire the bundled dispatch -> wait for receipt -> review -> fire next.
 No Manager Block needed.
 
 ## Completion Rule
@@ -401,7 +394,7 @@ Cite the policy code (A1, B2, etc) when invoking.
 
 ### Codex availability
 - **A1**: Codex CLI rate-limited → wait for reset (default 5h+, max 5d acceptable). NEVER fall back unless explicitly authorized this session as Option B.
-- **A2 (Option B fallback, opt-in only)**: When operator explicitly says "Option B" or "kimi-only OK": merge with kimi PASS + CI green; file codex re-audit OI per merge. Use template:
+- **A2 (Option B fallback, opt-in only)**: When operator explicitly says "Option B": merge with the remaining seat PASS + CI green (kimi is cancelled as reviewer, 2026-11-11); file codex re-audit OI per merge. Use template:
   ```
   python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/open_items_manager.py" add \
     --title "Codex re-audit pending PR #N (merged with codex unavailable)" \
@@ -441,7 +434,7 @@ Cite the policy code (A1, B2, etc) when invoking.
 
 ## Worker Dispatch Standards
 
-Every dispatch instruction MUST include the following footer (codified — don't repeat per-dispatch):
+The footer below is what every worker dispatch carries; the lane adds it, so do not hand-write it per dispatch:
 
 ```
 ## Critical rules
@@ -459,11 +452,10 @@ Every dispatch instruction MUST include the following footer (codified — don't
 - DO NOT suppress with `# noqa:` — the Lint Patterns gate rejects it. Use a PLAIN marker comment on the line: `# vnx-silent-except: <reason>` (silent except) / `# vnx-atomic-write: <reason>` (non-atomic state write)
 
 ## Codex unavailable note
-Codex CLI rate-limited until <date>. Kimi-only review after fix.
+Codex CLI rate-limited until <date>. Remaining-seat review after fix.
 Codex re-audit OI will be filed per the codex-unavailable template.
 ```
 
-Worker permissions enforce most of this; restating in the dispatch is belt-and-suspenders.
 
 ### Cluster naming convention
 - **P0**: Critical fix unblocking the chain (≤200 LOC each, ≤3 PRs at a time)
