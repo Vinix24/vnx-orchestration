@@ -36,7 +36,8 @@ def _validate_terminal_id(terminal_id: str) -> None:
 
 def _worktree_dir(project_root: Path, terminal_id: str) -> Path:
     _validate_terminal_id(terminal_id)
-    return project_root / ".vnx-data" / "worktrees" / f"pool-{terminal_id}"
+    import worktree_location  # deferred: keeps config_runtime off module load
+    return worktree_location.create_root_for(project_root) / f"pool-{terminal_id}"
 
 
 def create_worker_worktree(

@@ -128,7 +128,8 @@ def allocate(
         )
 
     root = _resolve_repo_root(repo_root)
-    worktree_path = root / ".vnx-data" / "worktrees" / f"dispatch-{dispatch_id}"
+    import worktree_location  # deferred: keeps config_runtime off module load
+    worktree_path = worktree_location.create_root_for(root) / f"dispatch-{dispatch_id}"
     worktree_path.parent.mkdir(parents=True, exist_ok=True)
 
     _maybe_fetch(root, base_ref)

@@ -113,3 +113,51 @@ def repo_root_from_worktree(path: Path) -> Path:
         raise WorktreeLocationError(
             "git_common_dir_unreadable", f"{path}: git exit {proc.returncode}: {proc.stderr.strip()}")
     return Path(out).parent
+
+
+def create_root_for(repo_root: Path) -> Path:
+    """Create root for new worktrees of the project that owns ``repo_root``.
+
+    The project id is resolved lazily: an undeterminable id yields "" and is refused by
+    ``_expand`` only when the configured value needs it (``{project}``), never papered over.
+    """
+    try:
+        from project_root import resolve_project_id
+        project_id = resolve_project_id(repo_root)
+    except RuntimeError:
+        project_id = ""
+    return resolve_worktree_location(project_id, Path(repo_root)).create_root
+
+
+def configured_create_root_for(repo_root: Path) -> Optional[Path]:
+    """Create root only when ``VNX_WORKTREE_ROOT`` is set; None when the key is unset."""
+    if not _read_key(WORKTREE_ROOT_KEY):
+        return None
+    return create_root_for(repo_root)
+
+
+def main(argv: Optional[list] = None) -> int:
+    """CLI for shell callers: ``create-root <repo>`` or ``configured-create-root <repo>``.
+
+    Prints the path (empty line for an unset key under ``configured-create-root``); exits 2 with
+    the reason code on stderr when the location is refused.
+    """
+    import sys
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 2 or args[0] not in ("create-root", "configured-create-root"):
+        print("usage: worktree_location.py create-root|configured-create-root <repo_root>", file=sys.stderr)
+        return 64
+    try:
+        if args[0] == "create-root":
+            out: Optional[Path] = create_root_for(Path(args[1]))
+        else:
+            out = configured_create_root_for(Path(args[1]))
+    except WorktreeLocationError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print(out if out is not None else "")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

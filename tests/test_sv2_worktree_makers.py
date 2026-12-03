@@ -1,0 +1,194 @@
+"""SV-2 (scratch-volume): every worktree maker creates under worktree_location's create_root."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
+sys.path.insert(0, str(LIB))
+
+import dispatch_worktree_isolation as dwi
+import gate_worktree
+import pool_worktree_manager as pwm
+import tmux_worktree
+import worktree_location as wl
+
+SETUP_SH = Path(__file__).resolve().parents[1] / "scripts" / "vnx_worktree_setup.sh"
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    r = tmp_path / "repo"
+    subprocess.run(["git", "init", "-b", "main", str(r)], check=True, capture_output=True)
+    _git(r, "config", "user.email", "t@example.com")
+    _git(r, "config", "user.name", "t")
+    (r / "f.txt").write_text("x")
+    _git(r, "add", "f.txt")
+    _git(r, "commit", "-m", "init")
+    _git(r, "remote", "add", "origin", str(origin))
+    _git(r, "push", "origin", "main")
+    _git(r, "fetch", "origin")
+    monkeypatch.setenv("VNX_PROJECT_ID", "sv2-test")
+    monkeypatch.delenv("VNX_WORKTREE_ROOT", raising=False)
+    monkeypatch.delenv("VNX_BENCH_WORKTREE_ROOT", raising=False)
+    return r
+
+
+@pytest.fixture
+def volume(tmp_path, monkeypatch):
+    parent = tmp_path / "vol" / "worktrees"
+    parent.mkdir(parents=True)
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{parent}/{{project}}")
+    return parent / "sv2-test"
+
+
+def _makers(repo):
+    return {
+        "dispatch": lambda: dwi._dispatch_worktree_dir(repo, "dlv-abc"),
+        "gate": lambda: gate_worktree._worktree_dir(repo, "codex", "pr-1"),
+        "pool": lambda: pwm._worktree_dir(repo, "T1"),
+    }
+
+
+@pytest.mark.parametrize("name", ["dispatch", "gate", "pool"])
+def test_path_builders_use_create_root(repo, volume, name):
+    path = _makers(repo)[name]()
+    assert path.parent == volume
+
+
+@pytest.mark.parametrize("name", ["dispatch", "gate", "pool"])
+def test_path_builders_default_under_repo(repo, name):
+    path = _makers(repo)[name]()
+    assert path.parent == repo / ".vnx-data" / "worktrees"
+
+
+@pytest.mark.parametrize("name", ["dispatch", "gate", "pool"])
+def test_path_builders_refuse_missing_parent(repo, tmp_path, monkeypatch, name):
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{tmp_path}/not-mounted/{{project}}")
+    with pytest.raises(wl.WorktreeLocationError) as exc:
+        _makers(repo)[name]()
+    assert exc.value.reason == "worktree_root_parent_missing"
+
+
+def test_bench_override_still_wins(repo, volume, tmp_path, monkeypatch):
+    bench = tmp_path / "bench"
+    monkeypatch.setenv("VNX_BENCH_WORKTREE_ROOT", str(bench))
+    assert dwi._dispatch_worktree_dir(repo, "dlv-abc").parent == bench.resolve()
+
+
+def test_pool_creates_real_worktree_on_volume(repo, volume):
+    path = pwm.create_worker_worktree("T1", "main", project_root=repo)
+    assert path == volume / "pool-T1" and (path / "f.txt").exists()
+    assert not (repo / ".vnx-data" / "worktrees").exists()
+
+
+def test_pool_creates_real_worktree_default(repo):
+    path = pwm.create_worker_worktree("T1", "main", project_root=repo)
+    assert path == repo / ".vnx-data" / "worktrees" / "pool-T1"
+
+
+def test_pool_refuses_missing_parent_without_fallback(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{tmp_path}/gone/{{project}}")
+    with pytest.raises(wl.WorktreeLocationError):
+        pwm.create_worker_worktree("T1", "main", project_root=repo)
+    assert not (repo / ".vnx-data" / "worktrees").exists()
+
+
+def test_tmux_allocate_on_volume(repo, volume):
+    handle = tmux_worktree.allocate("dlv-abc", base_ref="main", repo_root=repo)
+    assert handle.path == volume / "dispatch-dlv-abc"
+    assert (handle.path / "f.txt").exists()
+
+
+def test_tmux_allocate_default(repo):
+    handle = tmux_worktree.allocate("dlv-abc", base_ref="main", repo_root=repo)
+    assert handle.path == repo / ".vnx-data" / "worktrees" / "dispatch-dlv-abc"
+
+
+def test_tmux_allocate_refuses_missing_parent(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{tmp_path}/gone/{{project}}")
+    with pytest.raises(wl.WorktreeLocationError):
+        tmux_worktree.allocate("dlv-abc", base_ref="main", repo_root=repo)
+
+
+def test_gate_creates_real_worktree_on_volume(repo, volume):
+    path = gate_worktree.create_gate_worktree(
+        branch="main", gate="codex", identifier="pr-1", project_root=repo)
+    assert path.parent == volume and (path / "f.txt").exists()
+
+
+def _setup_sh(repo, env_extra, *args):
+    """Run the real setup script from an isolated copy whose vnx_paths.sh only pins PROJECT_ROOT.
+
+    The real vnx_paths.sh re-derives PROJECT_ROOT from the script location and the CWD, which
+    would point the script at the checkout running the tests.
+    """
+    base = repo.parent / "sh"
+    (base / "lib").mkdir(parents=True, exist_ok=True)
+    (base / "vnx_worktree_setup.sh").write_text(SETUP_SH.read_text())
+    (base / "lib" / "vnx_paths.sh").write_text('export PROJECT_ROOT="${PROJECT_ROOT:?}"\n')
+    link = base / "lib" / "worktree_location.py"
+    if not link.exists():
+        link.symlink_to(LIB / "worktree_location.py")
+    env = {k: v for k, v in os.environ.items() if k != "VNX_WORKTREE_ROOT"}
+    env.update({"PROJECT_ROOT": str(repo), "VNX_PROJECT_ID": "sv2-test", **env_extra})
+    return subprocess.run(["bash", str(base / "vnx_worktree_setup.sh"), *args], cwd=repo, env=env,
+                          capture_output=True, text=True)
+
+
+def test_setup_sh_creates_under_volume(repo, volume):
+    res = _setup_sh(repo, {"VNX_WORKTREE_ROOT": f"{volume.parent}/{{project}}"}, "create", "fp1", "main")
+    assert res.returncode == 0, res.stderr
+    assert (volume / "wt-fp1" / "f.txt").exists()
+
+
+def test_setup_sh_unset_keeps_sibling_layout(repo):
+    res = _setup_sh(repo, {}, "create", "fp1", "main")
+    assert res.returncode == 0, res.stderr
+    assert Path(f"{repo}-wt-fp1").is_dir()
+
+
+def test_setup_sh_refuses_missing_parent(repo, tmp_path):
+    res = _setup_sh(repo, {"VNX_WORKTREE_ROOT": f"{tmp_path}/gone/{{project}}"}, "create", "fp1", "main")
+    assert res.returncode != 0
+    assert "worktree_root_parent_missing" in res.stderr
+    assert not Path(f"{repo}-wt-fp1").exists()
+
+
+def test_cli_prints_create_root_and_empty_when_unset(repo, volume):
+    cli = [sys.executable, str(LIB / "worktree_location.py")]
+    out = subprocess.run([*cli, "create-root", str(repo)], capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.strip() == str(volume)
+    env = {k: v for k, v in os.environ.items() if k != "VNX_WORKTREE_ROOT"}
+    out = subprocess.run([*cli, "configured-create-root", str(repo)], capture_output=True, text=True, env=env)
+    assert out.returncode == 0 and out.stdout.strip() == ""
+
+
+def test_cli_bad_usage_and_refusal(repo, tmp_path):
+    cli = [sys.executable, str(LIB / "worktree_location.py")]
+    assert subprocess.run([*cli, "nope"], capture_output=True, text=True).returncode == 64
+    env = {**os.environ, "VNX_PROJECT_ID": "sv2-test", "VNX_WORKTREE_ROOT": f"{tmp_path}/gone/{{project}}"}
+    out = subprocess.run([*cli, "create-root", str(repo)], capture_output=True, text=True, env=env)
+    assert out.returncode == 2 and "worktree_root_parent_missing" in out.stderr
+
+
+def test_dispatch_creates_real_worktree_on_volume(repo, volume):
+    path = dwi.create_dispatch_worktree("dlv-abc", project_root=repo, base_ref="origin/main")
+    assert path == volume / "dispatch-dlv-abc" and (path / "f.txt").exists()
+    assert not (repo / ".vnx-data" / "worktrees").exists()
+
+
+def test_dispatch_refuses_missing_parent_without_fallback(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{tmp_path}/gone/{{project}}")
+    with pytest.raises(wl.WorktreeLocationError) as exc:
+        dwi.create_dispatch_worktree("dlv-abc", project_root=repo, base_ref="origin/main")
+    assert exc.value.reason == "worktree_root_parent_missing"
+    assert not (repo / ".vnx-data" / "worktrees").exists()

@@ -136,7 +136,8 @@ def _dispatch_worktree_dir(project_root: Path, dispatch_id: str) -> Path:
     if root_override:
         import worktree_location  # deferred: keeps config_runtime off module load
         return worktree_location.worktree_dir_for_override(root_override, f"dispatch-{safe_id}")
-    return project_root / ".vnx-data" / "worktrees" / f"dispatch-{safe_id}"
+    import worktree_location  # deferred: keeps config_runtime off module load
+    return worktree_location.create_root_for(project_root) / f"dispatch-{safe_id}"
 
 
 # ---------------------------------------------------------------------------
