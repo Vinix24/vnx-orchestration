@@ -2529,91 +2529,28 @@
     },
     {
       "file": "tests/test_panel_seat_sandbox.py",
-      "line": 19,
+      "line": 21,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_panel_seat_sandbox.py",
-      "line": 48,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "_AdapterResult"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 117,
+      "line": 40,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_panel_seat_sandbox.py",
-      "line": 117,
+      "line": 40,
       "mechanism": "patch.object-attr",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter.run"
     },
     {
       "file": "tests/test_panel_seat_sandbox.py",
-      "line": 136,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 136,
-      "mechanism": "patch.object-attr",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter.run"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 149,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 149,
-      "mechanism": "patch.object-attr",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter.run"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 160,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 160,
-      "mechanism": "patch.object-attr",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter.run"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 173,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 173,
-      "mechanism": "patch.object-attr",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter.run"
-    },
-    {
-      "file": "tests/test_panel_seat_sandbox.py",
-      "line": 192,
+      "line": 137,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"

@@ -335,8 +335,8 @@ def spawn_claude(
         requires_mcp=requires_mcp,
         scrub_env_keys=scrub_env_keys,
         # K-4c (ADR-045 §5): the child's pid, the moment it exists.
-        scope_args=scope_args, on_spawn=on_spawn, **({"sandbox": True} if kwargs.get("sandbox") else {}),
-        **({"sandbox_allow_write": kwargs["sandbox_allow_write"]} if kwargs.get("sandbox_allow_write") else {}),
+        scope_args=scope_args, on_spawn=on_spawn,
+        **{k: kwargs[k] for k in ("sandbox", "sandbox_allow_write") if kwargs.get(k)},
     )
 
     if not deliver_result.success:
