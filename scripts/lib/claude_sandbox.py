@@ -82,28 +82,32 @@ def _git_common_dir(wt: Path) -> Optional[str]:
         return None
 
 
-def _tmp_dir(dispatch_id: str) -> Optional[str]:
+def _tmp_dir(dispatch_id: str, project_id: Optional[str] = None) -> Optional[str]:
     import worktree_location
     from project_scope import resolve_stamp_project_id
 
-    project_id = resolve_stamp_project_id() or ""
+    if not worktree_location._read_key(worktree_location.DISPATCH_TMP_ROOT_KEY):
+        return None
+    if project_id is None:
+        project_id = resolve_stamp_project_id()
     tmp = worktree_location.dispatch_tmp_dir(project_id, dispatch_id)
     return str(tmp.resolve()) if tmp else None
 
 
-def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path] = None) -> Sandbox:
+def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path] = None,
+                  project_id: Optional[str] = None) -> Sandbox:
     """The sandbox block and deny rules of one dispatch; raises :class:`LaneUnsandboxed`."""
     preflight()
     wt = Path(cwd).resolve() if cwd else Path.cwd().resolve()
     try:
-        tmp = _tmp_dir(dispatch_id)
+        tmp = _tmp_dir(dispatch_id, project_id)
     except Exception as exc:  # an unreadable location is a refusal, never an open write boundary
         raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: tmp location unresolved: {exc}") from exc
     allow_write = [str(wt)] + [p for p in (_git_common_dir(wt), tmp) if p]
     denied = deny_read_paths(home)
     settings = {"sandbox": {
         "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
-        "credentials": {"mode": "deny", "envVars": _env_deny_names()},
+        "credentials": {"mode": "deny", "envVars": [{"name": name, "mode": "deny"} for name in _env_deny_names()]},
         "filesystem": {"denyRead": denied, "allowWrite": sorted(set(allow_write))},
         "network": {"allowedDomains": []},
     }}

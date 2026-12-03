@@ -244,7 +244,7 @@ def _write_policy_record(
         )
 
 
-def _sandbox_step(cwd, dispatch_id: str, extra_cli_args, sandbox: bool = False):
+def _sandbox_step(cwd, dispatch_id: str, extra_cli_args, sandbox: bool = False, extra_env=None):
     """(deny_args, argv, refusal): ``sandbox=True`` (a dispatch builder in its worktree) starts sandboxed or is refused (ADR-100).
 
     Seats in the shared checkout and ``--bare`` harness lanes stay unsandboxed. ``deny_args`` go after the prompt: --disallowedTools is variadic.
@@ -252,7 +252,7 @@ def _sandbox_step(cwd, dispatch_id: str, extra_cli_args, sandbox: bool = False):
     if not sandbox or "--bare" in (extra_cli_args or []):
         return [], extra_cli_args, ""
     try:
-        block = claude_sandbox.build_sandbox(cwd, dispatch_id)
+        block = claude_sandbox.build_sandbox(cwd, dispatch_id, project_id=(extra_env or {}).get("VNX_PROJECT_ID"))
         return claude_sandbox.deny_args(block), claude_sandbox.apply_to_argv(extra_cli_args, block), ""
     except claude_sandbox.LaneUnsandboxed as exc:
         return [], extra_cli_args, str(exc)
@@ -568,7 +568,7 @@ class SubprocessAdapter:
         effective_model = model or config.get("model", "sonnet")
         effective_role = role or config.get("role")
 
-        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, kwargs.get("sandbox", False))
+        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, kwargs.get("sandbox", False), extra_env=extra_env)
         if refused: return _refused_delivery(terminal_id, dispatch_id, refused)
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.
         cmd = [
