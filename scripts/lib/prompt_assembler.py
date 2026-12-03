@@ -225,6 +225,9 @@ class PromptAssembler:
         if not data_dir and os.environ.get("VNX_DATA_DIR_EXPLICIT") == "1":
             data_dir = os.environ.get("VNX_DATA_DIR", "").strip()
 
+        if dispatch_id and os.environ.get("VNX_REPORT_IN_WORKTREE") == "1":
+            # ADR-100: a sandboxed builder cannot write the store; the lane collects this file.
+            return f".vnx/report/{dispatch_id}.md"
         if dispatch_id and data_dir:
             return str(Path(data_dir) / "unified_reports" / f"{dispatch_id}.md")
         return _REPORT_PATH_FALLBACK

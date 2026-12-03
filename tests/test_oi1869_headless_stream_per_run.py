@@ -289,6 +289,10 @@ from unittest.mock import patch
 lib, did, role, barrier, out = sys.argv[1], sys.argv[2], sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5])
 sys.path.insert(0, lib)
 import dispatch_envelope
+import claude_sandbox
+# a child process starts fresh: the conftest stand-ins (ADR-100 probe, tmp location) do not reach it
+claude_sandbox._probe_sandbox = lambda: True
+claude_sandbox._tmp_dir = lambda dispatch_id: None
 from dispatch_internal import issue_permit
 from dispatch_plan import ExecutionPlan
 from dispatch_spec import Isolation, Provider
