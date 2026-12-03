@@ -63,10 +63,12 @@ def test_every_claude_config_location_is_denied(worktree: Path, tmp_path: Path, 
     assert {str(home / n) for n in (".claude", ".claude-other", ".claude.json")} <= deny
 
 
-def test_deny_rules_cover_read_edit_write(worktree: Path) -> None:
+def test_deny_rules_use_absolute_double_slash_read_and_edit_only(worktree: Path) -> None:
     sb = build_sandbox(worktree, "d-1", home=Path("/home/u"))
-    for tool in ("Read", "Edit", "Write"):
-        assert f"{tool}(/home/u/Library/Keychains/**)" in sb.deny_rules
+    assert all(r.startswith(("Read(//", "Edit(//")) for r in sb.deny_rules)
+    assert not any(r.startswith("Write(") for r in sb.deny_rules)
+    assert "Read(//home/u/Library/Keychains/**)" in sb.deny_rules
+    assert "Edit(//home/u/.ssh)" in sb.deny_rules
     assert deny_args(sb)[0] == "--disallowedTools"
 
 
@@ -154,10 +156,12 @@ def test_file_path_gets_exact_and_descendant_deny_rules(worktree: Path, tmp_path
     home.mkdir()
     (home / ".claude.json").write_text("{}")
     rules = set(build_sandbox(worktree, "d-1", home=home).deny_rules)
+    assert f"Read(/{home / '.claude.json'})" in rules
     for p in (home / ".claude.json", home / ".ssh"):
-        for tool in ("Read", "Edit", "Write"):
-            assert f"{tool}({p})" in rules
-            assert f"{tool}({p}/**)" in rules
+        for tool in ("Read", "Edit"):
+            assert f"{tool}(/{p})" in rules
+            assert f"{tool}(/{p}/**)" in rules
+        assert f"Write({p})" not in rules
 
 
 def _only_settings(out: list) -> dict:

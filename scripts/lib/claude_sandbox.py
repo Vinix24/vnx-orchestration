@@ -112,7 +112,9 @@ def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path]
         "network": {"allowedDomains": []},
     }}
     # Exact path and descendants: covers a file (~/.claude.json) and a path not created yet.
-    rules = [f"{tool}({p}{suffix})" for p in denied for tool in ("Read", "Edit", "Write")
+    # Claude Code reads one leading slash as project-relative; an absolute path needs two. Edit rules
+    # cover every file-editing tool, Write(...) rules are ignored (OI-3146).
+    rules = [f"{tool}(/{p}{suffix})" for p in denied for tool in ("Read", "Edit")
              for suffix in ("", "/**")]
     return Sandbox(settings=settings, deny_rules=rules)
 
