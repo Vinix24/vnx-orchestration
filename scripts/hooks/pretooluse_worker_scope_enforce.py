@@ -210,6 +210,27 @@ def _is_within_report_dir(file_path: str) -> bool:
         return False
 
 
+def _is_lane_report_path(file_path: str) -> bool:
+    """Return True when *file_path* is exactly the report file its lane assigned.
+
+    The lane exports ``VNX_REPORT_PATH`` (the absolute report file). A worker may
+    write that file and its ``.junit.xml`` sibling (the ``.md`` suffix replaced),
+    nothing else: no parent directory, no prefix match, no glob. Both sides are
+    resolved, so a symlinked spelling of the same file matches and ``..`` does
+    not escape. An unset or empty variable exempts nothing.
+    """
+    report_path = os.environ.get("VNX_REPORT_PATH")
+    if not file_path or not report_path:
+        return False
+    try:
+        allowed = {Path(report_path).resolve()}
+        if report_path.endswith(".md"):
+            allowed.add(Path(report_path[: -len(".md")] + ".junit.xml").resolve())
+        return Path(file_path).resolve() in allowed
+    except Exception:  # vnx-silent-except: an unresolvable path is not exempt; the scope check then decides
+        return False
+
+
 def _resolve_dispatch_write_scope_from_env() -> "list[str] | None":
     """Read ``VNX_DISPATCH_PATHS`` (JSON list, exported by
     ``TmuxInteractiveDispatch._spawn_session``) and resolve it to a
@@ -306,7 +327,7 @@ def evaluate(payload: dict) -> "tuple[str, str | None]":
         # completion report to $VNX_DATA_DIR/unified_reports/ regardless
         # of file_write_scope. This exemption is scoped narrowly to the
         # unified_reports directory only.
-        if _is_within_report_dir(file_path):
+        if _is_within_report_dir(file_path) or _is_lane_report_path(file_path):
             return "allow", None
         cwd = payload.get("cwd")
         cwd = cwd if isinstance(cwd, str) else ""
