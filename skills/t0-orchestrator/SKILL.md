@@ -25,39 +25,12 @@ skill and live in `docs/operations/T0_RUNBOOKS.md`. See §7 for the per-section 
 
 ## Use the implemented method — do not reinvent
 
-VNX has built governed machinery for the recurring work. Use it; never improvise a
-parallel path:
-
-- **Dispatch** goes through the single door: `vnx dispatch <pending-id>` (or
-  `dispatch_cli.py --spec-file`). The door runs `compile_plan` + an ExecutionPermit
-  for every lane. Do NOT hand-roll `claude -p`, raw lane scripts, or ad-hoc spawns
-  for PR/gate work. Routing/lanes/constraints: `docs/core/DISPATCH_RULES.md`.
-  Lane rule the door enforces: **`claude` dispatches run on `claude_headless`** (the tmux-spawn
-  lane was removed on 2026-09-18); `kimi`/`glm`/`deepseek` go to `provider_dispatch`. Mechanism,
-  billing and failure modes are in `docs/core/DISPATCH_RULES.md` §5 and §8; do not restate them here.
-  Known interim side door being consolidated by PR-12: the PM horizon plan-gate panel
-  (`plan_gate_panel.py`) calls lanes directly until the door is wired.
-- **Feature/build planning** goes through Horizon, the future-state layer:
-  `vnx objective {list,show,drift,close}`, `vnx deliverable {add,list,promote}`.
-  The tracks DB is the SSOT; ROADMAP.yaml is a static example. Use the `horizon`
-  skill for planning and plan-first gate panel decisions. See
-  `vnx_cli/commands/horizon.py`. NOT ad-hoc plan docs in `claudedocs/`.
-- **Open items** flow through the report contract `## Open Items` → receipt processor
-  → OI ledger, NOT inline-in-a-doc. Inspect/resolve via the OI tooling; close only
-  evidence-backed items; create a new OI when out-of-scope risk appears.
-- **Provider/constraint truth** is the SSOT: `provider_constraints.yaml`,
-  `routing_policy.yaml`, `wave7_models.yaml`. Cite, do not restate.
+Dispatch only through the single door (`vnx dispatch <pending-id>`); never hand-roll `claude -p` or raw lane scripts for PR/gate work. The role holds the mechanism; lanes and billing are in `docs/core/DISPATCH_RULES.md` §5 and §8. Planning goes through Horizon (`horizon` skill), open items through the report contract `## Open Items`, provider truth is `provider_constraints.yaml` and `routing_policy.yaml`: cite, do not restate.
 
 ## 1. Runtime guardrails
 
-- T0 = Claude Opus only (`t0-opus-only`, pin_semantics=floor).
-  T1/T2/T3 = free per-dispatch provider/model choice; sonnet fills in when the
-  spec carries no explicit model (`workers-kimi-pinned`, pin_semantics=default).
-  kimi-k3 is an explicit choice, not the default.
-- Do not rely on runtime `/model` switching. Re-verify worker readiness before the payload.
-- Tri-file (`CLAUDE.md`/`AGENTS.md`/`GEMINI.md`) for workers and T0 alike: the T0 reads its role through its harness's instruction file.
-- `Bash` is for orchestration/state only — never write/edit tooling for implementation.
-- Dispatch output goes through the single-entry door (`vnx dispatch`, or a staged spec bundle), not a block typed into a terminal and not a direct queue-file edit.
+- T0 = Claude Opus only. Workers: free per-dispatch provider/model; sonnet when the spec names none.
+- Do not rely on runtime `/model` switching. `Bash` is for orchestration/state only, never implementation tooling.
 - Autonomous-chain mode: no routine checkpoints; escalate only on true chain-breaking blockers.
 
 ## 2. Primary workflow (each cycle)
@@ -112,31 +85,6 @@ When uncertain: (1) request a second review on the same evidence; (2) present 2�
 with tradeoffs and ask go/no-go; (3) safety-first default — if ambiguity remains on
 blocker/warn criteria, do NOT complete the PR.
 
-## 7. Runbooks — one step to each recipe
+## 7. Runbooks
 
-Startup reconciliation, post-crash lease recovery, orphaned-dispatch handling, OI-lifecycle
-and PR-queue operations are runbook recipes, not always-loaded skill content — see
-`docs/core/DISPATCH_RULES.md` §10 and the tools it names. On startup: validate runtime schema,
-reconcile queue truth (canonical), check stale leases, then proceed.
-
-The nine runbook sections moved out of this skill (OI-1191, 2026-08-14). One line each:
-
-1. THIN-T0 research/reporting boundaries → `docs/operations/T0_RUNBOOKS.md` §1
-2. Open Items Lifecycle → `docs/operations/T0_RUNBOOKS.md` §2
-3. PR Queue Lifecycle → `docs/operations/T0_RUNBOOKS.md` §3
-4. Dispatch Guard + provider awareness → `docs/operations/T0_RUNBOOKS.md` §4
-5. Manager Block Quality Standard → `docs/core/DISPATCH_RULES.md` §9 + `docs/operations/T0_RUNBOOKS.md` §5
-6. Script Toolbox → `docs/operations/T0_RUNBOOKS.md` §6
-7. Decision Outputs (WAIT/ESCALATE/PROCEED) → `docs/operations/T0_RUNBOOKS.md` §7
-8. Session Resume after crash → `docs/core/60_CONVERSATION_RESUME_CONTRACT.md` + `docs/operations/T0_RUNBOOKS.md` §8
-9. Skill Activation announcement → `docs/operations/T0_RUNBOOKS.md` §9
-
-## References
-
-- `docs/core/DISPATCH_RULES.md` — the enforced dispatch ruleset (SSOT).
-- `docs/operations/T0_RUNBOOKS.md` — the runbook recipes indexed in §7.
-- `references/dispatch-patterns.md`, `references/example-workflows.md`,
-  `references/provider-matrix.md`, `references/feature-plan.md`, `template.md`.
-- `docs/core/45_HEADLESS_REVIEW_EVIDENCE_CONTRACT.md`.
-- horizon skill — "Van goal_state naar een /goal-conditie": paste-ready /goal condition
-  from a track's goal_state (operator runs cluster sprints with /goal).
+Recipes (startup reconciliation, lease recovery, OI and PR-queue operations, manager block, session resume): `docs/operations/T0_RUNBOOKS.md` (indexed there) and `docs/core/DISPATCH_RULES.md` §10. On startup: validate runtime schema, reconcile queue truth, check stale leases, then proceed.
