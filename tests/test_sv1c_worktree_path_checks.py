@@ -117,6 +117,7 @@ def test_repo_root_with_git_unreachable_keeps_layout_answer(repo):
     with mock.patch.object(worktree_location.subprocess, "run", side_effect=OSError("no git")):
         assert dwi._repo_root_from_worktree_path(wt) == repo
         assert worktree_location.main_checkout_via_git(repo) is None
+    assert worktree_location.main_checkout_via_git(Path(f"{repo}\0x")) is None  # ValueError
 
 
 # --- gate_worktree rmtree fallback -----------------------------------------

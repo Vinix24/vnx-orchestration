@@ -427,10 +427,8 @@ def create_gate_worktree(
 def _rmtree_fallback_refusal(resolved: Path, root: Path) -> str:
     """Why the rmtree fallback must keep *resolved*; "" when it may go (SV-1c).
 
-    Allowed only for a ``gate-*`` directory that is a direct child of one of the
-    project's discovery roots (``VNX_WORKTREE_ROOT`` and every old root), and
-    that git does not place in another repo. Roots that cannot be resolved
-    refuse: the safe answer is to keep the tree.
+    Only a ``gate-*`` direct child of a discovery root that git places in no other
+    repo may go; unresolvable roots refuse (keep the tree).
     """
     from worktree_discovery import discovery_roots
     from worktree_location import WorktreeLocationError, main_checkout_via_git

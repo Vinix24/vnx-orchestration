@@ -697,12 +697,7 @@ class SubprocessAdapter:
 
     @staticmethod
     def _record_worktree_pgid(dispatch_id: str, cwd: Optional[Any], process: Any) -> None:
-        """OI-877: best-effort record of a dispatch-worktree worker's process group.
-
-        SV-1c: the repo comes from git, so a worktree outside ``<repo>/.vnx-data/worktrees``
-        is recorded too. A path git cannot classify keeps the repo-default layout answer;
-        anything else is not recorded and logged at warning (as before: no registry entry).
-        """
+        """OI-877: best-effort pgid record of a worktree worker; SV-1c: repo through git."""
         if dispatch_id and cwd is not None:
             try:
                 _wt = Path(cwd).resolve()

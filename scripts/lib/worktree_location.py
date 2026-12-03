@@ -121,8 +121,8 @@ _GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FI
 def main_checkout_via_git(path: Path) -> Optional[Path]:
     """Main checkout of the linked worktree rooted at *path*, through git (SV-1c).
 
-    None when git cannot classify *path*: git unreachable, *path* missing, not a worktree root,
-    the main checkout itself, or a bare common dir. Callers decide what None means for them.
+    None when git cannot classify *path*: git unreachable or failing (a NUL in *path*, undecodable
+    output), *path* missing, not a worktree root, the main checkout itself, or a bare common dir.
     """
     env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
     try:
@@ -130,7 +130,7 @@ def main_checkout_via_git(path: Path) -> Optional[Path]:
             ["git", "-C", str(path), "rev-parse", "--path-format=absolute",
              "--show-toplevel", "--git-dir", "--git-common-dir"],
             capture_output=True, text=True, timeout=30, check=False, env=env)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     lines = proc.stdout.splitlines()
     if proc.returncode != 0 or len(lines) != 3:

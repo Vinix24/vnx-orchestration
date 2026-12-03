@@ -173,7 +173,9 @@ def test_deliver_side_effect_order(tmp_path, monkeypatch):
     wt = tmp_path / "repo" / ".vnx-data" / "worktrees" / "dispatch-x"
     wt.mkdir(parents=True)
     order = []
-    with patch("subprocess.Popen", side_effect=lambda *a, **k: order.append("popen") or new), \
+    real = subprocess.Popen  # SV-1c: the git call that classifies wt stays real
+    with patch("subprocess.Popen", side_effect=lambda *a, **k: real(*a, **k) if a[0][0] == "git"
+               else order.append("popen") or new), \
             patch.object(sa.os, "getpgid", side_effect=lambda pid: pid + 1), \
             patch.object(sa.os, "killpg", side_effect=lambda g, s: order.append(("kill", g, s))), \
             patch("dispatch_process_registry.record_dispatch_pgids",
