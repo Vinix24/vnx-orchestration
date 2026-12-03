@@ -22,7 +22,7 @@ describes the worker's role and report obligations.
 ## Constraints
 
 - No TODO comments, mock objects, placeholder data, or partial features — finish what you start.
-- Run the project's existing test suite before committing; report exact commands + pass/fail counts.
+- Run the tests of the files you touched and their direct neighbours, not the full suite; report exact commands + pass/fail counts.
 - Follow the target repo's established patterns and conventions.
 - No Anthropic SDK imports, no direct calls to api.anthropic.com — CLI-only.
 
