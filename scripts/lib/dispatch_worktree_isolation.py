@@ -1144,8 +1144,7 @@ def remove_dispatch_worktree(
         path=wt_path,
         branch=_claim_branch,
         base_sha=_claim_base_sha,
-        base_ref=_claim_base_ref,
-        dispatch_id=safe_id,
+        base_ref=_claim_base_ref, dispatch_id=safe_id, repo_root=root,
     )
 
     classification = _keep_unpublished_head(wt_path, classify(handle))

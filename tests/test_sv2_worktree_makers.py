@@ -192,3 +192,55 @@ def test_dispatch_refuses_missing_parent_without_fallback(repo, tmp_path, monkey
         dwi.create_dispatch_worktree("dlv-abc", project_root=repo, base_ref="origin/main")
     assert exc.value.reason == "worktree_root_parent_missing"
     assert not (repo / ".vnx-data" / "worktrees").exists()
+
+
+def _registered(repo, path):
+    out = subprocess.run(["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+                         check=True, capture_output=True, text=True).stdout
+    blocks = [b for b in out.split("\n\n") if f"worktree {path}\n" in b + "\n"]
+    return blocks[0] if blocks else None
+
+
+def _has_branch(repo, branch):
+    out = subprocess.run(["git", "-C", str(repo), "branch", "--list", branch],
+                         check=True, capture_output=True, text=True).stdout
+    return out.strip() != ""
+
+
+def test_tmux_reap_dirty_on_volume_locks(repo, volume):
+    handle = tmux_worktree.allocate("dlv-abc", base_ref="main", repo_root=repo)
+    (handle.path / "dirty.txt").write_text("work")
+    result = tmux_worktree.reap(handle, "dirty")
+    assert not result.removed and handle.path.is_dir()
+    assert "\nlocked" in _registered(repo, handle.path)
+
+
+def test_tmux_reap_clean_on_volume_drops_registration_and_branch(repo, volume):
+    handle = tmux_worktree.allocate("dlv-abc", base_ref="main", repo_root=repo)
+    result = tmux_worktree.reap(handle, "clean")
+    assert result.removed and not handle.path.exists()
+    assert _registered(repo, handle.path) is None
+    assert not _has_branch(repo, handle.branch)
+
+
+def test_tmux_reap_reconstructed_handle_resolves_repo_from_git(repo, volume):
+    made = tmux_worktree.allocate("dlv-abc", base_ref="main", repo_root=repo)
+    handle = tmux_worktree.WorktreeHandle(path=made.path, branch=made.branch, base_sha=made.base_sha,
+                                          base_ref=made.base_ref, dispatch_id=made.dispatch_id)
+    assert handle.repo_root is None
+    result = tmux_worktree.reap(handle, "clean")
+    assert result.removed and _registered(repo, made.path) is None
+    assert not _has_branch(repo, made.branch)
+
+
+@pytest.mark.parametrize("classification", ["clean", "pushed", "committed", "dirty"])
+def test_tmux_reap_unresolvable_repo_removes_nothing(repo, volume, classification):
+    wt = volume / "dispatch-dlv-orphan"
+    wt.mkdir(parents=True)
+    (wt / "keep.txt").write_text("work")
+    handle = tmux_worktree.WorktreeHandle(path=wt, branch="dispatch/dlv-orphan", base_sha="",
+                                          base_ref="main", dispatch_id="dlv-orphan")
+    result = tmux_worktree.reap(handle, classification)
+    assert not result.removed and result.preserved_path == wt
+    assert (wt / "keep.txt").read_text() == "work"
+    assert any("repo_root_unresolved" in e for e in result.errors)
