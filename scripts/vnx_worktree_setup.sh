@@ -6,6 +6,7 @@
 #   vnx_worktree_setup.sh create <name> [base_ref]
 #   vnx_worktree_setup.sh remove <name>
 #   vnx_worktree_setup.sh list
+#   vnx_worktree_setup.sh path <name>
 #
 # Examples:
 #   vnx_worktree_setup.sh create fp04       # worktree from HEAD
@@ -40,6 +41,27 @@ _worktree_path() {
     fi
 }
 
+# The directory a reader acts on for <name>: the create location, or the legacy sibling when only
+# that one exists (made before VNX_WORKTREE_ROOT was set, or by new_worktree.sh).
+_existing_worktree_path() {
+    local name="$1" wt_dir
+    wt_dir=$(_worktree_path "$name") || return 1
+    if [ ! -d "$wt_dir" ] && [ -d "${PROJECT_ROOT}-wt-${name}" ]; then
+        wt_dir="${PROJECT_ROOT}-wt-${name}"
+    fi
+    echo "$wt_dir"
+}
+
+# A `git worktree list` line is VNX-managed in either layout: the legacy sibling (<repo>-wt-<name>)
+# or wt-<name> directly under the configured root (as given, or with symlinks resolved).
+_is_managed_line() {
+    local line="$1" root="$2" real="$3"
+    case "$line" in *-wt-*) return 0 ;; esac
+    [ -n "$root" ] || return 1
+    case "$line" in "$root/wt-"*|"$real/wt-"*) return 0 ;; esac
+    return 1
+}
+
 cmd_create() {
     local name="${1:?Usage: vnx_worktree_setup.sh create <name> [base_ref]}"
     local base_ref="${2:-HEAD}"
@@ -61,7 +83,7 @@ cmd_create() {
 cmd_remove() {
     local name="${1:?Usage: vnx_worktree_setup.sh remove <name>}"
     local wt_dir
-    wt_dir=$(_worktree_path "$name") || return 1
+    wt_dir=$(_existing_worktree_path "$name") || return 1
 
     if [ ! -d "$wt_dir" ]; then
         echo "Worktree does not exist: $wt_dir"
@@ -114,7 +136,7 @@ cmd_init_terminals() {
         local track
         case "$t" in T1) track="A";; T2) track="B";; T3) track="C";; esac
         local wt_dir
-        wt_dir=$(_worktree_path "$t") || return 1
+        wt_dir=$(_existing_worktree_path "$t") || return 1
         local branch="track/${track}"
 
         if [ -d "$wt_dir" ]; then
@@ -175,7 +197,7 @@ cmd_sync() {
     local sync_errors=0
     for t in T1 T2 T3; do
         local wt_dir
-        wt_dir=$(_worktree_path "$t") || return 1
+        wt_dir=$(_existing_worktree_path "$t") || return 1
         [ -d "$wt_dir" ] || continue
         local branch
         branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
@@ -193,8 +215,22 @@ cmd_sync() {
 }
 
 cmd_list() {
+    local root real="" out line found=0
+    root=$(_configured_root) || return 1
+    if [ -n "$root" ] && [ -d "$root" ]; then real=$(cd "$root" && pwd -P); fi
+    out=$(git -C "$PROJECT_ROOT" worktree list) || {
+        echo "ERROR: git worktree list failed for $PROJECT_ROOT" >&2
+        return 1
+    }
     echo "VNX-managed worktrees:"
-    git -C "$PROJECT_ROOT" worktree list | grep -- "-wt-" || echo "  (none)"
+    while IFS= read -r line; do
+        if _is_managed_line "$line" "$root" "$real"; then echo "$line"; found=1; fi
+    done <<< "$out"
+    [ "$found" -eq 1 ] || echo "  (none)"
+}
+
+cmd_path() {
+    _existing_worktree_path "${1:?Usage: vnx_worktree_setup.sh path <name>}"
 }
 
 case "${1:-help}" in
@@ -203,14 +239,16 @@ case "${1:-help}" in
     init-terminals) shift; cmd_init_terminals "$@" ;;
     sync)   cmd_sync ;;
     list)   cmd_list ;;
+    path)   shift; cmd_path "$@" ;;
     *)
-        echo "Usage: vnx_worktree_setup.sh {create|remove|init-terminals|sync|list} [args...]"
+        echo "Usage: vnx_worktree_setup.sh {create|remove|init-terminals|sync|list|path} [args...]"
         echo ""
-        echo "  create <name> [base_ref]     Create worktree at <project>-wt-<name>"
+        echo "  create <name> [base_ref]     Create worktree at <VNX_WORKTREE_ROOT>/wt-<name> (unset: <project>-wt-<name>)"
         echo "  remove <name>                Remove worktree (fails if dirty)"
         echo "  init-terminals [base_ref]    Create T1/T2/T3 worktrees with track branches"
         echo "  sync                         Rebase all terminal worktrees on origin/main"
         echo "  list                         Show VNX-managed worktrees"
+        echo "  path <name>                  Print the directory of worktree <name> (either layout)"
         exit 1
         ;;
 esac

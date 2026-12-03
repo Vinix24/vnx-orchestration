@@ -25,7 +25,7 @@ Runs governance checks against a feature worktree and returns a GO or NO-GO
 verdict based on runtime state.
 
 Arguments:
-  <name>         Worktree name (matches directory: \${PROJECT_ROOT}-wt-<name>)
+  <name>         Worktree name (directory: <VNX_WORKTREE_ROOT>/wt-<name> or \${PROJECT_ROOT}-wt-<name>)
 
 Options:
   --json         Output verdict as JSON (for scripting)
@@ -61,7 +61,12 @@ HELP
     return 1
   fi
 
-  local wt_dir="${PROJECT_ROOT}-wt-${name}"
+  # Same lookup as vnx_worktree_setup.sh: configured VNX_WORKTREE_ROOT or the legacy sibling.
+  local wt_dir
+  wt_dir="$(bash "$VNX_HOME/scripts/vnx_worktree_setup.sh" path "$name")" || {
+    err "[merge-preflight] Worktree location for $name could not be resolved"
+    return 1
+  }
   if [ ! -d "$wt_dir" ]; then
     err "[merge-preflight] Worktree not found: $wt_dir"
     return 1

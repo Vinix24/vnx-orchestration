@@ -115,8 +115,8 @@ def repo_root_from_worktree(path: Path) -> Path:
     return Path(out).parent
 
 
-def create_root_for(repo_root: Path) -> Path:
-    """Create root for new worktrees of the project that owns ``repo_root``.
+def location_for(repo_root: Path) -> WorktreeLocation:
+    """Create and discovery roots of the project that owns ``repo_root``.
 
     The project id is resolved lazily: an undeterminable id yields "" and is refused by
     ``_expand`` only when the configured value needs it (``{project}``), never papered over.
@@ -126,7 +126,12 @@ def create_root_for(repo_root: Path) -> Path:
         project_id = resolve_project_id(repo_root)
     except RuntimeError:
         project_id = ""
-    return resolve_worktree_location(project_id, Path(repo_root)).create_root
+    return resolve_worktree_location(project_id, Path(repo_root))
+
+
+def create_root_for(repo_root: Path) -> Path:
+    """Create root for new worktrees of the project that owns ``repo_root``."""
+    return location_for(repo_root).create_root
 
 
 def configured_create_root_for(repo_root: Path) -> Optional[Path]:

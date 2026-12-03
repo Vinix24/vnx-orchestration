@@ -16,6 +16,7 @@ import tmux_worktree
 import worktree_location as wl
 
 SETUP_SH = Path(__file__).resolve().parents[1] / "scripts" / "vnx_worktree_setup.sh"
+COMMANDS = Path(__file__).resolve().parents[1] / "scripts" / "commands"
 
 
 def _git(cwd, *args):
@@ -131,7 +132,7 @@ def _setup_sh(repo, env_extra, *args):
     The real vnx_paths.sh re-derives PROJECT_ROOT from the script location and the CWD, which
     would point the script at the checkout running the tests.
     """
-    base = repo.parent / "sh"
+    base = repo.parent / "home" / "scripts"
     (base / "lib").mkdir(parents=True, exist_ok=True)
     (base / "vnx_worktree_setup.sh").write_text(SETUP_SH.read_text())
     (base / "lib" / "vnx_paths.sh").write_text('export PROJECT_ROOT="${PROJECT_ROOT:?}"\n')
@@ -244,3 +245,93 @@ def test_tmux_reap_unresolvable_repo_removes_nothing(repo, volume, classificatio
     assert not result.removed and result.preserved_path == wt
     assert (wt / "keep.txt").read_text() == "work"
     assert any("repo_root_unresolved" in e for e in result.errors)
+
+
+ROOT_UNSET, ROOT_SET = "unset", "set"
+
+
+def _env_for(volume_or_none):
+    return {"VNX_WORKTREE_ROOT": f"{volume_or_none.parent}/{{project}}"} if volume_or_none else {}
+
+
+@pytest.fixture(params=[ROOT_SET, ROOT_UNSET])
+def layout(request, repo, tmp_path):
+    """(env, expected worktree dir of fp1) for a configured root and for the legacy sibling."""
+    if request.param == ROOT_UNSET:
+        return {}, Path(f"{repo}-wt-fp1")
+    parent = tmp_path / "vol" / "worktrees"
+    parent.mkdir(parents=True)
+    return _env_for(parent / "sv2-test"), parent / "sv2-test" / "wt-fp1"
+
+
+def test_setup_sh_list_finds_what_create_made(repo, layout):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    res = _setup_sh(repo, env, "list")
+    assert res.returncode == 0, res.stderr
+    assert "wt-fp1" in res.stdout and "(none)" not in res.stdout
+    assert _setup_sh(repo, env, "path", "fp1").stdout.strip() == str(wt)
+
+
+def test_setup_sh_list_none_and_git_failure(repo, volume, tmp_path):
+    env = _env_for(volume)
+    assert "(none)" in _setup_sh(repo, env, "list").stdout
+    (tmp_path / "not-a-repo").mkdir()
+    res = _setup_sh(tmp_path / "not-a-repo", env, "list")
+    assert res.returncode != 0 and "(none)" not in res.stdout
+
+
+def test_setup_sh_legacy_worktree_still_found_after_root_is_set(repo, volume):
+    assert _setup_sh(repo, {}, "create", "fp1", "main").returncode == 0
+    env = _env_for(volume)
+    assert f"{repo}-wt-fp1" in _setup_sh(repo, env, "list").stdout
+    assert _setup_sh(repo, env, "path", "fp1").stdout.strip() == f"{repo}-wt-fp1"
+    res = _setup_sh(repo, env, "remove", "fp1")
+    assert res.returncode == 0, res.stderr
+    assert not Path(f"{repo}-wt-fp1").exists()
+
+
+def _command(repo, env, command, *args):
+    """Source a bin/vnx command file with VNX_HOME at the _setup_sh copy and run its cmd_ function."""
+    script = (f'err() {{ echo "ERR $*" >&2; }}; log() {{ echo "$*"; }}; '
+              f'source "{COMMANDS / (command + ".sh")}"; cmd_{command} "$@"')
+    full_env = {k: v for k, v in os.environ.items() if k != "VNX_WORKTREE_ROOT"}
+    full_env.update({"PROJECT_ROOT": str(repo), "VNX_PROJECT_ID": "sv2-test",
+                     "VNX_HOME": str(repo.parent / "home"), **env})
+    return subprocess.run(["bash", "-c", script, "cmd", *args], cwd=repo, env=full_env,
+                          capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("command", ["merge_preflight", "finish_worktree"])
+def test_worktree_commands_look_where_create_makes(repo, layout, command):
+    env, wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    res = _command(repo, env, command, "nope")
+    assert res.returncode != 0
+    assert f"Worktree not found: {wt.parent / wt.name.replace('fp1', 'nope')}" in res.stderr
+
+
+def test_merge_preflight_finds_what_create_made(repo, layout):
+    env, _wt = layout
+    assert _setup_sh(repo, env, "create", "fp1", "main").returncode == 0
+    res = _command(repo, env, "merge_preflight", "fp1", "--json")
+    assert "Worktree not found" not in res.stderr
+    assert '"branch": "vnx/fp1"' in res.stdout, res.stderr
+
+
+def test_status_held_worktrees_counts_configured_root(repo, volume):
+    sys.path.insert(0, str(LIB.parents[1]))
+    from vnx_cli.commands import status as status_cmd
+    wt = dwi.create_dispatch_worktree("dlv-held", project_root=repo, base_ref="origin/main")
+    (wt / "g.txt").write_text("unpublished")
+    _git(wt, "add", "g.txt")
+    _git(wt, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "feat: held")
+    assert wt.parent == volume
+    assert status_cmd._held_worktrees_line(repo) == "held worktrees: 1 (newest dlv-held)"
+
+
+def test_status_held_worktrees_refusal_is_visible(repo, tmp_path, monkeypatch):
+    sys.path.insert(0, str(LIB.parents[1]))
+    from vnx_cli.commands import status as status_cmd
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", f"{tmp_path}/gone/{{project}}")
+    assert "worktree_root_parent_missing" in status_cmd._held_worktrees_text(repo)
