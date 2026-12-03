@@ -314,7 +314,7 @@ def test_claude_runs_compile_plan_and_constraints(tmp_path, monkeypatch):
 @patch("dispatch_cli.build_runtime_snapshot")
 @patch("dispatch_cli.run_envelope_plan")
 def test_provider_routes_to_envelope(mock_envelope, mock_snapshot, tmp_path):
-    """Codex spec → run_envelope_plan called with the plan and a valid permit."""
+    """deepseek-harness spec → run_envelope_plan called with the plan and a valid permit."""
     mock_snapshot.return_value = _clean_snapshot()
 
     # run_envelope_plan returns an EnvelopeResult-like object
@@ -322,7 +322,7 @@ def test_provider_routes_to_envelope(mock_envelope, mock_snapshot, tmp_path):
     mock_result.returncode = 0
     mock_envelope.return_value = mock_result
 
-    spec_file = _make_spec_file(tmp_path, provider="codex", target_slot="T1")
+    spec_file = _make_spec_file(tmp_path, provider="deepseek-harness", target_slot="T1")
 
     rc = run_dispatch(spec_file)
     assert rc == 0
@@ -331,9 +331,9 @@ def test_provider_routes_to_envelope(mock_envelope, mock_snapshot, tmp_path):
     args, kwargs = mock_envelope.call_args
     plan_arg, permit_arg = args[0], args[1]
 
-    # Plan must be a provider-lane plan for codex
+    # Plan must be a provider-lane plan for deepseek-harness
     assert plan_arg.lane == "provider"
-    assert plan_arg.provider == Provider.CODEX
+    assert plan_arg.provider == Provider.DEEPSEEK_HARNESS
 
     # OI-1231/OI-1244: the door threads the spec's role into run_envelope_plan
     # (mirroring _execute_claude_headless) so the provider lane
@@ -350,7 +350,7 @@ def test_provider_routes_to_envelope(mock_envelope, mock_snapshot, tmp_path):
 # OI-1248: known-rejected lane refuses at the door, before spawn
 # ---------------------------------------------------------------------------
 
-def _seed_rejection(state_dir: Path, provider: str = "codex") -> None:
+def _seed_rejection(state_dir: Path, provider: str = "deepseek-harness") -> None:
     """Write a recent auth_rejected receipt for ``provider`` (never kimi: the door refuses kimi, ADR-100 decision 5) into the resolved ledger."""
     from datetime import datetime, timedelta, timezone
 
@@ -379,7 +379,7 @@ def _seed_rejection(state_dir: Path, provider: str = "codex") -> None:
 
 @patch("dispatch_cli.build_runtime_snapshot")
 def test_dry_run_rejects_known_rejected_lane(mock_snapshot, tmp_path, monkeypatch, capsys):
-    """A codex dry-run whose provider has a recent auth_rejected receipt in the
+    """A deepseek-harness dry-run whose provider has a recent auth_rejected receipt in the
     ledger is REJECTED (lane-known-rejected) with the quota reason on the
     surface — the same outcome the 2026-08-16 stampede would have produced had
     the door read the ledger before firing."""
@@ -390,7 +390,7 @@ def test_dry_run_rejects_known_rejected_lane(mock_snapshot, tmp_path, monkeypatc
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
     _seed_rejection(data_dir / "state")
 
-    spec_file = _make_spec_file(tmp_path, provider="codex", target_slot="T1")
+    spec_file = _make_spec_file(tmp_path, provider="deepseek-harness", target_slot="T1")
     rc = run_dispatch(spec_file, dry_run=True)
 
     assert rc == 1
@@ -404,7 +404,7 @@ def test_dry_run_rejects_known_rejected_lane(mock_snapshot, tmp_path, monkeypatc
 def test_run_dispatch_rejects_known_rejected_lane_before_spawn(
     mock_envelope, mock_snapshot, tmp_path, monkeypatch, capsys
 ):
-    """A real (non-dry-run) codex fire whose provider is a known-rejected fact
+    """A real (non-dry-run) deepseek-harness fire whose provider is a known-rejected fact
     returns 1 and NEVER reaches run_envelope_plan — the second dispatch that
     would die on the same lane error is refused before a worker spawns."""
     mock_snapshot.return_value = _clean_snapshot()
@@ -414,7 +414,7 @@ def test_run_dispatch_rejects_known_rejected_lane_before_spawn(
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
     _seed_rejection(data_dir / "state")
 
-    spec_file = _make_spec_file(tmp_path, provider="codex", target_slot="T1")
+    spec_file = _make_spec_file(tmp_path, provider="deepseek-harness", target_slot="T1")
     rc = run_dispatch(spec_file)
 
     assert rc == 1
@@ -2003,7 +2003,7 @@ class TestHeadlessIsolationGuard:
         """A provider (non-claude) lane also gets no headless-specific warning."""
         from dispatch_cli import _headless_isolation_guard
 
-        spec_file = _make_spec_file(tmp_path, provider="codex")
+        spec_file = _make_spec_file(tmp_path, provider="deepseek-harness")
         spec = load_spec(spec_file)
         vspec = validate(spec, project_id="vnx-dev", repo_root=_REPO_ROOT)
         plan = compile_plan(vspec, _clean_snapshot())
@@ -2872,14 +2872,14 @@ def test_no_override_claude_on_build_worker_dispatches_on_sonnet(tmp_path, monke
 
 
 def test_no_override_provider_build_dispatch_unchanged(tmp_path, monkeypatch):
-    """DEFAULT INTACT: a normal codex build dispatch on T1 (no override env) routes
+    """DEFAULT INTACT: a normal deepseek build dispatch on T1 (no override env) routes
     to the provider lane exactly as before — no override artifacts on the plan."""
     data_dir, spec_file = _make_bundle_spec(
         tmp_path,
         instruction_text="# Normal codex build dispatch\n\nUnchanged path.\n",
         staging_id="20260723-staging-codex-default",
         dispatch_id="20260723-codex-default",
-        provider="codex",
+        provider="deepseek-harness",
         target_slot="T1",
     )
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
@@ -2896,7 +2896,7 @@ def test_no_override_provider_build_dispatch_unchanged(tmp_path, monkeypatch):
     mock_envelope.assert_called_once()
     plan_arg = mock_envelope.call_args[0][0]
     assert plan_arg.lane == "provider"
-    assert plan_arg.provider == Provider.CODEX
+    assert plan_arg.provider == Provider.DEEPSEEK_HARNESS
     assert not any("worker-claude-override" in w for w in plan_arg.warnings)
 
 
@@ -3280,6 +3280,7 @@ class TestSmartRouterPreValidate:
         # AUTO-staging (20260814s-a) defaults every tier OFF: enable tier-zero at
         # full canary so the router resolves (else it declines and the door falls
         # back to the claude lane, which this test does not mock).
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")  # tier-zero lands on deepseek, never codex
         monkeypatch.setenv("VNX_SMART_ROUTER_TIER_ZERO", "1")
         monkeypatch.setenv("VNX_SMART_ROUTER_CANARY_PCT", "100")
 
@@ -3343,8 +3344,9 @@ class TestSmartRouterPreValidate:
         monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
         monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
         # AUTO-staging (20260814s-a) defaults every tier OFF: enable tier-zero at
-        # full canary so the router resolves a real provider (codex vangnet)
+        # full canary so the router resolves a real provider (deepseek-harness)
         # instead of declining to the claude fallback this test does not mock.
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")  # tier-zero lands on deepseek, never codex
         monkeypatch.setenv("VNX_SMART_ROUTER_TIER_ZERO", "1")
         monkeypatch.setenv("VNX_SMART_ROUTER_CANARY_PCT", "100")
 
@@ -3543,8 +3545,8 @@ class TestSmartRouterPreValidate:
             instruction_text="# Explicit codex dispatch\n\nRun a standard task.\n",
             staging_id="20260802-oi962-explicit",
             dispatch_id="20260802-oi962-explicit",
-            provider="codex",
-            model="gpt-5.5",
+            provider="deepseek-harness",
+            model="deepseek-v4-flash",
             target_slot="T1",
         )
         monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
@@ -3564,10 +3566,10 @@ class TestSmartRouterPreValidate:
         mock_envelope.assert_called_once()
         plan_arg = mock_envelope.call_args[0][0]
         # Explicit provider must be preserved — router must not overwrite.
-        assert plan_arg.provider == Provider.CODEX, (
+        assert plan_arg.provider == Provider.DEEPSEEK_HARNESS, (
             f"explicit provider was overwritten by router: {plan_arg.provider}"
         )
-        assert plan_arg.model == "gpt-5.5", (
+        assert plan_arg.model == "deepseek-v4-flash", (
             f"explicit model was overwritten by router: {plan_arg.model}"
         )
 

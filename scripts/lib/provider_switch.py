@@ -1168,6 +1168,7 @@ EXEMPT: Dict[str, str] = {
     "scripts/lib/classifier_providers/haiku_provider.py": "claude (haiku) launch (decision 2b)",
     "scripts/lib/classifier_providers/codex_provider.py": "codex launch (decision 2b)",
     "scripts/lib/adapters/codex_adapter.py:CodexAdapter.stream_events": "codex launch (decision 2b)",
+    "scripts/lib/codex_wrapper.py:codex_exec": "codex review launch (decision 2b)",
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._try_claude_max":
         "claude launch on the subscription (decision 2b)",
     "scripts/lib/dispatch_cli.py:_probe_litellm_proxy":

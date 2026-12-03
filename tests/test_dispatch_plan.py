@@ -131,7 +131,7 @@ def _healthy_snapshot(
 class TestPlanTotal:
     """Every non-AUTO Provider x every target slot → ExecutionPlan; never None, never raises."""
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
     @pytest.mark.parametrize("target_slot", ["T0", "T1", "T2", "T3"])
     def test_compile_returns_plan(self, provider: Provider, target_slot: str, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=provider, target_slot=target_slot, tmp_path=tmp_path)
@@ -204,8 +204,8 @@ class TestLaneDefaultFlip:
 # ---------------------------------------------------------------------------
 
 class TestProviderLaneParallel:
-    def test_codex_provider_lane(self, tmp_path: Path) -> None:
-        vspec = _make_vspec(provider=Provider.CODEX, target_slot="T1", tmp_path=tmp_path)
+    def test_deepseek_provider_lane(self, tmp_path: Path) -> None:
+        vspec = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
         plan = compile_plan(vspec, _healthy_snapshot())
         assert isinstance(plan, ExecutionPlan)
         assert plan.lane == "provider"
@@ -363,7 +363,7 @@ class TestModelTierPin:
 # ---------------------------------------------------------------------------
 
 class TestIsolationAlwaysWorktree:
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
     def test_isolation_worktree(self, provider: Provider, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=provider, target_slot="T1", tmp_path=tmp_path)
         plan = compile_plan(vspec, _healthy_snapshot())
@@ -378,7 +378,7 @@ class TestIsolationAlwaysWorktree:
 
 class TestTargetHealthProviderLane:
     def test_unhealthy_target_rejects(self, tmp_path: Path) -> None:
-        vspec = _make_vspec(provider=Provider.CODEX, target_slot="T1", tmp_path=tmp_path)
+        vspec = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
         snapshot = RuntimeSnapshot(
             staging_promoted=True,
             target_health={"T1": "unhealthy"},
@@ -389,7 +389,7 @@ class TestTargetHealthProviderLane:
         assert result.code == "R-6"
 
     def test_incapable_target_rejects(self, tmp_path: Path) -> None:
-        vspec = _make_vspec(provider=Provider.CODEX, target_slot="T1", tmp_path=tmp_path)
+        vspec = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
         snapshot = RuntimeSnapshot(
             staging_promoted=True,
             target_health={"T1": "healthy"},
@@ -441,12 +441,12 @@ class TestDigestStableAndPermitCompatible:
     def test_changed_field_different_digest(self, tmp_path: Path) -> None:
         snap = _healthy_snapshot()
         vspec_claude = _make_vspec(provider=Provider.CLAUDE, target_slot="T1", tmp_path=tmp_path)
-        vspec_codex = _make_vspec(provider=Provider.CODEX, target_slot="T1", tmp_path=tmp_path)
+        vspec_deepseek = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
         plan_claude = compile_plan(vspec_claude, snap)
-        plan_codex = compile_plan(vspec_codex, snap)
+        plan_deepseek = compile_plan(vspec_deepseek, snap)
         assert isinstance(plan_claude, ExecutionPlan)
-        assert isinstance(plan_codex, ExecutionPlan)
-        assert plan_claude.digest() != plan_codex.digest()
+        assert isinstance(plan_deepseek, ExecutionPlan)
+        assert plan_claude.digest() != plan_deepseek.digest()
 
     def test_permit_compatible(self, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=Provider.CLAUDE, target_slot="T1", tmp_path=tmp_path)
@@ -479,7 +479,7 @@ class TestDigestStableAndPermitCompatible:
             "a stored decision whose fingerprint doesn't match is unverifiable"
         )
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
     def test_canonical_dict_matches_digest_all_providers(
         self, provider: Provider, tmp_path: Path,
     ) -> None:
@@ -526,7 +526,7 @@ class TestInstructionSha256InPlan:
         assert plan.instruction_sha256 == vspec.instruction_sha256
         assert len(plan.instruction_sha256) == 64
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI)])
+    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
     def test_compiled_plan_hash_is_always_valid_64hex(self, provider: Provider, tmp_path: Path) -> None:
         """P0-3 (PR-4c): a plan from compile_plan never carries an empty/invalid hash —
         the empty default cannot flow through to an executor. Every lane is fail-closed."""

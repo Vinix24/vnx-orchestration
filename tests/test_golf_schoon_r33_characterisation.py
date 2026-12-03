@@ -110,8 +110,8 @@ ALL_RULES = "D11,D3,D1,D2,D4,D5,D6,D7,D8,D9,D10,D12"
       ("constraint-warn: c1: careful", "HEADLESS lane opted-in: why"))),
     ({"provider": Provider.LOCAL_GEMMA, "model": "g"}, {},
      ("provider", "provider", "local", "g", "T1", None, ())),
-    ({"provider": Provider.CODEX, "target_id_override": "custom"}, {},
-     ("provider", "provider", "provider_metered", "gpt-6-astra", "custom", None, ())),
+    ({"provider": Provider.DEEPSEEK_HARNESS, "target_id_override": "custom"}, {},
+     ("provider", "provider", "provider_metered", "deepseek-v4-pro", "custom", None, ())),
 ])
 def test_compile_plan_fields(tmp_path, spec_kw, snap_kw, expected):
     plan = compile_plan(_vspec(_spec(tmp_path, **spec_kw)), _snap(**snap_kw))
@@ -138,11 +138,11 @@ def test_compile_plan_fields(tmp_path, spec_kw, snap_kw, expected):
                                   ConstraintVerdict("blk", "blocking", "stop"))}, "blk", "stop"),
     ({"provider": Provider.AUTO}, {}, "unresolved-provider",
      "AUTO must be resolved by the capability seam before compile_plan"),
-    ({"provider": Provider.CODEX}, {"target_health": {"T1": "offline"}}, "R-6",
+    ({"provider": Provider.DEEPSEEK_HARNESS}, {"target_health": {"T1": "offline"}}, "R-6",
      "target 'T1' is not healthy (status='offline')"),
-    ({"provider": Provider.CODEX}, {"target_capable": {"T1": False}, "target_health": {"T1": "healthy"}},
+    ({"provider": Provider.DEEPSEEK_HARNESS}, {"target_capable": {"T1": False}, "target_health": {"T1": "healthy"}},
      "R-5", "target 'T1' is not capable for this dispatch"),
-    ({"provider": Provider.CODEX, "target_id_override": "nope"}, {}, "R-6",
+    ({"provider": Provider.DEEPSEEK_HARNESS, "target_id_override": "nope"}, {}, "R-6",
      "target 'nope' is not healthy (status=None)"),
 ])
 def test_compile_plan_rejects(tmp_path, spec_kw, snap_kw, code, reason):

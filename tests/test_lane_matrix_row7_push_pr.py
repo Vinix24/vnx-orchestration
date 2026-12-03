@@ -88,8 +88,8 @@ def _make_provider_spec(tmp_path: Path) -> DispatchSpec:
         target_slot="T1",
         gate="codex_gate",
         dispatch_paths=(),
-        provider=Provider.CODEX,
-        model="gpt-test",
+        provider=Provider.DEEPSEEK_HARNESS,
+        model="deepseek-test",
         pr_id=None,
     )
 
