@@ -125,15 +125,17 @@ _g_record_switch_refusal() {
 import sys
 from pathlib import Path
 
-from gate_recorder import PROVIDER_SWITCHED_OFF_REASON, write_skip_rationale
+from gate_recorder import LANE_UNSANDBOXED_REASON, PROVIDER_SWITCHED_OFF_REASON, write_skip_rationale
 
 state_dir, gate, pr_id, check_out = sys.argv[1:5]
 if not state_dir:
     sys.exit("VNX_STATE_DIR is not set")
 lines = [line.strip() for line in check_out.splitlines() if line.strip()]
-detail = next((line for line in lines if line.startswith(PROVIDER_SWITCHED_OFF_REASON + ":")), " ".join(lines))
+refusals = (PROVIDER_SWITCHED_OFF_REASON, LANE_UNSANDBOXED_REASON)
+detail = next((line for line in lines if line.startswith(refusals)), " ".join(lines))
+reason = LANE_UNSANDBOXED_REASON if detail.startswith(LANE_UNSANDBOXED_REASON + ":") else PROVIDER_SWITCHED_OFF_REASON
 write_skip_rationale(
-    Path(state_dir), gate, pr_id=pr_id, reason=PROVIDER_SWITCHED_OFF_REASON, reason_detail=detail,
+    Path(state_dir), gate, pr_id=pr_id, reason=reason, reason_detail=detail,
 )
 ' "${VNX_STATE_DIR:-}" "$gate" "$pr" "$check_out"
 }
@@ -159,7 +161,7 @@ _g_switch_allows() {
     local record_rc=0
     local record_out
     record_out=$(_g_record_switch_refusal "$gate" "$pr" "$check_out" 2>&1) || record_rc=$?
-    err "[gate] '$gate' is switched off by the provider switch; nothing was requested or launched"
+    err "[gate] '$gate' is refused by the provider switch or as an unsandboxed lane (ADR-100 decision 5); nothing was requested or launched"
     err "[gate] $check_out"
     err "[gate] Re-enable with: vnx providers on <family>"
     if [ "$record_rc" -ne 0 ]; then
@@ -304,7 +306,7 @@ Options:
 
 Gate names:
   codex_gate            Codex static analysis gate (subscription)
-  kimi_gate             Kimi review gate (subscription)
+  kimi_gate             Refused: lane_unsandboxed (ADR-100 decision 5)
   claude_gate           Claude review gate (subscription, sonnet; never reviews a claude-built head)
   glm_gate              GLM review gate (API credit, fallback when the subscription gates are unavailable)
   deepseek_gate         DeepSeek review gate (API credit, fallback when the subscription gates are unavailable)

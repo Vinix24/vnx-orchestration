@@ -407,6 +407,16 @@ SOURCE_NOT_SWITCHABLE = "not-switchable"
 SCOPE_GLOBAL = "global"
 
 REASON_SWITCHED_OFF = "provider_switched_off"
+# ADR-100 decision 5: kimi runs with --yolo, has no path scope and no sandbox, so it is
+# refused as a builder and as an executable reviewer seat. Not an operator switch: no
+# `vnx providers on` brings it back.
+REASON_LANE_UNSANDBOXED = "lane_unsandboxed"
+SOURCE_LANE_UNSANDBOXED = "lane-unsandboxed"
+UNSANDBOXED_SEAT_GATES = frozenset({"kimi_gate"})
+LANE_UNSANDBOXED_DETAIL = (
+    "kimi runs with --yolo and has no path scope and no sandbox; ADR-100 decision 5 refuses it "
+    "as a builder and as a reviewer seat"
+)
 # The exit code a refused launch exits with: provider_dispatch on a refusal (B), mapped by
 # gate_runner (C), and `vnx providers check` for a refused identifier.
 EXIT_PROVIDER_SWITCHED_OFF = 4
@@ -443,9 +453,14 @@ class SwitchDecision:
     reason: Optional[str] = None
     error: Optional[str] = None
 
+    @property
+    def refusal_reason(self) -> str:
+        """The reason a refusal is booked under: ``lane_unsandboxed`` or ``provider_switched_off``."""
+        return REASON_LANE_UNSANDBOXED if self.source == SOURCE_LANE_UNSANDBOXED else REASON_SWITCHED_OFF
+
     def detail(self) -> str:
         """One line for logs and refusals."""
-        verdict = "allowed" if self.allowed else REASON_SWITCHED_OFF
+        verdict = "allowed" if self.allowed else self.refusal_reason
         parts = [
             f"{verdict}: {self.identifier} family={self.family} source={self.source} "
             f"scope={self.scope} consumer={self.consumer}"
@@ -515,6 +530,9 @@ def decide(identifier: str, *, consumer: str, project_id: Optional[str] = None) 
     except UnknownProviderError as exc:
         logger.error("provider_switch: refusing %r for consumer %s: %s", ident, who, exc)
         return _decision(False, UNKNOWN_FAMILY, SOURCE_UNKNOWN_IDENTIFIER, error=str(exc))
+    if ident in UNSANDBOXED_SEAT_GATES:
+        # Before the switch is read: no switch state and no override turns this seat back on.
+        return _decision(False, family, SOURCE_LANE_UNSANDBOXED, reason=LANE_UNSANDBOXED_DETAIL)
     if family not in SWITCHABLE_FAMILIES:
         return _decision(True, family, SOURCE_NOT_SWITCHABLE)
 

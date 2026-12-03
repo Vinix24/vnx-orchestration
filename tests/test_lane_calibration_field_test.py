@@ -112,17 +112,14 @@ def test_tier_zero_without_deepseek_key_routes_to_codex(monkeypatch):
     assert route.lane == "provider"
 
 
-def test_tier_zero_without_key_but_kimi_present_routes_to_kimi(monkeypatch):
-    """OI-1185: a missing key walks the SAME chain as cooldown — kimi is a
-    regular step before the codex vangnet."""
+def test_tier_zero_without_key_skips_kimi_even_when_present(monkeypatch):
+    """ADR-100 decision 5: kimi is never a candidate of an automatic route."""
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/local/bin/kimi")
     route = lc.resolve_tier_route("tier-zero", env={})
-    assert route.tier == "tier-zero"
-    assert route.provider == "kimi"
-    assert route.model == "kimi-k3"
-    assert route.lane == "kimi_cli"
+    assert route.provider == "codex"
+    assert route.lane == "provider"
 
 
 def test_tier_zero_with_deepseek_key_routes_to_deepseek():
@@ -132,12 +129,9 @@ def test_tier_zero_with_deepseek_key_routes_to_deepseek():
     assert route.provider == "deepseek-harness"
     assert route.model == "deepseek-v4-flash"
     assert route.lane == "claude_harness_keyed"
-    # Fallback chain is kimi then codex (OI-1185: one chain for all causes).
+    # Kimi is skipped (ADR-100 decision 5): the fallback is codex directly.
     assert route.fallback is not None
-    assert route.fallback.provider == "kimi"
-    assert route.fallback.model == "kimi-k3"
-    assert route.fallback.lane == "kimi_cli"
-    assert route.fallback.fallback is not None
-    assert route.fallback.fallback.provider == "codex"
-    assert route.fallback.fallback.model == "gpt-5.5"
-    assert route.fallback.fallback.lane == "provider"
+    assert route.fallback.provider == "codex"
+    assert route.fallback.model == "gpt-5.5"
+    assert route.fallback.lane == "provider"
+    assert route.fallback.fallback is None
