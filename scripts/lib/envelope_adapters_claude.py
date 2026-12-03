@@ -14,7 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from envelope_types import EnvelopeSpec, _AdapterResult
 
@@ -293,11 +293,14 @@ class ClaudeSubprocessAdapter:
         event_writer: Optional[Callable] = None,
         cwd: Optional[Path] = None, on_spawn: Optional[Callable[[int], None]] = None,
         report_in_worktree: bool = False,  # only a dispatch worktree is collected; panel/review seats keep the store path
+        sandbox_allow_write: Optional[Sequence[Path]] = None,  # a panel seat: the sandbox writes exactly these paths (its report scratch dir)
     ) -> _AdapterResult:
         from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS  # noqa: PLC0415
         from provider_spawns.claude_spawn import spawn_claude  # noqa: PLC0415
 
         extra_env = _worker_extra_env(spec, cwd, report_in_worktree=report_in_worktree)
+        if sandbox_allow_write:  # the seat's report is written in its scratch dir; the lane collects it
+            extra_env["VNX_REPORT_PATH"] = str(Path(sandbox_allow_write[0]) / f"{spec.dispatch_id}.md")
         _materialize_shadow_skills(spec, cwd)
 
         try:
@@ -318,7 +321,8 @@ class ClaudeSubprocessAdapter:
                 # claude actually spawned, so it can record start-time evidence.
                 extra_env=extra_env, on_spawn=on_spawn,
                 extra_cli_args=_builder_cli_args() or None,
-                sandbox=report_in_worktree,  # one predicate: the sandbox and the worktree report path go together
+                sandbox=report_in_worktree or bool(sandbox_allow_write),  # a builder sandboxes with its worktree report path, a seat with an explicit write boundary
+                **({"sandbox_allow_write": list(sandbox_allow_write)} if sandbox_allow_write else {}),
             )
         except BrokenPipeError as exc:
             return _AdapterResult(

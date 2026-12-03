@@ -237,21 +237,23 @@ def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[by
             os.close(fd)
 
 
-def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path) -> "list[str]":
+def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts: "tuple[str, ...]" = REPORT_SUBDIR,
+                   suffixes: "tuple[str, ...]" = REPORT_SUFFIXES) -> "list[str]":
     """Copy the worker's ``.vnx/report/<id>.md`` and ``<id>.junit.xml`` into ``unified_reports/``.
 
     Only those two names, built from the lane's own *dispatch_id*. An existing file at the
     destination is never replaced (a report the worker wrote straight to the store stays
-    as it is). Returns the names copied. Refusals and skips are logged, never raised.
+    as it is). A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
+    Returns the names copied. Refusals and skips are logged, never raised.
     """
     if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
         logger.warning("lane report collection skipped: invalid dispatch id %r", dispatch_id)
         return []
     dest_dir = Path(data_dir) / "unified_reports"
     copied = []
-    for suffix in REPORT_SUFFIXES:
+    for suffix in suffixes:
         name = f"{dispatch_id}{suffix}"
-        data, why = _read_regular(Path(wt_path), (*REPORT_SUBDIR, name))
+        data, why = _read_regular(Path(wt_path), (*src_parts, name))
         if data is None:
             if why != "absent":
                 logger.warning("lane report collection refused %s dispatch=%s: %s", name, dispatch_id, why)

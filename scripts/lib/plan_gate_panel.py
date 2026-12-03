@@ -1688,6 +1688,7 @@ def _run_claude_headless_seat(
     role: str,
     base: Path,
     timeout_seconds: int,
+    scratch: Path,
 ) -> str:
     """Run ONE claude seat on the headless lane and return its report text.
 
@@ -1718,6 +1719,11 @@ def _run_claude_headless_seat(
     the body carrying ``SYNTHESIZED_REPORT_MARKER`` and the seat reads back as
     ``no_verdict`` ("the lane never delivered") instead of as an abstention.
 
+    The seat runs in the Claude Code sandbox (ADR-100) with *scratch* as its only write
+    boundary: it writes its report there, and the lane copies it into ``unified_reports/``
+    (outside the sandbox, never over an existing file) before govern runs. A host that cannot
+    sandbox fails the seat as ``lane_unsandboxed``; there is no unsandboxed fallback.
+
     Raises RuntimeError when not even govern left a readable report — the seat then books
     ``dispatched=False`` and the message carries the lane's own failure reason.
     """
@@ -1745,8 +1751,10 @@ def _run_claude_headless_seat(
 
     start = datetime.now(timezone.utc)
     with _seat_env_pins(base):
-        result = ClaudeSubprocessAdapter().run(spec, cwd=checkout)
+        result = ClaudeSubprocessAdapter().run(spec, cwd=checkout, sandbox_allow_write=[scratch])
     duration = (datetime.now(timezone.utc) - start).total_seconds()
+    from lane_publication import collect_report
+    collect_report(dispatch_id=dispatch_id, wt_path=scratch, data_dir=base, src_parts=(), suffixes=(".md",))
     _archive_seat_stream(base, dispatch_id)
 
     from dispatch_govern import GovernRaw, GovernSpec, govern  # noqa: PLC0415
