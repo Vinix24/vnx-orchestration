@@ -123,6 +123,24 @@ def test_bind_refuses_any_project_under_business_clients(env, slug):
     assert not (state / src.BINDING_FILE).exists()
 
 
+@pytest.mark.parametrize("data, refused", [({"version": 1, "forbidden_slug_parts": ["CLIENT-Z"]}, True),
+                                           (None, False), ({"version": 1}, False),
+                                           ({"version": 1, "forbidden_slug_parts": "client-z"}, False),
+                                           ({"version": 1, "forbidden_slug_parts": ["client-z", ""]}, False)])
+def test_configured_slug_parts_refuse_and_generic_parts_always_do(tmp_path, monkeypatch, capsys, data, refused):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".vnx").mkdir()
+    if data is not None:
+        (tmp_path / ".vnx" / "content_boundary.json").write_text(json.dumps(data))
+    root = tmp_path.resolve()
+    assert bool(src._slug_error("-x-Client-Z-app", root)) is refused
+    assert src._memory_ok(root / "-x-client-z-app" / "memory", root) is not refused
+    assert src._slug_error("-x-Business-app", root) and not src._memory_ok(root / "clients" / "memory", root)
+    err = capsys.readouterr().err
+    assert ("forbidden_slug_parts" in err) is (not refused and "forbidden_slug_parts" in (data or {}))
+    assert "client-z" not in err
+
+
 def test_binding_with_wrong_project_or_schema_is_unbound(env):
     state, projects, _ = env
     _bind(state, projects)

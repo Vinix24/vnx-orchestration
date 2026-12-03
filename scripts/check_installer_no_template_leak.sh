@@ -26,10 +26,10 @@ FORBIDDEN_PATTERNS=(
     "vincent-vd"
 )
 
-# Any absolute home path (/Users/<name>/ or /home/<name>/) is a leak, except
-# the generic placeholder names that documentation uses on purpose.
-HOME_PATH_REGEX='/(Users|home)/[A-Za-z0-9._-]+/'
-PLACEHOLDER_HOME_REGEX='^/(Users|home)/(x|you|me|alice|operator|user|example|Shared|\.\.\.)/$'
+# Any absolute home path (/Users/<name> or /home/<name>, with or without a trailing slash) is a
+# leak, except the generic placeholder names that documentation uses on purpose.
+HOME_PATH_REGEX='/(Users|home)/[A-Za-z0-9._-]+'
+PLACEHOLDER_HOME_REGEX='^/(Users|home)/(x|you|me|alice|operator|user|example|Shared|\.\.\.)$'
 
 # Install-time placeholders that must be substituted
 PLACEHOLDER_PATTERNS=(

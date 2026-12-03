@@ -46,7 +46,7 @@ def _refused_binding(state: Path) -> bool:
     """A binding file naming a forbidden slug (ADR-075 decision 5), judged with ADR-072's own list."""
     try:
         slugs = json.loads((state / source.BINDING_FILE).read_text(encoding="utf-8"))["transcript_dirs"]
-        return any(p in str(s).lower() for s in slugs for p in source.FORBIDDEN_SLUG_PARTS)
+        return any(p in str(s).lower() for s in slugs for p in source.forbidden_slug_parts())
     except (OSError, ValueError, KeyError, TypeError):  # vnx-silent-except: no readable binding is "unbound", judged later
         return False
 

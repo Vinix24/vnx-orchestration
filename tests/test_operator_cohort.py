@@ -272,15 +272,29 @@ def test_all_projects_reports_per_project_without_aggregate(tmp_path):
     add_delivery(sd_mc, "dlv-0000000000b1", project="mission-control")
     add_event(sd_mc, "deliverable_promoted", "dlv-0000000000b1", "t0", project="mission-control")
 
-    proc = run("operator-cohort", "--all-projects", "--json", env_extra={"VNX_DATA_HOME": str(home)})
+    proc = run("operator-cohort", "--all-projects", "--json", env_extra={"VNX_DATA_HOME": str(home), "HOME": str(home)})
 
     out = json.loads(proc.stdout)
     assert proc.returncode == 0, proc.stderr
     assert set(out) == {"projects"}
-    assert set(out["projects"]) == {"vnx-dev", "seocrawler", "mission-control", "sales-copilot", "client-a"}
+    assert set(out["projects"]) == {"vnx-dev", "seocrawler", "mission-control", "sales-copilot"}
     assert out["projects"]["mission-control"]["N"] == 1
     assert out["projects"]["vnx-dev"]["N"] == 0 and out["projects"]["vnx-dev"]["zero_rate"] is None
-    assert out["projects"]["client-a"]["coverage"]["state"] == "no_data"
+
+
+@pytest.mark.parametrize("data, extra, warned", [('{"version": 1, "cohort_projects": ["client-z", "vnx-dev"]}',
+                                                  ["client-z"], False), (None, [], False),
+                                                 ('{"version": 1, "cohort_projects": ["client-z", 7]}', [], True)])
+def test_all_projects_adds_configured_cohort_ids_verbatim(tmp_path, data, extra, warned):
+    (tmp_path / ".vnx").mkdir()
+    if data:
+        (tmp_path / ".vnx" / "content_boundary.json").write_text(data)
+    proc = run("operator-cohort", "--all-projects", "--json",
+               env_extra={"VNX_DATA_HOME": str(tmp_path), "HOME": str(tmp_path)})
+    out = json.loads(proc.stdout)["projects"]
+    assert list(out) == ["vnx-dev", "seocrawler", "mission-control", "sales-copilot"] + extra
+    assert ("cohort_projects" in proc.stderr) is warned and "client-z" not in proc.stderr
+    assert all(out[pid]["coverage"]["state"] == "no_data" for pid in extra)
 
 
 def test_unreadable_store_exits_nonzero_with_reason(tmp_path):

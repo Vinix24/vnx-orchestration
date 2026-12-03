@@ -90,6 +90,7 @@ if str(SCRIPT_DIR / "lib") not in sys.path:
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from content_class import load_boundary
 from receipt_provenance import find_receipts_by_dispatch as _find_receipts_by_dispatch
 from receipt_outcome import OUTCOME_READER_EPOCH, is_foreign_project, summarize as summarize_outcomes
 from open_outcomes import (
@@ -111,7 +112,12 @@ DEFAULT_DIGEST_WINDOW = "24h"
 DEFAULT_RECONCILE_MAX_AGE_DAYS = 7.0
 # ADR-056 section Periode en noemer: fixed before any measurement; the end is exclusive.
 COHORT_SINCE, COHORT_UNTIL = "2026-10-30T00:00:00Z", "2026-11-09T00:00:00Z"
-COHORT_PROJECTS = ("vnx-dev", "seocrawler", "mission-control", "sales-copilot", "client-a")
+COHORT_PROJECTS = ("vnx-dev", "seocrawler", "mission-control", "sales-copilot")
+
+
+def _cohort_projects() -> Tuple[str, ...]:
+    """The public ids, then ``cohort_projects`` from the boundary file verbatim, without duplicates."""
+    return tuple(dict.fromkeys(COHORT_PROJECTS + load_boundary().cohort_projects))
 
 _open_items_manager_cache: Optional[Any] = None
 
@@ -954,7 +960,7 @@ def _cohort_targets(args: argparse.Namespace) -> Optional[Tuple[str, ...]]:
     if bool(args.project) == bool(getattr(args, "all_projects", False)):
         print("error: pass exactly one of --project or --all-projects", file=sys.stderr)
         return None
-    return COHORT_PROJECTS if args.all_projects else (args.project,)
+    return _cohort_projects() if args.all_projects else (args.project,)
 
 
 def _delivery_line(d: Dict[str, Any]) -> str:
@@ -1035,7 +1041,7 @@ def _cmd_operator_outcome(args: argparse.Namespace) -> int:
         if result.get("status") == "unmeasured":
             print(f"error: no marker for an unmeasured project: {result['reason']}", file=sys.stderr)
             return 1
-        coverage = {pid: _project_coverage(pid) for pid in COHORT_PROJECTS}
+        coverage = {pid: _project_coverage(pid) for pid in _cohort_projects()}
         name = args.write_marker or cohort_outcome.default_marker_name(args.since, args.until)
         content = cohort_outcome.build_marker(result, coverage, cohort_outcome.git_sha(Path(__file__).resolve().parent))
         try:

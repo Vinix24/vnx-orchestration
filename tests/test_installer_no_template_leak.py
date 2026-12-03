@@ -35,7 +35,7 @@ HARDCODED_DEVELOPER_PATHS = [
 
 # Any absolute home path is a leak; documentation keeps to these placeholder names.
 # Mirrors HOME_PATH_REGEX and PLACEHOLDER_HOME_REGEX in the checker script.
-HOME_PATH_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
+HOME_PATH_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)")
 PLACEHOLDER_HOMES = {"x", "you", "me", "alice", "operator", "user", "example", "Shared", "..."}
 
 
@@ -287,9 +287,10 @@ class TestInstallerOutputIsClean:
 class TestCheckerCatchesPlantedHomePath:
     """The checker refuses any absolute home path, not one operator's path."""
 
-    @pytest.mark.parametrize("planted", ["/Users/someone/project", "/home/someone/.config"])
+    @pytest.mark.parametrize("planted", ["/Users/someone/project", "/home/someone/.config", "/Users/someone",
+                                         "/home/someone"])
     def test_planted_home_path_is_caught(self, tmp_path, planted):
-        (tmp_path / "conf.json").write_text(f'{{"root": "{planted}/a"}}')
+        (tmp_path / "conf.json").write_text(f'{{"root": "{planted}"}}')
         result = subprocess.run(["bash", str(CHECKER_SH), str(tmp_path)], capture_output=True, text=True)
         assert result.returncode == 1, result.stdout
         assert "home-path" in result.stdout
@@ -300,8 +301,10 @@ class TestCheckerCatchesPlantedHomePath:
         assert result.returncode == 0, result.stdout
 
     @pytest.mark.parametrize("planted, leaks", [
-        ("/Users/someone/a", ["/Users/someone/"]),
-        ("/home/runner/a", ["/home/runner/"]),
+        ("/Users/someone/a", ["/Users/someone"]),
+        ("/home/runner/a", ["/home/runner"]),
+        ('{"home":"/Users/someone"}', ["/Users/someone"]),
+        ("/home/someone", ["/home/someone"]),
         ("/Users/x/a /Users/Shared/b", []),
     ])
     def test_home_path_leaks_matches_the_checker(self, planted, leaks):
