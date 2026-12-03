@@ -84,7 +84,7 @@ All three tracks run simultaneously:
 
 ```bash
 ./bin/vnx start
-# Promote dispatches via Ctrl+G
+# Fire dispatches with ./bin/vnx dispatch <dispatch-id>
 # All three tracks analyze in parallel
 ```
 

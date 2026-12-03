@@ -110,7 +110,6 @@ closes the old window only then, after resuming a running `/goal`. A rotation th
 leaves an audit receipt. `vnx handoff show` is a different handoff: it reads `handoff.md` from the rotation directory (`rotation_handovers/T0` under the project's runtime directory, or the directory given with `--logdir`) and prints "No handoff found" when that file is absent. It does not read `daily-log/handoff.md`.
 
 ### Key Bindings (in tmux)
-- `Ctrl+G` — Open dispatch queue popup
 - `Ctrl+B D` — Detach (keeps running)
 - Mouse — Click to switch panes
 

@@ -61,7 +61,7 @@ PR-3 depends on PR-1 and PR-2 because the changelog should reflect the final doc
 
 ```bash
 ./bin/vnx start
-# Approve PR-1 and PR-2 dispatches via Ctrl+G
+# Fire PR-1 and PR-2 with ./bin/vnx dispatch <dispatch-id>
 # Both tracks work simultaneously
 # PR-3 dispatches after both complete
 ```

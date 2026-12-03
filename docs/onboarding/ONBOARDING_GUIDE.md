@@ -117,7 +117,7 @@ terminal-pinned worker instead with `VNX_ADAPTER_T{n}=subprocess`. See
 ./bin/vnx gate-check --pr <PR-ID>
 ```
 
-Press `Ctrl+G` inside tmux for the visual dispatch queue popup.
+`vnx start` binds no popup key: review and fire dispatches with the commands above.
 
 ### Step 5: Feature Worktrees
 

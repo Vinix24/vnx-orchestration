@@ -692,7 +692,8 @@ disappear from this document:
 
 - **VNX Supervisor**: the process that runs `start_all()` itself
   (`scripts/vnx_supervisor_simple.sh`); tracked by its own PID file
-  (`$VNX_PIDS_DIR/vnx_supervisor.pid`), not a `start_all()` entry.
+  (`$VNX_PIDS_DIR/vnx_supervisor.pid`), not a `start_all()` entry. `vnx start`
+  no longer launches it (tmux-laag-opruimen C8a); it runs only when started by hand.
 - **Quality Advisory Pipeline**: `scripts/lib/quality_advisory.py`,
   imported and invoked inline by `scripts/append_receipt.py` on every
   receipt write. A feature of Receipt Processor, not an independent process.
