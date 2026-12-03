@@ -7,8 +7,8 @@ an operator file, ``~/.vnx/content_boundary.json`` (version 1)::
       "version": 1,
       "client_roots": ["~/Desktop/BUSINESS/clients"],
       "personal_roots": ["~/Personal", "~/Desktop/Lifestyle"],
-      "client_project_ids": ["pacompany-engine"],
-      "provider_exceptions": {"pacompany-engine": ["deepseek"]},
+      "client_project_ids": ["client-a-engine"],
+      "provider_exceptions": {"client-a-engine": ["deepseek"]},
       "canary_token_file": "~/.vnx/content_canary.token",
       "canary_armed_in": ["~/Personal/canary.md"]
     }

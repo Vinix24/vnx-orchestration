@@ -241,7 +241,7 @@ def test_real_repo_launchd_templates_clear_the_guard(monkeypatch) -> None:
 # OI-1663: com.vnx.gate-obligation-runner's declared PATH
 # (/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin) never includes
 # ~/.local/bin, where pipx-style CLI installs actually live — measured live:
-# `which codex` -> /Users/vincentvandeth/.local/bin/codex, but
+# `which codex` -> /Users/x/.local/bin/codex, but
 # gate_result_parser._classify_unavailable's shutil.which(binary_name) runs
 # in the RUNNER's own process PATH, which is always this bare launchd
 # default. The gate is therefore always booked provider_not_installed

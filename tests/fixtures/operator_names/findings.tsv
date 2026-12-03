@@ -29,7 +29,6 @@ c2e1ae40604dbede	scripts/lib/project_root.py	Vinix24	1	issue_link	Link to upstre
 daf8489caca50352	scripts/lib/provider_dispatch.py	kimi-k3	1	model_catalog	kimi provider lane text: price-table incident prose or the kimi-only fallback when the registry is unreadable; applies only when provider kimi is chosen	
 7f51c99f7c30a5e7	scripts/lib/provider_dispatch.py	kimi-k3	1	model_catalog	kimi provider lane text: price-table incident prose or the kimi-only fallback when the registry is unreadable; applies only when provider kimi is chosen	
 cf86b0111453c4d8	scripts/lib/provider_dispatch.py	kimi-k3	1	model_catalog	kimi provider lane text: price-table incident prose or the kimi-only fallback when the registry is unreadable; applies only when provider kimi is chosen	
-a7dd8ba4f3615323	scripts/lib/provider_spawns/harness_config_dir.py	claude-salesminds	1	te_repareren	Docstring names ~/.claude-salesminds as the operator's alternative config dir; reword with the ADR-A account list	AG-3
 b5cdac9b25a60f7e	scripts/lib/providers/model_normalizer.py	kimi-k3	1	model_catalog	Docstring example of a normalised model name; the normaliser maps catalogue keys, kimi-k3 is an example	
 5d822395cf4a8853	scripts/lib/providers/model_normalizer.py	kimi-k3	1	model_catalog	Docstring example of a normalised model name; the normaliser maps catalogue keys, kimi-k3 is an example	
 7f13fd4f78f2f2c9	scripts/lib/providers/provider_constraints.yaml	kimi-k3	1	model_catalog	Comment in provider_constraints.yaml explaining why kimi-k3 is no longer the pin default; prose about the model	
@@ -199,7 +198,7 @@ b94ee0e18a109ba9	scripts/planning_cli.py	vnx-dev	1	legacy_tenant_reader	Comment 
 48d9fa2649576685	scripts/quality_db_init.py	vnx-dev	1	legacy_tenant_reader	QI bootstrap reconcile: runs the three-phase tenant migration only when the owning pid is not the vnx-dev sentinel	
 640fa2917d8e10db	scripts/quality_db_init.py	vnx-dev	1	frozen_migration	Python-embedded QI migration step (v10-v29) that stamps the vnx-dev sentinel; for a non-vnx-dev pid run_qi_three_phase_migration re-stamps and drops it at the end of bootstrap	
 a41a800cd1e53f7c	scripts/quality_db_init.py	vnx-dev	1	frozen_migration	Python-embedded QI migration step (v10-v29) that stamps the vnx-dev sentinel; for a non-vnx-dev pid run_qi_three_phase_migration re-stamps and drops it at the end of bootstrap	
-c43e3f9fb39d41a1	scripts/receipt_query.py	vnx-dev	1	te_repareren	COHORT_PROJECTS lists the operator's own five projects as the default cohort	AG-5
+f5825482a622bcd8	scripts/receipt_query.py	vnx-dev	1	te_repareren	COHORT_PROJECTS lists the operator's own five projects as the default cohort	AG-5
 00edc6fedfc34f4d	scripts/runtime_coordination_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 4dbb6e2ef184aa0b	scripts/runtime_coordination_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 8d4c5d894d779e6c	scripts/runtime_coordination_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
@@ -235,7 +234,7 @@ ea19c0f8ca901b91	install-central.sh	vnx-dev	1	legacy_tenant_reader	Comment expla
 e401c50c61a98d4b	schemas/migrations/0010_add_project_id.sql	vnx-dev	1	frozen_migration	0010_add_project_id.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
 9aafc27ebf0e0fb7	schemas/migrations/0024_tracks_tenant_scoping.sql	vnx-dev	1	frozen_migration	0024_tracks_tenant_scoping.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
 6492addad58fc25a	schemas/migrations/0031_runtime_tenant_fk_repair.sql	vnx-dev	1	frozen_migration	0031_runtime_tenant_fk_repair.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
-f2836b6e3bc8a244	schemas/migrations/0034_runtime_project_id_completion.sql	vnx-dev	1	frozen_migration	0034_runtime_project_id_completion.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
+261bd1288b53ac39	schemas/migrations/0034_runtime_project_id_completion.sql	vnx-dev	1	frozen_migration	0034_runtime_project_id_completion.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
 9146606d89a9fef2	scripts/aggregator/build_central_view.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 0c4fc19ab98322aa	scripts/audit_chain.py	vnx-dev	2	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 2a1b70d4970bb631	scripts/audit_chain.py	vnx-dev	2	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
@@ -248,7 +247,6 @@ d32b5ada0dcf4ead	scripts/audit_chain.py	vnx-dev	1	te_repareren	Usage example or 
 2e57000759beb4db	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 4d0b50149884c53f	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 cca4a990de667e9b	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-b245c8afeca37bd9	scripts/check_installer_no_template_leak.sh	vincentvandeth	1	legacy_tenant_reader	Deny-list of the installer leak check: the operator's home path is the pattern the check refuses in shipped files	
 5ce83b231e0a3cf2	scripts/ci/xdist_expected_skips.txt	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 31a5abd6a742573b	scripts/cli/vnx_status.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 389d822d936a9fed	scripts/control_centre_projects.yaml.example	vnx-dev	1	te_repareren	Example project list names the operator's project vnx-dev instead of a placeholder id	AG-1
@@ -292,10 +290,9 @@ c1f1fa66037f4d47	scripts/lib/guard_check.py	vnx-dev	1	te_repareren	Hook guard id
 2df08ff34110214a	scripts/lib/hook_coverage.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 4a3dc714d70254b0	scripts/lib/hook_coverage.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 243ac6452cf3f704	scripts/lib/migrations/apply_0020.py	vnx-dev	1	frozen_migration	Docstring of a migration runner naming the vnx-dev rows it bootstraps or measured; prose	
-42157072f0127760	scripts/lib/migrations/apply_0034.py	vnx-dev	1	frozen_migration	Docstring of a migration runner naming the vnx-dev rows it bootstraps or measured; prose	
+1c4674f076b80ba2	scripts/lib/migrations/apply_0034.py	vnx-dev	1	frozen_migration	Docstring of a migration runner naming the vnx-dev rows it bootstraps or measured; prose	
 0524ff4b811e8939	scripts/lib/operator_queue_dream_analyzer.py	vnx-dev	1	te_repareren	Fleet routing of the dream analyzer labels and opens points in the vnx-dev ledger, the fabric source project	AG-5
 3558737bf1f8ce11	scripts/lib/operator_queue_dream_analyzer.py	vnx-dev	1	te_repareren	Fleet routing of the dream analyzer labels and opens points in the vnx-dev ledger, the fabric source project	AG-5
-179943baf5316da7	scripts/lib/operator_steering_source.py	salesminds	1	legacy_tenant_reader	Deny-list of project slug parts the steering source never reads; the operator account name is the pattern it excludes	
 22cf1a54c136a06b	scripts/lib/project_id_migration.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 9a82b091f668cf21	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 f1a53801c6172a31	scripts/lib/project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	

@@ -56,7 +56,7 @@ _BEHIND_CLONE_TIMEOUT_SECONDS = 60
 # machine is expected to live under.
 #
 # Depth 8 is not arbitrary: the OI-1379 incident pin itself
-# (~/Desktop/BUSINESS/clients/vincent/pacompany/build/pa-engine/.vnx-version)
+# (~/Desktop/BUSINESS/clients/vincent/client-a/build/pa-engine/.vnx-version)
 # sits 7 directory levels below $HOME. A shallower default would silently miss
 # the exact case this source exists to catch.
 DEFAULT_PIN_SCAN_MAX_DEPTH = 8

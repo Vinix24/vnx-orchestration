@@ -111,7 +111,7 @@ DEFAULT_DIGEST_WINDOW = "24h"
 DEFAULT_RECONCILE_MAX_AGE_DAYS = 7.0
 # ADR-056 section Periode en noemer: fixed before any measurement; the end is exclusive.
 COHORT_SINCE, COHORT_UNTIL = "2026-10-30T00:00:00Z", "2026-11-09T00:00:00Z"
-COHORT_PROJECTS = ("vnx-dev", "seocrawler", "mission-control", "sales-copilot", "pacompany")
+COHORT_PROJECTS = ("vnx-dev", "seocrawler", "mission-control", "sales-copilot", "client-a")
 
 _open_items_manager_cache: Optional[Any] = None
 

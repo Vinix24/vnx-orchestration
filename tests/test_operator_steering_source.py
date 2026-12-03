@@ -105,9 +105,19 @@ def test_nothing_is_read_before_a_binding_exists(env):
     assert result.state == "ok" and seen == [("s1.jsonl", "prompt\n")]
 
 
-@pytest.mark.parametrize("slug", ["clients-x", "My-Business", "-salesminds-app", "a/b", ".."])
+@pytest.mark.parametrize("slug", ["clients-x", "My-Business", "a/b", ".."])
 def test_bind_refuses_client_and_business_slugs(env, slug):
     state, projects, _ = env
+    with pytest.raises(src.BindingError):
+        src.bind(state, projects, [slug], projects / SLUG / "memory")
+    assert not (state / src.BINDING_FILE).exists()
+
+
+@pytest.mark.parametrize("slug", ["-Users-x-Desktop-Business-clients-client-b-app",
+                                  "-Users-x-Desktop-BUSINESS-clients-anything"])
+def test_bind_refuses_any_project_under_business_clients(env, slug):
+    state, projects, _ = env
+    (projects / slug).mkdir()
     with pytest.raises(src.BindingError):
         src.bind(state, projects, [slug], projects / SLUG / "memory")
     assert not (state / src.BINDING_FILE).exists()

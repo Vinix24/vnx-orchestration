@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -29,9 +30,17 @@ CHECKER_SH = REPO_ROOT / "scripts" / "check_installer_no_template_leak.sh"
 # Paths that must never appear hardcoded in shipped template files.
 # These are developer-machine-specific strings.
 HARDCODED_DEVELOPER_PATHS = [
-    "/Users/vincentvandeth",
     "vincent-vd",          # personal operator_id used as default in example files
 ]
+
+# Any absolute home path is a leak; documentation keeps to these placeholder names.
+# Mirrors HOME_PATH_REGEX and PLACEHOLDER_HOME_REGEX in the checker script.
+HOME_PATH_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
+PLACEHOLDER_HOMES = {"x", "you", "me", "alice", "operator", "user", "example", "Shared", "..."}
+
+
+def _home_path_leaks(content: str) -> list[str]:
+    return [m.group(0) for m in HOME_PATH_RE.finditer(content) if m.group(1) not in PLACEHOLDER_HOMES]
 
 # File extensions to check in source/install dirs.
 TEXT_EXTENSIONS = {
@@ -119,7 +128,7 @@ class TestSourceFilesHaveNoHardcodedPaths:
     """Shipped source files must not contain developer-machine-specific paths."""
 
     def test_no_developer_paths_in_shipped_sources(self):
-        """No hardcoded /Users/vincentvandeth or developer-specific IDs in source."""
+        """No absolute home path or developer-specific ID in source."""
         violations: list[str] = []
 
         for rel_dir in SHIPPED_SOURCE_DIRS:
@@ -130,6 +139,8 @@ class TestSourceFilesHaveNoHardcodedPaths:
                     if pattern in content:
                         rel = f.relative_to(REPO_ROOT)
                         violations.append(f"{rel}: contains '{pattern}'")
+                for leak in _home_path_leaks(content):
+                    violations.append(f"{f.relative_to(REPO_ROOT)}: contains '{leak}'")
 
         assert not violations, (
             "Developer machine paths found in shipped source files — "
@@ -187,7 +198,7 @@ class TestInstallerOutputIsClean:
         return target / ".vnx"
 
     def test_no_developer_username_in_installed_files(self, installed_dir):
-        """No /Users/vincentvandeth or developer-specific IDs in installed output."""
+        """No absolute home path or developer-specific ID in installed output."""
         violations: list[str] = []
         for f in _text_files_in(installed_dir):
             content = _read_safe(f)
@@ -195,6 +206,8 @@ class TestInstallerOutputIsClean:
                 if pattern in content:
                     rel = f.relative_to(installed_dir)
                     violations.append(f".vnx/{rel}: contains '{pattern}'")
+            for leak in _home_path_leaks(content):
+                violations.append(f".vnx/{f.relative_to(installed_dir)}: contains '{leak}'")
 
         assert not violations, (
             "Developer machine paths leaked into installed output:\n"
@@ -239,6 +252,11 @@ class TestInstallerOutputIsClean:
                 "{{USER_HOME}} substitution may not have reached this file."
             )
 
+    def test_checker_passes_the_clean_installer_output(self, installed_dir):
+        result = subprocess.run(["bash", str(CHECKER_SH), str(installed_dir)],
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout[-2000:]
+
     def test_no_users_prefix_on_linux_ci(self, installed_dir):
         """On Linux CI (non-macOS), no /Users/ prefix should appear in installed files.
 
@@ -265,6 +283,30 @@ class TestInstallerOutputIsClean:
 # ---------------------------------------------------------------------------
 # R2 regression tests — shell injection + sed escaping (PR-WAVE2A-6 R2)
 # ---------------------------------------------------------------------------
+
+class TestCheckerCatchesPlantedHomePath:
+    """The checker refuses any absolute home path, not one operator's path."""
+
+    @pytest.mark.parametrize("planted", ["/Users/someone/project", "/home/someone/.config"])
+    def test_planted_home_path_is_caught(self, tmp_path, planted):
+        (tmp_path / "conf.json").write_text(f'{{"root": "{planted}/a"}}')
+        result = subprocess.run(["bash", str(CHECKER_SH), str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 1, result.stdout
+        assert "home-path" in result.stdout
+
+    def test_placeholder_home_path_passes(self, tmp_path):
+        (tmp_path / "doc.md").write_text("Example: /Users/x/project and /home/you/.vnx\n")
+        result = subprocess.run(["bash", str(CHECKER_SH), str(tmp_path)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout
+
+    @pytest.mark.parametrize("planted, leaks", [
+        ("/Users/someone/a", ["/Users/someone/"]),
+        ("/home/runner/a", ["/home/runner/"]),
+        ("/Users/x/a /Users/Shared/b", []),
+    ])
+    def test_home_path_leaks_matches_the_checker(self, planted, leaks):
+        assert _home_path_leaks(planted) == leaks
+
 
 class TestInstallerR2Security:
     """Regression tests for the R2 codex findings:

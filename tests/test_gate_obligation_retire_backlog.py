@@ -465,7 +465,7 @@ def test_assert_repos_consistent_refuses_mismatched_repos(monkeypatch, tmp_path)
 
 def test_assert_repos_consistent_refuses_non_git_project_root(monkeypatch, tmp_path):
     """OI-1795 second cause: --project-root is not a git repo at all (measured
-    on ~/Desktop/BUSINESS/clients/vincent/pacompany). ``git ls-remote``
+    on ~/Desktop/BUSINESS/clients/vincent/client-a). ``git ls-remote``
     returns nothing and every branch reads as gone, which would retire every
     obligation with ``no_pr_branch_gone``. A missing origin is a loud refusal,
     not a silent empty branch set."""
@@ -525,17 +525,17 @@ def test_main_refuses_hard_on_repo_mismatch(monkeypatch, tmp_path, capsys):
 
 
 def test_main_refuses_hard_when_project_root_not_a_repo(monkeypatch, tmp_path, capsys):
-    """The non-git --project-root case (pacompany) refuses at the CLI too,
+    """The non-git --project-root case (client-a) refuses at the CLI too,
     before any PR fetch, so no obligation is retired with a fabricated
     reason."""
     state_dir = _make_state_dir(tmp_path)
     register_obligation(
-        state_dir, dispatch_id="20260920-nongit-victim", gate="codex_gate", project_id="pacompany",
+        state_dir, dispatch_id="20260920-nongit-victim", gate="codex_gate", project_id="client-a",
     )
 
     monkeypatch.setattr(
         backlog, "_resolve_github_owner_repo",
-        lambda state_dir_arg: "Vinix24/pacompany-engine",
+        lambda state_dir_arg: "Vinix24/client-a-engine",
     )
     monkeypatch.setattr(backlog, "_git_remote_origin", lambda root: None)
     monkeypatch.setattr(backlog, "fetch_prs", lambda *a, **k: [])

@@ -23,9 +23,13 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Hardcoded developer machine paths
 FORBIDDEN_PATTERNS=(
-    "/Users/vincentvandeth"
     "vincent-vd"
 )
+
+# Any absolute home path (/Users/<name>/ or /home/<name>/) is a leak, except
+# the generic placeholder names that documentation uses on purpose.
+HOME_PATH_REGEX='/(Users|home)/[A-Za-z0-9._-]+/'
+PLACEHOLDER_HOME_REGEX='^/(Users|home)/(x|you|me|alice|operator|user|example|Shared|\.\.\.)/$'
 
 # Install-time placeholders that must be substituted
 PLACEHOLDER_PATTERNS=(
@@ -93,6 +97,16 @@ echo "── Checking forbidden developer paths ──"
 for pattern in "${FORBIDDEN_PATTERNS[@]}"; do
     scan_for_pattern "$INSTALLED_VNX_DIR" "$pattern" "developer-path"
 done
+
+echo "── Checking absolute home paths ──"
+while IFS= read -r -d '' file; do
+    [ "$(basename "$file")" = "check_installer_no_template_leak.sh" ] && continue
+    leak="$(grep -oE "$HOME_PATH_REGEX" "$file" 2>/dev/null | grep -vE "$PLACEHOLDER_HOME_REGEX" | head -1 || true)"
+    if [ -n "$leak" ]; then
+        echo "  VIOLATION [home-path]: .vnx/${file#"$INSTALLED_VNX_DIR"/} contains '$leak'"
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+done < <(find "$INSTALLED_VNX_DIR" -type f \( "${SCAN_EXT_ARGS[@]}" \) -print0 2>/dev/null)
 
 # Check unsubstituted placeholders
 echo "── Checking unsubstituted placeholders ──"

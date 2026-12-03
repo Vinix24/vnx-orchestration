@@ -26,7 +26,7 @@ BINDING_FILE = "steering_sources.json"
 LEDGER_FILE = "steering_sources.ndjson"
 LOCK_FILE = "steering_sources.lock"
 DEFAULT_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
-FORBIDDEN_SLUG_PARTS = ("clients", "business", "salesminds")
+FORBIDDEN_SLUG_PARTS = ("clients", "business")
 BASH_INPUT = "<bash-input>"
 SYSTEM_TAGS = (("<task-notification", "task_notification"), ("<system-reminder", "system_reminder"),
                ("<command-", "system_tag"), ("<local-command-", "system_tag"), ("<bash-", "system_tag"))

@@ -151,7 +151,7 @@ describe('the options', () => {
   test('carry no project id of the operator in the defaults', () => {
     const spelled = JSON.stringify(configOf({})).toLowerCase()
 
-    for (const parts of [['vnx', 'dev'], ['mission', 'control'], ['seocrawler', 'v2'], ['sales', 'copilot'], ['pacompany', 'engine']]) {
+    for (const parts of [['vnx', 'dev'], ['mission', 'control'], ['seocrawler', 'v2'], ['sales', 'copilot'], ['client-a', 'engine']]) {
       expect(spelled.includes(parts.join('-'))).toBe(false)
     }
   })

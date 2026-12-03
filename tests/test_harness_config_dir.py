@@ -120,12 +120,12 @@ def test_a1_deepseek_spawn_gets_managed_config_dir(data_dir, monkeypatch):
     assert env.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY") == "1"
     assert expected.is_dir()
     real = os.path.realpath(expected)
-    for root in (Path.home() / ".claude", Path.home() / ".claude-salesminds"):
-        assert not real.startswith(os.path.realpath(root))
+    # Neither ~/.claude nor any ~/.claude-<account> folder of the operator.
+    assert not real.startswith(os.path.join(os.path.realpath(Path.home()), ".claude"))
 
 
 def test_a2_glm_spawn_overrides_inherited_config_dir(data_dir, tmp_path, monkeypatch):
-    fake = tmp_path / "fake-claude-salesminds"
+    fake = tmp_path / "fake-claude-account-b"
     (fake / "skills").mkdir(parents=True)
     (fake / "CLAUDE.md").write_text("personal")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(fake))
@@ -143,7 +143,7 @@ def test_a3_child_env_for_deep_analyzer_is_managed(data_dir, tmp_path):
 def test_a3_deep_analyzer_run_uses_managed_dir(data_dir, tmp_path, monkeypatch):
     from conversation_analyzer.deep_analyzer import DeepAnalyzer
 
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude-salesminds"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude-account-b"))
     ok = MagicMock(returncode=0, stdout=json.dumps({"result": "fine"}), stderr="")
     with patch.object(DeepAnalyzer, "_deepseek_preflight",
                       return_value=MagicMock(status="ok")), \
@@ -369,9 +369,9 @@ def test_existing_settings_without_retention_gains_year_retention(data_dir):
 
 def test_dir_under_personal_config_fails_closed(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
-    (fake_home / ".claude-salesminds").mkdir(parents=True)
+    (fake_home / ".claude-account-b").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(fake_home))
-    d = fake_home / ".claude-salesminds" / "data"
+    d = fake_home / ".claude-account-b" / "data"
     d.mkdir()
     monkeypatch.setenv("VNX_DATA_DIR", str(d))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
@@ -402,11 +402,11 @@ def test_a7_claude_lane_passes_config_dir_through(tmp_path, monkeypatch):
         scrub_env_keys=frozenset()), monkeypatch)
     assert "CLAUDE_CONFIG_DIR" not in env
 
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude-salesminds"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / ".claude-account-b"))
     _, env, _ = _run(lambda: spawn_claude(
         prompt="x", model="sonnet", dispatch_id="d-c", terminal_id="T1",
         scrub_env_keys=frozenset()), monkeypatch)
-    assert env.get("CLAUDE_CONFIG_DIR") == str(tmp_path / ".claude-salesminds")
+    assert env.get("CLAUDE_CONFIG_DIR") == str(tmp_path / ".claude-account-b")
     assert not (tmp_path / "harness-config").exists()
 
 

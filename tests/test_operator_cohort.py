@@ -277,10 +277,10 @@ def test_all_projects_reports_per_project_without_aggregate(tmp_path):
     out = json.loads(proc.stdout)
     assert proc.returncode == 0, proc.stderr
     assert set(out) == {"projects"}
-    assert set(out["projects"]) == {"vnx-dev", "seocrawler", "mission-control", "sales-copilot", "pacompany"}
+    assert set(out["projects"]) == {"vnx-dev", "seocrawler", "mission-control", "sales-copilot", "client-a"}
     assert out["projects"]["mission-control"]["N"] == 1
     assert out["projects"]["vnx-dev"]["N"] == 0 and out["projects"]["vnx-dev"]["zero_rate"] is None
-    assert out["projects"]["pacompany"]["coverage"]["state"] == "no_data"
+    assert out["projects"]["client-a"]["coverage"]["state"] == "no_data"
 
 
 def test_unreadable_store_exits_nonzero_with_reason(tmp_path):

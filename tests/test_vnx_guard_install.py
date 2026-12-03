@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -106,7 +107,8 @@ def test_discovery_finds_the_default_account_and_every_claude_dash_account(home)
 
 def test_the_code_names_no_account():
     source = (REPO_ROOT / "scripts" / "lib" / "guard_install.py").read_text(encoding="utf-8")
-    assert "salesminds" not in source.lower()
+    # Only the generic ``.claude-*`` pattern: no named second account folder.
+    assert re.search(r"\.claude-[A-Za-z0-9]", source) is None
 
 
 # ── the entries ──────────────────────────────────────────────────────────────

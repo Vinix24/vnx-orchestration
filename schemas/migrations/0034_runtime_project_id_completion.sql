@@ -7,12 +7,12 @@
 --          coordination_db._RC_COMPOSITE_KEYS.
 --
 -- Measured before this migration (stores at user_version 33, 2026-10-15):
---   - vnx-dev, mission-control, seocrawler-v2, pacompany-engine: retry_budgets,
+--   - vnx-dev, mission-control, seocrawler-v2, client-a-engine: retry_budgets,
 --     retry_state, escalation_log, execution_targets, inbound_inbox,
 --     recommendations and recommendation_outcomes have no project_id;
 --   - sales-copilot: the seven have project_id TEXT NOT NULL without a default
 --     and composite natural keys (a rebuilt shape);
---   - every store but pacompany-engine misses ux_<table>_pid on
+--   - every store but client-a-engine misses ux_<table>_pid on
 --     coordination_events, incident_log and intelligence_injections, and every
 --     store misses it on worker_pool_membership (0015 runs before 0020 adds it).
 --

@@ -741,9 +741,9 @@ def test_explicit_session_id_wins(rig):
 def test_remote_control_follows_the_bridge_and_config_dir_is_carried(rig):
     _handoff(rig, HANDOFF_BASE)
     proc = _spawn(rig, env_extra={"CLAUDE_CODE_BRIDGE_SESSION_ID": "bridge-1",
-                                  "CLAUDE_CONFIG_DIR": "/Users/x/.claude-salesminds"})
+                                  "CLAUDE_CONFIG_DIR": "/Users/x/.claude-account-b"})
     assert proc.returncode == 0, proc.stderr
-    assert _launch(rig) == ("CLAUDE_CONFIG_DIR=/Users/x/.claude-salesminds "
+    assert _launch(rig) == ("CLAUDE_CONFIG_DIR=/Users/x/.claude-account-b "
                               "claude --model opus --remote-control VNX\\ ORCH")
 
 
@@ -1474,10 +1474,10 @@ def test_the_launch_line_keeps_config_dir_remote_control_and_cd_prefix(rig):
     t0 = _t0_folder(rig)
     _handoff(rig, HANDOFF_BASE)
     proc = _spawn(rig, env_extra={"CLAUDE_CODE_BRIDGE_SESSION_ID": "bridge-1",
-                                  "CLAUDE_CONFIG_DIR": "/Users/x/.claude-salesminds"})
+                                  "CLAUDE_CONFIG_DIR": "/Users/x/.claude-account-b"})
     assert proc.returncode == 0, proc.stderr
     assert _typed(rig)[0] == f"cd -- {t0}", "the folder step is its own plain line"
-    assert _launch(rig) == ("CLAUDE_CONFIG_DIR=/Users/x/.claude-salesminds "
+    assert _launch(rig) == ("CLAUDE_CONFIG_DIR=/Users/x/.claude-account-b "
                             "claude --model opus --remote-control VNX\\ ORCH")
 
 
@@ -1514,9 +1514,9 @@ def test_the_delivery_check_is_a_script_file_run_by_the_tmux_server(plain_spawn)
 
 def test_the_config_dir_of_the_transcript_search_follows_claude_config_dir(rig):
     _handoff(rig, HANDOFF_BASE)
-    assert _spawn(rig, env_extra={"CLAUDE_CONFIG_DIR": "/Users/x/.claude-salesminds"}).returncode == 0
+    assert _spawn(rig, env_extra={"CLAUDE_CONFIG_DIR": "/Users/x/.claude-account-b"}).returncode == 0
     body = (_run_dir(rig) / "delivery_job.sh").read_text(encoding="utf-8")
-    assert "--config-dir /Users/x/.claude-salesminds" in body
+    assert "--config-dir /Users/x/.claude-account-b" in body
 
 
 def test_without_a_transcript_in_time_the_old_window_stays_open_and_both_windows_say_so(plain_spawn):

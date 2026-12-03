@@ -1972,7 +1972,7 @@ class TestHeadlessIsolationGuard:
     """The door must never no-op on isolation=worktree for a lane it cannot
     structurally verify (currently: claude_headless).
 
-    Peer-measured 2026-08-12 (pacompany-engine, OI-1158): two headless
+    Peer-measured 2026-08-12 (client-a-engine, OI-1158): two headless
     dispatches, both staged with isolation:'worktree' in the spec, ended up
     sharing one tree with zero warning anywhere in the door. These tests must
     fail on pre-fix code (no _headless_isolation_guard, no warning surfaced

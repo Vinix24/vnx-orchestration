@@ -26,7 +26,7 @@ from test_operator_cohort import PROJECT, add_delivery, add_event, make_store  #
 
 SCRIPT = ROOT / "scripts" / "receipt_query.py"
 ADR = ROOT / "docs" / "governance" / "decisions" / "ADR-056-zelfstandigheid-meten.md"
-FIVE = {"vnx-dev", "seocrawler", "mission-control", "sales-copilot", "pacompany"}
+FIVE = {"vnx-dev", "seocrawler", "mission-control", "sales-copilot", "client-a"}
 
 
 def run(*args: str, home: Path) -> subprocess.CompletedProcess:
@@ -42,7 +42,7 @@ def store(tmp_path: Path):
     sd_mc = make_store(home / "mission-control" / "state", "mission-control")
     add_delivery(sd_mc, "dlv-0000000000b1", project="mission-control")
     add_event(sd_mc, "deliverable_promoted", "dlv-0000000000b1", "t0", project="mission-control")
-    make_store(home / "pacompany" / "state", "pacompany")
+    make_store(home / "client-a" / "state", "client-a")
     add_delivery(sd, "dlv-000000000001")
     add_event(sd, "deliverable_promoted", "dlv-000000000001", "t0")
     return home, sd
@@ -106,7 +106,7 @@ def test_marker_holds_every_field(store):
     assert marker["end_source"] == "dispatches.state"
     assert set(marker["coverage"]) == FIVE
     assert marker["coverage"]["mission-control"]["state"] == "uncovered"
-    assert marker["coverage"]["pacompany"]["state"] == "no_data"
+    assert marker["coverage"]["client-a"]["state"] == "no_data"
     assert re.fullmatch(r"[0-9a-f]{40}", marker["code_sha"]) and marker["written_at"].endswith("Z")
 
 

@@ -5,7 +5,7 @@ The drift. 0015's runtime partition gives project_id to retry_budgets,
 retry_state, escalation_log, execution_targets, inbound_inbox, recommendations
 and recommendation_outcomes. Stores that passed user_version 15 on another path
 never got that column on those seven (measured 2026-10-08/09 and 2026-10-15 on
-vnx-dev, mission-control, seocrawler-v2 and pacompany-engine, all at v33). The
+vnx-dev, mission-control, seocrawler-v2 and client-a-engine, all at v33). The
 sales-copilot store has it, in a rebuilt shape: NOT NULL without a default and
 composite natural keys. The ``ux_<table>_pid`` indexes of _RC_COMPOSITE_KEYS are
 missing on most stores, because 0015 creates them before 0020 adds
@@ -59,7 +59,7 @@ store: it then rebuilds the seven to composite natural keys with project_id
 NOT NULL and no default, and v1.7.1's INSERTs fail on NOT NULL (measured on tmp
 copies, 2026-10-15). A generic down cannot be correct for every shape: on the
 sales-copilot shape project_id is part of the composite natural keys, so DROP
-COLUMN refuses, and on fresh and pacompany-engine stores some
+COLUMN refuses, and on fresh and client-a-engine stores some
 ``ux_<table>_pid`` indexes predate 0034. The rollback path is the pre-0034
 backup of the store.
 

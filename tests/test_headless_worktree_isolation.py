@@ -330,7 +330,7 @@ class TestHeadlessWorktreeIsolation:
 
 
 class TestExecuteClaudeHeadlessIsolationBoundary:
-    """OI-1158 (peer-measured 2026-08-12, pacompany-engine): prove the
+    """OI-1158 (peer-measured 2026-08-12, client-a-engine): prove the
     isolation boundary through ``dispatch_cli._execute_claude_headless`` — the
     actual door entry point for the headless lane — not just
     ``run_envelope_headless_plan`` directly (Test 1 above already covers

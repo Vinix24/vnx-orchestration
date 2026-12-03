@@ -2,7 +2,7 @@
 
 glm-harness and deepseek-harness start a ``claude`` child against a redirected
 endpoint (Z.ai via OpenRouter, DeepSeek). Without a ``CLAUDE_CONFIG_DIR`` of its
-own the child inherits the operator's (``~/.claude`` or ``~/.claude-salesminds``)
+own the child inherits the operator's (``~/.claude`` or ``~/.claude-account-b``)
 and loads the user CLAUDE.md with its imports, the user memory and the personal
 skills, all of which then go to the provider.
 

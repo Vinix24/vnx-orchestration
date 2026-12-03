@@ -395,7 +395,7 @@ _HEADLESS_ISOLATION_WARNING = (
 def _headless_isolation_guard(plan: "ExecutionPlan") -> "Optional[str]":
     """Return a loud isolation-guarantee warning for a claude_headless plan.
 
-    OI-1158 (peer-measured 2026-08-12, pacompany-engine): two headless
+    OI-1158 (peer-measured 2026-08-12, client-a-engine): two headless
     dispatches, both staged with ``isolation: worktree`` in the spec, both
     ended up sharing the SAME tree — the project's own main checkout — on the
     branch of whichever dispatch fired first. The door printed nothing: the

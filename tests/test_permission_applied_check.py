@@ -50,7 +50,7 @@ def w(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("VNX_OVERRIDE_ACCOUNT_DIRS", raising=False)
-    monkeypatch.setenv("VNX_ACCOUNT_DIRS", '[{"map":"~/.claude-salesminds","slot":"sm"}]')
+    monkeypatch.setenv("VNX_ACCOUNT_DIRS", '[{"map":"~/.claude-account-b","slot":"sm"}]')
     ns = SimpleNamespace(repo=repo, home=home, state=tmp_path / "state",
                          settings=write(repo / ".claude" / "settings.local.json", {"permissions": {"allow": ["Bash(ls)", RULE]}}))
     ns.pid = seed(ns)
@@ -105,8 +105,8 @@ def test_a_path_outside_scope_or_account_is_refused(w):
         refused(w, f"settings:{path}#{digest()}", "path")
     sm = seed(w, account="sm", scope="user")
     refused(w, f"settings:{other}#{digest()}", "path", sm)
-    write(w.home / ".claude-salesminds" / "settings.json", {"permissions": {"allow": [RULE]}})
-    assert apply(w, f"settings:~/.claude-salesminds/settings.json#{digest()}", sm)["applied_evidence"]["rule"] == RULE
+    write(w.home / ".claude-account-b" / "settings.json", {"permissions": {"allow": [RULE]}})
+    assert apply(w, f"settings:~/.claude-account-b/settings.json#{digest()}", sm)["applied_evidence"]["rule"] == RULE
     assert snap(other)[0][0] == json.dumps({"permissions": {"allow": [RULE]}}).encode()
 
 

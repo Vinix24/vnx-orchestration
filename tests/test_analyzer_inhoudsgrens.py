@@ -110,7 +110,7 @@ def world(tmp_path, monkeypatch):
     for d in (client_root / "acme", personal_root / "health", fabric, pa, other):
         d.mkdir(parents=True)
     (fabric / ".vnx-project-id").write_text("proj-a\n")
-    (pa / ".vnx-project-id").write_text("pacompany-engine\n")
+    (pa / ".vnx-project-id").write_text("client-a-engine\n")
     (other / ".vnx-project-id").write_text("other-proj\n")
 
     boundary_file = tmp_path / "content_boundary.json"
@@ -323,18 +323,18 @@ def test_a4_fabric_session_naming_a_client_path_never_reaches_deepseek(world):
 
 # --- A11 -------------------------------------------------------------------------------------
 
-def _grant_pacompany(world):
+def _grant_client_a(world):
     world["boundary_file"].write_text(json.dumps({
         "version": 1,
         "client_roots": [str(world["client"])],
         "personal_roots": [str(world["personal"])],
-        "client_project_ids": ["pacompany-engine"],
-        "provider_exceptions": {"pacompany-engine": ["deepseek"]},
+        "client_project_ids": ["client-a-engine"],
+        "provider_exceptions": {"client-a-engine": ["deepseek"]},
     }))
 
 
-def test_a11_pacompany_engine_may_use_deepseek_unless_the_summary_names_a_client_path(world):
-    _grant_pacompany(world)
+def test_a11_client_a_engine_may_use_deepseek_unless_the_summary_names_a_client_path(world):
+    _grant_client_a(world)
     _write_session(world["projects"], "-pa", "s-pa", cwd=world["pa"])
     _write_session(world["projects"], "-pa2", "s-pa-named", cwd=world["pa"],
                    texts=("start", f"look at {world['client']}/acme/spec.md"))
@@ -344,14 +344,14 @@ def test_a11_pacompany_engine_may_use_deepseek_unless_the_summary_names_a_client
     assert spies.sessions(spies.claude) == ["s-pa-named"]
     rows = _by_session(world["db"])
     assert rows["s-pa"].get("origin_class") == "client"
-    assert rows["s-pa"].get("origin_project_id") == "pacompany-engine"
+    assert rows["s-pa"].get("origin_project_id") == "client-a-engine"
 
 
-def test_a11_pacompany_cwd_inside_a_client_root_stays_claude_only(world):
-    _grant_pacompany(world)
+def test_a11_client_a_cwd_inside_a_client_root_stays_claude_only(world):
+    _grant_client_a(world)
     nested = world["client"] / "acme" / "build" / "pa-engine"
     nested.mkdir(parents=True)
-    (nested / ".vnx-project-id").write_text("pacompany-engine\n")
+    (nested / ".vnx-project-id").write_text("client-a-engine\n")
     _write_session(world["projects"], "-nested", "s-nested", cwd=nested)
     with Spies() as spies:
         _run(world)
@@ -360,7 +360,7 @@ def test_a11_pacompany_cwd_inside_a_client_root_stays_claude_only(world):
 
 
 def test_a11_the_exception_does_not_cover_another_client_project(world):
-    _grant_pacompany(world)
+    _grant_client_a(world)
     _write_session(world["projects"], "-acme", "s-acme", cwd=world["client"] / "acme")
     with Spies() as spies:
         _run(world)
@@ -899,8 +899,8 @@ def test_f6_each_exclusion_matters(world, monkeypatch, dropped, fallen):
     assert spies.sessions(spies.claude) == [fallen]
 
 
-def test_f7_pacompany_exception_does_not_cover_a_transcript_path(world):
-    _grant_pacompany(world)
+def test_f7_client_a_exception_does_not_cover_a_transcript_path(world):
+    _grant_client_a(world)
     texts = _many(45, 25, f"look at {world['client']}/acme/spec.md")
     _write_session(world["projects"], "-pa", "s-pa-mid", cwd=world["pa"], texts=texts)
     with Spies() as spies:

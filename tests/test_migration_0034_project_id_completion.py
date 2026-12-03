@@ -13,7 +13,7 @@ read-only copies of the real stores on 2026-10-15:
   - "vnx-dev": user_version 33, no project_id on the seven, no
     ``ux_<table>_pid`` on any table, and project_id NOT NULL without a default
     on the four tables outside the seven (vnx-dev, mission-control,
-    seocrawler-v2; pacompany-engine has the same seven);
+    seocrawler-v2; client-a-engine has the same seven);
   - "sales-copilot": the seven rebuilt with that store's verbatim DDL
     (tests/fixtures/migration_0034/), project_id NOT NULL without a default and
     part of composite natural keys; the four outside the seven as on vnx-dev;
@@ -210,7 +210,7 @@ def _rebuild_to_sales_copilot_shape(db: Path, pid: str) -> None:
 def _enforce_measured_tenant_shape(db: Path) -> None:
     """project_id NOT NULL without a default on the four tables outside the
     seven, as measured on vnx-dev, mission-control, seocrawler-v2,
-    pacompany-engine and sales-copilot: tenant stamping phase 3 left them so.
+    client-a-engine and sales-copilot: tenant stamping phase 3 left them so.
     The same phase 3 makes this fixture."""
     conn = sqlite3.connect(str(db))
     try:
@@ -654,7 +654,7 @@ _WRITER_CASES = [(shape, name) for shape in ("vnx-dev", "sales-copilot") for nam
 def _make_stamped_store(make_store, pid: str) -> Path:
     """The vnx-dev shape after 0034 and after the tenant stamping that
     ``vnx migrate`` runs (W1 phases 1-3). Measured on tmp copies of
-    mission-control, seocrawler-v2, pacompany-engine and website-vincentvandeth
+    mission-control, seocrawler-v2, client-a-engine and website-vincentvandeth
     (2026-10-15): it rebuilds the seven to composite natural keys with
     project_id NOT NULL and no default, the sales-copilot shape."""
     db = _make_store_and_migrate(make_store, "vnx-dev", pid)
