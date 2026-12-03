@@ -115,6 +115,19 @@ def test_t0_state_dispatch_worktree_follows_the_roots(proj, tmp_path, mode, name
     assert bts._has_dispatch_worktree(name, proj["repo"], tmp_path / "state") is expected
 
 
+def test_t0_state_claim_file_gives_true_with_location_refused(proj, tmp_path):
+    import build_t0_state as bts
+    from dispatch_worktree_isolation import claims_dir_for_state_dir
+
+    proj["mp"].setenv(KEY, f"{tmp_path}/gone/{{project}}")
+    state = tmp_path / "state"
+    state.mkdir()
+    claims = claims_dir_for_state_dir(state)
+    claims.mkdir(parents=True, exist_ok=True)
+    (claims / "claimed.json").write_text("{}")
+    assert bts._has_dispatch_worktree("claimed", proj["repo"], state) is True
+
+
 # --------------------------------------------------------------------------- doctor
 
 
