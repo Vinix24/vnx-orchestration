@@ -110,6 +110,12 @@ def _maybe_fetch(repo_root: Path, base_ref: str) -> None:
         )
 
 
+def _dispatch_worktree_path(root: Path, dispatch_id: str) -> Path:
+    import worktree_location  # deferred: keeps config_runtime off module load
+
+    return worktree_location.create_root_for(root) / f"dispatch-{dispatch_id}"
+
+
 def allocate(
     dispatch_id: str,
     *,
@@ -128,8 +134,7 @@ def allocate(
         )
 
     root = _resolve_repo_root(repo_root)
-    import worktree_location  # deferred: keeps config_runtime off module load
-    worktree_path = worktree_location.create_root_for(root) / f"dispatch-{dispatch_id}"
+    worktree_path = _dispatch_worktree_path(root, dispatch_id)
     worktree_path.parent.mkdir(parents=True, exist_ok=True)
 
     _maybe_fetch(root, base_ref)
