@@ -377,10 +377,9 @@ def emit_dispatch_receipt(
     stamped when provided.
 
     ``tool_call_count`` / ``tool_call_failures`` / ``tool_call_retries``:
-    receipt-quality PR-B2 — PreToolUse-hook signal counts for this dispatch,
-    aggregated by the caller via ``toolcall_signals.aggregate_toolcall_
-    signals``. Only stamped when provided (None omits the field — no signal
-    log means no observation, not "confirmed zero calls").
+    receipt-quality PR-B2 — tool-call counts for this dispatch, supplied by
+    the caller. Only stamped when provided (None omits the field — no
+    observation, not "confirmed zero calls").
 
     ``failure_reason`` / ``failure_class``: OI-866 failure classification —
     stamped when the dispatch failed so the receipt carries a distinguishable

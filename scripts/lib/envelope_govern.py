@@ -706,10 +706,6 @@ def _govern(
                 # role — a spec-bound skill is proven, or its absence reasoned.
                 _skill_app = _verify_skill_application(spec.instruction, {"skill": spec.skill}, _role)
 
-                # No signal dir exists any more (VNX_TMUX_SIGNAL_DIR deleted): the
-                # tool-call fields stay None and ReceiptV2 omits them.
-                _toolcall_signals: Dict[str, int] = {}
-
                 # ADR-005: the receipt's cost — from this attempt's ledger line on
                 # a harness builder run, else from the old event, emitted here
                 # before the receipt write.
@@ -729,7 +725,7 @@ def _govern(
                     effective_status=_effective_status, cost_usd=cost_usd, cost_source=cost_source,
                     run_ids=_run_ids, ledger_record=_ledger_record, report_path=report_path,
                     events_path=events_path, integrity=integrity, role=_role, role_app=_role_app,
-                    skill_app=_skill_app, toolcall_signals=_toolcall_signals, classification=_classification,
+                    skill_app=_skill_app, classification=_classification,
                     contract_warnings=_contract_warnings, lifecycle_v3=lifecycle_v3,
                 )
             except Exception as exc:
@@ -761,7 +757,7 @@ def _emit_govern_receipt(
     duration: float, cost_model: str, effective_status: str, cost_usd: Any, cost_source: Any,
     run_ids: Any, ledger_record: Optional[Dict[str, Any]], report_path: Optional[Path],
     events_path: Any, integrity: Optional[Any], role: Any, role_app: Any, skill_app: Any,
-    toolcall_signals: Dict[str, int], classification: Dict[str, Optional[str]],
+    classification: Dict[str, Optional[str]],
     contract_warnings: list, lifecycle_v3: bool,
 ) -> Optional[Path]:
     """The one ``emit_dispatch_receipt`` call of :func:`_govern`, on the values it resolved in order (R35 cut)."""
@@ -808,9 +804,6 @@ def _emit_govern_receipt(
         **skill_receipt_fields(skill_app),
         session_id=adapter_result.session_id,
         model_resolved=getattr(adapter_result, "model_resolved", None),
-        tool_call_count=toolcall_signals.get("tool_call_count"),
-        tool_call_failures=toolcall_signals.get("tool_call_failures"),
-        tool_call_retries=toolcall_signals.get("tool_call_retries"),
         deadline_seconds=spec.deadline_seconds,
         failure_reason=classification.get("failure_reason"),
         failure_class=classification.get("failure_class"),
