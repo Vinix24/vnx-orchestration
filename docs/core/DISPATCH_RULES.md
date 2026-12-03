@@ -245,6 +245,22 @@ cap, the takeover chain and the plan-gate seats.
 
 A profile key with three values (ADR-064 "De schakelaar", ADR-060 amendment): `full` (default: every round is a full review), `delta_shadow` (the full round decides, the shadow delta runs next to it and books in `review_gates/shadow/delta.ndjson`) and `delta` (the codex seat decides an eligible medium follow-up head with the delta round and runs no shadow; every other head stays a full round whose record names `full_review_reason`, and the second seat stays full). `review_scope.active_review_scope` reads it and answers `full` for an unset, empty, unknown or unreadable value and for a `delta` row without an approval id. The operator sets it as a `project_config` row through `config_store_db.set_config` with an approval id; writing `delta` is refused unless the DR-5 measurement over all shadow lines passes with a planted manifest, DR-7 is merged with its reconstruction test on `main`, and the latest `VNX CI` run on `main` concluded `success`; a check that cannot be made refuses. Rollback is the key on `full` or the row removed: the next request is a full review, no record is rewritten.
 
+### 2.6 The seven review invariants (T0 closure check, moved from the T0 role)
+
+All seven hold before a PR closes; any missing or mismatched surface blocks completion. The receipt converter and the merge door enforce them; this is the reviewer's checklist.
+
+| # | Invariant | Blocks on |
+|---|---|---|
+| 1 | Request record exists | `review_gates/requests/` |
+| 2 | Execution actively started (not just `queued`) | Runner confirmed or dispatch sent |
+| 3 | Result record exists | `review_gates/results/` |
+| 4 | `contract_hash` matches active review contract | Non-empty + matches |
+| 5 | `report_path` non-empty in result | Present in result payload |
+| 6 | Markdown report file exists | `$VNX_DATA_DIR/unified_reports/` |
+| 7 | Result JSON and report verdicts agree | No contradiction between the two |
+
+When result and report disagree it is an evidence failure, not a soft warning: do not close. The workflow-level `VNX CI` conclusion for the exact PR head is checked by the merge door (§2.1); `gh pr checks` lists jobs while the workflow can still conclude `failure` (merges on 2026-05-06/07 missed exactly that).
+
 ## 3. PR size + iteration caps
 
 - Target **300–450 changed lines** (tests included); **hard cap 450**, and **300 or less** on security, permission and auth paths (operator decision 2026-11-09, measured on 67 merges of 2026-11-08: 150–300 lines 0.8 h and 1.23 review rounds, 300–450 lines 0.6 h and 1.33 rounds, above 450 lines 1.5 h and 2.89 rounds). Serially dependent changes on the same files are bundled into one PR; independent PRs stay separate. In code, `check_pr_size` warns above 450 (GO, "large but not blocking") and holds above 600; above 450 split via track_dependencies. Exceptions (no cap): auto-generated migration SQL, single-bug-class test surface, mechanical renames. Put the LOC budget in the dispatch instruction.
@@ -460,6 +476,18 @@ python3 scripts/receipt_query.py open-outcomes --state-dir <state-dir> --json
 - The tmux pane push is deleted (config-een-oppervlak N11): `rp_delivery.sh` keeps only the write-first outbox (`send_receipt_to_t0`, `_retry_pending_receipts`), and the ledger line lands regardless.
 
 See also: `docs/operations/RECEIPT_PIPELINE.md` (pipeline mechanics), ADR-035 §5 (query interface), §6.4 (`oi_pending` lifecycle + escalation).
+
+### 13.1 `live_work` in `t0_index.json` (moved from the T0 role)
+
+What is running now is `live_work`, not the terminals and not `active_work` (both are gone from the index: the headless lane uses no terminals and never writes `dispatches/active/`). It reads this project's `dispatches` rows in an in-flight state (`claimed`, `delivering`, `accepted`, `running`, derived from the state machine) and probes each dispatch's occupancy flock:
+
+- `live`: the flock is held, however long the run already takes.
+- `stale`: in flight, no held flock, older than the 2-minute run-up. A zombie row, not a worker.
+- `starting`: no flock yet, younger than the run-up.
+- `unmeasured`: in flight, but the flock probe itself raised (the index lists the ids; the `lock` field in `t0_state.json` says why). A measurement failure, never "nothing running"; `vnx status` lists it.
+- `available: false` with a `reason`: the read failed or a precondition is missing. A lock or a corrupt DB also puts `system_health` on degraded. Never read it as "nothing running".
+
+Open PRs are linked to their dispatch through the branch `dispatch/<id>`. `queue.pending` counts staged spec bundles (`pending/<id>/dispatch-spec.json`) and `pending/<id>.md` files (still moved there by `queue_auto_accept.sh`), one per id.
 
 ## 14. `contract_invalid` — meaning and consequences (OI-1638)
 

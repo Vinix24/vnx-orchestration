@@ -8,7 +8,7 @@ allowed-tools: [Read, Grep, Glob, Bash]
 
 How the fabric works, as runbooks. This is lookup, not judgment — the `t0-orchestrator` skill owns orchestration decisions; `vnx-manager` owns infra maintenance. When a T0 rediscovers the same mechanism a third time, it belongs here.
 
-Master-rule (see `role-orchestrator.md`): project files describe the project; the fabric describes itself. Fabric mechanism lives in the canonical role and here, never copied into a consumer's `CLAUDE.md`.
+Master-rule ("File-layout discipline" below): project files describe the project; the fabric describes itself. Fabric mechanism lives in the canonical role and here, never copied into a consumer's `CLAUDE.md`.
 
 ## Runbook: state resolution
 
@@ -25,6 +25,16 @@ cat .vnx-data/state/t0_state.json | python3 -m json.tool   # SessionStart projec
 vnx fabric-audit           # store-hygiene: split-brain stores, per-project ledgers, hash-chain
 ```
 
+### T0 state files (moved from the T0 role)
+
+The SessionStart hook builds `t0_index.json` (cheap orientation) and `t0_state.json` (the compact snapshot behind it, held under 80 KB by a test) in the resolved central state dir. The snapshot holds terminals, queues, tracks, open items, live work, recent receipts, git context, system health and the open-PR queue. It carries no track list, no human-gate queue and no dispatch history: ask `vnx objective list|show`, `vnx deliverable list` and `scripts/receipt_query.py` (`by-dispatch`, `by-track`, `since`). Meaning of `live_work` and `open_outcomes`: `docs/core/DISPATCH_RULES.md` §13.
+
+Read-only sources, all relative to the central state dir (`VNX_STATE_DIR`), never to the cwd: `t0_index.json`, `t0_state.json` (refresh both with `scripts/build_t0_state.py`), `t0_recommendations.json`, `open_items_digest.json`, `review_gates/requests/`, `review_gates/results/`, and `$VNX_DATA_DIR/unified_reports/`. The plan source is the tracks DB (ADR-047; `scripts/planning_cli.py horizon queue`); the repo `FEATURE_PLAN.md` is a generated generic example.
+
+### Store (ADR-026)
+
+State is per project under `~/.vnx-data/<project_id>/` (dev repo = `vnx-dev`), resolved via `resolve_central_data_dir`. Repo-relative `.vnx-data/state/` paths in older docs are illustrative; the resolved central dir is the SSOT. The old shared `~/.vnx-data/state` store is frozen: do not write to it (`docs/governance/decisions/ADR-026-per-project-store-with-governance-federation.md`). Intelligence opt-in flags: `docs/operations/T0_RUNBOOKS.md` §6.
+
 ## Runbook: the single-entry dispatch door
 
 Every dispatch goes through the one door, which decides the lane. Calling a lane script directly is a side door.
@@ -38,6 +48,13 @@ vnx dispatch <pending-id>          # the door; decides lane, runs phantom-guard
 - Rollback to legacy routing: `VNX_DISPATCH_LEGACY=1` (per terminal).
 - Autonomous staging flow (no template): track → central `stage_spec_bundle` → dry-run → fire → post-merge `link-pr`. Full rule: `docs/core/DISPATCH_RULES.md` (§12 for autonomous).
 - No Claude Code subagents (Task tool) for dispatch work — governed lanes only.
+- **Source vs. consumer:** `bin/vnx dispatch <id>` is the fabric source repo's form. A pip-installed consumer (no `bin/`) uses `vnx dispatch-agent --agent <name>`, which routes through the same `deliver_via_door` bridge; `vnx pool` replaces `bin/vnx pool`.
+- **The headless lane, dated:** opened 2026-08-11 (dispatch-20260811c-b), default since A2 on 2026-08-26, the only claude lane since 2026-09-18. `--allow-headless` + `--headless-reason` add one audit line (`HEADLESS lane opted-in`) and change nothing else, so `allow_headless=False` in a staged spec means "no opt-in stated", not "not headless" (on 17/18-09 such specs were mistaken for tmux dispatches). The `claude-headless` constraint is `audit_severity: warn` in `provider_constraints.yaml`: it blocks nothing and keeps the lane visible in the audit trail.
+- **Claude build-worker gate:** `provider=claude` for a build-worker needs `VNX_OVERRIDE_WORKER_CLAUDE=1` plus an audit reason in `VNX_OVERRIDE_WORKER_CLAUDE_REASON`; track `worker-provider-free-choice` aims to remove that lock.
+
+### Elastic worker pool (ADR-018)
+
+`bin/vnx pool {status,scale,config,reap}`. Use the pool for several independent dispatches, burn-in or batch hardening, and role-scoped work; use a terminal pin (`subprocess_dispatch.py`) when terminal-specific state is required or for a single dispatch that benefits from prior-round context. The pool is additive: terminal routing keeps working. Full rule: `docs/governance/decisions/ADR-018-elastic-worker-pool.md`.
 
 ## Runbook: gate invocation
 
@@ -66,6 +83,14 @@ vnx horizon drift                   # advisory declared-vs-derived divergence
 - `bin/vnx` exposes the same verbs under the older `objective` name (`bin/vnx objective list`). pip `vnx` uses `horizon`.
 - A track is `done` when reconcile confirms its PR merged. Done tracks stay in their band + the ledger; `list` hides them by default so a reconciled-but-unarchived track does not read as live drift.
 - `VNX_AUTO_CLOSE` gates whether the SessionStart tick auto-closes; when unset, reconcile is manual.
+
+### Horizon object model, rollup and seeding (moved from the T0 role)
+
+- `ROADMAP.yaml` is the authored input (human-only). Tracks are its queryable projection, seeded by `scripts/seed_tracks_from_roadmap.py` (idempotent, dry-run by default, `--apply` writes). The planning kanban lives at `/operator/planning`.
+- OBJECTIVE = a roadmap feature, one track row, horizon now|next|later. Each maps to DISPATCH, the execution leaf (`output_ref`/`output_kind`: pr|post|deal|doc), which produces output + receipt.
+- DELIVERABLE = a proposed dispatch, created with `vnx deliverable add --objective X --output-kind ... --title "..."`. An ISSUE/OI is separate (open-items plane, not a deliverable).
+- Human gate: a deliverable stays `proposed` until `vnx deliverable promote <id>` (proposed -> ready); an unpromoted deliverable is not dispatchable. T0 proposes, the human promotes; T0 promotes itself only on a track with `autonomous_promotion_eligible` and a VERIFIED plan-gate grant (ADR-056).
+- Rollup (advisory): `scripts/lib/track_reconciler.py` computes `tracks.derived_status` from merged PRs and receipts. It never writes `ROADMAP.yaml` or the authoritative phase; T0 surfaces declared-vs-derived divergence as a planning signal.
 
 ## Runbook: the plan-first gate (panel)
 
@@ -102,10 +127,29 @@ A T0 rotates at 500K context (`scripts/hooks/t0_context_guard.py:2-5`). Measurem
 - **The rotation**: `/build-log wrap` writes `daily-log/handoff.md` — numbered next steps, plus a `## Actief /goal` section with the directive and the remainder when a `/goal` is running (`docs/operations/T0_CONTEXT_ROTATION.md:331-350`; writer `scripts/lib/context_rotation.py:208`). Then `scripts/t0_rotate_spawn.sh` opens the successor in a new tmux window (`scripts/t0_rotate_spawn.sh:460`) in the T0 folder when that folder is healthy (`scripts/t0_rotate_spawn.sh:418-442`).
 - **A `/goal` directive longer than about 650 characters arrives as a pasted block after a rotation and is not executed (OI-2314).** The follow-up accepts only a real `<command-name>/goal</command-name>` user record; a prompt that carries the directive as pasted `<pasted_content>` text is no arrival (`scripts/lib/t0_rotation_delivery.py:181-187`; `docs/operations/T0_CONTEXT_ROTATION.md:593-595`). Keep the handed-over `/goal` under that length or the successor starts without a goal.
 
+## Runbook: stale leases
+
+The dispatcher fails closed on an expired-but-uncleaned lease in `runtime_coordination.db`. Before the first dispatch of a new feature chain on a pinned terminal, check each target terminal (paths resolve centrally; never hardcode `.vnx-data/` literals):
+
+```bash
+for T in T1 T2 T3; do
+  python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/runtime_core_cli.py" check-terminal --terminal $T --dispatch-id <new-dispatch-id>
+done
+# On lease_expired_not_cleaned: find the generation and release it
+sqlite3 "$VNX_STATE_DIR/runtime_coordination.db" "SELECT * FROM terminal_leases WHERE terminal_id='<T>';"
+python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/runtime_core_cli.py" release-on-failure --terminal <T> --dispatch-id <old-dispatch> --generation <gen> --reason "stale_lease_cleanup"
+```
+
+## Runbook: crash recovery and the role-file load check
+
+- Crash recovery (on demand): validate schema → repair stale leases → reconcile queue → check orphaned dispatches → check incidents. Full procedure: the t0-orchestrator playbook §7 and `docs/core/DISPATCH_RULES.md` §10.
+- Role-file load check: Claude Code finds `role-orchestrator.md` only by walking up from a cwd under `.claude/terminals/T0`. A tmux restart, `tmux-resurrect`/`continuum` auto-restore or a manual re-attach that drops the cwd to the project root silently loses the role (the session runs the generic project `CLAUDE.md`). `vnx start` self-heals a stale session on the next launch but never touches a live CLI. Check the fleet without disturbing anything: `bash "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/commands/t0_role_audit.sh"`.
+- File-layout discipline: a repo's `CLAUDE.md` and `project-context.md` cover only that repo (stack, domain, local conventions). How the fabric works lives in the canonical role and this skill and propagates via `vnx role sync`; a copied mechanism drifts the moment the fabric changes.
+
 ## Gotchas (the ones that repeatedly bite)
 
 - **Bash starts every call in the session's start folder, not where the last one ended:** the cwd resets after each call, and a T0 starts in `.claude/terminals/T0`, so write every command from `${VNX_HOME:-$(git rev-parse --show-toplevel)}` or an absolute path — never from a relative path.
-- **Do not "fix" that by moving the T0's start folder to the project root:** role-file discovery walks up from cwd, so a root start silently drops `role-orchestrator.md` with no error (`.claude/terminals/T0/role-orchestrator.md:137`); the rotation's start-folder logic is `scripts/t0_rotate_spawn.sh:418-442`.
+- **Do not "fix" that by moving the T0's start folder to the project root:** role-file discovery walks up from cwd, so a root start silently drops `role-orchestrator.md` with no error ("Runbook: crash recovery and the role-file load check" above); the rotation's start-folder logic is `scripts/t0_rotate_spawn.sh:418-442`.
 - **PATH-break in a bash loop:** do not run `head`/`cmp`/`git` right after `vnx` in the same loop iteration — split into separate calls.
 - **Dual-CLI:** the real `vnx` is the pip `vnx_cli` editable install (`vnx_cli/commands/*`), NOT the bash `bin/vnx` (`scripts/*`). Verify operator/cutover claims against `vnx_cli`, or you check the wrong code path. New commands go in BOTH.
 - **codex-cert:** a dead codex-gate is usually a macOS cert-revoke → Trash the binary; fix with `npm i -g @openai/codex@latest` (node v22). `glm-harness` needs the local proxy on :4141 (restart per session, not persistent).
