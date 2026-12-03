@@ -517,10 +517,9 @@ def _build_kimi_cmd(
     approval prompts without ``--yolo``/``--yes``/``-y`` — the model emits
     tool_call intent, nothing actually runs, and the dispatch comes back
     GATE-GREEN with zero real file edits (the fabrication bug this fixes).
-    ``--yolo`` here is the same posture as codex's default
-    ``--dangerously-bypass-approvals-and-sandbox``: the dispatch worktree
-    (``-w``, when supplied) bounds the blast radius exactly like codex's
-    isolated worktree cell. Never silent — ``spawn_kimi`` logs the effective
+    ``--yolo`` runs without a sandbox, which is why the door refuses kimi
+    as a builder (ADR-100 decision 5); the dispatch worktree (``-w``, when
+    supplied) is the only bound on the blast radius. Never silent — ``spawn_kimi`` logs the effective
     argv (and, when an event sink is wired, records it in the event stream so
     it lands in the receipt), and ``_finalize_kimi_result`` fails loud if the
     stream shows tool_calls with no corresponding worktree diff.
