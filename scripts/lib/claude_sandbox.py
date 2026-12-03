@@ -86,10 +86,7 @@ def _tmp_dir(dispatch_id: str) -> Optional[str]:
     import worktree_location
     from project_scope import resolve_stamp_project_id
 
-    try:
-        project_id = resolve_stamp_project_id() or ""
-    except Exception:  # vnx-silent-except: an empty id is refused by dispatch_tmp_dir when the root needs {project}
-        project_id = ""
+    project_id = resolve_stamp_project_id() or ""
     tmp = worktree_location.dispatch_tmp_dir(project_id, dispatch_id)
     return str(tmp.resolve()) if tmp else None
 

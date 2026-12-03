@@ -76,8 +76,9 @@ def test_dispatch_tmp_dir_joins_allow_write(worktree: Path, tmp_path: Path) -> N
     assert str(tmp.resolve()) in allow
 
 
-def test_unreadable_tmp_location_refuses(worktree: Path) -> None:
-    with patch("worktree_location.dispatch_tmp_dir", side_effect=RuntimeError("boom")):
+@pytest.mark.parametrize("target", ["worktree_location.dispatch_tmp_dir", "project_scope.resolve_stamp_project_id"])
+def test_unreadable_tmp_location_refuses(worktree: Path, target: str) -> None:
+    with patch(target, side_effect=RuntimeError("boom")):
         with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed"):
             build_sandbox(worktree, "d-1")
 
