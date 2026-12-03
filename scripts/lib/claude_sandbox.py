@@ -49,9 +49,10 @@ def preflight() -> None:
 
 def deny_read_paths(home: Optional[Path] = None) -> List[str]:
     home = Path(home) if home else Path.home()
-    # Every Claude config location in the home directory (accounts, ~/.claude.json), none named.
+    # Every Claude config location in the home directory (accounts via the glob). ~/.claude.json
+    # is named so it is denied before it exists too (a first login during the run).
     paths = [home / ".codex", home / ".config" / "gh", home / ".ssh", home / ".claude",
-             *home.glob(".claude*"), home / ".vnx-data", home / "Library" / "Keychains"]
+             home / ".claude.json", *home.glob(".claude*"), home / ".vnx-data", home / "Library" / "Keychains"]
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
         paths.append(Path(cfg).expanduser())

@@ -195,7 +195,10 @@ def run_claude_seat(
 
     A worktree that cannot be created raises (``create_dispatch_worktree`` fails
     loud, no fallback to the shared checkout), and gate_runner books that as a
-    lane failure. The VNX data-dir and deadline variables are pinned on this
+    lane failure. The seat starts in the Claude Code sandbox with the credential
+    deny rules; a host that cannot give it (``lane_unsandboxed``) refuses the
+    spawn, which is booked as a run that never started, with no unsandboxed
+    fallback. The VNX data-dir and deadline variables are pinned on this
     process for the run (:func:`_lane_env_pins`), so the adapter's event store,
     the worktree teardown and the cost ledger all resolve ``data_dir``.
     """
@@ -215,6 +218,7 @@ def run_claude_seat(
                 terminal_id=SEAT_TERMINAL, cwd=worktree, role=SEAT_ROLE,
                 total_deadline=float(deadline_seconds), scope_args=seat_scope_args(),
                 extra_env=seat_env_overlay(dispatch_id, base), scrub_env_keys=SUBSCRIPTION_SCRUB_KEYS,
+                sandbox=True,  # ADR-100 decision 1: sandboxed with the deny rules, or refused (lane_unsandboxed)
             )
         finally:
             _remove_seat_worktree(remove_dispatch_worktree, dispatch_id, root)
