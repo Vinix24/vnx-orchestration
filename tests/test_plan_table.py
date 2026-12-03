@@ -148,3 +148,37 @@ def test_map_label_title_and_id_helpers():
     assert not plan_table.title_matches_label("B4", "B4b: the door")
     assert plan_table.is_dlv_id("dlv-0123456789ab") and not plan_table.is_dlv_id("dlv-0123456789AB")
     assert not plan_table.is_dlv_id("B1")
+
+
+def test_split_cell_drops_empty_parts_and_strips():
+    assert plan_table._split_cell(" B1 , ,B2,") == ["B1", "B2"]
+    assert plan_table._split_cell("") == []
+
+
+def test_split_kind_marks_only_the_soft_suffix():
+    assert plan_table._split_kind("B4b (soft)") == ("B4b", "soft")
+    assert plan_table._split_kind("B4b") == ("B4b", "hard")
+    assert plan_table._split_kind("B4b (soft) x") == ("B4b (soft) x", "hard")
+
+
+def test_none_cell_accepts_a_marker_with_a_note():
+    assert plan_table._is_none_cell("geen (zie B1)")
+    assert plan_table._is_none_cell("-")
+    assert not plan_table._is_none_cell("B1")
+
+
+def test_label_helpers_match_whole_labels_only():
+    assert plan_table.is_dlv_id("dlv-0123456789ab")
+    assert not plan_table.is_dlv_id("dlv-0123456789abc")
+    assert not plan_table.is_dlv_id("")
+    assert plan_table.title_matches_label("B1", "B1: first")
+    assert plan_table.title_matches_label("B1", "B1 first")
+    assert not plan_table.title_matches_label("B1", "B10: other")
+    assert plan_table.map_label("B1", [("dlv-0123456789ab", "B1: first")]) == ("dlv-0123456789ab", "")
+    assert plan_table.map_label("B2", [("dlv-0123456789ab", "B1: first")]) == (None, "no deliverable titled B2")
+
+
+def test_parse_order_reads_hard_and_soft_parts():
+    assert plan_table._parse_order("B1, B2 (soft)", 3) == ([("B1", "hard"), ("B2", "soft")], None)
+    assert plan_table._parse_order("`B1`", 3) == ([("B1", "hard")], None)
+    assert plan_table._parse_order("not a label", 7) == ([], "unreadable order part 'not a label' at line 7")

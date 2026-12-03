@@ -155,3 +155,22 @@ def test_classify_is_deterministic_and_pure() -> None:
     first = osc.classify("Hoe ver zijn we met 1.9?")
     assert first == osc.classify("Hoe ver zijn we met 1.9?")
     assert isinstance(first, tuple)
+
+
+def test_normalize_text_drops_apostrophes_without_a_space() -> None:
+    assert osc.normalize_text("What's  THAT isn’t") == "whats that isnt"
+
+
+def test_question_mark_at_the_end_is_a_question() -> None:
+    assert osc.primary_class("Is dit klaar?") == "vraag"
+
+
+def test_classify_names_the_first_marker_per_class() -> None:
+    matches = osc.classify("Ga door, dat klopt niet")
+    assert [m.klasse for m in matches] == ["correctie", "vrijgave"]
+    assert matches[0].marker == "dat klopt niet" and matches[0].lang == "nl"
+
+
+def test_classify_ignores_input_that_is_not_text() -> None:
+    assert osc.classify(None) == ()  # type: ignore[arg-type]
+    assert osc.classify("   ") == ()

@@ -67,3 +67,19 @@ def test_tag_overlap_boosts_relevance_score():
     matched = _relevance_score(item, ["dispatch", "fix_bug"])
     unmatched = _relevance_score(item, ["benchmark"])
     assert matched > unmatched
+
+
+def test_derive_tags_scans_paths_beside_the_text():
+    assert "docs" in derive_tags("tidy", ["docs/readme.md"])
+    assert derive_tags("tidy", ["docs/readme.md"]) == derive_tags("tidy docs/readme.md")
+
+
+def test_validate_tags_keeps_order_and_drops_unknown():
+    assert validate_tags(["fts5", "bogus", "docs"]) == ["fts5", "docs"]
+    assert validate_tags(None) == []
+
+
+def test_derive_tags_is_deduplicated_and_in_facet_order():
+    tags = derive_tags("fix the dispatch lane door and the fail-closed guard")
+    assert len(tags) == len(set(tags))
+    assert tags.index("dispatch") < tags.index("fix_bug") < tags.index("fail_closed")

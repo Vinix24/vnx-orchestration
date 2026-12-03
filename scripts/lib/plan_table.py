@@ -22,6 +22,7 @@ _LABEL_RE = re.compile(r"^[A-Z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$")
 _DLV_RE = re.compile(r"dlv-[0-9a-f]{12}")
 _SEP_RE = re.compile(r"^:?-{3,}:?$")
 _NONE_WORDS = frozenset({"geen", "none", "-"})
+_SOFT_SUFFIX = " (soft)"
 
 @dataclass
 class Row:
@@ -42,13 +43,16 @@ class Table:
     order_header: Optional[str] = None
 
 def is_dlv_id(token: str) -> bool:
+    """True when *token* is exactly one deliverable id (``dlv-`` plus twelve hex digits)."""
     return bool(_DLV_RE.fullmatch(token or ""))
 
 def title_matches_label(label: str, title: str) -> bool:
+    """True when *title* starts with *label* followed by ``:`` or a space."""
     return bool(label and isinstance(title, str)
                 and (title.startswith(f"{label}:") or title.startswith(f"{label} ")))
 
 def map_label(label: str, deliverables: Sequence[Tuple[str, str]]) -> Tuple[Optional[str], str]:
+    """The one deliverable id titled *label*, else ``(None, reason)`` naming none or several."""
     if not label:
         return None, "no deliverable titled "
     matches = [dlv for dlv, title in deliverables if title_matches_label(label, title)]
@@ -83,47 +87,62 @@ def find_plan(track_id: str, repo_root: Path) -> Tuple[Optional[Path], str]:
     return (matches[0], "") if matches else (None, "no plan")
 
 def _strip(text: str) -> str:
+    """The cell text without backticks and surrounding whitespace; ``None`` reads as empty."""
     return (text or "").replace("`", "").strip()
 
 def _cells(line: str) -> List[str]:
+    """The stripped cells of one table line, without the outer pipes."""
     text = line.strip()
     text = text[1:] if text.startswith("|") else text
     text = text[:-1] if text.endswith("|") else text
     return [cell.strip() for cell in text.split("|")]
 
 def _is_row(line: str) -> bool:
+    """True when *line* is a table line (it starts with a pipe)."""
     return line.strip().startswith("|")
 
 def _is_separator(line: str) -> bool:
+    """True when every cell of the table line is a ``---`` separator cell."""
     return _is_row(line) and all(_SEP_RE.fullmatch(cell) for cell in _cells(line))
 
-def _parse_order(cell: str, line: int) -> Tuple[List[Tuple[str, str]], Optional[str]]:
-    raw = _strip(cell)
+def _split_cell(raw: str) -> List[str]:
+    """The non-empty, stripped comma-separated parts of one table cell."""
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _is_none_cell(raw: str) -> bool:
+    """True for an empty cell or a "none" marker, with or without a trailing note."""
     lowered = raw.lower()
-    if not raw or lowered in _NONE_WORDS or lowered.startswith(("geen (", "none (")):
+    return not raw or lowered in _NONE_WORDS or lowered.startswith(("geen", "none"))
+
+
+def _split_kind(part: str) -> Tuple[str, str]:
+    """Split ``B1 (soft)`` into ``("B1", "soft")``; any other part is a hard dependency."""
+    if part.endswith(_SOFT_SUFFIX):
+        return part[: -len(_SOFT_SUFFIX)].strip(), "soft"
+    return part, "hard"
+
+
+def _parse_order(cell: str, line: int) -> Tuple[Optional[List[Tuple[str, str]]], Optional[str]]:
+    raw = _strip(cell)
+    if _is_none_cell(raw):
         return [], None
     depends: List[Tuple[str, str]] = []
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        kind = "soft" if part.endswith(" (soft)") else "hard"
-        part = part[: -len(" (soft)")].strip() if kind == "soft" else part
-        if is_dlv_id(part) or _LABEL_RE.fullmatch(part):
-            depends.append((part, kind))
+    for part in _split_cell(raw):
+        token, kind = _split_kind(part)
+        if is_dlv_id(token) or _LABEL_RE.fullmatch(token):
+            depends.append((token, kind))
         else:
-            return [], f"unreadable order part {part!r} at line {line}"
-    return depends, None
+            return [], f"unreadable order part {token!r} at line {line}"
+    return depends or None, None
 
 def _parse_paths(cell: str, line: int) -> Tuple[Optional[List[str]], Optional[str]]:
+    """The relative paths of one cell, or ``(None, error)`` for a path that is not readable."""
     raw = _strip(cell)
     if not raw or raw.lower() in _NONE_WORDS:
         return None, None
     paths: List[str] = []
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
+    for part in _split_cell(raw):
         candidate = Path(part)
         if " " in part or candidate.is_absolute() or ".." in candidate.parts:
             return None, f"unreadable path {part!r} at line {line}"

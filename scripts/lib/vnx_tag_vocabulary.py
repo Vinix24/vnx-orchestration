@@ -69,15 +69,24 @@ VNX_COMPONENTS: FrozenSet[str] = frozenset(_COMPONENT_KEYWORDS)
 VNX_TAG_VOCABULARY: FrozenSet[str] = VNX_DOMAINS | VNX_INTENTS | VNX_COMPONENTS
 
 
-def derive_tags(text: Optional[str], paths: Optional[List[str]] = None) -> List[str]:
+def _haystack(text: Optional[str], paths: Optional[List[str]]) -> str:
+    """The lowercased text with the file paths appended, as one searchable string."""
+    haystack = (text or "").lower()
+    if paths:
+        haystack += " " + " ".join(str(p) for p in paths)
+    return haystack
+
+
+def derive_tags(text: Optional[str], paths: Optional[List[str]] = None) -> Optional[List[str]]:
     """Deterministically derive closed-vocabulary tags from free text + file paths.
 
     A keyword/path scan only — no LLM. Returns canonical tags (a subset of
     VNX_TAG_VOCABULARY), deduplicated, in facet order (domain, intent, component).
+    Returns None when neither text nor paths are given.
     """
-    haystack = (text or "").lower()
-    if paths:
-        haystack += " " + " ".join(str(p).lower() for p in paths)
+    haystack = _haystack(text, paths)
+    if text is None and not paths:
+        return None
     tags: List[str] = []
     for facet in _FACETS:
         for tag, keywords in facet.items():

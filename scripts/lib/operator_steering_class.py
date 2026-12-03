@@ -21,6 +21,9 @@ from dataclasses import dataclass
 
 UNCLASSIFIED = "ongeclassificeerd"
 
+_APOSTROPHES = re.compile(r"[\'’‘`]")
+_PUNCTUATION = re.compile(r"[^\w\s]")
+
 # Marker kinds.
 RAW_PREFIX = "raw_prefix"  # the stripped, lowercased raw text starts with the value
 PHRASE = "phrase"  # the value occurs as whole words in the normalised text
@@ -51,6 +54,7 @@ class ClassMatch:
 
 
 def _m(kind: str, lang: str, *values: str) -> tuple[Marker, ...]:
+    """One marker of *kind* and *lang* per value."""
     return tuple(Marker(kind, v, lang) for v in values)
 
 
@@ -123,16 +127,17 @@ def normalize_text(text: str) -> str:
     """Lowercase, fold diacritics, drop apostrophes, turn other punctuation into a space."""
     folded = unicodedata.normalize("NFKD", text).lower()
     folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
-    folded = re.sub(r"[\'’‘`]", "", folded)
-    folded = re.sub(r"[^\w\s]|_", " ", folded)
+    folded = _APOSTROPHES.sub("", folded)
+    folded = _PUNCTUATION.sub(" ", folded)
     return " ".join(folded.split())
 
 
 def _marker_hits(marker: Marker, raw: str, norm: str) -> bool:
+    """True when *marker* matches the raw (stripped, lowercased) or the normalised text."""
     if marker.kind == RAW_PREFIX:
         return raw.startswith(marker.value)
     if marker.kind == QUESTION_MARK:
-        return "?" in raw
+        return raw.endswith("?")
     if marker.kind == EXACT:
         return norm == marker.value
     padded = f" {norm} "
