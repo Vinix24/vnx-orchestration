@@ -228,11 +228,9 @@ def _git_repo(tmp_path: Path) -> Path:
     return local
 
 
-def _worker(data_dir: Path, repo_root: Optional[Path] = None,
-            sessions: Optional[List[str]] = None, **kwargs: Any):
-    """The unified sweep with the tmux listing pinned (no real tmux in a test)."""
-    return osweep.sweep(repo_root=repo_root, data_dir=data_dir, project_id=PROJECT,
-                        list_sessions=lambda: sessions or [], **kwargs)
+def _worker(data_dir: Path, repo_root: Optional[Path] = None, **kwargs: Any):
+    """The unified sweep over the pinned store."""
+    return osweep.sweep(repo_root=repo_root, data_dir=data_dir, project_id=PROJECT, **kwargs)
 
 
 def _crash(data_dir: Path, state_dir: Path, *, dead: bool = True, **kwargs: Any):
@@ -421,72 +419,6 @@ def test_kind_2_legacy_worktrees_are_unchanged(
     else:
         assert str(handle.path) in result.worktrees_skipped_live
         assert handle.path.is_dir()
-
-
-# ---------------------------------------------------------------------------
-# 4. orphan_sweep kind 1b: only an end line proves a v3 dispatch completed
-# ---------------------------------------------------------------------------
-
-def test_kind_1b_counts_a_v3_dispatch_with_an_end_line_as_completed(
-        data_dir: Path, state_dir: Path, spec_file: Path, tmp_path: Path) -> None:
-    _register(data_dir, "dispatch_created", "d-v3-done")
-    _v3(state_dir, spec_file, "d-v3-done", end_state="completed")
-    killed: List[str] = []
-
-    result = _worker(data_dir, tmp_path / "repo", sessions=["vnx-d-v3-done"],
-                     probe_liveness=lambda session: True,
-                     kill_session=lambda session: (killed.append(session), True)[1],
-                     capture_pane=lambda session: "")
-
-    assert killed == ["vnx-d-v3-done"]
-    assert len(result.tmux_completed_orphans_killed) == 1
-    assert result.tmux_completed_orphans_killed[0]["reason"].startswith(
-        "ledger:dispatch_finished")
-
-
-def test_kind_1b_does_not_count_a_v3_start_without_an_end_as_completed(
-        data_dir: Path, state_dir: Path, spec_file: Path, probe: Dict[str, Any],
-        tmp_path: Path) -> None:
-    """The register calls it completed; the ledger shows a start without an end.
-    Not in flight is not the same as completed, so the session stays."""
-    _register(data_dir, "dispatch_completed", "d-v3-open")
-    _v3(state_dir, spec_file, "d-v3-open")
-    probe.update(occupancy="absent", door_clock=OTHER_CLOCK)
-    killed: List[str] = []
-
-    result = _worker(data_dir, tmp_path / "repo", sessions=["vnx-d-v3-open"],
-                     probe_liveness=lambda session: True,
-                     kill_session=lambda session: (killed.append(session), True)[1],
-                     capture_pane=lambda session: "")
-
-    assert killed == []
-    assert result.tmux_completed_orphans_killed == []
-    assert result.tmux_completed_orphans_preserved[0]["reason"] == "v3_dead_no_end"
-    assert "vnx-d-v3-open" in result.tmux_skipped_alive
-
-
-@pytest.mark.parametrize("event,killed", [
-    ("dispatch_completed", True),     # register proves it terminal
-    ("dispatch_created", False),      # known, no terminal outcome: preserved
-])
-def test_kind_1b_legacy_sessions_are_unchanged(
-        data_dir: Path, tmp_path: Path, event: str, killed: bool) -> None:
-    dispatch_id = "d-legacy-session"
-    _register(data_dir, event, dispatch_id)
-    killed_sessions: List[str] = []
-
-    result = _worker(data_dir, tmp_path / "repo", sessions=[f"vnx-{dispatch_id}"],
-                     probe_liveness=lambda session: True,
-                     kill_session=lambda session: (killed_sessions.append(session), True)[1],
-                     capture_pane=lambda session: "")
-
-    if killed:
-        assert killed_sessions == [f"vnx-{dispatch_id}"]
-        assert result.tmux_completed_orphans_killed[0]["reason"].startswith(
-            "register:dispatch_completed")
-    else:
-        assert killed_sessions == []
-        assert result.tmux_completed_orphans_preserved[0]["reason"] == "not_completed"
 
 
 # ---------------------------------------------------------------------------

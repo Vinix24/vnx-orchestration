@@ -1,0 +1,17 @@
+# D3 (dlv-1cb50247f59d)
+# P16: the tmux session kinds 1 and 1b out of orphan_sweep. Source:
+# claudedocs/2026-12-02-tmux-laag-inventaris/inventaris.md (P16).
+scripts/lib/orphan_sweep.py::_session_name
+scripts/lib/orphan_sweep.py::_run_tmux
+scripts/lib/orphan_sweep.py::_real_list_sessions
+scripts/lib/orphan_sweep.py::_real_probe_liveness
+scripts/lib/orphan_sweep.py::_real_kill_session
+scripts/lib/orphan_sweep.py::_real_capture_pane
+scripts/lib/orphan_sweep.py::_account_data_root
+scripts/lib/orphan_sweep.py::_enumerate_other_project_state_dirs
+scripts/lib/orphan_sweep.py::_resolve_cross_project_owner
+scripts/lib/orphan_sweep.py::_owner_tag
+scripts/lib/orphan_sweep.py::_evaluate_completed_orphan
+scripts/lib/orphan_sweep.py::_sweep_list_sessions
+scripts/lib/orphan_sweep.py::_sweep_tmux_sessions
+scripts/lib/orphan_sweep.py::_sweep_completed_candidate
