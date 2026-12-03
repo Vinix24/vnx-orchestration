@@ -496,7 +496,7 @@ def _resume_conversation(data: dict) -> dict:
         session_id=session_id,
         model=model,
         operator_cwd=operator_cwd,
-        worktree_roots=worktree_roots,
+        worktree_roots=model.worktree_roots,
         force=force,
     )
     return result.to_dict()

@@ -63,6 +63,7 @@ from vnx_cli._reexec import _read_pin
 # The single walk of the disk-scan protection source (OI-1379): a second
 # walker here would drift from what ``vnx update`` prunes against.
 from vnx_cli.commands.update import DEFAULT_PIN_SCAN_MAX_DEPTH, _iter_pin_files
+from worktree_discovery import discovery_roots
 
 VERDICT_UNREGISTERED = "unregistered"
 VERDICT_FABRIC = "fabric-source"
@@ -268,6 +269,24 @@ def _scan_root_rows(root: Path, registered: Dict[Path, str], taken: "set",
     return rows
 
 
+def _worktree_scan_roots(scan_roots: List[Path]) -> List[Path]:
+    """Discovery roots of this project that the explicit ``--scan-root`` list does not cover.
+
+    A worktree of a registered project that lives in a configured worktree root (ADR-101) is a pin
+    the audit has to see even when no ``--scan-root`` names that volume. Roots inside the project's
+    own ``.vnx-data`` stay out: the pin walk never descends into ``.vnx-data``, so the default root
+    was never part of this audit. Raises ``WorktreeLocationError`` (or the resolver's own error)
+    when the location cannot be resolved: the caller treats that as an unreadable input.
+    """
+    from project_root import resolve_project_root
+
+    project_root = resolve_project_root()
+    own_data = project_root / ".vnx-data"
+    explicit = [r for r in (_resolved(path) for path in scan_roots) if r is not None]
+    return [root for root in discovery_roots(project_root)
+            if not _under(root, own_data) and not any(_under(root, e) for e in explicit)]
+
+
 def _targets(args: argparse.Namespace) -> List[Dict[str, Any]]:
     if args.project_dir:
         entries: List[Any] = [{"name": p.name, "path": str(p)} for p in args.project_dir]
@@ -429,7 +448,18 @@ def _audit(args: argparse.Namespace, scan_roots: List[Path],
             registered[resolved] = name
         projects[name] = classify_project(root, store_root, current)
 
-    for scan_root in scan_roots:
+    all_scan_roots = list(scan_roots)
+    if scan_roots:
+        try:
+            all_scan_roots.extend(_worktree_scan_roots(scan_roots))
+        except Exception as exc:  # vnx-silent-except: surfaced as exit 2 with the reason in stderr and the beacon
+            print(f"fleet_pin_audit: worktree roots not resolvable: {exc}", file=sys.stderr)
+            details["reason"] = f"worktree roots not resolvable: {exc}"
+            details.update(_summary(projects, scan_roots, max_lag))
+            return 2, None, details
+        details["worktree_roots"] = [str(path) for path in all_scan_roots[len(scan_roots):]]
+
+    for scan_root in all_scan_roots:
         try:
             extra = _scan_root_rows(scan_root, registered, set(projects),
                                     store_root, current)

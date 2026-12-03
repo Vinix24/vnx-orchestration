@@ -99,10 +99,16 @@ def _detect_profile(project_path: Path) -> Optional[str]:
     Returns "coding_strict", "business_light", or None on detection failure.
     """
     try:
-        from folder_scope import resolve_scope
+        from folder_scope import resolve_scope, worktree_coding_roots
         from governance_profile_selector import GovernanceProfileEnum, select_profile
+        from worktree_discovery import main_checkout_of_worktree, project_id_of
 
         coding_roots = [str(project_path)] if (project_path / ".vnx").is_dir() else []
+        # A VNX project (or one of its worktrees) also owns the worktree roots; a business folder
+        # has no project, so no worktree location applies to it.
+        if (project_id_of(project_path) or main_checkout_of_worktree(project_path)
+                or (project_path / ".vnx").is_dir()):
+            coding_roots.extend(worktree_coding_roots(str(project_path)))
         scope = resolve_scope(str(project_path), coding_roots=coding_roots)
         if scope.is_business_scope():
             selection = select_profile(scope, requested=GovernanceProfileEnum.BUSINESS_LIGHT)

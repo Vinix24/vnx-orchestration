@@ -241,6 +241,20 @@ def resolve_scope(path: str, coding_roots: Optional[List[str]] = None) -> Folder
     return FolderScope(root=path, scope_type=ScopeType.BUSINESS_FOLDER)
 
 
+def worktree_coding_roots(repo_root: str) -> List[str]:
+    """Coding roots for the worktrees of *repo_root*: every discovery root of its project.
+
+    Worktrees of a project live in the create root and in every old root that still holds trees
+    (ADR-101); a path inside any of them is a coding worktree. Raises ``WorktreeLocationError``
+    when the location cannot be resolved: no silent fall-back to the repo default.
+    """
+    from pathlib import Path
+
+    from worktree_discovery import discovery_roots
+
+    return [str(root) for root in discovery_roots(Path(repo_root))]
+
+
 # ---------------------------------------------------------------------------
 # Context assembly
 # ---------------------------------------------------------------------------

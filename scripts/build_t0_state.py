@@ -345,8 +345,19 @@ def _has_dispatch_worktree(dispatch_id: str, project_root: Path, state_dir: Path
     from dispatch_worktree_isolation import (
         _dispatch_worktree_dir, _sanitize_dispatch_id, claims_dir_for_state_dir,
     )
-    claim = claims_dir_for_state_dir(state_dir) / f"{_sanitize_dispatch_id(dispatch_id)}.json"
-    return _dispatch_worktree_dir(project_root, dispatch_id).exists() or claim.exists()
+    safe_id = _sanitize_dispatch_id(dispatch_id)
+    claim = claims_dir_for_state_dir(state_dir) / f"{safe_id}.json"
+    if _dispatch_worktree_dir(project_root, dispatch_id).exists() or claim.exists():
+        return True
+    # The tree may live in any discovery root (create root or an old root that still holds trees).
+    from worktree_discovery import WorktreeLocationError, discovery_roots
+    try:
+        roots = discovery_roots(project_root)
+    except WorktreeLocationError as exc:
+        # Stale needs positive evidence of "no worktree"; an unresolvable location is not that.
+        log.warning("worktree location unresolved for %s: %s", dispatch_id, exc)
+        return True
+    return any((root / f"dispatch-{safe_id}").exists() for root in roots)
 
 
 def _build_stale_staged(

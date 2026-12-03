@@ -922,6 +922,73 @@ def _check_worktree_orphans(project_dir: Path) -> list[Check]:
     )]
 
 
+def _under_root(path: Path, root: Path) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path.absolute()
+    return resolved == root or root in resolved.parents
+
+
+def _check_worktree_roots(project_dir: Path, data_root: Path) -> list[Check]:
+    """Per old worktree root: how many worktrees and claims still lie in it (ADR-101, SV-3a).
+
+    An old root (a discovery root other than the create root) may only drop out of
+    ``discovery_roots`` when both counts are zero. A location that cannot be resolved, a failed
+    ``git worktree list`` and a claim that cannot be read are failures: an unmeasured root never
+    reads as an empty one.
+    """
+    def _result(status: str, detail: str) -> list[Check]:
+        return [Check(name="worktrees:roots", status=status, detail=detail)]
+
+    try:
+        _engine.ensure_engine_on_path()
+        from dispatch_worktree_isolation import claims_dir_for_state_dir
+        from worktree_discovery import WorktreeLocationError, discovery_roots
+    except Exception as exc:
+        return _result(FAIL, f"could not load the worktree location modules: {exc}")
+
+    try:
+        roots = discovery_roots(project_dir)
+    except WorktreeLocationError as exc:
+        return _result(FAIL, str(exc))
+    create_root, old_roots = roots[0], roots[1:]
+    if not old_roots:
+        return _result(PASS, f"create root {create_root}; no old root still holds worktrees or claims")
+
+    try:
+        output = subprocess.check_output(
+            ["git", "-C", str(project_dir), "worktree", "list", "--porcelain"],
+            stderr=subprocess.DEVNULL, text=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError) as exc:
+        return _result(FAIL, f"git worktree list failed, old roots not measured: {exc}")
+    worktree_paths = [Path(w["worktree"]) for w in _parse_worktree_porcelain(output) if w.get("worktree")]
+
+    claim_paths: list[Path] = []
+    claims_dir = claims_dir_for_state_dir(data_root / "state")
+    try:
+        claim_files = sorted(claims_dir.glob("*.json")) if claims_dir.is_dir() else []
+    except OSError as exc:
+        return _result(FAIL, f"claims dir {claims_dir} not readable: {exc}")
+    for claim_file in claim_files:
+        try:
+            claimed = json.loads(claim_file.read_text(encoding="utf-8")).get("worktree_path")
+        except (OSError, ValueError, AttributeError) as exc:
+            return _result(FAIL, f"claim {claim_file.name} not readable, old roots not measured: {exc}")
+        if not isinstance(claimed, str) or not claimed:
+            return _result(FAIL, f"claim {claim_file.name} has no worktree_path, old roots not measured")
+        claim_paths.append(Path(claimed))
+
+    parts = []
+    for root in old_roots:
+        trees = sum(1 for path in worktree_paths if _under_root(path, root))
+        claims = sum(1 for path in claim_paths if _under_root(path, root))
+        verdict = "may drop" if trees == 0 and claims == 0 else "cannot drop"
+        parts.append(f"{root}: {trees} worktree(s), {claims} claim(s) — {verdict}")
+    return _result(PASS, f"create root {create_root}; old root " + "; old root ".join(parts))
+
+
 def _check_active_drain(data_root: Path) -> Check:
     """Count in-flight dispatches in runtime_coordination.db; advise drain if > 0."""
     db_path = data_root / "state" / "runtime_coordination.db"
@@ -1635,6 +1702,7 @@ def vnx_doctor(args) -> int:
     checks.append(_check_skill_coverage(project_dir, data_root, strict=strict))
     checks.append(_check_overrides(project_dir))
     checks.extend(_check_worktree_orphans(project_dir))
+    checks.extend(_check_worktree_roots(project_dir, data_root))
     checks.append(_check_active_drain(data_root))
     checks.append(_check_hook_paths(project_dir))
     checks.append(_check_user_guard())
