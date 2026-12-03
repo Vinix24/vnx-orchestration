@@ -37,7 +37,7 @@ report on disk → receipt processor → t0_receipts.ndjson
 
 Without a report, your work has no receipt and is invisible to governance.
 
-Write to: `$VNX_DATA_DIR/unified_reports/<dispatch-id>.md`
+Write to the report path your prompt gives you (`.vnx/report/<dispatch-id>.md`); the lane collects it into `$VNX_DATA_DIR/unified_reports/`.
 
 Your report MUST contain these exact headings (aliases accepted):
 
