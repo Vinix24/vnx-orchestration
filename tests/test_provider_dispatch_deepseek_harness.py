@@ -325,8 +325,9 @@ class TestAdapterArgvInjection:
         cmd = captured["cmd"]
         instr_idx = cmd.index("hi")
         model_idx = cmd.index("--model")
-        # no extra flags injected between --model value and instruction without extra_cli_args
-        assert instr_idx == model_idx + 2, "no extra flags between --model and instruction"
+        # only the ADR-100 sandbox --settings pair sits between --model value and instruction
+        assert cmd[model_idx + 2] == "--settings" and instr_idx == model_idx + 4, \
+            "no extra flags but the sandbox --settings between --model and instruction"
         # instruction precedes scope flags (#770 invariant)
         assert instr_idx < len(cmd) - 1, "scope args must follow instruction (#770 invariant)"
 

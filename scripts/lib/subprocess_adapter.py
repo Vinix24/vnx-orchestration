@@ -44,6 +44,7 @@ from adapter_types import (
     SpawnResult,
     StopResult,
 )
+import claude_sandbox
 from _streaming_drainer import coerce_chunk_stall  # noqa: E402 — shared stall/deadline rule (OI-903)
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ _FALLBACK_EMPTY_MCP_CONFIG = '{"mcpServers":{}}'  # worker_permissions.EMPTY_MCP
 _FALLBACK_DENIED_TOOLS = ["WebSearch", "WebFetch", "Bash(git stash:*)"]
 _FALLBACK_CODE_WORKER_TOOLS = [                  # worker_permissions.DEFAULT_CODE_WORKER_TOOLS
     "Read", "Write", "Edit", "MultiEdit", "Bash", "Grep", "Glob",
-    "Bash(git:*)", "Bash(gh:*)", "Bash(python3:*)", "Bash(pytest:*)",
+    "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)",
     "Bash(pip:*)", "Bash(rm:*)", "Bash(chmod:*)", "Bash(mkdir:*)",
 ]
 
@@ -241,6 +242,17 @@ def _write_policy_record(
         logger.warning(
             "subprocess_adapter: policy material record not written for %s: %s", dispatch_id, exc,
         )
+
+
+def _sandbox_step(cwd, dispatch_id: str, extra_cli_args):
+    """(sandbox, argv, refusal): the harness lanes (``--bare``) stay unsandboxed (ADR-100 decision 1)."""
+    if "--bare" in (extra_cli_args or []):
+        return None, extra_cli_args, ""
+    try:
+        sandbox = claude_sandbox.build_sandbox(cwd, dispatch_id)
+        return sandbox, claude_sandbox.apply_to_argv(extra_cli_args, sandbox), ""
+    except claude_sandbox.LaneUnsandboxed as exc:
+        return None, extra_cli_args, str(exc)
 
 
 def _refused_delivery(terminal_id: str, dispatch_id: str, failure_reason: str) -> DeliveryResult:
@@ -553,6 +565,11 @@ class SubprocessAdapter:
         effective_model = model or config.get("model", "sonnet")
         effective_role = role or config.get("role")
 
+        # ADR-100 decision 1/6: every claude spawn starts in the sandbox, or the delivery is refused.
+        sandbox, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args)
+        if refused:
+            return _refused_delivery(terminal_id, dispatch_id, refused)
+
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.
         cmd = [
             "claude",
@@ -576,6 +593,8 @@ class SubprocessAdapter:
         except PermissionPolicyRefused as exc:
             # Refuse before any subprocess spawns (OI-1069 pt.5): a clean pre-flight rejection.
             return _refused_delivery(terminal_id, dispatch_id, f"{_refusal_slug(exc)}: {exc}")
+        if sandbox is not None:
+            cmd.extend(claude_sandbox.deny_args(sandbox))  # after the prompt: --disallowedTools is variadic
 
         # Resolve stderr logfile path.  Writing stderr to an append-mode file
         # rather than subprocess.PIPE prevents pipe-buffer-deadlock when the

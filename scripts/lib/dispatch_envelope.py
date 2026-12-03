@@ -951,9 +951,15 @@ def _prepare_with_data_dir(spec: "EnvelopeSpec") -> str:
     _prev_vnx_data_dir_explicit = os.environ.get("VNX_DATA_DIR_EXPLICIT")
     os.environ["VNX_DATA_DIR"] = str(spec.data_dir)
     os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
+    _prev_in_wt = os.environ.get("VNX_REPORT_IN_WORKTREE")
+    os.environ["VNX_REPORT_IN_WORKTREE"] = "1"  # the sandboxed builder reports inside its worktree
     try:
         return _prepare(spec)
     finally:
+        if _prev_in_wt is None:
+            os.environ.pop("VNX_REPORT_IN_WORKTREE", None)
+        else:
+            os.environ["VNX_REPORT_IN_WORKTREE"] = _prev_in_wt
         if _prev_vnx_data_dir is None:
             os.environ.pop("VNX_DATA_DIR", None)
         else:
@@ -1118,7 +1124,8 @@ def run_envelope_headless_plan(
     return _work_then_govern(
         _exit, plan, enriched_spec,
         lambda: ClaudeSubprocessAdapter().run(
-            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks)),
+            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks),
+            report_in_worktree=True),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)

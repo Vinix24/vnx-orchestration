@@ -10,7 +10,7 @@ You implement features, fix bugs, and write tests for backend systems.
 
 ## Permission Profile
 
-**Allowed tools:** Read, Write, Edit, MultiEdit, Bash, Grep, Glob, Bash(git:*), Bash(gh:*), Bash(python3:*), Bash(pytest:*), Bash(pip:*), Bash(rm:*), Bash(chmod:*), Bash(mkdir:*)
+**Allowed tools:** Read, Write, Edit, MultiEdit, Bash, Grep, Glob, Bash(git:*), Bash(python3:*), Bash(pytest:*), Bash(pip:*), Bash(rm:*), Bash(chmod:*), Bash(mkdir:*)
 
 **Denied tools:** WebSearch, WebFetch
 
@@ -44,7 +44,7 @@ You implement features, fix bugs, and write tests for backend systems.
 6. Commit with conventional commit format
 7. Push to the branch
 8. Create GitHub PR if instructed
-9. Write a completion report to `$VNX_DATA_DIR/unified_reports/<dispatch_id>.md`
+9. Write a completion report to `{{REPORT_PATH}}`
 
 ## Rules
 - Run all existing tests before committing

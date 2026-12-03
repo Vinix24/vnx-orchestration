@@ -384,7 +384,11 @@ def test_the_final_argv_is_the_allow_list_whatever_the_adapter_defaults(
     _run_seat(pr_repo, "claude-gate-pr7-1792700001")
     argv = json.loads(fake_claude.read_text(encoding="utf-8"))["argv"]
     prompt = f"{claude_gate_lane.SEAT_NOTICE}\n\n{_REVIEW_PROMPT}"
-    assert argv == ["-p", "--output-format", "stream-json", "--verbose", "--model", "sonnet", prompt, *SEAT_SCOPE]
+    # ADR-100: the sandbox adds one --settings pair before the prompt and one --disallowedTools pair at the end.
+    at = argv.index("--settings")
+    assert json.loads(argv[at + 1])["sandbox"]["enabled"] is True and argv[-2] == "--disallowedTools"
+    assert argv[:at] + argv[at + 2:-2] == [
+        "-p", "--output-format", "stream-json", "--verbose", "--model", "sonnet", prompt, *SEAT_SCOPE]
     flags = [token for token in argv if token != prompt]
     assert "--dangerously-skip-permissions" not in flags
     assert "--allow-dangerously-skip-permissions" not in flags

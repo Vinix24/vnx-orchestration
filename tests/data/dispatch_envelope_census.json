@@ -36,6 +36,34 @@
       "symbol": ""
     },
     {
+      "file": "tests/test_claude_sandbox_wiring.py",
+      "line": 17,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_claude_sandbox_wiring.py",
+      "line": 98,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_claude_sandbox_wiring.py",
+      "line": 109,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_claude_sandbox_wiring.py",
+      "line": 111,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
       "file": "tests/test_claude_skill_materialize.py",
       "line": 22,
       "mechanism": "direct-call",
@@ -3115,6 +3143,7 @@
     "dispatch_envelope::_only_untracked",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
+    "dispatch_envelope::_publication_state",
     "dispatch_envelope::_receipts_file_for",
     "dispatch_envelope::_resolve_base_sha",
     "dispatch_envelope::_spawn_marker",

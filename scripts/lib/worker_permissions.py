@@ -62,12 +62,12 @@ logger = logging.getLogger(__name__)
 # capability scoping never strips a worker of its ability to do backend work.
 #
 # The explicit Bash(<cmd>:*) entries (OI-104) self-document and redundantly
-# cover the build toolchain (git/gh/python3/pytest/pip/rm/chmod) on top of the
+# cover the build toolchain (git/python3/pytest/pip/rm/chmod) on top of the
 # bare "Bash" wildcard already above them. Neither form bypasses Claude Code's
 # own unconditional dangerous-rm safety gate — see docs/operations/WORKER_PERMISSIONS.md.
 DEFAULT_CODE_WORKER_TOOLS = [
     "Read", "Write", "Edit", "MultiEdit", "Bash", "Grep", "Glob",
-    "Bash(git:*)", "Bash(gh:*)", "Bash(python3:*)", "Bash(pytest:*)",
+    "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)",
     "Bash(pip:*)", "Bash(rm:*)", "Bash(chmod:*)", "Bash(mkdir:*)",
 ]
 

@@ -111,7 +111,9 @@ def test_enforcement_off_argv_is_byte_identical(seam, monkeypatch):
     monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
     expected = subprocess_adapter._build_worker_scope_args("backend-developer")
     deliver(lane="claude_headless")
-    assert calls["cmd"][calls["cmd"].index("do") + 1:] == expected
+    # ADR-100: the sandbox deny rules trail the scope argv as one more --disallowedTools flag.
+    assert calls["cmd"][-2] == "--disallowedTools"
+    assert calls["cmd"][calls["cmd"].index("do") + 1:-2] == expected
     assert record()["flags"] == expected
 
 
