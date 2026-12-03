@@ -643,11 +643,11 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 
 ### Supervised Components (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)
 
-Every row below is a daemon `vnx_supervisor_simple.sh`'s `start_all()` actually
-starts, read live via `scripts/lib/daemon_register.py` (shared with
-`docs/core/DAEMON_LIVENESS.md`: one register, not two). A daemon renamed or
-removed in `start_all()` fails this file's generation instead of silently
-going stale here.
+Every row below is an active row of the explicit daemon table in
+`scripts/lib/daemon_register.py` (shared with `docs/core/DAEMON_LIVENESS.md`:
+one register, not two). A daemon renamed or removed in that table fails this
+file's generation instead of silently going stale here. A test holds the
+table to what `vnx_supervisor_simple.sh`'s `start_all()` starts.
 
 Running/absent state is deliberately **not** stored in this file: it
 changes by the minute, and a committed "Active" checkmark is exactly the
@@ -657,15 +657,15 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 `python3 -c "import sys; sys.path.insert(0,'scripts/lib'); import daemon_register as d; print(d.measure_daemon_liveness())"`.
 
 <!-- BEGIN GENERATED: supervised-components -->
-- Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/vnx_supervisor_simple.sh:216`
-- Smart Tap (JSON/Markdown auto-translation). — `smart_tap_json_translator.sh` — `scripts/vnx_supervisor_simple.sh:222`
-- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/vnx_supervisor_simple.sh:223`
-- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/vnx_supervisor_simple.sh:228`
-- Queue Watcher (dispatch review popup; falls back to auto-accept when VNX_QUEUE_POPUP_ENABLED=0). — `queue_popup_watcher.sh` or `queue_auto_accept.sh` (conditional) — `scripts/vnx_supervisor_simple.sh:230`
-- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/vnx_supervisor_simple.sh:235`
-- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/vnx_supervisor_simple.sh:236`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/vnx_supervisor_simple.sh:237`
-- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/vnx_supervisor_simple.sh:238`
+- Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:113`
+- Smart Tap (JSON/Markdown auto-translation). — `smart_tap_json_translator.sh` — `scripts/lib/daemon_register.py:114`
+- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:115`
+- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/lib/daemon_register.py:116`
+- Queue Watcher (dispatch review popup; falls back to auto-accept when VNX_QUEUE_POPUP_ENABLED=0). — `queue_popup_watcher.sh` or `queue_auto_accept.sh` (conditional) — `scripts/lib/daemon_register.py:117`
+- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:118`
+- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:119`
+- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:120`
+- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:121`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)

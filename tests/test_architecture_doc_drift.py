@@ -8,8 +8,7 @@ State Manager V2" named launcher-era aliases start_all() no longer runs
 (smart_tap_json_translator.sh / unified_state_manager.py -- no v7/v2 in
 either filename), and "Worker Intelligence Injection" claimed a hook that
 .claude/settings.json never wires. These tests pin: the generated daemon
-table is sourced from start_all() (via daemon_register.read_daemon_register,
-D2) with no stale aliases; the generated hooks table is sourced from
+table is sourced from the explicit daemon register (daemon_register.read_daemon_register) with no stale aliases; the generated hooks table is sourced from
 .claude/settings.json and correctly excludes the unwired script; a daemon
 that the registry and the doc's description map disagree about fails
 generation instead of silently drifting; the committed doc's generated
@@ -36,10 +35,10 @@ DOC_PATH = REPO_ROOT / "docs" / "core" / "00_VNX_ARCHITECTURE.md"
 
 
 # ---------------------------------------------------------------------------
-# Daemon rows sourced from start_all() (via daemon_register, D2)
+# Daemon rows sourced from the explicit daemon register table
 # ---------------------------------------------------------------------------
 
-def test_daemon_rows_cover_every_start_all_daemon():
+def test_daemon_rows_cover_every_active_register_daemon():
     rows = ac.build_daemon_rows()
     names = {row["name"] for row in rows}
     assert names == {
@@ -49,15 +48,15 @@ def test_daemon_rows_cover_every_start_all_daemon():
     }
 
 
-def test_daemon_rows_carry_a_start_all_citation_line():
+def test_daemon_rows_carry_a_register_citation_line():
     rows = ac.build_daemon_rows()
     for row in rows:
-        assert row["line"], f"{row['name']} has no citation line into start_all()"
+        assert row["line"], f"{row['name']} has no citation line into the register"
 
 
 def test_rendered_daemon_md_has_no_stale_v7_v2_aliases():
     """Regression: the old doc's "Smart Tap V7" / "Unified State Manager V2"
-    named scripts start_all() does not run. The real scripts carry no
+    named scripts the register does not list. The real scripts carry no
     version suffix (smart_tap_json_translator.sh, unified_state_manager.py)."""
     rendered = ac.render_daemon_md(ac.build_daemon_rows())
     assert "V7" not in rendered
@@ -67,12 +66,12 @@ def test_rendered_daemon_md_has_no_stale_v7_v2_aliases():
 
 
 def test_stale_daemon_description_fails_generation():
-    """A DAEMON_DESCRIPTIONS entry for a daemon start_all() no longer
-    declares must fail generation, not silently vanish from the doc."""
+    """A DAEMON_DESCRIPTIONS entry for a daemon the register no longer
+    lists must fail generation, not silently vanish from the doc."""
     original = dict(ac.DAEMON_DESCRIPTIONS)
     try:
         ac.DAEMON_DESCRIPTIONS["a_daemon_that_does_not_exist"] = "ghost"
-        with pytest.raises(ValueError, match="no longer in start_all"):
+        with pytest.raises(ValueError, match="no longer in the daemon register"):
             ac.build_daemon_rows()
     finally:
         ac.DAEMON_DESCRIPTIONS.clear()
@@ -80,7 +79,7 @@ def test_stale_daemon_description_fails_generation():
 
 
 def test_undescribed_live_daemon_fails_generation():
-    """A daemon start_all() declares with no DAEMON_DESCRIPTIONS entry must
+    """An active register daemon with no DAEMON_DESCRIPTIONS entry must
     fail generation, not render with a missing description."""
     original = dict(ac.DAEMON_DESCRIPTIONS)
     try:

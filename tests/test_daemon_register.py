@@ -1,30 +1,30 @@
-"""tests/test_daemon_register.py — D2 (absence-is-loud).
+"""tests/test_daemon_register.py — the daemon register as an explicit table.
 
 Covers scripts/lib/daemon_register.py:
-- read_daemon_register() parses start_all() in vnx_supervisor_simple.sh: the
-  chosen source of truth (three other candidates were rejected, see the
-  module docstring). Comments, the two shell-variable receipt_processor
-  entries, and the VNX_QUEUE_POPUP_ENABLED conditional branch must all
-  resolve correctly.
+- read_daemon_register() returns rows of an explicit table with a state each
+  (active, parked, retired). It does NOT parse vnx_supervisor_simple.sh: a
+  missing, renamed or reformatted supervisor script must not change what it
+  returns (the old parser turned nine daemons into zero on a quote-style edit).
+- A malformed table or an empty selection raises ValueError, never an empty
+  register.
+- While the supervisor script still exists, the table is held to start_all():
+  every active row is started there and every started daemon has a row.
 - measure_daemon_liveness() reports a tri-state per daemon (running/absent/
   unknown) -- "could not measure" must never collapse into "absent".
 - Regression: matching must use exact argv-token basename equality, not a
   substring search over the joined command line. A `claude -p <prompt>`
   worker's own argv carries its full instruction text as one element, and
-  that prose can literally contain a daemon's script filename -- a naive
-  substring match self-matches every daemon onto the wrong PID (reproduced
-  live while building this module: all nine daemons matched the running
-  worker's own PID before the basename fix).
+  that prose can literally contain a daemon's script filename.
 """
 from __future__ import annotations
 
-import os
+import re
 import subprocess
 import sys
 import textwrap
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import Dict, Iterator, List, Tuple
 
 import pytest
 
@@ -34,135 +34,177 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 import daemon_register as dr  # noqa: E402
+import project_root  # noqa: E402
+
+_EXPECTED_NAMES = {
+    "dispatcher", "smart_tap", "receipt_processor", "heartbeat_ack_monitor",
+    "queue_watcher", "dashboard", "state_manager", "intelligence_daemon",
+    "recommendations_engine",
+}
 
 
-# ---------------------------------------------------------------------------
-# read_daemon_register — synthetic fixture scripts
-# ---------------------------------------------------------------------------
+def _spec(name: str, state: str = "active", scripts: Tuple[str, ...] = ("x.sh",)) -> dr.DaemonSpec:
+    return dr.DaemonSpec(name=name, scripts=scripts, state=state)
 
-_FIXTURE_SUPERVISOR = textwrap.dedent(
+
+# A supervisor script that disagrees with the table in every way the old
+# parser was sensitive to: one daemon only, single-quoted start_process.
+_ONE_DAEMON_SUPERVISOR = textwrap.dedent(
     """\
-    #!/bin/bash
-    RECEIPT_SERVICE_NAME="receipt_processor"
-    RECEIPT_SCRIPT="receipt_processor.sh"
-
     start_all() {
-        log "Starting all VNX processes..."
-
-        start_process "dispatcher" "dispatcher_minimal.sh"
-        # - dispatcher_v7_compilation.sh (Phase 1B: replaced by V8 native skills)
-        start_process "smart_tap" "smart_tap_json_translator.sh"
-        start_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
-        # start_process "ack_dispatcher" "ack_dispatcher_v2.sh"
-        start_process "heartbeat_ack_monitor" "heartbeat_ack_monitor.py"
-        if [ "${VNX_QUEUE_POPUP_ENABLED:-1}" != "0" ]; then
-          start_process "queue_watcher" "queue_popup_watcher.sh"
-        else
-          log "Queue popup disabled — starting auto-accept watcher instead"
-          start_process "queue_watcher" "queue_auto_accept.sh"
-        fi
-        start_process "dashboard" "generate_valid_dashboard.sh"
-        start_process "state_manager" "unified_state_manager.py"
-        start_process "intelligence_daemon" "intelligence_daemon.py"
-        start_process "recommendations_engine" "recommendations_engine_daemon.sh"
-
-        log "All processes started"
-    }
-
-    stop_all() {
-        stop_process "dispatcher" "dispatcher_minimal.sh"
+        start_process "only_one" "only_one.sh"
     }
     """
 )
+_BROKEN_QUOTES_SUPERVISOR = _ONE_DAEMON_SUPERVISOR.replace('start_process "', "start_process '")
 
 
 @pytest.fixture()
-def fixture_supervisor(tmp_path: Path) -> Path:
-    p = tmp_path / "vnx_supervisor_simple.sh"
-    p.write_text(_FIXTURE_SUPERVISOR, encoding="utf-8")
-    return p
+def project_with_supervisor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Point the project root at a tmp dir, optionally holding a supervisor."""
+
+    def _make(text: str = "") -> Path:
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        if text:
+            (scripts / "vnx_supervisor_simple.sh").write_text(text, encoding="utf-8")
+        monkeypatch.setattr(project_root, "resolve_project_root", lambda *_a, **_k: tmp_path)
+        return tmp_path
+
+    return _make
 
 
-# D2b reproduction: the exact real-world defect. A purely cosmetic edit —
-# switching start_process's opening quote from double to single — leaves
-# start_all() perfectly findable but silently breaks every _START_PROCESS_RE
-# match (it anchors on a literal `"` right after `start_process`), so the
-# parse goes from nine entries to zero without raising anything on its own.
-# Measured live against the real supervisor shell before this fix:
-# read_daemon_register() returned () with no exception, and
-# measure_daemon_liveness(()) reported {"overall": "ok", "daemons": {}}.
-_FIXTURE_SUPERVISOR_BROKEN_QUOTES = _FIXTURE_SUPERVISOR.replace(
-    'start_process "', "start_process '"
-)
+class TestReadDaemonRegisterIsATable:
+    def test_default_register_is_the_nine_active_daemons(self) -> None:
+        reg = dr.read_daemon_register()
+        assert {spec.name for spec in reg} == _EXPECTED_NAMES
+        assert all(spec.state == "active" for spec in reg)
 
+    def test_register_ignores_a_supervisor_with_other_daemons(self, project_with_supervisor) -> None:
+        project_with_supervisor(_ONE_DAEMON_SUPERVISOR)
+        assert {spec.name for spec in dr.read_daemon_register()} == _EXPECTED_NAMES
 
-@pytest.fixture()
-def fixture_supervisor_broken_quotes(tmp_path: Path) -> Path:
-    p = tmp_path / "vnx_supervisor_simple.sh"
-    p.write_text(_FIXTURE_SUPERVISOR_BROKEN_QUOTES, encoding="utf-8")
-    return p
+    def test_register_survives_a_quote_style_change_in_the_supervisor(self, project_with_supervisor) -> None:
+        project_with_supervisor(_BROKEN_QUOTES_SUPERVISOR)
+        assert len(dr.read_daemon_register()) == 9
 
+    def test_register_survives_a_missing_supervisor(self, project_with_supervisor) -> None:
+        project_with_supervisor()
+        assert len(dr.read_daemon_register()) == 9
 
-class TestReadDaemonRegister:
-    def test_nine_daemons_from_fixture(self, fixture_supervisor: Path) -> None:
-        reg = dr.read_daemon_register(fixture_supervisor)
-        assert len(reg) == 9
+    def test_liveness_does_not_depend_on_the_supervisor_script(self, project_with_supervisor) -> None:
+        project_with_supervisor()
+        result = dr.measure_daemon_liveness()
+        assert "register unreadable" not in result.get("reason", "")
+        assert set(result["daemons"]) == {"receipt_processor"}
 
-    def test_commented_out_entry_excluded(self, fixture_supervisor: Path) -> None:
-        reg = dr.read_daemon_register(fixture_supervisor)
-        names = {spec.name for spec in reg}
-        assert "ack_dispatcher" not in names
-
-    def test_shell_variable_resolved(self, fixture_supervisor: Path) -> None:
-        reg = dr.read_daemon_register(fixture_supervisor)
-        by_name = {spec.name: spec for spec in reg}
-        assert "receipt_processor" in by_name
+    def test_shell_variable_row_resolved(self) -> None:
+        by_name = {spec.name: spec for spec in dr.read_daemon_register()}
         assert by_name["receipt_processor"].scripts == ("receipt_processor.sh",)
 
-    def test_conditional_branch_merges_both_scripts(self, fixture_supervisor: Path) -> None:
-        reg = dr.read_daemon_register(fixture_supervisor)
-        by_name = {spec.name: spec for spec in reg}
+    def test_conditional_row_carries_both_scripts(self) -> None:
+        by_name = {spec.name: spec for spec in dr.read_daemon_register()}
         qw = by_name["queue_watcher"]
         assert set(qw.scripts) == {"queue_popup_watcher.sh", "queue_auto_accept.sh"}
         assert qw.conditional is True
-
-    def test_unconditional_entries_not_flagged_conditional(self, fixture_supervisor: Path) -> None:
-        reg = dr.read_daemon_register(fixture_supervisor)
-        by_name = {spec.name: spec for spec in reg}
         assert by_name["dispatcher"].conditional is False
 
-    def test_stop_all_not_included(self, fixture_supervisor: Path) -> None:
-        # stop_all() repeats "dispatcher" -- must not be double-counted or
-        # picked up as a second register.
-        reg = dr.read_daemon_register(fixture_supervisor)
-        assert len([s for s in reg if s.name == "dispatcher"]) == 1
+    def test_every_row_cites_its_own_line_in_the_table(self) -> None:
+        source = (_LIB / "daemon_register.py").read_text(encoding="utf-8").splitlines()
+        for spec in dr.read_daemon_register():
+            assert spec.line, spec.name
+            assert f'_row("{spec.name}"' in source[spec.line - 1], spec.name
 
-    def test_missing_start_all_raises(self, tmp_path: Path) -> None:
-        p = tmp_path / "no_start_all.sh"
-        p.write_text("#!/bin/bash\necho hi\n", encoding="utf-8")
-        with pytest.raises(ValueError):
-            dr.read_daemon_register(p)
-
-    def test_broken_quote_style_raises_not_empty_tuple(
-        self, fixture_supervisor_broken_quotes: Path
-    ) -> None:
-        """D2b: start_all() is found, but the quote-style change means zero
-        start_process lines match. This must raise -- NOT return () as if
-        the project legitimately runs zero daemons (the exact real-world
-        defect: nine daemons silently became zero and nothing said so)."""
-        with pytest.raises(ValueError, match="zero start_process"):
-            dr.read_daemon_register(fixture_supervisor_broken_quotes)
-
-    def test_real_supervisor_script_gives_nine(self) -> None:
-        """Integration: the actual vnx_supervisor_simple.sh in this repo."""
+    def test_not_expected_daemons_follow_the_table(self) -> None:
         reg = dr.read_daemon_register()
-        assert len(reg) == 9
-        names = {spec.name for spec in reg}
-        assert names == {
-            "dispatcher", "smart_tap", "receipt_processor",
-            "heartbeat_ack_monitor", "queue_watcher", "dashboard",
-            "state_manager", "intelligence_daemon", "recommendations_engine",
-        }
+        assert dr.NOT_EXPECTED_DAEMONS == {s.name for s in reg if not s.expected}
+        assert "receipt_processor" not in dr.NOT_EXPECTED_DAEMONS
+
+
+class TestRegisterStates:
+    def test_default_selects_only_active_rows(self) -> None:
+        table = (_spec("a"), _spec("b", "parked"), _spec("c", "retired"))
+        assert [s.name for s in dr.read_daemon_register(table=table)] == ["a"]
+
+    def test_states_argument_selects_parked_and_retired(self) -> None:
+        table = (_spec("a"), _spec("b", "parked"), _spec("c", "retired"))
+        assert [s.name for s in dr.read_daemon_register(("parked",), table=table)] == ["b"]
+        both = dr.read_daemon_register(("parked", "retired"), table=table)
+        assert [s.name for s in both] == ["b", "c"]
+
+    def test_parked_row_is_not_measured_by_liveness(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        table = (_spec("a", scripts=("a_no_such_script.sh",)), _spec("b", "parked"))
+        reg = dr.read_daemon_register(table=table)
+        result = dr.measure_daemon_liveness(reg)
+        assert set(result["daemons"]) == {"a"}
+
+    def test_unknown_state_raises(self) -> None:
+        with pytest.raises(ValueError, match="unknown state"):
+            dr.read_daemon_register(table=(_spec("a", "paused"),))
+
+    def test_unknown_requested_state_raises(self) -> None:
+        with pytest.raises(ValueError, match="unknown daemon register state"):
+            dr.read_daemon_register(("paused",), table=(_spec("a"),))
+
+    def test_state_none_raises_not_active(self) -> None:
+        with pytest.raises(ValueError, match="unknown state"):
+            dr.read_daemon_register(table=(_spec("a", None),))  # type: ignore[arg-type]
+
+    def test_duplicate_name_raises(self) -> None:
+        with pytest.raises(ValueError, match="twice"):
+            dr.read_daemon_register(table=(_spec("a"), _spec("a")))
+
+    def test_row_without_script_raises(self) -> None:
+        with pytest.raises(ValueError, match="no script"):
+            dr.read_daemon_register(table=(_spec("a", scripts=()),))
+        with pytest.raises(ValueError, match="no script"):
+            dr.read_daemon_register(table=(_spec("a", scripts=("",)),))
+
+    def test_empty_table_raises_not_empty_tuple(self) -> None:
+        with pytest.raises(ValueError, match="no row in state"):
+            dr.read_daemon_register(table=())
+
+    def test_no_active_row_raises_not_empty_tuple(self) -> None:
+        with pytest.raises(ValueError, match="no row in state"):
+            dr.read_daemon_register(table=(_spec("a", "parked"),))
+
+
+# ---------------------------------------------------------------------------
+# The table is held to start_all() while the supervisor script exists
+# ---------------------------------------------------------------------------
+
+_START_PROCESS_RE = re.compile(r'^start_process\s+"([^"]*)"\s+"([^"]*)"')
+_VAR_RE = re.compile(r'^([A-Z_][A-Z0-9_]*)="([^"]*)"\s*$')
+
+
+def _started_by_supervisor(path: Path) -> Dict[str, List[str]]:
+    """name -> script names from start_all(). Test-local cross-check only."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    variables = {m.group(1): m.group(2) for m in (_VAR_RE.match(l.strip()) for l in lines) if m}
+
+    def resolve(tok: str) -> str:
+        return variables.get(tok[1:], tok) if tok.startswith("$") else tok
+
+    start = next(i for i, l in enumerate(lines) if re.match(r"^start_all\s*\(\)\s*\{", l.strip()))
+    found: Dict[str, List[str]] = {}
+    for line in lines[start + 1:]:
+        stripped = line.strip()
+        if stripped == "}":
+            break
+        m = _START_PROCESS_RE.match(stripped)
+        if m:
+            scripts = found.setdefault(resolve(m.group(1)), [])
+            if resolve(m.group(2)) not in scripts:
+                scripts.append(resolve(m.group(2)))
+    return found
+
+
+class TestTableMatchesSupervisor:
+    def test_active_rows_match_start_all(self) -> None:
+        started = _started_by_supervisor(_ROOT / "scripts" / "vnx_supervisor_simple.sh")
+        assert started, "start_all() parsed to zero entries"
+        table = {spec.name: set(spec.scripts) for spec in dr.read_daemon_register()}
+        assert table == {name: set(scripts) for name, scripts in started.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -186,23 +228,6 @@ class TestMeasureDaemonLivenessAbsence:
         result = dr.measure_daemon_liveness(())
         assert result["overall"] == "ok"
         assert result["daemons"] == {}
-
-
-class TestMeasureDaemonLivenessFailedParse:
-    def test_broken_quote_style_register_is_not_ok(
-        self, fixture_supervisor_broken_quotes: Path
-    ) -> None:
-        """D2b reproduction end-to-end: register=None (the real call shape
-        used by build_t0_state.py) against a supervisor script whose
-        start_process quoting broke. Before this fix, read_daemon_register()
-        silently returned () and this call reported {"overall": "ok"} --
-        nine daemons vanishing with a clean bill of health. It must now
-        surface as a failure, never "ok"."""
-        result = dr.measure_daemon_liveness(supervisor_script=fixture_supervisor_broken_quotes)
-        assert result["overall"] != "ok"
-        assert result["overall"] == "unknown"
-        assert "reason" in result
-        assert "zero start_process" in result["reason"]
 
 
 class TestMeasureDaemonLivenessRunning:
@@ -276,8 +301,12 @@ class TestMeasureDaemonLivenessUnknown:
         assert result["overall"] == "unknown"
         assert result["daemons"]["whatever"]["state"] == "unknown"
 
-    def test_unreadable_register_yields_unknown_empty_daemons(self, tmp_path: Path) -> None:
-        result = dr.measure_daemon_liveness(supervisor_script=tmp_path / "does_not_exist.sh")
+    def test_malformed_register_yields_unknown_empty_daemons(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def _broken(*_a, **_k):
+            raise ValueError("table is malformed (simulated)")
+
+        monkeypatch.setattr(dr, "read_daemon_register", _broken)
+        result = dr.measure_daemon_liveness()
         assert result["overall"] == "unknown"
         assert result["daemons"] == {}
-        assert "reason" in result
+        assert "table is malformed" in result["reason"]

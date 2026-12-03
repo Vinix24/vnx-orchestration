@@ -1,24 +1,31 @@
-"""Daemon register — the single source of truth for VNX's supervised daemons (D2).
+"""Daemon register — the single source of truth for VNX's supervised daemons.
 
-D2 dispatch measured four candidate registers before picking one:
+The register is an explicit table (``_REGISTER`` below), not a parse of the
+supervisor shell. It used to parse ``start_all()`` in
+``scripts/vnx_supervisor_simple.sh``; that parser failed in three ways (a
+renamed function, a quote-style edit that silently turned nine entries into
+zero, a conditional branch that needed special handling) and every daemon
+removal of the ``tmux-laag-opruimen`` track would have had to edit it. With a
+table, removing a daemon is deleting one row.
 
-  - ``scripts/vnx_supervisor_simple.sh``'s ``start_all()`` — ten ``start_process``
-    calls, one commented out, two behind a ``VNX_QUEUE_POPUP_ENABLED`` branch,
-    two resolved through shell variables. **This is the source**: it is the
-    only place that actually decides which processes VNX starts.
-  - the same file's ``status()`` — a second, hand-duplicated list derived from
-    the first. Rejected: a derived copy, not the source.
-  - ``scripts/commands/start.sh`` — carries two more hand-duplicated fallback
-    lists. Rejected for the same reason.
-  - ``subsystem_health.known_subsystems()`` — 28 cockpit subsystem names that
-    do not know about daemons at all (overlap with the nine daemons: two).
-    Rejected: wrong register entirely.
+Each row carries a **state**:
 
-``read_daemon_register()`` parses ``start_all()`` directly instead of
-hand-maintaining a Python list — a hand-kept list drifts from the shell
-function exactly the way ``docs/core/ARCHITECTURE.md`` already had (the
-D2 dispatch's own finding). D6 (architecture-doc generation) reads this same
-module so there is exactly one register, not two.
+  - ``active``  — ``start_all()`` starts it today. Listed in the generated
+    docs and (unless ``expected=False``) measured by ``measure_daemon_liveness``.
+  - ``parked``  — the code exists but nothing starts it. Kept visible so the
+    parking is a recorded fact, not a missing row; not measured.
+  - ``retired`` — removed from the system. Kept only as a tombstone while a
+    consumer is still being migrated; not listed, not measured.
+
+``read_daemon_register()`` returns the ``active`` rows by default; pass
+``states=`` for the others. A malformed table (unknown state, duplicate name,
+a row with no scripts, no row in the requested states) raises ``ValueError``:
+an empty or broken register must never read as "this project runs no
+daemons".
+
+While ``vnx_supervisor_simple.sh`` still exists, ``tests/test_daemon_register.py``
+holds the table to ``start_all()`` (every active row must be started there and
+the reverse), so the table cannot drift from the supervisor unnoticed.
 
 ``measure_daemon_liveness()`` is the second half: for each register entry,
 determine whether a matching process is actually running right now, using a
@@ -29,25 +36,14 @@ per daemon. A daemon's state is one of three, not two: ``"running"``,
 liveness genuinely cannot be measured (psutil unavailable, or process
 enumeration itself raised), not a silent default toward either of the other
 two. Conflating "could not check" with "not running" would be exactly the
-kind of loud-but-wrong claim this dispatch exists to prevent.
+kind of loud-but-wrong claim this module exists to prevent.
 
-This module has three distinct ways of failing to produce a register, and
-each gets its own loud handling instead of being lumped together (D2b):
+Failing to produce a measurement is handled loudly and separately:
 
-  1. **The source is gone** — ``start_all()`` itself cannot be found in the
-     supervisor script (missing function, renamed, file moved).
-     ``read_daemon_register()`` raises ``ValueError``.
-  2. **The source exists but the parse finds nothing** — ``start_all()`` is
-     there, but zero ``start_process`` lines matched (e.g. the shell switched
-     from double to single quotes and the regex silently stopped matching).
-     This is NOT the same as an intentionally empty register: it is a failed
-     parse wearing an empty register's clothes. ``read_daemon_register()``
-     raises ``ValueError`` here too — a structurally-found-but-semantically-
-     empty result is exactly as untrustworthy as a missing function, and
-     collapsing it into "zero daemons expected" is the bug this dispatch
-     closes (a real register going from nine entries to zero, silently,
-     reported ``overall: "ok"``).
-  3. **The measurement itself cannot run** — process enumeration raises, or
+  1. **The register is malformed** — ``read_daemon_register()`` raises
+     ``ValueError``; ``measure_daemon_liveness()`` turns that into
+     ``overall: "unknown"`` with a ``reason``, never ``"ok"``.
+  2. **The measurement itself cannot run** — process enumeration raises, or
      psutil is unavailable. ``measure_daemon_liveness()`` returns
      ``overall: "unknown"`` via ``_all_unknown()`` rather than raising,
      because by this point a caller already has a real register and wants a
@@ -55,158 +51,120 @@ each gets its own loud handling instead of being lumped together (D2b):
 """
 from __future__ import annotations
 
-import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 
-_LIB_DIR = Path(__file__).resolve().parent
-if str(_LIB_DIR) not in sys.path:
-    sys.path.insert(0, str(_LIB_DIR))
-
-import project_root  # noqa: E402
-
-_SUPERVISOR_RELATIVE_PATH = Path("scripts") / "vnx_supervisor_simple.sh"
-
-_VAR_ASSIGN_RE = re.compile(r'^([A-Z_][A-Z0-9_]*)="([^"]*)"\s*$')
-_START_PROCESS_RE = re.compile(r'^start_process\s+"([^"]*)"\s+"([^"]*)"')
-_FUNC_START_RE = re.compile(r'^start_all\s*\(\)\s*\{')
-_IF_RE = re.compile(r'^if\b')
-
-
-# Daemons that ``start_all()`` still launches but that only the tmux era needed:
-# dispatching, ACK tracking and popups all live in the headless door now, the
-# dashboard generator is a convenience view, and only ``receipt_processor``
-# (plus the launchd jobs measured separately) is still owed. Their absence is
-# the normal state, so they must not floor ``system_health`` at degraded.
-# ``read_daemon_register`` keeps listing them (it documents what the supervisor
-# starts); only the liveness expectation drops them.
-NOT_EXPECTED_DAEMONS = frozenset({
-    "dispatcher",
-    "smart_tap",
-    "heartbeat_ack_monitor",
-    "queue_watcher",
-    "state_manager",
-    "intelligence_daemon",
-    "recommendations_engine",
-    "dashboard",
-})
+STATE_ACTIVE = "active"
+STATE_PARKED = "parked"
+STATE_RETIRED = "retired"
+VALID_STATES = frozenset({STATE_ACTIVE, STATE_PARKED, STATE_RETIRED})
 
 
 @dataclass(frozen=True)
 class DaemonSpec:
-    """One daemon as declared by ``start_all()``.
+    """One daemon row of the register.
 
-    ``scripts`` carries every candidate script name observed for this daemon
-    name — normally one, but ``queue_watcher`` has two (the
+    ``scripts`` carries every candidate script name for this daemon name —
+    normally one, but ``queue_watcher`` has two (the
     ``VNX_QUEUE_POPUP_ENABLED`` branch selects between
     ``queue_popup_watcher.sh`` and ``queue_auto_accept.sh``). Liveness
     matching treats these as alternatives: the daemon is "running" if a
     process matching ANY of its scripts is found.
+
+    ``expected`` is False for a daemon the supervisor still starts but whose
+    absence is the normal state (see ``NOT_EXPECTED_DAEMONS``). ``line`` is the
+    row's own line in this file, so generated docs can cite it.
     """
 
     name: str
     scripts: Tuple[str, ...]
     conditional: bool = False
     line: Optional[int] = None
+    state: str = STATE_ACTIVE
+    expected: bool = True
 
 
-def _default_supervisor_script() -> Path:
-    # No __file__ anchor (central-mode path gate, shape 3a): a central install
-    # runs this module from the read-only keystone checkout, so anchoring on
-    # __file__ would resolve the keystone's supervisor script, not the
-    # project's. CWD-first resolution matches every caller of this default —
-    # build_t0_state.py and generate_daemon_liveness_md.py both run with the
-    # project checkout as CWD.
-    root = project_root.resolve_project_root()
-    return root / _SUPERVISOR_RELATIVE_PATH
-
-
-def read_daemon_register(supervisor_script: Optional[Path] = None) -> Tuple[DaemonSpec, ...]:
-    """Parse ``start_all()`` in ``vnx_supervisor_simple.sh`` into daemon specs.
-
-    Raises ``ValueError`` if the file is unreadable, ``start_all()`` cannot be
-    found, OR ``start_all()`` is found but parses to zero entries — the third
-    failure mode (see module docstring): a structural change to the shell
-    (e.g. a quote-style edit that the ``start_process`` regex no longer
-    matches) can silently turn a real, populated register into an empty one
-    without raising anything on its own. An empty parse result is
-    indistinguishable from "this project runs no daemons" unless it is
-    treated as a failure — so it is. Callers that need a best-effort/
-    non-raising read (e.g. ``measure_daemon_liveness``) catch ``ValueError``
-    themselves; they do not receive a legitimately-empty register through
-    this path.
-    """
-    path = Path(supervisor_script) if supervisor_script else _default_supervisor_script()
-    text = path.read_text(encoding="utf-8")
-    lines = text.splitlines()
-
-    variables: Dict[str, str] = {}
-    for line in lines:
-        m = _VAR_ASSIGN_RE.match(line.strip())
-        if m:
-            variables[m.group(1)] = m.group(2)
-
-    def _resolve(token: str) -> str:
-        if token.startswith("$"):
-            return variables.get(token[1:], token)
-        return token
-
-    body_start = None
-    for i, line in enumerate(lines):
-        if _FUNC_START_RE.match(line.strip()):
-            body_start = i + 1
-            break
-    if body_start is None:
-        raise ValueError(f"start_all() not found in {path}")
-
-    # Bash functions in this file never nest braces inside start_all() (the
-    # if/else/fi conditional does not use braces), so the first bare "}" line
-    # reliably closes the function.
-    specs: "dict[str, Dict[str, Any]]" = {}
-    if_depth = 0
-    for offset, line in enumerate(lines[body_start:]):
-        stripped = line.strip()
-        if stripped == "}":
-            break
-        if not stripped or stripped.startswith("#"):
-            continue
-        if _IF_RE.match(stripped):
-            if_depth += 1
-            continue
-        if stripped == "fi":
-            if_depth = max(0, if_depth - 1)
-            continue
-        m = _START_PROCESS_RE.match(stripped)
-        if not m:
-            continue
-        name = _resolve(m.group(1))
-        script = _resolve(m.group(2))
-        line_no = body_start + offset + 1
-        entry = specs.setdefault(name, {"scripts": [], "conditional": False, "line": line_no})
-        if script not in entry["scripts"]:
-            entry["scripts"].append(script)
-        if if_depth > 0:
-            entry["conditional"] = True
-
-    if not specs:
-        raise ValueError(
-            f"start_all() found in {path} but yielded zero start_process "
-            "entries — a failed parse (e.g. a quote-style change the regex "
-            "no longer matches), not an empty register"
-        )
-
-    return tuple(
-        DaemonSpec(
-            name=name,
-            scripts=tuple(entry["scripts"]),
-            conditional=entry["conditional"],
-            line=entry["line"],
-        )
-        for name, entry in specs.items()
+def _row(
+    name: str,
+    *scripts: str,
+    conditional: bool = False,
+    state: str = STATE_ACTIVE,
+    expected: bool = True,
+) -> DaemonSpec:
+    # sys._getframe(1).f_lineno is the row's own line in this file: the table
+    # cites itself, so the citation moves with the row.
+    return DaemonSpec(
+        name=name, scripts=scripts, conditional=conditional,
+        line=sys._getframe(1).f_lineno, state=state, expected=expected,
     )
+
+
+# Daemons that ``start_all()`` still launches but that only the tmux era needed:
+# dispatching, ACK tracking and popups all live in the headless door now, the
+# dashboard generator is a convenience view, and only ``receipt_processor``
+# (plus the launchd jobs measured separately) is still owed. Their absence is
+# the normal state, so they carry ``expected=False`` and must not floor
+# ``system_health`` at degraded. ``read_daemon_register`` keeps listing them (it
+# documents what the supervisor starts); only the liveness expectation drops them.
+_REGISTER: Tuple[DaemonSpec, ...] = (
+    _row("dispatcher", "dispatcher_minimal.sh", expected=False),
+    _row("smart_tap", "smart_tap_json_translator.sh", expected=False),
+    _row("receipt_processor", "receipt_processor.sh"),
+    _row("heartbeat_ack_monitor", "heartbeat_ack_monitor.py", expected=False),
+    _row("queue_watcher", "queue_popup_watcher.sh", "queue_auto_accept.sh", conditional=True, expected=False),
+    _row("dashboard", "generate_valid_dashboard.sh", expected=False),
+    _row("state_manager", "unified_state_manager.py", expected=False),
+    _row("intelligence_daemon", "intelligence_daemon.py", expected=False),
+    _row("recommendations_engine", "recommendations_engine_daemon.sh", expected=False),
+)
+
+NOT_EXPECTED_DAEMONS = frozenset(spec.name for spec in _REGISTER if not spec.expected)
+
+
+def _validate(table: Sequence[DaemonSpec]) -> None:
+    seen = set()
+    for spec in table:
+        if spec.state not in VALID_STATES:
+            raise ValueError(
+                f"daemon register row {spec.name!r} has unknown state {spec.state!r} "
+                f"(valid: {sorted(VALID_STATES)})"
+            )
+        if not spec.name or not spec.scripts or not all(spec.scripts):
+            raise ValueError(f"daemon register row {spec.name!r} names no script")
+        if spec.name in seen:
+            raise ValueError(f"daemon register names {spec.name!r} twice")
+        seen.add(spec.name)
+
+
+def read_daemon_register(
+    states: Iterable[str] = (STATE_ACTIVE,),
+    *,
+    table: Optional[Sequence[DaemonSpec]] = None,
+) -> Tuple[DaemonSpec, ...]:
+    """Return the register rows in the given ``states`` (default: ``active``).
+
+    Raises ``ValueError`` when the table is malformed (see module docstring),
+    when ``states`` names a state that does not exist, or when no row is in
+    the requested states — an empty result is a failed read wearing an empty
+    register's clothes, never "zero daemons expected". ``table`` lets a test
+    hand in its own rows; production callers use the module table.
+    """
+    wanted = tuple(states)
+    unknown = [s for s in wanted if s not in VALID_STATES]
+    if unknown:
+        raise ValueError(f"unknown daemon register state(s) {unknown!r}")
+    rows = _REGISTER if table is None else tuple(table)
+    _validate(rows)
+    selected = tuple(spec for spec in rows if spec.state in wanted)
+    if not selected:
+        raise ValueError(
+            f"daemon register has no row in state(s) {list(wanted)!r} — "
+            "an empty register is a failed read, not zero expected daemons"
+        )
+    return selected
 
 
 def _iso(epoch: float) -> str:
@@ -223,8 +181,6 @@ def _all_unknown(register: Sequence[DaemonSpec], *, reason: str) -> Dict[str, An
 
 def measure_daemon_liveness(
     register: Optional[Sequence[DaemonSpec]] = None,
-    *,
-    supervisor_script: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Measure whether each registered daemon currently has a running process.
 
@@ -235,16 +191,16 @@ def measure_daemon_liveness(
     when liveness could not be measured at all (psutil unavailable, or
     process enumeration itself raised — never silently reported as "ok").
 
-    With ``register=None`` the expectation is the supervisor's register minus
+    With ``register=None`` the expectation is the register's active rows minus
     ``NOT_EXPECTED_DAEMONS``; an explicit ``register`` is measured as given.
     """
     if register is None:
         try:
             register = tuple(
-                spec for spec in read_daemon_register(supervisor_script)
-                if spec.name not in NOT_EXPECTED_DAEMONS
+                spec for spec in read_daemon_register()
+                if spec.expected
             )
-        except (OSError, ValueError) as exc:
+        except ValueError as exc:
             return {"overall": "unknown", "daemons": {}, "reason": f"register unreadable: {exc}"}
 
     try:
