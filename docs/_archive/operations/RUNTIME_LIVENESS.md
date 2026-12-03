@@ -20,8 +20,8 @@ Two dormancy classes matter, and they look identical in a doc that only describe
 **Check command**:
 ```bash
 ps aux | grep -i receipt_processor | grep -v grep
-cat /Users/vincentvandeth/.vnx-data/vnx-dev/pids/receipt_processor_supervisor.pid 2>/dev/null
-ps -p "$(cat /Users/vincentvandeth/.vnx-data/vnx-dev/pids/receipt_processor_supervisor.pid 2>/dev/null)" 2>&1
+cat /Users/x/.vnx-data/vnx-dev/pids/receipt_processor_supervisor.pid 2>/dev/null
+ps -p "$(cat /Users/x/.vnx-data/vnx-dev/pids/receipt_processor_supervisor.pid 2>/dev/null)" 2>&1
 ```
 
 **Measured 2026-07-30**:
@@ -48,8 +48,8 @@ $ ps -p 2880
 **Check command**:
 ```bash
 ps aux | grep -i heartbeat_ack_monitor | grep -v grep
-cat /Users/vincentvandeth/.vnx-data/vnx-dev/pids/heartbeat_ack_monitor.pid
-ps -p "$(cat /Users/vincentvandeth/.vnx-data/vnx-dev/pids/heartbeat_ack_monitor.pid 2>/dev/null)" 2>&1
+cat /Users/x/.vnx-data/vnx-dev/pids/heartbeat_ack_monitor.pid
+ps -p "$(cat /Users/x/.vnx-data/vnx-dev/pids/heartbeat_ack_monitor.pid 2>/dev/null)" 2>&1
 ```
 
 **Measured 2026-07-30**:
@@ -77,7 +77,7 @@ $ ps -p 77320
 ```bash
 echo "VNX_SUPERVISOR_MODE=${VNX_SUPERVISOR_MODE:-<unset>}"
 ps aux | grep -iE "supervisor" | grep -v grep
-find /Users/vincentvandeth/.vnx-data/vnx-dev -iname "*lease_sweep*" -o -iname "*runtime_supervise*"
+find /Users/x/.vnx-data/vnx-dev -iname "*lease_sweep*" -o -iname "*runtime_supervise*"
 ```
 
 **Measured 2026-07-30**:
@@ -136,7 +136,7 @@ bash skills/t0-orchestrator/scripts/dispatch_guard.sh; echo "exit: $?"
 **Measured 2026-07-30** (run from this dispatch's worktree):
 ```
 $ bash skills/t0-orchestrator/scripts/dispatch_guard.sh
-Missing file: /Users/vincentvandeth/Development/vnx-orchestration/.vnx-data/worktrees/.vnx-data/state/t0_brief.json
+Missing file: /Users/x/Development/vnx-orchestration/.vnx-data/worktrees/.vnx-data/state/t0_brief.json
 exit: 1
 ```
 The script resolved its own root as `$SCRIPT_DIR/../../../..` (four `cd ..` from `skills/t0-orchestrator/scripts/`), which assumes it always runs from the main checkout. Run from inside a nested worktree (as that dispatch did — worktrees live under `.vnx-data/worktrees/<id>/`), that traversal overshoots into the *worktrees* directory itself, producing a path with `.vnx-data` appearing twice and pointing nowhere real.
@@ -170,7 +170,7 @@ cat .claude/settings.json | python3 -c "import json,sys; print(json.dumps(json.l
 
 echo "=== 1. session_reconcile_autoclose.sh guard + evidence ==="
 grep -n 'VNX_DISPATCH_ID' scripts/hooks/session_reconcile_autoclose.sh
-tail -3 /Users/vincentvandeth/Development/vnx-orchestration/.vnx-data/logs/objective_reconcile.log
+tail -3 /Users/x/Development/vnx-orchestration/.vnx-data/logs/objective_reconcile.log
 ls -la .vnx-data/logs/objective_reconcile.log 2>&1
 
 echo "=== 2. build_t0_state.py evidence (both artifacts) ==="
@@ -264,15 +264,15 @@ tail -10 /tmp/vnx-conversation-analyzer.err
 $ launchctl print gui/501/com.vnx.conversation-analyzer
 state = not running
 program = /bin/bash
-arguments = { /bin/bash /Users/vincentvandeth/Development/vnx-orchestration/scripts/conversation_analyzer_nightly.sh }
+arguments = { /bin/bash /Users/x/Development/vnx-orchestration/scripts/conversation_analyzer_nightly.sh }
 runs = 0
 last exit code = (never exited)
 
 $ tail -6 /tmp/vnx-conversation-analyzer.err   # from 02:00 today, BEFORE the plist fix
-/bin/bash: /Users/vincentvandeth/Development/SEOcrawler_v2/.vnx/scripts/conversation_analyzer_nightly.sh: No such file or directory
+/bin/bash: /Users/x/Development/SEOcrawler_v2/.vnx/scripts/conversation_analyzer_nightly.sh: No such file or directory
 (repeated identically ~6x)
 ```
-The plist itself was rewritten today: `/Users/vincentvandeth/Library/LaunchAgents/com.vnx.conversation-analyzer.plist.bak-20260730-123520` (the pre-fix version, still on disk) points at `SEOcrawler_v2/.vnx/scripts/conversation_analyzer_nightly.sh` — a path removed by the 2026-07-04 single-VNX cutover. The current plist points at `vnx-orchestration/scripts/conversation_analyzer_nightly.sh` (the real location) and adds `VNX_ANALYZER_LLM=ollama-only`, matching #1248's new default.
+The plist itself was rewritten today: `/Users/x/Library/LaunchAgents/com.vnx.conversation-analyzer.plist.bak-20260730-123520` (the pre-fix version, still on disk) points at `SEOcrawler_v2/.vnx/scripts/conversation_analyzer_nightly.sh` — a path removed by the 2026-07-04 single-VNX cutover. The current plist points at `vnx-orchestration/scripts/conversation_analyzer_nightly.sh` (the real location) and adds `VNX_ANALYZER_LLM=ollama-only`, matching #1248's new default.
 
 **Verdict: was BY DEFECT from 2026-06-21 through today 12:35 — every 02:00 run failed at the shell level on a path removed three weeks earlier, never reaching the Python fixed by #1248.** The plist was corrected today (source unclear from this dispatch's evidence — no commit in this repo touches `~/Library/LaunchAgents/`); it has **not yet been re-verified by an actual run** — `runs = 0` since the fix, and the next scheduled trigger is tonight at 02:00. Re-run the check command tomorrow after 02:00 to confirm the fix holds.
 
@@ -284,8 +284,8 @@ The plist itself was rewritten today: `/Users/vincentvandeth/Library/LaunchAgent
 
 **Check command**:
 ```bash
-ls -la /Users/vincentvandeth/.vnx-data/vnx-dev/events/T1.ndjson /Users/vincentvandeth/.vnx-data/vnx-dev/events/T2.ndjson /Users/vincentvandeth/.vnx-data/vnx-dev/events/T3.ndjson
-grep -o '"dispatch_id":"[^"]*"' /Users/vincentvandeth/.vnx-data/vnx-dev/events/archive/T1/20260730-131817-oversized-rescue.ndjson | sort -u
+ls -la /Users/x/.vnx-data/vnx-dev/events/T1.ndjson /Users/x/.vnx-data/vnx-dev/events/T2.ndjson /Users/x/.vnx-data/vnx-dev/events/T3.ndjson
+grep -o '"dispatch_id":"[^"]*"' /Users/x/.vnx-data/vnx-dev/events/archive/T1/20260730-131817-oversized-rescue.ndjson | sort -u
 ```
 
 **Measured 2026-07-30**:

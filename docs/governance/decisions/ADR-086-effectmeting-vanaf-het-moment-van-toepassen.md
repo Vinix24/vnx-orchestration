@@ -31,7 +31,7 @@ Het record bewaart het pad, de regel, de sha256 van het hele bestand en de mtime
 |---|---|
 | `project` | `<repo>/.claude/settings.json`, `<repo>/.claude/settings.local.json` |
 | `user`, account `vnx` | `~/.claude/settings.json` |
-| `user`, account `sm` | `~/.claude-salesminds/settings.json` |
+| `user`, account `sm` | `~/.claude-account-b/settings.json` |
 
 Elk ander pad, een ontbrekende regel of een onleesbaar bestand weigert het `applied`-record. Positief bewijs of geen record. De controle schrijft nooit een settings-bestand. Een T0 legt `applied` alleen vast via deze controle (ADR-065). Voor `bouwgewoonte` en `bouwer_allowlist` blijft de bestaande regel: een PR-nummer of een commit.
 

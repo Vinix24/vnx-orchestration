@@ -127,7 +127,7 @@ plan-gate blockers.
 - Worktree: `.vnx-data/worktrees/dispatch-dlv-c79dcb5a4ca2`, HEAD `7877dbea`,
   verified equal to `origin/main` (`git rev-parse HEAD origin/main` both
   `7877dbea36a1ab33e9ca6cf26bca8679cc49a02d`).
-- `VNX_DATA_DIR=/Users/vincentvandeth/.vnx-data/vnx-dev`.
+- `VNX_DATA_DIR=/Users/x/.vnx-data/vnx-dev`.
 - Combined targeted pytest of the six evidence files: **74 passed**, JUnit XML
   written to `unified_reports/dlv-c79dcb5a4ca2.junit.xml`.
 - VNX CI at `7877dbea` was `in_progress` when read (read-only `gh run list`);

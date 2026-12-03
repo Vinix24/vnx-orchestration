@@ -243,7 +243,7 @@ if args.test_apply:
 
 ### 2.5 Installer Template-Leak Fix (C1)
 
-**Probleem**: `install.sh` in het `vnx-orchestration` repo kopieert configuratiebestanden inclusief install-machine-specifieke defaults (vnx_demo/leadflow paden, /Users/vincentvandeth paden) naar target projecten.
+**Probleem**: `install.sh` in het `vnx-orchestration` repo kopieert configuratiebestanden inclusief install-machine-specifieke defaults (vnx_demo/leadflow paden, /Users/x paden) naar target projecten.
 
 **Root cause** (hypothese, te bevestigen bij C1 worker):
 - `install.sh` gebruikt `cp` of `rsync` van de source repo's config templates
@@ -430,7 +430,7 @@ Volgorde is dependency-aware. PRs met hetzelfde niveau kunnen parallel dispatche
 - CI test die verifieert dat geen hardcoded machine-paden in geïnstalleerde output staan
 
 **Acceptance criteria**:
-1. `install.sh` installeert config templates zonder `/Users/vincentvandeth/` of vergelijkbare machine-paden
+1. `install.sh` installeert config templates zonder `/Users/x/` of vergelijkbare machine-paden
 2. Alle `{{VNX_PROJECT_ROOT}}`, `{{VNX_HOME}}` placeholders worden correct gesubstitueerd op install-time
 3. CI test faalt bij hardcoded `/Users/` in geïnstalleerde bestanden
 4. SEOcrawler re-install na deze fix produceert schone config.yml zonder leakage
@@ -631,7 +631,7 @@ tmux ls 2>/dev/null | grep vnx
 
 **PF-5: Dry-run manifest vernieuwen (verplicht — manifest mag max 24u oud zijn)**
 ```bash
-cd /Users/vincentvandeth/Development/vnx-roadmap-autopilot-wt
+cd /Users/x/Development/vnx-roadmap-autopilot-wt
 python3 scripts/migrate_to_central_vnx.py --verbose \
   2>&1 | tee claudedocs/$(date +%Y-%m-%d)-p7-dry-run.log
 # Controleer: exit code 0, manifest aangemaakt
@@ -659,7 +659,7 @@ ls -lh ~/.vnx-data/state/quality_intelligence.db 2>/dev/null || echo "FRESH (ver
 **STAP 1: vnx-orchestration (TCC-vrij, eigen project — laagste risico)**
 
 ```bash
-cd /Users/vincentvandeth/Development/vnx-roadmap-autopilot-wt
+cd /Users/x/Development/vnx-roadmap-autopilot-wt
 
 python3 scripts/migrate_to_central_vnx.py \
   --apply \

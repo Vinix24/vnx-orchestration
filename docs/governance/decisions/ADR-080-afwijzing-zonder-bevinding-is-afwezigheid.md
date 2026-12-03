@@ -22,11 +22,11 @@ Een codex-review die blokkeert zonder dat er iets te herstellen valt, kost een r
 |---|---|---|---|
 | vnx-dev | 147 | 3 (2%) | 41 |
 | mission-control | 30 | 14 (47%) | 8 |
-| newsflirt | 11 | 4 (36%) | 5 |
+| client-c | 11 | 4 (36%) | 5 |
 
 **Klasse advisory bevat geen loze blokkades.** De acht jongste op vnx-dev (#2786, #2793, #2864, #2890, #2919, #2930, #2949) dragen elk een gereproduceerd defect met een te lage severity. Een rejection met alleen advisory-bevindingen is een echt defect en blijft `fail` (OI-1938). Alleen klasse nul is afwezigheid.
 
-Tokens: codex draait op het abonnement, dus de geldkosten zijn nul. In API-equivalent kostte klasse nul 21 runs (mediaan 20.000 tot 26.000 verse tokens per run, samen ongeveer $2,90) en had geen enkele een herstelronde. De winst zit in de doorlooptijd (mediaan van klasse nul tot de volgende codex-run: 28 minuten op vnx-dev, 124 minuten op MC) en in de akkoorden van de operator op MC en newsflirt.
+Tokens: codex draait op het abonnement, dus de geldkosten zijn nul. In API-equivalent kostte klasse nul 21 runs (mediaan 20.000 tot 26.000 verse tokens per run, samen ongeveer $2,90) en had geen enkele een herstelronde. De winst zit in de doorlooptijd (mediaan van klasse nul tot de volgende codex-run: 28 minuten op vnx-dev, 124 minuten op MC) en in de akkoorden van de operator op MC en client-c.
 
 ## Besluit
 

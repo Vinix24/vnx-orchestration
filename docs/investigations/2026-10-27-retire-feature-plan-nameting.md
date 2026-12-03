@@ -178,9 +178,9 @@ copy still resolves a default path. Running the installed door there
 demonstrates the pre-C2 behaviour:
 
 ```
-$ /Users/vincentvandeth/Development/vnx-orchestration/bin/vnx objective sync --state-dir <fixture>
+$ /Users/x/Development/vnx-orchestration/bin/vnx objective sync --state-dir <fixture>
 vnx objective sync — CHECK (dry-run, no writes)
-  roadmap    : /Users/vincentvandeth/Development/vnx-orchestration/ROADMAP.yaml
+  roadmap    : /Users/x/Development/vnx-orchestration/ROADMAP.yaml
 ```
 
 `bin/vnx` sets `VNX_HOME` to the resolved project root, so an operator on a stale

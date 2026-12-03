@@ -106,7 +106,7 @@ Learning- en dreaming-uitkomsten worden nooit door een agent gepromoveerd. Ze bl
 
 ## Write-once uitkomstmarker
 
-De eerste echte uitkomst mag achteraf niet bijgesteld kunnen worden. PR-7b schrijft daarom een write-once marker met de vijf projecten (`vnx-dev`, `seocrawler`, `mission-control`, `sales-copilot`, `pacompany`), de periode, `N`, de drempels en het oordeel. Een tweede schrijfpoging naar dezelfde marker faalt. Een andere periode is een nieuwe marker met een nieuwe naam. De marker legt ook vast welke bron voor het einde van een levering is gebruikt (vandaag `dispatches.state`), zodat een latere wijziging van het effectieve einde de uitkomst niet stil verschuift.
+De eerste echte uitkomst mag achteraf niet bijgesteld kunnen worden. PR-7b schrijft daarom een write-once marker met de vijf projecten (`vnx-dev`, `seocrawler`, `mission-control`, `sales-copilot`, `client-a`), de periode, `N`, de drempels en het oordeel. Een tweede schrijfpoging naar dezelfde marker faalt. Een andere periode is een nieuwe marker met een nieuwe naam. De marker legt ook vast welke bron voor het einde van een levering is gebruikt (vandaag `dispatches.state`), zodat een latere wijziging van het effectieve einde de uitkomst niet stil verschuift.
 
 De track is klaar als aan de volgende punten tegelijk voldaan is:
 

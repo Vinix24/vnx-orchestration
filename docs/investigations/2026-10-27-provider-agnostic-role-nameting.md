@@ -3,7 +3,7 @@
 **Dispatch-ID**: dlv-b589e464ecfb
 **Measured**: `origin/main` at `9f42be777ddc40ad46db9e6fc9dd3fe6c80dd1fc` (the tip when the measurement ran; main has since advanced to `5573d363`, which touches neither `bin/vnx`, `scripts/fleet_role_drift.py` nor `scripts/commands/t0_role_audit.sh`)
 **Date**: 2026-10-27
-**Method**: throwaway projects under `mktemp -d` (`git init`, a minimal `.claude/terminals/T0/role-orchestrator.md`), never a real consumer repo. `VNX_HOME` = the fabric checkout; canon = `<VNX_HOME>/.claude/terminals/T0/role-orchestrator.md` (474 lines, 32706 bytes, sha256 `24f2825c48dca8e2…`). Nothing under `~/.kimi`, `~/.claude` or `~/.claude-salesminds` was read, written or tested.
+**Method**: throwaway projects under `mktemp -d` (`git init`, a minimal `.claude/terminals/T0/role-orchestrator.md`), never a real consumer repo. `VNX_HOME` = the fabric checkout; canon = `<VNX_HOME>/.claude/terminals/T0/role-orchestrator.md` (474 lines, 32706 bytes, sha256 `24f2825c48dca8e2…`). Nothing under `~/.kimi`, `~/.claude` or `~/.claude-account-b` was read, written or tested.
 
 ## Measurement
 

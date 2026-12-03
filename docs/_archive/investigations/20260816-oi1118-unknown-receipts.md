@@ -208,7 +208,7 @@ alleen geen bruikbare status.
 padprefix:
 
 ```
-605  /Users/vincentvandeth/Development/vnx-roadmap-autopilot-wt   (gereapte/verwijderde worktree)
+605  /Users/x/Development/vnx-roadmap-autopilot-wt   (gereapte/verwijderde worktree)
 360  (leeg pad — report_path was nooit gevuld)
 175  .../BUSINESS/development/mission-control                     (pre-migratie MC-lokale store)
  57  .../BUSINESS/development/sales-copilot                       (pre-migratie sales-copilot store)

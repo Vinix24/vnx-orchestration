@@ -21,8 +21,8 @@ Dit ADR legt vast waartegen C1 (schrijfgrens, slot en lezersterugval), C2a (comp
 | seocrawler-v2 | 2.084, 1,59 GiB | 1.471, 1,44 GiB | 139, 0,00 GiB | ja |
 | mission-control | 846, 1,66 GiB | 531, 0,80 GiB | 1.087, 0,15 GiB | ja |
 | sales-copilot | 255, 0,08 GiB | 187, 0,05 GiB | 257, 0,03 GiB | ja |
-| pacompany-engine | 95, 0,21 GiB | 95, 0,21 GiB | 162, 0,08 GiB | nee |
-| newsflirt, website | 54, 0,12 GiB | 15, 0,00 GiB | 0 | nee |
+| client-a-engine | 95, 0,21 GiB | 95, 0,21 GiB | 162, 0,08 GiB | nee |
+| client-c, website | 54, 0,12 GiB | 15, 0,00 GiB | 0 | nee |
 
 Samen 8,3 GiB plain ouder dan 14 dagen. De bestaande gz-bestanden komen uit een eenmalige handmatige ronde; hun verhouding (vnx-dev: 2.720 bestanden in 0,69 GiB) wijst op een factor 8 tot 12. Nergens staan plain en gz van hetzelfde id naast elkaar. De dagelijkse opruimjob is `com.vnx.cleanup-reviewed-worktrees.<project>` (04:00 lokaal, via `vnx_pinned_launcher.sh` op een gepinde fabric-versie).
 
@@ -126,7 +126,7 @@ Dit ADR en de track verwijderen niets na M dagen (OI-1944 acceptatie 1, tweede h
 
 - **Het slot is advisory.** Een oud proces zonder het archiefslot kan nog steeds schrijven terwijl de compressor loopt. Daarom bestaat de uitrolvoorwaarde van besluit 7 en draait C4 niet zonder die meting per store. De dubbele `stat` onder het slot en de vergelijking na decompressie vangen een schrijver die toch tussen stap 1 en 2 in het bestand schreef; een schrijver die na stap 3 een plain naast de gz aanmaakt, geeft een paar dat besluit 5 oplost.
 - **Onveranderd voor de lezers:** `resolve_archive_file`, `list_archive_files` en `find_archive_file` houden hun contract (plain wint bij een paar); alleen `open_archive_text` krijgt de terugval van besluit 3. De probe blijft read-only en blijft het signaal.
-- **Drie stores zonder opruimjob** (pacompany-engine, newsflirt, website) krijgen alleen de handronde. Een opruimjob voor hen is een nieuwe launchd-unit, dus operatorwerk met een akkoord van Vincent, en valt buiten deze track; hun archief is samen 0,33 GiB. Dit staat als bekende grens in de klaar-criteria.
+- **Drie stores zonder opruimjob** (client-a-engine, client-c, website) krijgen alleen de handronde. Een opruimjob voor hen is een nieuwe launchd-unit, dus operatorwerk met een akkoord van Vincent, en valt buiten deze track; hun archief is samen 0,33 GiB. Dit staat als bekende grens in de klaar-criteria.
 - **Een divergent paar** blijft staan tot een mens kiest; de nameting meldt het.
 - **Schijfruimte tijdens de inhaalronde:** per bestand even plain plus gz, vandaar de ruimteregel van besluit 6. De handronde draait niet tijdens een Time Machine-backup: een lokale snapshot houdt de blokken vast tot de backup klaar is.
 - Dit ADR wijzigt geen bestaand ADR (ADR-079).

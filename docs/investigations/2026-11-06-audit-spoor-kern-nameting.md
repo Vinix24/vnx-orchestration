@@ -35,14 +35,14 @@ done
 
 Alle drie de `writer_sha`-waarden in het grootboek geven `ja`. Er zijn dus geen regels met een onbekende herkomst in dit cohort.
 
-De lezing van het grootboek gebeurt met één Python-scan over `/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson` (42 061 regels op het meetmoment), geselecteerd op `event_type` en `dispatch_id`. De event-archieven worden geopend via de helpers uit `scripts/lib/event_store.py` (`find_archive_file`, `open_archive_text`), nooit met een `*.ndjson`-glob.
+De lezing van het grootboek gebeurt met één Python-scan over `/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson` (42 061 regels op het meetmoment), geselecteerd op `event_type` en `dispatch_id`. De event-archieven worden geopend via de helpers uit `scripts/lib/event_store.py` (`find_archive_file`, `open_archive_text`), nooit met een `*.ndjson`-glob.
 
 ```
 python3 - <<'PY'
 import json, sys
 sys.path.insert(0, 'scripts/lib')
 from event_store import find_archive_file, open_archive_text
-LEDGER = '/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
+LEDGER = '/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'
 starts, ends, reps, tcs = {}, {}, {}, {}
 for line in open(LEDGER):
     try:
@@ -122,7 +122,7 @@ import sys
 sys.path.insert(0, 'scripts/lib')
 from event_store import find_archive_file, open_archive_text
 from pathlib import Path
-base = Path('/Users/vincentvandeth/.vnx-data/vnx-dev/events/archive')
+base = Path('/Users/x/.vnx-data/vnx-dev/events/archive')
 did = 'dlv-dec97bc800a6'          # herhaal voor elke dispatch
 for t in ('T1', 'T2', 'T3'):
     p = find_archive_file(base / t, did)
@@ -222,7 +222,7 @@ De eindregel draagt wel `attempt`, `session_id`, `spawned_at`, `status`, `task_c
 ```
 python3 - <<'PY'
 import json
-for line in open('/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'):
+for line in open('/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'):
     try:
         e = json.loads(line)
     except ValueError:
@@ -232,8 +232,8 @@ for line in open('/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjs
               e.get('reason'), e.get('no_push'), e.get('writer_sha'))
 PY
 python3 scripts/receipt_query.py open-outcomes \
-  --state-dir /Users/vincentvandeth/.vnx-data/vnx-dev/state
-ls /Users/vincentvandeth/.vnx-data/vnx-dev/dispatches/dead_letter/
+  --state-dir /Users/x/.vnx-data/vnx-dev/state
+ls /Users/x/.vnx-data/vnx-dev/dispatches/dead_letter/
 ```
 
 **Uitkomst.**
@@ -336,13 +336,13 @@ import sys
 from pathlib import Path
 sys.path.insert(0, 'scripts/lib')
 import crash_recovery_sweep
-r = crash_recovery_sweep.sweep(Path('/Users/vincentvandeth/.vnx-data/vnx-dev'), dry_run=True)
+r = crash_recovery_sweep.sweep(Path('/Users/x/.vnx-data/vnx-dev'), dry_run=True)
 print(r.to_dict())
 PY
 # -> scanned 0; v3_ended/v3_live/v3_unknown/v3_dead_no_end alle leeg; ledger_error null
 
 python3 scripts/receipt_query.py open-outcomes \
-  --state-dir /Users/vincentvandeth/.vnx-data/vnx-dev/state
+  --state-dir /Users/x/.vnx-data/vnx-dev/state
 # -> abandoned 20261106-kmeet-kill  [receipt_outcome] open point: end state 'abandoned' …
 ```
 
@@ -356,7 +356,7 @@ import sys
 sys.path.insert(0, 'scripts/lib')
 from ledger_attempt_state import attempt_verdict
 for did in ('20261106-kmeet-kill', 'dlv-a280eb9f257a', 'dlv-656ec4f0ea1e'):
-    v = attempt_verdict('/Users/vincentvandeth/.vnx-data/vnx-dev/state', 'vnx-dev', did)
+    v = attempt_verdict('/Users/x/.vnx-data/vnx-dev/state', 'vnx-dev', did)
     print(did, v.kind, v.liveness, getattr(v, 'end_state', None))
 PY
 # -> 20261106-kmeet-kill ended None abandoned
@@ -376,10 +376,10 @@ PY
 
 ```
 python3 scripts/ledger_health.py --no-write --json \
-  --state-dir /Users/vincentvandeth/.vnx-data/vnx-dev/state \
+  --state-dir /Users/x/.vnx-data/vnx-dev/state \
   --activation-commit a7a2d7c4
-python3 -c "import json; d=json.load(open('/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_index.json')); print(d['lifecycle'])"
-python3 -c "import json; d=json.load(open('/Users/vincentvandeth/.vnx-data/vnx-dev/health/lifecycle_count.json')); print(d['details']['counts'], d['details']['counted_at'])"
+python3 -c "import json; d=json.load(open('/Users/x/.vnx-data/vnx-dev/state/t0_index.json')); print(d['lifecycle'])"
+python3 -c "import json; d=json.load(open('/Users/x/.vnx-data/vnx-dev/health/lifecycle_count.json')); print(d['details']['counts'], d['details']['counted_at'])"
 ```
 
 `--no-write` is gebruikt zodat de meting de beacon niet ververst: de hartslag die hieronder wordt gerapporteerd is de bestaande, niet een die dit commando zelf heeft gezet.
@@ -423,7 +423,7 @@ python3 - <<'PY'
 import json
 starts = set()
 rows = []
-for line in open('/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'):
+for line in open('/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'):
     try:
         e = json.loads(line)
     except ValueError:
@@ -475,7 +475,7 @@ De meting die vóór K-act zou zijn gezakt: het aantal `dispatch_started`-regels
 python3 - <<'PY'
 import json
 n = 0
-for line in open('/Users/vincentvandeth/.vnx-data/vnx-dev/state/t0_receipts.ndjson'):
+for line in open('/Users/x/.vnx-data/vnx-dev/state/t0_receipts.ndjson'):
     try:
         e = json.loads(line)
     except ValueError:

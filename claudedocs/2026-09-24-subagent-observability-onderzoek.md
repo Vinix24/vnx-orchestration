@@ -84,13 +84,13 @@ Eén agent kreeg 18 completion-notificaties. Een `SendMessage` hervat een afgero
 
 ### 2.5 Wat er niet was
 
-In de settings die deze sessie laadde (`~/Development/SEOcrawler_v2/.claude/settings.json`, `settings.local.json`, `terminals/T0/.claude/settings.json`) staat geen `SubagentStart` of `SubagentStop`. Er is dus niets dat een receipt, register-event of rapport kon schrijven. Dat geldt ook voor `~/.claude/settings.json`, `~/.claude-salesminds/settings.json` en de VNX-repo (`rg 'SubagentStop|SubagentStart'` over het repo, zonder `claudedocs/` en `.vnx-data/`: 0 treffers).
+In de settings die deze sessie laadde (`~/Development/SEOcrawler_v2/.claude/settings.json`, `settings.local.json`, `terminals/T0/.claude/settings.json`) staat geen `SubagentStart` of `SubagentStop`. Er is dus niets dat een receipt, register-event of rapport kon schrijven. Dat geldt ook voor `~/.claude/settings.json`, `~/.claude-account-b/settings.json` en de VNX-repo (`rg 'SubagentStop|SubagentStart'` over het repo, zonder `claudedocs/` en `.vnx-data/`: 0 treffers).
 
 Er staat in dat transcript een `PreToolUse`-hook `activate_venv.sh` (matcher `Bash`) met 5.864 records tegenover 5.871 Bash-calls. De hook `t0-readonly-enforcer.sh` (matcher `*`) heeft geen eigen `hook_success`-record. Waarom niet is **Onbepaald** (mogelijk schrijft Claude Code geen record bij lege stdout). Meting: een wegwerp-hook die altijd iets print en de payload logt.
 
 ### 2.6 Bijzaak: het account is niet vast te stellen
 
-De `.output`-bestanden onder `/private/tmp/claude-501/.../tasks/` zijn symlinks naar het subagenttranscript. 7 van de 71 links voor deze 70 agents lopen via `~/.claude-salesminds/projects/...` en 64 via `~/.claude/projects/...`. Beide paden komen op dezelfde map uit, want `~/.claude-salesminds/projects` is een symlink naar `~/.claude/projects`. Dat zegt dat een deel van de agents onder `CLAUDE_CONFIG_DIR=~/.claude-salesminds` is gestart. Welk account dat was is **Onbepaald**: de regel `claude-accounts.md` zegt dat alleen `/status` uit die sessie het weet. Voor het kostenlabel: een subagent-record draagt geen accountidentiteit.
+De `.output`-bestanden onder `/private/tmp/claude-501/.../tasks/` zijn symlinks naar het subagenttranscript. 7 van de 71 links voor deze 70 agents lopen via `~/.claude-account-b/projects/...` en 64 via `~/.claude/projects/...`. Beide paden komen op dezelfde map uit, want `~/.claude-account-b/projects` is een symlink naar `~/.claude/projects`. Dat zegt dat een deel van de agents onder `CLAUDE_CONFIG_DIR=~/.claude-account-b` is gestart. Welk account dat was is **Onbepaald**: de regel `claude-accounts.md` zegt dat alleen `/status` uit die sessie het weet. Voor het kostenlabel: een subagent-record draagt geen accountidentiteit.
 
 ### 2.7 De guards vingen niets
 
@@ -165,7 +165,7 @@ Wat te bouwen, in PR's van 150 tot 300 regels:
 | 4 | Dragen OTel-logevents `agent_id`, of alleen spans? Docs noemen het bij spans | Bepaalt of kosten per subagent uit OTel te halen zijn zonder transcript | OTLP naar een lokale console-exporter, één subagent |
 | 5 | Staat `VNX_DISPATCH_ID` of een gelijkwaardige variabele in de hook-omgeving van een subagent? | Sleutel van b1 | `env` loggen in een scratch-hook binnen een headless dispatch |
 | 6 | Waarom geeft `t0-readonly-enforcer.sh` (matcher `*`) geen `hook_success`-record? | Onduidelijk of de hook wel liep | Wegwerp-hook met altijd stdout |
-| 7 | Welk account draaide de agents met een `.claude-salesminds`-link? | Kostenlabel en accountregels | `/status` uit die sessie. Uit de transcripts is het niet af te leiden |
+| 7 | Welk account draaide de agents met een `.claude-account-b`-link? | Kostenlabel en accountregels | `/status` uit die sessie. Uit de transcripts is het niet af te leiden |
 | 8 | Waar komen de 73 Agent-aanroepen uit de opdracht vandaan? Ik tel 70 | Vergelijkbaarheid van de meting | Vraag aan de operator welke teller dat was |
 | 9 | Wanneer werd `SubagentHandback` in de changelog geïntroduceerd? De hooks-docs noemen 2.1.271, de changelog-pagina noemt de tool niet | Datumnauwkeurigheid van sectie 1 | Changelog op GitHub doorzoeken (niet gedaan) |
 
@@ -192,7 +192,7 @@ Docs en changelog, opgehaald 2026-09-24:
 Lokaal, alleen gelezen:
 - `~/.claude/projects/-Users-vincentvandeth-Development-SEOcrawler-v2--claude-terminals-T0/64f47ab0-841c-4683-b670-a5ff47fc3ca3.jsonl` en de map `64f47ab0-.../subagents/` (70 transcripts, 70 meta-bestanden)
 - `/private/tmp/claude-501/-Users-vincentvandeth-Development-SEOcrawler-v2--claude-terminals-T0/*/tasks/*.output` (symlinks)
-- Settings: `~/.claude/settings.json`, `~/.claude-salesminds/settings.json`, `~/Development/SEOcrawler_v2/.claude/settings.json`, `settings.local.json`, `terminals/T0/.claude/settings.json`, `.claude/settings.json` in vnx-orchestration
+- Settings: `~/.claude/settings.json`, `~/.claude-account-b/settings.json`, `~/Development/SEOcrawler_v2/.claude/settings.json`, `settings.local.json`, `terminals/T0/.claude/settings.json`, `.claude/settings.json` in vnx-orchestration
 - VNX-code in deze worktree: `scripts/hooks/pretooluse_block_subagent.sh`, `scripts/hooks/pretooluse_subagent_guard.py`, `scripts/hooks/pretooluse_t0_no_subagents.py`, `scripts/lib/dispatch_envelope.py`, `scripts/lib/append_receipt_internals/validation.py`, `docs/core/DISPATCH_RULES.md`
 - `git show c7ca8d81` (#1907)
 
