@@ -96,20 +96,28 @@ def _tmp_dir(dispatch_id: str, project_id: Optional[str] = None) -> Optional[str
 
 
 def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path] = None,
-                  project_id: Optional[str] = None) -> Sandbox:
-    """The sandbox block and deny rules of one dispatch; raises :class:`LaneUnsandboxed`."""
+                  project_id: Optional[str] = None, allow_write: Optional[Sequence[Path]] = None) -> Sandbox:
+    """The sandbox block and deny rules of one dispatch; raises :class:`LaneUnsandboxed`.
+
+    ``allow_write`` (a panel seat) is the whole write boundary: exactly those resolved paths, no cwd,
+    no git common dir, no tmp dir. ``None`` keeps the builder boundary."""
     preflight()
-    wt = Path(cwd).resolve() if cwd else Path.cwd().resolve()
-    try:
-        tmp = _tmp_dir(dispatch_id, project_id)
-    except Exception as exc:  # an unreadable location is a refusal, never an open write boundary
-        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: tmp location unresolved: {exc}") from exc
-    allow_write = [str(wt)] + [p for p in (_git_common_dir(wt), tmp) if p]
+    if allow_write is not None:
+        if not allow_write:
+            raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: allow_write is empty")
+        writable = [str(Path(p).resolve()) for p in allow_write]
+    else:
+        wt = Path(cwd).resolve() if cwd else Path.cwd().resolve()
+        try:
+            tmp = _tmp_dir(dispatch_id, project_id)
+        except Exception as exc:  # an unreadable location is a refusal, never an open write boundary
+            raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: tmp location unresolved: {exc}") from exc
+        writable = [str(wt)] + [p for p in (_git_common_dir(wt), tmp) if p]
     denied = deny_read_paths(home)
     settings = {"sandbox": {
         "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
         "credentials": {"mode": "deny", "envVars": [{"name": name, "mode": "deny"} for name in _env_deny_names()]},
-        "filesystem": {"denyRead": denied, "allowWrite": sorted(set(allow_write))},
+        "filesystem": {"denyRead": denied, "allowWrite": sorted(set(writable))},
         "network": {"allowedDomains": []},
     }}
     # Exact path and descendants: covers a file (~/.claude.json) and a path not created yet.

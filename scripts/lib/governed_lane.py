@@ -59,6 +59,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -373,6 +374,7 @@ def _make_default_dispatcher(
         # lane they must bind in this process as well as in the child.
         env = _review_child_env(base, total_deadline_seconds, role, base_ref, dispatch_id, project_root=project_root, test_run=test_run)
         _tmp_doc_path: Optional[str] = None
+        _scratch: Optional[Path] = None
         try:
             if provider in _panel()._CLAUDE_PROVIDERS:
                 # BUG-2 FIX (file-ref): the instruction already has the full plan doc inlined
@@ -385,19 +387,17 @@ def _make_default_dispatcher(
                 # The expected report path is derived from data_dir (resolved above, never
                 # None) so the file-ref instruction's write path and read_report's read path
                 # agree.
-                report_path_str = str(base / "unified_reports" / f"{dispatch_id}.md")
+                # S4c-2: the seat is sandboxed and writes only inside its own scratch dir (system
+                # temp, never under the data dir or the checkout); the lane copies its report to
+                # <base>/unified_reports/ afterwards (_run_claude_headless_seat).
+                _scratch = Path(tempfile.mkdtemp(prefix=f"vnx-seat-{dispatch_id}-")).resolve()
+                report_path_str = str(_scratch / f"{dispatch_id}.md")
 
-                # Write the full inline instruction (plan + rubric + contract) to a temp file.
+                # Write the full inline instruction (plan + rubric + contract) into the scratch dir.
                 # The worker reads this file; the short file-ref instruction points to it.
-                with tempfile.NamedTemporaryFile(
-                    mode="w",
-                    suffix=".vnx_plan_review.md",
-                    delete=False,
-                    encoding="utf-8",
-                    prefix=f"plan_gate_{dispatch_id}_",
-                ) as fh:
-                    fh.write(instruction)
-                    _tmp_doc_path = fh.name
+                _tmp_doc = _scratch / "plan_review.vnx_plan_review.md"
+                _tmp_doc.write_text(instruction, encoding="utf-8")
+                _tmp_doc_path = str(_tmp_doc)
 
                 # Short instruction: rubric + verdict contract + explicit report-path directive.
                 # No 50k doc body — the worker reads it from _tmp_doc_path. A non-plan-review
@@ -422,6 +422,7 @@ def _make_default_dispatcher(
                     role=role,
                     base=base,
                     timeout_seconds=timeout_seconds,
+                    scratch=_scratch,
                 )
 
             cmd = [
@@ -469,12 +470,9 @@ def _make_default_dispatcher(
                 )
             return report
         finally:
-            # Always clean up the temp doc file regardless of success or failure.
-            if _tmp_doc_path is not None:
-                try:
-                    os.unlink(_tmp_doc_path)
-                except OSError:
-                    pass
+            # Always clean up the scratch dir (plan doc and any uncollected report), success or failure.
+            if _scratch is not None:
+                shutil.rmtree(_scratch, ignore_errors=True)  # vnx-silent-except: cleanup of a dir this call created; the result is already decided
 
     return _dispatch
 

@@ -29,6 +29,7 @@ Claude Code 2.1.334 ships an OS sandbox for Bash (`sandbox-exec` on macOS), swit
 - **Network for Bash: `allowedDomains: []`.** The lane publishes (decision 3), so the builder needs no host. Q7: an empty list blocks github.com and the model call still answers, because the sandbox wraps Bash and not the claude process. Consequence, accepted: a listed host is the only way through (pypi.org is blocked when only github.com is listed, Q7), so a builder cannot install packages; dependencies must already be in the environment.
 - **`Bash(gh:*)` leaves the worker allow-list** (`scripts/lib/worker_permissions.py:70`); a builder has no `gh` anyway without `~/.config/gh` (Q4).
 - The claude review seat (`claude_gate_lane.run_claude_seat`) runs sandboxed since S4c-1, read-only by tool scope (`Read,Grep,Glob`), with the same block and deny rules, and is refused with `lane_unsandboxed` when the sandbox cannot start.
+- The claude panel seat (plan-gate, deliberation panel, tiebreaker) runs sandboxed since S4c-2 with a write boundary of only its own scratch directory; the lane copies its report from there into the store.
 - The harness lanes get the same block. That `--settings` with a `sandbox` key is honoured by the harness config seam (`harness_config_dir.py`, which refuses a hooks block) was not measured; S4 proves it per harness lane and the lane refuses if the proof fails.
 
 **2. The shared git common dir: option A, plus a ref check outside the sandbox** (Q1, Q2).

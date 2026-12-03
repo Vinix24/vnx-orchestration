@@ -1322,10 +1322,11 @@ def _patch_headless_seat(calls: list, *, report_body=None, result=None):
     dispatch_govern covers by synthesizing a body carrying
     SYNTHESIZED_REPORT_MARKER, which the panel reads as no_verdict.
     """
-    def _run(self, spec, event_writer=None, cwd=None):
-        calls.append({"spec": spec, "cwd": cwd, "env": dict(os.environ)})
+    def _run(self, spec, event_writer=None, cwd=None, sandbox_allow_write=None):
+        calls.append({"spec": spec, "cwd": cwd, "env": dict(os.environ), "allow_write": sandbox_allow_write})
         if report_body is not None:
-            out = Path(spec.data_dir) / "unified_reports" / f"{spec.dispatch_id}.md"
+            # S4c-2: the sandboxed seat writes in its scratch dir; the lane copies the report to the store
+            out = Path(sandbox_allow_write[0]) / f"{spec.dispatch_id}.md"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(report_body, encoding="utf-8")
         return result if result is not None else _adapter_ok()
@@ -1388,7 +1389,9 @@ def test_claude_seat_runs_on_the_headless_lane_not_tmux(tmp_path):
     # from disk, never inlined into the prompt (BUG-2 stays fixed).
     assert "PLAN_BODY_MARKER_HEADLESS" not in spec.instruction
     assert "independent plan reviewer" in spec.instruction.lower()
-    assert str(tmp_path / "unified_reports" / f"{did}.md") in spec.instruction
+    scratch = Path(calls[0]["allow_write"][0])
+    assert scratch.name.startswith(f"vnx-seat-{did}-") and f"{scratch}/{did}.md" in spec.instruction
+    assert not scratch.exists(), "the scratch dir is removed after the run"
     # cwd is the shared checkout — a plan review reads, it never needs a worktree.
     assert calls[0]["cwd"] is not None
     assert Path(calls[0]["cwd"]).is_dir()
@@ -1667,10 +1670,10 @@ def test_claude_seat_scoped_pin_binds_the_read_only_plan_reviewer_profile(
     dispatcher = pgp._make_default_dispatcher(str(tmp_path), 60)
     scope_args: list = []
 
-    def _run(self, spec, event_writer=None, cwd=None):
+    def _run(self, spec, event_writer=None, cwd=None, sandbox_allow_write=None):
         calls.append(spec)
         scope_args.extend(subprocess_adapter._build_worker_scope_args(spec.role))
-        out = Path(spec.data_dir) / "unified_reports" / f"{spec.dispatch_id}.md"
+        out = Path(sandbox_allow_write[0]) / f"{spec.dispatch_id}.md"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(_make_report_with_fence("pass"), encoding="utf-8")
         return _adapter_ok()
@@ -2218,11 +2221,10 @@ def test_claude_lane_report_path_uses_resolved_data_dir_when_none(tmp_path, monk
     assert len(seen_bases) == 1
     assert seen_bases[0] == fake_base
     assert seen_bases[0] is not None
-    # The same resolved base reaches the lane, so the seat writes where the panel reads.
+    # The same resolved base reaches the lane; the seat writes in its scratch dir (S4c-2) and the lane
+    # copies the report into this base's unified_reports.
     assert Path(calls[0]["spec"].data_dir) == fake_base
-    assert str(fake_base / "unified_reports" / f"{calls[0]['spec'].dispatch_id}.md") in (
-        calls[0]["spec"].instruction
-    )
+    assert f"{calls[0]['allow_write'][0]}/{calls[0]['spec'].dispatch_id}.md" in calls[0]["spec"].instruction
 
 
 # --------------------------------------------------------------------------
