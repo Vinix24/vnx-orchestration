@@ -27,6 +27,7 @@ sys.path.insert(0, str(VNX_ROOT / "scripts"))
 sys.path.insert(0, str(VNX_ROOT / "scripts" / "lib"))
 
 import claude_gate_lane
+import claude_sandbox
 import closure_verifier
 import config_registry
 import domain_plan_validator
@@ -253,6 +254,13 @@ def pr_repo(tmp_path):
     return project
 
 
+@pytest.fixture(autouse=True)
+def _sandbox_available(monkeypatch):
+    """The seat is sandboxed or refused; a host without sandbox-exec (CI) must not decide these tests."""
+    monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
+    monkeypatch.delenv("VNX_DISPATCH_TMP_ROOT", raising=False)
+
+
 @pytest.fixture
 def fake_claude(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
@@ -363,6 +371,14 @@ _SCOPE_ENV = ("VNX_WORKER_SCOPED", "VNX_WORKER_BLANKET_SKIP", "VNX_ENFORCE_WORKE
 _REVIEW_PROMPT = "REVIEW PROMPT with the verdict contract"
 
 
+def _split_sandbox(argv):
+    """``(argv without the sandbox additions, the --settings block, the trailing deny rules)``."""
+    assert argv.count("--settings") == 1 and argv[-2] == "--disallowedTools"
+    at = argv.index("--settings")
+    settings = json.loads(argv[at + 1])["sandbox"]
+    return argv[:at] + argv[at + 2:-2], settings, argv[-1].split(",")
+
+
 def _run_seat(project: Path, dispatch_id: str) -> str:
     return claude_gate_lane.make_claude_gate_dispatcher(
         Path(os.environ["VNX_DATA_DIR"]), base_ref="origin/feat/r7", total_deadline_seconds=120,
@@ -384,7 +400,9 @@ def test_the_final_argv_is_the_allow_list_whatever_the_adapter_defaults(
     _run_seat(pr_repo, "claude-gate-pr7-1792700001")
     argv = json.loads(fake_claude.read_text(encoding="utf-8"))["argv"]
     prompt = f"{claude_gate_lane.SEAT_NOTICE}\n\n{_REVIEW_PROMPT}"
-    assert argv == ["-p", "--output-format", "stream-json", "--verbose", "--model", "sonnet", prompt, *SEAT_SCOPE]
+    head, _settings, deny = _split_sandbox(argv)
+    assert head == ["-p", "--output-format", "stream-json", "--verbose", "--model", "sonnet", prompt, *SEAT_SCOPE]
+    assert deny
     flags = [token for token in argv if token != prompt]
     assert "--dangerously-skip-permissions" not in flags
     assert "--allow-dangerously-skip-permissions" not in flags
@@ -573,3 +591,53 @@ def test_without_a_stated_mode_a_cost_still_books_metered():
     provider_costs.emit_provider_cost("deepseek-harness", "deepseek-flash", 1, 1, 0.01, project_id="vnx-dev", dispatch_id="r7-cost-3")
     [line] = [entry for entry in _cost_lines() if entry["dispatch_id"] == "r7-cost-3"]
     assert line["billing_mode"] == "metered"
+
+
+# ---------------------------------------------------------------------------
+# S4c-1 (ADR-100 decision 1): the seat starts in the sandbox with the credential deny rules
+# ---------------------------------------------------------------------------
+
+
+def _seat_argv(pr_repo, fake_claude, dispatch_id: str):
+    _run_seat(pr_repo, dispatch_id)
+    return json.loads(fake_claude.read_text(encoding="utf-8"))["argv"]
+
+
+def test_the_seat_argv_carries_one_sandbox_settings_and_the_credential_deny_rules(pr_repo, fake_claude):
+    argv = _seat_argv(pr_repo, fake_claude, "claude-gate-pr7-1792700200")
+    _, settings, deny = _split_sandbox(argv)
+    home = Path.home()
+    assert settings["enabled"] is True and settings["failIfUnavailable"] is True
+    assert f"Read(/{home / '.ssh'}/**)" in deny and f"Read(/{home / '.codex'}/**)" in deny
+    assert f"Read(/{home / '.claude.json'})" in deny
+
+
+def test_the_sandbox_leaves_the_seat_scope_unchanged(pr_repo, fake_claude):
+    argv = _seat_argv(pr_repo, fake_claude, "claude-gate-pr7-1792700201")
+    head, _, _ = _split_sandbox(argv)
+    assert head[-len(SEAT_SCOPE):] == SEAT_SCOPE
+    assert argv[argv.index("--tools") + 1] == SEAT_TOOLS
+    assert "--strict-mcp-config" in argv and "mcp__*" in argv
+    assert "--dangerously-skip-permissions" not in argv and "--allow-dangerously-skip-permissions" not in argv
+
+
+def test_the_sandbox_writes_only_the_seat_worktree_and_its_git_dir(pr_repo, fake_claude):
+    _seat_argv(pr_repo, fake_claude, "claude-gate-pr7-1792700202")
+    started = json.loads(fake_claude.read_text(encoding="utf-8"))
+    _, settings, _ = _split_sandbox(started["argv"])
+    cwd = str(Path(started["cwd"]).resolve())
+    common = str((pr_repo / ".git").resolve())
+    assert settings["filesystem"]["allowWrite"] == sorted({cwd, common})
+    store = Path.home() / ".vnx-data"
+    assert not [p for p in settings["filesystem"]["allowWrite"] if Path(p) == store or store in Path(p).parents]
+    assert str(Path.home() / ".vnx-data") in settings["filesystem"]["denyRead"]
+
+
+def test_an_unsandboxed_host_refuses_the_seat_and_starts_no_claude(pr_repo, fake_claude, monkeypatch):
+    monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: False)
+    report = _run_seat(pr_repo, "claude-gate-pr7-1792700203")
+    frontmatter = parse_frontmatter(report)
+    assert "lane_unsandboxed" in frontmatter["failure_reason"]
+    assert frontmatter["exit_code"] != 0
+    assert extract_verdict_block(report) == {}
+    assert not fake_claude.exists(), "no claude process was started"
