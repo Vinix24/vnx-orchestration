@@ -46,6 +46,9 @@ class WorktreeHandle:
     base_sha: str
     base_ref: str
     dispatch_id: str
+    # The owning repository. A worktree may live outside it (SV-2 create_root),
+    # so teardown never derives the repo from the worktree path.
+    repo_root: Path | None = None
 
 
 @dataclass
@@ -110,6 +113,12 @@ def _maybe_fetch(repo_root: Path, base_ref: str) -> None:
         )
 
 
+def _dispatch_worktree_path(root: Path, dispatch_id: str) -> Path:
+    import worktree_location  # deferred: keeps config_runtime off module load
+
+    return worktree_location.create_root_for(root) / f"dispatch-{dispatch_id}"
+
+
 def allocate(
     dispatch_id: str,
     *,
@@ -128,7 +137,7 @@ def allocate(
         )
 
     root = _resolve_repo_root(repo_root)
-    worktree_path = root / ".vnx-data" / "worktrees" / f"dispatch-{dispatch_id}"
+    worktree_path = _dispatch_worktree_path(root, dispatch_id)
     worktree_path.parent.mkdir(parents=True, exist_ok=True)
 
     _maybe_fetch(root, base_ref)
@@ -208,8 +217,7 @@ def allocate(
         path=resolved_path,
         branch=branch,
         base_sha=base_sha,
-        base_ref=base_ref,
-        dispatch_id=dispatch_id,
+        base_ref=base_ref, dispatch_id=dispatch_id, repo_root=root,
     )
 
 
@@ -476,6 +484,34 @@ def _remove_worktree_with_fallback(root: Path, wt: Path) -> list[str]:
     return errors
 
 
+def _owning_repo_root(handle: WorktreeHandle) -> Path | None:
+    """The repo that owns *handle*'s worktree, or None when nothing proves it.
+
+    Uses the handle's recorded root, else asks git for the worktree's common
+    dir (``<repo>/.git``). Never derives the repo from the worktree path: the
+    worktree may live on a scratch volume outside the repo (SV-2).
+    """
+    if handle.repo_root is not None:
+        return Path(handle.repo_root).resolve()
+    try:
+        res = _run(["git", "-C", str(handle.path), "rev-parse",
+                    "--path-format=absolute", "--git-common-dir"])
+    except Exception as exc:  # vnx-silent-except: None makes reap preserve everything
+        logger.warning("reap: git common-dir probe failed for %s: %s", handle.path, exc)
+        return None
+    common = Path((res.stdout or "").strip()) if res.returncode == 0 else None
+    if common is None or common.name != ".git" or not common.is_dir():
+        return None
+    return common.parent.resolve()
+
+
+def _preserve_unresolved(wt: Path) -> ReapResult:
+    """No proven owning repo: removing or locking against a guessed root is a
+    data-loss risk, so keep everything in place, like ``dirty``."""
+    logger.warning("reap: owning repo of %s unresolved; preserving it", wt)
+    return ReapResult(removed=False, preserved_path=wt, errors=[f"repo_root_unresolved: {wt}"])
+
+
 def reap(handle: WorktreeHandle, classification: str) -> ReapResult:
     """Clean up the worktree based on its classification.
 
@@ -489,10 +525,11 @@ def reap(handle: WorktreeHandle, classification: str) -> ReapResult:
     dispatch and hold the coordination DB write lock.  Process cleanup runs
     OUTSIDE the flock context so it never blocks concurrent allocations.
     """
-    # Reconstruct repo_root: handle.path = root/.vnx-data/worktrees/dispatch-<id>
-    root = handle.path.parent.parent.parent
     branch = handle.branch
     wt = handle.path
+    root = _owning_repo_root(handle)
+    if root is None:
+        return _preserve_unresolved(wt)
 
     # OI-873: kill processes still running inside this worktree before removal.
     # Only needed when the worktree WILL be removed (clean/pushed/committed);

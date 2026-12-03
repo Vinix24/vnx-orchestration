@@ -187,11 +187,15 @@ def _held_worktrees_line(project_dir: Path) -> str:
     contains (teardown keeps them), with the newest dispatch id."""
     _engine.ensure_engine_on_path()
     from pr_enforcement import unpublished_head_commit
-    root = project_dir / ".vnx-data" / "worktrees"
+    from worktree_location import location_for
+    # Dispatch worktrees live under every discovery root (the configured
+    # VNX_WORKTREE_ROOT and the legacy <repo>/.vnx-data/worktrees); an
+    # unresolvable location raises and _held_worktrees_text shows it.
     held = []
-    for wt in (root.glob("dispatch-*") if root.is_dir() else []):
-        if wt.is_dir() and unpublished_head_commit(wt):
-            held.append(wt)
+    for root in location_for(project_dir).discovery_roots:
+        for wt in (root.glob("dispatch-*") if root.is_dir() else []):
+            if wt.is_dir() and unpublished_head_commit(wt):
+                held.append(wt)
     if not held:
         return "held worktrees: 0"
     newest = max(held, key=lambda w: w.stat().st_mtime)

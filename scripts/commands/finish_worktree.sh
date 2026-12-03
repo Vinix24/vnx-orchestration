@@ -30,7 +30,7 @@ Usage: vnx finish-worktree <name> [options]
 Closes a feature worktree with governance checks.
 
 Arguments:
-  <name>             Worktree name (matches directory: \${PROJECT_ROOT}-wt-<name>)
+  <name>             Worktree name (directory: <VNX_WORKTREE_ROOT>/wt-<name> or \${PROJECT_ROOT}-wt-<name>)
 
 Options:
   --delete-branch    Delete the feature branch after worktree removal
@@ -67,7 +67,12 @@ HELP
     return 1
   fi
 
-  local wt_dir="${PROJECT_ROOT}-wt-${name}"
+  # Same lookup as vnx_worktree_setup.sh: configured VNX_WORKTREE_ROOT or the legacy sibling.
+  local wt_dir
+  wt_dir="$(bash "$VNX_HOME/scripts/vnx_worktree_setup.sh" path "$name")" || {
+    err "[finish-worktree] Worktree location for $name could not be resolved"
+    return 1
+  }
   if [ ! -d "$wt_dir" ]; then
     err "[finish-worktree] Worktree not found: $wt_dir"
     return 1

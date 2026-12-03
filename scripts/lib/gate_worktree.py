@@ -154,8 +154,9 @@ def _resolve_project_root(project_root: Optional[Path]) -> Path:
 
 def _worktree_dir(project_root: Path, gate: str, identifier: str) -> Path:
     token = secrets.token_hex(4)
+    import worktree_location  # deferred: keeps config_runtime off module load
     return (
-        project_root / ".vnx-data" / "worktrees"
+        worktree_location.create_root_for(project_root)
         / f"{_MANAGED_WORKTREE_PREFIX}{_sanitize(gate)}-{_sanitize(identifier)}-{token}"
     )
 
