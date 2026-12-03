@@ -1124,8 +1124,7 @@ def run_envelope_headless_plan(
     return _work_then_govern(
         _exit, plan, enriched_spec,
         lambda: ClaudeSubprocessAdapter().run(
-            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks),
-            report_in_worktree=True),
+            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)
