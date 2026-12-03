@@ -10,8 +10,12 @@ from ``VNX_COST_LEDGER_REPLAY_BATCH``, ``VNX_COST_LEDGER_REPLAY_BUDGET_SEC``
 and ``VNX_COST_LEDGER_LOCK_WAIT_SEC``.
 
 The fabric's ``bin/vnx costs replay`` and the pip CLI's ``vnx costs replay``
-both run this script, and so does the dispatcher prelude's tick (K2a-3c,
-``_maybe_cost_ledger_replay``), with a hard timeout of 20 seconds.
+both run this script. Its host is the per-project launchd job
+``com.vnx.cost-ledger-replay.<project_id>`` (ADR-043 §6, amendment C1), which
+runs it through ``cost_ledger_replay_job.py`` with a hard timeout of 20 seconds
+and writes a failing beacon when it does not end with exit 0. The dispatcher
+prelude's tick (K2a-3c, ``_maybe_cost_ledger_replay``) still runs it the same
+way until the tick host is removed.
 
 After the replay the ``cost-ledger`` beacon (``<data_dir>/health/cost-ledger.json``)
 is written from the spool as the replay left it: ``degraded`` while the spool

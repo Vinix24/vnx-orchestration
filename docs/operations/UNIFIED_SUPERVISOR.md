@@ -282,5 +282,11 @@ Logs: `.vnx-data/logs/dispatcher_supervisor.log`,
 `.vnx-data/logs/objective_reconcile.log`,
 `.vnx-data/logs/cost_ledger_replay.log`.
 
+The cost-ledger replay's host is no longer this tick: since the ADR-043 §6 amendment
+of 2026-12-03 it is the per-project launchd job `com.vnx.cost-ledger-replay.<project_id>`
+(`scripts/launchd/com.vnx.cost-ledger-replay.plist` → `scripts/cost_ledger_replay_job.py`,
+every 300 s, killed after 20 s, a `fail` or `stale` `cost-ledger` beacon on a failing
+replay). The tick above stays until the dispatcher's tick host is removed.
+
 Full design rationale: private research note, not shipped in the repo (see the
 note at the top of this file).
