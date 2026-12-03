@@ -399,7 +399,7 @@ def _make_bundle(tmp_path: Path, *, dispatch_id: str) -> Path:
         "schema_version": 1, "project_id": PROJECT, "dispatch_id": dispatch_id,
         "staging_id": f"staging-{dispatch_id}", "instruction_file": str(instruction),
         "role": "backend-developer", "target_slot": "T1", "gate": "codex_gate",
-        "dispatch_paths": [], "provider": "codex", "deadline_seconds": 3600,
+        "dispatch_paths": [], "provider": "deepseek-harness", "deadline_seconds": 3600,
         "isolation": "worktree", "base_ref": "origin/main",
     }
     spec_file = bundle_dir / "dispatch-spec.json"

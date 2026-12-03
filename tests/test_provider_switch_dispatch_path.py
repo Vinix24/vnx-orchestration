@@ -270,11 +270,13 @@ def test_a_refusal_receipt_that_cannot_be_written_still_refuses_the_fire(switch_
     assert record["site"] == "provider_switch_refusal_receipt" and "ledger unavailable" in record["error"]
 
 
-def test_door_never_refuses_claude_or_codex(switch_file, store, tmp_path):
-    """Decision 2b: an unreadable switch file refuses every switchable family, never these."""
+def test_door_never_refuses_claude_and_refuses_codex_as_unsandboxed(switch_file, store, tmp_path, capsys):
+    """Decision 2b: an unreadable switch file never refuses claude; codex is refused as a
+    builder (ADR-100 decision 4), not as a switched-off family."""
     switch_file.write_text("{broken", encoding="utf-8")
-    for provider in ("claude", "codex"):
-        assert Door().run(make_spec(tmp_path, provider=provider), dry_run=True) == 0
+    assert Door().run(make_spec(tmp_path, provider="claude"), dry_run=True) == 0
+    assert Door().run(make_spec(tmp_path, provider="codex"), dry_run=True) == 1
+    assert "REJECT [lane_unsandboxed]" in capsys.readouterr().err
 
 
 def test_fire_path_door_launch_function_and_worker_decide_for_one_project(
@@ -482,32 +484,20 @@ def _route_auto(tmp_path: Path, monkeypatch, capsys) -> str:
         monkeypatch.setenv(key, "1")
     monkeypatch.setenv("VNX_SMART_ROUTER_CANARY_PCT", "100")
     monkeypatch.setattr(availability.shutil, "which", lambda name: f"/usr/local/bin/{name}")
-    assert Door().run(make_spec(tmp_path, provider="auto"), dry_run=True) == 0
-    return capsys.readouterr().out
+    assert Door().run(make_spec(tmp_path, provider="auto"), dry_run=True) == 1
+    captured = capsys.readouterr()
+    return captured.out + captured.err
 
 
-def test_an_auto_spec_routes_past_a_switched_off_lane_and_names_the_skip(switch_file, store, tmp_path,
-                                                                        monkeypatch, capsys):
-    """kimi is switched off beside deepseek: the router never offers kimi (ADR-100 decision 5), so
-    the walk goes from the switched-off deepseek lane straight to codex."""
+def test_an_auto_spec_walking_past_deepseek_and_kimi_never_builds_on_codex(
+        switch_file, store, tmp_path, monkeypatch, capsys):
+    """deepseek and kimi off: the router never offers kimi (ADR-100 decision 5) and walks to
+    codex, which the door refuses as a builder (ADR-100 decision 4), so nothing builds on codex."""
     write_switches(switch_file, global_={"deepseek": False, _K: False})
     out = _route_auto(tmp_path, monkeypatch, capsys)
 
-    assert "provider:     deepseek-harness" not in out
-    assert "provider:     codex" in out
-    assert (f"deepseek-harness unavailable (provider_switched_off: deepseek-harness family=deepseek "
-            f"source=global scope={PROJECT} consumer=smart_router.lane_available") in out
-
-
-def test_an_auto_spec_with_deepseek_and_kimi_off_lands_on_codex(switch_file, store, tmp_path,
-                                                                monkeypatch, capsys):
-    """Risks, 'Fewer router candidates': with both cheap lanes off, a tier-zero spec walks the
-    existing chain to codex."""
-    write_switches(switch_file, global_={"deepseek": False, _K: False})
-    out = _route_auto(tmp_path, monkeypatch, capsys)
-
-    assert "provider:     codex" in out
-    assert "deepseek-harness unavailable (provider_switched_off" in out
+    assert "REJECT [lane_unsandboxed]: provider=codex" in out
+    assert "provider:     codex" not in out
     assert _K not in out  # kimi is never named as a candidate
 
 

@@ -365,9 +365,9 @@ def _codex_policy_record(
 ) -> Dict[str, Any]:
     """The codex layer-0/layer-1 record, shaped like the P3 material record plus the two layers.
 
-    ``fs`` is the sandbox mode only when the argv carries ``--sandbox <mode>``; the bypass
-    route, which :func:`_build_cmd` always takes, is ``unsupported``. An unknown lane raises
-    ``ValueError``.
+    ``fs`` and ``sandbox`` are the mode of the ``--sandbox <mode>`` flag that
+    :func:`_build_cmd` always puts on the argv. An argv without the flag raises ``ValueError``,
+    as does an unknown lane.
     """
     import permission_harness_map as phm
 
@@ -379,14 +379,16 @@ def _codex_policy_record(
     record["terminal_id"] = terminal_id
     if digest == _POLICY_ABSENT:
         record["policy_state"] = _POLICY_ABSENT
-    mode = cmd[cmd.index("--sandbox") + 1] if "--sandbox" in cmd else None
+    if "--sandbox" not in cmd:
+        raise ValueError("codex argv carries no --sandbox flag")
+    mode = cmd[cmd.index("--sandbox") + 1]
     record["layer0"] = {
         "git_boundary": "worktree" if cwd else "none",
-        "sandbox": mode or "bypass",
+        "sandbox": mode,
         "cwd": str(cwd) if cwd else None,
     }
     record["layer1"] = {
-        "fs": mode or phm.UNSUPPORTED,
+        "fs": mode,
         "tools": {d: phm.capability_for("codex", d)["level"] for d in ("tools_allow", "tools_deny")},
         "mcp": phm.capability_for("codex", "mcp")["level"],
     }
@@ -431,19 +433,12 @@ def _launch_recorded_codex_proc(
 def _build_cmd(model: Optional[str]) -> list:
     """Build the codex exec argv.
 
-    `codex exec` runs non-interactively so approvals auto-downgrade to `never`, BUT the
-    SANDBOX still applies. Without an explicit sandbox flag codex runs read-only and cannot
-    write files or run commands — so any multi-file worker task fails fast (rc=1) after a
-    few seconds. This was the t2+ "launch-flakiness": not launch/quota, the sandbox blocking
-    file ops (t1 squeaked through on minimal ops). Worker dispatch needs file+command access.
-
-    The worker runs with the full bypass in an ISOLATED worktree cell (same posture as
-    claude's --dangerously-skip-permissions in the bench). There is no env switch for a
-    ``--sandbox`` mode: ``VNX_CODEX_SANDBOX`` was deleted under ADR-087, keeping the route
-    every run took with it unset.
+    The argv always carries ``--sandbox read-only`` (ADR-100 decision 4): the command-line flag
+    wins over ``sandbox_mode`` in the operator's config. A codex build spec never reaches this
+    spawn, because the door refuses it as ``lane_unsandboxed``.
     """
     return [
-        "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox",
+        "codex", "exec", "--json", "--sandbox", "read-only",
         "--model", _resolve_codex_model(model),
     ]
 

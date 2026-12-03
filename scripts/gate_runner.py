@@ -37,6 +37,7 @@ import gate_status
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
+from codex_review_argv import codex_review_argv_prefix
 import provider_costs
 import provider_switch
 import gate_dispatch_table
@@ -99,7 +100,7 @@ GATE_BINARIES: Dict[str, str] = dict(_rec._GATE_BINARIES)
 # Gate type → CLI args for review execution
 GATE_CLI_ARGS: Dict[str, List[str]] = {
     "gemini_review": ["--output-format", "json"],
-    "codex_gate": ["exec", "--json"],
+    "codex_gate": codex_review_argv_prefix()[1:],
     "claude_github_optional": [],
 }
 

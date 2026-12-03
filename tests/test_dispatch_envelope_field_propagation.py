@@ -60,7 +60,7 @@ def _fake_instruction_file(tmp_path: Path) -> Path:
 def _make_spec_with_pr_id(
     *,
     pr_id: Optional[str],
-    provider: Provider = Provider.CODEX,
+    provider: Provider = Provider.DEEPSEEK_HARNESS,
     target_slot: str = "T1",
     model: str | None = None,
     allow_headless: bool = False,
@@ -127,7 +127,7 @@ class TestPrIdPropagation:
 
     def test_pr_id_in_compiled_plan(self, tmp_path: Path) -> None:
         """compile_plan copies pr_id from DispatchSpec onto ExecutionPlan."""
-        spec = _make_spec_with_pr_id(pr_id="123", provider=Provider.CODEX, tmp_path=tmp_path)
+        spec = _make_spec_with_pr_id(pr_id="123", provider=Provider.DEEPSEEK_HARNESS, tmp_path=tmp_path)
         vspec = _make_vspec_from_spec(spec)
         plan = compile_plan(vspec, _healthy_snapshot())
         assert isinstance(plan, ExecutionPlan)
@@ -139,7 +139,7 @@ class TestPrIdPropagation:
         self, tmp_path: Path
     ) -> None:
         """run_envelope_plan passes plan.pr_id to EnvelopeSpec (provider lane)."""
-        spec = _make_spec_with_pr_id(pr_id="123", provider=Provider.CODEX, tmp_path=tmp_path)
+        spec = _make_spec_with_pr_id(pr_id="123", provider=Provider.DEEPSEEK_HARNESS, tmp_path=tmp_path)
         vspec = _make_vspec_from_spec(spec)
         plan = compile_plan(vspec, _healthy_snapshot())
         permit = issue_permit(plan)

@@ -252,7 +252,8 @@ class TestLaneArgv:
 
         argv = _build_cmd("")
         assert argv[:3] == ["codex", "exec", "--json"]
-        assert "--dangerously-bypass-approvals-and-sandbox" in argv
+        assert "--dangerously-bypass-approvals-and-sandbox" not in argv
+        assert argv[3:5] == ["--sandbox", "read-only"]
         # No per-run command denylist and no rules-file flag exist in 0.164.0.
         assert not [a for a in argv if "rule" in a.lower()]
         assert not [a for a in argv if "stash" in a.lower()]

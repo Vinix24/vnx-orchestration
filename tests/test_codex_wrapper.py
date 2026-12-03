@@ -63,7 +63,7 @@ class TestCodexExec:
         mock_run.assert_called_once()
         args, kwargs = mock_run.call_args
         cmd = args[0]
-        assert cmd == ["codex", "exec", "--json", "--model", "gpt-5.5"]
+        assert cmd == ["codex", "exec", "--json", "--sandbox", "read-only", "--model", "gpt-5.5"]
         assert kwargs["input"] == "hello world"
         assert kwargs["text"] is True
         assert kwargs["start_new_session"] is True

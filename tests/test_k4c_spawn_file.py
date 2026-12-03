@@ -362,7 +362,7 @@ def test_legacy_handover_passes_no_hook_and_writes_no_file(tmp_path):
 
 def test_provider_lane_writes_no_spawn_file(tmp_path, monkeypatch):
     dispatch_id = "20261103-k4c-provider"
-    data_dir, spec_file = _make_bundle(tmp_path, dispatch_id=dispatch_id, provider="codex")
+    data_dir, spec_file = _make_bundle(tmp_path, dispatch_id=dispatch_id, provider="deepseek-harness")
     state_dir = data_dir / "state"
     _make_coordination_db(state_dir)
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))

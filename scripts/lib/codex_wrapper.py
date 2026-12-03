@@ -4,7 +4,7 @@
 Wraps `codex exec --json --model <model>` (model from openai.default_model unless given) (prompt via stdin) and emits a
 provider cost event to .vnx-data/events/provider_costs.ndjson per ADR-005.
 
-BILLING SAFETY: only subprocess.Popen(["codex", "exec", "--json"]) is invoked.
+BILLING SAFETY: only subprocess.Popen(["codex", "exec", "--json", "--sandbox", "read-only"]) is invoked.
 No Anthropic SDK, no LiteLLM, no direct API calls.
 """
 
@@ -67,11 +67,12 @@ def codex_exec(
     Raises RuntimeError on non-zero exit.
     """
     from provider_costs import emit_provider_cost, price_run  # noqa: PLC0415
+    from codex_review_argv import codex_review_argv_prefix
     from providers import provider_registry
 
     model = provider_registry.resolve_codex_model(explicit=model)
 
-    cmd = ["codex", "exec", "--json", "--model", model]
+    cmd = [*codex_review_argv_prefix(), "--model", model]
 
     try:
         result = subprocess.run(

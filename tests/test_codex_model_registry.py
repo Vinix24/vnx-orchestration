@@ -456,7 +456,7 @@ def _wrapper_cmd(**kwargs):
 
 def test_codex_wrapper_reads_the_registry(tmp_registry):
     cmd = _wrapper_cmd()
-    assert cmd == ["codex", "exec", "--json", "--model", TMP_MODEL]
+    assert cmd == ["codex", "exec", "--json", "--sandbox", "read-only", "--model", TMP_MODEL]
 
 
 def test_codex_wrapper_explicit_model_wins(tmp_registry):

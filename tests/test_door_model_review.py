@@ -15,7 +15,6 @@ from dispatch_spec import Provider
 
 
 OVERRIDES = [
-    (Provider.CODEX, "VNX_CODEX_MODEL", "gpt-5.5", "gpt-5.4"),
     (Provider.LITELLM_DEEPSEEK, "VNX_LITELLM_MODEL", "deepseek-v4-flash", "deepseek-v4-pro"),
     (Provider.LITELLM_ZAI, "VNX_LITELLM_MODEL", "glm-5.3", "glm-5.2"),
     (Provider.LITELLM_MOONSHOT, "VNX_LITELLM_MODEL", "kimi-k2-6", "kimi-k2-0905-default"),

@@ -300,7 +300,7 @@ def _skill_reject(spec: DispatchSpec, snapshot: RuntimeSnapshot) -> Optional[Rej
 
 
 def _provider_reject(provider: Provider) -> Reject | None:
-    """The providers the door never compiles: an unresolved AUTO and kimi (ADR-100 decision 5)."""
+    """The providers the door never compiles: an unresolved AUTO, kimi and codex (ADR-100 decisions 4, 5)."""
     if provider == Provider.AUTO:
         return Reject(
             "unresolved-provider",
@@ -311,6 +311,12 @@ def _provider_reject(provider: Provider) -> Reject | None:
             "lane_unsandboxed",
             "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
             "and no sandbox (ADR-100 decision 5, builder sandbox)",
+        )
+    if provider == Provider.CODEX:  # a codex build has no sandbox mode that lets it write safely
+        return Reject(
+            "lane_unsandboxed",
+            "provider=codex is refused as a builder: codex has no builder sandbox; codex runs "
+            "only as a read-only reviewer (ADR-100 decision 4, builder sandbox)",
         )
     return None
 

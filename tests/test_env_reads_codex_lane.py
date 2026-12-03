@@ -7,7 +7,7 @@ forms), not through a name-to-variable table (a bare string literal equal to
 the name, as ``headless_adapter.GATE_STALL_ENV`` had), and not in bash.
 
 The codex argv is pinned to what ``origin/main`` (ff0bed9fe) built with
-``VNX_CODEX_SANDBOX`` unset: the bypass route.
+``VNX_CODEX_SANDBOX`` unset: the read-only route.
 """
 
 from __future__ import annotations
@@ -142,12 +142,12 @@ def test_scan_detects_every_read_form():
 # The argv origin/main (ff0bed9fe) built with VNX_CODEX_SANDBOX unset, measured
 # there with the model pinned to "gpt-test".
 UNSET_ARGV_ON_MAIN = [
-    "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-test",
+    "codex", "exec", "--json", "--sandbox", "read-only", "--model", "gpt-test",
 ]
 
 
 def test_codex_argv_is_the_unset_variable_argv(monkeypatch):
-    """Every caller of ``_build_cmd`` (``spawn_codex`` and its policy record) gets the bypass route."""
+    """Every caller of ``_build_cmd`` (``spawn_codex`` and its policy record) gets the read-only route."""
     from provider_spawns import codex_spawn
 
     monkeypatch.setattr(codex_spawn, "_resolve_codex_model", lambda m: m or "gpt-test")

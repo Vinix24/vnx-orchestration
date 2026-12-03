@@ -54,17 +54,18 @@ def test_codex_record_carries_a_sandbox_mode_from_the_argv():
     assert "--sandbox" in rec["flags"] and "workspace-write" in rec["flags"]
 
 
-def test_codex_record_is_the_bypass_route(tmp_path, launch):
+def test_codex_record_is_the_read_only_route(tmp_path, launch):
     launch()
     rec = _record(tmp_path)
-    assert rec["layer1"]["fs"] == "unsupported"
-    assert rec["layer0"]["sandbox"] == "bypass"
-    assert "--dangerously-bypass-approvals-and-sandbox" in rec["flags"]
+    assert rec["layer1"]["fs"] == "read-only"
+    assert rec["layer0"]["sandbox"] == "read-only"
+    assert "--dangerously-bypass-approvals-and-sandbox" not in rec["flags"]
+    assert "--sandbox" in rec["flags"] and "read-only" in rec["flags"]
 
 
 def test_cmd_byte_identical_to_origin_main():
     assert codex_spawn._build_cmd("gpt-test") == [
-        "codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-test",
+        "codex", "exec", "--json", "--sandbox", "read-only", "--model", "gpt-test",
     ]
 
 
