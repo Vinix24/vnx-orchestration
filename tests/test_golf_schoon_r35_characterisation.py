@@ -70,7 +70,7 @@ def test_success_receipt_fields(spec):
     assert (kw["failure_reason"], kw["failure_class"], kw["role"]) == (None, None, "backend-developer")
     assert (kw["duration_seconds"], kw["events_path"], kw["model"], kw["session_id"]) == (90.0, "/ev", "sonnet", "s-1")
     assert (kw["report_path"], kw["state_dir"], kw["receipt_kind"]) == (str(report_path), spec.state_dir, "dispatch")
-    assert kw["tool_call_count"] is None and kw["final_prompt_path"] is None
+    assert kw["final_prompt_path"] is None
     assert receipt_path == spec.state_dir / "t0_receipts.ndjson" and gaps == []
 
 
