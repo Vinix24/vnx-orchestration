@@ -3,7 +3,7 @@
 # Sourced by scripts/receipt_processor.sh
 # Requires: log() from rp_logging.sh, _spr_get_cutoff_seconds() from rp_time.sh,
 #           _sha256() from main, $PROCESSED_HASHES, $RECEIPT_FILE, $FLOOD_LOCKFILE,
-#           $FLOOD_LOCK_MAX_AGE, $FLOOD_THRESHOLD, get_pane_id_smart() from pane_manager
+#           $FLOOD_LOCK_MAX_AGE, $FLOOD_THRESHOLD
 
 # OI-1085: log-volume damping for the historical-report rescan. Every poll
 # cycle formerly re-scanned the whole reports directory; before this damping each
@@ -207,13 +207,10 @@ check_flood_protection() {
     # Check queue size
     if [ "$queue_size" -gt "$FLOOD_THRESHOLD" ]; then
         log "ERROR" "FLOOD DETECTED! $queue_size reports in queue (threshold: $FLOOD_THRESHOLD)"
-        touch "$FLOOD_LOCKFILE"
-
-        # Alert T0
-        local t0_pane=$(get_pane_id_smart "T0" 2>/dev/null)
-        if [ -n "$t0_pane" ]; then
-            echo "🚨 RECEIPT FLOOD PROTECTION ACTIVATED - $queue_size reports queued" | \
-                tmux set-buffer && tmux paste-buffer -t "$t0_pane"
+        # The flood alert is this log line plus the lock file: the heartbeat
+        # records flood_lock and the liveness reader reports "blocked" (degraded).
+        if ! touch "$FLOOD_LOCKFILE"; then
+            log "ERROR" "Could not write flood lock $FLOOD_LOCKFILE: health cannot show the flood"
         fi
 
         return 1

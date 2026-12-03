@@ -81,8 +81,9 @@ def test_one_cycle_writes_the_heartbeat_with_the_full_schema(tmp_path: Path) -> 
     hb = _hb(dirs)
     assert set(hb) == {
         "schema", "pid", "cycle", "started_at", "updated_at", "last_progress_at",
-        "last_cycle_seconds", "watermark_hash", "converter",
+        "last_cycle_seconds", "watermark_hash", "converter", "flood_lock",
     }
+    assert hb["flood_lock"] is False
     assert hb["schema"] == 1
     assert isinstance(hb["pid"], int) and hb["pid"] > 0
     assert hb["cycle"] == 1
@@ -229,3 +230,41 @@ def test_pid_is_the_processor_shell(tmp_path: Path) -> None:
     pid = int(re.search(r"PID=(\d+)", result.stdout).group(1))
     assert _hb(dirs)["pid"] == pid
     assert os.path.basename(str(RP_SCRIPT)) == "receipt_processor.sh"
+
+
+def test_heartbeat_records_the_flood_lock(tmp_path: Path) -> None:
+    dirs = _make_dirs(tmp_path)
+    stub = _make_stub_scripts(tmp_path)
+    (dirs["state"] / "receipt_flood.lock").write_text("", encoding="utf-8")
+    result = _run_bash(dirs, f'SCRIPTS_DIR="{stub}"\n_poll_new_reports_cycle 1 100\n')
+    assert result.returncode == 0, result.stderr
+    assert _hb(dirs)["flood_lock"] is True
+
+
+def test_flood_alert_goes_to_the_log_and_the_heartbeat_not_to_tmux(tmp_path: Path) -> None:
+    """D2 (P04): no pane lookup, no tmux paste; the log line and the lock carry the alert."""
+    dirs = _make_dirs(tmp_path)
+    stub = _make_stub_scripts(tmp_path)
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    tmux_calls = tmp_path / "tmux_calls.txt"
+    fake_tmux = fake_bin / "tmux"
+    fake_tmux.write_text(f'#!/bin/bash\necho "$*" >> "{tmux_calls}"\necho "%9"\n', encoding="utf-8")
+    fake_tmux.chmod(0o755)
+    body = f"""
+export PATH="{fake_bin}:$PATH"
+export TMUX="/tmp/fake-tmux-socket,1,0"
+SCRIPTS_DIR="{stub}"
+if type check_pane_health >/dev/null 2>&1; then echo "PANE_FUNCS=loaded"; fi
+check_flood_protection 999 && echo "FLOOD_RC=0" || echo "FLOOD_RC=1"
+_poll_new_reports_cycle 1 100
+"""
+    result = _run_bash(dirs, body)
+    assert result.returncode == 0, result.stderr
+    assert "PANE_FUNCS=loaded" not in result.stdout, "the processor must not load pane_manager.sh"
+    assert "FLOOD_RC=1" in result.stdout
+    assert not tmux_calls.exists(), tmux_calls.read_text(encoding="utf-8")
+    assert (dirs["state"] / "receipt_flood.lock").is_file()
+    log = (dirs["state"] / "receipt_processing.log").read_text(encoding="utf-8")
+    assert "FLOOD DETECTED! 999 reports in queue" in log
+    assert _hb(dirs)["flood_lock"] is True

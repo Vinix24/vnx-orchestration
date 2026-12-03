@@ -214,3 +214,36 @@ def test_custom_window_is_honoured(tmp_path: Path) -> None:
     _write(tmp_path, _heartbeat(os.getpid(), age_seconds=20))
     assert read_processor_liveness(tmp_path, now=NOW, window_seconds=10)["state"] == "stalled"
     assert read_processor_liveness(tmp_path, now=NOW, window_seconds=30)["state"] == "fresh"
+
+
+def test_flood_lock_file_with_fresh_heartbeat_is_blocked(tmp_path: Path) -> None:
+    _write(tmp_path, _heartbeat(os.getpid(), age_seconds=1))
+    (tmp_path / "receipt_flood.lock").write_text("", encoding="utf-8")
+    result = _read(tmp_path)
+    assert result["state"] == "blocked"
+    assert result["overall"] == "fail"
+    assert "flood" in result["reason"]
+
+
+def test_heartbeat_flood_lock_true_is_blocked_without_the_file(tmp_path: Path) -> None:
+    _write(tmp_path, _heartbeat(os.getpid(), age_seconds=1, flood_lock=True))
+    assert _read(tmp_path)["state"] == "blocked"
+
+
+def test_flood_lock_false_and_no_file_is_fresh(tmp_path: Path) -> None:
+    _write(tmp_path, _heartbeat(os.getpid(), age_seconds=1, flood_lock=False))
+    assert _read(tmp_path)["state"] == "fresh"
+
+
+@pytest.mark.parametrize("bad", [None, "yes", 1, 0, [], {}])
+def test_non_boolean_flood_lock_is_unknown(tmp_path: Path, bad: Any) -> None:
+    _write(tmp_path, _heartbeat(os.getpid(), age_seconds=1, flood_lock=bad))
+    result = _read(tmp_path)
+    assert result["state"] == "unknown"
+    assert result["overall"] == "unknown"
+
+
+def test_dead_pid_wins_over_the_flood_lock(tmp_path: Path, dead_pid: int) -> None:
+    _write(tmp_path, _heartbeat(dead_pid, age_seconds=1, flood_lock=True))
+    (tmp_path / "receipt_flood.lock").write_text("", encoding="utf-8")
+    assert _read(tmp_path)["state"] == "dead"

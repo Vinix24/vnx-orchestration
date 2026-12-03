@@ -64,6 +64,8 @@ De lezer beslist in precies deze volgorde. De eerste regel die past wint.
 | 4 | `stalled` | het proces bestaat en `now - updated_at > WINDOW_SECONDS` | `fail` |
 | 5 | `fresh` | het proces bestaat en `now - updated_at <= WINDOW_SECONDS` | `ok` |
 
+**Amendment (2026-12-03, dlv-de79e5903da2):** a sixth state `blocked` sits between `stalled` and `fresh`: the process exists and the heartbeat is within the window, but the flood lock is active (`receipt_flood.lock` in `$VNX_STATE_DIR`, or `flood_lock: true` in the heartbeat). It counts as `fail`. The heartbeat gains the optional boolean field `flood_lock` (schema stays `1`); a value that is not a boolean makes the reader `unknown`.
+
 - Een `PermissionError` op `os.kill(pid, 0)` betekent dat het proces bestaat onder een andere eigenaar. Dat telt als "bestaat" en gaat door naar de versheidstoets. Elke andere `OSError` is een niet te beantwoorden vraag en geeft `unknown`.
 - `dead` gaat vóór `stalled`: een bestand met een verse `updated_at` en een dode PID blijft `dead`. Een PID kan binnen het venster zijn gestorven.
 - Onbekend of ontbrekend is nooit `fresh`. De lezer beslist alleen op positief bewijs: een leesbaar bestand, een geldig schema, geparste tijden, een levend proces en een leeftijd binnen het venster. Alles wat daar niet aan voldoet blijft `unknown`, `stalled` of `dead` en noemt waarom in het resultaat.

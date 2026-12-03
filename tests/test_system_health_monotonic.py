@@ -481,6 +481,14 @@ class TestProcessorLivenessFeedsSystemHealth:
         assert health["processor_liveness"]["state"] == "dead"
         assert health["status"] == "degraded"
 
+    def test_flood_blocked_processor_degrades_system_health(self, tmp_path: Path) -> None:
+        state_dir = _state_dir_with_receipts(tmp_path)
+        (state_dir / "receipt_flood.lock").write_text("", encoding="utf-8")
+        health = self._health(state_dir)
+        assert health["processor_liveness"]["state"] == "blocked"
+        assert health["producer_liveness"]["overall"] == "fail"
+        assert health["status"] == "degraded"
+
     def test_absent_heartbeat_is_unknown_and_degrades_not_healthy(self, tmp_path: Path) -> None:
         state_dir = _state_dir_with_receipts(tmp_path)
         (state_dir / "receipt_processor_heartbeat.json").unlink()
