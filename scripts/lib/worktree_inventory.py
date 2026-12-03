@@ -41,6 +41,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
+from worktree_discovery import WorktreeLocationError, discovery_roots
+
 KIND_DISPATCH = "dispatch"
 KIND_GATE = "gate"
 KIND_POOL = "pool"
@@ -221,11 +223,14 @@ def _is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def _classify(path: Path, repo_root: Path, bench_root: Path | None) -> tuple[str, bool]:
-    """``(kind, owned)`` by location, then by the name the owner gave it."""
+def _classify(path: Path, roots: tuple[Path, ...], bench_root: Path | None) -> tuple[str, bool]:
+    """``(kind, owned)`` by location, then by the name the owner gave it.
+
+    *roots* are the discovery roots (create root plus every old root that still holds
+    worktrees): a tree in any of them is VNX-owned."""
     if bench_root is not None and _is_within(path, bench_root):
         return KIND_BENCH, True
-    if not _is_within(path, (repo_root / ".vnx-data" / "worktrees").resolve()):
+    if not any(_is_within(path, root) for root in roots):
         return KIND_OTHER, False
     for prefix, kind in _NAME_KINDS:
         if path.name.startswith(prefix):
@@ -269,6 +274,7 @@ class WorktreeEntry:
 def _entry_from_record(
     record: WorktreePorcelainRecord,
     repo_root: Path,
+    roots: tuple[Path, ...],
     bench_root: Path | None,
     now: float,
 ) -> WorktreeEntry | None:
@@ -284,7 +290,7 @@ def _entry_from_record(
     branch_ref = record.get("branch")
     branch = branch_ref[len("refs/heads/"):] if branch_ref and branch_ref.startswith("refs/heads/") else branch_ref
     lock_reason = record.get("locked")
-    kind, owned = _classify(path, repo_root, bench_root)
+    kind, owned = _classify(path, roots, bench_root)
     head = record.get("head")
     return WorktreeEntry(
         path=path,
@@ -315,10 +321,15 @@ def inventory(repo_root: Path, *, now: float | None = None) -> list[WorktreeEntr
             f"git worktree list --porcelain faalde (exit {proc.returncode}): {stderr or 'geen stderr'}"
         )
     at = time.time() if now is None else now
+    try:
+        roots = discovery_roots(root)
+    except WorktreeLocationError as exc:
+        # An unresolvable location is a refusal, never a fall-back to the repo default.
+        raise WorktreeInventoryError(f"worktree location unresolved: {exc}") from exc
     bench_root = _bench_worktree_root()
     entries: list[WorktreeEntry] = []
     for record in parse_worktree_list_porcelain(proc.stdout):
-        entry = _entry_from_record(record, root, bench_root, at)
+        entry = _entry_from_record(record, root, roots, bench_root, at)
         if entry is not None:
             entries.append(entry)
     return entries

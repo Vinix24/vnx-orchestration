@@ -97,6 +97,35 @@ def derive_terminal(cwd: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def _contains(root: str, path: str) -> bool:
+    base = root.rstrip("/")
+    return path == base or path.startswith(base + "/")
+
+
+def with_discovery_worktrees(known_roots: List[str]) -> List[str]:
+    """*known_roots* plus every worktree that lies in a discovery root of a known project checkout.
+
+    A known root that is the main checkout of a VNX project (a ``.git`` directory and a project
+    id) owns the worktrees of its create root and of every old root that still holds trees
+    (ADR-101). Each such worktree becomes a root of its own, unless a known root already
+    contains it, so the linkage of sessions inside the default root stays as it was. A location
+    that cannot be resolved raises ``WorktreeLocationError``: sessions never silently lose their
+    worktree link.
+    """
+    from worktree_discovery import discovery_roots, project_id_of, worktree_dirs
+
+    expanded = list(known_roots)
+    for root in known_roots:
+        checkout = Path(root)
+        if not (checkout / ".git").is_dir() or not project_id_of(checkout):
+            continue
+        for tree in worktree_dirs(discovery_roots(checkout)):
+            tree_path = str(tree)
+            if not any(_contains(known, tree_path) for known in expanded):
+                expanded.append(tree_path)
+    return expanded
+
+
 def derive_worktree_root(cwd: str, known_roots: List[str]) -> Optional[str]:
     """Derive worktree root from cwd via path containment (LINK-1).
 
@@ -180,9 +209,14 @@ class ConversationReadModel:
             receipt_path: Path to t0_receipts.ndjson for rotation chain discovery.
         """
         self._db_path = claude_index_db
-        self._worktree_roots = worktree_roots or []
+        self._worktree_roots = with_discovery_worktrees(worktree_roots or [])
         self._receipt_path = receipt_path or ""
         self._rotation_events: Optional[Dict[str, List[dict]]] = None
+
+    @property
+    def worktree_roots(self) -> List[str]:
+        """The roots sessions are linked against: the given ones plus the discovery worktrees."""
+        return list(self._worktree_roots)
 
     def _connect(self) -> sqlite3.Connection:
         """Open a read-only connection to the Claude Code index."""

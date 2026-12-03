@@ -254,12 +254,42 @@ def _repo_root(cwd: str) -> Optional[Path]:
     return None
 
 
+def _in_configured_worktree_root(path: Optional[str]) -> bool:
+    """``path`` lies in a linked worktree that sits in a discovery root of its project (ADR-101).
+
+    ``VNX_WORKTREE_ROOT`` can move dispatch worktrees out of ``.vnx-data/worktrees/``; such a tree
+    holds the project marker and the T0 folder like the main checkout does, so only its place
+    tells it apart. The linked worktree is found from its ``.git`` file (no subprocess), its main
+    checkout from that file's pointer, and the roots from ``discovery_roots``. A linked worktree
+    whose location cannot be resolved counts as a worktree: the hook then stays silent, which is
+    the safe reading (a wrong "T0 project" would run the guard inside a worker).
+    """
+    if not path:
+        return False
+    try:
+        start = Path(path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    level = next((lv for lv in (start, *start.parents) if (lv / ".git").exists()), None)
+    if level is None or not (level / ".git").is_file():
+        return False  # no checkout, or a main checkout (``.git`` is a directory)
+    try:
+        from worktree_discovery import discovery_roots, is_under_any, main_checkout_of_worktree
+
+        main = main_checkout_of_worktree(level)
+        if main is None:
+            return False  # a ``.git`` file that is not a linked-worktree pointer (a submodule)
+        return is_under_any(level, discovery_roots(main))
+    except Exception:  # vnx-silent-except: a hook never raises; a linked worktree whose location cannot be resolved reads as a worktree, the silent side
+        return True
+
+
 def t0_project_root(cwd: Optional[str]) -> Optional[Path]:
     """The project root when ``cwd`` lies in a VNX project with a T0 folder, else None."""
     if not cwd or _WORKTREE_RE.search(cwd.replace("\\", "/")):
         return None
     root = _repo_root(cwd)
-    if root is None or _WORKTREE_RE.search(root.as_posix()):
+    if root is None or _WORKTREE_RE.search(root.as_posix()) or _in_configured_worktree_root(str(root)):
         return None
     if not (root / ".claude" / "terminals" / "T0" / "CLAUDE.md").is_file():
         return None
@@ -272,7 +302,9 @@ def _under_worktree(path: Optional[str]) -> bool:
         return False
     if _WORKTREE_RE.search(path.replace("\\", "/")):
         return True
-    return bool(_WORKTREE_RE.search(os.path.realpath(path).replace("\\", "/")))
+    if _WORKTREE_RE.search(os.path.realpath(path).replace("\\", "/")):
+        return True
+    return _in_configured_worktree_root(path)
 
 
 def session_project_root(cwd: Optional[str], env: Mapping[str, str]) -> Optional[Path]:

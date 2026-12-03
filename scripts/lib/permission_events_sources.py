@@ -8,6 +8,7 @@ leaves this module. ``origin`` comes from the transcript dir slug and ``account`
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -46,12 +47,43 @@ class TranscriptScan:
     skipped: Dict[str, Counter] = field(default_factory=lambda: defaultdict(Counter))
 
 
+_ROOT_SLUGS: Dict[Tuple[str, str, str], Optional[Tuple[str, ...]]] = {}
+
+
+def _worktree_root_slugs() -> Optional[Tuple[str, ...]]:
+    """Transcript-dir slugs of this project's discovery roots (ADR-101); None when they cannot be resolved.
+
+    A slug is the path with ``/`` and ``.`` turned into ``-``. No project checkout at all gives no
+    roots (an empty tuple); a location that is configured but cannot be resolved gives None, so
+    ``origin_of`` reads a slug it cannot place as ``unknown`` instead of ``operator``.
+    """
+    key = (str(Path.cwd()), os.environ.get("VNX_WORKTREE_ROOT", ""), os.environ.get("VNX_PROJECT_ID", ""))
+    if key not in _ROOT_SLUGS:
+        try:
+            from project_root import resolve_project_root
+            checkout = resolve_project_root()
+        except Exception:  # vnx-silent-except: no project checkout means no project worktree roots, not a refusal
+            _ROOT_SLUGS[key] = ()
+        else:
+            try:
+                from worktree_discovery import discovery_roots
+                _ROOT_SLUGS[key] = tuple(re.sub(r"[/.]", "-", str(root)) for root in discovery_roots(checkout))
+            except Exception:  # vnx-silent-except: the caller reads None as "location unresolved" and answers unknown
+                _ROOT_SLUGS[key] = None
+    return _ROOT_SLUGS[key]
+
+
 def origin_of(slug: str) -> str:
     """worker (dispatch worktree), t0, operator (the project root slug) or unknown; only this word is kept."""
     if "-vnx-data-worktrees-" in slug or "-.vnx-data-worktrees-" in slug:
         return "worker"
+    root_slugs = _worktree_root_slugs()
+    if root_slugs and any(slug.startswith(root + "-") for root in root_slugs):
+        return "worker"
     if slug.endswith("-claude-terminals-T0") or slug.endswith("-T0"):
         return "t0"
+    if root_slugs is None:
+        return "unknown"
     return "unknown" if any(m in slug for m in ("-vnx-data-", "-claude-", "worktrees")) else "operator"
 
 
