@@ -176,4 +176,3 @@ daily-log/
 
 # Schaduwkopie van de skills per rol (ADR-050): nooit in git
 .vnx-agent-skills/
-.vnx/report/

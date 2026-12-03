@@ -125,16 +125,6 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _collect_lane_report(dispatch_id, wt_path, data_dir) -> None:
-    if data_dir is None:
-        return
-    from lane_publication import collect_report  # noqa: PLC0415
-    try:
-        collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir))
-    except Exception as exc:  # vnx-silent-except: logged; collection never blocks publication or governance
-        logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
-
-
 def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None, *,
                   remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
@@ -144,7 +134,12 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
     enforce_pr_exists never runs its own, untrusted push. Only states that hold commits
     are published. Before that, whatever the worker left as ``.vnx/report/<id>.md`` and
     ``<id>.junit.xml`` is collected into the store's unified_reports (S3b), in every state."""
-    _collect_lane_report(dispatch_id, wt_path, data_dir)  # a no-op when _work_then_govern already collected it
+    if data_dir is not None:
+        from lane_publication import collect_report
+        try:
+            collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir))
+        except Exception as exc:  # vnx-silent-except: logged; collection never blocks publication, the report gate still reports report_missing
+            logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
     if state not in ("committed", "pushed"):
         return _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
                                          provider, terminal, ref), state
@@ -956,15 +951,9 @@ def _prepare_with_data_dir(spec: "EnvelopeSpec") -> str:
     _prev_vnx_data_dir_explicit = os.environ.get("VNX_DATA_DIR_EXPLICIT")
     os.environ["VNX_DATA_DIR"] = str(spec.data_dir)
     os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
-    _prev_in_wt = os.environ.get("VNX_REPORT_IN_WORKTREE")
-    os.environ["VNX_REPORT_IN_WORKTREE"] = "1"  # the sandboxed builder reports inside its worktree
     try:
         return _prepare(spec)
     finally:
-        if _prev_in_wt is None:
-            os.environ.pop("VNX_REPORT_IN_WORKTREE", None)
-        else:
-            os.environ["VNX_REPORT_IN_WORKTREE"] = _prev_in_wt
         if _prev_vnx_data_dir is None:
             os.environ.pop("VNX_DATA_DIR", None)
         else:
@@ -1129,7 +1118,7 @@ def run_envelope_headless_plan(
     return _work_then_govern(
         _exit, plan, enriched_spec,
         lambda: ClaudeSubprocessAdapter().run(
-            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True),
+            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks)),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)
@@ -1183,7 +1172,6 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         result = run_worker()
         _prior_result = result
         end = datetime.now(timezone.utc)
-        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir)
         try:
             _phantom_diff = _resolve_phantom_diff(
                 plan.dispatch_id,
@@ -1224,7 +1212,6 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         # success completion_text + tokens is still the worker's truth), but
         # mark the dispatch a failure so the governed receipt never reads as a
         # clean pass. If the worker never returned a result at all, build one.
-        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir)
         result = _AdapterResult(
             returncode=_prior_result.returncode if _prior_result is not None else 1,
             completion_text=_prior_result.completion_text if _prior_result is not None else "",

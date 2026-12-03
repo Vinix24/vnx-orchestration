@@ -36,27 +36,6 @@
       "symbol": ""
     },
     {
-      "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 18,
-      "mechanism": "direct-call",
-      "module_target": "envelope_types",
-      "symbol": "EnvelopeSpec"
-    },
-    {
-      "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 106,
-      "mechanism": "direct-call",
-      "module_target": "envelope_adapters_claude",
-      "symbol": "ClaudeSubprocessAdapter"
-    },
-    {
-      "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 146,
-      "mechanism": "direct-call",
-      "module_target": "dispatch_envelope",
-      "symbol": "_work_then_govern"
-    },
-    {
       "file": "tests/test_claude_skill_materialize.py",
       "line": 22,
       "mechanism": "direct-call",
@@ -3128,7 +3107,6 @@
     "dispatch_envelope._LaneExit::close",
     "dispatch_envelope._LaneExit::govern",
     "dispatch_envelope::_capture_remote_url",
-    "dispatch_envelope::_collect_lane_report",
     "dispatch_envelope::_dispatch_branch_name",
     "dispatch_envelope::_enforce_push_pr",
     "dispatch_envelope::_envelope_outcome",
@@ -3137,7 +3115,6 @@
     "dispatch_envelope::_only_untracked",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
-    "dispatch_envelope::_publication_state",
     "dispatch_envelope::_receipts_file_for",
     "dispatch_envelope::_resolve_base_sha",
     "dispatch_envelope::_spawn_marker",
@@ -3155,7 +3132,6 @@
     "envelope_adapters_claude::_codex_skill_inputs",
     "envelope_adapters_claude::_materialize_shadow_skills",
     "envelope_adapters_claude::_memory_excludes",
-    "envelope_adapters_claude::_report_block",
     "envelope_adapters_claude::_setting_sources",
     "envelope_adapters_claude::_switch_stamps",
     "envelope_adapters_claude::_worker_extra_env",

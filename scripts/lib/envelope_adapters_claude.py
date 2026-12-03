@@ -131,14 +131,7 @@ class CodexAdapter:
         )
 
 
-def _report_block(spec: EnvelopeSpec) -> str:
-    base = f".vnx/report/{spec.dispatch_id}"
-    return (f"\n\n## Report location (overrides any other report path above)\n"
-            f"Write your report to `{base}.md` and the junit file to `{base}.junit.xml`, relative to your "
-            "working directory. The sandbox refuses the unified_reports store. Leave both files uncommitted.\n")
-
-
-def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_in_worktree: bool = False) -> Dict[str, str]:
+def _worker_extra_env(spec: EnvelopeSpec) -> Dict[str, str]:
     """The env the claude worker gets on top of the scrubbed ambient one."""
     # A-bis-2: the headless lane never exported VNX_DATA_DIR into the
     # worker's own shell, so a worker guessing "$VNX_DATA_DIR/unified_reports/
@@ -149,8 +142,6 @@ def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_
     # file to write, no guessing required; VNX_DATA_DIR/_EXPLICIT mirror
     # the two-key contract other lanes already export (plan_gate_panel.py).
     _report_path = Path(spec.data_dir) / "unified_reports" / f"{spec.dispatch_id}.md"
-    if report_in_worktree and cwd is not None:  # ADR-100: a dispatch builder writes in its worktree, the lane collects
-        _report_path = Path(cwd) / ".vnx" / "report" / f"{spec.dispatch_id}.md"
     extra_env = {
         **_switch_stamps(spec),
         "VNX_DATA_DIR": str(spec.data_dir),
@@ -292,17 +283,16 @@ class ClaudeSubprocessAdapter:
         spec: EnvelopeSpec,
         event_writer: Optional[Callable] = None,
         cwd: Optional[Path] = None, on_spawn: Optional[Callable[[int], None]] = None,
-        report_in_worktree: bool = False,  # only a dispatch worktree is collected; panel/review seats keep the store path
     ) -> _AdapterResult:
         from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS  # noqa: PLC0415
         from provider_spawns.claude_spawn import spawn_claude  # noqa: PLC0415
 
-        extra_env = _worker_extra_env(spec, cwd, report_in_worktree=report_in_worktree)
+        extra_env = _worker_extra_env(spec)
         _materialize_shadow_skills(spec, cwd)
 
         try:
             result = spawn_claude(
-                prompt=spec.instruction + (_report_block(spec) if report_in_worktree else ""),
+                prompt=spec.instruction,
                 model=spec.model,
                 dispatch_id=spec.dispatch_id,
                 terminal_id=spec.terminal_id,
@@ -318,7 +308,6 @@ class ClaudeSubprocessAdapter:
                 # claude actually spawned, so it can record start-time evidence.
                 extra_env=extra_env, on_spawn=on_spawn,
                 extra_cli_args=_builder_cli_args() or None,
-                sandbox=report_in_worktree,  # one predicate: the sandbox and the worktree report path go together
             )
         except BrokenPipeError as exc:
             return _AdapterResult(

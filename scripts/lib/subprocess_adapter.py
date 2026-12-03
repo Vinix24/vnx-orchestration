@@ -44,7 +44,6 @@ from adapter_types import (
     SpawnResult,
     StopResult,
 )
-import claude_sandbox
 from _streaming_drainer import coerce_chunk_stall  # noqa: E402 — shared stall/deadline rule (OI-903)
 
 logger = logging.getLogger(__name__)
@@ -93,7 +92,7 @@ _FALLBACK_EMPTY_MCP_CONFIG = '{"mcpServers":{}}'  # worker_permissions.EMPTY_MCP
 _FALLBACK_DENIED_TOOLS = ["WebSearch", "WebFetch", "Bash(git stash:*)"]
 _FALLBACK_CODE_WORKER_TOOLS = [                  # worker_permissions.DEFAULT_CODE_WORKER_TOOLS
     "Read", "Write", "Edit", "MultiEdit", "Bash", "Grep", "Glob",
-    "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)",
+    "Bash(git:*)", "Bash(gh:*)", "Bash(python3:*)", "Bash(pytest:*)",
     "Bash(pip:*)", "Bash(rm:*)", "Bash(chmod:*)", "Bash(mkdir:*)",
 ]
 
@@ -242,20 +241,6 @@ def _write_policy_record(
         logger.warning(
             "subprocess_adapter: policy material record not written for %s: %s", dispatch_id, exc,
         )
-
-
-def _sandbox_step(cwd, dispatch_id: str, extra_cli_args, sandbox: bool = False):
-    """(deny_args, argv, refusal): ``sandbox=True`` (a dispatch builder in its worktree) starts sandboxed or is refused (ADR-100).
-
-    Seats in the shared checkout and ``--bare`` harness lanes stay unsandboxed. ``deny_args`` go after the prompt: --disallowedTools is variadic.
-    """
-    if not sandbox or "--bare" in (extra_cli_args or []):
-        return [], extra_cli_args, ""
-    try:
-        block = claude_sandbox.build_sandbox(cwd, dispatch_id)
-        return claude_sandbox.deny_args(block), claude_sandbox.apply_to_argv(extra_cli_args, block), ""
-    except claude_sandbox.LaneUnsandboxed as exc:
-        return [], extra_cli_args, str(exc)
 
 
 def _refused_delivery(terminal_id: str, dispatch_id: str, failure_reason: str) -> DeliveryResult:
@@ -568,8 +553,6 @@ class SubprocessAdapter:
         effective_model = model or config.get("model", "sonnet")
         effective_role = role or config.get("role")
 
-        sandbox_deny, extra_cli_args, refused = _sandbox_step(cwd, dispatch_id, extra_cli_args, kwargs.get("sandbox", False))
-        if refused: return _refused_delivery(terminal_id, dispatch_id, refused)
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.
         cmd = [
             "claude",
@@ -578,7 +561,8 @@ class SubprocessAdapter:
             "--verbose",
             "--model", effective_model,
         ]
-        cmd.extend(extra_cli_args or [])
+        if extra_cli_args:
+            cmd.extend(extra_cli_args)
         if resume_session:
             cmd.extend(["--resume", resume_session])
         # The prompt MUST precede the capability-scoping flags. --allowedTools /
@@ -588,7 +572,7 @@ class SubprocessAdapter:
         # the instruction before the scope args keeps it as the -p prompt positional.
         cmd.append(effective_instruction)
         try:
-            cmd.extend((policy_env := _scope_with_record(effective_role, requires_mcp, scope_args, terminal_id, dispatch_id, kwargs.get("lane")))[0] + sandbox_deny)  # deny args after the prompt: --disallowedTools is variadic
+            cmd.extend((policy_env := _scope_with_record(effective_role, requires_mcp, scope_args, terminal_id, dispatch_id, kwargs.get("lane")))[0])
         except PermissionPolicyRefused as exc:
             # Refuse before any subprocess spawns (OI-1069 pt.5): a clean pre-flight rejection.
             return _refused_delivery(terminal_id, dispatch_id, f"{_refusal_slug(exc)}: {exc}")

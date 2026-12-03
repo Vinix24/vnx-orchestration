@@ -12,12 +12,8 @@ import claude_sandbox
 from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_args
 
 
-_REAL_TMP_DIR = claude_sandbox._tmp_dir  # captured at import, before the conftest stand-in
-
-
 @pytest.fixture(autouse=True)
 def _sandbox_probe(monkeypatch) -> None:
-    monkeypatch.setattr(claude_sandbox, "_tmp_dir", _REAL_TMP_DIR)
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")  # the resolver now refuses when no project is known
 
