@@ -568,15 +568,6 @@ def _vnx_provider_env_file_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("VNX_PROVIDER_ENV_FILE", str(tmp_path / "absent-provider-usage.env"))
 
 
-@pytest.fixture(autouse=True)
-def _claude_sandbox_probe_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-100: the sandbox preflight answers yes in every test, so a Linux CI host does not
-    refuse the claude spawns of unrelated tests. tests/test_claude_sandbox.py patches the probe itself."""
-    import claude_sandbox
-
-    monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
-
-
 _REAL_GH_SOURCE: dict = {}
 
 

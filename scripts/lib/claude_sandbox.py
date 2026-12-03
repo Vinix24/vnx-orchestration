@@ -19,8 +19,6 @@ from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
 
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
-# Account directories besides ~/.claude and CLAUDE_CONFIG_DIR (the second claude account).
-_EXTRA_CLAUDE_DIRS = (".claude-salesminds",)
 _FIXED_ENV_DENY = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY",
                    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ZAI_API_KEY", "GLM_API_KEY",
                    "VNX_APP_PRIVATE_KEY", "VNX_APP_PRIVATE_KEY_PATH", "GITHUB_APP_PRIVATE_KEY")
@@ -51,9 +49,9 @@ def preflight() -> None:
 
 def deny_read_paths(home: Optional[Path] = None) -> List[str]:
     home = Path(home) if home else Path.home()
+    # Every Claude config location in the home directory (accounts, ~/.claude.json), none named.
     paths = [home / ".codex", home / ".config" / "gh", home / ".ssh", home / ".claude",
-             *(home / d for d in _EXTRA_CLAUDE_DIRS), home / ".vnx-data",
-             home / "Library" / "Keychains"]
+             *home.glob(".claude*"), home / ".vnx-data", home / "Library" / "Keychains"]
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
         paths.append(Path(cfg).expanduser())

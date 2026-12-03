@@ -951,15 +951,9 @@ def _prepare_with_data_dir(spec: "EnvelopeSpec") -> str:
     _prev_vnx_data_dir_explicit = os.environ.get("VNX_DATA_DIR_EXPLICIT")
     os.environ["VNX_DATA_DIR"] = str(spec.data_dir)
     os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
-    _prev_in_wt = os.environ.get("VNX_REPORT_IN_WORKTREE")
-    os.environ["VNX_REPORT_IN_WORKTREE"] = "1"  # the sandboxed builder reports inside its worktree
     try:
         return _prepare(spec)
     finally:
-        if _prev_in_wt is None:
-            os.environ.pop("VNX_REPORT_IN_WORKTREE", None)
-        else:
-            os.environ["VNX_REPORT_IN_WORKTREE"] = _prev_in_wt
         if _prev_vnx_data_dir is None:
             os.environ.pop("VNX_DATA_DIR", None)
         else:

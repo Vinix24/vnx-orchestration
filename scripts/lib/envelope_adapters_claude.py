@@ -131,7 +131,7 @@ class CodexAdapter:
         )
 
 
-def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None) -> Dict[str, str]:
+def _worker_extra_env(spec: EnvelopeSpec) -> Dict[str, str]:
     """The env the claude worker gets on top of the scrubbed ambient one."""
     # A-bis-2: the headless lane never exported VNX_DATA_DIR into the
     # worker's own shell, so a worker guessing "$VNX_DATA_DIR/unified_reports/
@@ -142,8 +142,6 @@ def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None) -> Dict[st
     # file to write, no guessing required; VNX_DATA_DIR/_EXPLICIT mirror
     # the two-key contract other lanes already export (plan_gate_panel.py).
     _report_path = Path(spec.data_dir) / "unified_reports" / f"{spec.dispatch_id}.md"
-    if cwd is not None:  # ADR-100: the sandboxed builder writes in its worktree, the lane collects
-        _report_path = Path(cwd) / ".vnx" / "report" / f"{spec.dispatch_id}.md"
     extra_env = {
         **_switch_stamps(spec),
         "VNX_DATA_DIR": str(spec.data_dir),
@@ -289,7 +287,7 @@ class ClaudeSubprocessAdapter:
         from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS  # noqa: PLC0415
         from provider_spawns.claude_spawn import spawn_claude  # noqa: PLC0415
 
-        extra_env = _worker_extra_env(spec, cwd)
+        extra_env = _worker_extra_env(spec)
         _materialize_shadow_skills(spec, cwd)
 
         try:

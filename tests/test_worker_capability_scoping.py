@@ -62,7 +62,7 @@ SKIP_FLAG = "--dangerously-skip-permissions"
 # previously stalled a scoped (VNX_WORKER_SCOPED=1) dispatch on an
 # un-allow-listed-op permission prompt (docs/operations/WORKER_PERMISSIONS.md).
 BUILD_TOOLCHAIN_PATTERNS = {
-    "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)",
+    "Bash(git:*)", "Bash(gh:*)", "Bash(python3:*)", "Bash(pytest:*)",
     "Bash(pip:*)", "Bash(rm:*)", "Bash(chmod:*)", "Bash(mkdir:*)",
 }
 

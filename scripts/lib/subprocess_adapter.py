@@ -44,7 +44,6 @@ from adapter_types import (
     SpawnResult,
     StopResult,
 )
-import claude_sandbox
 from _streaming_drainer import coerce_chunk_stall  # noqa: E402 — shared stall/deadline rule (OI-903)
 
 logger = logging.getLogger(__name__)
@@ -93,7 +92,7 @@ _FALLBACK_EMPTY_MCP_CONFIG = '{"mcpServers":{}}'  # worker_permissions.EMPTY_MCP
 _FALLBACK_DENIED_TOOLS = ["WebSearch", "WebFetch", "Bash(git stash:*)"]
 _FALLBACK_CODE_WORKER_TOOLS = [                  # worker_permissions.DEFAULT_CODE_WORKER_TOOLS
     "Read", "Write", "Edit", "MultiEdit", "Bash", "Grep", "Glob",
-    "Bash(git:*)", "Bash(python3:*)", "Bash(pytest:*)",
+    "Bash(git:*)", "Bash(gh:*)", "Bash(python3:*)", "Bash(pytest:*)",
     "Bash(pip:*)", "Bash(rm:*)", "Bash(chmod:*)", "Bash(mkdir:*)",
 ]
 
@@ -554,16 +553,6 @@ class SubprocessAdapter:
         effective_model = model or config.get("model", "sonnet")
         effective_role = role or config.get("role")
 
-        # ADR-100 decision 1/6: every claude spawn starts in the sandbox, or the delivery is refused.
-        # The harness lanes (``--bare``) stay as before until their settings seam is proven (ADR-100 decision 1).
-        sandbox = None
-        if "--bare" not in (extra_cli_args or []):
-            try:
-                sandbox = claude_sandbox.build_sandbox(cwd, dispatch_id)
-            except claude_sandbox.LaneUnsandboxed as exc:
-                return _refused_delivery(terminal_id, dispatch_id, str(exc))
-            extra_cli_args = claude_sandbox.apply_to_argv(extra_cli_args, sandbox)
-
         # Capability scoping (interim): no ambient MCP + no blanket skip-permissions.
         cmd = [
             "claude",
@@ -587,8 +576,6 @@ class SubprocessAdapter:
         except PermissionPolicyRefused as exc:
             # Refuse before any subprocess spawns (OI-1069 pt.5): a clean pre-flight rejection.
             return _refused_delivery(terminal_id, dispatch_id, f"{_refusal_slug(exc)}: {exc}")
-        if sandbox is not None:
-            cmd.extend(claude_sandbox.deny_args(sandbox))  # after the prompt: --disallowedTools is variadic
 
         # Resolve stderr logfile path.  Writing stderr to an append-mode file
         # rather than subprocess.PIPE prevents pipe-buffer-deadlock when the
