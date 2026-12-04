@@ -247,7 +247,7 @@ class TestBundleMissing(_Base):
         d = self.dd / "d-noprompt"
         d.mkdir(parents=True, exist_ok=True)
         (d / "bundle.json").write_text(
-            json.dumps({"dispatch_id": "d-noprompt", "target_profile": {"provider": "claude"}, "gate": ""}),
+            json.dumps({"dispatch_id": "d-noprompt", "target_profile": {"provider": "claude", "model": "sonnet"}, "gate": ""}),
             encoding="utf-8")
         self.assertEqual(self._run(), EXIT_BUNDLE_MISSING)
 

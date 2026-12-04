@@ -11,14 +11,17 @@ uses both `target_profile.provider` and `target_profile.model` when the bundle
 supplies a whole pair. Neither `--model` nor `VNX_DISPATCH_MODEL` overrides it.
 The existing `Executing` delivery log records `bundle_pair: whole`.
 
-Without a whole pair, AG-2b resolves through `worker_registry.resolve_worker`:
+Without any pair, AG-2b resolves through `worker_registry.resolve_worker`:
 `target_profile.pool_id`, otherwise `--pool-id` (default `default`), selects the
-pool. An explicit `--model` is the resolver's spec source. Partial bundle pairs
-still emit one WARNING naming the dispatch and missing field; their fields do
-not override the resolved pair. The log records `bundle_pair: partial` or
+pool. An explicit `--model` is the resolver's spec source. The log records
 `bundle_pair: absent`. Null and empty values count as absent. The runner does
-not independently read `VNX_DISPATCH_MODEL`. Registry errors log ERROR and
-return delivery failure. Refusing partial pairs belongs to AG-2s.
+not independently read `VNX_DISPATCH_MODEL`. A half pair (only
+`target_profile.provider` or only `target_profile.model`) is refused (AG-2s):
+the runner logs ERROR `Worker resolution refused for dispatch '<id>': dispatch
+'<id>' has target_profile.<present> but no target_profile.<missing>:
+bundle_pair_incomplete; re-stage it` and returns delivery failure (exit code 1).
+Nothing is filled from the registry; the dispatch must be re-staged with a whole
+pair. Other registry errors also log ERROR and return delivery failure.
 
 The same resolver supplies T1–T3 in `vnx_start_runtime` and the selected terminal
 in `headless_dispatch_daemon`, including reroutes. Stored/env terminal overrides
