@@ -11,18 +11,7 @@
 @role-orchestrator.md
 
 <!--
-  t0-orchestrator's SKILL.md body is intentionally NOT `@`-imported here.
-  It's not model-invocable (A-4, disable-model-invocation: true), so an
-  import used to sit on this line as a passive delivery path — but a
-  `@`-import of a file outside this directory tree (.claude/skills/... is a
-  sibling, not a descendant, of .claude/terminals/T0/) is classified by
-  Claude Code as an "external CLAUDE.md file import" and blocks session
-  start on an interactive trust prompt. A fresh autonomous T0 spawn has no
-  human to answer that prompt and just hangs (F1, 2026-07-16 live smoke
-  test). The playbook body now reaches T0 via the SessionStart hook instead
-  (`hooks/sessionstart.sh`, deployed fleet-wide as
-  `.claude/hooks/sessionstart.sh` by `vnx init`/`bootstrap_hooks`), which
-  injects it as additionalContext before the first prompt — no import, no
-  Skill-tool call, no prompt. See role-orchestrator.md's "Mandatory Startup".
+  The t0-orchestrator SKILL.md is NOT `@`-imported here: an import of a file outside this
+  directory tree blocks session start on an interactive trust prompt, and an autonomous T0
+  spawn hangs on it. The SessionStart hook (`hooks/sessionstart.sh`) injects it instead.
 -->
-
