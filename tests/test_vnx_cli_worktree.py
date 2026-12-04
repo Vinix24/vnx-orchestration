@@ -219,3 +219,19 @@ def test_engine_module_is_importable_via_engine_bootstrap():
     assert Path(worktree_release.__file__).resolve() == (
         REPO_ROOT / "scripts" / "lib" / "worktree_release.py"
     ).resolve()
+
+
+def test_vnx_worktree_script_error_path_exits_1_without_traceback(tmp_path):
+    """`vnx_worktree.py refresh` outside a worktree exits 1 with JSON, not a NameError."""
+    import json
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "lib" / "vnx_worktree.py"),
+         "refresh", "--project-root", str(tmp_path)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 1
+    assert json.loads(proc.stdout)["success"] is False
+    assert "Traceback" not in proc.stderr
+    assert "NameError" not in proc.stderr
