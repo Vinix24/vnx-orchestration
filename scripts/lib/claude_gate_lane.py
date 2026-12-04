@@ -153,6 +153,8 @@ def seat_env_overlay(dispatch_id: str, data_dir: Path) -> Dict[str, str]:
         "VNX_DATA_DIR_EXPLICIT": "1",
         "VNX_STATE_DIR": str(Path(data_dir) / "state"),
     })
+    import worktree_location  # SV-4: the seat's TMPDIR, made before the spawn; {} when the key is unset
+    overlay.update(worktree_location.dispatch_tmp_env(dispatch_id, overlay.get(provider_switch.PROJECT_ENV)))
     return overlay
 
 
@@ -230,7 +232,11 @@ def run_claude_seat(
             result=result, started=started, ended=datetime.now(timezone.utc),
             events_path=str(archived) if archived is not None else None, data_dir=base,
         )
-        return _govern(run)
+        try:
+            return _govern(run)
+        finally:
+            import worktree_location
+            worktree_location.close_dispatch_tmp(dispatch_id, base / "state")
 
 
 def _remove_seat_worktree(remove: Callable[..., None], dispatch_id: str, project_root: Path) -> None:

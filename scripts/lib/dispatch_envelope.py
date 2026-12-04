@@ -754,6 +754,8 @@ class _LaneExit:
                 # stays last), so the events it wrote are appended to the
                 # dispatch's archive here, with no live stream left behind.
                 _archive_late_dispatch_events(self.terminal_id, self.dispatch_id)
+                import worktree_location  # SV-4: after the report and the receipt
+                worktree_location.close_dispatch_tmp(self.dispatch_id, self.state_dir)
 
 
 def run_envelope_plan(

@@ -36,6 +36,8 @@ references stay stable.)
    dead-orchestrator orphans (dead_letter promotion + failed receipt) with a
    flood cap, idempotency, and PID liveness.
 
+4. **dispatch TMPDIRs** (SV-4): see :func:`_sweep_dispatch_tmp`; the evidence per dir is in ``tmp_removed`` / ``tmp_kept``.
+
 **``v3`` dispatches (ADR-045 §7).** One ledger read per run decides every v3
 dispatch (kind 2 and, via ``crash_recovery_sweep``, kind 3); a dispatch with no
 start line is ``legacy`` and keeps every path below unchanged.
@@ -113,6 +115,8 @@ class OrphanSweepResult:
     active_skipped_protected: list = field(default_factory=list)
     active_capped: bool = False
     active_v3: dict = field(default_factory=dict)  # kind 3's v3 counts (ADR-045 §7)
+    tmp_removed: list = field(default_factory=list)  # kind 4, one evidence dict per dir
+    tmp_kept: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -129,6 +133,8 @@ class OrphanSweepResult:
             "active_skipped_protected": list(self.active_skipped_protected),
             "active_v3": {k: list(v) for k, v in self.active_v3.items()},
             "active_capped": self.active_capped,
+            "tmp_removed": list(self.tmp_removed),
+            "tmp_kept": list(self.tmp_kept),
             "errors": list(self.errors),
         }
 
@@ -351,6 +357,9 @@ def sweep(
         dry_run=dry_run,
     )
 
+    _sweep_dispatch_tmp(root, project_id, result=result, protected=protected,
+                        receipts_index=receipts_index, dry_run=dry_run)
+
     # ── kind 3: active manifests (delegate to crash_recovery_sweep) ──────────
     active = crash_recovery_sweep.sweep(
         data_dir,
@@ -519,6 +528,50 @@ def _sweep_worktree_entry(
         logger.info("orphan_sweep: preserved (marked) dirty worktree %s", entry.name)
     for e in rr.errors:
         result.errors.append({"kind": "worktree", "path": str(entry), "error": e})
+
+
+def _tmp_end_evidence(did: str, receipts_index: "Optional[dict]", age: float) -> "str | None":
+    """Condition 1: an end receipt, or 24 h without one in a READABLE index; None otherwise."""
+    if receipts_index is None:
+        return None
+    if any(classify_event_outcome(r.get("event_type"), r.get("status")) is not None
+           for r in receipts_index.get(did) or []):
+        return "end_receipt"
+    return "older_than_24h_no_receipt" if age > 24 * 3600 else None
+
+
+def _sweep_dispatch_tmp(root, project_id, *, result, protected, receipts_index, dry_run, now=None) -> None:
+    """Kind 4: remove ``<VNX_DISPATCH_TMP_ROOT>/{project}/<id>`` only when it has end evidence, no live
+    or unmeasurable process group, lies inside the tmp root and is no symlink (all four)."""
+    import shutil
+    import time
+    import worktree_location
+    from dispatch_process_registry import live_process_groups
+    try:
+        tmp_root = worktree_location.dispatch_tmp_root(project_id)
+    except Exception as exc:
+        result.errors.append({"kind": "tmp", "error": f"tmp root unresolved: {exc}"})
+        return
+    if tmp_root is None or not tmp_root.is_dir():
+        return
+    for entry in sorted(tmp_root.iterdir()):
+        if not re.fullmatch(_DISPATCH_ID, entry.name) or entry.name in protected:
+            continue
+        ev = {"path": str(entry), "dispatch_id": entry.name, "symlink": entry.is_symlink(),
+              "inside_tmp_root": os.path.dirname(os.path.realpath(entry)) == os.path.realpath(tmp_root)}
+        try:
+            ev["end"] = _tmp_end_evidence(entry.name, receipts_index, (now or time.time()) - entry.lstat().st_mtime)
+            live = live_process_groups(entry.name, repo_root=root)
+            ev["process_groups"] = "none_live" if not live else f"{live.alive} {live.unknown} {live.unmeasurable}"
+            if ev["symlink"] or not ev["inside_tmp_root"] or not ev["end"] or live or not entry.is_dir():
+                result.tmp_kept.append(ev)
+                continue
+            if not dry_run:
+                shutil.rmtree(entry)
+        except Exception as exc:
+            result.errors.append({"kind": "tmp", "path": str(entry), "error": str(exc)})
+            continue
+        result.tmp_removed.append(ev)
 
 
 def _absorb_active(result: "OrphanSweepResult", active) -> None:

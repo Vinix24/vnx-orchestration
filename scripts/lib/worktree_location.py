@@ -7,6 +7,7 @@ documented default, a readable key gives its value, an unreadable configuration 
 """
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 from dataclasses import dataclass
@@ -85,6 +86,12 @@ def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocat
     return WorktreeLocation(create_root=create, discovery_roots=tuple(roots))
 
 
+def dispatch_tmp_root(project_id: str) -> Optional[Path]:
+    """The project's dispatch-tmp root, or None when VNX_DISPATCH_TMP_ROOT is unset."""
+    raw = _read_key(DISPATCH_TMP_ROOT_KEY)
+    return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) if raw else None
+
+
 def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
     """Per-dispatch TMPDIR path, or None when VNX_DISPATCH_TMP_ROOT is unset (inherit TMPDIR)."""
     raw = _read_key(DISPATCH_TMP_ROOT_KEY)
@@ -93,6 +100,44 @@ def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
     if not dispatch_id or "/" in dispatch_id or dispatch_id in (".", "..") or ".." in dispatch_id:
         raise WorktreeLocationError(REASON_UNREADABLE, f"invalid dispatch id {dispatch_id!r}")
     return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) / dispatch_id
+
+
+TMPDIR_ENV = "VNX_DISPATCH_TMPDIR"  # the lane's own TMPDIR, the scope hook's second write root
+
+
+def _own_tmp(dispatch_id: str, project_id: Optional[str]) -> Optional[Path]:
+    """The dispatch's dir for the project claude_sandbox._tmp_dir uses; None when the key is unset."""
+    if not _read_key(DISPATCH_TMP_ROOT_KEY):
+        return None
+    from project_scope import resolve_stamp_project_id
+    return dispatch_tmp_dir(project_id or resolve_stamp_project_id(), dispatch_id)
+
+
+def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dict[str, str]":
+    """Create the dispatch TMPDIR before the spawn; ``{}`` when the key is unset, raises when set but unusable."""
+    tmp = _own_tmp(dispatch_id, project_id)
+    if tmp is None:
+        return {}
+    tmp.mkdir(mode=0o700, exist_ok=True)  # an OSError propagates: a set key that cannot be honoured refuses
+    if tmp.is_symlink() or not tmp.is_dir():
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is not a plain directory")
+    return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
+
+
+def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path]) -> None:
+    """Remove the dispatch TMPDIR at its close (project stamped from ``state_dir``, as the spawn did).
+    A failure is a WARNING naming the dispatch, never raised: the dir then stays for orphan_sweep."""
+    import shutil
+    try:
+        import provider_switch
+        stamps = provider_switch.worker_env_stamps(dispatch_id, state_dir=state_dir)
+        tmp = _own_tmp(dispatch_id, stamps.get(provider_switch.PROJECT_ENV))
+        if tmp is not None and tmp.is_symlink():
+            raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is a symlink, not removed")
+        if tmp is not None and tmp.is_dir():
+            shutil.rmtree(tmp)
+    except Exception as exc:  # vnx-silent-except: cleanup must not fail a governed dispatch; the sweep retries
+        logging.getLogger(__name__).warning("dispatch tmp dir not removed for %s: %s", dispatch_id, exc)
 
 
 def worktree_dir_for_override(override_root: str, dirname: str) -> Path:

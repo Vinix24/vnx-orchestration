@@ -173,6 +173,8 @@ def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_
     _dp_env = dispatch_paths_env_value(spec.dispatch_paths)
     if _dp_env is not None:
         extra_env["VNX_DISPATCH_PATHS"] = _dp_env
+    import worktree_location  # SV-4: the dispatch TMPDIR, made before the spawn; {} when the key is unset
+    extra_env.update(worktree_location.dispatch_tmp_env(spec.dispatch_id, extra_env.get("VNX_PROJECT_ID")))
     return extra_env
 
 
