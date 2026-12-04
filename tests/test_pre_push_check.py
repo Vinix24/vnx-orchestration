@@ -257,3 +257,65 @@ def test_bin_vnx_pre_push_check_reaches_the_script():
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert "pre_push_check.py" in done.stdout and "--base" in done.stdout
+
+
+# --- step timeout -----------------------------------------------------------------------------
+
+def _expire(*args, **kwargs):
+    raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout", 0))
+
+
+def test_step_that_sleeps_past_the_timeout_is_red_with_reason_timeout(tmp_path, capsys, monkeypatch):
+    repo = _repo(tmp_path)
+    _commit(repo, {"scripts/new.py": "X = 1\n"})
+    monkeypatch.setattr(pps.subprocess, "run", _expire)
+    code = pps.guarded("ratchet", lambda: pps.step_ratchet(repo, "main"))
+    out = capsys.readouterr().out
+    assert code is False
+    assert "[RED] ratchet: timeout (reason: timeout" in out
+
+
+def test_timeout_reaches_the_run_as_a_red_exit(tmp_path, capsys, monkeypatch):
+    repo = _repo(tmp_path)
+    _commit(repo, {"scripts/lib/foo.py": "X = 1\n", "tests/test_foo.py": "def test_x():\n    pass\n"})
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and "pytest" in cmd:
+            _expire(cmd, **kwargs)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(pps.subprocess, "run", run)
+    code, out = _run(repo, capsys)
+    assert code == 1
+    assert "[RED] tests: timeout (reason: timeout" in out and pps.RED_TAIL in out
+
+
+def test_plugin_command_timeout_is_red(tmp_path, capsys, monkeypatch):
+    repo = _repo(tmp_path)
+    _config(repo, 'pre_push_command: "sleep 1000"\n')
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if kwargs.get("shell"):
+            _expire(cmd, **kwargs)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(pps.subprocess, "run", run)
+    code, out = _run(repo, capsys)
+    assert code == 1
+    assert "reason: timeout" in out and pps.RED_TAIL in out
+
+
+def test_step_timeout_env_override_and_default(monkeypatch):
+    monkeypatch.delenv(pps.STEP_TIMEOUT_ENV, raising=False)
+    assert pps.step_timeout() == pps.DEFAULT_STEP_TIMEOUT
+    monkeypatch.setenv(pps.STEP_TIMEOUT_ENV, "12.5")
+    assert pps.step_timeout() == 12.5
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-3", "inf", "nan"])
+def test_bad_step_timeout_is_bad_input_not_a_silent_default(monkeypatch, bad):
+    monkeypatch.setenv(pps.STEP_TIMEOUT_ENV, bad)
+    with pytest.raises(pps.BadInput):
+        pps.step_timeout()

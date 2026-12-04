@@ -24,6 +24,9 @@ Plug-in (ADR-079): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
 the default steps and its exit code decides. With neither the default scripts
 nor a command the check prints `no command configured` and exits 0.
 
+Each step's subprocess has a timeout (VNX_PRE_PUSH_STEP_TIMEOUT seconds, default 600);
+a step that runs past it is red with reason `timeout`.
+
 Exit codes: 0 green, 1 red, 2 bad input (not a git repo, unknown base, unreadable config).
 """
 
@@ -32,6 +35,7 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -45,6 +49,8 @@ LINT_SCRIPT = "scripts/ci_lint_patterns.py"
 RATCHET_SCRIPT = "scripts/ci/check_function_size_ratchet.py"
 CODE_DIRS = ("scripts/", "dashboard/", "bin/", "hooks/", "vnx_cli/")
 GENERIC_NAMES = {"__init__.py", "conftest.py"}
+STEP_TIMEOUT_ENV = "VNX_PRE_PUSH_STEP_TIMEOUT"
+DEFAULT_STEP_TIMEOUT = 600.0
 
 
 class BadInput(Exception):
@@ -225,8 +231,40 @@ def select_tests(repo: Path, touched: list[str]) -> dict[str, list[str]]:
 # --- steps ------------------------------------------------------------------------------------
 
 
+class StepTimeout(Exception):
+    """A step's subprocess ran past the step timeout (the step is red, reason ``timeout``)."""
+
+
+def step_timeout() -> float:
+    """Seconds each step may run: ``VNX_PRE_PUSH_STEP_TIMEOUT`` or the default; bad value is BadInput."""
+    raw = os.environ.get(STEP_TIMEOUT_ENV)
+    if raw is None or not raw.strip():
+        return DEFAULT_STEP_TIMEOUT
+    try:
+        value = float(raw)
+    except ValueError:
+        raise BadInput(f"{STEP_TIMEOUT_ENV} is not a number: {raw!r}") from None
+    if not value > 0 or value == float("inf"):
+        raise BadInput(f"{STEP_TIMEOUT_ENV} must be a positive finite number: {raw!r}")
+    return value
+
+
 def _run(cmd: list[str], repo: Path, stdin: str | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, cwd=repo, input=stdin, capture_output=True, text=True)
+    try:
+        return subprocess.run(
+            cmd, cwd=repo, input=stdin, capture_output=True, text=True, timeout=step_timeout()
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise StepTimeout(" ".join(cmd[:3])) from exc
+
+
+def guarded(name: str, step) -> bool:
+    """Run one step; a timeout is a red step with reason ``timeout``, never a hang."""
+    try:
+        return step()
+    except StepTimeout:
+        print(f"[RED] {name}: timeout (reason: timeout, limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})")
+        return False
 
 
 def step_compile(repo: Path, touched: list[str]) -> bool:
@@ -309,10 +347,10 @@ def step_tests(repo: Path, touched: list[str]) -> bool:
 
 def run_default(repo: Path, base: str, touched: list[str]) -> bool:
     results = [
-        step_compile(repo, touched),
-        step_lint(repo, base, touched),
-        step_ratchet(repo, base),
-        step_tests(repo, touched),
+        guarded("compile", lambda: step_compile(repo, touched)),
+        guarded("lint patterns", lambda: step_lint(repo, base, touched)),
+        guarded("ratchet", lambda: step_ratchet(repo, base)),
+        guarded("tests", lambda: step_tests(repo, touched)),
     ]
     return all(results)
 
@@ -321,7 +359,12 @@ def run_check(repo: Path, base: str) -> int:
     command = read_config_command(repo)
     if command:
         print(f"pre-push check: running pre_push_command: {command}")
-        code = subprocess.run(command, shell=True, cwd=repo).returncode
+        try:
+            code = subprocess.run(command, shell=True, cwd=repo, timeout=step_timeout()).returncode
+        except subprocess.TimeoutExpired:
+            print(f"[RED] pre_push_command: timeout (reason: timeout, limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})")
+            print(RED_TAIL)
+            return 1
         if code != 0:
             print(f"pre-push command exited {code}")
             print(RED_TAIL)

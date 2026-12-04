@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Maximum bytes per file. Later diet PRs lower these; never raise them without an operator decision.
 MAX_BYTES = {
-    ".claude/terminals/T0/role-orchestrator.md": 11664,
+    ".claude/terminals/T0/role-orchestrator.md": 9468,
     "CLAUDE.md": 5687,
     ".claude/terminals/T0/CLAUDE.md": 758,
     "skills/t0-orchestrator/SKILL.md": 5508,
