@@ -2890,13 +2890,19 @@ def _remove_provider_worktree(
             remove_dispatch_worktree,
             resolve_consumer_project_root,
         )
-        remove_dispatch_worktree(
+        outcome = remove_dispatch_worktree(
             dispatch_id,
             project_root=resolve_consumer_project_root(),
             terminal_id=terminal_id,
             review_only=review_only,
         )
-        logger.info("provider isolation: worktree removed (dispatch=%s)", dispatch_id)
+        if outcome == "location_unresolved":
+            logger.warning(
+                "provider isolation: worktree location unresolved, tree kept (dispatch=%s)",
+                dispatch_id,
+            )
+        else:
+            logger.info("provider isolation: worktree removed (dispatch=%s)", dispatch_id)
     except Exception as exc:
         logger.warning(
             "provider isolation: remove_dispatch_worktree failed for %s: %s",

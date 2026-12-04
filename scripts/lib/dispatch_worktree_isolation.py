@@ -636,6 +636,27 @@ def _release_occupancy(wt_path: Path) -> None:
     _unlock_and_close(fh, wt_path)
 
 
+LOCATION_UNRESOLVED = "location_unresolved"
+
+
+def _worktree_location():
+    import worktree_location  # deferred: keeps config_runtime off module load
+    return worktree_location
+
+
+def _release_occupancy_by_dispatch(dispatch_id: str) -> None:
+    """Release this process's occupancy lock for *dispatch_id* without a resolved root.
+
+    Matches the registered entries by the ``dispatch-<safe_id>`` directory name
+    of the key.  Idempotent, never raises.
+    """
+    name = f"dispatch-{_sanitize_dispatch_id(dispatch_id)}"
+    for key in [k for k in _OCCUPANCY_LOCKS if Path(k).name == name]:
+        fh = _OCCUPANCY_LOCKS.pop(key, None)
+        if fh is not None:
+            _unlock_and_close(fh, Path(key))
+
+
 def _unlock_and_close(fh, wt_path: Optional[Path]) -> None:
     """Drop the flock on *fh* and close it.  Never raises."""
     try:
@@ -1017,6 +1038,28 @@ def _keep_unpublished_head(wt_path: Path, classification: str) -> str:
     return "dirty"
 
 
+def _release_and_resolve_worktree_dir(root: Path, dispatch_id: str) -> Optional[Path]:
+    """Resolve the dispatch worktree dir and release this process's occupancy lock.
+
+    Returns None when the root cannot be resolved (``WorktreeLocationError``,
+    e.g. the scratch volume is unmounted): absence is not proven, so the claim
+    is kept, only the occupancy lock for the dispatch is released, and a
+    warning is logged.
+    """
+    try:
+        wt_path = _dispatch_worktree_dir(root, dispatch_id)
+    except _worktree_location().WorktreeLocationError as exc:
+        _release_occupancy_by_dispatch(dispatch_id)
+        log.warning(
+            "remove_dispatch_worktree: worktree location unresolved for dispatch %s: %s "
+            "— claim kept, tree not touched",
+            dispatch_id, exc,
+        )
+        return None
+    _release_occupancy(wt_path)
+    return wt_path
+
+
 def remove_dispatch_worktree(
     dispatch_id: str,
     *,
@@ -1066,12 +1109,16 @@ def remove_dispatch_worktree(
     a parent tearing down the worktree of a child it pinned to that dir.
 
     Returns the classification the worktree was reaped under, or None when it
-    was already absent.  Called on both success and failure paths.
-    Best-effort — never raises.
+    was already absent.  Returns ``"location_unresolved"`` when the worktree
+    root cannot be resolved (``WorktreeLocationError``, e.g. the scratch volume
+    is unmounted): absence is not proven, so the claim is kept and only this
+    process's occupancy lock for the dispatch is released.
+    Called on both success and failure paths.
+    Best-effort — never raises on an unresolvable location.
     """
     root = _resolve_project_root(project_root)
-    wt_path = _dispatch_worktree_dir(root, dispatch_id)
-    _release_occupancy(wt_path)
+    if (wt_path := _release_and_resolve_worktree_dir(root, dispatch_id)) is None:
+        return LOCATION_UNRESOLVED
 
     if not wt_path.exists():
         _clear_claim(dispatch_id, root, data_dir)
@@ -1483,6 +1530,12 @@ def remove_dispatch_worktree_if_present(
             dispatch_id, project_root=root, terminal_id=terminal_id,
             review_only=review_only, data_dir=data_dir,
         )
+        if classification == LOCATION_UNRESOLVED:
+            log.warning(
+                "parent-side reap of dispatch %s (worktree %s): location unresolved, "
+                "tree not reaped", dispatch_id, wt_path,
+            )
+            return False
         log.info(
             "parent-side reap of dispatch %s (worktree %s): classified %s",
             dispatch_id, wt_path, classification,
