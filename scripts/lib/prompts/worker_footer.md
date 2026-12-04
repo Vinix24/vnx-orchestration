@@ -7,3 +7,4 @@
 - Before committing Python changes run scripts/ci/check_function_size_ratchet.py --base origin/main --head HEAD: a function over 70 lines may not grow, so put new logic in a new helper.
 - Use atomic_io.atomic_write_text / atomic_write_json for state files, never "<dest>.tmp"; mark a deliberate silent except or non-atomic write with "# vnx-silent-except: <reason>" / "# vnx-atomic-write: <reason>", not "# noqa".
 - Do not rerun, cancel or act on a GitHub Actions run, and do not run a real codex/claude review against a PR: unit tests only.
+- Never force-add (`git add -f`) a path under `claudedocs/` or any other ignored path; a document meant for the public repository goes to `docs/investigations/`.

@@ -845,6 +845,12 @@ jobs:
           fi
           python3 "$VNX_HOME/scripts/ci/check_function_size_ratchet.py" --base "${base_ref}" --head HEAD
 
+      # claudedocs/ is local and ignored; a force-added path there is refused.
+      - name: No tracked claudedocs
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/check_no_tracked_claudedocs.py
+
       # The whole tree, not the change: the 200-line limit of the track
       # functies-onder-200 is a state, so it is measured on every pull request
       # and every push to main. Own step, so a red tree is a red job, and it
