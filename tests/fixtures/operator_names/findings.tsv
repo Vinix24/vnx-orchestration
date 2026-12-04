@@ -198,7 +198,7 @@ b94ee0e18a109ba9	scripts/planning_cli.py	vnx-dev	1	legacy_tenant_reader	Comment 
 48d9fa2649576685	scripts/quality_db_init.py	vnx-dev	1	legacy_tenant_reader	QI bootstrap reconcile: runs the three-phase tenant migration only when the owning pid is not the vnx-dev sentinel	
 640fa2917d8e10db	scripts/quality_db_init.py	vnx-dev	1	frozen_migration	Python-embedded QI migration step (v10-v29) that stamps the vnx-dev sentinel; for a non-vnx-dev pid run_qi_three_phase_migration re-stamps and drops it at the end of bootstrap	
 a41a800cd1e53f7c	scripts/quality_db_init.py	vnx-dev	1	frozen_migration	Python-embedded QI migration step (v10-v29) that stamps the vnx-dev sentinel; for a non-vnx-dev pid run_qi_three_phase_migration re-stamps and drops it at the end of bootstrap	
-f5825482a622bcd8	scripts/receipt_query.py	vnx-dev	1	te_repareren	COHORT_PROJECTS lists the operator's own five projects as the default cohort	AG-5
+5f3e9c97486d44fa	scripts/receipt_query.py	vnx-dev	1	te_repareren	COHORT_PROJECTS lists the four public cohort ids; the operator adds further ids in config	AG-5
 00edc6fedfc34f4d	scripts/runtime_coordination_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 4dbb6e2ef184aa0b	scripts/runtime_coordination_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 8d4c5d894d779e6c	scripts/runtime_coordination_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
