@@ -2679,7 +2679,7 @@ Two migrations ship, both on the `deliverables` view of `runtime_coordination.db
 
 - Test suite (OI-2599): no test signals its own process group any more. `tests/test_codex_spawn_fail_closed.py` patches `getpgid`/`killpg` where a fake pid reaches `_kill_proc`, and an autouse tripwire in `tests/conftest.py` raises instead of sending `killpg`/`kill` to the test's own group or wider. On a Linux runner pid 99 can resolve to pgid 0, which signalled pytest and the runner and cancelled Profile A at ~15% four times on 2026-11-06.
 
-- Investigatie (audit-spoor-kern K-meet-2): de nameting van 2026-11-06 opnieuw gedaan op het cohort ná K-fix-1 (#2433) en K-fix-3 (#2436). `docs/investigations/2026-11-07-audit-spoor-kern-hermeting.md` legt het cohort, de commando's en de tellingen vast. Punt 1 houdt nu op alle velden (20/20 `role` op de eindregel, 20/20 gelijk aan de startregel); punt 3 houdt (0/20 `task_complete`, 20/20 `dispatch_governed`, één `dispatch_finished` per dispatch). De rapportregel was 15/20 op het eerste meetmoment (2026-11-07T00:02:37Z) en is bij hermeting 20/20 (05:01:40Z): de vijf rapporten stonden wel op schijf en kregen hun `report_ingested` tussen 00:08:07Z en 00:08:25Z. Ook gecorrigeerd in het document: de conversie-achterstand is 23 minuten 42 seconden (niet 83) en het pad van de converter-health-beacon is exact benoemd (`/Users/vincentvandeth/.vnx-data/vnx-dev/health/report_to_receipt_converter.json`; de variant onder `state/health/` is een verouderd artefact dat niemand leest). Alleen documentatie.
+- Investigatie (audit-spoor-kern K-meet-2): de nameting van 2026-11-06 opnieuw gedaan op het cohort ná K-fix-1 (#2433) en K-fix-3 (#2436). `docs/investigations/2026-11-07-audit-spoor-kern-hermeting.md` legt het cohort, de commando's en de tellingen vast. Punt 1 houdt nu op alle velden (20/20 `role` op de eindregel, 20/20 gelijk aan de startregel); punt 3 houdt (0/20 `task_complete`, 20/20 `dispatch_governed`, één `dispatch_finished` per dispatch). De rapportregel was 15/20 op het eerste meetmoment (2026-11-07T00:02:37Z) en is bij hermeting 20/20 (05:01:40Z): de vijf rapporten stonden wel op schijf en kregen hun `report_ingested` tussen 00:08:07Z en 00:08:25Z. Ook gecorrigeerd in het document: de conversie-achterstand is 23 minuten 42 seconden (niet 83) en het pad van de converter-health-beacon is exact benoemd (`/Users/x/.vnx-data/vnx-dev/health/report_to_receipt_converter.json`; de variant onder `state/health/` is een verouderd artefact dat niemand leest). Alleen documentatie.
 
 - Test suite cost (track `test-suite-kosten`, OI-2589 D1): eleven files come off `scripts/ci/test_exclusions.txt` and back into the Profile A sweep. Each measured green solo, green with `VNX_PROJECT_ID=vnx-dev` and green in the Profile A parallel phase of CI run 42318233090: `test_auto_commit_stash_isolation`, `test_context_rotation`, `test_dispatch_daemon`, `test_future_state_reconciliation`, `test_learning_feature`, `test_provider_dispatch_deepseek_harness`, `test_queue_reconciliation_certification`, `test_routing_policy`, `test_runtime_coordination_schema_drift`, `test_tmux_worktree`, `test_worker_state_dir`. Three more (`test_repo_map`, `test_t0_decision_log`, `test_t0_escalations_log`) failed in that sweep (16 failed) and stay on the list with the measured reason.
 
@@ -3318,7 +3318,7 @@ share a dispatch id.
   and an unconfigured boundary get deep analysis on Claude only, capped at
   `VNX_ANALYZER_RESTRICTED_CLAUDE_CAP` (default 20). Over the cap, or with
   Claude unavailable, a session is `restricted_deferred` and gets the budget
-  first the next night. `pacompany-engine` keeps its DeepSeek exception through
+  first the next night. `client-a-engine` keeps its DeepSeek exception through
   `provider_exceptions`, never when the cwd or summary also hits a restricted
   root. Restricted and legacy NULL-origin suggestions no longer bridge into
   `antipatterns`, and `deep_analysis_model` names the lane.
@@ -3456,7 +3456,7 @@ Known properties of 1.7.1:
   run counts. Accept grows as writers use the red-run label.
 - Attribution (an outcome on a different id, `unlinked_gate`) follows as its own track.
 - 0015 column drift. On existing stores (vnx-dev, seocrawler-v2,
-  pacompany-engine) `project_id` is missing on 7 runtime tables:
+  client-a-engine) `project_id` is missing on 7 runtime tables:
   `retry_budgets`, `retry_state`, `escalation_log`, `execution_targets`,
   `inbound_inbox`, `recommendations` and `recommendation_outcomes`. A fresh
   store has them. No code reads that column. The repair migration did not make
@@ -3659,7 +3659,7 @@ Known properties of 1.7.0:
   run counts. Accept grows as writers use the red-run label.
 - Attribution (an outcome on a different id, `unlinked_gate`) follows as its own track.
 - 0015 column drift. On existing stores (vnx-dev, seocrawler-v2,
-  pacompany-engine) `project_id` is missing on 7 runtime tables:
+  client-a-engine) `project_id` is missing on 7 runtime tables:
   `retry_budgets`, `retry_state`, `escalation_log`, `execution_targets`,
   `inbound_inbox`, `recommendations` and `recommendation_outcomes`. A fresh
   store has them. No code reads that column. A repair migration with an

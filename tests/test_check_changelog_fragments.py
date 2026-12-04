@@ -695,3 +695,100 @@ def test_non_release_pr_with_a_bullet_and_no_list_fails_as_a_plain_violation(tmp
     assert result.returncode == 1
     assert "Traceback" not in result.stderr
     assert "adds 1 line(s) under" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Rule 1 exception: a released section changes only by a pure neutral-name replacement
+# ---------------------------------------------------------------------------
+
+REPLACE_BASE = BASE_CHANGELOG.replace(
+    "- old entry\n",
+    "- old entry for acme and acme-engine\n- path /Users/someone/data and Acme Corp\n- Acme Big Corp stays\n",
+)
+
+
+def replace_check(tmp_path: Path, new: str) -> subprocess.CompletedProcess:
+    repo = init_repo(tmp_path / "repo", {
+        "CHANGELOG.md": REPLACE_BASE, "VERSION": "1.0.0\n", "changelog.d/README.md": "# rule\n",
+    })
+    pr_branch(repo)
+    commit(repo, {"CHANGELOG.md": new})
+    return run_check(repo)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("for acme and", "for client-a and"),
+        ("for acme and acme-engine", "for client-a and client-a-engine"),
+        ("and Acme Corp\n", "and Client A\n"),
+        ("/Users/someone/data", "/Users/x/data"),
+    ],
+    ids=["one-token", "two-tokens", "two-word-span", "path-span"],
+)
+def test_pure_neutral_replacement_in_a_released_section_passes(tmp_path, old, new):
+    result = replace_check(tmp_path, REPLACE_BASE.replace(old, new, 1))
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("for acme and", "for client-a and reworded"),
+        ("for acme and", "for client-a or"),
+        ("for acme and", "for client-z and"),
+        ("old entry for", "new entry for"),
+        ("- Acme Big Corp stays", "- Client A stays"),
+        ("- old entry for acme and acme-engine\n", "- client-a\n"),
+    ],
+    ids=["replace-plus-addition", "replace-plus-reword", "unknown-neutral", "reword-only",
+         "span-of-three-runs", "whole-line-replaced"],
+)
+def test_mixed_edit_in_a_released_section_fails(tmp_path, old, new):
+    result = replace_check(tmp_path, REPLACE_BASE.replace(old, new, 1))
+    assert result.returncode == 1
+    assert "changes CHANGELOG.md under '## [1.0.0] - 2026-01-01':" in result.stdout
+
+
+@pytest.mark.parametrize("extra", ["- added line\n", ""], ids=["added-line", "removed-line"])
+def test_replacement_with_a_line_added_or_removed_fails(tmp_path, extra):
+    new = REPLACE_BASE.replace("for acme and", "for client-a and", 1)
+    new = new.replace("- Acme Big Corp stays\n", extra, 1)
+    result = replace_check(tmp_path, new)
+    assert result.returncode == 1
+    assert "changes CHANGELOG.md under '## [1.0.0] - 2026-01-01':" in result.stdout
+
+
+def test_replacement_under_unreleased_still_fails(repo):
+    # Same behaviour as test_non_release_pr_that_drops_or_changes_an_unreleased_line_fails.
+    pr_branch(repo)
+    commit(repo, {"CHANGELOG.md": BASE_CHANGELOG.replace("legacy bullet", "client-a bullet")})
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert "'## [Unreleased]'" in result.stdout
+
+
+def test_replacement_above_the_first_heading_still_fails(tmp_path):
+    base = "# Changelog for acme\n" + BASE_CHANGELOG.split("\n", 1)[1]
+    repo = init_repo(tmp_path / "repo", {
+        "CHANGELOG.md": base, "VERSION": "1.0.0\n", "changelog.d/README.md": "# rule\n",
+    })
+    pr_branch(repo)
+    commit(repo, {"CHANGELOG.md": base.replace("acme", "client-a", 1)})
+    result = run_check(repo)
+    assert result.returncode == 1
+    assert "changes CHANGELOG.md above the first heading:" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "base,head,expected",
+    [
+        ("see acme", "see client-a", True),
+        ("see acme", "see client-z", False),
+        ("see acme", "see acme", False),
+        ("see acme", "", False),
+        ("Acme Big Corp", "Client A", False),
+    ],
+)
+def test_is_neutral_replacement(base, head, expected):
+    assert check.is_neutral_replacement(base, head) is expected
