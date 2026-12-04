@@ -307,10 +307,10 @@ $_BEACON_BAD"
             if [ "$_PF_COUNT" -gt 0 ] 2>/dev/null; then
               # Context diet: the count is taken before the cut; longest silence (or never written) first.
               _PF_LINES=$(echo "$_PF_JSON" | jq -r '
-                (.findings | sort_by(-(.silence_days // 1e9)))
-                | (.[:3][] | "  - [\(.kind)] \(.producer)/\(.key): " +
+                (.findings | sort_by(-(.silence_days // 1e9))) as $f
+                | ($f[:3][] | "  - [\(.kind)] \(.producer)/\(.key): " +
                 (if .silence_days then "\(.silence_days)d silent (cadence \(.cadence_seconds // "unknown")s)" else "never written" end)),
-                (if length > 3 then "  - (+\(length - 3) more: producer_freshness_monitor.py --latest-findings)" else empty end)
+                (if ($f | length) > 3 then "  - (+\(($f | length) - 3) more: producer_freshness_monitor.py --latest-findings)" else empty end)
               ' 2>/dev/null || true)
               PRODUCER_FINDINGS_SECTION="Producer freshness: ${_PF_COUNT} silent producer key(s) at last sweep (run ${_PF_RUN_ID})
 $_PF_LINES"
