@@ -1,8 +1,5 @@
 """SV-4: a TMPDIR per dispatch behind VNX_DISPATCH_TMP_ROOT (scratch-volume)."""
-import inspect
-import os
-import sys
-import time
+import inspect, json, os, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -13,18 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts" / "hooks"))
 
-import claude_gate_lane
-import dispatch_envelope
-import dispatch_process_registry as dpr
-import envelope_adapters_claude
-import orphan_sweep
-import pretooluse_worker_scope_enforce as hook
-import provider_dispatch
-import provider_switch
-import worktree_location as wl
+import claude_gate_lane, dispatch_envelope, envelope_adapters_claude, orphan_sweep, provider_dispatch, provider_switch
+import dispatch_process_registry as dpr, pretooluse_worker_scope_enforce as hook, worktree_location as wl
 
 DID = "dlv-aaa111"
-
+END = {DID: [{"event_type": "task_complete", "status": "success"}]}
+LIVE = dpr.LivenessReport()
 
 @pytest.fixture
 def tmp_root(tmp_path, monkeypatch):
@@ -36,22 +27,17 @@ def tmp_root(tmp_path, monkeypatch):
     monkeypatch.setattr(wl.config_runtime, "get",
                         lambda key, strict=False: state["raw"] if key == wl.DISPATCH_TMP_ROOT_KEY else None)
     (tmp_path / "vol").mkdir()
-
     def set_on(on=True):
         state["raw"] = f"{tmp_path}/vol/{{project}}" if on else None
         return (tmp_path / "vol" / "proj").resolve()
     return set_on
 
-
 def _lane_envs():
     spec = SimpleNamespace(dispatch_id=DID, data_dir=Path("/d"), state_dir=Path("/d/state"),
                            role="backend-developer", dispatch_paths=None)
-    return {
-        "claude": envelope_adapters_claude._worker_extra_env(spec),
-        "provider": provider_dispatch._worker_role_env("backend-developer", dispatch_id=DID) or {},
-        "gate": claude_gate_lane.seat_env_overlay(DID, Path("/d")),
-    }
-
+    return {"claude": envelope_adapters_claude._worker_extra_env(spec),
+            "provider": provider_dispatch._worker_role_env("backend-developer", dispatch_id=DID) or {},
+            "gate": claude_gate_lane.seat_env_overlay(DID, Path("/d"))}
 
 def test_key_unset_leaves_every_lane_env_unchanged(tmp_root):
     tmp_root(False)
@@ -59,10 +45,8 @@ def test_key_unset_leaves_every_lane_env_unchanged(tmp_root):
         assert "TMPDIR" not in env and wl.TMPDIR_ENV not in env, lane
     assert wl.dispatch_tmp_env(DID) == {}
     res = orphan_sweep.OrphanSweepResult()
-    orphan_sweep._sweep_dispatch_tmp(None, "proj", result=res, protected=set(), receipts_index=END,
-                                     dry_run=False)
+    orphan_sweep._sweep_dispatch_tmp(None, "proj", result=res, protected=set(), receipts_index=END, dry_run=False)
     assert res.to_dict()["tmp_removed"] == res.tmp_kept == res.errors == []
-
 
 def test_key_set_creates_dir_and_every_lane_carries_it(tmp_root):
     root = tmp_root(True)
@@ -73,34 +57,27 @@ def test_key_set_creates_dir_and_every_lane_carries_it(tmp_root):
     with pytest.raises(wl.WorktreeLocationError):
         wl.dispatch_tmp_env("dlv-sym")
 
-
 def _decide(path, own=None):
     env = {"VNX_WORKER_ROLE": "quality-engineer", "VNX_ENFORCE_WORKER_PERMISSIONS": "1"}
     with mock.patch.dict(os.environ, env):
-        os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
-        os.environ.pop(wl.TMPDIR_ENV, None)
+        for key in ("VNX_WORKER_ENFORCEMENT_SKIP", wl.TMPDIR_ENV):
+            os.environ.pop(key, None)
         if own is not None:
             os.environ[wl.TMPDIR_ENV] = str(own)
         return hook.evaluate({"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": "/wt"})[0]
 
-
 def test_hook_allows_only_own_tmpdir(tmp_path):
     own, other = tmp_path / "proj" / DID, tmp_path / "proj" / "dlv-other"
-    for d in (own, other):
-        d.mkdir(parents=True)
+    own.mkdir(parents=True), other.mkdir()
     (own / "escape").symlink_to(other)
     assert _decide(own / "a" / "x.txt", own) == "allow"
-    assert _decide(other / "x.txt", own) == "block"
-    assert _decide(own / "escape" / "x.txt", own) == "block"
-    assert _decide(own / ".." / "dlv-other" / "x.txt", own) == "block"
-    assert _decide(own, own) == "block"
-
+    for path in (other / "x.txt", own / "escape" / "x.txt", own / ".." / "dlv-other" / "x.txt", own):
+        assert _decide(path, own) == "block", path
 
 def test_hook_unchanged_when_unset_even_with_ambient_tmpdir(tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     assert _decide(tmp_path / "x.txt") == "block"
     assert not hook._is_within_own_tmpdir(str(tmp_path / "x.txt"))
-
 
 def test_closing_path_removes_the_dir(tmp_root):
     tmp_root(True)
@@ -113,11 +90,6 @@ def test_closing_path_removes_the_dir(tmp_root):
     assert "worktree_location.close_dispatch_tmp(self.dispatch_id, self.state_dir)" in src
     assert 'close_dispatch_tmp(dispatch_id, base / "state")' in inspect.getsource(claude_gate_lane)
 
-
-END = {DID: [{"event_type": "task_complete", "status": "success"}]}
-LIVE = dpr.LivenessReport()
-
-
 def _sweep(root, monkeypatch, *, receipts, live=LIVE, age=0.0, dry_run=False):
     monkeypatch.setattr(dpr, "live_process_groups", lambda did, repo_root: live)
     result = orphan_sweep.OrphanSweepResult()
@@ -125,23 +97,26 @@ def _sweep(root, monkeypatch, *, receipts, live=LIVE, age=0.0, dry_run=False):
                                      dry_run=dry_run, now=time.time() + age)
     return result
 
+@pytest.mark.parametrize("ledger,age,end", [("end", 0, "end_receipt"), ("readable", 25, "older_than_24h_no_receipt"),
+                                            ("unreadable", 25, None), ("missing", 25, None)])
+def test_full_sweep_removes_only_on_end_evidence_from_a_read_ledger(tmp_root, tmp_path, monkeypatch, ledger, age, end):
+    root, state, receipts = tmp_root(True), tmp_path / "state", tmp_path / "state" / "t0_receipts.ndjson"
+    (root / DID).mkdir(parents=True), state.mkdir()
+    os.utime(root / DID, (time.time() - age * 3600,) * 2)
+    if ledger != "missing":
+        receipts.write_text(json.dumps({**END[DID][0], "dispatch_id": DID if ledger == "end" else "dlv-other"}))
+        receipts.chmod(0 if ledger == "unreadable" else 0o600)
+    monkeypatch.setattr(dpr, "live_process_groups", lambda did, repo_root: LIVE)
+    res = orphan_sweep.sweep(tmp_path, tmp_path, state_dir=state, project_id="proj")  # sweep()'s own ledger read
+    assert (root / DID).exists() is (end is None)
+    assert (res.tmp_removed if end else res.tmp_kept) == [{"path": str(root / DID), "dispatch_id": DID, "symlink": False,
+                                                           "inside_tmp_root": True, "end": end, "process_groups": "none_live"}]
+    assert sum("t0_receipts.ndjson unread" in e["error"] for e in res.errors) == (end is None)
 
-@pytest.mark.parametrize("receipts,age,end", [(END, 0.0, "end_receipt"), ({}, 25 * 3600, "older_than_24h_no_receipt")])
-def test_sweep_removes_with_all_four_and_records_evidence(tmp_root, monkeypatch, receipts, age, end):
-    root = tmp_root(True)
-    (root / DID).mkdir(parents=True)
-    res = _sweep(root, monkeypatch, receipts=receipts, age=age)
-    assert not (root / DID).exists()
-    assert res.tmp_removed == [{"path": str(root / DID), "dispatch_id": DID, "symlink": False,
-                                "inside_tmp_root": True, "end": end, "process_groups": "none_live"}]
-
-
-@pytest.mark.parametrize("kw", [dict(receipts={}), dict(receipts=None, age=25 * 3600),
-                                dict(receipts=END, live=dpr.LivenessReport(alive=(42,))),
-                                dict(receipts=END, live=dpr.LivenessReport(unknown=(42,))),
-                                dict(receipts=END, live=dpr.LivenessReport(unmeasurable="unreadable")),
-                                dict(receipts=END, dry_run=True)],
-                         ids=["no_end_young", "receipts_unreadable_old", "live", "unknown", "unmeasurable", "dry"])
+@pytest.mark.parametrize("kw", [dict(receipts={}), dict(receipts=None, age=25 * 3600), dict(receipts=END, dry_run=True)]
+                         + [dict(receipts=END, live=dpr.LivenessReport(**k))
+                            for k in ({"alive": (42,)}, {"unknown": (42,)}, {"unmeasurable": "unreadable"})],
+                         ids=["no_end_young", "receipts_unreadable_old", "dry", "live", "unknown", "unmeasurable"])
 def test_sweep_keeps_when_end_or_liveness_condition_missing(tmp_root, monkeypatch, kw):
     root = tmp_root(True)
     (root / DID).mkdir(parents=True)
@@ -149,16 +124,11 @@ def test_sweep_keeps_when_end_or_liveness_condition_missing(tmp_root, monkeypatc
     assert (root / DID).is_dir()
     assert len(res.tmp_removed if kw.get("dry_run") else res.tmp_kept) == 1  # dry run: decided, not deleted
 
-
 def test_sweep_keeps_symlink_inside_and_outside_root(tmp_root, tmp_path, monkeypatch):
     root = tmp_root(True)
     outside, inside = tmp_path / "outside", root / "dlv-real"
-    for d in (outside, inside):
-        d.mkdir(parents=True)
-    (root / DID).symlink_to(outside)
-    (root / "dlv-link").symlink_to(inside)
+    outside.mkdir(), inside.mkdir(parents=True), (root / DID).symlink_to(outside), (root / "dlv-link").symlink_to(inside)
     res = _sweep(root, monkeypatch, receipts={**END, "dlv-link": END[DID]})
-    kept = {e["dispatch_id"]: e for e in res.tmp_kept}
-    assert (kept[DID]["inside_tmp_root"], kept[DID]["symlink"]) == (False, True)
-    assert (kept["dlv-link"]["inside_tmp_root"], kept["dlv-link"]["symlink"]) == (True, True)
+    kept = {e["dispatch_id"]: (e["inside_tmp_root"], e["symlink"]) for e in res.tmp_kept}
+    assert (kept[DID], kept["dlv-link"]) == ((False, True), (True, True))
     assert outside.is_dir() and inside.is_dir() and res.tmp_removed == []

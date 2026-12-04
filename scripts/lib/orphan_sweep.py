@@ -141,11 +141,11 @@ class OrphanSweepResult:
 
 def _load_register_and_receipts(
     state_dir: Path,
-) -> "tuple[set[str] | None, set[str] | None, dict[str, list] | None, list[dict]]":
+) -> "tuple[set[str] | None, set[str] | None, dict[str, list] | None, dict | str | None, list[dict]]":
     """Load one project's register + receipts evidence.
 
     The one place that knows how to turn a state_dir into
-    (known_ids, completed_ids, receipts_index). Returns ``(known_ids, completed_ids, receipts_index, errors)``; ``errors``
+    (known_ids, completed_ids, receipts_index). Returns ``(known_ids, completed_ids, receipts_index, tmp_index, errors)``; ``errors``
     entries use the same ``{"kind": "completed_check", "error": ...}`` shape
     ``sweep()`` appends to ``OrphanSweepResult.errors``.
     """
@@ -170,16 +170,20 @@ def _load_register_and_receipts(
         }
     try:
         import dispatch_outcome_classifier
-        receipts_index: "dict[str, list] | None" = (
-            dispatch_outcome_classifier.load_receipts_index(state_dir)
-        )
+        try:
+            receipts_index: "dict[str, list] | None" = (
+                dispatch_outcome_classifier.load_receipts_index(state_dir, strict=True)
+            )
+            tmp_index: "dict | str | None" = receipts_index
+        except OSError as exc:  # absent/unreadable: kinds 2/3 keep the old {}, the tmp kind gets the error
+            receipts_index, tmp_index = {}, f"t0_receipts.ndjson unread ({state_dir}): {exc}"
     except Exception as exc:
-        receipts_index = None
+        receipts_index = tmp_index = None
         errors.append({
             "kind": "completed_check",
             "error": f"t0_receipts.ndjson read failed ({state_dir}): {exc}",
         })
-    return known_ids, completed_ids, receipts_index, errors
+    return known_ids, completed_ids, receipts_index, tmp_index, errors
 # ---------------------------------------------------------------------------
 # Kind 2 — register-derived liveness (OI-1427)
 # ---------------------------------------------------------------------------
@@ -340,7 +344,7 @@ def sweep(
     # dispatches known" (this is exactly how the repo-local, never-populated
     # state directory next to the checkout used to read as a silent, valid
     # zero — OI-1353 follow-up).
-    register_known_ids, register_completed_ids, receipts_index, load_errors = (
+    register_known_ids, register_completed_ids, receipts_index, tmp_receipts_index, load_errors = (
         _load_register_and_receipts(state_dir)
     )
     result.errors.extend(load_errors)
@@ -358,7 +362,7 @@ def sweep(
     )
 
     _sweep_dispatch_tmp(root, project_id, result=result, protected=protected,
-                        receipts_index=receipts_index, dry_run=dry_run)
+                        receipts_index=tmp_receipts_index, dry_run=dry_run)
 
     # ── kind 3: active manifests (delegate to crash_recovery_sweep) ──────────
     active = crash_recovery_sweep.sweep(
@@ -554,9 +558,14 @@ def _sweep_dispatch_tmp(root, project_id, *, result, protected, receipts_index, 
         return
     if tmp_root is None or not tmp_root.is_dir():
         return
+    # a str receipts_index is the ledger's read error: no end evidence, nothing is removed
+    unread, receipts_index = (receipts_index, None) if isinstance(receipts_index, str) else (None, receipts_index)
     for entry in sorted(tmp_root.iterdir()):
         if not re.fullmatch(_DISPATCH_ID, entry.name) or entry.name in protected:
             continue
+        if unread:  # recorded once, and only when a tmp dir is kept for it
+            result.errors.append({"kind": "tmp", "error": f"{unread}; tmp dirs kept"})
+            unread = None
         ev = {"path": str(entry), "dispatch_id": entry.name, "symlink": entry.is_symlink(),
               "inside_tmp_root": os.path.dirname(os.path.realpath(entry)) == os.path.realpath(tmp_root)}
         try:

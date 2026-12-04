@@ -306,19 +306,22 @@ def _age_hours(created_at: Optional[str], now: datetime) -> Optional[float]:
     return max(0.0, (now - dt).total_seconds() / 3600.0)
 
 
-def load_receipts_index(state_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
+def load_receipts_index(state_dir: Path, *, strict: bool = False) -> Dict[str, List[Dict[str, Any]]]:
     """Read ``t0_receipts.ndjson`` once; group receipts by dispatch_id.
 
     Bounded to a single file read regardless of how many dispatches are
     classified against the returned index (the "bounded evidence load" the
     design requires for a bulk reconcile pass). Malformed lines are skipped;
     the file is best-effort (absent file -> empty index, never raises).
+    ``strict=True`` raises the ``OSError`` of an absent or unreadable file instead.
     """
     index: Dict[str, List[Dict[str, Any]]] = {}
     path = state_dir / RECEIPTS_FILENAME
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
+        if strict:
+            raise
         return index
     for line in text.splitlines():
         line = line.strip()
