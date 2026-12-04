@@ -162,9 +162,11 @@ except Exception:
         _warn_count=$(jq '[.items[] | select(.status == "open" and .severity == "warn")] | length' "$_oi_file" 2>/dev/null || echo "0")
         T0_OPEN_ITEMS="Open items: ${_open_count} (${_blocker_count} blocker, ${_warn_count} warn)"
         if [ "$_open_count" -gt 0 ] 2>/dev/null; then
-          _top_items=$(jq -r '[.items[] | select(.status == "open")] | sort_by(if .severity == "blocker" then 0 elif .severity == "warn" then 1 else 2 end)[:5][] | "  - [\(.severity)] \(.id): \(.title)"' "$_oi_file" 2>/dev/null || true)
+          _top_items=$(jq -r '[.items[] | select(.status == "open")] | sort_by(if .severity == "blocker" then 0 elif .severity == "warn" then 1 else 2 end)[:3][] | "  - [\(.severity)] \(.id): \(.title[0:100])"' "$_oi_file" 2>/dev/null || true)
           if [ -n "$_top_items" ]; then
-            T0_OPEN_ITEMS="${T0_OPEN_ITEMS}\n${_top_items}"
+            # Context diet: the count above is taken before the cut; the top 3 are blockers first.
+            T0_OPEN_ITEMS="${T0_OPEN_ITEMS}
+${_top_items}"
           fi
         fi
       fi
@@ -242,12 +244,17 @@ ${T0_INBOX}"
           # way "ok" itself is.
           _BEACON_BAD=$(echo "$_BEACON_JSON" | jq -r '
             [.beacons | to_entries[] | select(.value.health != "ok" and .value.health != "parked")]
-            | sort_by(if .value.health == "fail" then 0 elif .value.health == "corrupt" then 1 else 2 end)
-            | .[] | "  - [\(.value.health)] \(.key): last_run \(.value.last_run_iso // "unknown"), age \(.value.age_seconds // "unknown")s"
+            | sort_by(if .value.health == "fail" then 0 elif .value.health == "corrupt" then 1 elif .value.health == "absent" then 2 else 3 end)
+            | .[] | "  - [\(.value.health)] \(.key): age \(.value.age_seconds // "unknown")s"
           ' 2>/dev/null || true)
+          # Context diet: the count is taken before the cut; worst first (fail, corrupt, absent, then the rest).
           _BEACON_BAD_COUNT=$(echo "$_BEACON_BAD" | grep -c . || true)
+          if [ "$_BEACON_BAD_COUNT" -gt 5 ] 2>/dev/null; then
+            _BEACON_BAD="$(echo "$_BEACON_BAD" | head -n 5)
+  - (+$((_BEACON_BAD_COUNT - 5)) more: health_check.py --json)"
+          fi
           if [ "$_BEACON_TOTAL" -eq 0 ] 2>/dev/null; then
-            BEACON_SECTION="Beacon health: 0 component beacons found under ${_VNX_DATA_DIR}/health — either nothing has run yet, or beacons are writing elsewhere. Cannot yet distinguish \"never ran\" from \"nothing to report\" (needs D3a's expected-vs-present register)."
+            BEACON_SECTION="Beacon health: 0 component beacons found (UNMEASURED: never ran = nothing to report)."
           elif [ "$_BEACON_BAD_COUNT" -gt 0 ] 2>/dev/null; then
             BEACON_SECTION="Beacon health: ${_BEACON_TOTAL} components, ${_BEACON_BAD_COUNT} NOT ok
 $_BEACON_BAD"
@@ -298,9 +305,12 @@ $_BEACON_BAD"
             _PF_COUNT=$(echo "$_PF_JSON" | jq -r '.findings_count // 0')
             _PF_RUN_ID=$(echo "$_PF_JSON" | jq -r '.run_id // "unknown"')
             if [ "$_PF_COUNT" -gt 0 ] 2>/dev/null; then
+              # Context diet: the count is taken before the cut; longest silence (or never written) first.
               _PF_LINES=$(echo "$_PF_JSON" | jq -r '
-                .findings[] | "  - [\(.kind)] \(.producer)/\(.key): " +
-                (if .silence_days then "\(.silence_days)d silent (cadence \(.cadence_seconds // "unknown")s)" else "never written" end)
+                (.findings | sort_by(-(.silence_days // 1e9))) as $f
+                | ($f[:3][] | "  - [\(.kind)] \(.producer)/\(.key): " +
+                (if .silence_days then "\(.silence_days)d silent (cadence \(.cadence_seconds // "unknown")s)" else "never written" end)),
+                (if ($f | length) > 3 then "  - (+\(($f | length) - 3) more: producer_freshness_monitor.py --latest-findings)" else empty end)
               ' 2>/dev/null || true)
               PRODUCER_FINDINGS_SECTION="Producer freshness: ${_PF_COUNT} silent producer key(s) at last sweep (run ${_PF_RUN_ID})
 $_PF_LINES"
@@ -308,7 +318,7 @@ $_PF_LINES"
               PRODUCER_FINDINGS_SECTION="Producer freshness: last sweep (run ${_PF_RUN_ID}) found 0 silent producer keys"
             fi
           else
-            PRODUCER_FINDINGS_SECTION="PRODUCER FRESHNESS UNAVAILABLE this session (UNMEASURED, not zero) — no sweep has ever been persisted under ${_VNX_STATE_DIR}/producer_freshness.ndjson. scripts/producer_freshness_monitor.py may never have run against this store."
+            PRODUCER_FINDINGS_SECTION="PRODUCER FRESHNESS UNAVAILABLE this session (UNMEASURED, not zero) — no sweep ever persisted."
           fi
         else
           PRODUCER_FINDINGS_SECTION="PRODUCER FRESHNESS UNAVAILABLE this session (UNMEASURED, not zero) — producer_freshness_monitor.py did not return a swept field."
@@ -348,16 +358,16 @@ $_PF_LINES"
             .artifacts | to_entries | sort_by(.key)[] |
             if .value.status == "missing" then "  - [missing] \(.key): not found"
             elif .value.status == "unknown" then "  - [unknown] \(.key): timestamp unreadable"
-            elif .value.status == "parked" then "  - [PARKED] \(.key): \(if .value.age_human then "age \(.value.age_human)" else "not found" end) — \(.value.reason)"
+            elif .value.status == "parked" then "  - [PARKED] \(.key): \(if .value.age_human then "age \(.value.age_human)" else "not found" end) — \((.value.reason // "no reason given")[0:100])"
             elif .value.status == "stale" then "  - [STALE] \(.key): age \(.value.age_human), limit \(.value.threshold_hours | tostring | sub("\\.0$"; ""))h (source: \(.value.source))"
-            else "  - [fresh] \(.key): age \(.value.age_human), limit \(.value.threshold_hours | tostring | sub("\\.0$"; ""))h (source: \(.value.source))"
+            else "  - [fresh] \(.key): age \(.value.age_human), limit \(.value.threshold_hours | tostring | sub("\\.0$"; ""))h"
             end
           ')
           if [ "$_FRESHNESS_ANY_STALE" = "true" ]; then
             FRESHNESS_SECTION="STATE FRESHNESS: BLOCKED — one or more session-start artifacts are older than their own limit (listed per artifact below; see scripts/lib/session_state_freshness.py for the measurements the limits are based on). DO NOT dispatch, merge, or close deliverables on the strength of this state — refresh it, or independently re-verify the specific facts it claims, before acting on it.
 $_FRESHNESS_LINES"
           elif [ "$_FRESHNESS_ANY_PARKED" = "true" ]; then
-            FRESHNESS_SECTION="STATE FRESHNESS: ok — no session-start artifact older than its own limit, except the PARKED ones below (an operator decision, each with its reason)
+            FRESHNESS_SECTION="STATE FRESHNESS: ok (PARKED ones are an operator decision)
 $_FRESHNESS_LINES"
           else
             FRESHNESS_SECTION="STATE FRESHNESS: ok — no session-start artifact older than its own limit
@@ -457,7 +467,7 @@ print('; '.join(r.probed))
       _T0_PB_PROBED="$(printf '%s\n' "$_T0_PB_OUT" | sed -n 5p)"
       if [ "$_T0_PB_STATE" = "ok" ] && [ -n "$_T0_PB_PATH" ] && [ -f "$_T0_PB_PATH" ]; then
         T0_SKILL_BODY="$(cat "$_T0_PB_PATH" 2>/dev/null || true)"
-        T0_PLAYBOOK_LINE="Playbook file (Read it when the '# T0 Orchestrator' heading is not in your context): $_T0_PB_PATH (source: $_T0_PB_SOURCE)"
+        T0_PLAYBOOK_LINE="Playbook file (Read it if '# T0 Orchestrator' is not in context): $_T0_PB_PATH (source: $_T0_PB_SOURCE)"
         if [ "$_T0_PB_DEGRADED" = "true" ]; then
           T0_PLAYBOOK_LINE="$T0_PLAYBOOK_LINE DEGRADED: a project copy, not the fabric source"
         fi
@@ -475,9 +485,7 @@ print('; '.join(r.probed))
 $T0_PLAYBOOK_LINE}${T0_ROLE_LINE:+
 $T0_ROLE_LINE}
 Model-invocable skills: @horizon @planner @panel @fabric-reference
-Operator-only skills (not model-invocable): @t0-orchestrator @architect
-Full registry: skills/skills.yaml (repo) or \$VNX_SKILLS_DIR/skills.yaml (consumer)
-Use /t0-orchestrator for orchestration decisions and receipt processing
+Operator-only skills: @t0-orchestrator @architect. Registry: skills/skills.yaml or \$VNX_SKILLS_DIR/skills.yaml
 
 $FRESHNESS_SECTION
 
@@ -485,10 +493,7 @@ $T0_STATE_SECTION
 
 $BEACON_SECTION
 
-$PRODUCER_FINDINGS_SECTION
-
-CRITICAL: After every completion receipt, check quality advisory + open items before proceeding.
-Skills must NOT use @ prefix in Role field. Skill registry: skills/skills.yaml (repo) or \$VNX_SKILLS_DIR/skills.yaml (consumer).${T0_SKILL_BODY:+
+$PRODUCER_FINDINGS_SECTION${T0_SKILL_BODY:+
 
 ---
 $T0_SKILL_BODY}"

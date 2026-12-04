@@ -27,8 +27,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 _ROLE_FIX = (
-    "Restart from the operator shell with CLAUDE_ROLE=orchestrator set "
-    "(the rotation spawner and vnx start set it; a bare claude --resume does not)."
+    "Restart with CLAUDE_ROLE=orchestrator (a bare claude --resume does not set it)."
 )
 
 
@@ -42,8 +41,28 @@ def role_line() -> str:
                 f"({type(exc).__name__}: {exc}); promote, grant and the worker skip may refuse it. {_ROLE_FIX}")[:500]
     if cls == actor_class.T0:
         return ""
-    return (f"T0 ROLE MISSING: this session runs without CLAUDE_ROLE=orchestrator and is classified '{cls}'; "
-            f"promote, grant and the worker skip will refuse it. {_ROLE_FIX}")
+    return (f"T0 ROLE MISSING: classified '{cls}'; promote and grant refuse it. {_ROLE_FIX}")
+
+
+_INBOX_POINTS = 3
+_INBOX_LINE = 140
+
+
+def _clip(text: Any) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= _INBOX_LINE else text[: _INBOX_LINE - 1] + "…"
+
+
+_COPY_BLOCK_MAX_LINES = 6
+_COPY_BLOCK_MAX_BYTES = 600
+
+
+def _copy_block_lines(block: str) -> list:
+    """A copy block is run as typed, so it is printed exactly or not at all: never reflowed, never cut."""
+    block_lines = block.splitlines()
+    if len(block_lines) > _COPY_BLOCK_MAX_LINES or len(block.encode("utf-8")) > _COPY_BLOCK_MAX_BYTES:
+        return [f"    copy block: {len(block_lines)} lines, see vnx inbox --present"]
+    return ["    copy block:", *block_lines]
 
 
 def _unknown(reason: str, extra: str = "") -> str:
@@ -77,11 +96,15 @@ def inbox_text(state_dir: str) -> str:
             return ""
         now = datetime.now(timezone.utc)
         lines = [f"operator inbox: {summary['open_total']} open (+{summary['more']} more), as of {summary['generated_at']}"]
-        for p in summary["points"]:
+        points = summary["points"]
+        for p in points[:_INBOX_POINTS]:
             age = _age(int((now - oq.parse_ts(p["asked_at"])).total_seconds()))
-            lines.append(f"  [{age}, presented {p['presented']}x] {p['vraag']}")
+            lines.append(f"  [{age}, presented {p['presented']}x] {_clip(p['vraag'])}")
             if p.get("kopieerblok"):
-                lines.append(f"    {p['kopieerblok']}")
+                lines.extend(_copy_block_lines(str(p["kopieerblok"])))
+        if len(points) > _INBOX_POINTS:
+            # The header count is taken before the cut; the rest is one `vnx inbox` away.
+            lines.append(f"  (+{len(points) - _INBOX_POINTS} more in the summary)")
         return "\n".join(lines)
     except Exception as exc:  # vnx-silent-except: reported as a visible line, never as silence
         return _unknown(f"{type(exc).__name__}: {exc}")[:500]
