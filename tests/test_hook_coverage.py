@@ -690,7 +690,7 @@ def test_the_trust_file_is_read_per_account(tmp_path):
     project = _covering(tmp_path)
     home = tmp_path / "home"
     _trust_config(home, project)
-    other = _trust_config(tmp_path / "salesminds", project, trusted=False)
+    other = _trust_config(tmp_path / "account-b", project, trusted=False)
     assert hc.coverage(project, "Stop", env={"HOME": str(home)}).covered
     assert hc.coverage(project, "Stop", env={"HOME": str(home),
                                              "CLAUDE_CONFIG_DIR": str(other)}).state == hc.MISSING

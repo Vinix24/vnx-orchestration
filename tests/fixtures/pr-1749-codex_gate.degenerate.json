@@ -29,7 +29,7 @@
     "output_tokens": 591,
     "unrecognised_item_types": []
   },
-  "degenerate_report_path": "/Users/vincentvandeth/.vnx-data/vnx-dev/unified_reports/headless/20260904-081641-HEADLESS-codex_gate-pr-1749-4a6c8a.md",
+  "degenerate_report_path": "/Users/x/.vnx-data/vnx-dev/unified_reports/headless/20260904-081641-HEADLESS-codex_gate-pr-1749-4a6c8a.md",
   "branch": "dispatch/20260903-deur-boekhouding-luid",
   "commit_sha": "a9a2863e100b3cc18267d6a50f4af33101f91dbd",
   "failure_reason": "the run produced 1 message(s) and 0 investigative action(s) (minimum 1); 0 shell call(s), 0 file read(s), 23914 input tokens — a verdict reached without looking at anything beyond the prompt is not gate evidence"

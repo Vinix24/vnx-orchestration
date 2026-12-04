@@ -7,11 +7,16 @@ an operator file, ``~/.vnx/content_boundary.json`` (version 1)::
       "version": 1,
       "client_roots": ["~/Desktop/BUSINESS/clients"],
       "personal_roots": ["~/Personal", "~/Desktop/Lifestyle"],
-      "client_project_ids": ["pacompany-engine"],
-      "provider_exceptions": {"pacompany-engine": ["deepseek"]},
+      "client_project_ids": ["client-a-engine"],
+      "provider_exceptions": {"client-a-engine": ["deepseek"]},
       "canary_token_file": "~/.vnx/content_canary.token",
-      "canary_armed_in": ["~/Personal/canary.md"]
+      "canary_armed_in": ["~/Personal/canary.md"],
+      "forbidden_slug_parts": ["client-z"],
+      "cohort_projects": ["client-z"]
     }
+
+The last two keys (optional) add slug parts the steering source refuses and project ids the
+cohort queries measure.
 
 Restricted content (class ``client`` or ``personal``) may go to Claude, codex and local models.
 It never goes to GLM, DeepSeek, kimi or any litellm/openrouter lane. A project listed in
@@ -31,6 +36,7 @@ import logging
 import os
 import re
 import stat
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -98,6 +104,8 @@ class Boundary:
     canary_token_file: Optional[Path] = None
     canary_armed_in: Tuple[Path, ...] = ()
     canary_token: Optional[str] = field(default=None, repr=False)
+    forbidden_slug_parts: Tuple[str, ...] = ()
+    cohort_projects: Tuple[str, ...] = ()
     reason: str = ""
     source_path: Optional[Path] = None
 
@@ -122,6 +130,15 @@ def _roots(raw: object) -> Tuple[Path, ...]:
     if not isinstance(raw, list):
         return ()
     return tuple(_real(item) for item in raw if isinstance(item, str) and item.strip())
+
+
+def _string_list(data: dict, key: str) -> Tuple[str, ...]:
+    """Absent: empty. Not a list of non-empty strings: empty plus a stderr warning naming only the key."""
+    raw = data.get(key, [])
+    if isinstance(raw, list) and all(isinstance(item, str) and item.strip() for item in raw):
+        return tuple(raw)
+    print(f"warning: {key} in the content boundary file is not a list of strings; ignored", file=sys.stderr)
+    return ()
 
 
 def _read_canary_token(token_file: Optional[Path]) -> Optional[str]:
@@ -172,6 +189,8 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         canary_token_file=token_file,
         canary_armed_in=armed_in,
         canary_token=_read_canary_token(token_file),
+        forbidden_slug_parts=_string_list(data, "forbidden_slug_parts"),
+        cohort_projects=_string_list(data, "cohort_projects"),
         source_path=boundary_path,
     )
 

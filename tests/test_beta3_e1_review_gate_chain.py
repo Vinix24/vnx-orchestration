@@ -991,7 +991,7 @@ _PR1696_REAL_GLM_RESULT = {
     "contract_hash": "",
     "report_path": "",
     "report_path_informational": (
-        "/Users/vincentvandeth/.vnx-data/vnx-dev/unified_reports/glm-gate-pr1696-1787774904.md"
+        "/Users/x/.vnx-data/vnx-dev/unified_reports/glm-gate-pr1696-1787774904.md"
     ),
     "provider": "glm-harness",
     "model": "glm-5.2",

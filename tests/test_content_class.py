@@ -27,7 +27,7 @@ def world(tmp_path, monkeypatch):
               home / "dev" / "pa-engine", home / "dev" / "plain", home / "notes"):
         d.mkdir(parents=True)
     (home / "dev" / "proj-a" / ".vnx-project-id").write_text("proj-a\n")
-    (home / "dev" / "pa-engine" / ".vnx-project-id").write_text("pacompany-engine\n")
+    (home / "dev" / "pa-engine" / ".vnx-project-id").write_text("client-a-engine\n")
     (client_root / ".vnx-project-id").write_text("vincent-clients\n")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
@@ -38,15 +38,15 @@ def world(tmp_path, monkeypatch):
         "version": 1,
         "client_roots": [str(client_root)],
         "personal_roots": [str(personal_root), "~/Desktop/Lifestyle"],
-        "client_project_ids": ["pacompany-engine"],
-        "provider_exceptions": {"pacompany-engine": ["DeepSeek"]},
+        "client_project_ids": ["client-a-engine"],
+        "provider_exceptions": {"client-a-engine": ["DeepSeek"]},
         "canary_token_file": str(token),
         "canary_armed_in": [str(personal_root / "canary.md")],
     }))
     registry = tmp_path / "projects.json"
     registry.write_text(json.dumps({"projects": [
         {"project_id": "reg-proj", "path": str(home / "dev" / "plain")},
-        {"project_id": "pacompany-engine", "path": str(home / "dev" / "pa-registered")},
+        {"project_id": "client-a-engine", "path": str(home / "dev" / "pa-registered")},
     ]}))
     (home / "dev" / "pa-registered").mkdir()
     return {
@@ -135,7 +135,7 @@ def test_marker_is_read_from_the_file_never_from_the_env(world, monkeypatch):
 
 def test_client_project_id_marker_is_client_through_the_project_id(world):
     origin = _classify(world, world["home"] / "dev" / "pa-engine")
-    assert origin == cc.Origin(cc.CLIENT, "pacompany-engine", cc.SRC_CLIENT_PROJECT_ID)
+    assert origin == cc.Origin(cc.CLIENT, "client-a-engine", cc.SRC_CLIENT_PROJECT_ID)
 
 
 def test_registry_path_is_a_fabric_project(world):
@@ -171,10 +171,10 @@ def test_none_root_and_tmp_are_unknown(world, tmp_path):
 def test_root_hit_also_reports_the_marker_id_but_not_as_the_deciding_source(world):
     nested = world["client"] / "acme" / "build" / "pa-engine"
     nested.mkdir(parents=True)
-    (nested / ".vnx-project-id").write_text("pacompany-engine\n")
+    (nested / ".vnx-project-id").write_text("client-a-engine\n")
     origin = _classify(world, nested)
     assert origin.cls == cc.CLIENT
-    assert origin.project_id == "pacompany-engine"
+    assert origin.project_id == "client-a-engine"
     assert origin.source == cc.SRC_CLIENT_ROOT
     assert not cc.exception_applies(origin, "deepseek", world["boundary"])
 
@@ -239,24 +239,24 @@ def test_restricted_sets():
 
 def test_allowed_exception_providers(world):
     b = world["boundary"]
-    assert cc.allowed_exception_providers("pacompany-engine", b) == frozenset({"deepseek"})
+    assert cc.allowed_exception_providers("client-a-engine", b) == frozenset({"deepseek"})
     assert cc.allowed_exception_providers("seocrawler-v2", b) == frozenset()
     assert cc.allowed_exception_providers(None, b) == frozenset()
-    assert cc.allowed_exception_providers("pacompany-engine", cc.load_boundary(Path("/nope"))) == frozenset()
+    assert cc.allowed_exception_providers("client-a-engine", cc.load_boundary(Path("/nope"))) == frozenset()
 
 
 def test_allowed_exception_providers_reads_the_env_boundary_by_default(world, monkeypatch):
     pin_boundary(monkeypatch, str(world["boundary_file"]))
-    assert cc.allowed_exception_providers("pacompany-engine") == frozenset({"deepseek"})
+    assert cc.allowed_exception_providers("client-a-engine") == frozenset({"deepseek"})
 
 
 def test_exception_never_covers_glm_or_kimi(world):
-    origin = cc.Origin(cc.CLIENT, "pacompany-engine", cc.SRC_CLIENT_PROJECT_ID)
+    origin = cc.Origin(cc.CLIENT, "client-a-engine", cc.SRC_CLIENT_PROJECT_ID)
     b = world["boundary"]
     assert cc.exception_applies(origin, "deepseek", b)
     assert not cc.exception_applies(origin, "glm", b)
     assert not cc.exception_applies(origin, "kimi", b)
-    assert not cc.exception_applies(cc.Origin(cc.CLIENT, "pacompany-engine", cc.SRC_CLIENT_ROOT),
+    assert not cc.exception_applies(cc.Origin(cc.CLIENT, "client-a-engine", cc.SRC_CLIENT_ROOT),
                                     "deepseek", b)
 
 

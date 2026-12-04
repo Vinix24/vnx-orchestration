@@ -108,7 +108,7 @@ def fetch_existing_branches(project_root: Path) -> Set[str]:
 
     Returns an empty set on any git failure, including the case where
     ``project_root`` is not a git repository at all (measured 2026-09-20:
-    ``~/Desktop/BUSINESS/clients/vincent/pacompany`` is no git repo, so
+    ``~/Desktop/BUSINESS/clients/vincent/client-a`` is no git repo, so
     ``git ls-remote`` returns nothing and every branch reads as gone —
     which would retire every obligation with a fabricated reason).
 
@@ -191,7 +191,7 @@ def assert_repos_consistent(
       - ``--project-root`` is not a git repo at all — ``git ls-remote``
         returns nothing and every branch reads as gone, which would
         retire every obligation with ``no_pr_branch_gone`` (observed for
-        ``~/Desktop/BUSINESS/clients/vincent/pacompany``).
+        ``~/Desktop/BUSINESS/clients/vincent/client-a``).
       - ``--project-root`` has no GitHub ``origin`` — a local-filesystem
         origin is an install artifact, never a project identity, so the
         branch source cannot be attributed.

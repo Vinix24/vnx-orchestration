@@ -27,7 +27,7 @@ def test_ag3_config_dir_does_not_read_the_operators_second_folder(tmp_path, monk
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "configured"))
     monkeypatch.delenv("VNX_ACCOUNT_DIRS", raising=False)
     monkeypatch.delenv("VNX_OVERRIDE_ACCOUNT_DIRS", raising=False)
-    for name in (".claude-salesminds", "configured"):
+    for name in (".claude-account-b", "configured"):
         folder = tmp_path / name
         folder.mkdir()
         (folder / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": name}}))
@@ -41,7 +41,7 @@ src._config_uuid = observed
 def scan(owner):
     lines = [json.dumps(o) for o in [{"type": "session-owner", "accountUuid": owner}, use("t"), result("t", "config")]]
     return src.scan_transcript(lines, project_id="p", slug="-p", stem="s").events[0]["account"]
-print(json.dumps([[scan(".claude-salesminds"), scan("configured")], opened]))
+print(json.dumps([[scan(".claude-account-b"), scan("configured")], opened]))
 """
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run([sys.executable, "-c", "import json\n" + code], capture_output=True, text=True,
@@ -51,7 +51,7 @@ print(json.dumps([[scan(".claude-salesminds"), scan("configured")], opened]))
                                      (".claude.json", "configured/.claude.json")] * 2]
 
 
-@pytest.mark.parametrize("name", [None, ".claude-salesminds", "another-account"])
+@pytest.mark.parametrize("name", [None, ".claude-account-b", "another-account"])
 def test_ag3_global_mapping_events_and_applied_paths(tmp_path, monkeypatch, w, name):
     monkeypatch.setenv("HOME", str(w.home))
     rows = [] if name is None else [{"map": f"~/{name}", "slot": "sm"}]

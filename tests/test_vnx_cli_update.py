@@ -1228,12 +1228,12 @@ def test_vnx_update_dry_run_threads_protect_pins(tmp_path, monkeypatch):
 def test_prune_protects_pin_found_via_disk_scan(tmp_path, monkeypatch):
     """A .vnx-version pin inside a scanned root protects its version, even
     though the owning project was never registered in the fleet registry —
-    the exact OI-1379 gap (pacompany's pin sat outside ~/.vnx/projects.json)."""
+    the exact OI-1379 gap (client-a's pin sat outside ~/.vnx/projects.json)."""
     names = ["v1.0.1", "v1.0.2", "v1.0.3", "v1.0.4", "v1.0.5"]
     _version_dirs(tmp_path, names)
 
     scan_root = tmp_path / "unregistered-consumers"
-    consumer = scan_root / "pacompany" / "build" / "pa-engine"
+    consumer = scan_root / "client-a" / "build" / "pa-engine"
     consumer.mkdir(parents=True)
     pin_file = consumer / ".vnx-version"
     pin_file.write_text("v1.0.1\n", encoding="utf-8")

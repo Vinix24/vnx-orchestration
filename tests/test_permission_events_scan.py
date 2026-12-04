@@ -145,7 +145,7 @@ def test_a_scan_for_project_a_under_the_store_of_b_is_refused(tmp_path, monkeypa
     assert not foreign.exists() and "store" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("part", ["clients", "business", "salesminds"])
+@pytest.mark.parametrize("part", ["clients", "business"])
 def test_forbidden_slugs_cannot_be_bound_or_scanned(tmp_path, monkeypatch, part, capsys):
     env = Env(tmp_path, monkeypatch, bind=False)
     slug = f"-Users-x-{part.upper()}-site"

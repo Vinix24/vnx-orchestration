@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, TextIO, Tuple
 
 from atomic_io import atomic_write_json
+from content_class import load_boundary
 from vnx_paths import project_id_from_state_dir
 
 SCHEMA = "steering_sources/1"
@@ -26,7 +27,7 @@ BINDING_FILE = "steering_sources.json"
 LEDGER_FILE = "steering_sources.ndjson"
 LOCK_FILE = "steering_sources.lock"
 DEFAULT_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
-FORBIDDEN_SLUG_PARTS = ("clients", "business", "salesminds")
+FORBIDDEN_SLUG_PARTS = ("clients", "business")
 BASH_INPUT = "<bash-input>"
 SYSTEM_TAGS = (("<task-notification", "task_notification"), ("<system-reminder", "system_reminder"),
                ("<command-", "system_tag"), ("<local-command-", "system_tag"), ("<bash-", "system_tag"))
@@ -66,11 +67,16 @@ def _under(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def forbidden_slug_parts() -> Tuple[str, ...]:
+    """The generic parts plus ``forbidden_slug_parts`` from the boundary file, lower-case."""
+    return FORBIDDEN_SLUG_PARTS + tuple(p.lower() for p in load_boundary().forbidden_slug_parts)
+
+
 def _slug_error(slug: object, root: Path) -> str:
     """Why ``slug`` may not be a bound transcript dir, or "" when it may."""
     if not isinstance(slug, str) or not slug or "/" in slug or slug in (".", ".."):
         return f"slug ongeldig: {slug!r}"
-    if any(p in slug.lower() for p in FORBIDDEN_SLUG_PARTS):
+    if any(p in slug.lower() for p in forbidden_slug_parts()):
         return f"klant- of businessmap geweigerd: {slug!r}"
     if (root / slug).resolve() != root / slug:
         return f"slug ligt niet direct onder {root}: {slug!r}"
@@ -78,7 +84,7 @@ def _slug_error(slug: object, root: Path) -> str:
 
 
 def _memory_ok(memory: Path, root: Path) -> bool:
-    return _under(memory, root) and not any(p in str(memory).lower() for p in FORBIDDEN_SLUG_PARTS)
+    return _under(memory, root) and not any(p in str(memory).lower() for p in forbidden_slug_parts())
 
 
 def bind(state_dir: Path, projects_root: Path, slugs: List[str], memory_dir: Path) -> dict:

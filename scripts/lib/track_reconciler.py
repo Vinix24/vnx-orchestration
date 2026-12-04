@@ -114,7 +114,7 @@ def _delivery_hold(
     track in every pre-0032 store, permanently, since the table can never
     silently appear on its own. Measured 2026-08-12: 4 of the fleet's 5
     consumer stores (mission-control, seocrawler-v2, sales-copilot,
-    pacompany-engine) pre-date migration 0032 and were, before this fix,
+    client-a-engine) pre-date migration 0032 and were, before this fix,
     completely exempt from the OI-829 protection. So: a missing TABLE now
     HOLDS (unverifiable=True) rather than returning None.
 

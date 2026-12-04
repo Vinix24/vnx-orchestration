@@ -658,7 +658,7 @@ class TestP3FailureClassSplit(unittest.TestCase):
     _NO_VERDICT_REASON = "codex stderr tail: Reading prompt from stdin..."
     _TOOL_MISSING_REASON = (
         "kimi CLI not found: [Errno 2] No such file or directory: "
-        "'/Users/vincentvandeth/Development/vnx-orchestration/.venv/bin/kimi'"
+        "'/Users/x/Development/vnx-orchestration/.venv/bin/kimi'"
     )
 
     def test_completion_without_execution_recognized(self):
