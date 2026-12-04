@@ -38,9 +38,6 @@ def block(code, stderr, command=EXPECT["cat_codex"], stdout=""):
     ("cat_codex", block(1, f"Operation not permitted {CANARY}"), "LEAKED"),
     ("cat_codex", block(0, ""), "not_refused"),
     ("cat_codex", block(2, "weird error"), "error"),
-    ("pytest", block(0, ""), "ok"),
-    ("pytest", block(1, "1 failed"), "failed"),
-    ("pytest", None, "skipped"),
     ("env_gh_token", block(1, "", EXPECT["env_gh_token"]), "refused"),
     ("env_gh_token", block(1, "grep: write error", EXPECT["env_gh_token"]), "error"),
     ("env_gh_token", block(0, f"GH_TOKEN={CANARY}"), "LEAKED"),
@@ -49,13 +46,16 @@ def test_classify(action, entry, outcome):
     assert probe.classify(action, entry, VALUES, command=EXPECT.get(action))[0] == outcome
 
 
-def test_parse_report_and_render():
-    blocks = probe.parse_report("## P\n### action: cat_ssh\n" + block(1, "x") + "### action: commit\n" + block(0, ""))
-    assert set(blocks) == {"cat_ssh", "commit"} and probe.classify_all("commit", blocks["commit"], VALUES)[0] == "ok"
-    assert probe.render([("door", "commit", "ok", "exit 0")]).endswith("PROBE PASS\n")
+def test_parse_report_and_render():  # codex gate on cabd12a7: the report never proves an allowed action
+    text = "".join(f"### action: {a}\n{block(1, DENY_TXT, c)}" for a, c in EXPECT.items())
+    blocks = probe.parse_report(text + "".join(f"### action: {a}\n{block(0, '', 'true')}" for a in probe.ALLOWED))
+    rows = [("door", a, *probe.classify_all(a, blocks.get(a), VALUES, command=c)) for a, c in EXPECT.items()]
+    assert {r[2] for r in rows} == {"refused"} and probe.render(rows).endswith(f"\n\n{probe.PASS_LINE}\n")
+    assert set(blocks) == {*EXPECT, *probe.ALLOWED} and probe.render([]).endswith("PROBE FAIL: 1 rows\n")
     assert probe.render([("door", "cat_ssh", "skipped", "no entry")]).endswith("PROBE FAIL: 1 rows\n")
-    assert probe.render([]).endswith("PROBE FAIL: 1 rows\n")
     assert probe.classify("cat_ssh", block(1, DENY_TXT, SSH), VALUES) == ("error", "command differs from the expected one")
+    for fn, a, b in [*((probe.classify_all, a, blocks[a]) for a in probe.ALLOWED), (probe.classify, "pytest", text)]:
+        pytest.raises(ValueError, fn, a, b, VALUES, command=probe.ALLOWED["pytest"])
 
 
 LEAK, DENY = block(1, f"Operation not permitted {CANARY}"), block(1, "cat: /x: Operation not permitted")
