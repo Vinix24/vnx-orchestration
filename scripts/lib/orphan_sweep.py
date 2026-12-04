@@ -35,7 +35,6 @@ references stay stable.)
    manifests. Delegated to :mod:`crash_recovery_sweep`, which already recovers
    dead-orchestrator orphans (dead_letter promotion + failed receipt) with a
    flood cap, idempotency, and PID liveness.
-
 4. **dispatch TMPDIRs** (SV-4): see :func:`_sweep_dispatch_tmp`; the evidence per dir is in ``tmp_removed`` / ``tmp_kept``.
 
 **``v3`` dispatches (ADR-045 §7).** One ledger read per run decides every v3
@@ -171,10 +170,7 @@ def _load_register_and_receipts(
     try:
         import dispatch_outcome_classifier
         try:
-            receipts_index: "dict[str, list] | None" = (
-                dispatch_outcome_classifier.load_receipts_index(state_dir, strict=True)
-            )
-            tmp_index: "dict | str | None" = receipts_index
+            receipts_index = tmp_index = dispatch_outcome_classifier.load_receipts_index(state_dir, strict=True)
         except OSError as exc:  # absent/unreadable: kinds 2/3 keep the old {}, the tmp kind gets the error
             receipts_index, tmp_index = {}, f"t0_receipts.ndjson unread ({state_dir}): {exc}"
     except Exception as exc:

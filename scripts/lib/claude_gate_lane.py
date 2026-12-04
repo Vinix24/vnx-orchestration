@@ -236,7 +236,7 @@ def run_claude_seat(
             return _govern(run)
         finally:
             import worktree_location
-            worktree_location.close_dispatch_tmp(dispatch_id, base / "state")
+            worktree_location.close_dispatch_tmp(dispatch_id, base / "state", repo_root=root)
 
 
 def _remove_seat_worktree(remove: Callable[..., None], dispatch_id: str, project_root: Path) -> None:

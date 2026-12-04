@@ -16,6 +16,7 @@ import dispatch_process_registry as dpr, pretooluse_worker_scope_enforce as hook
 DID = "dlv-aaa111"
 END = {DID: [{"event_type": "task_complete", "status": "success"}]}
 LIVE = dpr.LivenessReport()
+KEEP = [dpr.LivenessReport(**{k: v}) for k, v in (("alive", (42,)), ("unknown", (42,)), ("unmeasurable", "unreadable"))]
 
 @pytest.fixture
 def tmp_root(tmp_path, monkeypatch):
@@ -66,29 +67,29 @@ def _decide(path, own=None):
             os.environ[wl.TMPDIR_ENV] = str(own)
         return hook.evaluate({"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": "/wt"})[0]
 
-def test_hook_allows_only_own_tmpdir(tmp_path):
+def test_hook_allows_only_own_tmpdir_and_is_unchanged_when_unset(tmp_path, monkeypatch):
     own, other = tmp_path / "proj" / DID, tmp_path / "proj" / "dlv-other"
     own.mkdir(parents=True), other.mkdir()
     (own / "escape").symlink_to(other)
     assert _decide(own / "a" / "x.txt", own) == "allow"
     for path in (other / "x.txt", own / "escape" / "x.txt", own / ".." / "dlv-other" / "x.txt", own):
         assert _decide(path, own) == "block", path
-
-def test_hook_unchanged_when_unset_even_with_ambient_tmpdir(tmp_path, monkeypatch):
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))  # unset: still blocked, even with an ambient TMPDIR
     assert _decide(tmp_path / "x.txt") == "block"
     assert not hook._is_within_own_tmpdir(str(tmp_path / "x.txt"))
 
-def test_closing_path_removes_the_dir(tmp_root):
+@pytest.mark.parametrize("live", [LIVE, dpr.LivenessReport(dead=(42,)), *KEEP])
+def test_closing_path_removes_the_dir_only_when_no_group_may_use_it(tmp_root, monkeypatch, live):
     tmp_root(True)
     tmp = Path(wl.dispatch_tmp_env(DID)["TMPDIR"])
     (tmp / "junk").write_text("x")
-    wl.close_dispatch_tmp(DID, Path("/d/state"))
-    assert not tmp.exists()
-    wl.close_dispatch_tmp(DID, Path("/d/state"))  # idempotent: an absent dir is no error
+    monkeypatch.setattr(dpr, "live_process_groups", lambda did, repo_root: live)
+    wl.close_dispatch_tmp(DID, Path("/d/state"), repo_root=ROOT)
+    assert tmp.exists() is bool(live)  # alive, unknown or unmeasurable keeps it for the sweep
+    wl.close_dispatch_tmp(DID, Path("/d/state"), repo_root=ROOT)  # idempotent: an absent dir is no error
     src = inspect.getsource(dispatch_envelope)  # the envelope's close() and the gate seat call it
-    assert "worktree_location.close_dispatch_tmp(self.dispatch_id, self.state_dir)" in src
-    assert 'close_dispatch_tmp(dispatch_id, base / "state")' in inspect.getsource(claude_gate_lane)
+    assert "close_dispatch_tmp(self.dispatch_id, self.state_dir, repo_root=self.project_root)" in src
+    assert 'close_dispatch_tmp(dispatch_id, base / "state", repo_root=root)' in inspect.getsource(claude_gate_lane)
 
 def _sweep(root, monkeypatch, *, receipts, live=LIVE, age=0.0, dry_run=False):
     monkeypatch.setattr(dpr, "live_process_groups", lambda did, repo_root: live)
@@ -114,8 +115,7 @@ def test_full_sweep_removes_only_on_end_evidence_from_a_read_ledger(tmp_root, tm
     assert sum("t0_receipts.ndjson unread" in e["error"] for e in res.errors) == (end is None)
 
 @pytest.mark.parametrize("kw", [dict(receipts={}), dict(receipts=None, age=25 * 3600), dict(receipts=END, dry_run=True)]
-                         + [dict(receipts=END, live=dpr.LivenessReport(**k))
-                            for k in ({"alive": (42,)}, {"unknown": (42,)}, {"unmeasurable": "unreadable"})],
+                         + [dict(receipts=END, live=k) for k in KEEP],
                          ids=["no_end_young", "receipts_unreadable_old", "dry", "live", "unknown", "unmeasurable"])
 def test_sweep_keeps_when_end_or_liveness_condition_missing(tmp_root, monkeypatch, kw):
     root = tmp_root(True)

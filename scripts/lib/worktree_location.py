@@ -124,17 +124,21 @@ def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dic
     return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
 
 
-def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path]) -> None:
+def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path], *, repo_root: Path) -> None:
     """Remove the dispatch TMPDIR at its close (project stamped from ``state_dir``, as the spawn did).
-    A failure is a WARNING naming the dispatch, never raised: the dir then stays for orphan_sweep."""
+    A live, unknown or unmeasurable process group or a failure keeps it, as a WARNING: orphan_sweep retries."""
     import shutil
     try:
         import provider_switch
+        from dispatch_process_registry import live_process_groups
         stamps = provider_switch.worker_env_stamps(dispatch_id, state_dir=state_dir)
         tmp = _own_tmp(dispatch_id, stamps.get(provider_switch.PROJECT_ENV))
         if tmp is not None and tmp.is_symlink():
             raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is a symlink, not removed")
         if tmp is not None and tmp.is_dir():
+            live = live_process_groups(dispatch_id, repo_root=repo_root)  # dead groups only is falsy
+            if live:
+                raise WorktreeLocationError(REASON_UNREADABLE, f"process group live or unmeasurable: {live}")
             shutil.rmtree(tmp)
     except Exception as exc:  # vnx-silent-except: cleanup must not fail a governed dispatch; the sweep retries
         logging.getLogger(__name__).warning("dispatch tmp dir not removed for %s: %s", dispatch_id, exc)
