@@ -109,7 +109,26 @@ def test_key_unset_absent_worktree_returns_none_and_clears_claim(env):
 def test_if_present_reports_unresolved_as_not_reaped(env, monkeypatch):
     """A caller must not read ``location_unresolved`` as a completed reap."""
     repo = env["repo"]
-    wt = dwi._dispatch_worktree_dir(repo, DISPATCH)
+    wt = _claim_and_lock(repo)
     wt.mkdir(parents=True)
-    monkeypatch.setattr(dwi, "remove_dispatch_worktree", lambda *a, **k: "location_unresolved")
+    # The reaper takes the lock itself and refuses a tree this process still occupies.
+    dwi._release_occupancy(wt)
+    calls = []
+
+    def stub(dispatch_id, **kwargs):
+        calls.append(dispatch_id)
+        return dwi.LOCATION_UNRESOLVED
+
+    monkeypatch.setattr(dwi, "remove_dispatch_worktree", stub)
     assert dwi.remove_dispatch_worktree_if_present(DISPATCH, project_root=repo) is False
+    assert calls == [DISPATCH]
+
+
+def test_if_present_reports_a_real_classification_as_reaped(env, monkeypatch):
+    """Control: the same setup with a real classification returns True."""
+    repo = env["repo"]
+    wt = _claim_and_lock(repo)
+    wt.mkdir(parents=True)
+    dwi._release_occupancy(wt)
+    monkeypatch.setattr(dwi, "remove_dispatch_worktree", lambda *a, **k: "clean")
+    assert dwi.remove_dispatch_worktree_if_present(DISPATCH, project_root=repo) is True
