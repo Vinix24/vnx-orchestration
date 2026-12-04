@@ -8,7 +8,8 @@ in-memory allowance the guard compares against: no path rule, no category per di
 A new finding is allowed by a new table row, which shows in the diff, never by
 regenerating. The sentinel tenant name is matched quoted and bare (AG-G3), which
 includes the ``DEFAULT`` clause of a column definition. The scope covers ``dashboard/``,
-``configs/``, the two installers and ``CODEOWNERS``.
+``configs/``, the two installers and ``CODEOWNERS``. The two extra names are
+case-sensitive and the second one skips ``claude-<name>``, which is already a name of its own.
 ``scripts/lib/migration_linter.py`` calls this matcher and this table for that clause.
 """
 from __future__ import annotations
@@ -22,9 +23,13 @@ from pathlib import Path
 
 SCOPE = ("scripts", "vnx_cli", "schemas", "bin", "hooks", "dashboard", "configs",
          "install-central.sh", "install-remote.sh", "CODEOWNERS")
-# Built from halves so this module does not match itself; private names: private_names.py.
-_NAMES = ("kimi-" + "k3", "Vinix" + "24", "vnx-" + "dev")
+# The names are built from halves so this module does not match itself.
+_SALES = "sales" + "minds"
+_NAMES = ("claude-" + _SALES, "kimi-" + "k3", "Vinix" + "24", "vincent" + "vandeth")
+_DEV = "vnx-" + "dev"
 NAMES = {n: re.compile(re.escape(n)) for n in _NAMES}
+NAMES[_DEV] = re.compile(re.escape(_DEV))
+NAMES[_SALES] = re.compile("(?<!claude-)" + re.escape(_SALES))
 CATEGORIES = ("frozen_migration", "legacy_tenant_reader", "model_catalog",
               "te_repareren", "upstream_url", "issue_link")
 COLUMNS = ("fingerprint", "path", "name", "count", "category", "reason", "group")

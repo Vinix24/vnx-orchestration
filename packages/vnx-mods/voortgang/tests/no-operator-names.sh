@@ -4,7 +4,7 @@
 set -euo pipefail
 
 package="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-names=("vnx""-dev" "mission""-control" "seocrawler""-v2" "sales""-copilot")
+names=("vnx""-dev" "mission""-control" "seocrawler""-v2" "sales""-copilot" "pacompany""-engine")
 args=()
 
 for name in "${names[@]}"; do

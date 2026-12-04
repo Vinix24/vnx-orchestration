@@ -243,6 +243,7 @@ e401c50c61a98d4b	schemas/migrations/0010_add_project_id.sql	vnx-dev	1	frozen_mig
 d32b5ada0dcf4ead	scripts/audit_chain.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 11b1a769fc830913	scripts/backfill_rework_edges.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 26fdc7ed1b73652a	scripts/backfill_rework_edges.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
+807de19565c10e7b	scripts/build_t0_state.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 2e57000759beb4db	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 4d0b50149884c53f	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 cca4a990de667e9b	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
@@ -252,6 +253,8 @@ cca4a990de667e9b	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Commen
 d9a62d46409534f3	scripts/fleet_role_drift.py	vnx-dev	1	te_repareren	Failure message of fleet role drift naming the vnx-dev registry entry it takes the canon source from	AG-5
 332d2340093f8328	scripts/gate_dispatch_identity_purge.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 f0f6aa1c614c566e	scripts/gate_dispatch_identity_purge.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
+4d9ec331e7bd9a95	scripts/gate_obligation_retire_backlog.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
+e540b5bd2ab7e7a3	scripts/gate_obligation_retire_backlog.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 4e481e8d6d6a8561	scripts/gate_obligation_runner.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 6d1ea480e0af484e	scripts/gate_obligation_runner.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 d35f5743f32cabd5	scripts/gate_obligation_runner.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1

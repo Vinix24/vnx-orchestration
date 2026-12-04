@@ -1,4 +1,4 @@
-"""Guard: no new operator name (kimi-k3, Vinix24, vnx-dev) in shipped code; private names: private_names.py.
+"""Guard: no new operator name (kimi-k3, Vinix24, claude-salesminds, vnx-dev, vincentvandeth, salesminds) in shipped code.
 
 Every finding in scope has a row in tests/fixtures/operator_names/findings.tsv with the
 same (path, name, fingerprint) and count. The allowance is built in memory from that table only.
@@ -131,8 +131,8 @@ def test_clean_tree_is_green(tmp_path):
 @pytest.mark.parametrize("name", ["permission_events_sources", "permission_applied_check"])
 def test_ag3_new_account_literal_is_red(tmp_path, name):
     rel = f"scripts/lib/{name}.py"
-    repo = _repo(tmp_path, {rel: 'R = "Vinix24/x"\n'})
-    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} Vinix24 ")
+    repo = _repo(tmp_path, {rel: 'P = "~/.claude-salesminds"\n'})
+    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} claude-salesminds ")
 
 
 def test_new_line_in_a_file_that_already_has_an_allowed_one_is_red(tmp_path):
@@ -172,10 +172,10 @@ def test_deleting_a_fixed_finding_without_its_row_is_red(tmp_path):
 
 def test_new_file_and_other_names_are_red(tmp_path):
     repo, allow = _baseline(tmp_path)
-    (repo / "scripts/c.py").write_text("# Vinix24/x\nP = 'vnx-dev'\n", encoding="utf-8")
+    (repo / "scripts/c.py").write_text("# Vinix24/x\nP = '~/.claude-salesminds'\n", encoding="utf-8")
     _git(repo, "add", "-A")
     names = sorted(p.split()[2] for p in on.compare(on.scan(repo), allow))
-    assert names == ["Vinix24", "vnx-dev"]
+    assert names == ["Vinix24", "claude-salesminds"]
 
 
 def test_untracked_files_tests_and_markdown_are_out_of_scope(tmp_path):
@@ -240,9 +240,11 @@ def test_table_rows_for_the_fourth_name_are_complete_and_valid():
     assert all(r["category"] != "te_repareren" or r["group"] for r in rows)
 
 
-# --- AG-G3: bare vnx-dev and the wider scope ----------------------------------------------------
+# --- AG-G3: bare vnx-dev, the wider scope, two more names ---------------------------------------
 
-OWNER = "Vinix" + "24"
+VINCENT = "vincent" + "vandeth"
+SALES = "sales" + "minds"
+
 
 def _new_file_verdict(tmp_path, rel, text):
     repo, allow = _baseline(tmp_path)
@@ -273,17 +275,28 @@ def test_new_file_with_a_quoted_vnx_dev_under_dashboard_or_configs_is_red(tmp_pa
 
 @pytest.mark.parametrize("rel", ["install-central.sh", "install-remote.sh", "CODEOWNERS"])
 def test_installers_and_codeowners_are_in_scope(tmp_path, rel):
-    problems = _new_file_verdict(tmp_path, rel, f"owner {OWNER}\n")
-    assert len(problems) == 1 and problems[0].startswith(f"NEW {rel} {OWNER} ")
+    problems = _new_file_verdict(tmp_path, rel, f"owner {VINCENT}\n")
+    assert len(problems) == 1 and problems[0].startswith(f"NEW {rel} {VINCENT} ")
 
 
-def test_names_are_case_sensitive_and_markdown_stays_out(tmp_path):
-    repo = _repo(tmp_path, {"dashboard/a.js": f"// {OWNER.upper()} {DEV.title()}\n", "configs/n.md": OWNER + "\n"})
+@pytest.mark.parametrize("name", [VINCENT, SALES])
+def test_new_file_with_each_extra_name_is_red(tmp_path, name):
+    problems = _new_file_verdict(tmp_path, "scripts/n.py", f"# owner: {name}\n")
+    assert len(problems) == 1 and problems[0].startswith(f"NEW scripts/n.py {name} ")
+
+
+def test_claude_salesminds_is_one_finding_not_two(tmp_path):
+    repo = _repo(tmp_path, {"scripts/a.py": "P = '~/.claude-" + SALES + "'\n"})
+    assert sorted(n for (_, n, _) in on.scan(repo)) == ["claude-" + SALES]
+
+
+def test_extra_names_are_case_sensitive_and_markdown_stays_out(tmp_path):
+    repo = _repo(tmp_path, {"dashboard/a.js": f"// {VINCENT.upper()} {SALES.title()}\n", "configs/n.md": VINCENT + "\n"})
     assert on.scan(repo) == {}
 
 
 def test_files_outside_the_scope_stay_out(tmp_path):
-    repo = _repo(tmp_path, {"docs/a.txt": f"{DEV} {OWNER}\n", "other/b.py": f"'{DEV}'\n"})
+    repo = _repo(tmp_path, {"docs/a.txt": f"{DEV} {VINCENT}\n", "other/b.py": f"'{DEV}'\n"})
     assert on.scan(repo) == {}
 
 
