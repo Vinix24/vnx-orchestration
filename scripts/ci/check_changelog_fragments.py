@@ -13,7 +13,8 @@ Runs as its own pull-request-only step in the ``Lint Patterns`` job, with
    for the lines rule 4 lets a listed PR insert.  One exception: a line in a
    released ``## [<version>]`` section may change when it is a pure
    neutral-name replacement of the base line at the same position (see
-   ``is_neutral_replacement``).  Each changed section is
+   ``is_neutral_replacement``), and only while the released sections keep
+   their order.  Each changed section is
    named; a new ``## [Unreleased]`` line gets the fragment path;
 2. a path the PR adds or changes under ``changelog.d/`` is an invalid
    fragment, a symlink, or no fragment name at all; or the PR removes
@@ -260,9 +261,18 @@ def _only_neutral_replacements(base_sec: Optional[List[str]], head_sec: Optional
     return all(b == h or is_neutral_replacement(b, h) for b, h in zip(base_sec, head_sec))
 
 
+def _released_headings(lines: List[str]) -> List[str]:
+    return [ln for ln in lines if ln.startswith("## ")
+            and (p := cf.parse_heading(ln)) and p[0] != "Unreleased"]
+
+
 def changed_released_sections(base_lines: List[str], head_lines: List[str]) -> List[Tuple[str, List[str]]]:
     """``changed_sections`` without the released sections that change only by
-    pure neutral-name replacements (the one exception to rule 1)."""
+    pure neutral-name replacements (the one exception to rule 1).  The
+    exception holds only when the released headings keep their order in base
+    and head; otherwise every change is reported."""
+    if _released_headings(base_lines) != _released_headings(head_lines):
+        return changed_sections(base_lines, head_lines)
     base_secs, head_secs = _released_sections(base_lines), _released_sections(head_lines)
     kept = []
     for where, diff in changed_sections(base_lines, head_lines):

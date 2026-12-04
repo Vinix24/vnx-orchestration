@@ -792,3 +792,27 @@ def test_replacement_above_the_first_heading_still_fails(tmp_path):
 )
 def test_is_neutral_replacement(base, head, expected):
     assert check.is_neutral_replacement(base, head) is expected
+
+
+SWAP_BASE = [
+    "# Changelog", "", "## [Unreleased]", "", "## [2.0.0] - 2026-02-01", "- for acme", "",
+    "## [1.0.0] - 2026-01-01", "- first", "",
+]
+
+
+def _swapped(lines):
+    return lines[:4] + lines[7:] + lines[4:7]
+
+
+def test_swapped_released_sections_are_reported():
+    assert check.changed_released_sections(SWAP_BASE, _swapped(SWAP_BASE)) != []
+
+
+def test_swapped_released_sections_with_a_neutral_replacement_are_reported():
+    head = [line.replace("for acme", "for client-a") for line in _swapped(SWAP_BASE)]
+    assert check.changed_released_sections(SWAP_BASE, head) != []
+
+
+def test_neutral_replacement_with_the_order_unchanged_is_not_reported():
+    head = [line.replace("for acme", "for client-a") for line in SWAP_BASE]
+    assert check.changed_released_sections(SWAP_BASE, head) == []
