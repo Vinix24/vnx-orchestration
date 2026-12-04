@@ -1038,6 +1038,28 @@ def _keep_unpublished_head(wt_path: Path, classification: str) -> str:
     return "dirty"
 
 
+def _release_and_resolve_worktree_dir(root: Path, dispatch_id: str) -> Optional[Path]:
+    """Resolve the dispatch worktree dir and release this process's occupancy lock.
+
+    Returns None when the root cannot be resolved (``WorktreeLocationError``,
+    e.g. the scratch volume is unmounted): absence is not proven, so the claim
+    is kept, only the occupancy lock for the dispatch is released, and a
+    warning is logged.
+    """
+    try:
+        wt_path = _dispatch_worktree_dir(root, dispatch_id)
+    except _worktree_location().WorktreeLocationError as exc:
+        _release_occupancy_by_dispatch(dispatch_id)
+        log.warning(
+            "remove_dispatch_worktree: worktree location unresolved for dispatch %s: %s "
+            "— claim kept, tree not touched",
+            dispatch_id, exc,
+        )
+        return None
+    _release_occupancy(wt_path)
+    return wt_path
+
+
 def remove_dispatch_worktree(
     dispatch_id: str,
     *,
@@ -1095,17 +1117,8 @@ def remove_dispatch_worktree(
     Best-effort — never raises on an unresolvable location.
     """
     root = _resolve_project_root(project_root)
-    try:
-        wt_path = _dispatch_worktree_dir(root, dispatch_id)
-    except _worktree_location().WorktreeLocationError as exc:
-        _release_occupancy_by_dispatch(dispatch_id)
-        log.warning(
-            "remove_dispatch_worktree: worktree location unresolved for dispatch %s: %s "
-            "— claim kept, tree not touched",
-            dispatch_id, exc,
-        )
+    if (wt_path := _release_and_resolve_worktree_dir(root, dispatch_id)) is None:
         return LOCATION_UNRESOLVED
-    _release_occupancy(wt_path)
 
     if not wt_path.exists():
         _clear_claim(dispatch_id, root, data_dir)
