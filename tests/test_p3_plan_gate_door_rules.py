@@ -92,13 +92,13 @@ def test_rule3_missing_table_refuses_architecture_and_warns_light(sd, monkeypatc
     with sqlite3.connect(sd / "runtime_coordination.db") as conn:
         conn.execute("DROP TABLE track_open_items")
     severity = SEVERITY[mode] if scope == "architecture" else "warn"
-    _assert(_check(sd, "t", mode, monkeypatch=monkeypatch), "plan_gate_evidence_unsupported", severity)
+    _assert(_check(sd, "t", mode, paths=(LIGHT_PATH,), monkeypatch=monkeypatch), "plan_gate_evidence_unsupported", severity)
 
 
 @pytest.mark.parametrize("scope, severity", [("architecture", "blocking"), ("light", "warn")])
 def test_rule4_unknown_enforce_value_reads_as_required(sd, monkeypatch, scope, severity):
     _make_track(sd, "t", {"plan_scope": scope})
-    verdict = _check(sd, "t", "sometimes", monkeypatch=monkeypatch)
+    verdict = _check(sd, "t", "sometimes", paths=(LIGHT_PATH,), monkeypatch=monkeypatch)
     _assert(verdict, "plan_gate_enforce_unknown", severity)
     assert "sometimes" in verdict.message
     if scope == "architecture":
@@ -115,7 +115,7 @@ def test_rule4_unreadable_config_reads_as_required_with_a_logged_warning(sd, mon
     monkeypatch.setattr(config_runtime, "strict_resolver", lambda: (unreadable, PID))
     _make_track(sd, "t", {"plan_scope": scope})
     with caplog.at_level(logging.WARNING):
-        verdict = door._check_track_link_verdict(_spec("t"), state_dir=sd)
+        verdict = door._check_track_link_verdict(_spec("t", (LIGHT_PATH,)), state_dir=sd)
     _assert(verdict, "plan_gate_enforce_unknown", severity)
     assert any("plan_gate_enforce_unknown" in r.getMessage() for r in caplog.records)
 
@@ -158,4 +158,28 @@ def test_rule6_override_with_reason_passes_and_the_reason_is_waived(sd, monkeypa
 @pytest.mark.parametrize("seed", [True, False])
 def test_light_track_is_never_refused(sd, monkeypatch, seed):
     _make_track(sd, "t", {"plan_scope": "light"}, seed=seed)
-    assert _check(sd, "t", "required", monkeypatch=monkeypatch) is None
+    assert _check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch) is None
+
+
+@pytest.mark.parametrize("mode", ["required", "advisory"])
+def test_light_track_with_open_blocker_and_architecture_dispatch_meets_the_gate(sd, monkeypatch, mode):
+    """The dispatch's own paths promote the track (``_door_track_bookkeeping``), so the gate judges architecture."""
+    _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
+    _assert(_check(sd, "t", mode, monkeypatch=monkeypatch), "plan-gate-unresolved", SEVERITY[mode])
+
+
+def test_light_track_with_open_blocker_and_light_dispatch_still_passes(sd, monkeypatch):
+    _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
+    assert _check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch) is None
+
+
+def test_failed_classification_counts_as_architecture(sd, monkeypatch):
+    import plan_scope
+
+    def boom(*a, **k):
+        raise RuntimeError("classifier down")
+
+    monkeypatch.setattr(plan_scope, "dispatch_rule", boom)
+    _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
+    _assert(_check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch),
+            "plan-gate-unresolved", "blocking")

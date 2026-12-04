@@ -8,6 +8,13 @@ import plan_gate_enforcement as pge
 from test_plan_gate_enforcement import _make_db, _spec
 from test_dispatch_plan import _make_vspec, _healthy_snapshot
 from dispatch_plan import compile_plan
+from dispatch_spec import DispatchPath
+from pathlib import PurePosixPath
+
+
+def _light_spec(track_id):
+    """A track-linked build whose paths stay light (no paths at all would read as architecture)."""
+    return replace(_spec(track_id), dispatch_paths=(DispatchPath(PurePosixPath("docs/core/HORIZON_LIFECYCLE.md")),))
 
 
 @pytest.mark.parametrize("evidence", ["unsupported", "unreadable"])
@@ -28,7 +35,7 @@ def test_unknown_mode_reads_as_required(tmp_path, monkeypatch, override):
     monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "bogus")
     monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE", override)
     _make_db(tmp_path, tracks={"t": "active"})
-    verdict = door._check_track_link_verdict(_spec("t"), state_dir=tmp_path)
+    verdict = door._check_track_link_verdict(_light_spec("t"), state_dir=tmp_path)
     assert verdict is not None
     assert verdict.code == "plan_gate_enforce_unknown" and verdict.severity == "warn"
     assert "bogus" in verdict.message and "VNX_PLAN_GATE_ENFORCE" in verdict.message
@@ -50,7 +57,7 @@ def test_evidence_matrix(tmp_path, monkeypatch, mode, override, evidence):
     if evidence not in ("db", "schema"):
         monkeypatch.setattr(pge, "plan_gate_state", read)
     waived = []
-    verdict = door._check_track_link_verdict(_spec("t"), state_dir=tmp_path, waived_guarantees=waived)
+    verdict = door._check_track_link_verdict(_light_spec("t"), state_dir=tmp_path, waived_guarantees=waived)
     code = ("plan_gate_evidence_unreadable" if evidence in ("db", "read") else
             "plan-gate-unresolved" if evidence == "unresolved" else "plan_gate_evidence_unsupported")
     override_rows = [r for r in waived if r["key"] == "VNX_OVERRIDE_PLAN_GATE"]

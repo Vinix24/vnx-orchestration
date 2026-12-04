@@ -1325,6 +1325,17 @@ def _seed_missing_plan_blocker(spec: DispatchSpec, state_dir: Path, track_id: st
         return f"; OI-PLAN-{track_id} seed failed: {exc}"
 
 
+def _facts_at_effective_scope(spec, facts):
+    """A build dispatch whose own paths promote the track (``_raise_plan_scope_at_door``, same
+    ``plan_scope.dispatch_rule`` via ``unlinked_dispatch_rule``; a raise counts) is judged as architecture."""
+    import plan_gate_enforcement as pge
+    if facts.scope == "architecture" or not _spec_is_writing(spec):
+        return facts
+    rule = pge.unlinked_dispatch_rule([str(dp.path) for dp in spec.dispatch_paths],
+                                      task_class=spec.task_class, irreversible=spec.irreversible)
+    return facts if rule is None else dataclasses.replace(facts, scope="architecture")
+
+
 def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, waived: list, *, state_dir: Path):
     """P3 rules 1-3 for a live linked track (plan section 3): the shared read in plan_gate_enforcement."""
     import plan_gate_enforcement as pge
@@ -1333,6 +1344,7 @@ def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, wai
     except Exception as exc:  # broad on purpose: every read failure is rule 3 on a track read as architecture
         return _plan_gate_verdict(pge.EVIDENCE_UNREADABLE,
                                   f"track_id={track_id!r}: {exc}; retry the plan-gate read", mode, waived)
+    facts = _facts_at_effective_scope(spec, facts)
     code = pge.track_rule_code(facts)
     if code is None or (code in (pge.SCOPE_UNKNOWN, pge.BLOCKER_MISSING) and not _spec_is_writing(spec)):
         return None
