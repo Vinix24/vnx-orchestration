@@ -3116,6 +3116,13 @@
       "symbol": "ClaudeSubprocessAdapter.run"
     },
     {
+      "file": "tests/test_sv4_dispatch_tmpdir.py",
+      "line": 34,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
       "file": "tests/test_verification_junit_counts.py",
       "line": 227,
       "mechanism": "direct-call",

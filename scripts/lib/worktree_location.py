@@ -95,6 +95,28 @@ def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
     return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) / dispatch_id
 
 
+TMPDIR_ENV = "VNX_DISPATCH_TMPDIR"  # the lane's own TMPDIR, the scope hook's second write root
+
+
+def _own_tmp(dispatch_id: str, project_id: Optional[str]) -> Optional[Path]:
+    """The dispatch's dir for the project claude_sandbox._tmp_dir uses; None when the key is unset."""
+    if not _read_key(DISPATCH_TMP_ROOT_KEY):
+        return None
+    from project_scope import resolve_stamp_project_id
+    return dispatch_tmp_dir(project_id or resolve_stamp_project_id(), dispatch_id)
+
+
+def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dict[str, str]":
+    """Create the dispatch TMPDIR before the spawn; ``{}`` when the key is unset, raises when set but unusable."""
+    tmp = _own_tmp(dispatch_id, project_id)
+    if tmp is None:
+        return {}
+    tmp.mkdir(mode=0o700, exist_ok=True)  # an OSError propagates: a set key that cannot be honoured refuses
+    if tmp.is_symlink() or not tmp.is_dir():
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is not a plain directory")
+    return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
+
+
 def worktree_dir_for_override(override_root: str, dirname: str) -> Path:
     """Worktree path under an explicit override root (VNX_BENCH_WORKTREE_ROOT)."""
     return Path(override_root).expanduser().resolve() / dirname

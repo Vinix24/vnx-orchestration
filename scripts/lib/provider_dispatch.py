@@ -2558,6 +2558,9 @@ def _worker_role_env(
             exc,
         )
 
+    if dispatch_id:  # SV-4: the dispatch TMPDIR, made before the spawn; a set key that cannot be honoured raises
+        import worktree_location
+        env.update(worktree_location.dispatch_tmp_env(dispatch_id, env.get(provider_switch.PROJECT_ENV)))
     return env or None
 
 

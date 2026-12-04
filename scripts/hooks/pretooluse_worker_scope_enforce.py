@@ -231,6 +231,20 @@ def _is_lane_report_path(file_path: str) -> bool:
         return False
 
 
+def _is_within_own_tmpdir(file_path: str) -> bool:
+    """True when *file_path* resolves inside ``VNX_DISPATCH_TMPDIR``, the lane-made own TMPDIR (SV-4).
+
+    Never the ambient ``TMPDIR``; realpath containment, so ``..`` and a symlink out resolve outside."""
+    tmp = os.environ.get("VNX_DISPATCH_TMPDIR")
+    if not file_path or not tmp or not os.path.isabs(tmp) or not os.path.isabs(file_path):
+        return False
+    try:
+        root = os.path.realpath(tmp)
+        return os.path.realpath(file_path).startswith(root + os.sep)
+    except Exception:  # vnx-silent-except: an unresolvable path is not exempt; the scope check then decides
+        return False
+
+
 def _resolve_dispatch_write_scope_from_env() -> "list[str] | None":
     """Read ``VNX_DISPATCH_PATHS`` (JSON list, exported by
     ``TmuxInteractiveDispatch._spawn_session``) and resolve it to a
@@ -327,7 +341,7 @@ def evaluate(payload: dict) -> "tuple[str, str | None]":
         # completion report to $VNX_DATA_DIR/unified_reports/ regardless
         # of file_write_scope. This exemption is scoped narrowly to the
         # unified_reports directory only.
-        if _is_within_report_dir(file_path) or _is_lane_report_path(file_path):
+        if _is_within_report_dir(file_path) or _is_lane_report_path(file_path) or _is_within_own_tmpdir(file_path):
             return "allow", None
         cwd = payload.get("cwd")
         cwd = cwd if isinstance(cwd, str) else ""
