@@ -418,8 +418,8 @@ def _legacy_claude_md_resolution(
     # found. Otherwise an assembler failure plus a missing role source would
     # ship a build-role prompt with no block at all.
     body = _with_fail_closed_block(body, role)
-    # No role = no worker identity (terminal-only call): nothing to hand the footer to.
-    return _with_worker_footer(body, role) if role else body
+    # Same role gate as the block above: is_build_role decides inside with_footer.
+    return _with_worker_footer(body, role)
 
 
 def _resolve_agent_cwd(role: str | None) -> Path | None:

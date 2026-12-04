@@ -752,3 +752,13 @@ def test_legacy_role_route_carries_the_footer_once(monkeypatch, tmp_path: Path) 
     import skill_context
     out = skill_context._legacy_claude_md_resolution("T9", "do it", "quality-engineer", "")
     assert out.count(worker_footer.FOOTER_HEADING) == 1
+
+
+def test_footer_follows_the_fail_closed_role_gate() -> None:
+    import skill_context
+    build = skill_context._legacy_claude_md_resolution("T9", "do it", "quality-engineer", "")
+    assert build.count(worker_footer.FOOTER_HEADING) == 1
+    for role in ("nonexistent-role", "reviewer", "", None):
+        out = skill_context._legacy_claude_md_resolution("T9", "do it", role, "")
+        assert worker_footer.FOOTER_HEADING not in out, role
+        assert worker_footer.with_footer("body", role) == "body", role
