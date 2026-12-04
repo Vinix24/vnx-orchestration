@@ -16,6 +16,8 @@ Counted per numbered claim, the ten split 5 / 4 / 1: `geleverd` for 3, 4, 7, 8 a
 
 ## Background & Context
 
+**Note:** `claudedocs/2026-09-09-triage-augustus-blockers.md` named below was a local working note and is no longer in the repository (last at commit `6a7b8ec53`). The other `claudedocs/` paths were never tracked.
+
 The track's goal is: a release version is unique and verifiable; a deployed tree and the repo do not drift apart without a drift check that fails; the projects run that version; OI-1532 is closed before the first rollout. The 25-10 plan (`claudedocs/2026-10-24-nachtrun-golf-1-3/plannen/fleet-release-and-rollout.md`, revision 1b) split the build into nine PRs and a final measurement (this document). The tiebreaker of 25-10 (`plan-tiebreak-fleet-release-and-rollout-5c594af1`) forced one binding change: `release:main-drift` must **block** (non-zero exit), not warn — otherwise the goal's "a drift check that fails" is unenforceable.
 
 T0 decision **OI-2369** (27-10, recorded in `claudedocs/2026-10-24-nachtrun-golf-1-3/draaiboek.md:49` and `.../opdrachten/dlv-24e3dc62615c.md:5`): the track closes on **tooling plus a green preflight, without business-os**. The same draaiboek (section "Hard geparkeerd") parks exactly the actions a green preflight needs: a release, a `current` flip, pins at consumers, and anything in a consumer repo. That tension is the subject of the closing section.

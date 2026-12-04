@@ -4,6 +4,7 @@
 **Measured on**: `origin/main` = `d80d748f` (`feat(ge4c-2): one request writer, one request emitter, a guarded annotation (#2271)`), HEAD of worktree `.vnx-data/worktrees/dispatch-dlv-27c55cde9acc`
 **Date**: 2026-10-27 · **Role**: quality-engineer · **Model**: deepseek-flash · **Provider**: deepseek-harness
 **Source goal**: `vnx objective show gate-weight-and-worker-posture-cluster` (eleven points)
+**Note:** `claudedocs/blocked-track-triage-{a,b}.md` named below were local working notes and are no longer in the repository (last at commits `5e05cda02` and `3063cdc73`). The other `claudedocs/` paths were never tracked.
 **Source plan**: `claudedocs/2026-10-24-nachtrun-golf-1-3/plannen/gate-weight-and-worker-posture-cluster.md`
 **Prior measurement**: `docs/investigations/2026-10-27-gate-weight-and-worker-posture-nameting.md` (#2250, on `7877dbea`) — the original wording
 **T0 decisions**: `claudedocs/2026-10-24-nachtrun-golf-1-3/draaiboek.md` §0, table "Besluiten van de T0 op de open punten (27-10)": OI-2363 (point 5) and OI-2362 (point 11)

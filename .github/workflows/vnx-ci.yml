@@ -856,6 +856,12 @@ jobs:
           set -euo pipefail
           python3 "$VNX_HOME/scripts/ci/check_function_size_tree.py" --ref HEAD --prefix scripts/ --max 200
 
+      # claudedocs/ is local and ignored; a force-added path there is refused.
+      - name: No tracked claudedocs
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/check_no_tracked_claudedocs.py
+
       # Own step, so the early exit of the lint step never skips it. Pull
       # requests only: it needs the merge base and the PR number, which a push
       # to main or baseline/** does not have, and a skipped step leaves the

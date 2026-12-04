@@ -8,6 +8,8 @@ Track `retire-redundant-architecture`, golf 1 (opruimen). Read-only op code. Dit
 
 **Gemeten op:** kop van `main` `c8c55d23` (2026-10-20, "feat(voortgang): a VNX mod that shows VNX progress per project"). Deel C mat op `11df8ff8` (2026-09-24). Daartussen liggen 206 commits.
 
+**Note:** the three `claudedocs/` source files below were local working notes and are no longer in the repository; they last existed at commit `6503ef6d6` (A), `6e531a608` (B) and `d2aaf741a` (C).
+
 **Bronnen:** `claudedocs/2026-09-24-tmux-inventaris-A-scripts-lib.md` (A), `claudedocs/2026-09-24-tmux-inventaris-B-rest-en-daemons.md` (B), `claudedocs/2026-09-24-tmux-opruimplan.md` (deel C), het plan `golf-1-opruimen` revisie 2 van 17-10.
 
 **Regel per pad of functie:** `docs/investigations/2026-10-20-golf-1-hermeting.csv`, 150 regels. Elke regel draagt de vier commando's die ik draaide, letterlijk, uit te voeren vanuit de repo-root.
