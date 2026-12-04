@@ -14,9 +14,11 @@ Flag ``VNX_PLAN_GATE_ENFORCE`` (off | advisory | required), default ``advisory``
                    evidence-bound-gate D3 rollout in ``evidence_bound_gate.py``).
   - ``required`` : block when the plan gate is unresolved.
 
-Operator override ``VNX_OVERRIDE_PLAN_GATE=1`` forces a pass in ``required`` mode; the
-caller records ``override_applied`` so the deviation stays in the audit trail (never
+Operator override ``VNX_OVERRIDE_PLAN_GATE=1`` forces a pass in ``required`` mode only
+together with a non-empty ``VNX_OVERRIDE_PLAN_GATE_REASON`` (P3); the caller records
+``override_applied`` and the reason so the deviation stays in the audit trail (never
 silent) — the same discipline as the ADR-027 signed gate-override.
+P3 (plan-gate-alleen-voor-architectuur, plan section 3): ``track_plan_facts`` + ``track_rule_code``.
 
 Evidence reads use stdlib + sqlite; mode resolution shares optional_features.
 The door constructs a ``ConstraintVerdict`` from the state.
@@ -27,6 +29,7 @@ import json
 import logging
 import os
 import sqlite3
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
@@ -38,6 +41,26 @@ UNRESOLVED = "unresolved"    # an OI-PLAN-<track> 'blocks' row with resolved_at 
 UNSUPPORTED = "unsupported"  # schema predates the resolvable-blocker columns; cannot enforce
 
 _TRUTHY = {"1", "true", "yes", "on"}
+
+OVERRIDE_REASON_ENV = "VNX_OVERRIDE_PLAN_GATE_REASON"
+
+# P3 reason codes: one per rule, the same code in advisory (warn) and required (blocking).
+UNRESOLVED_CODE = "plan-gate-unresolved"                  # architecture track, OI-PLAN open
+SCOPE_UNKNOWN = "plan_gate_scope_unknown"                 # rule 1: scope unreadable, read as architecture
+BLOCKER_MISSING = "plan_gate_blocker_missing"             # rule 2: architecture, no OI-PLAN row at all
+EVIDENCE_UNREADABLE = "plan_gate_evidence_unreadable"     # rule 3: the tracks DB read failed
+EVIDENCE_UNSUPPORTED = "plan_gate_evidence_unsupported"   # rule 3: a table or column is missing
+ENFORCE_UNKNOWN = "plan_gate_enforce_unknown"             # rule 4: unknown/unreadable mode, read as required
+TRACK_UNLINKED = "plan_gate_track_unlinked"               # rule 5: heavy build dispatch without a track
+OVERRIDE_NO_REASON = "plan_gate_override_no_reason"       # rule 6: override set without a reason
+
+# The OI-PLAN state of one track, as the P3 rules read it.
+BLOCKER_OPEN = "open"          # an OI-PLAN 'blocks' row with resolved_at IS NULL
+BLOCKER_RESOLVED = "resolved"  # only resolved OI-PLAN rows: PASS, tiebreaker START or attest
+BLOCKER_NONE = "none"          # no OI-PLAN row of any status
+BLOCKER_UNKNOWN = "unknown"    # the schema cannot say (missing table/column) or an unknown state
+
+_ENFORCE_REFUSALS = ("plan_gate_mode_unknown", "plan_gate_mode_unreadable")
 
 
 def plan_blocker_oi(track_id: str) -> str:
@@ -63,6 +86,106 @@ def enforce_mode() -> str:
 def override_active() -> bool:
     """True when the operator set ``VNX_OVERRIDE_PLAN_GATE`` to an affirmative value."""
     return (os.environ.get("VNX_OVERRIDE_PLAN_GATE") or "").strip().lower() in _TRUTHY
+
+
+def override_reason() -> str:
+    """The stripped ``VNX_OVERRIDE_PLAN_GATE_REASON``; empty when absent. Without it the override does not count."""
+    return (os.environ.get(OVERRIDE_REASON_ENV) or "").strip()
+
+
+def enforce_mode_closed() -> "tuple[str, str | None]":
+    """``enforce_mode`` closed on doubt (P3 rule 4): ``(mode, None)``, or ``("required", why)``
+    when the configured value is unknown or the config is unreadable. Logs the warning."""
+    import optional_features
+
+    try:
+        return enforce_mode(), None
+    except optional_features.OptionalFeatureRefused as exc:
+        if exc.code not in _ENFORCE_REFUSALS:
+            raise
+        return "required", refused_mode_as_required(exc)
+
+
+def refused_mode_as_required(exc: Exception) -> str:
+    """The logged warning for a plan-gate mode refusal that is read as ``required``."""
+    why = f"{exc}; read as required"
+    logging.getLogger(__name__).warning("plan_gate_enforcement: %s: %s", ENFORCE_UNKNOWN, why)
+    return why
+
+
+@dataclass(frozen=True)
+class TrackPlanFacts:
+    """What the P3 rules read for one track: its plan scope and its OI-PLAN state."""
+    scope: str               # plan_scope.ARCHITECTURE or plan_scope.LIGHT
+    scope_unreadable: bool   # rule 1: the stored value or metadata_json did not parse
+    blocker: str             # BLOCKER_*
+
+
+def _plan_row_exists(conn: sqlite3.Connection, track_id: str, project_id: str) -> bool:
+    """Any OI-PLAN-<track> 'blocks' row, resolved or not."""
+    oi = plan_blocker_oi(track_id)
+    if _has_col(conn, "track_open_items", "project_id"):
+        sql, args = "AND project_id=? ", (track_id, oi, project_id)
+    else:  # pre-0024 DB: no tenant column
+        sql, args = "", (track_id, oi)
+    return conn.execute(
+        "SELECT 1 FROM track_open_items WHERE track_id=? AND oi_id=? AND link_type='blocks' "
+        + sql + "LIMIT 1", args,
+    ).fetchone() is not None
+
+
+def _track_metadata(conn: sqlite3.Connection, track_id: str, project_id: str) -> "str | None":
+    """The track's metadata_json; None on a store without the column or without the row."""
+    if not _has_col(conn, "tracks", "metadata_json"):
+        return None
+    row = conn.execute(
+        "SELECT metadata_json FROM tracks WHERE track_id=? AND project_id=?", (track_id, project_id),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def track_plan_facts(db_path: "str | Path", track_id: str, project_id: str) -> TrackPlanFacts:
+    """A track's scope and OI-PLAN state. Read-only; raises when the DB cannot be read. A
+    ``plan_gate_state`` other than PASSED/UNRESOLVED is BLOCKER_UNKNOWN; an old track without
+    ``plan_scope`` reads architecture when its OI-PLAN is open or unknown (``plan_scope.read_scope``)."""
+    import plan_scope
+
+    state = plan_gate_state(db_path, track_id, project_id)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
+    try:
+        if state == UNRESOLVED:
+            blocker = BLOCKER_OPEN
+        elif state == PASSED:
+            blocker = BLOCKER_RESOLVED if _plan_row_exists(conn, track_id, project_id) else BLOCKER_NONE
+        else:
+            blocker = BLOCKER_UNKNOWN
+        metadata = _track_metadata(conn, track_id, project_id)
+    finally:
+        conn.close()
+    reading = plan_scope.read_scope(metadata, open_plan_blocker=blocker in (BLOCKER_OPEN, BLOCKER_UNKNOWN))
+    return TrackPlanFacts(reading.scope, reading.source == plan_scope.SOURCE_UNREADABLE, blocker)
+
+
+def track_rule_code(facts: TrackPlanFacts) -> "str | None":
+    """The P3 code ``required`` refuses this track on, or None. A light track only gets
+    EVIDENCE_UNSUPPORTED (the caller warns); a resolved OI-PLAN (PASS, tiebreaker START, attest) passes."""
+    if facts.blocker == BLOCKER_UNKNOWN:
+        return EVIDENCE_UNSUPPORTED
+    if facts.scope != "architecture" or facts.blocker == BLOCKER_RESOLVED:
+        return None
+    if facts.scope_unreadable:
+        return SCOPE_UNKNOWN
+    return UNRESOLVED_CODE if facts.blocker == BLOCKER_OPEN else BLOCKER_MISSING
+
+
+def unlinked_dispatch_rule(dispatch_paths, *, task_class=None, irreversible=False) -> "str | None":
+    """P3 rule 5: the ``plan_scope.dispatch_rule`` an unlinked build triggers, or None; a raise is architecture."""
+    import plan_scope
+
+    try:
+        return plan_scope.dispatch_rule(dispatch_paths, task_class=task_class, irreversible=irreversible)
+    except Exception as exc:  # broad on purpose: a failed classification refuses, it never passes; named in the rule
+        return f"classification failed ({type(exc).__name__}: {exc}; closed on doubt)"
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:

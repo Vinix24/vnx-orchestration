@@ -1271,24 +1271,114 @@ def _lookup_track_phase(db_path: Path, track_id: str, project_id: str) -> Option
         conn.close()
 
 
-def _plan_gate_evidence_refusal(code: str, message: str, waived: list) -> ConstraintVerdict:
+def _plan_gate_verdict(code: str, message: str, mode: str, waived: list, *, light: bool = False) -> ConstraintVerdict:
+    """One P3 finding, the same code in every mode: blocking in required, else a warn. The override
+    counts only with a reason (rule 6), which goes into the waived entry; without one: override_no_reason."""
     import plan_gate_enforcement as pge
     overridden = pge.override_active()
-    if overridden:
+    reason = pge.override_reason() if overridden else ""
+    if overridden and not reason:
+        code, message = pge.OVERRIDE_NO_REASON, (
+            f"VNX_OVERRIDE_PLAN_GATE=1 without {pge.OVERRIDE_REASON_ENV} does not count; {code}: {message}")
+    if light or mode != "required":
+        tail = "a light track is never refused" if light else "required would refuse this dispatch"
+        return ConstraintVerdict(code=code, severity="warn",
+                                 message=f"{message} (VNX_PLAN_GATE_ENFORCE={mode}; {tail})")
+    if overridden and reason:
         waived.append(dict(feature="plan_gate", key="VNX_OVERRIDE_PLAN_GATE", value="1",
-                           source="override", reason=code))
-    return ConstraintVerdict(code=code, severity="warn" if overridden else "blocking",
-                             message=message, override_applied=overridden)
+                           source="override", reason=code, override_reason=reason))
+        return ConstraintVerdict(code=code, severity="warn", override_applied=True,
+                                 message=f"{message} (operator override applied: {reason})")
+    return ConstraintVerdict(code=code, severity="blocking", message=message)
 
 
-def _dispatch_feature_mode(spec, waived_guarantees):
+def _dispatch_feature_mode(spec, waived_guarantees) -> "tuple[str, Optional[str]]":
+    """The plan-gate mode and, when it was unknown or unreadable, why it reads as required (rule 4)."""
     import optional_features as of
     import plan_gate_enforcement as pge
     if waived_guarantees is None:
-        return pge.enforce_mode()
-    taken = of.snapshot(spec.project_id, project_root=Path(os.environ.get("PROJECT_ROOT") or _resolve_repo_root()))
+        return pge.enforce_mode_closed()
+    taken = of.snapshot(spec.project_id, project_root=Path(os.environ.get("PROJECT_ROOT") or _resolve_repo_root()),
+                        plan_gate_closed=True)
     waived_guarantees.extend(of.waived_guarantees(spec.project_id, snapshot=taken))
-    return taken[of.PLAN_GATE].value
+    state = taken[of.PLAN_GATE]
+    return state.value, pge.refused_mode_as_required(state.conflict) if state.conflict else None
+
+
+_RUN_GATE = "Run `vnx horizon plan-gate run {t} --doc <plan-doc>`"
+_PLAN_GATE_MESSAGES = {
+    "plan-gate-unresolved": "plan-first gate unresolved. " + _RUN_GATE,
+    "plan_gate_scope_unknown": "plan_scope unreadable (read as architecture), no resolved gate. " + _RUN_GATE,
+    "plan_gate_blocker_missing": "no OI-PLAN and no resolved plan-gate record. " + _RUN_GATE,
+    "plan_gate_evidence_unsupported": "the tracks DB has no plan-gate schema (track_open_items.resolved_at)",
+}
+
+
+def _seed_missing_plan_blocker(spec: DispatchSpec, state_dir: Path, track_id: str) -> str:
+    """Rule 2 in required: the door seeds OI-PLAN-<track>. Best-effort; the refusal stands either way."""
+    try:
+        import plan_scope
+        gate = plan_scope.seed_missing_blocker(state_dir, track_id, spec.project_id)
+        return f"; OI-PLAN-{track_id}: {gate}" if gate else ""
+    except Exception as exc:  # vnx-silent-except: the seed is bookkeeping; the dispatch is refused regardless
+        _record_bookkeeping_failure("_seed_missing_plan_blocker", spec.dispatch_id, exc, state_dir=state_dir)
+        return f"; OI-PLAN-{track_id} seed failed: {exc}"
+
+
+def _facts_at_effective_scope(spec, facts):
+    """A build dispatch whose own paths promote the track (``_raise_plan_scope_at_door``, same
+    ``plan_scope.dispatch_rule`` via ``unlinked_dispatch_rule``; a raise counts) is judged as architecture."""
+    import plan_gate_enforcement as pge
+    if facts.scope == "architecture" or not _spec_is_writing(spec):
+        return facts
+    rule = pge.unlinked_dispatch_rule([str(dp.path) for dp in spec.dispatch_paths],
+                                      task_class=spec.task_class, irreversible=spec.irreversible)
+    return facts if rule is None else dataclasses.replace(facts, scope="architecture")
+
+
+def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, waived: list, *, state_dir: Path):
+    """P3 rules 1-3 for a live linked track (plan section 3): the shared read in plan_gate_enforcement."""
+    import plan_gate_enforcement as pge
+    try:
+        facts = pge.track_plan_facts(db_path, track_id, spec.project_id)
+    except Exception as exc:  # broad on purpose: every read failure is rule 3 on a track read as architecture
+        return _plan_gate_verdict(pge.EVIDENCE_UNREADABLE,
+                                  f"track_id={track_id!r}: {exc}; retry the plan-gate read", mode, waived)
+    facts = _facts_at_effective_scope(spec, facts)
+    code = pge.track_rule_code(facts)
+    if code is None or (code in (pge.SCOPE_UNKNOWN, pge.BLOCKER_MISSING) and not _spec_is_writing(spec)):
+        return None
+    message = f"track_id={track_id!r} ({facts.scope}): " + _PLAN_GATE_MESSAGES[code].format(t=track_id)
+    if code == pge.BLOCKER_MISSING or (code == pge.SCOPE_UNKNOWN and facts.blocker == pge.BLOCKER_NONE):
+        message += _seed_missing_plan_blocker(spec, state_dir, track_id) if mode == "required" else ""
+    return _plan_gate_verdict(code, message, mode, waived, light=facts.scope != "architecture")
+
+
+def _unlinked_plan_gate_verdict(spec, mode: str, waived: list):
+    """P3 rule 5: a build dispatch without track_id whose paths give architecture is refused."""
+    import plan_gate_enforcement as pge
+    if mode == "off" or not _spec_is_writing(spec):
+        return None
+    rule = pge.unlinked_dispatch_rule([str(dp.path) for dp in spec.dispatch_paths],
+                                      task_class=spec.task_class, irreversible=spec.irreversible)
+    if rule is None:
+        return None
+    return _plan_gate_verdict(pge.TRACK_UNLINKED, f"build dispatch without track_id on an architecture change "
+                              f"({rule}): link it to a track", mode, waived)
+
+
+def _enforce_unknown_verdict(verdict, why: Optional[str]):
+    """Rule 4: an unknown or unreadable mode was read as required; the verdict says so under its own code.
+    A blocking verdict that is not the plan gate's (bad-track-link, track-required) keeps its code."""
+    import plan_gate_enforcement as pge
+    if why is None:
+        return verdict
+    if verdict is None:
+        return ConstraintVerdict(code=pge.ENFORCE_UNKNOWN, severity="warn", message=f"VNX_PLAN_GATE_ENFORCE: {why}")
+    if verdict.severity == "blocking" and not verdict.code.startswith(("plan_gate", "plan-gate")):
+        return verdict
+    return dataclasses.replace(verdict, code=pge.ENFORCE_UNKNOWN,
+                               message=f"VNX_PLAN_GATE_ENFORCE: {why}. {verdict.code}: {verdict.message}")
 
 
 def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_guarantees=None) -> Optional[ConstraintVerdict]:
@@ -1296,84 +1386,54 @@ def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_gua
 
     - track_id present, references a nonexistent or already-done track -> blocking Reject
       (the tag-vs-link mistake becomes impossible).
-    - track_id present, references a live track -> None (passes clean).
-    - tracks DB unavailable -> blocking under required, otherwise WARN.
+    - live track, tracks DB unavailable, or no track on an architecture change -> the P3
+      plan-gate rules: blocking under required, WARN with the same code under advisory.
     - track_id absent -> staged advisory (VNX_REQUIRE_DISPATCH_TRACK OFF, default) WARN,
       or required (ON) blocking Reject unless tags carries a 'no-track:<reason>' escape.
     """
     import optional_features as of
-    import plan_gate_enforcement as _pge
     waived = waived_guarantees if waived_guarantees is not None else []
     try:
-        mode = _dispatch_feature_mode(spec, waived_guarantees)
-    except of.OptionalFeatureRefused as exc:
+        mode, why = _dispatch_feature_mode(spec, waived_guarantees)
+    except of.OptionalFeatureRefused as exc:  # another feature (ci, branch protection) refused
         return ConstraintVerdict(code=exc.code, severity="blocking", message=str(exc))
     track_id = (spec.track_id or "").strip()
-    db_path = _tracks_db_path(state_dir)
-
     if track_id:
-        try:
-            phase = _lookup_track_phase(db_path, track_id, spec.project_id)
-        except Exception as exc:
-            if mode == "required":
-                return _plan_gate_evidence_refusal("plan_gate_evidence_unreadable",
-                    f"track_id={track_id!r}: {exc}; retry the tracks DB read", waived)
-            return ConstraintVerdict(
-                code="tracks-db-unavailable",
-                severity="warn",
-                message=(
-                    f"tracks DB unavailable ({exc}); cannot verify track_id={track_id!r}, "
-                    "degrading to warn"
-                ),
-            )
-        if phase is None or phase == "done":
-            return ConstraintVerdict(code="bad-track-link", severity="blocking",
-                message=f"track_id={track_id!r} does not reference an existing live track "
-                        f"for project_id={spec.project_id!r} (phase={phase!r})")
-
-        # Plan-first-gate enforcement (advisory-first). A live track whose OI-PLAN
-        # plan-first gate is unresolved must not be dispatched: building before
-        # planning is exactly what the gate exists to prevent, yet the gate used to
-        # bind only closure bookkeeping. Shared read-only check lives in
-        # plan_gate_enforcement so the merge gate applies the same rule.
-        if mode != "off":
-            try:
-                pg_state = _pge.plan_gate_state(db_path, track_id, spec.project_id)
-            except Exception as exc:
-                if mode == "required":
-                    return _plan_gate_evidence_refusal("plan_gate_evidence_unreadable",
-                        f"track_id={track_id!r}: {exc}; retry the plan-gate read", waived)
-                pg_state = _pge.UNSUPPORTED
-            if pg_state == _pge.UNRESOLVED:
-                run_cmd = f"vnx horizon plan-gate run {track_id} --doc <plan-doc>"
-                overridden = mode == "required" and _pge.override_active()
-                if overridden:
-                    waived.append(dict(feature="plan_gate", key="VNX_OVERRIDE_PLAN_GATE", value="1",
-                                       source="override", reason="plan-gate-unresolved"))
-                return ConstraintVerdict(
-                    code="plan-gate-unresolved",
-                    severity="blocking" if mode == "required" and not overridden else "warn",
-                    message=(
-                        f"track_id={track_id!r} plan-first gate unresolved "
-                        f"(VNX_PLAN_GATE_ENFORCE={mode}"
-                        + (", operator override applied" if overridden else "")
-                        + f"). Run `{run_cmd}` before dispatching, or set VNX_OVERRIDE_PLAN_GATE=1."
-                    ),
-                    override_applied=overridden,
-                )
-            if pg_state == _pge.PASSED:
-                return None
-            if mode == "required":
-                return _plan_gate_evidence_refusal("plan_gate_evidence_unsupported",
-                    f"track_id={track_id!r}: unsupported plan-gate evidence {pg_state!r}", waived)
-        return None
-
+        return _enforce_unknown_verdict(_linked_track_verdict(spec, track_id, mode, waived, state_dir=state_dir), why)
     source = next((t for t in spec.tags if _NO_TRACK_ESCAPE_RE.match(t)), "track_unlinked")
     waived.append(dict(feature="plan_gate", key="track_id", value="none", source=source,
                        guarantee="this build hangs on no plan"))
+    staged = _staged_track_requirement(spec)
+    if staged is not None and staged.severity == "blocking":
+        return staged
+    return _enforce_unknown_verdict(_unlinked_plan_gate_verdict(spec, mode, waived) or staged, why)
+
+
+def _linked_track_verdict(spec, track_id: str, mode: str, waived: list, *, state_dir: Path):
+    """The track-link check (TL-D1) and, for a live track, the plan-gate rules."""
+    import plan_gate_enforcement as _pge
+    db_path = _tracks_db_path(state_dir)
+    try:
+        phase = _lookup_track_phase(db_path, track_id, spec.project_id)
+    except Exception as exc:  # broad on purpose: an unreadable tracks DB is rule 3, never a pass
+        if mode == "off":
+            return ConstraintVerdict(code="tracks-db-unavailable", severity="warn",
+                message=f"tracks DB unavailable ({exc}); cannot verify track_id={track_id!r}, degrading to warn")
+        return _plan_gate_verdict(_pge.EVIDENCE_UNREADABLE,
+                                  f"track_id={track_id!r}: {exc}; retry the tracks DB read", mode, waived)
+    if phase is None or phase == "done":
+        return ConstraintVerdict(code="bad-track-link", severity="blocking",
+            message=f"track_id={track_id!r} does not reference an existing live track "
+                    f"for project_id={spec.project_id!r} (phase={phase!r})")
+    if mode == "off":
+        return None
+    return _linked_plan_gate_verdict(spec, track_id, db_path, mode, waived, state_dir=state_dir)
+
+
+def _staged_track_requirement(spec) -> Optional[ConstraintVerdict]:
+    """VNX_REQUIRE_DISPATCH_TRACK for a dispatch without track_id: WARN when off, else Reject unless escaped."""
     import config_runtime
-    required = config_runtime.get_bool("VNX_REQUIRE_DISPATCH_TRACK")
-    if not required:
+    if not config_runtime.get_bool("VNX_REQUIRE_DISPATCH_TRACK"):
         return ConstraintVerdict(
             code="track_unlinked",
             severity="warn",

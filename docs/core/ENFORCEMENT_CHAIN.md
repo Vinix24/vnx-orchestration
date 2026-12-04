@@ -22,7 +22,7 @@ The links, in the order a change meets them:
 
 Two more refusals live in the same door:
 
-- `plan-gate-unresolved` (`_check_track_link_verdict`, helper module `scripts/lib/plan_gate_enforcement.py`): a build on a track whose plan-first gate is unresolved. It blocks only when `VNX_PLAN_GATE_ENFORCE=required`. The default is `advisory`, which warns and lets the dispatch through. An operator override exists (`VNX_OVERRIDE_PLAN_GATE=1`).
+- `plan-gate-unresolved` (`_check_track_link_verdict`, helper module `scripts/lib/plan_gate_enforcement.py`): a build on a track whose plan-first gate is unresolved. It blocks only when `VNX_PLAN_GATE_ENFORCE=required`. The default is `advisory`, which warns and lets the dispatch through. An operator override exists (`VNX_OVERRIDE_PLAN_GATE=1`, counted only with `VNX_OVERRIDE_PLAN_GATE_REASON`). The P3 rules beside it (unknown scope, missing blocker, unreadable state, unknown mode, unlinked architecture dispatch, override without reason) and their codes: `docs/modules/plan-gate-panel.md`.
 - `stash-unrefused-build-lane` (`_stash_build_reject`): a build on a lane that cannot refuse `git stash` (OI-2588), because `refs/stash` is shared by every worktree of the repository.
 
 The lanes and their failure modes: `docs/core/DISPATCH_RULES.md`.

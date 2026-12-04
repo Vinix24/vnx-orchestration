@@ -394,6 +394,18 @@ def ensure_plan_blocker(state_dir: Path, track_id: str, project_id: str) -> Opti
     return _reconciled(state_dir, project_id, track_id, change)
 
 
+def seed_missing_blocker(state_dir: Path, track_id: str, project_id: str) -> Optional[str]:
+    """P3 rule 2: seed OI-PLAN on an architecture track (also by doubt) with no OI-PLAN row; read and
+    seed under one write lock, so a gate that just passed is never reopened. None: no such architecture track."""
+    with _write_transaction(state_dir) as conn:
+        reading, rows = _locked_reading(conn, track_id, project_id)
+        if reading is None or reading.scope != ARCHITECTURE:
+            return None
+        gate = _seed_in(conn, track_id, project_id, rows)
+    _reconciled(state_dir, project_id, track_id, None)
+    return gate
+
+
 def set_by_hand(
     state_dir: Path, track_id: str, project_id: str, scope: str, *, reason: str,
 ) -> ScopeChange:
