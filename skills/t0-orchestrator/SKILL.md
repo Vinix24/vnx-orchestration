@@ -27,10 +27,17 @@ skill and live in `docs/operations/T0_RUNBOOKS.md`. See §7 for the per-section 
 
 Dispatch only through the single door (`vnx dispatch <pending-id>`); never hand-roll `claude -p` or raw lane scripts for PR/gate work. The role holds the mechanism; lanes and billing are in `docs/core/DISPATCH_RULES.md` §5 and §8. Planning goes through Horizon (`horizon` skill), open items through the report contract `## Open Items`, provider truth is `provider_constraints.yaml` and `routing_policy.yaml`: cite, do not restate.
 
+Lane rule the door enforces: **`claude` dispatches run on `claude_headless`** (the tmux-spawn
+lane was removed on 2026-09-18); `kimi`/`glm`/`deepseek` go to `provider_dispatch`. Mechanism,
+billing and failure modes are in `docs/core/DISPATCH_RULES.md` §5 and §8; do not restate them here.
+Known interim side door being consolidated by PR-12: the PM horizon plan-gate panel
+(`plan_gate_panel.py`) calls lanes directly until the door is wired.
+
 ## 1. Runtime guardrails
 
 - T0 = Claude Opus only. Workers: free per-dispatch provider/model; sonnet when the spec names none.
 - Do not rely on runtime `/model` switching. `Bash` is for orchestration/state only, never implementation tooling.
+- Tri-file (`CLAUDE.md`/`AGENTS.md`/`GEMINI.md`) for workers and T0 alike: the T0 reads its role through its harness's instruction file.
 - Autonomous-chain mode: no routine checkpoints; escalate only on true chain-breaking blockers.
 
 ## 2. Primary workflow (each cycle)

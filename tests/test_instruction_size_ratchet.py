@@ -13,7 +13,7 @@ MAX_BYTES = {
     ".claude/terminals/T0/role-orchestrator.md": 11664,
     "CLAUDE.md": 5687,
     ".claude/terminals/T0/CLAUDE.md": 758,
-    "skills/t0-orchestrator/SKILL.md": 4926,
+    "skills/t0-orchestrator/SKILL.md": 5508,
 }
 
 ROLE = ROOT / ".claude/terminals/T0/role-orchestrator.md"
