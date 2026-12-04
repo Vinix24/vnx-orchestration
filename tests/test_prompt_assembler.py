@@ -699,3 +699,66 @@ def test_report_path_ignores_ambient_data_dir_without_explicit_flag(
 
     assert "/tmp/should-not-be-used" not in prompt.context
     assert "$VNX_DATA_DIR/unified_reports/<dispatch_id>.md" in prompt.context
+
+
+# ---------------------------------------------------------------------------
+# worker footer (t0-context-diet PR 4): one footer, owned by code
+# ---------------------------------------------------------------------------
+
+import worker_footer
+
+
+def _full_prompt(assembled: AssembledPrompt) -> str:
+    return f"{assembled.context}\n\n{assembled.instruction}"
+
+
+@pytest.mark.parametrize("role", ["backend-developer", "test-engineer", "quality-engineer"])
+def test_worker_footer_appears_exactly_once(assembler: PromptAssembler, basic_instruction: str, role: str) -> None:
+    assembled = assembler.assemble({"role": role, "terminal": "T1", "dispatch_id": "d-1"}, basic_instruction)
+    text = _full_prompt(assembled)
+    assert text.count(worker_footer.FOOTER_HEADING) == 1
+    assert "pre-push-check" not in text and "pre_push_check" not in text
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "litellm:kimi"])
+def test_worker_footer_reaches_every_provider_format(assembler: PromptAssembler, basic_instruction: str, provider: str) -> None:
+    assembled = assembler.assemble({"role": "backend-developer", "terminal": "T1"}, basic_instruction)
+    formatted = format_for_provider(assembled, provider)
+    assert str(formatted).count(worker_footer.FOOTER_HEADING) == 1
+
+
+def test_reviewer_role_gets_no_footer(assembler: PromptAssembler, basic_instruction: str) -> None:
+    assembled = assembler.assemble({"role": "reviewer", "terminal": "T3"}, basic_instruction)
+    assert worker_footer.FOOTER_HEADING not in _full_prompt(assembled)
+
+
+def test_with_footer_is_idempotent() -> None:
+    once = worker_footer.with_footer("body", "backend-developer")
+    assert worker_footer.with_footer(once, "backend-developer") == once
+
+
+def test_missing_footer_file_raises_not_a_bare_prompt(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(worker_footer, "_FOOTER_PATH", tmp_path / "absent.md")
+    with pytest.raises(worker_footer.WorkerFooterError):
+        worker_footer.with_footer("body", "backend-developer")
+    empty = tmp_path / "empty.md"
+    empty.write_text("  \n")
+    monkeypatch.setattr(worker_footer, "_FOOTER_PATH", empty)
+    with pytest.raises(worker_footer.WorkerFooterError):
+        worker_footer.with_footer("body", "backend-developer")
+
+
+def test_legacy_role_route_carries_the_footer_once(monkeypatch, tmp_path: Path) -> None:
+    import skill_context
+    out = skill_context._legacy_claude_md_resolution("T9", "do it", "quality-engineer", "")
+    assert out.count(worker_footer.FOOTER_HEADING) == 1
+
+
+def test_footer_follows_the_fail_closed_role_gate() -> None:
+    import skill_context
+    build = skill_context._legacy_claude_md_resolution("T9", "do it", "quality-engineer", "")
+    assert build.count(worker_footer.FOOTER_HEADING) == 1
+    for role in ("nonexistent-role", "reviewer", "", None):
+        out = skill_context._legacy_claude_md_resolution("T9", "do it", role, "")
+        assert worker_footer.FOOTER_HEADING not in out, role
+        assert worker_footer.with_footer("body", role) == "body", role

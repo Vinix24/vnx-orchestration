@@ -60,7 +60,7 @@ def test_r1_no_command_reads_vnx_data_relative_to_cwd():
 
 def test_r1_the_anchor_is_in_use_and_scope_limit_is_stated():
     text = _role()
-    assert text.count(ANCHOR) >= 17
+    assert text.count(ANCHOR) >= 16
     assert "consumer repo without `scripts/`" in text
     assert "VNX_HOME" in text
 

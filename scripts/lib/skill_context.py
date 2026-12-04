@@ -25,6 +25,7 @@ import logging
 from pathlib import Path
 
 import report_body_contract
+from worker_footer import with_footer as _with_worker_footer
 from fail_closed_evidence import (
     FailClosedBlockError,
     with_block as _with_fail_closed_block,
@@ -416,7 +417,9 @@ def _legacy_claude_md_resolution(
     # OI-2318: applied on EVERY return path, not only when a CLAUDE.md was
     # found. Otherwise an assembler failure plus a missing role source would
     # ship a build-role prompt with no block at all.
-    return _with_fail_closed_block(body, role)
+    body = _with_fail_closed_block(body, role)
+    # Same role gate as the block above: is_build_role decides inside with_footer.
+    return _with_worker_footer(body, role)
 
 
 def _resolve_agent_cwd(role: str | None) -> Path | None:

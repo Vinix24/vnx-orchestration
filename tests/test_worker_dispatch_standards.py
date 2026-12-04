@@ -20,15 +20,8 @@ _ROLE_PATH = _PROJECT_ROOT / ".claude" / "terminals" / "T0" / "role-orchestrator
 
 
 def _worker_dispatch_standards_section() -> str:
-    """Return the Worker Dispatch Standards section of the canonical T0 role."""
-    text = _ROLE_PATH.read_text(encoding="utf-8")
-    marker = "## Worker Dispatch Standards"
-    start = text.index(marker)
-    # The section ends at "## Cluster naming convention" (the code-fenced
-    # "## Critical rules" block inside the section is NOT a real heading).
-    end_marker = "## Cluster naming convention"
-    nxt = text.index(end_marker, start + len(marker))
-    return text[start:nxt]
+    """Return the worker footer text: since PR 4 it is owned by code, not by the role."""
+    return (_PROJECT_ROOT / "scripts" / "lib" / "prompts" / "worker_footer.md").read_text(encoding="utf-8")
 
 
 def test_role_file_exists():
@@ -37,7 +30,7 @@ def test_role_file_exists():
 
 def test_marker_syntax_codified_in_worker_dispatch_standards():
     section = _worker_dispatch_standards_section()
-    assert "# noqa:" in section, (
+    assert 'not "# noqa"' in section, (
         "Worker Dispatch Standards must state the noqa rejection so a worker "
         "does not repeat the OI-890 form error."
     )
@@ -49,8 +42,14 @@ def test_marker_syntax_codified_in_worker_dispatch_standards():
 
 def test_critical_rules_footer_present():
     section = _worker_dispatch_standards_section()
-    for required in ("DO NOT add TODO/FIXME", "DO NOT bypass tests with --no-verify"):
+    for required in ("Commit and stop", "# vnx-silent-except: <reason>"):
         assert required in section, f"Critical-rules footer lost: {required!r}"
+
+
+def test_role_points_at_the_footer_file_instead_of_pasting_it():
+    text = _ROLE_PATH.read_text(encoding="utf-8")
+    assert "scripts/lib/prompts/worker_footer.md" in text
+    assert "## Critical rules" not in text
 
 
 def test_full_suite_prohibition_in_critical_rules():
@@ -65,7 +64,7 @@ def test_full_suite_prohibition_in_critical_rules():
     incidents on 2026-08-05 alone (OI-1046).
     """
     section = _worker_dispatch_standards_section()
-    assert "pytest tests/" in section, (
+    assert "full suite" in section, (
         "Critical rules lost the full-suite prohibition (pytest tests/). "
         "Without it, workers run the full suite before their commit and lose "
         "work when the dispatch worktree is reaped."
@@ -103,7 +102,7 @@ def test_commit_order_rule_in_critical_rules():
     entirely, the marker disappears and the test fails.
     """
     section = _worker_dispatch_standards_section()
-    assert "targeted tests" in section and "pre-push-check" in section, (
+    assert "Commit and stop" in section and "direct neighbours" in section, (
         "Critical rules lost the commit-order precondition 'targeted tests' / 'pre-push-check'. "
         "Without it, workers push before committing and uncommitted work is "
         "lost when the worktree is reaped mid-dispatch."

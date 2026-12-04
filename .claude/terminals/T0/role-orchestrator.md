@@ -98,28 +98,7 @@ Cite the code when invoking.
 
 ## Worker Dispatch Standards
 
-The footer below is what every worker dispatch carries; the lane adds it, so do not hand-write it per dispatch:
-
-```
-## Critical rules
-- Address ALL findings/changes — no skips
-- DO NOT add TODO/FIXME — full implementation
-- DO NOT modify .vnx-data/ runtime state directly
-- DO NOT bypass tests with --no-verify
-- DO NOT run the full suite (`pytest tests/`) — test ONLY the files you touched plus their direct neighbours. CI Profile A sweeps the whole tree on every PR except the files listed in `scripts/ci/test_exclusions.txt`; that run is not yours to duplicate. If your change touches one of those files, or the code such a file tests, run that file yourself and report the result
-- Order is: COMMIT → `vnx pre-push-check` green (in this repo: `python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/ci/pre_push_check.py"`; it runs the targeted tests and the CI steps) → PUSH → anything slower. A red check stops the push: fix, commit, run it again. A pushed branch with a red suite is an ordinary PR state; uncommitted work in a reaped worktree is loss
-- Run your targeted pytest with `--junitxml=<report path without .md>.junit.xml -o junit_suite_name=<dispatch_id>` and leave that file beside the report — the receipt counts read it
-- The red run (new tests on the OLD code) goes in the report under a line or heading that STARTS with `Red run` / `Rode run` / `Before the fix` / `Voor de fix` (e.g. `**Red run** on <old sha>:`). Only a run under that label is left out of the receipt's test count; every other failure shown counts (`report_body_contract.RED_RUN_LABELS`)
-- DO NOT abort if first sub-task succeeds — continue with rest
-- After commit: stop. The lane pushes and opens the PR: the PR title is your commit subject and the body your commit body; do not push or open a PR yourself
-- Report and junit go to `.vnx/report/<dispatch-id>.*`, not committed; the lane collects them
-- DO NOT suppress with `# noqa:` — the Lint Patterns gate rejects it. Use a PLAIN marker comment on the line: `# vnx-silent-except: <reason>` (silent except) / `# vnx-atomic-write: <reason>` (non-atomic state write)
-
-## Codex unavailable note
-Codex CLI rate-limited until <date>. Remaining-seat review after fix.
-Codex re-audit OI will be filed per the codex-unavailable template.
-```
-
+The lane adds `scripts/lib/prompts/worker_footer.md` to every worker prompt, so a brief does not repeat it.
 
 ### Cluster naming convention
 
