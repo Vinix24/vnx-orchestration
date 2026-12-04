@@ -336,19 +336,22 @@ def _claim_belongs_to_or_raise(
 
 
 def _repo_root_from_worktree_path(worktree_path: Path) -> Path:
-    """Derive the project root from a standard dispatch-worktree path.
+    """Derive the project root of a dispatch worktree through git (SV-1c).
 
-    ``<root>/.vnx-data/worktrees/dispatch-<safe>`` → ``<root>``.  Worktrees
-    living under ``VNX_BENCH_WORKTREE_ROOT`` carry no structural marker, so
-    their callers must pass ``project_root`` explicitly.
+    Works for a worktree under any root (``VNX_WORKTREE_ROOT``,
+    ``VNX_BENCH_WORKTREE_ROOT``). A path git cannot classify (removed, git
+    unreachable) keeps the repo-default layout answer
+    ``<root>/.vnx-data/worktrees/<name>`` → ``<root>``; anything else raises.
     """
+    import worktree_location  # deferred: keeps config_runtime off module load
+
     resolved = Path(worktree_path).resolve()
-    if resolved.parent.name == "worktrees" and resolved.parent.parent.name == ".vnx-data":
-        return resolved.parent.parent.parent
+    root = worktree_location.repo_root_of_worktree(resolved)
+    if root is not None:
+        return root
     raise WorktreeClaimError(
-        f"cannot derive the project root from worktree path {resolved}; "
-        f"pass project_root explicitly (the worktree may live under "
-        f"VNX_BENCH_WORKTREE_ROOT)"
+        f"cannot derive the project root from worktree path {resolved}: git "
+        f"does not classify it as a linked worktree; pass project_root explicitly"
     )
 
 

@@ -424,6 +424,42 @@ def create_gate_worktree(
     return wt_path.resolve()
 
 
+def _rmtree_fallback_refusal(resolved: Path, root: Path) -> str:
+    """Why the rmtree fallback must keep *resolved*; "" when it may go (SV-1c).
+
+    Only a ``gate-*`` direct child of a discovery root may go, and only on positive
+    evidence (SV-1c r2): no ``.git`` entry at all, or a ``.git`` entry that git places
+    in this project's main checkout. A ``.git`` directory, an unknown owner, another
+    repo, an unresolvable root or any error while checking refuses (keep the tree).
+    """
+    import worktree_location
+    from worktree_discovery import discovery_roots
+
+    if not resolved.name.startswith(_MANAGED_WORKTREE_PREFIX):
+        return f"name does not start with {_MANAGED_WORKTREE_PREFIX!r}"
+    try:
+        roots = discovery_roots(root)
+    except (worktree_location.WorktreeLocationError, OSError) as exc:
+        return f"discovery roots not resolvable: {exc}"
+    if resolved.parent not in roots:
+        return f"not a direct child of a discovery root {[str(r) for r in roots]}"
+    git_entry = resolved / ".git"
+    try:
+        if not os.path.lexists(git_entry):
+            return ""  # a plain leftover directory: git has no claim on it
+        if git_entry.is_dir():
+            return "it holds a .git directory (a repository of its own)"
+        owner = worktree_location.main_checkout_via_git(resolved)
+        main = worktree_location.main_checkout_via_git(root) or root.resolve()
+    except Exception as exc:  # any failure to classify keeps the tree
+        return f"git classification failed: {type(exc).__name__}: {exc}"
+    if owner is None:
+        return "git does not classify it as a linked worktree (owner unknown)"
+    if owner != main:
+        return f"git places it in another repo ({owner})"
+    return ""
+
+
 def remove_gate_worktree(wt_path: Optional[Path], *, project_root: Optional[Path] = None) -> None:
     """Remove a gate worktree. Best-effort + idempotent — never raises.
 
@@ -456,25 +492,9 @@ def remove_gate_worktree(wt_path: Optional[Path], *, project_root: Optional[Path
                 if wt_path.is_symlink():
                     log.warning("refusing rmtree: %s is a symlink", wt_path)
                     return
-                # Verify the STRUCTURE of the actual path being removed — a
-                # managed gate worktree always looks like
-                # ``.vnx-data/worktrees/gate-*`` — rather than reconstructing
-                # an expected root from project_root (which may itself fall
-                # back to a __file__-anchored resolution). All three checks
-                # are plain string comparisons on `resolved`, a function
-                # parameter, never a Path(...) join.
-                grandparent_name = resolved.parent.parent.name
-                parent_name = resolved.parent.name
-                if not (
-                    resolved.name.startswith(_MANAGED_WORKTREE_PREFIX)
-                    and parent_name == "worktrees"
-                    and grandparent_name == ".vnx-data"
-                ):
-                    log.warning(
-                        "refusing rmtree: %s does not match the managed gate-worktree "
-                        "structure ('.vnx-data/worktrees/%s*'); got parent=%r grandparent=%r",
-                        resolved, _MANAGED_WORKTREE_PREFIX, parent_name, grandparent_name,
-                    )
+                refusal = _rmtree_fallback_refusal(resolved, root)
+                if refusal:
+                    log.warning("refusing rmtree: %s: %s", resolved, refusal)
                     return
                 shutil.rmtree(str(resolved), ignore_errors=True)
 

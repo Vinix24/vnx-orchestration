@@ -115,6 +115,47 @@ def repo_root_from_worktree(path: Path) -> Path:
     return Path(out).parent
 
 
+_GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+
+
+def main_checkout_via_git(path: Path) -> Optional[Path]:
+    """Main checkout of the linked worktree rooted at *path*, through git (SV-1c).
+
+    None when git cannot classify *path*: git unreachable or failing (a NUL in *path*, undecodable
+    output), *path* missing, not a worktree root, the main checkout itself, or a bare common dir.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "--path-format=absolute",
+             "--show-toplevel", "--git-dir", "--git-common-dir"],
+            capture_output=True, text=True, timeout=30, check=False, env=env)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    lines = proc.stdout.splitlines()
+    if proc.returncode != 0 or len(lines) != 3:
+        return None
+    top, git_dir, common = (Path(line.strip()).resolve() for line in lines)
+    if top != Path(path).resolve() or git_dir == common or common.name != ".git":
+        return None
+    return common.parent
+
+
+def repo_root_of_worktree(path: Path) -> Optional[Path]:
+    """Main checkout through git; when git cannot classify, the repo-default layout.
+
+    The layout fallback (``<repo>/.vnx-data/worktrees/<name>``) is the answer these callers gave
+    before SV-1c, kept so an unclassifiable path is never treated worse than before.
+    """
+    resolved = Path(path).resolve()
+    main = main_checkout_via_git(resolved)
+    if main is not None:
+        return main
+    if resolved.parent.name == "worktrees" and resolved.parent.parent.name == ".vnx-data":
+        return resolved.parent.parent.parent
+    return None
+
+
 def location_for(repo_root: Path) -> WorktreeLocation:
     """Create and discovery roots of the project that owns ``repo_root``.
 
