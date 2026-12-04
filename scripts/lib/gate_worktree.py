@@ -427,23 +427,35 @@ def create_gate_worktree(
 def _rmtree_fallback_refusal(resolved: Path, root: Path) -> str:
     """Why the rmtree fallback must keep *resolved*; "" when it may go (SV-1c).
 
-    Only a ``gate-*`` direct child of a discovery root that git places in no other
-    repo may go; unresolvable roots refuse (keep the tree).
+    Only a ``gate-*`` direct child of a discovery root may go, and only on positive
+    evidence (SV-1c r2): no ``.git`` entry at all, or a ``.git`` entry that git places
+    in this project's main checkout. A ``.git`` directory, an unknown owner, another
+    repo, an unresolvable root or any error while checking refuses (keep the tree).
     """
+    import worktree_location
     from worktree_discovery import discovery_roots
-    from worktree_location import WorktreeLocationError, main_checkout_via_git
 
     if not resolved.name.startswith(_MANAGED_WORKTREE_PREFIX):
         return f"name does not start with {_MANAGED_WORKTREE_PREFIX!r}"
     try:
         roots = discovery_roots(root)
-    except (WorktreeLocationError, OSError) as exc:
+    except (worktree_location.WorktreeLocationError, OSError) as exc:
         return f"discovery roots not resolvable: {exc}"
     if resolved.parent not in roots:
         return f"not a direct child of a discovery root {[str(r) for r in roots]}"
-    owner = main_checkout_via_git(resolved)
-    main = main_checkout_via_git(root) or root.resolve()
-    if owner is not None and owner != main:
+    git_entry = resolved / ".git"
+    try:
+        if not os.path.lexists(git_entry):
+            return ""  # a plain leftover directory: git has no claim on it
+        if git_entry.is_dir():
+            return "it holds a .git directory (a repository of its own)"
+        owner = worktree_location.main_checkout_via_git(resolved)
+        main = worktree_location.main_checkout_via_git(root) or root.resolve()
+    except Exception as exc:  # any failure to classify keeps the tree
+        return f"git classification failed: {type(exc).__name__}: {exc}"
+    if owner is None:
+        return "git does not classify it as a linked worktree (owner unknown)"
+    if owner != main:
         return f"git places it in another repo ({owner})"
     return ""
 

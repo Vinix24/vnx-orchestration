@@ -162,3 +162,70 @@ def test_rmtree_fallback_keeps_worktree_of_another_repo(repo, tmp_path):
     with _cfg({"VNX_WORKTREE_ROOT": str(root)}):
         refusal = gate_worktree._rmtree_fallback_refusal(gate.resolve(), repo)
     assert "another repo" in refusal
+
+
+# --- SV-1c r2: the fallback deletes only on positive evidence ---------------
+
+_REAL_RUN = subprocess.run
+
+
+def _classify_fails(mode: str):
+    """``git rev-parse --show-toplevel`` raises OSError or exits non-zero; other git runs real."""
+    def fake(args, *a, **kw):
+        if "--show-toplevel" in args:
+            if mode == "oserror":
+                raise OSError("no git")
+            return subprocess.CompletedProcess(args, 128, "", "fatal: classify failed")
+        return _REAL_RUN(args, *a, **kw)
+    return mock.patch.object(worktree_location.subprocess, "run", side_effect=fake)
+
+
+def _gate_with_git_file(root: Path) -> Path:
+    gate = _gate_dir(root)
+    (gate / ".git").write_text("gitdir: /nonexistent/.git/worktrees/x\n")
+    return gate
+
+
+def test_rmtree_fallback_keeps_foreign_main_checkout(repo, tmp_path):
+    root = tmp_path / "scratch" / "wt"
+    root.mkdir(parents=True)
+    gate = _init(root / "gate-codex_gate-1-foreignmain")
+    with _cfg({"VNX_WORKTREE_ROOT": str(root)}):
+        assert gate_worktree._rmtree_fallback_refusal(gate, repo)
+        gate_worktree.remove_gate_worktree(gate, project_root=repo)
+    assert (gate / ".git").is_dir()
+
+
+@pytest.mark.parametrize("mode", ["oserror", "nonzero"])
+def test_rmtree_fallback_keeps_git_file_when_classification_fails(repo, tmp_path, mode):
+    root = tmp_path / "scratch" / "wt"
+    root.mkdir(parents=True)
+    gate = _gate_with_git_file(root)
+    with _cfg({"VNX_WORKTREE_ROOT": str(root)}), _classify_fails(mode):
+        assert gate_worktree._rmtree_fallback_refusal(gate.resolve(), repo)
+        gate_worktree.remove_gate_worktree(gate, project_root=repo)
+    assert (gate / ".git").is_file() and (gate / "marker.txt").exists()
+
+
+def test_rmtree_fallback_keeps_git_file_when_classification_raises(repo, tmp_path):
+    root = tmp_path / "scratch" / "wt"
+    root.mkdir(parents=True)
+    gate = _gate_with_git_file(root)
+    boom = mock.patch.object(worktree_location, "main_checkout_via_git",
+                             side_effect=RuntimeError("unexpected"))
+    with _cfg({"VNX_WORKTREE_ROOT": str(root)}), boom:
+        assert "unexpected" in gate_worktree._rmtree_fallback_refusal(gate.resolve(), repo)
+        gate_worktree.remove_gate_worktree(gate, project_root=repo)
+    assert (gate / "marker.txt").exists()
+
+
+def test_rmtree_fallback_removes_own_linked_worktree_git_refuses(repo, tmp_path):
+    root = tmp_path / "scratch" / "wt"
+    root.mkdir(parents=True)
+    gate = root / "gate-codex_gate-1-own"
+    _git(["worktree", "add", "-q", "--detach", str(gate)], repo)
+    _git(["worktree", "lock", str(gate)], repo)  # a single --force refuses a locked worktree
+    with _cfg({"VNX_WORKTREE_ROOT": str(root)}):
+        assert gate_worktree._rmtree_fallback_refusal(gate.resolve(), repo) == ""
+        gate_worktree.remove_gate_worktree(gate, project_root=repo)
+    assert not gate.exists()
