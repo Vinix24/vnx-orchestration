@@ -3117,7 +3117,7 @@
     },
     {
       "file": "tests/test_sv4_dispatch_tmpdir.py",
-      "line": 50,
+      "line": 34,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "_worker_extra_env"

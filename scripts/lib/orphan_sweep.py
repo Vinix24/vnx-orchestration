@@ -35,7 +35,6 @@ references stay stable.)
    manifests. Delegated to :mod:`crash_recovery_sweep`, which already recovers
    dead-orchestrator orphans (dead_letter promotion + failed receipt) with a
    flood cap, idempotency, and PID liveness.
-4. **dispatch TMPDIRs** (SV-4): see :func:`_sweep_dispatch_tmp`; the evidence per dir is in ``tmp_removed`` / ``tmp_kept``.
 
 **``v3`` dispatches (ADR-045 §7).** One ledger read per run decides every v3
 dispatch (kind 2 and, via ``crash_recovery_sweep``, kind 3); a dispatch with no
@@ -114,8 +113,6 @@ class OrphanSweepResult:
     active_skipped_protected: list = field(default_factory=list)
     active_capped: bool = False
     active_v3: dict = field(default_factory=dict)  # kind 3's v3 counts (ADR-045 §7)
-    tmp_removed: list = field(default_factory=list)  # kind 4, one evidence dict per dir
-    tmp_kept: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -132,19 +129,17 @@ class OrphanSweepResult:
             "active_skipped_protected": list(self.active_skipped_protected),
             "active_v3": {k: list(v) for k, v in self.active_v3.items()},
             "active_capped": self.active_capped,
-            "tmp_removed": list(self.tmp_removed),
-            "tmp_kept": list(self.tmp_kept),
             "errors": list(self.errors),
         }
 
 
 def _load_register_and_receipts(
     state_dir: Path,
-) -> "tuple[set[str] | None, set[str] | None, dict[str, list] | None, dict | str | None, list[dict]]":
+) -> "tuple[set[str] | None, set[str] | None, dict[str, list] | None, list[dict]]":
     """Load one project's register + receipts evidence.
 
     The one place that knows how to turn a state_dir into
-    (known_ids, completed_ids, receipts_index). Returns ``(known_ids, completed_ids, receipts_index, tmp_index, errors)``; ``errors``
+    (known_ids, completed_ids, receipts_index). Returns ``(known_ids, completed_ids, receipts_index, errors)``; ``errors``
     entries use the same ``{"kind": "completed_check", "error": ...}`` shape
     ``sweep()`` appends to ``OrphanSweepResult.errors``.
     """
@@ -169,17 +164,16 @@ def _load_register_and_receipts(
         }
     try:
         import dispatch_outcome_classifier
-        try:
-            receipts_index = tmp_index = dispatch_outcome_classifier.load_receipts_index(state_dir, strict=True)
-        except OSError as exc:  # absent/unreadable: kinds 2/3 keep the old {}, the tmp kind gets the error
-            receipts_index, tmp_index = {}, f"t0_receipts.ndjson unread ({state_dir}): {exc}"
+        receipts_index: "dict[str, list] | None" = (
+            dispatch_outcome_classifier.load_receipts_index(state_dir)
+        )
     except Exception as exc:
-        receipts_index = tmp_index = None
+        receipts_index = None
         errors.append({
             "kind": "completed_check",
             "error": f"t0_receipts.ndjson read failed ({state_dir}): {exc}",
         })
-    return known_ids, completed_ids, receipts_index, tmp_index, errors
+    return known_ids, completed_ids, receipts_index, errors
 # ---------------------------------------------------------------------------
 # Kind 2 — register-derived liveness (OI-1427)
 # ---------------------------------------------------------------------------
@@ -340,7 +334,7 @@ def sweep(
     # dispatches known" (this is exactly how the repo-local, never-populated
     # state directory next to the checkout used to read as a silent, valid
     # zero — OI-1353 follow-up).
-    register_known_ids, register_completed_ids, receipts_index, tmp_receipts_index, load_errors = (
+    register_known_ids, register_completed_ids, receipts_index, load_errors = (
         _load_register_and_receipts(state_dir)
     )
     result.errors.extend(load_errors)
@@ -356,9 +350,6 @@ def sweep(
         ledger=ledger,
         dry_run=dry_run,
     )
-
-    _sweep_dispatch_tmp(root, project_id, result=result, protected=protected,
-                        receipts_index=tmp_receipts_index, dry_run=dry_run)
 
     # ── kind 3: active manifests (delegate to crash_recovery_sweep) ──────────
     active = crash_recovery_sweep.sweep(
@@ -528,55 +519,6 @@ def _sweep_worktree_entry(
         logger.info("orphan_sweep: preserved (marked) dirty worktree %s", entry.name)
     for e in rr.errors:
         result.errors.append({"kind": "worktree", "path": str(entry), "error": e})
-
-
-def _tmp_end_evidence(did: str, receipts_index: "Optional[dict]", age: float) -> "str | None":
-    """Condition 1: an end receipt, or 24 h without one in a READABLE index; None otherwise."""
-    if receipts_index is None:
-        return None
-    if any(classify_event_outcome(r.get("event_type"), r.get("status")) is not None
-           for r in receipts_index.get(did) or []):
-        return "end_receipt"
-    return "older_than_24h_no_receipt" if age > 24 * 3600 else None
-
-
-def _sweep_dispatch_tmp(root, project_id, *, result, protected, receipts_index, dry_run, now=None) -> None:
-    """Kind 4: remove ``<VNX_DISPATCH_TMP_ROOT>/{project}/<id>`` only when it has end evidence, no live
-    or unmeasurable process group, lies inside the tmp root and is no symlink (all four)."""
-    import shutil
-    import time
-    import worktree_location
-    from dispatch_process_registry import live_process_groups
-    try:
-        tmp_root = worktree_location.dispatch_tmp_root(project_id)
-    except Exception as exc:
-        result.errors.append({"kind": "tmp", "error": f"tmp root unresolved: {exc}"})
-        return
-    if tmp_root is None or not tmp_root.is_dir():
-        return
-    # a str receipts_index is the ledger's read error: no end evidence, nothing is removed
-    unread, receipts_index = (receipts_index, None) if isinstance(receipts_index, str) else (None, receipts_index)
-    for entry in sorted(tmp_root.iterdir()):
-        if not re.fullmatch(_DISPATCH_ID, entry.name) or entry.name in protected:
-            continue
-        if unread:  # recorded once, and only when a tmp dir is kept for it
-            result.errors.append({"kind": "tmp", "error": f"{unread}; tmp dirs kept"})
-            unread = None
-        ev = {"path": str(entry), "dispatch_id": entry.name, "symlink": entry.is_symlink(),
-              "inside_tmp_root": os.path.dirname(os.path.realpath(entry)) == os.path.realpath(tmp_root)}
-        try:
-            ev["end"] = _tmp_end_evidence(entry.name, receipts_index, (now or time.time()) - entry.lstat().st_mtime)
-            live = live_process_groups(entry.name, repo_root=root)
-            ev["process_groups"] = "none_live" if not live else f"{live.alive} {live.unknown} {live.unmeasurable}"
-            if ev["symlink"] or not ev["inside_tmp_root"] or not ev["end"] or live or not entry.is_dir():
-                result.tmp_kept.append(ev)
-                continue
-            if not dry_run:
-                shutil.rmtree(entry)
-        except Exception as exc:
-            result.errors.append({"kind": "tmp", "path": str(entry), "error": str(exc)})
-            continue
-        result.tmp_removed.append(ev)
 
 
 def _absorb_active(result: "OrphanSweepResult", active) -> None:

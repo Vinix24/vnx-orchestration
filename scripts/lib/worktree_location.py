@@ -7,7 +7,6 @@ documented default, a readable key gives its value, an unreadable configuration 
 """
 from __future__ import annotations
 
-import logging
 import os
 import subprocess
 from dataclasses import dataclass
@@ -86,12 +85,6 @@ def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocat
     return WorktreeLocation(create_root=create, discovery_roots=tuple(roots))
 
 
-def dispatch_tmp_root(project_id: str) -> Optional[Path]:
-    """The project's dispatch-tmp root, or None when VNX_DISPATCH_TMP_ROOT is unset."""
-    raw = _read_key(DISPATCH_TMP_ROOT_KEY)
-    return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) if raw else None
-
-
 def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
     """Per-dispatch TMPDIR path, or None when VNX_DISPATCH_TMP_ROOT is unset (inherit TMPDIR)."""
     raw = _read_key(DISPATCH_TMP_ROOT_KEY)
@@ -122,26 +115,6 @@ def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dic
     if tmp.is_symlink() or not tmp.is_dir():
         raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is not a plain directory")
     return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
-
-
-def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path], *, repo_root: Path) -> None:
-    """Remove the dispatch TMPDIR at its close (project stamped from ``state_dir``, as the spawn did).
-    A live, unknown or unmeasurable process group or a failure keeps it, as a WARNING: orphan_sweep retries."""
-    import shutil
-    try:
-        import provider_switch
-        from dispatch_process_registry import live_process_groups
-        stamps = provider_switch.worker_env_stamps(dispatch_id, state_dir=state_dir)
-        tmp = _own_tmp(dispatch_id, stamps.get(provider_switch.PROJECT_ENV))
-        if tmp is not None and tmp.is_symlink():
-            raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is a symlink, not removed")
-        if tmp is not None and tmp.is_dir():
-            live = live_process_groups(dispatch_id, repo_root=repo_root)  # dead groups only is falsy
-            if live:
-                raise WorktreeLocationError(REASON_UNREADABLE, f"process group live or unmeasurable: {live}")
-            shutil.rmtree(tmp)
-    except Exception as exc:  # vnx-silent-except: cleanup must not fail a governed dispatch; the sweep retries
-        logging.getLogger(__name__).warning("dispatch tmp dir not removed for %s: %s", dispatch_id, exc)
 
 
 def worktree_dir_for_override(override_root: str, dirname: str) -> Path:
