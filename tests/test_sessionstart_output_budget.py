@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,7 @@ _CLEAR = ("VNX_DATA_DIR", "VNX_STATE_DIR", "VNX_DATA_DIR_EXPLICIT", "VNX_PROJECT
           "VNX_CURRENT_DISPATCH_ID")
 
 
-def _run(tmp_path: Path, monkeypatch, *, open_items: int = 0) -> str:
+def _run(tmp_path: Path, monkeypatch, *, open_items: int = 0, hook: Path = HOOK, home: Path = None) -> str:
     t0 = tmp_path / "project" / ".claude" / "terminals" / "T0"
     t0.mkdir(parents=True)
     (tmp_path / "project" / ".vnx").mkdir()
@@ -37,7 +38,8 @@ def _run(tmp_path: Path, monkeypatch, *, open_items: int = 0) -> str:
         items = [{"id": f"OI-{i}", "status": "open", "severity": "blocker" if i % 2 else "warn",
                   "title": f"title {i} " + "long words " * 40} for i in range(open_items)]
         (state / "open_items.json").write_text(json.dumps({"items": items}), encoding="utf-8")
-    r = subprocess.run(["bash", str(HOOK)], capture_output=True, text=True, cwd=str(t0), env={**os.environ},
+    env = {**os.environ, **({"HOME": str(home)} if home else {})}
+    r = subprocess.run(["bash", str(hook)], capture_output=True, text=True, cwd=str(t0), env=env,
                        stdin=subprocess.DEVNULL, timeout=60)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
@@ -79,3 +81,56 @@ def test_an_unmeasured_input_still_says_so(tmp_path, monkeypatch):
     assert "PRODUCER FRESHNESS UNAVAILABLE" in ctx or "Producer freshness" in ctx
     assert "STATE FRESHNESS" in ctx
 
+
+
+# ── copy blocks are never reflowed or cut ───────────────────────────────────
+
+def _inbox_with_block(monkeypatch, block: str) -> str:
+    import operator_queue as oq
+    import sessionstart_t0_probe as probe
+    summary = {"status": "ok", "reason": None, "open_total": 1, "more": 0, "generated_at": "2026-12-04T00:00:00Z",
+               "points": [{"asked_at": "2026-12-03T00:00:00Z", "presented": 0,
+                           "vraag": "a question  with   spaced words", "kopieerblok": block}]}
+    monkeypatch.setattr(oq, "read_inbox_summary",
+                        lambda project_id, state_dir=None: {"freshness": "current", "reason": None, "summary": summary})
+    monkeypatch.setattr(vnx_paths, "project_id_from_state_dir", lambda p: "p")
+    return probe.inbox_text("/tmp/state")
+
+
+def test_a_two_line_copy_block_keeps_both_lines_in_order(monkeypatch):
+    out = _inbox_with_block(monkeypatch, "vnx promote  A --x\nvnx grant B")
+    lines = out.split("\n")
+    assert lines[-2:] == ["vnx promote  A --x", "vnx grant B"]
+    assert "a question with spaced words" in out  # the question text is still clipped and reflowed
+
+
+def test_an_over_long_copy_block_becomes_a_pointer_never_a_cut_block(monkeypatch):
+    block = "\n".join(f"vnx promote item-{i}" for i in range(20))
+    out = _inbox_with_block(monkeypatch, block)
+    assert "copy block: 20 lines, see vnx inbox --present" in out
+    assert "vnx promote item-0" not in out
+
+
+def test_an_over_long_single_line_copy_block_becomes_a_pointer(monkeypatch):
+    out = _inbox_with_block(monkeypatch, "vnx promote " + "x" * 700)
+    assert "copy block: 1 lines, see vnx inbox --present" in out and "xxxx" not in out
+
+
+# ── the playbook body: exactly once, or missing and said so ─────────────────
+
+def test_the_playbook_body_appears_exactly_once_when_it_resolves(tmp_path, monkeypatch):
+    ctx = _run(tmp_path, monkeypatch, open_items=1)
+    assert "T0 PLAYBOOK SOURCE MISSING" not in ctx
+    assert ctx.count("\n# T0 Orchestrator\n") == 1
+
+
+def test_a_missing_playbook_prints_the_missing_line_and_no_body(tmp_path, monkeypatch):
+    # A fabric copy without skills/ and an empty HOME: every resolver step comes up empty.
+    fab = tmp_path / "fab"
+    shutil.copytree(REPO / "scripts", fab / "scripts", ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".venv"))
+    (fab / "hooks").mkdir()
+    shutil.copy2(HOOK, fab / "hooks" / "sessionstart.sh")
+    (tmp_path / "home").mkdir()
+    ctx = _run(tmp_path, monkeypatch, open_items=1, hook=fab / "hooks" / "sessionstart.sh", home=tmp_path / "home")
+    assert "T0 PLAYBOOK SOURCE MISSING" in ctx
+    assert ctx.count("\n# T0 Orchestrator\n") == 0

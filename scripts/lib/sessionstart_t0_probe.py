@@ -53,6 +53,18 @@ def _clip(text: Any) -> str:
     return text if len(text) <= _INBOX_LINE else text[: _INBOX_LINE - 1] + "…"
 
 
+_COPY_BLOCK_MAX_LINES = 6
+_COPY_BLOCK_MAX_BYTES = 600
+
+
+def _copy_block_lines(block: str) -> list:
+    """A copy block is run as typed, so it is printed exactly or not at all: never reflowed, never cut."""
+    block_lines = block.splitlines()
+    if len(block_lines) > _COPY_BLOCK_MAX_LINES or len(block.encode("utf-8")) > _COPY_BLOCK_MAX_BYTES:
+        return [f"    copy block: {len(block_lines)} lines, see vnx inbox --present"]
+    return ["    copy block:", *block_lines]
+
+
 def _unknown(reason: str, extra: str = "") -> str:
     return f"operator inbox: could not be read ({reason}); NOT the same as no open questions{extra}"
 
@@ -89,7 +101,7 @@ def inbox_text(state_dir: str) -> str:
             age = _age(int((now - oq.parse_ts(p["asked_at"])).total_seconds()))
             lines.append(f"  [{age}, presented {p['presented']}x] {_clip(p['vraag'])}")
             if p.get("kopieerblok"):
-                lines.append(f"    {_clip(p['kopieerblok'])}")
+                lines.extend(_copy_block_lines(str(p["kopieerblok"])))
         if len(points) > _INBOX_POINTS:
             # The header count is taken before the cut; the rest is one `vnx inbox` away.
             lines.append(f"  (+{len(points) - _INBOX_POINTS} more in the summary)")
