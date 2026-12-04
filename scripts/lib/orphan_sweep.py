@@ -8,7 +8,7 @@ objects persist forever. (The tmux session kinds 1 and 1b were removed with the
 tmux-spawn lane; the kind numbers below are kept so ledger and report
 references stay stable.)
 
-2. **git worktrees** ``<repo>/.vnx-data/worktrees/dispatch-<dispatch_id>`` — every
+2. **git worktrees** ``<discovery root>/dispatch-<dispatch_id>`` — every
    lane's ephemeral trees (headless ``claude -p`` and the provider lanes all
    allocate through the same ``dispatch_worktree_isolation.
    create_dispatch_worktree``). An orphan is a worktree whose dispatch is not
@@ -63,6 +63,7 @@ from ledger_attempt_state import (KIND_ENDED, KIND_LIVE, KIND_UNKNOWN, LEDGER_FI
                                   AttemptVerdict, attempt_verdict, read_ledger)
 
 from event_outcome_semantics import classify_event_outcome
+from worktree_discovery import WorktreeLocationError, delete_refusal, discovery_roots, worktree_dirs
 
 logger = logging.getLogger(__name__)
 
@@ -254,7 +255,7 @@ def sweep(
     """Clean/mark orphaned teardown leftovers across its two kinds (worktrees, active manifests).
 
     Args:
-        repo_root:          Main repo root whose ``.vnx-data/worktrees/`` holds
+        repo_root:          Main repo root whose discovery roots hold
                             the dispatch worktrees (defaults to the resolved
                             project root).
         data_dir:           ``.vnx-data`` directory for the register/receipts
@@ -266,7 +267,7 @@ def sweep(
                             (``~/.vnx-data/<project_id>``), never a
                             repo-local ``.vnx-data/``. Worktrees (kind 2)
                             live under ``repo_root`` regardless of this value
-                            — ``worktrees_dir`` below is always derived from
+                            — the worktree roots are always derived from
                             ``repo_root``, never from ``data_dir``.
         state_dir:          Runtime state dir for the register/receipts reads
                             and crash-recovery. An explicit value always wins.
@@ -314,7 +315,6 @@ def sweep(
         result.errors.append({"kind": "data_dir_resolution", "error": central_resolve_error})
         logger.warning("orphan_sweep: %s", central_resolve_error)
     protected: set[str] = {current_dispatch_id} if current_dispatch_id else set()
-    worktrees_dir = root / ".vnx-data" / "worktrees"
 
     # ── the ledger, read once for the whole run (ADR-045 §7) ────────────────
     ledger = _LedgerView(state_dir, project_id)
@@ -341,7 +341,7 @@ def sweep(
 
     # ── kind 2: worktrees whose dispatch is not provably in flight ───────────
     _sweep_orphan_worktrees(
-        worktrees_dir,
+        root,
         result=result,
         protected=protected,
         register_known_ids=register_known_ids,
@@ -401,8 +401,21 @@ def _log_sweep_summary(result: "OrphanSweepResult") -> None:
     )
 
 
+def _guarded_reap(reap, repo_root: Path):
+    """``reap`` that first re-runs the SV-3b location checks, right before the removal."""
+    from tmux_worktree import ReapResult
+
+    def reap_fn(handle, classification):
+        refusal = delete_refusal(handle.path, repo_root)
+        if refusal:
+            return ReapResult(removed=False, errors=[f"kept: {refusal}"])
+        return reap(handle, classification)
+
+    return reap_fn
+
+
 def _sweep_orphan_worktrees(
-    worktrees_dir: Path,
+    repo_root: Path,
     *,
     result: "OrphanSweepResult",
     protected: "set[str]",
@@ -414,29 +427,37 @@ def _sweep_orphan_worktrees(
 ) -> None:
     """Kind 2 — worktrees whose dispatch is not provably in flight (see the module docstring).
 
-    Walks ``<repo>/.vnx-data/worktrees/dispatch-<id>`` and hands every
+    Walks ``dispatch-<id>`` in every discovery root of *repo_root* (SV-3b) and hands every
     well-formed entry to :func:`_sweep_worktree_entry`. An entry that is not a
     directory or whose name is not a dispatch id is not a worktree of ours and
-    is skipped silently. ``tmux_worktree`` is imported only here and only when
-    the worktrees directory actually exists, so a run on a checkout without one
-    never pays for the import.
+    is skipped silently. One that is a symlink, resolves outside the roots or is
+    absent from ``git worktree list`` is kept and recorded in ``errors``; the
+    same checks run again right before the reap. Unresolvable roots are recorded
+    and nothing is reaped.
     """
-    if not worktrees_dir.is_dir():
+    try:
+        entries = worktree_dirs(discovery_roots(repo_root))
+    except (WorktreeLocationError, OSError) as exc:
+        result.errors.append({"kind": "worktree_location", "error": str(exc)})
+        return
+    if not entries:
         return
     from tmux_worktree import WorktreeHandle, classify_path, reap
 
-    for entry in sorted(worktrees_dir.iterdir()):
-        if not entry.is_dir():
-            continue
+    for entry in entries:
         m = _WORKTREE_DIR_RE.match(entry.name)
         if not m:
+            continue
+        refusal = delete_refusal(entry, repo_root)
+        if refusal:
+            result.errors.append({"kind": "worktree", "path": str(entry), "error": f"kept: {refusal}"})
             continue
         _sweep_worktree_entry(
             entry, m.group("id"),
             result=result,
             handle_cls=WorktreeHandle,
             classify=classify_path,
-            reap_fn=reap,
+            reap_fn=_guarded_reap(reap, repo_root),
             protected=protected,
             register_known_ids=register_known_ids,
             register_completed_ids=register_completed_ids,
@@ -544,7 +565,7 @@ def _resolve_central_paths(repo_root: Path) -> "tuple[Path, Path, str | None]":
     (``vnx_paths.resolve_paths()["VNX_DATA_DIR"]``, typically
     ``~/.vnx-data/<project_id>``), never in a repo-local ``.vnx-data/``.
     That repo-local directory holds only this repo's own dispatch
-    WORKTREES — see ``worktrees_dir`` in :func:`sweep`, which is deliberately
+    WORKTREES — see :func:`_sweep_orphan_worktrees`, whose roots are deliberately
     derived from ``repo_root`` directly and never passes through here.
 
     Measured on main 4b7d7b2f (OI-1353 follow-up): invoking this module

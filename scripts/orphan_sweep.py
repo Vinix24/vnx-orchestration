@@ -6,7 +6,7 @@ crash, or from a deliberately enabled supervisor tick, to clean/mark the two
 kinds of objects in-process teardown would have removed but a killed wrapper
 left behind:
 
-  * worktrees ``<repo>/.vnx-data/worktrees/dispatch-<id>`` whose dispatch is not
+  * worktrees ``<discovery root>/dispatch-<id>`` whose dispatch is not
     provably in flight (dirty worktrees are LOCKED/marked, never deleted),
   * ``dispatches/active/<id>/manifest.json`` entries whose orchestrator is gone
     (delegated to crash_recovery_sweep).
@@ -101,7 +101,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--repo-root",
         default=None,
-        help="Main repo root (worktrees live under <root>/.vnx-data/worktrees; "
+        help="Main repo root (worktrees live under its worktree discovery roots; "
              "default: resolved project root).",
     )
     parser.add_argument(

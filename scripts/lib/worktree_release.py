@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from worktree_discovery import delete_refusal
+
 logger = logging.getLogger(__name__)
 
 # ── release-specific classification ──────────────────────────────────────
@@ -482,6 +484,14 @@ def _remove_worktree(repo_root: Path, wt_path: str) -> tuple[bool, str]:
 
 # ── main orchestrator ─────────────────────────────────────────────────────
 
+def _kept_by_location(root: Path, wt_path: str, entry: ReleaseEntry) -> bool:
+    """SV-3b: True, with entry.error naming why, when no cleaner may delete *wt_path*."""
+    refusal = delete_refusal(wt_path, root)
+    if refusal:
+        entry.error = f"kept: {refusal}"
+    return bool(refusal)
+
+
 def release_locked_worktrees(
     *,
     repo_root: Path | None = None,
@@ -547,8 +557,9 @@ def release_locked_worktrees(
                 report.entries.append(entry)
                 continue
 
-        # 3. Unlock + remove (detached/unreachable/error skip removal above)
-        if dry_run:
+        # 3. Unlock + remove (detached/unreachable/error skip removal above),
+        # only past the SV-3b location checks; a kept tree is neither unlocked nor removed.
+        if _kept_by_location(root, wt_path, entry) or dry_run:
             entry.removed = False  # Would remove
         else:
             unlocked = _unlock_worktree(root, wt_path)

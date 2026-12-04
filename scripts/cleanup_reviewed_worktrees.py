@@ -34,7 +34,7 @@ checked out an EXISTING branch (often naming a different dispatch id) instead
 of its own. Both are the right call at teardown time: reaping a dirty tree
 risks losing work. But nothing ever performs the second half — releasing the
 worktree once whatever it was preserved for has actually shipped. Measured
-17 august 2026 on this Mac: 32 of 61 ``.vnx-data/worktrees/dispatch-*``
+17 august 2026 on this Mac: 32 of 61 ``dispatch-*``
 worktrees sit locked this way, three of them freed by hand overnight
 16/17-08 (dispatch-D-e6712386, dispatch-D-0c729d74, dispatch-D-06334377)
 because nothing else does it.
@@ -540,6 +540,10 @@ def _unlock_for_removal(repo_root: Path, path: Path):
     return hook
 
 
+class _LocationRefused(OSError):
+    """The SV-3b location checks refused the removal right before ``git worktree remove``."""
+
+
 def remove_candidate(
     repo_root: Path,
     wt: Candidate,
@@ -563,14 +567,24 @@ def remove_candidate(
     guard re-runs it under the repository lock, so work written after the
     salvage refuses the removal instead of riding along.
     """
+    from worktree_discovery import delete_refusal
+    from worktree_inventory import _bench_worktree_root
     from worktree_removal_guard import guarded_remove
 
+    extra_roots = [root for root in (_bench_worktree_root(),) if root is not None]
+    refusal = delete_refusal(wt.path, repo_root, extra_roots)
+    if refusal:
+        return ReleaseResult(False, refusal.split(":", 1)[0], refusal, [])
     unlocked = False
 
     def before_remove(label: str) -> None:
         nonlocal unlocked
-        _unlock_for_removal(repo_root, wt.path)(label)
-        unlocked = True
+        again = delete_refusal(wt.path, repo_root, extra_roots)  # SV-3b, under the repository lock
+        if again:
+            raise _LocationRefused(again)
+        if wt.lock_reason is not None:
+            _unlock_for_removal(repo_root, wt.path)(label)
+            unlocked = True
 
     try:
         result = guarded_remove(
@@ -579,9 +593,11 @@ def remove_candidate(
             dispatch_id=wt.dispatch_dir_id or "",
             repo_root=repo_root,
             dry_run=dry_run,
-            before_remove=before_remove if wt.lock_reason is not None else None,
+            before_remove=before_remove,
             dirty_proof=dirty_proof,
         )
+    except _LocationRefused as exc:  # a tree outside the roots or the git list is kept
+        return ReleaseResult(False, str(exc).split(":", 1)[0], str(exc), [])
     except OSError as exc:  # an unlock the guard could not do never removes
         return ReleaseResult(False, REASON_UNLOCK_FAILED, str(exc), [str(exc)])
     errors: list[str] = []
@@ -749,7 +765,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--repo-root", type=Path, required=True,
-        help="de checkout van het project waarvan .vnx-data/worktrees wordt opgeruimd (verplicht)",
+        help="de checkout van het project waarvan de worktree-vindroots worden opgeruimd (verplicht)",
     )
     parser.add_argument(
         "--only",

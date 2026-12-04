@@ -413,7 +413,7 @@ def test_release_dry_run_no_changes(tmp_path):
     local = _init_git_repo_with_origin(tmp_path)
 
     # Create a locked worktree with uncommitted changes
-    wt = tmp_path / "release-dry-wt"
+    wt = local / ".vnx-data" / "worktrees" / "release-dry-wt"
     _make_worktree(local, "feature/release-dry-1", wt)
     (wt / "data.txt").write_text("precious data\n")
     _lock_worktree(local, str(wt))
@@ -440,7 +440,7 @@ def test_release_apply_clean(tmp_path):
     """Apply release removes a locked clean worktree."""
     local = _init_git_repo_with_origin(tmp_path)
 
-    wt = tmp_path / "release-clean-wt"
+    wt = local / ".vnx-data" / "worktrees" / "release-clean-wt"
     _make_worktree(local, "feature/release-clean-1", wt)
     _lock_worktree(local, str(wt))
 
@@ -464,7 +464,7 @@ def test_release_apply_committable_rescues_then_removes(tmp_path):
     """Apply release rescues committable work, then removes the worktree."""
     local = _init_git_repo_with_origin(tmp_path)
 
-    wt = tmp_path / "release-committable-wt"
+    wt = local / ".vnx-data" / "worktrees" / "release-committable-wt"
     _make_worktree(local, "feature/release-comm-1", wt)
     (wt / "vital.txt").write_text("vital data\n")
     _lock_worktree(local, str(wt))
@@ -493,7 +493,7 @@ def test_release_apply_unpushed_rescues_then_removes(tmp_path):
     """Apply release pushes unpushed commits, then removes the worktree."""
     local = _init_git_repo_with_origin(tmp_path)
 
-    wt = tmp_path / "release-unpushed-wt"
+    wt = local / ".vnx-data" / "worktrees" / "release-unpushed-wt"
     _make_worktree(local, "feature/release-unp-1", wt)
     (wt / "work.txt").write_text("pushed work\n")
     subprocess.run(
@@ -622,7 +622,7 @@ def test_release_apply_clean_records_branch_deleted(tmp_path):
     branch was (or was not) deleted. This pins that the outcome is recorded.
     """
     local = _init_git_repo_with_origin(tmp_path)
-    wt = tmp_path / "branch-deleted-wt"
+    wt = local / ".vnx-data" / "worktrees" / "branch-deleted-wt"
     _make_worktree(local, "feature/branch-del-1", wt)
     _lock_worktree(local, str(wt))
 
@@ -657,7 +657,7 @@ def test_release_apply_branch_delete_failure_is_visible(tmp_path, monkeypatch):
     import worktree_release as mod
 
     local = _init_git_repo_with_origin(tmp_path)
-    wt = tmp_path / "partial-wt"
+    wt = local / ".vnx-data" / "worktrees" / "partial-wt"
     _make_worktree(local, "feature/partial-1", wt)
     _lock_worktree(local, str(wt))
 
