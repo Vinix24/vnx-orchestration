@@ -10,7 +10,11 @@ Runs as its own pull-request-only step in the ``Lint Patterns`` job, with
 1. a PR that is no release PR (rule 3) changes ``CHANGELOG.md`` at all: the
    file at the head is byte-identical to the merge base, blank lines, the
    lines above the first heading and every released section included, except
-   for the lines rule 4 lets a listed PR insert.  Each changed section is
+   for the lines rule 4 lets a listed PR insert.  One exception: a line in a
+   released ``## [<version>]`` section may change when it is a pure
+   neutral-name replacement of the base line at the same position (see
+   ``is_neutral_replacement``), and only while the released sections keep
+   their order.  Each changed section is
    named; a new ``## [Unreleased]`` line gets the fragment path;
 2. a path the PR adds or changes under ``changelog.d/`` is an invalid
    fragment, a symlink, or no fragment name at all; or the PR removes
@@ -75,6 +79,14 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _NUMBERED_ITEM_RE = re.compile(r"\d+[.)]\s")
 _LIST_MARKER_RE = re.compile(r"[-*+](?:[ \t]|$)")
 _BREAK_OR_UNDERLINE_RE = re.compile(r"(?:[-*_](?:[ \t]*[-*_]){2,}|=+)[ \t]*$")
+
+NEUTRAL_NAMES = frozenset(
+    [f"client-{c}" for c in "abcdefg"]
+    + [f"Client {c}" for c in "ABCDEFG"]
+    + [f"client {c}" for c in "ABCDEFG"]
+    + [".claude-account-b", "claude-account-b", "account-b", "/Users/x"]
+)
+_SPAN_RE = re.compile(r"[A-Za-z0-9._/-]+(?: [A-Za-z0-9._/-]+)?")
 
 Entries = Dict[str, Tuple[str, str, str]]
 
@@ -191,6 +203,85 @@ def changed_sections(base_lines: List[str], head_lines: List[str],
         for index in range(j1, j2):
             sections.setdefault(head_names[index], []).append(f"+{head_lines[index]}")
     return list(sections.items())
+
+
+def is_neutral_replacement(base_line: str, head_line: str) -> bool:
+    """True when *head_line* is *base_line* with one or more spans each replaced
+    by a neutral name.  A span is one run of ``[A-Za-z0-9._/-]`` or two such
+    runs joined by one space; it is not empty and not itself a neutral name."""
+    if base_line == head_line:
+        return False
+    seen, stack = set(), [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        if i == len(base_line) or j == len(head_line):
+            if i == len(base_line) and j == len(head_line):
+                return True
+            continue
+        if base_line[i] == head_line[j]:
+            stack.append((i + 1, j + 1))
+        names = [n for n in NEUTRAL_NAMES if head_line.startswith(n, j)]
+        if not names:
+            continue
+        for end in range(i + 1, len(base_line) + 1):
+            span = base_line[i:end]
+            if not _SPAN_RE.fullmatch(span):
+                if not re.fullmatch(r"[A-Za-z0-9._/ -]*", span):
+                    break
+                continue
+            if span in NEUTRAL_NAMES:
+                continue
+            stack.extend((end, j + len(n)) for n in names)
+    return False
+
+
+def _released_sections(lines: List[str]) -> Dict[str, Optional[List[str]]]:
+    """Each released ``## [<version>]`` section by its heading line; None when
+    the heading occurs more than once."""
+    sections: Dict[str, Optional[List[str]]] = {}
+    current: Optional[List[str]] = None
+    for line in lines:
+        if line.startswith("## "):
+            parsed = cf.parse_heading(line)
+            current = None
+            if parsed and parsed[0] != "Unreleased":
+                current = [line]
+                sections[line] = None if line in sections else current
+        elif current is not None:
+            current.append(line)
+    return sections
+
+
+def _only_neutral_replacements(base_sec: Optional[List[str]], head_sec: Optional[List[str]]) -> bool:
+    if base_sec is None or head_sec is None or len(base_sec) != len(head_sec):
+        return False
+    return all(b == h or is_neutral_replacement(b, h) for b, h in zip(base_sec, head_sec))
+
+
+def _released_headings(lines: List[str]) -> List[str]:
+    return [ln for ln in lines if ln.startswith("## ")
+            and (p := cf.parse_heading(ln)) and p[0] != "Unreleased"]
+
+
+def changed_released_sections(base_lines: List[str], head_lines: List[str]) -> List[Tuple[str, List[str]]]:
+    """``changed_sections`` without the released sections that change only by
+    pure neutral-name replacements (the one exception to rule 1).  The
+    exception holds only when the released headings keep their order in base
+    and head; otherwise every change is reported."""
+    if _released_headings(base_lines) != _released_headings(head_lines):
+        return changed_sections(base_lines, head_lines)
+    base_secs, head_secs = _released_sections(base_lines), _released_sections(head_lines)
+    kept = []
+    for where, diff in changed_sections(base_lines, head_lines):
+        heading = where[len("under '"):-1] if where.startswith("under '## ") else None
+        if heading in base_secs and heading in head_secs and _only_neutral_replacements(
+                base_secs[heading], head_secs[heading]):
+            continue
+        kept.append((where, diff))
+    return kept
 
 
 # ---------------------------------------------------------------------------
@@ -381,8 +472,8 @@ def _check_unchanged(repo: Path, base: str, base_cl: Optional[str], head_cl: Opt
         return lost + _change_violations(changed_sections(base_lines, head_lines)), []
     (base_start, base_end), (head_start, head_end) = base_bounds, head_bounds
     violations = _change_violations(
-        changed_sections(base_lines[: base_start + 1], head_lines[: head_start + 1])
-        + changed_sections(base_lines[base_end:], head_lines[head_end:])
+        changed_released_sections(base_lines[: base_start + 1], head_lines[: head_start + 1])
+        + changed_released_sections(base_lines[base_end:], head_lines[head_end:])
     )
     bodies = (base_lines[base_start + 1 : base_end], head_lines[head_start + 1 : head_end])
     body_violations, notes = _check_unreleased(repo, base, (base_cl, head_cl), bodies, pr)
