@@ -105,11 +105,11 @@ could be dispatched and merged with its plan gate never passing (build-before-pl
 see the failure mode below). ADR-030 enforces the gate at the points that matter,
 sharing one read-only check (`scripts/lib/plan_gate_enforcement.py`), rolled out
 advisory-first via `VNX_PLAN_GATE_ENFORCE` (`off | advisory | required`, default
-`advisory`; operator override `VNX_OVERRIDE_PLAN_GATE=1`, audited):
+`advisory`; operator override `VNX_OVERRIDE_PLAN_GATE=1` with `VNX_OVERRIDE_PLAN_GATE_REASON`, audited):
 
 - **Dispatch door** (`dispatch_cli._check_track_link_verdict`) — a track-linked
   dispatch whose plan gate is unresolved gets a WARN (`advisory`) or a blocking
-  reject (`required`). Shipped.
+  reject (`required`). Shipped. P3 rules and codes: `docs/modules/plan-gate-panel.md`.
 - **Merge gate** — the second chokepoint (a PR whose linked track's plan gate is
   unresolved). In progress; see ADR-030.
 

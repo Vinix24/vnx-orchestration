@@ -190,6 +190,7 @@ class TestDoorEnforcement:
     def test_required_override_warns_not_blocks(self, tmp_path, monkeypatch):
         monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
         monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE", "1")
+        monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE_REASON", "operator-approved exception")
         state = tmp_path / "state"
         _make_db(state, tracks={"t": "active"}, plan_blockers={"t": False})
         v = _check_track_link_verdict(_spec("t"), state_dir=state)

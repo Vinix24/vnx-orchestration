@@ -23,13 +23,14 @@ def test_required_refuses_evidence(tmp_path, monkeypatch, evidence):
 
 
 @pytest.mark.parametrize("override", ["0", "1"])
-def test_unknown_mode_refuses(tmp_path, monkeypatch, override):
+def test_unknown_mode_reads_as_required(tmp_path, monkeypatch, override):
+    """P3 rule 4: an unknown mode is required, not a blanket refusal; a light track only warns."""
     monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "bogus")
     monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE", override)
     _make_db(tmp_path, tracks={"t": "active"})
     verdict = door._check_track_link_verdict(_spec("t"), state_dir=tmp_path)
     assert verdict is not None
-    assert verdict.code == "plan_gate_mode_unknown" and verdict.severity == "blocking"
+    assert verdict.code == "plan_gate_enforce_unknown" and verdict.severity == "warn"
     assert "bogus" in verdict.message and "VNX_PLAN_GATE_ENFORCE" in verdict.message
 
 
@@ -39,6 +40,7 @@ def test_unknown_mode_refuses(tmp_path, monkeypatch, override):
 def test_evidence_matrix(tmp_path, monkeypatch, mode, override, evidence):
     monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", mode)
     monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE", "1" if override else "0")
+    monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE_REASON", "measured exception")
     if evidence != "db":
         _make_db(tmp_path, tracks={"t": "active"}, with_open_items=evidence != "schema")
     def read(*args):
@@ -51,18 +53,22 @@ def test_evidence_matrix(tmp_path, monkeypatch, mode, override, evidence):
     verdict = door._check_track_link_verdict(_spec("t"), state_dir=tmp_path, waived_guarantees=waived)
     code = ("plan_gate_evidence_unreadable" if evidence in ("db", "read") else
             "plan-gate-unresolved" if evidence == "unresolved" else "plan_gate_evidence_unsupported")
-    if mode == "required" and evidence != "passed":
+    override_rows = [r for r in waived if r["key"] == "VNX_OVERRIDE_PLAN_GATE"]
+    if mode == "off" or evidence == "passed":
+        expected = "tracks-db-unavailable" if evidence == "db" and mode == "off" else None
+        assert (verdict.code if verdict else None) == expected
+        assert verdict is None or verdict.severity == "warn"
+        assert not override_rows
+    elif mode == "required":
         assert (verdict.code, verdict.severity) == (code, "warn" if override else "blocking")
         if evidence == "read":
             assert "evidence read failed" in verdict.message
         assert verdict.override_applied == override
-        assert ([r for r in waived if r["key"] == "VNX_OVERRIDE_PLAN_GATE"] ==
-                ([dict(feature="plan_gate", key="VNX_OVERRIDE_PLAN_GATE", value="1", source="override", reason=code)] if override else []))
-    else:
-        expected = "tracks-db-unavailable" if evidence == "db" else "plan-gate-unresolved" if evidence == "unresolved" and mode == "advisory" else None
-        assert (verdict.code if verdict else None) == expected
-        assert verdict is None or verdict.severity == "warn"
-        assert not any(r["key"] == "VNX_OVERRIDE_PLAN_GATE" for r in waived)
+        assert override_rows == ([dict(feature="plan_gate", key="VNX_OVERRIDE_PLAN_GATE", value="1", source="override",
+                                       reason=code, override_reason="measured exception")] if override else [])
+    else:  # advisory: the same code as required, as a warning
+        assert (verdict.code, verdict.severity) == (code, "warn")
+        assert not verdict.override_applied and not override_rows
 
 
 @pytest.mark.parametrize("mode", ["required", "advisory", "off"])
@@ -75,7 +81,11 @@ def test_unlinked_plan_and_receipt(tmp_path, monkeypatch, mode, escape):
     waived = []
     spec = replace(_spec(None), tags=("no-track:research",) if escape else ())
     verdict = door._check_track_link_verdict(spec, state_dir=tmp_path, waived_guarantees=waived)
-    assert (verdict.code if verdict else None) == (None if escape else "track_unlinked")
+    if mode == "off":
+        assert (verdict.code if verdict else None) == (None if escape else "track_unlinked")
+    else:  # P3 rule 5: a build without paths reads as architecture
+        severity = "blocking" if mode == "required" else "warn"
+        assert (verdict.code, verdict.severity) == ("plan_gate_track_unlinked", severity)
     assert dict(feature="plan_gate", key="track_id", value="none", source="no-track:research" if escape else "track_unlinked",
                 guarantee="this build hangs on no plan") in waived
     assert any(r["key"] == "VNX_PLAN_GATE_ENFORCE" for r in waived) == (mode != "required")
@@ -88,10 +98,12 @@ def test_unlinked_plan_and_receipt(tmp_path, monkeypatch, mode, escape):
     assert _load_route_decision(plan.dispatch_id, tmp_path)["decision"]["waived_guarantees"] == waived
 
 
-def test_unreadable_mode_refuses_at_door(tmp_path, monkeypatch):
+def test_unreadable_mode_reads_as_required_at_door(tmp_path, monkeypatch):
     import config_runtime
     def unreadable(*args):
         raise OSError("config unreadable")
     monkeypatch.setattr(config_runtime, "strict_resolver", lambda: (unreadable, "vnx-dev"))
     verdict = door._check_track_link_verdict(_spec("t"), state_dir=tmp_path)
-    assert (verdict.code, verdict.severity) == ("plan_gate_mode_unreadable", "blocking")
+    # P3 rule 4: read as required; no tracks DB here, so rule 3 refuses under the rule-4 code.
+    assert (verdict.code, verdict.severity) == ("plan_gate_enforce_unknown", "blocking")
+    assert "plan_gate_mode_unreadable" in verdict.message and "plan_gate_evidence_unreadable" in verdict.message

@@ -2315,7 +2315,9 @@ class TestCheckTrackLinkVerdict:
             instruction_file=Path("/fake"), role="backend-developer", target_slot="T1",
             gate="codex_gate", dispatch_paths=(), track_id="my-track",
         )
-        assert _check_track_link_verdict(spec, state_dir=state_dir) is None
+        # P3 rule 3: this store has no track_open_items, so advisory warns that required would refuse.
+        verdict = _check_track_link_verdict(spec, state_dir=state_dir)
+        assert (verdict.code, verdict.severity) == ("plan_gate_evidence_unsupported", "warn")
 
     def test_nonexistent_track_rejects(self, tmp_path):
         state_dir = tmp_path / "state"
@@ -2374,7 +2376,7 @@ class TestCheckTrackLinkVerdict:
         verdict = _check_track_link_verdict(spec, state_dir=state_dir)
         assert verdict is not None
         assert verdict.severity == "warn"
-        assert verdict.code == "tracks-db-unavailable"
+        assert verdict.code == "plan_gate_evidence_unreadable"  # P3 rule 3, advisory
 
     def test_absent_flag_off_warns(self, tmp_path, monkeypatch):
         import config_runtime
@@ -2387,7 +2389,7 @@ class TestCheckTrackLinkVerdict:
         verdict = _check_track_link_verdict(spec, state_dir=tmp_path / "state")
         assert verdict is not None
         assert verdict.severity == "warn"
-        assert verdict.code == "track_unlinked"
+        assert verdict.code == "plan_gate_track_unlinked"  # P3 rule 5: no paths reads as architecture
 
     def test_absent_flag_on_no_escape_rejects(self, tmp_path, monkeypatch):
         import config_runtime
@@ -2412,7 +2414,8 @@ class TestCheckTrackLinkVerdict:
             tags=("no-track:exploratory spike",),
         )
         verdict = _check_track_link_verdict(spec, state_dir=tmp_path / "state")
-        assert verdict is None
+        # The escape lifts the track requirement; P3 rule 5 still warns in advisory.
+        assert (verdict.code, verdict.severity) == ("plan_gate_track_unlinked", "warn")
 
 
 # ---------------------------------------------------------------------------
