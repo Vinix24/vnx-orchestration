@@ -140,7 +140,7 @@ def _write_bundle(dispatch_dir: Path, dispatch_id: str) -> None:
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "prompt.txt").write_text("# worker instruction\n", encoding="utf-8")
     (bundle / "bundle.json").write_text(
-        '{"dispatch_id": "%s", "target_profile": {"provider": "claude"}, "gate": ""}'
+        '{"dispatch_id": "%s", "target_profile": {"provider": "claude", "model": "sonnet"}, "gate": ""}'
         % dispatch_id,
         encoding="utf-8",
     )
