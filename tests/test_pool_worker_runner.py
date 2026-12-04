@@ -159,36 +159,52 @@ def test_whole_bundle_pair_wins(queued_pair_runner, monkeypatch, caplog,
     assert "bundle_pair: whole" in execution[0]
 
 
-@pytest.mark.parametrize("profile,provider,missing", [
-    ({"provider": "claude"}, "claude", "model"),
-    ({"model": "sonnet"}, "claude", "provider"),
-    ({"provider": "claude", "model": None}, "claude", "model"),
-    ({"provider": "claude", "model": ""}, "claude", "model"),
-    ({"provider": None, "model": "sonnet"}, "claude", "provider"),
-    ({"provider": "", "model": "sonnet"}, "claude", "provider"),
-    ({}, "claude", None),
-    ({"provider": None, "model": None}, "claude", None),
-    ({"provider": "", "model": ""}, "claude", None),
+@pytest.mark.parametrize("profile", [
+    {}, {"provider": None, "model": None}, {"provider": "", "model": ""},
 ])
 @pytest.mark.parametrize("cli_model", [None, "opus"])
 @pytest.mark.parametrize("env_model", [None, "gpt-6-astra"])
-def test_incomplete_bundle_resolves_pair(queued_pair_runner, monkeypatch, caplog,
-                                           profile, provider, missing, cli_model, env_model):
+def test_absent_bundle_pair_resolves_pair(queued_pair_runner, monkeypatch, caplog,
+                                          profile, cli_model, env_model):
     if env_model is None:
         monkeypatch.delenv("VNX_DISPATCH_MODEL", raising=False)
     else:
         monkeypatch.setenv("VNX_DISPATCH_MODEL", env_model)
     expected_model = "sonnet" if cli_model is None else cli_model
-    assert _run_pair_cli(queued_pair_runner, profile, cli_model, caplog) == (provider, expected_model)
-    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert len(warnings) == (1 if missing else 0)
-    if missing:
-        assert warnings[0].levelno == logging.WARNING
-        assert "d-bundle-pair" in warnings[0].getMessage()
-        assert f"missing target_profile.{missing}" in warnings[0].getMessage()
+    assert _run_pair_cli(queued_pair_runner, profile, cli_model, caplog) == ("claude", expected_model)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     execution = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Executing ")]
     assert len(execution) == 1
-    assert f"bundle_pair: {'partial' if missing else 'absent'}" in execution[0]
+    assert "bundle_pair: absent" in execution[0]
+
+
+@pytest.mark.parametrize("profile,present,missing", [
+    ({"provider": "claude"}, "provider", "model"),
+    ({"model": "sonnet"}, "model", "provider"),
+    ({"provider": "claude", "model": None}, "provider", "model"),
+    ({"provider": "claude", "model": ""}, "provider", "model"),
+    ({"provider": None, "model": "sonnet"}, "model", "provider"),
+    ({"provider": "", "model": "sonnet"}, "model", "provider"),
+])
+@pytest.mark.parametrize("cli_model", [None, "opus"])
+def test_half_bundle_pair_is_refused(queued_pair_runner, caplog, profile, present, missing, cli_model):
+    runner, dispatch_id = queued_pair_runner, "d-half-pair"
+    runner._queue(dispatch_id)
+    runner._bundle(dispatch_id, target_profile=profile)
+    with caplog.at_level(logging.INFO, logger="pool_worker_runner"), \
+            patch("worker_registry.resolve_worker") as resolve, \
+            patch("pool_worker_runner._deliver_claude", return_value=EXIT_OK) as claude, \
+            patch("pool_worker_runner._deliver_provider", return_value=EXIT_OK) as other:
+        assert runner._run(model=cli_model) == pool_worker_runner.EXIT_DELIVERY_FAILED
+    resolve.assert_not_called()
+    claude.assert_not_called()
+    other.assert_not_called()
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    assert "bundle_pair_incomplete" in errors[0] and "re-stage" in errors[0]
+    assert f"dispatch {dispatch_id!r} has target_profile.{present} but no target_profile.{missing}" \
+        in errors[0]
+    assert not [r for r in caplog.records if r.getMessage().startswith("Executing ")]
 
 
 class TestEmptyQueue(_Base):

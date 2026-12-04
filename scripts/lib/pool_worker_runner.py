@@ -215,16 +215,18 @@ def _deliver_provider(provider: str, terminal_id: str, dispatch_id: str,
 
 
 def _resolve_bundle_pair(tp, model, pool_id, project_id, dispatch_id):
-    # Whole bundle pairs are authoritative. Partial pairs still warn until AG-2s.
+    # Whole bundle pairs are authoritative; an absent pair resolves through the worker
+    # registry. A half pair is refused (AG-2s): filling the missing half would mix a
+    # staged value with a registry value. ValueError reaches run()'s refusal path.
     bundle_pair = "absent"
     if tp.get("provider") and tp.get("model"):
         bundle_pair = "whole"
         provider, _model = tp["provider"].lower().strip(), tp["model"]
     else:
         if tp.get("provider") or tp.get("model"):
-            bundle_pair = "partial"
-            logger.warning("Dispatch %r missing target_profile.%s; resolving worker pair",
-                           dispatch_id, "model" if tp.get("provider") else "provider")
+            present, missing = ("provider", "model") if tp.get("provider") else ("model", "provider")
+            raise ValueError(f"dispatch {dispatch_id!r} has target_profile.{present} but no "
+                             f"target_profile.{missing}: bundle_pair_incomplete; re-stage it")
         from worker_registry import resolve_worker
         pair = resolve_worker(pool_id=tp.get("pool_id") or pool_id, project_id=project_id,
                               spec={"model": model})
