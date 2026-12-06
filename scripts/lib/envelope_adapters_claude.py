@@ -277,6 +277,26 @@ def _builder_cli_args() -> List[str]:
         return []
 
 
+_NO_SKILL_LISTING_FLAG = "--disable-slash-commands"
+_NO_AUTO_MEMORY_ENV = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+
+
+def _skill_listing_args() -> List[str]:
+    """``--disable-slash-commands`` unless the agent layout is ``on`` (native skill discovery).
+
+    The role skill body reaches the builder through the prompt prefix, not this listing.
+    Fail-open: a layout mode that cannot be read counts as not ``on``, so the flag is added.
+    """
+    try:
+        import agent_layout
+
+        if agent_layout.layout_mode() == agent_layout.MODE_ON:
+            return []
+    except Exception as exc:  # fail-open: an unreadable mode must not stop the spawn
+        logger.warning("agent layout mode unreadable (%s), skill listing disabled", type(exc).__name__)
+    return [_NO_SKILL_LISTING_FLAG]
+
+
 class ClaudeSubprocessAdapter:
     """Wraps spawn_claude — reuses existing spawn without reimplementation.
 
@@ -303,7 +323,9 @@ class ClaudeSubprocessAdapter:
         extra_env = _worker_extra_env(spec, cwd, report_in_worktree=report_in_worktree)
         if sandbox_allow_write:  # the seat's report is written in its scratch dir; the lane collects it
             extra_env["VNX_REPORT_PATH"] = str(Path(sandbox_allow_write[0]) / f"{spec.dispatch_id}.md")
+        extra_env[_NO_AUTO_MEMORY_ENV] = "1"  # a builder has no use for the T0's auto-memory index
         _materialize_shadow_skills(spec, cwd)
+        cli_args = _builder_cli_args() + _skill_listing_args()
 
         try:
             result = spawn_claude(
@@ -322,7 +344,7 @@ class ClaudeSubprocessAdapter:
                 # K-4c (ADR-045 §5): hands the caller the child's pid the moment
                 # claude actually spawned, so it can record start-time evidence.
                 extra_env=extra_env, on_spawn=on_spawn,
-                extra_cli_args=_builder_cli_args() or None,
+                extra_cli_args=cli_args or None,
                 sandbox=report_in_worktree or bool(sandbox_allow_write),  # a builder sandboxes with its worktree report path, a seat with an explicit write boundary
                 **({"sandbox_allow_write": list(sandbox_allow_write)} if sandbox_allow_write else {}),
             )

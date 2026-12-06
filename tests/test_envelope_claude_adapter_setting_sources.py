@@ -80,7 +80,8 @@ def _args(tmp_path: Path) -> list:
     )
     with patch("provider_spawns.claude_spawn.spawn_claude", return_value=_Ok()) as m:
         ClaudeSubprocessAdapter().run(spec)
-    return m.call_args.kwargs.get("extra_cli_args") or []
+    # --disable-slash-commands (CD-7) is pinned in test_builder_cli_args_context.py
+    return [a for a in (m.call_args.kwargs.get("extra_cli_args") or []) if a != "--disable-slash-commands"]
 
 
 def _warnings(caplog, needle=KEY):
