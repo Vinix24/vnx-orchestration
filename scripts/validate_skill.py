@@ -204,6 +204,18 @@ class SkillValidator:
         return skills_by_type
 
 
+def _print_skill_entry(validator, skill):
+    """Print one skill entry of the --list output."""
+    domain = f" ({skill['domain']})" if skill['domain'] else ""
+    disk = "OK" if validator.skill_md_exists(skill['name']) else "MISSING"
+    print(f"  {skill['name']}{domain} [{disk}]")
+    described = validator.skill_description(skill['name'])
+    if described:
+        print(f"    {described}")
+    if skill['description']:
+        print(f"    -> {skill['description']}")
+
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 validate_skill.py <skill-name>")
@@ -225,14 +237,7 @@ def main():
             print(f"\n{skill_type.upper()}")
             print("-" * 70)
             for skill in sorted(skills_by_type[skill_type], key=lambda x: x['name']):
-                domain = f" ({skill['domain']})" if skill['domain'] else ""
-                disk = "OK" if validator.skill_md_exists(skill['name']) else "MISSING"
-                print(f"  {skill['name']}{domain} [{disk}]")
-                described = validator.skill_description(skill['name'])
-                if described:
-                    print(f"    {described}")
-                if skill['description']:
-                    print(f"    -> {skill['description']}")
+                _print_skill_entry(validator, skill)
 
         print("\n" + "=" * 70)
         print(f"Total: {len(validator.get_valid_skills())} skills")
