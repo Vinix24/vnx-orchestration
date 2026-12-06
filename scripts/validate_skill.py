@@ -28,6 +28,16 @@ from skill_portability import provider_unsafe_skills, tree_parity  # noqa: E402
 # Registry types that T0 itself runs; every other skill belongs to the worker layer.
 T0_LAYER_TYPES = frozenset({"planning", "orchestration", "reference"})
 
+DESCRIPTION_MAX_CHARS = 160
+
+
+def one_line_description(text: str, limit: int = DESCRIPTION_MAX_CHARS) -> str:
+    """Collapse whitespace to single spaces; cut to `limit` characters ending in an ellipsis."""
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    return flat[: limit - 1].rstrip() + "…"
+
 
 class SkillValidator:
     """Validates skill names against skills.yaml registry and SKILL.md on disk"""
@@ -84,6 +94,24 @@ class SkillValidator:
         """Check if SKILL.md file exists on disk for this skill"""
         normalized = self.normalize_skill_name(skill_name)
         return (self.skills_dir / normalized / "SKILL.md").exists()
+
+    def skill_description(self, skill_name: str) -> str:
+        """One-line `description` from the SKILL.md frontmatter; '' when there is none."""
+        path = self.skills_dir / self.normalize_skill_name(skill_name) / "SKILL.md"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""  # listing only: a missing/unreadable SKILL.md simply has no description line
+        lines = text.splitlines()
+        if not lines or lines[0].strip() != "---":
+            return ""
+        try:
+            end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+            meta = yaml.safe_load("\n".join(lines[1:end]))
+        except (StopIteration, yaml.YAMLError):
+            return ""  # listing only: no closing fence or invalid YAML means no description line
+        value = meta.get("description") if isinstance(meta, dict) else None
+        return one_line_description(value) if isinstance(value, str) else ""
 
     def validate(self, skill_name: str) -> tuple[bool, Optional[str]]:
         """
@@ -200,6 +228,9 @@ def main():
                 domain = f" ({skill['domain']})" if skill['domain'] else ""
                 disk = "OK" if validator.skill_md_exists(skill['name']) else "MISSING"
                 print(f"  {skill['name']}{domain} [{disk}]")
+                described = validator.skill_description(skill['name'])
+                if described:
+                    print(f"    {described}")
                 if skill['description']:
                     print(f"    -> {skill['description']}")
 
