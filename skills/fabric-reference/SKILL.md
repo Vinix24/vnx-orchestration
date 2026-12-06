@@ -148,6 +148,7 @@ python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/runtime_core_cli.
 
 ## Gotchas (the ones that repeatedly bite)
 
+- **Merge only through `scripts/pr_merge.py --pr <n> --dispatch-id <id>`:** the door demands a fully-evidenced PASS on the exact head from the seats the risk class requires of the project's review stack (`VNX_DEFAULT_REVIEW_STACK`: first seat at low/medium, every seat at high/critical, fail-closed to high), so a PR reviewed by codex alone can still be refused (`scripts/pr_merge.py:14-25`, `scripts/lib/review_seats.py:70`).
 - **Bash starts every call in the session's start folder, not where the last one ended:** the cwd resets after each call, and a T0 starts in `.claude/terminals/T0`, so write every command from `${VNX_HOME:-$(git rev-parse --show-toplevel)}` or an absolute path — never from a relative path.
 - **Do not "fix" that by moving the T0's start folder to the project root:** role-file discovery walks up from cwd, so a root start silently drops `role-orchestrator.md` with no error ("Runbook: crash recovery and the role-file load check" above); the rotation's start-folder logic is `scripts/t0_rotate_spawn.sh:418-442`.
 - **PATH-break in a bash loop:** do not run `head`/`cmp`/`git` right after `vnx` in the same loop iteration — split into separate calls.
