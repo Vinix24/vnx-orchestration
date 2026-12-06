@@ -229,7 +229,10 @@ class CodexAdapter(StreamingDrainerMixin, ProviderAdapter):
 
     @staticmethod
     def _build_cmd(model: str) -> list[str]:
-        cmd = ["codex", "exec", "--json"]
+        # A worktree has no AGENTS.md (gitignored in vnx, untracked elsewhere), so without the
+        # fallback a codex builder never sees the project CLAUDE.md. Builders only: review argv
+        # (codex_review_argv) keeps instruction files away from a reviewer.
+        cmd = ["codex", "exec", "--json", "-c", 'project_doc_fallback_filenames=["CLAUDE.md"]']
         if model:
             cmd += ["-c", f'model="{model}"']
         return cmd

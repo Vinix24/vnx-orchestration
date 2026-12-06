@@ -2,7 +2,9 @@
 
 Harness-lane (glm, deepseek), kimi and codex workers never load the operator's
 global ~/.claude/CLAUDE.md, so the rules live in the project file, outside the
-managed bootstrap block.
+managed bootstrap block. Codex reads AGENTS.md, not CLAUDE.md, and a worktree has
+no AGENTS.md; the codex builder argv (CodexAdapter._build_cmd) therefore sets
+``project_doc_fallback_filenames=["CLAUDE.md"]`` so codex loads this file.
 """
 
 from __future__ import annotations
