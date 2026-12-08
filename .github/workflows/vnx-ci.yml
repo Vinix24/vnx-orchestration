@@ -836,8 +836,6 @@ jobs:
         env:
           VNX_PRIVATE_NAMES: ${{ secrets.VNX_PRIVATE_NAMES }}
           VNX_PRIVATE_NAMES_FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
@@ -847,7 +845,7 @@ jobs:
           fi
           python3 scripts/ci/private_names.py
           if [ "${EVENT_NAME}" = "pull_request" ]; then
-            printf '%s\n%s\n' "${PR_TITLE}" "${PR_BODY}" \
+            python3 -c 'import json, os; pr = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]; print(pr.get("title") or ""); print(pr.get("body") or "")' \
               | python3 scripts/ci/private_names.py --text-only --stdin
           fi
 

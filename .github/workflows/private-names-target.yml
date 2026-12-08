@@ -30,8 +30,6 @@ jobs:
           VNX_PRIVATE_NAMES: ${{ secrets.VNX_PRIVATE_NAMES }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           if [ -z "${VNX_PRIVATE_NAMES}" ]; then
@@ -47,5 +45,5 @@ jobs:
             exit 1
           fi
           python3 scripts/ci/private_names.py --rev "${HEAD_SHA}"
-          printf '%s\n%s\n' "${PR_TITLE}" "${PR_BODY}" \
+          python3 -c 'import json, os; pr = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]; print(pr.get("title") or ""); print(pr.get("body") or "")' \
             | python3 scripts/ci/private_names.py --text-only --stdin

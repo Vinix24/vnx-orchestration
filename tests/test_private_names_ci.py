@@ -134,7 +134,35 @@ def test_ci_private_names_step_takes_secret_and_texts_only_through_env():
     assert "${{" not in step["run"] and step["run"].lstrip().startswith("set -euo pipefail")
     env = step["env"]
     assert env["VNX_PRIVATE_NAMES"] == "${{ secrets.VNX_PRIVATE_NAMES }}"
-    assert env["PR_TITLE"] == "${{ github.event.pull_request.title }}"
-    assert env["PR_BODY"] == "${{ github.event.pull_request.body }}"
     assert "--text-only --stdin" in step["run"] and "scripts/ci/private_names.py" in step["run"]
     assert "secrets." not in step["run"] and "RUNNER_TEMP" in step["run"]
+
+
+# --- PR title and body never enter a step environment (GitHub prints `env:` in the step log) -------
+
+_PR_TEXT_EXPR = re.compile(r"\$\{\{[^}]*pull_request\.(title|body)[^}]*\}\}")
+
+
+def _all_steps(doc):
+    return [s for job in doc["jobs"].values() for s in job["steps"]]
+
+
+@pytest.mark.parametrize("path", [CI, TARGET])
+def test_no_step_env_carries_the_pr_title_or_body(path):
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for s in _all_steps(doc):
+        for key, value in (s.get("env") or {}).items():
+            assert not _PR_TEXT_EXPR.search(str(value)), f"{s.get('name')}: env {key}"
+    for s in _all_steps(doc):
+        if s.get("name") in ("Private names", "Scan head as data"):
+            assert "PR_TITLE" not in str(s) and "PR_BODY" not in str(s)
+            assert "set -x" not in s["run"] and "xtrace" not in s["run"]
+
+
+@pytest.mark.parametrize("path,step_name", [(CI, "Private names"), (TARGET, "Scan head as data")])
+def test_text_scan_reads_the_event_file(path, step_name):
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    step = next(s for s in _all_steps(doc) if s.get("name") == step_name)
+    run = step["run"]
+    assert "GITHUB_EVENT_PATH" in run and "--text-only --stdin" in run
+    assert "${{" not in run
