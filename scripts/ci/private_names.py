@@ -49,6 +49,11 @@ def scan_text(label: str, text: str, names: list) -> list:
     return [f"{label}:{line}: private name #{k}" for line, k in sorted(hits)]
 
 
+def scan_path(path: str, names: list) -> list:
+    """['<redacted path>: private name #k'] for every listed name inside the tracked path."""
+    return [f"{safe_path(path, names)}: private name #{k}" for k, rx in names if rx.search(path)]
+
+
 def _git(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
     proc = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True)
     if proc.returncode != 0:
@@ -88,6 +93,7 @@ def _contents(root: Path, args) -> dict:
 def scan(root: Path, args, names: list, stdin_text: str | None) -> list:
     findings = []
     for path, data in sorted(_contents(root, args).items()):
+        findings += scan_path(path, names)  # a path is published like its contents, binary or not
         if isinstance(data, Path):
             try:
                 data = os.readlink(data).encode() if data.is_symlink() else data.read_bytes()

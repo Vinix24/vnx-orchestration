@@ -78,7 +78,31 @@ def test_missing_list_warns_locally_and_fails_in_ci(repo):
 def test_a_path_holding_a_name_is_withheld(repo):
     _commit(repo, {"docs/zorblax-notes/a.md": "quentaro\n"})
     r = _run(repo)
-    assert r.stdout == "docs/<withheld>/a.md:1: private name #5\n" and _leaks(r) == []
+    assert r.stdout == ("docs/<withheld>/a.md: private name #3\n"
+                        "docs/<withheld>/a.md:1: private name #5\n") and _leaks(r) == []
+
+
+@pytest.mark.parametrize("mode", [(), ("--rev", "HEAD"), ("--staged",)])
+def test_a_tracked_path_holding_a_name_is_a_finding_with_clean_contents(repo, mode):
+    _commit(repo, {"ok.md": "clean\n"})
+    (repo / "docs").mkdir()
+    (repo / "docs/Quentaro.md").write_text("clean\n", encoding="utf-8")
+    (repo / "docs/quentaros.md").write_text("clean\n", encoding="utf-8")
+    (repo / "docs/blue heron.bin").write_bytes(b"\0\1binary")  # binary: contents skipped, path not
+    _git(repo, "add", "-A")
+    if mode != ("--staged",):
+        _git(repo, "commit", "-qm", "more")
+    r = _run(repo, *mode)
+    assert r.returncode == 1
+    assert r.stdout.splitlines() == ["docs/<withheld>: private name #5", "docs/<withheld>: private name #4"]
+    out = r.stdout + r.stderr
+    assert _leaks(r) == [] and "docs/Quentaro" not in out and "heron" not in out.lower()
+
+
+def test_a_longer_word_in_a_path_is_not_a_finding(repo):
+    _commit(repo, {"docs/quentaros.md": "clean\n", "docs/prezorblax.md": "clean\n"})
+    r = _run(repo)
+    assert (r.returncode, r.stdout) == (0, "")
 
 
 def test_scan_errors_carry_no_name(repo):
