@@ -5,7 +5,7 @@ List: ``VNX_PRIVATE_NAMES_FILE`` (default ``~/.config/vnx/private-names.txt``), 
 ``#`` comments ignored. Case-insensitive whole words (a letter or digit next to it makes a longer
 word); a name with spaces matches as a phrase. Output never carries a name (CI logs are public):
 ``path:line: private name #<k>``, k the name's line in the list; a path segment holding a name
-prints as ``<withheld>``. Exit 0 clean, 1 findings or a list missing in CI, 2 error.
+prints as ``<withheld>``. A name may not contain ``/``. Exit 0 clean, 1 findings or a list missing in CI, 2 error.
 """
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ def load_names(path: Path) -> list:
     for k, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         name = raw.strip()
         if name and not name.startswith("#"):
+            if "/" in name:  # a name spanning path segments could not be redacted per segment
+                raise ScanError(f"private-names list line {k}: a name may not contain '/'")
             body = r"\s+".join(re.escape(part) for part in name.split())
             out.append((k, re.compile(rf"(?<![^\W_]){body}(?![^\W_])", re.IGNORECASE)))
     return out
@@ -132,6 +134,9 @@ def main(argv: list) -> int:
         names = load_names(list_path) if list_path.is_file() else []
     except (OSError, UnicodeDecodeError) as exc:
         print(f"private names list unreadable ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    except ScanError as exc:
+        print(str(exc), file=sys.stderr)
         return 2
     if not names:
         return _missing_list()

@@ -123,3 +123,11 @@ def test_rev_and_staged_read_git_objects_not_the_worktree(repo):
     _git(repo, "add", "b.py")
     assert _run(repo, "--staged").stdout == "b.py:2: private name #5\n"
 
+
+
+def test_a_listed_name_with_a_slash_is_refused_without_the_name(repo):
+    _commit(repo, {"a.py": "ok\n"})
+    r = _run(repo, names=["# c", "Zorblax", "Acme/Corp"])
+    out = r.stdout + r.stderr
+    assert r.returncode == 2 and "line 3" in out and "'/'" in out
+    assert "Acme" not in out and "Corp" not in out
