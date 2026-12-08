@@ -66,6 +66,15 @@ def test_hook_passes_a_clean_commit(repo):
     assert res.returncode == 0, res.stderr
 
 
+def test_hook_only_warns_on_a_missing_list_even_in_ci(repo, tmp_path):
+    root, env = repo
+    env = {**env, "CI": "true", "VNX_PRIVATE_NAMES_FILE": str(tmp_path / "absent.txt")}
+    env.pop("VNX_PRIVATE_NAMES_FORK_PR", None)
+    res = _commit(root, env, "feat: clean\n\nDispatch-ID: x", {"a.txt": "clean\n"})
+    assert res.returncode == 0, res.stderr
+    assert "private names list missing" in res.stderr
+
+
 # --- private-names-target.yml ---------------------------------------------------------------------
 
 @pytest.fixture(scope="module")

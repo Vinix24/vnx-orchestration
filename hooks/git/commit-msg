@@ -34,7 +34,9 @@ vnx_read_provenance_config "$_VNX_ROOT"
 # ── Private-name guard: staged files and this message (a missing local list only warns) ──
 _PRIVATE_NAMES="$_VNX_ROOT/scripts/ci/private_names.py"
 if [ -f "$_PRIVATE_NAMES" ]; then
-    if ! python3 "$_PRIVATE_NAMES" --staged --stdin < "$COMMIT_MSG_FILE" >&2; then
+    # CI=false for this one command only: in the hook a missing list warns even when CI=true;
+    # the CI step and the trusted job run the scanner themselves and stay loud.
+    if ! CI=false python3 "$_PRIVATE_NAMES" --staged --stdin < "$COMMIT_MSG_FILE" >&2; then
         echo "[VNX] ERROR: private-name guard blocked this commit (see above)." >&2
         exit 1
     fi
