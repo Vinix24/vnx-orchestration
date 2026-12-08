@@ -159,16 +159,27 @@ def _ci_state(project_id, resolution, resolver, config_path, project_root,
 
 def snapshot(project_id: Optional[str], *, resolution=None, protection_yaml: Optional[str] = None,
              protection_source: Optional[str] = None, resolver=None, config_path: Optional[Path] = None,
-             project_root: Optional[Path] = None) -> Mapping[str, FeatureState]:
+             project_root: Optional[Path] = None, plan_gate_closed: bool = False) -> Mapping[str, FeatureState]:
     """The state per feature with its source, taken once. ``protection_yaml`` is text fetched from a
     pinned main, ``protection_source`` its ``<path>@<sha>``; else the local file, ``<path>@worktree``.
-    That one text also feeds ``ci_requirement``. Raises :class:`OptionalFeatureRefused`."""
+    That one text also feeds ``ci_requirement``. Raises :class:`OptionalFeatureRefused`.
+    ``plan_gate_closed`` (the dispatch door, P3 rule 4): an unknown or unreadable plan-gate mode reads
+    as ``required``, with the refusal in ``conflict``, instead of raising."""
     if resolver is None:
         config_runtime.autowire()
     path, source, text = _protection_text(project_root, protection_yaml, protection_source)
     return MappingProxyType({BRANCH_PROTECTION: _protection_state(source, text),
                              CI: _ci_state(project_id, resolution, resolver, config_path, project_root, path, text),
-                             PLAN_GATE: _plan_gate_state(project_id, resolver)})
+                             PLAN_GATE: _plan_gate_state_closed(project_id, resolver) if plan_gate_closed
+                             else _plan_gate_state(project_id, resolver)})
+
+
+def _plan_gate_state_closed(project_id: Optional[str], resolver) -> FeatureState:
+    """``_plan_gate_state`` closed on doubt: an unknown or unreadable mode is ``required``."""
+    try:
+        return _plan_gate_state(project_id, resolver)
+    except OptionalFeatureRefused as exc:
+        return FeatureState(PLAN_GATE, True, "required", exc.code, conflict=str(exc))
 
 
 def waived_guarantees(project_id: Optional[str], *, snapshot: Optional[Mapping[str, FeatureState]] = None,
