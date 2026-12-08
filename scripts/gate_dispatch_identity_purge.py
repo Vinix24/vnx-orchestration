@@ -28,9 +28,9 @@ untouched and reported, never guessed at.
 
 Usage:
     python3 scripts/gate_dispatch_identity_purge.py \\
-        --state-dir ~/.vnx-data/vnx-dev/state                     # dry run
+        --state-dir ~/.vnx-data/<project-id>/state                     # dry run
     python3 scripts/gate_dispatch_identity_purge.py \\
-        --state-dir ~/.vnx-data/vnx-dev/state --write
+        --state-dir ~/.vnx-data/<project-id>/state --write
 
 Dry run is the default on purpose.
 """

@@ -45,11 +45,11 @@ const ROWS: ConfigEntryRow[] = [
 ];
 
 function configEnv(rows = ROWS): ConfigEnvelope {
-  return { project_id: 'vnx-dev', config: rows, queried_at: '2026-06-27T15:00:00Z' };
+  return { project_id: 'proj-test', config: rows, queried_at: '2026-06-27T15:00:00Z' };
 }
 
 function auditEnv(rows: ConfigAuditEnvelope['audit'] = []): ConfigAuditEnvelope {
-  return { project_id: 'vnx-dev', audit: rows, queried_at: '2026-06-27T15:00:00Z' };
+  return { project_id: 'proj-test', audit: rows, queried_at: '2026-06-27T15:00:00Z' };
 }
 
 function setup(opts: {

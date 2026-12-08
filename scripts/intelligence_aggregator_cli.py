@@ -3,17 +3,17 @@
 
 Usage:
     # Mine global patterns across registered projects:
-    python3 scripts/intelligence_aggregator_cli.py mine --projects vnx-dev,project-a,mc
+    python3 scripts/intelligence_aggregator_cli.py mine --projects <project-id>,project-a,mc
 
     # Get recommendations for a project:
-    python3 scripts/intelligence_aggregator_cli.py recommend --target vnx-dev
+    python3 scripts/intelligence_aggregator_cli.py recommend --target <project-id>
 
     # Export global facet as JSON:
     python3 scripts/intelligence_aggregator_cli.py export --output .vnx-data/aggregator/global_facet.json
 
 Project DB paths are resolved under ~/.vnx-aggregator/projects/
 with the layout: <dir>/<project_id>/quality_intelligence.db.
-An explicit mapping can be provided via --db-map 'vnx-dev:/path/to/db,...'.
+An explicit mapping can be provided via --db-map '<project-id>:/path/to/db,...'.
 """
 
 from __future__ import annotations

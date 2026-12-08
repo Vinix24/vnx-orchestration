@@ -14,8 +14,8 @@ counted as skipped, never guessed. All declared edges are class ``rework`` (ADR-
 ``blame`` edges are not written here.
 
 Usage:
-    python3 scripts/backfill_rework_edges.py --project-id vnx-dev --data-dir <dir>            # dry-run (default)
-    python3 scripts/backfill_rework_edges.py --project-id vnx-dev --data-dir <dir> --apply
+    python3 scripts/backfill_rework_edges.py --project-id <project-id> --data-dir <dir>            # dry-run (default)
+    python3 scripts/backfill_rework_edges.py --project-id <project-id> --data-dir <dir> --apply
 
 Only adds rows to ``rework_edges``; idempotent (fill-once key). No LLM, no Anthropic SDK.
 """

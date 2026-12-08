@@ -18,7 +18,7 @@ const mockUseSub = useSubsystems as jest.MockedFunction<typeof useSubsystems>;
 
 function envelope(over: Partial<ObservabilityEnvelope> = {}): ObservabilityEnvelope {
   return {
-    project_id: 'vnx-dev',
+    project_id: 'proj-test',
     queried_at: '2026-06-28T10:00:00Z',
     self_learning: {
       events: [{ dispatch_id: 'D-1', outcome: 'success', confidence_change: 0.05, patterns_boosted: 2, patterns_decayed: 0, occurred_at: '2026-06-28T09:00:00Z' }],
@@ -48,7 +48,7 @@ function envelope(over: Partial<ObservabilityEnvelope> = {}): ObservabilityEnvel
 
 function subsystemsEnvelope(): SubsystemsEnvelope {
   return {
-    project_id: 'vnx-dev',
+    project_id: 'proj-test',
     queried_at: '2026-07-12T10:00:00Z',
     subsystems: [
       { subsystem: 'governance-enforcement-stack', what: 'Receipt hash-chain + signed attestation + evidence-bound merge gate.', flag: 'VNX_GOVERNANCE_ENFORCED', status: 'PARK', effective_value: '0', health: 'unknown', last_signal: '' },

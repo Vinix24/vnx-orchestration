@@ -83,7 +83,7 @@ avail = mlx_available()
 print(f'[install_local_gemma] MLX available: {avail}')
 print('[install_local_gemma] Setup complete.')
 print('Run full smoke test with:')
-print('  python3 -c \"from scripts.lib.providers.local_gemma.spawn import spawn_local_gemma; r = spawn_local_gemma(instruction=\\\"Say hello in one word.\\\", dispatch_id=\\\"smoke\\\", project_id=\\\"vnx-dev\\\"); print(r.status, r.runtime_used)\"')
+print('  python3 -c \"from scripts.lib.providers.local_gemma.spawn import spawn_local_gemma; r = spawn_local_gemma(instruction=\\\"Say hello in one word.\\\", dispatch_id=\\\"smoke\\\", project_id=\\\"my-project\\\"); print(r.status, r.runtime_used)\"')
 "
 
 echo "[install_local_gemma] Done."

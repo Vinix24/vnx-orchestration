@@ -13,7 +13,7 @@ feature, one row per feature.
 Idempotent + dry-run default:
   python3 scripts/seed_tracks_from_roadmap.py --roadmap <file>           # DRY-RUN, no writes
   python3 scripts/seed_tracks_from_roadmap.py --roadmap <file> --apply   # writes + track events
-  python3 scripts/seed_tracks_from_roadmap.py --roadmap <file> --apply --project-id vnx-dev
+  python3 scripts/seed_tracks_from_roadmap.py --roadmap <file> --apply --project-id my-project
   python3 scripts/seed_tracks_from_roadmap.py --roadmap <file> --state-dir /tmp/s
 
 Drift handling (load-bearing):

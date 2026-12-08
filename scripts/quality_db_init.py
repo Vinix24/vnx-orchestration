@@ -1603,7 +1603,7 @@ def _v29_recreate_cost_view(conn: sqlite3.Connection) -> None:
 
 
 def _v29_backfill_project_id(conn: sqlite3.Connection) -> None:
-    """Stamp vnx-dev on session_analytics rows whose project_id is still NULL."""
+    """Stamp the legacy default project id on session_analytics rows whose project_id is still NULL."""
     # Backfill NULL project_ids for any rows that predate the column addition.
     null_count = conn.execute(
         "SELECT COUNT(*) FROM session_analytics WHERE project_id IS NULL"

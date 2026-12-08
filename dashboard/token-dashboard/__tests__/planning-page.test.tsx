@@ -37,7 +37,7 @@ const TRACK_A: PlanningCard = {
 function envelope(overrides: Partial<PlanningEnvelope> = {}): PlanningEnvelope {
   return {
     queried_at: '2026-06-27T15:00:00Z',
-    project_id: 'vnx-dev',
+    project_id: 'proj-test',
     horizons: { now: [TRACK_A], next: [], later: [] },
     total_tracks: 1,
     degraded: false,

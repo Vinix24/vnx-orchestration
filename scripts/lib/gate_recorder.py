@@ -1663,7 +1663,7 @@ def publish_forge_check_run(
     store holds for the same PR and gate. The two are not the same file
     whenever the writer used a non-default store — which in this project is
     every gate run, since they all run with
-    ``VNX_DATA_DIR=~/.vnx-data/vnx-dev``. A re-resolved lookup could therefore
+    ``VNX_DATA_DIR=~/.vnx-data/<project-id>``. A re-resolved lookup could therefore
     publish a stale ``success`` over a verdict that had just failed: a
     false-positive gate closure produced by the publication of a record nobody
     asked for. A path that does not exist is refused loudly by the publisher
@@ -1764,7 +1764,7 @@ def publish_forge_review_summary(
     **What is handed through, and what deliberately is not.** ``results_dir``
     is the directory of the record just written, so the summary reads the same
     store the merge door will read — every gate run in this project writes to
-    ``VNX_DATA_DIR=~/.vnx-data/vnx-dev``, and the publisher's own default store
+    ``VNX_DATA_DIR=~/.vnx-data/<project-id>``, and the publisher's own default store
     is a different place (the OI-1307-adjacent reason
     :func:`publish_forge_check_run` passes ``record_path``). ``branch`` comes
     from the record's own stamped field (:func:`stamp_request_identity`), which
