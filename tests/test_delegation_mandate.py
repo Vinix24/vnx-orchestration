@@ -471,6 +471,28 @@ class TestAttestMandateCli:
         assert entry["scope"]["session_id"] == "sess-cli"
         assert "refactor" in entry["scope"]["allowed_task_classes"]
 
+    def test_issue_refuses_without_project_id(self, ephemeral_key_dir, fresh_repo, tomorrow, monkeypatch, capsys):
+        from vnx_cli.commands.attest import vnx_attest_mandate_issue
+        monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+        args = SimpleNamespace(
+            project_dir=str(fresh_repo),
+            key=str(ephemeral_key_dir["key_path"]),
+            signer=ephemeral_key_dir["identity"],
+            mandate_id="m-cli-noproj",
+            project_id=None,
+            expires_at=tomorrow,
+            session_id=None,
+            task_class="refactor",
+            dispatch_id_glob=None,
+        )
+        assert vnx_attest_mandate_issue(args) == 1
+        assert "--project-id" in capsys.readouterr().err
+        assert not (fresh_repo / ".vnx-attest" / "mandates.ndjson").exists()
+        monkeypatch.setenv("VNX_PROJECT_ID", "proj-env")
+        assert vnx_attest_mandate_issue(args) == 0
+        entry = json.loads((fresh_repo / ".vnx-attest" / "mandates.ndjson").read_text().strip())
+        assert entry["project_id"] == "proj-env"
+
     def test_revoke_appends_revocation_entry(self, ephemeral_key_dir, fresh_repo, tomorrow):
         from vnx_cli.commands.attest import vnx_attest_mandate_issue, vnx_attest_mandate_revoke
         issue_args = SimpleNamespace(

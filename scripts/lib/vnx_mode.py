@@ -186,7 +186,7 @@ def _guard_mode_write_target(target_dir: Path) -> None:
        the REAL central store outright — even with NO env override at all
        (nothing to "diverge" from), even when the resolved project_id happens
        to match (the gap the divergence check above cannot see: a completely
-       clean test env resolves to this repo's own real ``~/.vnx-data/vnx-dev``
+       clean test env resolves to this repo's own real ``~/.vnx-data/<project-id>``
        "correctly", and correctly is still wrong for a test — this is what let
        a suite-wide pytest run flip the live mode.json from operator to
        starter with no divergence to catch), and even when project_id is NOT

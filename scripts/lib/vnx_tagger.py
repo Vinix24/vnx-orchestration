@@ -56,7 +56,7 @@ _TAGGABLE_TABLES = frozenset({"success_patterns", "antipatterns"})
 _TAGGING_EVENTS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS tagging_events (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id    TEXT NOT NULL DEFAULT 'vnx-dev',
+    project_id    TEXT NOT NULL,
     table_name    TEXT NOT NULL,
     pattern_id    INTEGER NOT NULL,
     pattern_title TEXT,

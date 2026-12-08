@@ -2,12 +2,12 @@
 
 Operator commands for vnx-dev (receipt-hashketen-aan H4), every argument written out:
 
-    python3 scripts/audit_chain.py seal ~/.vnx-data/vnx-dev/state/t0_receipts.ndjson \\
-        --project-id vnx-dev --project-root ~/Development/vnx-orchestration \\
-        --data-dir ~/.vnx-data/vnx-dev --anchor-ref origin/main
-    python3 scripts/audit_chain.py verify ~/.vnx-data/vnx-dev/state/t0_receipts.ndjson \\
-        --project-id vnx-dev --project-root ~/Development/vnx-orchestration \\
-        --data-dir ~/.vnx-data/vnx-dev --anchor-ref origin/main
+    python3 scripts/audit_chain.py seal ~/.vnx-data/<project-id>/state/t0_receipts.ndjson \\
+        --project-id <project-id> --project-root ~/Development/vnx-orchestration \\
+        --data-dir ~/.vnx-data/<project-id> --anchor-ref origin/main
+    python3 scripts/audit_chain.py verify ~/.vnx-data/<project-id>/state/t0_receipts.ndjson \\
+        --project-id <project-id> --project-root ~/Development/vnx-orchestration \\
+        --data-dir ~/.vnx-data/<project-id> --anchor-ref origin/main
 
 ``seal`` first runs the branch-protection check of chain_branch_protection_check.py
 for the --project-root repo and the --anchor-ref branch, and seals only when it is

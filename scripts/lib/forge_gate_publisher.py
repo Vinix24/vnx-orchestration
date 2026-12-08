@@ -700,7 +700,7 @@ def read_result_record_at(record_path: Path) -> Dict[str, Any]:
     does the default store hold for this PR and gate") whose answer is a
     different record whenever the writer used a store that is not the default
     one — which in this project is every gate run, since they all run with
-    ``VNX_DATA_DIR=~/.vnx-data/vnx-dev``. Publishing that other record can turn
+    ``VNX_DATA_DIR=~/.vnx-data/<project-id>``. Publishing that other record can turn
     a fresh failure into a stale green check.
 
     So a missing or unreadable path REFUSES instead of returning None. Absent
@@ -1054,7 +1054,7 @@ def publish_for_record(
     falling back); ``results_dir`` is the CLI's store; neither is the default
     store. The recorder hook passes the path it just wrote, because every gate
     run in this project runs against a non-default store
-    (``VNX_DATA_DIR=~/.vnx-data/vnx-dev``) and a re-resolved lookup would then
+    (``VNX_DATA_DIR=~/.vnx-data/<project-id>``) and a re-resolved lookup would then
     read a different file than the one that was written — publishing a stale
     ``success`` over a verdict that had just failed.
 

@@ -402,7 +402,13 @@ def vnx_attest_mandate_issue(args) -> int:
 
     signer_identity = getattr(args, "signer", "vnx@local")
     mandate_id = getattr(args, "mandate_id", None) or f"mandate-{uuid.uuid4().hex[:12]}"
-    project_id = getattr(args, "project_id", None) or os.environ.get("VNX_PROJECT_ID", "vnx-dev")
+    project_id = getattr(args, "project_id", None) or os.environ.get("VNX_PROJECT_ID")
+    if not project_id:
+        print(
+            "  Error: --project-id (or VNX_PROJECT_ID) is required: a mandate binds one project",
+            file=sys.stderr,
+        )
+        return 1
     expires_at = getattr(args, "expires_at", None)
     if not expires_at:
         print("  Error: --expires-at is required (mandates MUST expire)", file=sys.stderr)

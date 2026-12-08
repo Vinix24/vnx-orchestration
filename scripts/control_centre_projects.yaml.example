@@ -21,7 +21,7 @@
 #             defaults to project state dir resolved via resolve_state_dir())
 
 projects:
-  - id: vnx-dev
+  - id: my-project
     root: /path/to/project
     coord_db: "{state}/runtime_coordination.db"
     intel_db: "{state}/quality_intelligence.db"

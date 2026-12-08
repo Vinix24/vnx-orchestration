@@ -2547,7 +2547,7 @@ def _terminal_evidence_contradictions(
     """Report ALREADY-terminal obligations whose evidence contradicts them.
 
     Read-only diagnostic (OI-1388 residu — measured live on both
-    ~/.vnx-data/vnx-dev and ~/.vnx-data/mission-control 2026-08-26): a
+    ~/.vnx-data/<project-id> and ~/.vnx-data/mission-control 2026-08-26): a
     retirement/escalation booked before this dispatch's fix landed can have
     left an obligation ``retired``/``not_executable`` even though a
     complete-evidence gate result already existed for the same dispatch_id +

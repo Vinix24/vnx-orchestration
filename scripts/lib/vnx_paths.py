@@ -421,14 +421,14 @@ def refuse_real_central_store_write_under_test_runner(resolved: Path) -> None:
     touching disk (e.g. ``tests/test_path_resolution_regression.py`` calling
     ``resolve_paths()`` with a deliberately clean env to assert on shape, not
     on where it points) — those must keep resolving to wherever production
-    would, even ``~/.vnx-data/vnx-dev``, without failing. Only an imminent
+    would, even ``~/.vnx-data/<project-id>``, without failing. Only an imminent
     WRITE into that path is the actual hazard.
 
     ``_resolve_state_root``'s branch 3 ("existing central install — keep
     resolving to ``~/.vnx-data/<id>``") is correct for production, but a
     landmine when something is about to write there during THIS repo's own
     test suite: vnx-orchestration IS a real, governed central-store project
-    (``~/.vnx-data/vnx-dev``), so a test that loses its isolation — a
+    (``~/.vnx-data/<project-id>``), so a test that loses its isolation — a
     stripped ``VNX_DATA_DIR_EXPLICIT``, a leaked ``VNX_PROJECT_ID``, a
     subprocess with a cleaned env — silently resolves right back to that
     live store. That is exactly how ``tests/test_pr_dispatch_integration.py``

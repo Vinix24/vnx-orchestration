@@ -166,7 +166,6 @@ b8a806391a924d65	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W
 f9624877d6f5bf6f	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
 fb35e418bd98c7a7	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
 6e2868bb06a24ec5	scripts/lib/tracks.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
-2dc415b697046803	scripts/lib/vnx_tagger.py	vnx-dev	1	te_repareren	tagging_events is created by the tagger with project_id DEFAULT 'vnx-dev'; new stores of another project get the sentinel as column default	AG-1
 1208a1eef40b4f5b	scripts/log_dispatch_metadata.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 054371b9bd420763	scripts/migrate_future_system.py	vnx-dev	1	legacy_tenant_reader	Migration tool that refuses to default to vnx-dev and re-stamps the legacy sentinel to the resolved project	
 2a4460b7012f0206	scripts/migrate_future_system.py	vnx-dev	1	legacy_tenant_reader	Migration tool that refuses to default to vnx-dev and re-stamps the legacy sentinel to the resolved project	
@@ -206,7 +205,6 @@ eb55bbd9933eb9d7	scripts/setup/install_local_gemma.sh	vnx-dev	1	te_repareren	Usa
 238c2ec8ec22c014	scripts/vnx_structural_doctor.py	vnx-dev	1	frozen_migration	Embedded copy of the frozen 0024 tenant-scoped DDL used by the structural repair; same text as the migration	
 2dc415b697046803	scripts/vnx_structural_doctor.py	vnx-dev	3	frozen_migration	Embedded copy of the frozen 0024 tenant-scoped DDL used by the structural repair; same text as the migration	
 a768b9424ddd20db	scripts/vnx_structural_doctor.py	vnx-dev	1	frozen_migration	Embedded copy of the frozen 0024 tenant-scoped DDL used by the structural repair; same text as the migration	
-0744b8ad0770db1a	vnx_cli/commands/attest.py	vnx-dev	1	te_repareren	`vnx attest` falls back to vnx-dev when neither --project-id nor env is given	AG-1
 276f3d1cde5495a3	vnx_cli/commands/horizon.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 c8013e382a84352e	vnx_cli/commands/horizon.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 21e5ef5a6b0e1dd6	vnx_cli/commands/init_cmd.py	vnx-dev	2	legacy_tenant_reader	Seed upgrade of the legacy ('vnx-dev','default') pool_config/worker_pools row from migration 0020 to the owning project	
@@ -222,10 +220,6 @@ ef705d0003c82bc4	vnx_cli/commands/migrate.py	vnx-dev	1	legacy_tenant_reader	Comm
 abf617aa3fa5f1a8	CODEOWNERS	Vinix24	1	upstream_url	CODEOWNERS entry naming the upstream maintainer account for a protected path; GitHub reads it, no value comes from it	
 170f9c9d6394975d	configs/plan_gate_panel.yaml	kimi-k3	1	model_catalog	model of the kimi seat in the catalogue	
 89c614fc8b15ce2d	configs/plan_gate_panel.yaml	kimi-k3	1	model_catalog	Comment of plan_gate_panel.yaml listing example model strings the catalogue accepts; prose	
-0268cdeb8bf7521d	dashboard/token-dashboard/__tests__/config-page.test.tsx	vnx-dev	1	te_repareren	Dashboard test fixture stamps the operator's project id vnx-dev on mock API rows; use a placeholder project id when AG-1g2 touches the dashboard	AG-1
-a448e06478a27946	dashboard/token-dashboard/__tests__/config-page.test.tsx	vnx-dev	1	te_repareren	Dashboard test fixture stamps the operator's project id vnx-dev on mock API rows; use a placeholder project id when AG-1g2 touches the dashboard	AG-1
-bcb70c44b0751777	dashboard/token-dashboard/__tests__/observability-page.test.tsx	vnx-dev	2	te_repareren	Dashboard test fixture stamps the operator's project id vnx-dev on mock API rows; use a placeholder project id when AG-1g2 touches the dashboard	AG-1
-bcb70c44b0751777	dashboard/token-dashboard/__tests__/planning-page.test.tsx	vnx-dev	1	te_repareren	Dashboard test fixture stamps the operator's project id vnx-dev on mock API rows; use a placeholder project id when AG-1g2 touches the dashboard	AG-1
 1404e8c464adfd09	install-central.sh	Vinix24	1	upstream_url	Usage line of install-central.sh naming the upstream repository as the default clone source	
 a408192c673a4f3c	install-central.sh	Vinix24	1	upstream_url	install-central.sh clones the upstream repository by definition; SOURCE_URL is the default of --source	
 410d8a717a88b951	install-central.sh	vnx-dev	1	legacy_tenant_reader	Comment explaining why the installer must not carry the engine repo's own .vnx-project-id (vnx-dev) into a consumer; prose, no behaviour	
@@ -236,33 +230,20 @@ e401c50c61a98d4b	schemas/migrations/0010_add_project_id.sql	vnx-dev	1	frozen_mig
 6492addad58fc25a	schemas/migrations/0031_runtime_tenant_fk_repair.sql	vnx-dev	1	frozen_migration	0031_runtime_tenant_fk_repair.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
 261bd1288b53ac39	schemas/migrations/0034_runtime_project_id_completion.sql	vnx-dev	1	frozen_migration	0034_runtime_project_id_completion.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
 9146606d89a9fef2	scripts/aggregator/build_central_view.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-0c4fc19ab98322aa	scripts/audit_chain.py	vnx-dev	2	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-2a1b70d4970bb631	scripts/audit_chain.py	vnx-dev	2	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 5984769cd7193109	scripts/audit_chain.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-6072eee79403f22e	scripts/audit_chain.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-d32b5ada0dcf4ead	scripts/audit_chain.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-11b1a769fc830913	scripts/backfill_rework_edges.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-26fdc7ed1b73652a	scripts/backfill_rework_edges.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 807de19565c10e7b	scripts/build_t0_state.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 2e57000759beb4db	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 4d0b50149884c53f	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 cca4a990de667e9b	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 5ce83b231e0a3cf2	scripts/ci/xdist_expected_skips.txt	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 31a5abd6a742573b	scripts/cli/vnx_status.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-389d822d936a9fed	scripts/control_centre_projects.yaml.example	vnx-dev	1	te_repareren	Example project list names the operator's project vnx-dev instead of a placeholder id	AG-1
 d9a62d46409534f3	scripts/fleet_role_drift.py	vnx-dev	1	te_repareren	Failure message of fleet role drift naming the vnx-dev registry entry it takes the canon source from	AG-5
-332d2340093f8328	scripts/gate_dispatch_identity_purge.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-f0f6aa1c614c566e	scripts/gate_dispatch_identity_purge.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 4d9ec331e7bd9a95	scripts/gate_obligation_retire_backlog.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 e540b5bd2ab7e7a3	scripts/gate_obligation_retire_backlog.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 4e481e8d6d6a8561	scripts/gate_obligation_runner.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 6d1ea480e0af484e	scripts/gate_obligation_runner.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-d35f5743f32cabd5	scripts/gate_obligation_runner.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 a530d501be5ff558	scripts/hooks/vnx_hook_shim.sh	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 b0a87bccc4b0dfae	scripts/import_open_items_to_tracks.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-5376e1855455a8a0	scripts/intelligence_aggregator_cli.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-9f6017e07ff0503c	scripts/intelligence_aggregator_cli.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-eccb6623bb98316e	scripts/intelligence_aggregator_cli.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 db36b9229e73e7ba	scripts/launchd/com.vnx.ledger-health.plist	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 720322e7dd507165	scripts/launchd/launchd_project_scope.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 35580e8fb162c947	scripts/learning_loop.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
@@ -271,18 +252,13 @@ db36b9229e73e7ba	scripts/launchd/com.vnx.ledger-health.plist	vnx-dev	1	legacy_te
 8d57464924137b04	scripts/lib/dispatch_bridge.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 9c9529fdbbca6939	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 e005bacb82a90428	scripts/lib/dispatch_cli.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-ebd4c709e73e4e4d	scripts/lib/dispatch_cli.py	vnx-dev	1	te_repareren	Docstring of the dispatch CLI describing its fallback to the ambient vnx-dev default	AG-1
 338ac8e8609d4717	scripts/lib/dispatch_metadata_db.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 9512a2c17a8f5417	scripts/lib/dispatch_metadata_db.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 fd859a3f67b666e0	scripts/lib/dispatch_metadata_db.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 218a6499da93475a	scripts/lib/dispatch_register.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 b9bf05ae71e08433	scripts/lib/dispatch_spec.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 745a8e579b839b52	scripts/lib/event_outcome_semantics.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-3a9feb6eeaff9008	scripts/lib/forge_gate_publisher.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-83d95e99f4181bc3	scripts/lib/forge_gate_publisher.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 6e9309b67525f169	scripts/lib/gate_findings_bridge.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-551bdce0916c6667	scripts/lib/gate_recorder.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-b516f48bb3418552	scripts/lib/gate_recorder.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 c721d84849c9754f	scripts/lib/governance_receipts.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 4cb66e274d71f6e4	scripts/lib/guard_check.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
 c1f1fa66037f4d47	scripts/lib/guard_check.py	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5
@@ -310,10 +286,7 @@ a32ed9d54f7129e3	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	C
 5c3e14fef2c0c1df	scripts/lib/track_reconciler.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 783fa439956a2b87	scripts/lib/track_reconciler.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 a1f21256a2090f10	scripts/lib/vnx_ids.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-caa4599c364b9de9	scripts/lib/vnx_mode.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 d008b24521eeed06	scripts/lib/vnx_mode.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-02598da58d6630fc	scripts/lib/vnx_paths.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-f21f74c57072a17a	scripts/lib/vnx_paths.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
 3527498dbd96730c	scripts/lib/worker_heartbeat.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 05c586e7556ed3ee	scripts/migrate_future_system.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 1ba0622ad6cb7c71	scripts/migrate_future_system.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
@@ -325,10 +298,7 @@ c8ed2a1c8013ec16	scripts/migrate_to_central_vnx.py	vnx-dev	1	legacy_tenant_reade
 f988293fddacc321	scripts/migrate_to_central_vnx.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 a6887d7721272e68	scripts/open_items_manager.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 348e3b32fa585d83	scripts/quality_db_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-568afce7395ce5e8	scripts/quality_db_init.py	vnx-dev	1	te_repareren	Docstring of the helper that stamps the vnx-dev project id on session_analytics rows whose project_id is NULL	AG-1
 8f347c16c276d2b0	scripts/quality_db_init.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-442f46bdeb214242	scripts/seed_tracks_from_roadmap.py	vnx-dev	1	te_repareren	Usage example or docstring command that names the operator's project vnx-dev or its store ~/.vnx-data/vnx-dev; reword with a placeholder	AG-1
-c3ed482ca6010d3c	scripts/setup/install_local_gemma.sh	vnx-dev	1	te_repareren	Install script prints a spawn example that passes the project id vnx-dev	AG-1
 0ea1f0d00d78fe58	vnx_cli/commands/dispatch_agent.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 be2cc2e702bae232	vnx_cli/commands/dispatch_agent.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 88062b870a416144	vnx_cli/commands/init_cmd.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	

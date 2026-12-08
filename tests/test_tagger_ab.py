@@ -458,3 +458,16 @@ def test_tag_overlap_partial():
 def test_tag_overlap_full():
     from vnx_cli.commands.learning import _tag_overlap
     assert _tag_overlap({"dispatch", "fix_bug"}, ["dispatch", "fix_bug"]) == 2
+
+
+def test_tagging_events_refuses_row_without_project_id(tmp_path):
+    """ADR-007: a fresh tagging_events table has no default project; every row names its own."""
+    from vnx_tagger import _TAGGING_EVENTS_SCHEMA
+
+    conn = sqlite3.connect(str(tmp_path / "q.db"))
+    conn.executescript(_TAGGING_EVENTS_SCHEMA)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO tagging_events (table_name, pattern_id, tags_json) VALUES ('success_patterns', 1, '[]')"
+        )
+    conn.close()

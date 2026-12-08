@@ -4523,7 +4523,7 @@ def _resolve_door_authority(
 
     Authority = where the bundle is PHYSICALLY staged, not ambient CWD/env. In a
     central install the door's CWD is the shared engine tree (its stray
-    .vnx-project-id would mis-resolve every consumer to vnx-dev). Fall back to
+    .vnx-project-id would mis-resolve every consumer to the wrong project). Fall back to
     spec identity, then canonical store/marker/environment resolution when the
     spec is outside the staged-bundle layout (ad-hoc/test specs).
 
