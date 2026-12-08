@@ -183,3 +183,31 @@ def test_failed_classification_counts_as_architecture(sd, monkeypatch):
     _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
     _assert(_check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch),
             "plan-gate-unresolved", "blocking")
+
+
+def _status(sd, track_id):
+    with sqlite3.connect(sd / "runtime_coordination.db") as conn:
+        return conn.execute("SELECT * FROM tracks WHERE track_id = ?", (track_id,)).fetchall()
+
+
+def _project_verdicts(sd, dry_run, monkeypatch):
+    monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
+    return door._project_state_verdicts(_spec("t"), state_dir=sd, dry_run=dry_run, waived_guarantees=[])
+
+
+def test_dry_run_refuses_but_seeds_and_reconciles_nothing(sd, monkeypatch):
+    _make_track(sd, "t", {"plan_scope": "architecture"})
+    before = _status(sd, "t")
+    verdicts = _project_verdicts(sd, True, monkeypatch)
+    plan = [v for v in verdicts if v.code == "plan_gate_blocker_missing"]
+    assert plan and plan[0].severity == "blocking"
+    assert "preview: OI-PLAN-t would be seeded" in plan[0].message
+    assert _plan_rows(sd, "t") == [], "a preview writes no OI-PLAN row"
+    assert _status(sd, "t") == before, "a preview does not reconcile the track"
+
+
+def test_real_fire_still_seeds_the_blocker(sd, monkeypatch):
+    _make_track(sd, "t", {"plan_scope": "architecture"})
+    verdicts = _project_verdicts(sd, False, monkeypatch)
+    assert any(v.code == "plan_gate_blocker_missing" and v.severity == "blocking" for v in verdicts)
+    assert _plan_rows(sd, "t") == [("OI-PLAN-t", None)]

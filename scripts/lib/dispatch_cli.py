@@ -1336,7 +1336,8 @@ def _facts_at_effective_scope(spec, facts):
     return facts if rule is None else dataclasses.replace(facts, scope="architecture")
 
 
-def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, waived: list, *, state_dir: Path):
+def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, waived: list, *, state_dir: Path,
+                              dry_run: bool = False):
     """P3 rules 1-3 for a live linked track (plan section 3): the shared read in plan_gate_enforcement."""
     import plan_gate_enforcement as pge
     try:
@@ -1350,7 +1351,9 @@ def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, wai
         return None
     message = f"track_id={track_id!r} ({facts.scope}): " + _PLAN_GATE_MESSAGES[code].format(t=track_id)
     if code == pge.BLOCKER_MISSING or (code == pge.SCOPE_UNKNOWN and facts.blocker == pge.BLOCKER_NONE):
-        message += _seed_missing_plan_blocker(spec, state_dir, track_id) if mode == "required" else ""
+        if mode == "required":  # a preview writes nothing: no seed, no reconcile
+            message += (f"; preview: OI-PLAN-{track_id} would be seeded" if dry_run
+                        else _seed_missing_plan_blocker(spec, state_dir, track_id))
     return _plan_gate_verdict(code, message, mode, waived, light=facts.scope != "architecture")
 
 
@@ -1381,7 +1384,7 @@ def _enforce_unknown_verdict(verdict, why: Optional[str]):
                                message=f"VNX_PLAN_GATE_ENFORCE: {why}. {verdict.code}: {verdict.message}")
 
 
-def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_guarantees=None) -> Optional[ConstraintVerdict]:
+def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_guarantees=None, dry_run: bool = False) -> Optional[ConstraintVerdict]:
     """Validate spec.track_id at the door.
 
     - track_id present, references a nonexistent or already-done track -> blocking Reject
@@ -1399,7 +1402,7 @@ def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_gua
         return ConstraintVerdict(code=exc.code, severity="blocking", message=str(exc))
     track_id = (spec.track_id or "").strip()
     if track_id:
-        return _enforce_unknown_verdict(_linked_track_verdict(spec, track_id, mode, waived, state_dir=state_dir), why)
+        return _enforce_unknown_verdict(_linked_track_verdict(spec, track_id, mode, waived, state_dir=state_dir, dry_run=dry_run), why)
     source = next((t for t in spec.tags if _NO_TRACK_ESCAPE_RE.match(t)), "track_unlinked")
     waived.append(dict(feature="plan_gate", key="track_id", value="none", source=source,
                        guarantee="this build hangs on no plan"))
@@ -1409,7 +1412,7 @@ def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_gua
     return _enforce_unknown_verdict(_unlinked_plan_gate_verdict(spec, mode, waived) or staged, why)
 
 
-def _linked_track_verdict(spec, track_id: str, mode: str, waived: list, *, state_dir: Path):
+def _linked_track_verdict(spec, track_id: str, mode: str, waived: list, *, state_dir: Path, dry_run: bool = False):
     """The track-link check (TL-D1) and, for a live track, the plan-gate rules."""
     import plan_gate_enforcement as _pge
     db_path = _tracks_db_path(state_dir)
@@ -1427,7 +1430,7 @@ def _linked_track_verdict(spec, track_id: str, mode: str, waived: list, *, state
                     f"for project_id={spec.project_id!r} (phase={phase!r})")
     if mode == "off":
         return None
-    return _linked_plan_gate_verdict(spec, track_id, db_path, mode, waived, state_dir=state_dir)
+    return _linked_plan_gate_verdict(spec, track_id, db_path, mode, waived, state_dir=state_dir, dry_run=dry_run)
 
 
 def _staged_track_requirement(spec) -> Optional[ConstraintVerdict]:
@@ -2756,7 +2759,7 @@ def _project_state_verdicts(
     """The door's checks against this project's own state: the track link (TL-D1), the B3 cap (R1) and the
     hard predecessors of the fire's deliverable (ADR-096 B2, per candidate: not a stop condition)."""
     verdicts = (
-        _check_track_link_verdict(spec, state_dir=state_dir, waived_guarantees=waived_guarantees),
+        _check_track_link_verdict(spec, state_dir=state_dir, waived_guarantees=waived_guarantees, dry_run=dry_run),
         _check_b3_cap_verdict(spec, state_dir=state_dir),
         _check_predecessor_verdict(dispatch_id=spec.dispatch_id, project_id=spec.project_id, state_dir=state_dir,
                                    override_reason=predecessor_override_reason, dry_run=dry_run),
