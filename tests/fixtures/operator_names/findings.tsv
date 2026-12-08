@@ -231,15 +231,12 @@ e401c50c61a98d4b	schemas/migrations/0010_add_project_id.sql	vnx-dev	1	frozen_mig
 261bd1288b53ac39	schemas/migrations/0034_runtime_project_id_completion.sql	vnx-dev	1	frozen_migration	0034_runtime_project_id_completion.sql: comment inside a frozen migration naming the vnx-dev store it was measured or written on; prose	
 9146606d89a9fef2	scripts/aggregator/build_central_view.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 5984769cd7193109	scripts/audit_chain.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
-807de19565c10e7b	scripts/build_t0_state.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 2e57000759beb4db	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 4d0b50149884c53f	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 cca4a990de667e9b	scripts/build_t0_state.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 5ce83b231e0a3cf2	scripts/ci/xdist_expected_skips.txt	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 31a5abd6a742573b	scripts/cli/vnx_status.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 d9a62d46409534f3	scripts/fleet_role_drift.py	vnx-dev	1	te_repareren	Failure message of fleet role drift naming the vnx-dev registry entry it takes the canon source from	AG-5
-4d9ec331e7bd9a95	scripts/gate_obligation_retire_backlog.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
-e540b5bd2ab7e7a3	scripts/gate_obligation_retire_backlog.py	vincentvandeth	1	legacy_tenant_reader	Comment citing the website project of the operator in a measurement or example; prose, no behaviour	
 4e481e8d6d6a8561	scripts/gate_obligation_runner.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 6d1ea480e0af484e	scripts/gate_obligation_runner.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring that mentions the vnx-dev project in prose (measurement, ADR-007 note or history); no behaviour	
 a530d501be5ff558	scripts/hooks/vnx_hook_shim.sh	vnx-dev	1	te_repareren	Hook guard identifies the fabric source by the first vnx-dev entry of the user-owned project registry; sibling of the table rows for the shim	AG-5

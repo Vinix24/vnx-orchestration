@@ -30,6 +30,15 @@ _SCRIPT_DIR="$(cd "$(dirname "$_HOOK")" && pwd)"
 _VNX_ROOT="${_SCRIPT_DIR}/../.."
 source "$_VNX_ROOT/scripts/lib/provenance_config.sh"
 vnx_read_provenance_config "$_VNX_ROOT"
+
+# ── Private-name guard: staged files and this message (a missing local list only warns) ──
+_PRIVATE_NAMES="$_VNX_ROOT/scripts/ci/private_names.py"
+if [ -f "$_PRIVATE_NAMES" ]; then
+    if ! python3 "$_PRIVATE_NAMES" --staged --stdin < "$COMMIT_MSG_FILE" >&2; then
+        echo "[VNX] ERROR: private-name guard blocked this commit (see above)." >&2
+        exit 1
+    fi
+fi
 _VALIDATOR=""
 
 for _candidate in \

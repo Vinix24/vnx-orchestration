@@ -830,6 +830,27 @@ jobs:
           fi
           printf '%s\n' "$added" | python3 "$VNX_HOME/scripts/ci_lint_patterns.py" --scan-stdin
 
+      # Names from a list kept outside the repo (secret). A fork PR has no secret:
+      # the scanner prints a notice and exits 0, and private-names-target.yml blocks it.
+      - name: Private names
+        env:
+          VNX_PRIVATE_NAMES: ${{ secrets.VNX_PRIVATE_NAMES }}
+          VNX_PRIVATE_NAMES_FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "${VNX_PRIVATE_NAMES}" ]; then
+            printf '%s\n' "${VNX_PRIVATE_NAMES}" > "${RUNNER_TEMP}/private-names.txt"
+            export VNX_PRIVATE_NAMES_FILE="${RUNNER_TEMP}/private-names.txt"
+          fi
+          python3 scripts/ci/private_names.py
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            printf '%s\n%s\n' "${PR_TITLE}" "${PR_BODY}" \
+              | python3 scripts/ci/private_names.py --text-only --stdin
+          fi
+
       # Own step, not part of the lint step: that step exits early (exit 0)
       # when no line was added, which must not skip this check.
       - name: Function size ratchet
