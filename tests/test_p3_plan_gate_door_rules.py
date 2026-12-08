@@ -61,22 +61,12 @@ def test_rule1_unknown_scope_counts_as_architecture(sd, monkeypatch, mode, store
 
 
 @pytest.mark.parametrize("mode", ["required", "advisory"])
-def test_rule2_missing_blocker_is_seeded_and_refused(sd, monkeypatch, mode):
+def test_rule2_missing_blocker_is_refused_and_not_seeded(sd, monkeypatch, mode):
     _make_track(sd, "t", {"plan_scope": "architecture"})
-    assert _plan_rows(sd, "t") == []
     verdict = _check(sd, "t", mode, monkeypatch=monkeypatch)
     _assert(verdict, "plan_gate_blocker_missing", SEVERITY[mode])
-    if mode == "required":
-        assert _plan_rows(sd, "t") == [("OI-PLAN-t", None)], "the door seeds the blocker"
-        assert "seeded" in verdict.message
-    else:
-        assert _plan_rows(sd, "t") == [], "advisory only reports what required would do"
-
-
-def test_resolved_gate_record_passes_in_required(sd, monkeypatch):
-    _make_track(sd, "t", {"plan_scope": "architecture"}, seed=True)
-    _resolve_plan_blocker(sd, "t")
-    assert _check(sd, "t", "required", monkeypatch=monkeypatch) is None
+    assert "vnx horizon plan-gate run t --doc" in verdict.message
+    assert _plan_rows(sd, "t") == [], "the door never seeds OI-PLAN"
 
 
 @pytest.mark.parametrize("mode", ["required", "advisory"])
@@ -190,24 +180,11 @@ def _status(sd, track_id):
         return conn.execute("SELECT * FROM tracks WHERE track_id = ?", (track_id,)).fetchall()
 
 
-def _project_verdicts(sd, dry_run, monkeypatch):
-    monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
-    return door._project_state_verdicts(_spec("t"), state_dir=sd, dry_run=dry_run, waived_guarantees=[])
-
-
-def test_dry_run_refuses_but_seeds_and_reconciles_nothing(sd, monkeypatch):
+def test_real_fire_refuses_and_leaves_the_tracks_db_unchanged(sd, monkeypatch):
     _make_track(sd, "t", {"plan_scope": "architecture"})
     before = _status(sd, "t")
-    verdicts = _project_verdicts(sd, True, monkeypatch)
-    plan = [v for v in verdicts if v.code == "plan_gate_blocker_missing"]
-    assert plan and plan[0].severity == "blocking"
-    assert "preview: OI-PLAN-t would be seeded" in plan[0].message
-    assert _plan_rows(sd, "t") == [], "a preview writes no OI-PLAN row"
-    assert _status(sd, "t") == before, "a preview does not reconcile the track"
-
-
-def test_real_fire_still_seeds_the_blocker(sd, monkeypatch):
-    _make_track(sd, "t", {"plan_scope": "architecture"})
-    verdicts = _project_verdicts(sd, False, monkeypatch)
+    monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
+    verdicts = door._project_state_verdicts(_spec("t"), state_dir=sd, dry_run=False, waived_guarantees=[])
     assert any(v.code == "plan_gate_blocker_missing" and v.severity == "blocking" for v in verdicts)
-    assert _plan_rows(sd, "t") == [("OI-PLAN-t", None)]
+    assert _plan_rows(sd, "t") == [], "no OI-PLAN row"
+    assert _status(sd, "t") == before, "same derived status"
