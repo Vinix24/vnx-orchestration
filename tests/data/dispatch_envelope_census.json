@@ -2185,6 +2185,13 @@
       "symbol": "ProviderAdapter.run"
     },
     {
+      "file": "tests/test_lane_pre_push_record.py",
+      "line": 9,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
       "file": "tests/test_lane_publication_followups.py",
       "line": 51,
       "mechanism": "direct-call",
@@ -3211,6 +3218,7 @@
     "dispatch_envelope._LaneExit::__init__",
     "dispatch_envelope._LaneExit::close",
     "dispatch_envelope._LaneExit::govern",
+    "dispatch_envelope::_append_pre_push_report",
     "dispatch_envelope::_capture_remote_url",
     "dispatch_envelope::_collect_lane_report",
     "dispatch_envelope::_dispatch_branch_name",

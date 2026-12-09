@@ -82,10 +82,8 @@ def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
 
 def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tuple[str, ...]]":
     """``(state, red_lines)`` from the builder's ``.vnx/report/<id>.pre-push.json``, read as data only.
-
-    Same read as ``collect_report`` (regular file, no symlink). Only a ``red`` record on the
-    pinned sha blocks; a missing, unreadable, malformed or unknown record is ``not_run`` and
-    one for another sha or tree is ``stale``: both publish, counted, never green (ADR-105).
+    Only ``red`` on the pinned sha blocks. A missing, unreadable, malformed or unknown record is
+    ``not_run``, one for another sha or tree is ``stale``: both publish, neither counts as green.
     """
     if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
         return "not_run", ()
@@ -94,7 +92,7 @@ def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tup
         return "not_run", ()
     try:
         rec = json.loads(data, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
-    except ValueError:
+    except (ValueError, RecursionError):
         return "not_run", ()
     verdict = rec.get("verdict") if isinstance(rec, dict) else None
     if verdict not in PRE_PUSH_VERDICTS or not isinstance(rec.get("head_sha"), str):

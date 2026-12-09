@@ -137,17 +137,15 @@ def _collect_lane_report(dispatch_id, wt_path, data_dir) -> None:
 
 def _append_pre_push_report(data_dir, dispatch_id, published) -> None:
     """Show the pre-push state in the collected report (the red lines too), under its own heading."""
-    if data_dir is None or not published.pre_push:
-        return
+    path = Path(data_dir or "") / "unified_reports" / f"{dispatch_id}.md"
+    if data_dir is None or not published.pre_push or not path.exists():
+        return  # never create the report: a stub would stand in for the governed one
     from atomic_io import atomic_write_text  # noqa: PLC0415
-    path = Path(data_dir) / "unified_reports" / f"{dispatch_id}.md"
     body = "\n".join(published.pre_push_lines)
     section = f"\n\n## Pre-push check (lane)\n\npre_push: {published.pre_push}\n" + (f"\n```\n{body}\n```\n" if body else "")
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        old = path.read_text(encoding="utf-8") if path.exists() else ""
-        atomic_write_text(path, old + section)
-    except OSError as exc:  # vnx-silent-except: the report note never blocks the failure it explains
+        atomic_write_text(path, path.read_text(encoding="utf-8") + section)
+    except (OSError, UnicodeError) as exc:  # vnx-silent-except: the report note never blocks the failure it explains
         logger.warning("envelope: pre-push report note failed dispatch=%s: %s", dispatch_id, exc)
 
 

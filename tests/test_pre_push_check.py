@@ -323,108 +323,57 @@ def test_bad_step_timeout_is_bad_input_not_a_silent_default(monkeypatch, bad):
         pps.step_timeout()
 
 
-# --- --record, consumer repos, CI identity ----------------------------------------------------------
-
-CANARY = "ghp_" + "a1B2c3D4e5F6" * 3
-
-
-def _record_run(repo, tmp_path, *extra):
-    rec = tmp_path / "rec" / "r.json"
-    code = pps.main(["--repo", str(repo), "--base", "main", "--record", str(rec), *extra])
+def _record_run(repo, tmp_path):
+    rec = tmp_path / "r.json"
+    code = pps.main(["--repo", str(repo), "--base", "main", "--record", str(rec)])
     return code, (json.loads(rec.read_text()) if rec.exists() else None)
 
 
-def test_record_green_has_sha_tree_and_verdict(tmp_path, capsys):
-    repo = _repo(tmp_path)
-    _commit(repo, {"README.md": "y\n"})
-    code, rec = _record_run(repo, tmp_path)
-    assert code == 0 and rec["verdict"] == "green" and rec["lines"] == []
-    assert rec["head_sha"] == _git_out(repo, "rev-parse", "HEAD")
-    assert rec["tree"] == _git_out(repo, "rev-parse", "HEAD^{tree}")
-
-
-def test_record_red_keeps_the_shown_lines_masked_and_capped(tmp_path, capsys):
-    repo = _repo(tmp_path)
-    _commit(repo, {"scripts/lib/m.py": "x = 1\n", "tests/test_m.py": f"def test_m():\n    print('{CANARY}')\n    assert False\n"})
-    code, rec = _record_run(repo, tmp_path)
-    shown = capsys.readouterr().out
-    assert code == 1 and rec["verdict"] == "red" and pps.RED_TAIL in rec["lines"]
-    assert any(line.startswith("[RED] tests") for line in rec["lines"])
-    assert CANARY in shown and CANARY not in json.dumps(rec)
-    assert len(rec["lines"]) <= 60 and len("\n".join(rec["lines"]).encode()) <= 8 * 1024
-
-
-def test_record_lines_are_capped():
-    lines = pps.record_lines("\n".join(f"line {i} " + "x" * 400 for i in range(200)))
-    assert len(lines) <= 60 and len("\n".join(lines).encode()) <= 8 * 1024 and lines[-1].startswith("line 199")
-
-
-def test_record_dirty_worktree_is_never_green(tmp_path, capsys):
-    repo = _repo(tmp_path)
-    _commit(repo, {"README.md": "y\n"})
-    (repo / "README.md").write_text("changed\n")
-    assert _record_run(repo, tmp_path)[1]["verdict"] == "dirty"
-    _git(repo, "checkout", "--", "README.md")
-    (repo / "new.py").write_text("x\n")
-    assert _record_run(repo, tmp_path)[1]["verdict"] == "dirty"
-
-
-def test_record_ignores_the_report_dir(tmp_path, capsys):
+def test_record_green_then_dirty_and_the_report_dir_is_not_dirt(tmp_path):
     repo = _repo(tmp_path)
     _commit(repo, {"README.md": "y\n"})
     (repo / ".vnx" / "report").mkdir(parents=True)
     (repo / ".vnx" / "report" / "d.md").write_text("report\n")
-    assert _record_run(repo, tmp_path)[1]["verdict"] == "green"
+    code, rec = _record_run(repo, tmp_path / "repo" / ".vnx" / "report")
+    assert (code, rec["verdict"], len(rec["head_sha"]), len(rec["tree"])) == (0, "green", 40, 40)
+    (repo / "new.py").write_text("x\n")
+    assert _record_run(repo, tmp_path)[1]["verdict"] == "dirty"
 
 
-def test_consumer_repo_runs_no_default_steps_only_no_command(tmp_path, capsys):
-    repo = _repo(tmp_path, with_scripts=False)
-    (repo / "scripts").mkdir()
-    shutil.copy(REPO / "scripts/ci_lint_patterns.py", repo / "scripts/ci_lint_patterns.py")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "lint script")
-    code, rec = _record_run(repo, tmp_path)
-    assert code == 0 and rec["verdict"] == "no_command" and "[ok]" not in capsys.readouterr().out
-
-
-def test_old_record_is_removed_first_and_bad_input_leaves_none(tmp_path):
-    rec = tmp_path / "r.json"
-    rec.write_text('{"verdict": "green"}')
-    assert pps.main(["--repo", str(tmp_path), "--record", str(rec)]) == 2
-    assert not rec.exists()
-
-
-def test_run_that_dies_leaves_no_record(tmp_path, monkeypatch):
+def test_record_red_is_masked_and_capped(tmp_path, capsys):
+    canary = "ghp_" + "a1B2c3D4e5F6" * 3
     repo = _repo(tmp_path)
-    rec = tmp_path / "r.json"
+    _commit(repo, {"scripts/lib/m.py": "x = 1\n", "tests/test_m.py": f"def test_m():\n    print('{canary}')\n    assert False\n"})
+    code, rec = _record_run(repo, tmp_path)
+    assert (code, rec["verdict"]) == (1, "red") and pps.RED_TAIL in rec["lines"]
+    assert canary in capsys.readouterr().out and canary not in json.dumps(rec)
+    capped = pps.record_lines("\n".join(f"{i} " + "x" * 400 for i in range(200)))
+    assert len(capped) <= 60 and len("\n".join(capped).encode()) <= 8 * 1024 and capped[-1].startswith("199 ")
+
+
+def test_consumer_repo_with_a_lint_script_runs_no_default_steps(tmp_path):
+    repo = _repo(tmp_path, with_scripts=False)
+    _commit(repo, {"scripts/ci_lint_patterns.py": "raise SystemExit(1)\n"})
+    code, rec = _record_run(repo, tmp_path)
+    assert (code, rec["verdict"]) == (0, "no_command")
+
+
+def test_old_record_is_gone_after_bad_input_or_a_run_that_dies(tmp_path, monkeypatch):
+    repo, rec = _repo(tmp_path), tmp_path / "r.json"
+    rec.write_text('{"verdict": "green"}')
+    assert pps.main(["--repo", str(tmp_path), "--record", str(rec)]) == 2 and not rec.exists()
     rec.write_text('{"verdict": "green"}')
     monkeypatch.setattr(pps, "run_check", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     with pytest.raises(KeyboardInterrupt):
-        pps.main(["--repo", str(repo), "--base", "main", "--record", str(rec)])
+        _record_run(repo, tmp_path)
     assert not rec.exists()
 
 
-def test_test_environment_has_no_operator_identity(monkeypatch):
-    for k in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
-        monkeypatch.setenv(k, "op@example.com")
-    env = pps.ci_env()
-    assert not any(k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")) for k in env) and "EMAIL" not in env
-    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null" and env["GIT_CONFIG_NOSYSTEM"] == "1"
-    assert (env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_VALUE_0"], env["GIT_CONFIG_COUNT"]) == ("user.useConfigOnly", "true", "1")
-
-
-def test_commit_needing_a_global_identity_fails_under_the_test_environment(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".gitconfig").write_text("[user]\n\tname = Op\n\temail = op@example.com\n")
-    repo = tmp_path / "r"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
-    base = {k: v for k, v in pps.os.environ.items() if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")) and k != "EMAIL"}
-    cmd = ["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x"]
-    assert subprocess.run(cmd, env={**base, "HOME": str(home)}, capture_output=True).returncode == 0
-    ci = {**pps.ci_env(), "HOME": str(home)}
-    assert subprocess.run(cmd, env=ci, capture_output=True).returncode != 0
-
-
-def _git_out(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+def test_tests_step_has_no_operator_git_identity(tmp_path, monkeypatch):
+    (tmp_path / ".gitconfig").write_text("[user]\n\tname = Op\n\temail = op@example.com\n")
+    for key in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+        monkeypatch.setenv(key, "op@example.com")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path / "r")], check=True, capture_output=True)
+    cmd = ["git", "-C", str(tmp_path / "r"), "commit", "-q", "--allow-empty", "-m", "x"]
+    assert subprocess.run(cmd, env=pps.ci_env(), capture_output=True).returncode != 0

@@ -16,9 +16,6 @@ from fail_closed_evidence import is_build_role
 
 _FOOTER_PATH = Path(__file__).resolve().parent / "prompts" / "worker_footer.md"
 
-# Absolute: a consumer worktree has no scripts/ci of its own.
-_PRE_PUSH_CHECK = Path(__file__).resolve().parents[1] / "ci" / "pre_push_check.py"
-
 FOOTER_HEADING = "## Critical rules (lane footer)"
 
 
@@ -34,7 +31,7 @@ def load_footer() -> str:
         raise WorkerFooterError(f"worker footer file is missing at {_FOOTER_PATH}") from exc
     if not text:
         raise WorkerFooterError(f"worker footer file is empty at {_FOOTER_PATH}")
-    return text.replace("{{PRE_PUSH_CHECK}}", str(_PRE_PUSH_CHECK))
+    return text
 
 
 def with_footer(text: str, role: "str | None") -> str:

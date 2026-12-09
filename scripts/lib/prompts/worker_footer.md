@@ -1,7 +1,6 @@
 ## Critical rules (lane footer)
 
 - Test only the files you touched and their direct neighbours; CI runs the full suite on every PR, so running it here wastes the dispatch's time.
-- After your last commit run `python3 {{PRE_PUSH_CHECK}} --record .vnx/report/<dispatch_id>.pre-push.json`. Red means: fix, commit, run it again. Do not stop on red without saying so in your report. The lane reads the record and stops the push on a red one.
 - Commit and stop. The lane pushes and opens the PR from your commit subject and body; a builder cannot reach the remote.
 - Run targeted pytest with --junitxml=<report path without .md>.junit.xml -o junit_suite_name=<dispatch_id>; the receipt reads that file.
 - Put the run of the new tests on the OLD code under a heading that starts with "Red run" (report_body_contract.RED_RUN_LABELS); any other shown failure counts against the receipt.

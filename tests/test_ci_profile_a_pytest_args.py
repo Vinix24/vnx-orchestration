@@ -17,14 +17,12 @@ drift. Three things are pinned here:
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -107,26 +105,13 @@ SUITE_FILES = {
 SUITE_EXCLUSIONS = "tests/test_excluded.py  # OI-0: excluded in this fixture\n"
 
 
-_SHIM: list = []
-
-
-def _python_shim_dir() -> str:
-    """A dir whose `python3` is the interpreter running pytest, so the script's own `python3` can import pytest."""
-    if not _SHIM:
-        shim = tempfile.mkdtemp(prefix="vnx-python-shim-")
-        atexit.register(shutil.rmtree, shim, ignore_errors=True)
-        os.symlink(sys.executable, os.path.join(shim, "python3"))
-        _SHIM.append(shim)
-    return _SHIM[0]
-
-
 def _clean_env(**extra: str) -> dict:
     env = {
         k: v
         for k, v in os.environ.items()
         if not k.startswith(("PYTEST_", "GIT_")) and k not in ("VNX_CI_XDIST", "PYTHONPATH")
     }
-    env["PATH"] = os.pathsep.join([_python_shim_dir(), str(Path(sys.executable).parent), env.get("PATH", "")])
+    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
     env.update(extra)
     return env
 

@@ -17,14 +17,9 @@ one-line result:
                  the module; d a test that names the file as a string, builds its
                  directory from path segments, or globs/walks a directory holding it.
 
-A step whose script is not in the repo is skipped with a printed line. The default steps
-run only in the VNX fabric repo (it holds scripts/ci/pre_push_check.py); elsewhere only
-`pre_push_command` runs, else the verdict is `no_command`. The tests step runs without the
-operator's git identity, like CI (see ci_env).
-
---record <path>: any old record is removed first; at the end a JSON record is written atomically
-(head_sha, tree, verdict green|red|no_command|dirty, and the last 60 output lines, masked and
-capped at 8 KB). A run that dies leaves no record. The lane reads it as data (ADR-105).
+A step whose script is not in the repo is skipped. Default steps run only in the VNX repo.
+--record <path>: removes any old record, then writes head_sha, tree, verdict and (when red) the
+masked, capped output tail. A run that dies leaves none. The lane reads it as data.
 
 Plug-in (ADR-079): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
 (flat `key: value`). When set, that command runs from the repo root instead of
@@ -410,9 +405,7 @@ def run_check(repo: Path, base: str) -> int:
     return 1
 
 
-class _Tee(io.StringIO):
-    """Writes through to the real stdout and keeps a copy for the record."""
-
+class _Tee(io.StringIO):  # writes through to stdout and keeps a copy for the record
     def __init__(self, out) -> None:
         super().__init__()
         self._out = out
@@ -438,29 +431,27 @@ def record_lines(output: str) -> list[str]:
     return lines
 
 
-def write_record(path: Path, repo: Path, code: int, output: str) -> None:
-    if code == 1:
+def _checked(repo: Path, base: str, record: Path | None) -> int:
+    tee = _Tee(sys.stdout)
+    with contextlib.redirect_stdout(tee):
+        code = run_check(repo, base)
+    if record is None:
+        return code
+    output = tee.getvalue()
+    if code != 0:
         verdict = "red"
     elif _dirty(repo):
         verdict = "dirty"
     else:
         verdict = "no_command" if NO_COMMAND in output.splitlines() else "green"
-    atomic_io.atomic_write_json(path, {
-        "schema": "vnx-pre-push-record/1", "head_sha": git(repo, "rev-parse", "HEAD").strip(),
-        "tree": git(repo, "rev-parse", "HEAD^{tree}").strip(), "verdict": verdict,
-        "lines": record_lines(output) if verdict == "red" else [],
-    })
-
-
-def _checked(repo: Path, base: str, record: Path | None) -> int:
-    tee = _Tee(sys.stdout)
-    with contextlib.redirect_stdout(tee):
-        code = run_check(repo, base)
-    if record is not None:
-        try:
-            write_record(record, repo, code, tee.getvalue())
-        except OSError as exc:
-            raise BadInput(f"cannot write record {record}: {exc}") from exc
+    try:
+        atomic_io.atomic_write_json(record, {
+            "schema": "vnx-pre-push-record/1", "head_sha": git(repo, "rev-parse", "HEAD").strip(),
+            "tree": git(repo, "rev-parse", "HEAD^{tree}").strip(), "verdict": verdict,
+            "lines": record_lines(output) if verdict == "red" else [],
+        })
+    except OSError as exc:
+        raise BadInput(f"cannot write record {record}: {exc}") from exc
     return code
 
 
