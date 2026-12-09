@@ -15,13 +15,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 import atomic_io
 import calibration_answer as ca
-import final_answer_verdict
 import gate_prompt
 import secret_patterns
 
 logger = logging.getLogger(__name__)
 
-CALIBRATION_HEADING = "## Calibration (ADR-102)"
 QUESTION = (
     "Above are your own findings, each rated by severity. Does any of them block the merge? "
     "Answer with the same findings, unchanged except for severity, in the same verdict block "
@@ -71,6 +69,9 @@ def calibrate(
     verdict = secret_patterns.mask(str(original_verdict).strip())
     attempt = {"execution_id": execution_id, "reask_attempted": True}
     prior = _read_attempt(path)
+    done = _stored_booking(prior, execution_id)
+    if done is not None:
+        return done  # asked once per execution: the persisted booking, no second provider call
     if prior is not None and prior.get("reask_result") is None:
         _write(path, {**attempt, "reask_result": "unknown"})
         return ca.book_calibration(verdict, findings, ca.Validation(None, "unknown"))
@@ -81,8 +82,21 @@ def calibrate(
         logger.warning("calibration re-ask not run (%s): %s", type(exc).__name__, exc)
         validation = None
     booking = ca.book_calibration(verdict, findings, validation)
-    _write(path, {**attempt, "reask_result": booking.record["reask_result"]})
+    _write(path, {**attempt, "reask_result": booking.record["reask_result"], "booking": booking._asdict()})
     return booking
+
+
+def _stored_booking(prior: Optional[Dict[str, Any]], execution_id: Any) -> Optional[ca.Booking]:
+    """The booking a completed attempt of this execution persisted; None when there is none."""
+    stored = (prior or {}).get("booking")
+    if not isinstance(stored, dict) or prior.get("execution_id") != execution_id:
+        return None
+    try:
+        booking = ca.Booking(**stored)
+    except TypeError:
+        return None
+    ok = booking.outcome in ("fail", "pass", "unavailable") and isinstance(booking.findings, list)
+    return booking if ok and isinstance(booking.record, dict) else None
 
 
 def _write(path: Path, payload: Dict[str, Any]) -> None:
@@ -99,19 +113,3 @@ def apply_booking(booking: Optional[ca.Booking], findings: List[Dict[str, Any]],
     if booking.outcome == "pass":
         return booking.findings, "pass"
     return (booking.findings, raw_verdict) if booking.outcome == "fail" else (findings, raw_verdict)
-
-
-def with_section(report_text: str, booking: Optional[ca.Booking]) -> str:
-    """The report with the calibration section, whose last verdict block is the booked outcome."""
-    if booking is None:
-        return report_text
-    block = json.dumps({"verdict": booking.outcome, "findings": booking.findings}, indent=2, ensure_ascii=False)
-    rec = booking.record
-    section = "\n".join([
-        CALIBRATION_HEADING, "",
-        f"- original verdict: `{rec['original_verdict']}`",
-        f"- re-ask result: `{rec['reask_result']}`",
-        f"- booked outcome: `{booking.outcome}`", "",
-        "```json", block.replace("`", "\\u0060"), "```", "",
-    ])
-    return final_answer_verdict.with_recovered_section(report_text, section)

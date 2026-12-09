@@ -687,10 +687,6 @@ def materialize_artifacts(
     verdict of the run's final answer is booked instead, appended to the report
     at ``report_path`` and marked ``verdict_source: final_answer``. The subprocess
     strategy passes nothing and keeps its behaviour.
-
-    ``calibration`` (ADR-102): the validated booking of a seat that was asked back
-    once. Its findings and outcome replace the reviewer's own, the report ends in
-    a block that states the booked outcome, and the record carries its round entry.
     """
     _fail = dict(
         gate=gate, pr_number=pr_number, pr_id=pr_id,
@@ -717,6 +713,8 @@ def materialize_artifacts(
             reason_detail="No report_path in request payload",
         )
 
+    if calibration is not None and calibration.outcome == "unavailable":
+        return _book_unavailable_calibration(calibration, duration_seconds, **_fail)
     # Parsed ahead of the report write (not after, as previously) so the
     # normalized findings section can be embedded in the report itself,
     # separate from the raw tool-output dump (OI-1394). _read_verdict says
@@ -726,9 +724,8 @@ def materialize_artifacts(
     # have its verdict in the run's final answer. Only a run that ended
     # normally gets it, read with this surface's own reader and bound to the
     # run's dispatch id and head (final_answer_verdict.recover_verdict).
-    recovery, verdict = _recovered_verdict(stdout, request_payload, final_answer_dir, verdict)
+    recovery, verdict = _recovered_verdict(stdout, request_payload, final_answer_dir, verdict, calibration)
     findings, residual_risk, findings_parsed, raw_verdict = verdict
-    findings, raw_verdict = gate_calibration.apply_booking(calibration, findings, raw_verdict)
     canonical_verdict = canonical_review_verdict(raw_verdict)
     findings, reclassified = _booked_findings(findings, canonical_verdict, raw_verdict, findings_parsed)
     blocking, advisory = _classify_findings(findings)
@@ -746,7 +743,6 @@ def materialize_artifacts(
         report_text = final_answer_verdict.with_recovered_section(
             report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict),
         )
-    report_text = gate_calibration.with_section(report_text, calibration)
     try:
         report_file.parent.mkdir(parents=True, exist_ok=True)
         report_file.write_text(report_text, encoding="utf-8")
@@ -782,14 +778,32 @@ def materialize_artifacts(
     )
 
 
+def _book_unavailable_calibration(
+    calibration: calibration_answer.Booking, duration_seconds: float, *, gate: str,
+    pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any], requests_dir: Path, results_dir: Path,
+) -> Dict[str, Any]:
+    """ADR-102: a re-ask that did not run or was refused books unavailable with its record, never completed."""
+    return gate_recorder.record_failure(
+        gate=gate, pr_number=pr_number, pr_id=pr_id,
+        result={"reason": calibration.reason.partition(":")[0], "reason_detail": calibration.reason,
+                "duration_seconds": duration_seconds, "partial_output_lines": 0, "runner_pid": os.getpid()},
+        request_payload=request_payload, requests_dir=requests_dir, results_dir=results_dir,
+        extra={"calibration": calibration.record},
+    )
+
+
 def _recovered_verdict(
     stdout: str, request_payload: Dict[str, Any], final_answer_dir: Optional[Path], verdict: _Verdict,
+    calibration: Optional[calibration_answer.Booking],
 ) -> Tuple[Optional[final_answer_verdict.FinalAnswerVerdict], _Verdict]:
-    """R6 (OI-2039): the final answer's verdict when the output has none and the lane passed a dir."""
-    if final_answer_dir is None or extract_verdict_block(stdout):
-        return None, verdict
-    recovery = _recover_from_final_answer(stdout, request_payload, final_answer_dir)
-    return recovery, (_verdict_from_block(recovery.verdict) if recovery.recovered else verdict)
+    """R6 (OI-2039): the final answer's verdict when the output has none; then the ADR-102 booking applied."""
+    recovery = None
+    if final_answer_dir is not None and not extract_verdict_block(stdout):
+        recovery = _recover_from_final_answer(stdout, request_payload, final_answer_dir)
+        verdict = _verdict_from_block(recovery.verdict) if recovery.recovered else verdict
+    findings, residual_risk, parsed, raw_verdict = verdict
+    findings, raw_verdict = gate_calibration.apply_booking(calibration, findings, raw_verdict)
+    return recovery, (findings, residual_risk, parsed, raw_verdict)
 
 
 def _refuse_or_book_run(

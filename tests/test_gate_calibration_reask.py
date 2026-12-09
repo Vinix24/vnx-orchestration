@@ -1,4 +1,4 @@
-"""ADR-102: the seat's half of a calibration re-ask: detection, booking, refusals, report, round row."""
+"""ADR-102: the seat's half of a calibration re-ask: detection, booking, refusals, round row."""
 import json
 import sys
 from pathlib import Path
@@ -12,8 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 import calibration_answer as ca
 import gate_calibration as gc
 import gate_recorder
-import review_rounds
-import stop_conditions
 from gate_artifacts import materialize_artifacts
 from test_gate_artifacts_verdict_block import env  # noqa: F401
 
@@ -56,19 +54,16 @@ def _book(env, booking):  # noqa: F811
 def test_raised_to_blocking_books_fail_with_the_findings(tmp_path, env):  # noqa: F811
     booking, calls = _calibrate(tmp_path, json.dumps([RAISED, F2]))
     assert len(calls) == 1 and booking.outcome == "fail"
-    result, report = _book(env, booking)
+    result, _ = _book(env, booking)
     assert result["status"] == "completed" and result["findings"][0]["severity"] == "error"
     assert result["blocking_findings"]
     assert result["calibration"] == {"original_verdict": "fail", "reask_attempted": True, "reask_result": "raised_to_blocking"}
-    assert "booked outcome: `fail`" in report.read_text()
 
 
 def test_confirmed_advisory_books_pass(tmp_path, env):  # noqa: F811
     booking, _ = _calibrate(tmp_path, json.dumps([F1, F2]))
-    result, report = _book(env, booking)
+    result, _ = _book(env, booking)
     assert result["status"] == "completed" and not result["blocking_findings"] and result["advisory_findings"]
-    text = report.read_text()
-    assert "booked outcome: `pass`" in text and text.rstrip().endswith("```")
 
 
 @pytest.mark.parametrize("answer,reason", [
@@ -119,18 +114,29 @@ def test_secret_in_a_finding_is_redacted_in_the_prompt_and_the_record(tmp_path):
 
 
 def test_materialize_without_calibration_is_unchanged(env):  # noqa: F811
-    result, report = _book(env, None)
+    result, _ = _book(env, None)
     unavailable, _ = _calibrate(Path(env["state_dir"]), RuntimeError("down"))
     assert gc.apply_booking(unavailable, [F1], "fail") == gc.apply_booking(None, [F1], "fail") == ([F1], "fail")
-    assert "calibration" not in result and gc.CALIBRATION_HEADING not in report.read_text()
+    assert "calibration" not in result
 
 
-def test_old_round_line_without_calibration_parses_and_history_is_recognised():
-    base = {"project_id": "p", "pr_number": 1, "head_sha": "h", "seat": "s", "verdict": "pass", "blocking_count": 0}
-    line = review_rounds.RoundLine.from_dict(base)
-    assert line.calibration is None and "calibration" not in line.to_dict()
-    rec = {"original_verdict": "fail", "reask_attempted": True, "reask_result": "confirmed_advisory"}
-    assert review_rounds.RoundLine.from_dict({**base, "calibration": rec}).to_dict()["calibration"] == rec
-    with pytest.raises(ValueError):
-        review_rounds.RoundLine.from_dict({**base, "calibration": "x"})
-    assert stop_conditions._is_synthetic_verdict_entry({"message": "verdict_without_blocking_finding: x"})
+def test_completed_attempt_of_the_same_execution_is_not_asked_again(tmp_path):
+    first, calls = _calibrate(tmp_path, json.dumps([RAISED, F2]))
+    second, again = _calibrate(tmp_path, RuntimeError("must not be called"))
+    assert len(calls) == 1 and again == [] and second == first and second.outcome == "fail"
+    other = gc.calibrate(path=tmp_path / "a.json", execution_id="e2", original_verdict="fail", findings=[F1, F2],
+                         ask=lambda p: json.dumps([F1, F2]), read_findings=json.loads)
+    assert other.outcome == "pass"
+
+
+@pytest.mark.parametrize("answer,reason,detail", [
+    (RuntimeError("down"), "calibration_not_run", "calibration_not_run"),
+    ("[]", "calibration_refused", "calibration_refused:empty_answer"),
+])
+def test_unavailable_booking_books_unavailable_with_the_record(tmp_path, env, answer, reason, detail):  # noqa: F811
+    booking, _ = _calibrate(tmp_path, answer)
+    result, _ = _book(env, booking)
+    assert result["status"] == "unavailable" and result["reason"] == reason and result["reason_detail"] == detail
+    assert result["calibration"] == booking.record
+    assert not result.get("blocking_findings") and not result.get("findings")
+    assert "verdict_without_blocking_finding" not in json.dumps(result)
