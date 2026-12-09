@@ -738,9 +738,7 @@ def materialize_artifacts(
     )
     if recovery is not None and recovery.recovered:
         # One truth on disk (invariant 7, forge publisher): composed before the one write.
-        report_text = final_answer_verdict.with_recovered_section(
-            report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict),
-        )
+        report_text = final_answer_verdict.with_recovered_section(report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict))
     report_text = gate_calibration.with_section(report_text, calibration)  # ADR-037: the report's last verdict is the booked one
     try:
         report_file.parent.mkdir(parents=True, exist_ok=True)
