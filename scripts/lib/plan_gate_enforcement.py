@@ -150,9 +150,10 @@ def track_plan_facts(db_path: "str | Path", track_id: str, project_id: str) -> T
     ``plan_scope`` reads architecture when its OI-PLAN is open or unknown (``plan_scope.read_scope``)."""
     import plan_scope
 
-    state = plan_gate_state(db_path, track_id, project_id)
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
     try:
+        conn.execute("BEGIN")  # one read transaction: the state, the row and the metadata see one snapshot (OI-3200)
+        state = plan_gate_state(db_path, track_id, project_id, conn)
         if state == UNRESOLVED:
             blocker = BLOCKER_OPEN
         elif state == PASSED:
@@ -202,7 +203,8 @@ def _has_col(conn: sqlite3.Connection, table: str, col: str) -> bool:
     return any(r[1] == col for r in conn.execute(f"PRAGMA table_info({table})"))
 
 
-def plan_gate_state(db_path: "str | Path", track_id: str, project_id: str) -> str:
+def plan_gate_state(db_path: "str | Path", track_id: str, project_id: str,
+                    conn: "sqlite3.Connection | None" = None) -> str:
     """Return ``PASSED`` / ``UNRESOLVED`` / ``UNSUPPORTED`` for a track's plan-first gate.
 
     Records every evaluation to the observe-only guard-fired counter
@@ -218,8 +220,19 @@ def plan_gate_state(db_path: "str | Path", track_id: str, project_id: str) -> st
 
     Only the ``OI-PLAN-<track>`` blocker counts here; other unresolved ``blocks``
     open-items are the closure gate's concern, not the plan-first gate's.
+
+    ``conn``: an open read connection of the caller; the decision then reads on it, so the
+    caller's other reads share one snapshot (``track_plan_facts``, OI-3200). ``db_path`` is
+    not opened in that case.
     """
-    state = _plan_gate_state_decision(db_path, track_id, project_id)
+    state = (_plan_gate_state_decision(db_path, track_id, project_id) if conn is None
+             else _plan_state_on(conn, track_id, project_id))
+    _record_state(state, track_id)
+    return state
+
+
+def _record_state(state: str, track_id: str) -> None:
+    """Observe-only guard-fired counter; it can never alter the state."""
     try:
         import logging  # noqa: PLC0415
 
@@ -234,33 +247,37 @@ def plan_gate_state(db_path: "str | Path", track_id: str, project_id: str) -> st
         logging.getLogger(__name__).warning(
             "plan_gate_enforcement: guard-fired counter failed (state unchanged): %s", exc
         )
-    return state
 
 
 def _plan_gate_state_decision(db_path: "str | Path", track_id: str, project_id: str) -> str:
     """The read-only plan-gate decision (see ``plan_gate_state`` for the contract)."""
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
     try:
-        if not (_has_table(conn, "track_open_items") and _has_col(conn, "track_open_items", "resolved_at")):
-            return UNSUPPORTED
-        oi = plan_blocker_oi(track_id)
-        if _has_col(conn, "track_open_items", "project_id"):
-            row = conn.execute(
-                "SELECT 1 FROM track_open_items "
-                "WHERE track_id=? AND project_id=? AND oi_id=? "
-                "AND link_type='blocks' AND resolved_at IS NULL LIMIT 1",
-                (track_id, project_id, oi),
-            ).fetchone()
-        else:  # pre-0024 DB: no tenant column
-            row = conn.execute(
-                "SELECT 1 FROM track_open_items "
-                "WHERE track_id=? AND oi_id=? AND link_type='blocks' "
-                "AND resolved_at IS NULL LIMIT 1",
-                (track_id, oi),
-            ).fetchone()
-        return UNRESOLVED if row is not None else PASSED
+        return _plan_state_on(conn, track_id, project_id)
     finally:
         conn.close()
+
+
+def _plan_state_on(conn: sqlite3.Connection, track_id: str, project_id: str) -> str:
+    """The decision on an open connection, so a caller can read the state and the row in one transaction."""
+    if not (_has_table(conn, "track_open_items") and _has_col(conn, "track_open_items", "resolved_at")):
+        return UNSUPPORTED
+    oi = plan_blocker_oi(track_id)
+    if _has_col(conn, "track_open_items", "project_id"):
+        row = conn.execute(
+            "SELECT 1 FROM track_open_items "
+            "WHERE track_id=? AND project_id=? AND oi_id=? "
+            "AND link_type='blocks' AND resolved_at IS NULL LIMIT 1",
+            (track_id, project_id, oi),
+        ).fetchone()
+    else:  # pre-0024 DB: no tenant column
+        row = conn.execute(
+            "SELECT 1 FROM track_open_items "
+            "WHERE track_id=? AND oi_id=? AND link_type='blocks' "
+            "AND resolved_at IS NULL LIMIT 1",
+            (track_id, oi),
+        ).fetchone()
+    return UNRESOLVED if row is not None else PASSED
 
 
 # ---------------------------------------------------------------------------
