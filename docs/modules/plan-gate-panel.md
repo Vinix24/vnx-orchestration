@@ -31,7 +31,7 @@ under `required` and warns with the same code under `advisory` (the default unti
 |---|---|
 | architecture track with an open `OI-PLAN` | `plan-gate-unresolved` |
 | `plan_scope` unknown or `metadata_json` unreadable: read as architecture | `plan_gate_scope_unknown` |
-| architecture track without `OI-PLAN` and without a resolved record: the door seeds `OI-PLAN` (in `required`) | `plan_gate_blocker_missing` |
+| architecture track without `OI-PLAN` and without a resolved record (the door seeds `OI-PLAN` in every mode, but only after this check, in its bookkeeping on a fire, so the first dispatch still gets the code) | `plan_gate_blocker_missing` |
 | tracks DB unreadable | `plan_gate_evidence_unreadable` |
 | `track_open_items` or `resolved_at` missing (a light track only warns) | `plan_gate_evidence_unsupported` |
 | build dispatch without `track_id` whose paths give architecture (`plan_scope.dispatch_rule`) | `plan_gate_track_unlinked` |
