@@ -39,7 +39,7 @@ def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
     if scratch is None:
         return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX]
     path = _checked_scratch(scratch)
-    argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX, "--cd", str(path)]
+    argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX, "--cd", str(path), "--skip-git-repo-check"]
     for key in _CLOSED_KEYS:
         argv += ["-c", key]
     return argv

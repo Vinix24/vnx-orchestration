@@ -66,6 +66,7 @@ def test_spawn_argv_and_env_carry_the_scratch_boundary(tmp_path, scratch_parent)
     scratch = Path(cmd[cmd.index("--cd") + 1])
     assert scratch.parent == scratch_parent.resolve()
     assert scratch not in (worktree, tmp_path / "main") and seen["existed"]
+    assert "--skip-git-repo-check" in cmd  # codex exec refuses a non-git --cd without it
     assert "sandbox_workspace_write.network_access=false" in cmd
     assert "sandbox_workspace_write.exclude_slash_tmp=true" in cmd
     assert "sandbox_workspace_write.exclude_tmpdir_env_var=true" in cmd
@@ -99,6 +100,7 @@ def test_scratch_inside_the_worktree_is_refused_and_nothing_spawns(tmp_path, mon
 
 
 def test_prefix_without_scratch_is_read_only():
+    assert "--skip-git-repo-check" not in cra.codex_review_argv_prefix()
     assert cra.codex_review_argv_prefix() == ["codex", "exec", "--json", "--sandbox", "read-only"]
 
 
