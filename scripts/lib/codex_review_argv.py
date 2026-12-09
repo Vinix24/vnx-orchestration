@@ -64,10 +64,26 @@ def make_review_scratch(parent: Path, forbidden: Sequence[Path] = ()) -> Path:
     return scratch
 
 
+def _open_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> int:
+    """A descriptor on the real directory at *path*, repairing a mode that lacks owner read.
+
+    The repair is a chmod that does not follow a symlink; without platform support the EACCES stands.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        return os.open(path, flags, dir_fd=dir_fd)
+    except PermissionError as exc:
+        if (exc.errno != errno.EACCES or os.chmod not in os.supports_follow_symlinks
+                or os.chmod not in os.supports_dir_fd):
+            raise
+    os.chmod(path, 0o700, dir_fd=dir_fd, follow_symlinks=False)
+    return os.open(path, flags, dir_fd=dir_fd)
+
+
 def _chmod_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> None:
     """Owner rwx through a descriptor, so a symlink swapped in at *path* is never followed (OI-3229)."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        fd = _open_dir_nofollow(path, dir_fd)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             return  # not a real directory: nothing to repair, rmtree unlinks it
@@ -81,10 +97,11 @@ def _chmod_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> None:
 def _make_dirs_writable(root: Path) -> None:
     """Owner rwx on every real directory of the tree; this runs unsandboxed while a test may still be running.
 
-    Each child is opened relative to its parent's descriptor. A directory without read permission cannot
-    be opened and raises: the caller then logs the leftover.
+    Each child is opened relative to its parent's descriptor. A directory that cannot be opened or
+    repaired raises: the caller then logs the leftover.
     """
     _chmod_dir_nofollow(str(root))
+    # os.fwalk is Unix-only and in the stdlib since Python 3.3.
     for _, names, _, parent_fd in os.fwalk(root, follow_symlinks=False):
         for name in names:
             _chmod_dir_nofollow(name, dir_fd=parent_fd)

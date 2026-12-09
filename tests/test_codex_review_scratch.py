@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from unittest import mock
@@ -136,22 +137,78 @@ def test_make_scratch_is_fresh_and_private(tmp_path):
     assert a != b and (a.stat().st_mode & 0o777) == 0o700
 
 
-@pytest.mark.parametrize("swapped_after_check", [False, True])
-def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch, swapped_after_check):
+_NOFOLLOW_CHMOD = os.chmod in os.supports_follow_symlinks and os.chmod in os.supports_dir_fd
+_needs_nofollow_chmod = pytest.mark.skipif(not _NOFOLLOW_CHMOD, reason="no symlink-safe chmod on this platform")
+
+
+@pytest.mark.parametrize("swap_at, mode", [
+    (None, 0o500), ("before_open", 0o500), pytest.param("before_chmod", 0o000, marks=_needs_nofollow_chmod)])
+def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch, swap_at, mode):
     outside, scratch = tmp_path / "outside", tmp_path / "scratch"
     outside.mkdir()
     outside.chmod(0o500)
-    (scratch / "locked").mkdir(parents=True)
-    (scratch / "locked").chmod(0o500)
+    victim = scratch / "locked"
+    victim.mkdir(parents=True)
+    victim.chmod(mode)
     (scratch / "link").symlink_to(outside)
-    if swapped_after_check:  # the race: the check saw a directory, the name is now a symlink
-        monkeypatch.setattr(cra.os.path, "islink", lambda path: False)
+    real_open, swapped = os.open, []
+
+    def swap():
+        victim.rmdir()
+        victim.symlink_to(outside)
+        swapped.append(True)
+
+    def racing_open(path, flags, *args, **kwargs):
+        if path != "locked" or swapped:
+            return real_open(path, flags, *args, **kwargs)
+        if swap_at == "before_open":
+            swap()
+        try:
+            return real_open(path, flags, *args, **kwargs)
+        except PermissionError:
+            swap()  # the open was refused; the name is a symlink by the time of the chmod
+            raise
+
+    if swap_at:
+        monkeypatch.setattr(cra.os, "open", racing_open)
     try:
         cra._make_dirs_writable(scratch)
+        assert bool(swapped) == bool(swap_at)
         assert outside.stat().st_mode & 0o777 == 0o500
-        assert (scratch / "locked").stat().st_mode & 0o777 == 0o700
+        if not swap_at:
+            assert victim.stat().st_mode & 0o777 == 0o700
     finally:
         outside.chmod(0o700)
+
+
+def _locked_scratch(tmp_path, mode):
+    locked = tmp_path / "scratch" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "file").write_text("x")
+    locked.chmod(mode)
+    return tmp_path / "scratch", locked
+
+
+@_needs_nofollow_chmod
+@pytest.mark.parametrize("mode", [0o000, 0o100, 0o200, 0o300])
+def test_scratch_with_an_unreadable_directory_is_removed(tmp_path, mode):
+    scratch, locked = _locked_scratch(tmp_path, mode)
+    try:
+        cra.remove_review_scratch(scratch)
+        assert not scratch.exists()
+    finally:
+        if locked.exists():
+            locked.chmod(0o700)
+
+
+def test_unreadable_directory_is_logged_as_left_without_a_symlink_safe_chmod(tmp_path, monkeypatch, caplog):
+    scratch, locked = _locked_scratch(tmp_path, 0o000)
+    monkeypatch.setattr(cra.os, "supports_follow_symlinks", set())
+    try:
+        cra.remove_review_scratch(scratch)
+        assert locked.exists() and "scratch_left" in caplog.text
+    finally:
+        locked.chmod(0o700)
 
 
 def test_unreadable_tmp_configuration_is_a_recorded_failure(tmp_path, monkeypatch):
