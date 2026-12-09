@@ -2920,6 +2920,34 @@
       "symbol": "_verification_from_report"
     },
     {
+      "file": "tests/test_report_declared_status.py",
+      "line": 23,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern",
+      "symbol": "_govern"
+    },
+    {
+      "file": "tests/test_report_declared_status.py",
+      "line": 24,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_report_declared_status.py",
+      "line": 24,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_report_declared_status.py",
+      "line": 142,
+      "mechanism": "patch-string",
+      "module_target": "envelope_govern",
+      "symbol": "_archive_dispatch_events"
+    },
+    {
       "file": "tests/test_report_headings_one_source.py",
       "line": 80,
       "mechanism": "direct-call",
@@ -3235,6 +3263,7 @@
     "envelope_govern::_check_report_contract",
     "envelope_govern::_classify_receipt_failure",
     "envelope_govern::_clear_archived_event_stream",
+    "envelope_govern::_declared_failure_of",
     "envelope_govern::_emit_govern_receipt",
     "envelope_govern::_emit_govern_report",
     "envelope_govern::_govern",
