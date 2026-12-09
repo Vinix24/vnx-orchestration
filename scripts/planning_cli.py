@@ -3637,6 +3637,31 @@ def _promotion_mandate(state_dir: Path, project_id: str) -> tuple[Optional[str],
     return value, ""
 
 
+@dataclass(frozen=True)
+class _LightTrackGrant:
+    """Stands in for a plan-gate grant when the light-track rule allowed the promote (OI-3202)."""
+    value: str = "light_track_no_plan_blocker"
+
+
+_LIGHT_TRACK_GRANT = _LightTrackGrant()
+
+
+def _light_track_without_plan_blocker(state_dir: Path, project_id: str, track_id: str, grant: Any) -> bool:
+    """True only on positive evidence: no grant exists, the plan scope reads light and no OI-PLAN row exists.
+
+    A signature_invalid grant, an unreadable scope, an open, resolved or unreadable plan gate and any read
+    failure all return False, so the promote stays refused.
+    """
+    if grant != plan_gate_enforcement.PromotionGrant.ABSENT:
+        return False
+    pge = plan_gate_enforcement
+    try:
+        facts = pge.track_plan_facts(state_dir / tracks_lib.DB_FILENAME, track_id, project_id)
+    except Exception:  # vnx-silent-except: an unreadable plan fact keeps the promote refused; the caller returns the grant refusal
+        return False
+    return facts.scope == "light" and not facts.scope_unreadable and facts.blocker == pge.BLOCKER_NONE
+
+
 def _mandate_refusal(
     state_dir: Path, project_id: str, track_id: Optional[str], cls: str, mandate: str,
     grants: dict[str, Any],
@@ -3661,6 +3686,9 @@ def _mandate_refusal(
     grant = grants[track_id]
     accepted = (pge.PromotionGrant.VERIFIED,) + (
         (pge.PromotionGrant.PRESENT_UNSIGNED,) if mandate == "plan_gate_cleared" else ())
+    if grant not in accepted and mandate == "plan_gate_cleared" and _light_track_without_plan_blocker(
+            state_dir, project_id, track_id, grant):
+        return None, _LIGHT_TRACK_GRANT
     if grant not in accepted:
         return (f"plan-gate grant for track {track_id!r} is {grant.value}, not "
                 f"{' or '.join(g.value for g in accepted)} "

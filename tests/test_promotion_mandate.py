@@ -162,3 +162,52 @@ def test_registry_row():
     e = config_registry.CONFIG_REGISTRY["VNX_T0_PROMOTION_MANDATE"]
     assert (e.default, e.scope, e.requires_approval, e.read_site_wired, e.allowed_values) == (
         "off", "project", True, True, ("off", "signed", "plan_gate_cleared"))
+
+
+# --- OI-3202: light track without an OI-PLAN row under plan_gate_cleared ---
+
+def _light_refusal(monkeypatch, tmp_path, *, mandate="plan_gate_cleared", cls=T0, scope="light",
+                   unreadable=False, blocker=pge.BLOCKER_NONE, grant=G.ABSENT, facts_raise=False):
+    def facts(*a):
+        if facts_raise:
+            raise sqlite3.OperationalError("unreadable")
+        return pge.TrackPlanFacts(scope, unreadable, blocker)
+    monkeypatch.setattr(actor_class, "derive", lambda: cls)
+    monkeypatch.setattr(planning_cli, "_promotion_grant", lambda *a: grant)
+    monkeypatch.setattr(pge, "plan_gate_state", lambda *a: DONE)
+    monkeypatch.setattr(pge, "track_plan_facts", facts)
+    return planning_cli._promotion_refusal(_state(tmp_path, mandate), PID, {"output_kind": "pr"}, TRACK)
+
+
+def test_light_track_without_plan_blocker_is_promoted_by_the_t0(monkeypatch, tmp_path):
+    refusal, meta = _light_refusal(monkeypatch, tmp_path)
+    assert refusal is None
+    assert meta == {"mandate": "plan_gate_cleared", "grant": {
+        "track_id": TRACK, "project_id": PID, "state": "light_track_no_plan_blocker"}}
+
+
+def test_light_track_listing_view_agrees(monkeypatch, tmp_path):
+    _light_refusal(monkeypatch, tmp_path)
+    view = planning_cli._promote_grant_view(tmp_path / "state", PID, TRACK, "pr", {})
+    assert view["t0_can_promote"] is True
+
+
+@pytest.mark.parametrize("kwargs", [
+    dict(scope="architecture"),
+    dict(scope="architecture", unreadable=True),
+    dict(scope="light", unreadable=True),
+    dict(scope="light", blocker=pge.BLOCKER_OPEN),
+    dict(scope="light", blocker=pge.BLOCKER_UNKNOWN),
+    dict(scope="light", blocker=pge.BLOCKER_RESOLVED),
+    dict(scope="light", blocker=None),
+    dict(scope=None),
+    dict(facts_raise=True),
+    dict(grant=G.SIGNATURE_INVALID),
+    dict(cls=W),
+    dict(cls=UNK),
+    dict(mandate="signed"),
+    dict(mandate="off"),
+])
+def test_light_track_rule_stays_closed_elsewhere(monkeypatch, tmp_path, kwargs):
+    refusal, meta = _light_refusal(monkeypatch, tmp_path, **kwargs)
+    assert refusal is not None and meta == {}
