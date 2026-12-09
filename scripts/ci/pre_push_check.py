@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-push check: run what CI would run on the files this branch touched.
 
-Usage: pre_push_check.py [--base origin/main] [--repo <dir>]
+Usage: pre_push_check.py [--base origin/main] [--repo <dir>] [--record <path>]
 
 Touched files are `git diff --name-only --diff-filter=d <base>...HEAD`
 (committed work only, deleted files left out). Steps, in order, each with a
@@ -17,7 +17,9 @@ one-line result:
                  the module; d a test that names the file as a string, builds its
                  directory from path segments, or globs/walks a directory holding it.
 
-A step whose script is not in the repo is skipped with a printed line.
+A step whose script is not in the repo is skipped. Default steps run only in the VNX repo.
+--record <path>: removes any old record, then writes head_sha, tree, verdict and (when red) the
+masked, capped output tail. A run that dies leaves none. The lane reads it as data.
 
 Plug-in (ADR-079): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
 (flat `key: value`). When set, that command runs from the repo root instead of
@@ -34,13 +36,24 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import atomic_io  # noqa: E402
+import secret_patterns  # noqa: E402
+
+RECORD_MAX_LINES = 60
+RECORD_MAX_BYTES = 8 * 1024
+FABRIC_MARKER = "scripts/ci/pre_push_check.py"
+RECORD_IGNORED = (".vnx/report", ".vnx/pr")
 
 RED_TAIL = "pre-push check: RED, do not push. Fix, commit, run it again."
 NO_COMMAND = "pre-push check: no command configured (.vnx/config.yml pre_push_command)"
@@ -249,10 +262,19 @@ def step_timeout() -> float:
     return value
 
 
-def _run(cmd: list[str], repo: Path, stdin: str | None = None) -> subprocess.CompletedProcess:
+def ci_env() -> dict[str, str]:
+    """The environment CI gives pytest: no operator git identity or global git config."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")) and k != "EMAIL"}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true"})
+    return env
+
+
+def _run(cmd: list[str], repo: Path, stdin: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
-            cmd, cwd=repo, input=stdin, capture_output=True, text=True, timeout=step_timeout()
+            cmd, cwd=repo, input=stdin, capture_output=True, text=True, timeout=step_timeout(), env=env
         )
     except subprocess.TimeoutExpired as exc:
         raise StepTimeout(" ".join(cmd[:3])) from exc
@@ -336,7 +358,7 @@ def step_tests(repo: Path, touched: list[str]) -> bool:
     cmd = [sys.executable, "-m", "pytest", "-q", *selected]
     if importlib.util.find_spec("xdist") is not None:
         cmd += ["-p", "xdist", "-n", "4"]
-    proc = _run(cmd, repo)
+    proc = _run(cmd, repo, env=ci_env())
     if proc.returncode != 0:
         print(f"[RED] tests: pytest exit {proc.returncode}")
         print((proc.stdout + proc.stderr).rstrip()[-6000:])
@@ -371,7 +393,7 @@ def run_check(repo: Path, base: str) -> int:
             return 1
         print("pre-push check: GREEN")
         return 0
-    if not any((repo / s).is_file() for s in (LINT_SCRIPT, RATCHET_SCRIPT)):
+    if not (repo / FABRIC_MARKER).is_file():
         print(NO_COMMAND)
         return 0
     touched = touched_files(repo, base)
@@ -383,6 +405,56 @@ def run_check(repo: Path, base: str) -> int:
     return 1
 
 
+class _Tee(io.StringIO):  # writes through to stdout and keeps a copy for the record
+    def __init__(self, out) -> None:
+        super().__init__()
+        self._out = out
+
+    def write(self, text: str) -> int:
+        self._out.write(text)
+        return super().write(text)
+
+
+def _dirty(repo: Path) -> bool:
+    """True unless git status proves the worktree is clean (the report dirs are not content)."""
+    excl = [f":(exclude){p}" for p in RECORD_IGNORED]
+    proc = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all", "--", ".", *excl],
+                          capture_output=True, text=True)
+    return proc.returncode != 0 or bool(proc.stdout.strip())
+
+
+def record_lines(output: str) -> list[str]:
+    """The last 60 output lines, secret-masked, then capped to 8 KB (the tail is what the check showed last)."""
+    lines = secret_patterns.mask(output).splitlines()[-RECORD_MAX_LINES:]
+    while lines and len("\n".join(lines).encode("utf-8")) > RECORD_MAX_BYTES:
+        lines.pop(0)
+    return lines
+
+
+def _checked(repo: Path, base: str, record: Path | None) -> int:
+    tee = _Tee(sys.stdout)
+    with contextlib.redirect_stdout(tee):
+        code = run_check(repo, base)
+    if record is None:
+        return code
+    output = tee.getvalue()
+    if code != 0:
+        verdict = "red"
+    elif _dirty(repo):
+        verdict = "dirty"
+    else:
+        verdict = "no_command" if NO_COMMAND in output.splitlines() else "green"
+    try:
+        atomic_io.atomic_write_json(record, {
+            "schema": "vnx-pre-push-record/1", "head_sha": git(repo, "rev-parse", "HEAD").strip(),
+            "tree": git(repo, "rev-parse", "HEAD^{tree}").strip(), "verdict": verdict,
+            "lines": record_lines(output) if verdict == "red" else [],
+        })
+    except OSError as exc:
+        raise BadInput(f"cannot write record {record}: {exc}") from exc
+    return code
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
         self.exit(2, f"{self.prog}: error: {message}\n")
@@ -392,14 +464,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = _Parser(description="Run what CI would run on the touched files.")
     parser.add_argument("--base", default="origin/main", help="base ref (default origin/main)")
     parser.add_argument("--repo", default=".", help="repository directory (default .)")
+    parser.add_argument("--record", default=None, help="write a JSON record of the result to this path")
     args = parser.parse_args(argv)
+    record = Path(args.record).resolve() if args.record else None
+    if record is not None:
+        try:
+            record.unlink(missing_ok=True)  # a run that dies must leave no old record
+        except OSError as exc:
+            print(f"pre-push check: bad input: cannot remove old record {record}: {exc}", file=sys.stderr)
+            return 2
     repo = Path(args.repo).resolve()
     try:
         if not repo.is_dir():
             raise BadInput(f"not a directory: {repo}")
         repo = Path(git(repo, "rev-parse", "--show-toplevel").strip())
         git(repo, "rev-parse", "--verify", "--quiet", f"{args.base}^{{commit}}")
-        return run_check(repo, args.base)
+        return _checked(repo, args.base, record)
     except BadInput as exc:
         print(f"pre-push check: bad input: {exc}", file=sys.stderr)
         return 2
