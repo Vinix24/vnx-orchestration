@@ -15,6 +15,8 @@ import codex_review_argv as cra
 import gate_runner
 from gate_runner import GateRunner
 
+_REAL_SCRATCH_PARENT = cra.default_scratch_parent  # conftest replaces it for every test
+
 
 @pytest.fixture
 def scratch_parent(tmp_path, monkeypatch):
@@ -132,3 +134,41 @@ def test_make_scratch_is_fresh_and_private(tmp_path):
     a = cra.make_review_scratch(tmp_path / "p")
     b = cra.make_review_scratch(tmp_path / "p")
     assert a != b and (a.stat().st_mode & 0o777) == 0o700
+
+
+@pytest.mark.parametrize("swapped_after_check", [False, True])
+def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch, swapped_after_check):
+    outside, scratch = tmp_path / "outside", tmp_path / "scratch"
+    outside.mkdir()
+    outside.chmod(0o500)
+    (scratch / "locked").mkdir(parents=True)
+    (scratch / "locked").chmod(0o500)
+    (scratch / "link").symlink_to(outside)
+    if swapped_after_check:  # the race: the check saw a directory, the name is now a symlink
+        monkeypatch.setattr(cra.os.path, "islink", lambda path: False)
+    try:
+        cra._make_dirs_writable(scratch)
+        assert outside.stat().st_mode & 0o777 == 0o500
+        assert (scratch / "locked").stat().st_mode & 0o777 == 0o700
+    finally:
+        outside.chmod(0o700)
+
+
+def test_unreadable_tmp_configuration_is_a_recorded_failure(tmp_path, monkeypatch):
+    import gate_recorder
+    import worktree_location
+
+    def unreadable(*args, **kwargs):
+        raise OSError("config unreadable")
+
+    monkeypatch.setattr(worktree_location.config_runtime, "get", unreadable)
+    monkeypatch.setattr(gate_runner, "default_scratch_parent", _REAL_SCRATCH_PARENT)
+    runner = GateRunner(state_dir=tmp_path / "state", reports_dir=tmp_path / "reports", project_root=tmp_path / "main")
+    with mock.patch("gate_runner.subprocess.Popen") as popen:
+        result = runner._run_in_review_scratch(
+            gate="codex_gate", binary="codex", prompt="p", timeout=5, stall_threshold=5,
+            request_payload={}, cwd=tmp_path / "worktree")
+    popen.assert_not_called()
+    assert (result["status"], result["reason"]) == ("failed", "review_scratch_location_unresolved")
+    assert "config unreadable" in result["reason_detail"] and result["spawn_refused"]
+    assert result["reason"] in gate_recorder.EXECUTION_FAILURE_REASONS

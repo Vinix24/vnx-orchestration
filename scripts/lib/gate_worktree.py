@@ -31,15 +31,17 @@ so a remover must take that lock itself before deleting the tree.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import logging
 import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, List, Optional, Sequence
+from typing import IO, Dict, List, Optional, Sequence
 
 from atomic_io import atomic_write_text
 
@@ -82,6 +84,36 @@ REVIEW_INSTRUCTIONS_TEXT = (
 # removed from the worktree. A fallback filename only counts when AGENTS.md is
 # absent, so it can never win over the gate's file.
 _OUTRANKING_INSTRUCTION_FILENAMES = ("AGENTS.override.md",)
+
+# What the gate left under those names, per checkout, until its teardown (OI-3226).
+_instruction_records: "Dict[str, Dict[str, str]]" = {}
+
+
+def _instruction_state(wt_path: Path) -> Dict[str, str]:
+    """Per instruction filename: its sha256, ``absent`` or ``not_a_file``. A failed read raises OSError."""
+    state: Dict[str, str] = {}
+    for name in (REVIEW_INSTRUCTIONS_FILENAME, *_OUTRANKING_INSTRUCTION_FILENAMES):
+        path = Path(wt_path) / name
+        try:
+            regular = stat.S_ISREG(os.lstat(path).st_mode)
+        except FileNotFoundError:
+            state[name] = "absent"
+            continue
+        state[name] = hashlib.sha256(path.read_bytes()).hexdigest() if regular else "not_a_file"
+    return state
+
+
+def review_instructions_changed(wt_path: Path) -> str:
+    """Why *wt_path*'s instruction files cannot be trusted; "" only when they match the gate's record."""
+    recorded = _instruction_records.get(str(Path(wt_path).resolve()))
+    if recorded is None:
+        return "no record of what the gate wrote"
+    try:
+        current = _instruction_state(wt_path)
+    except OSError as exc:
+        return f"not readable: {exc}"
+    changed = sorted(name for name, value in recorded.items() if current.get(name) != value)
+    return f"changed: {', '.join(changed)}" if changed else ""
 
 
 # Sidecar next to the checkout (never inside it) carrying the seat's flock.
@@ -358,6 +390,7 @@ def _install_review_instructions(wt_path: Path) -> None:
             _ignore_in_worktree(wt_path, REVIEW_INSTRUCTIONS_FILENAME)
         still_visible = _visible_to_git(wt_path, [*_icase(names), ".gitignore"])
         written = target.read_text(encoding="utf-8")
+        _instruction_records[str(wt_path.resolve())] = _instruction_state(wt_path)
     except OSError as exc:
         raise GateWorktreeError(f"placing {target} failed: {exc}") from exc
     if still_visible:
@@ -470,6 +503,7 @@ def remove_gate_worktree(wt_path: Optional[Path], *, project_root: Optional[Path
     if not wt_path:
         return
     wt_path = Path(wt_path)
+    _instruction_records.pop(str(wt_path.resolve()), None)
     if not wt_path.exists():
         _release_lifetime_lock(wt_path)
         return
