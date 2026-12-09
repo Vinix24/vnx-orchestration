@@ -5,11 +5,12 @@ on the command line because the operator's ``~/.codex/config.toml`` may set a wi
 ``sandbox_mode`` and the command line wins over it.
 
 The gate seat runs the PR's tests and pytest needs a writable temp directory: ADR-104 gives it
-one, a fresh per-run scratch. ``codex_review_argv_prefix(scratch)`` is the only way to build a
+one, a fresh per-run scratch as an extra writable root next to the cwd (the gate worktree). ``codex_review_argv_prefix(scratch)`` is the only way to build a
 ``workspace-write`` prefix and it carries every key that keeps the rest closed.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -35,12 +36,14 @@ def _checked_scratch(scratch: Path) -> Path:
 
 def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
     """No ``scratch``: ``--sandbox read-only``. With one (from ``make_review_scratch``):
-    ``workspace-write`` rooted in it, network and both temp exclusions closed. No other way to get it."""
+    ``workspace-write`` with it as extra writable root, network and both temp exclusions closed. The cwd
+    stays the caller's and is writable too, so the caller must spawn in a throwaway checkout."""
     if scratch is None:
         return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX]
     path = _checked_scratch(scratch)
-    argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX, "--cd", str(path), "--skip-git-repo-check"]
-    for key in _CLOSED_KEYS:
+    argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX]
+    root = json.dumps(str(path), ensure_ascii=False)  # a TOML basic string
+    for key in (f"sandbox_workspace_write.writable_roots=[{root}]", *_CLOSED_KEYS):
         argv += ["-c", key]
     return argv
 

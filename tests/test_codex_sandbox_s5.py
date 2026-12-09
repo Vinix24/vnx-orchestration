@@ -68,17 +68,10 @@ def test_reviewer_prefix_is_read_only():
 def test_gate_runner_codex_argv_carries_read_only():
     import gate_runner
 
-    argv = gate_runner.GATE_CLI_ARGS["codex_gate"]
+    runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)  # ADR-104: no scratch, no workspace-write
+    argv = runner._build_gate_cmd("codex_gate", "codex", {})
     assert argv[argv.index("--sandbox") + 1] == "read-only"
     assert not [a for a in argv if "bypass" in a]
-
-
-def test_gate_runner_default_args_stay_read_only_without_a_scratch():
-    import gate_runner  # ADR-104: workspace-write needs a scratch
-
-    runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)
-    cmd = runner._build_gate_cmd("codex_gate", "codex", {})
-    assert cmd[cmd.index("--sandbox") + 1] == "read-only" and "workspace-write" not in cmd
 
 
 def test_codex_wrapper_argv_carries_read_only():

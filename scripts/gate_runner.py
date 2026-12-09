@@ -2004,6 +2004,8 @@ class GateRunner:
         scratch: Optional[Path] = None
         if gate == "codex_gate":  # ADR-104: the seat runs the PR's tests in its own scratch directory
             try:
+                if cwd is None or (self._project_root and Path(cwd).resolve() == Path(self._project_root).resolve()):
+                    raise ValueError(f"cwd {cwd} is not a gate worktree and would be writable")
                 scratch = make_review_scratch(
                     default_scratch_parent(request_payload.get("project_id")),
                     forbidden=[p for p in (cwd, self._project_root) if p])
@@ -2037,7 +2039,7 @@ class GateRunner:
         if cwd and prompt:
             prompt = _fill_worktree_token(prompt, cwd, request_payload.get(WORKTREE_TOKEN_FIELD))
         spawn_env = None if not interpreter else {**os.environ, "VNX_REVIEW_PYTHON": interpreter}
-        if scratch is not None:  # ADR-104: TMPDIR is the scratch; the read-only worktree gets no bytecode
+        if scratch is not None:  # ADR-104: TMPDIR is the scratch; no bytecode in the checkout
             spawn_env = {**(spawn_env if spawn_env is not None else os.environ),
                          "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
         start = time.monotonic()

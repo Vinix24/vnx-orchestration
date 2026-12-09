@@ -18,18 +18,19 @@ Measured 2026-12-09, codex-cli 0.175.0, no model call, `codex sandbox -c ... -- 
 |---|---|---|---|---|---|
 | read-only (before this ADR) | fails (OI-3215) | refused | refused | refused | readable |
 | workspace-write, cwd = per-run scratch, `network_access=false`, `exclude_slash_tmp=true`, `exclude_tmpdir_env_var=true` | OK | refused / refused / refused / refused | refused | refused | readable |
+| the same three keys, cwd = a git checkout (writable, its `.git` refused), `writable_roots=["<scratch>"]` | OK | refused / main checkout refused / refused / not measured | refused | refused | not measured |
 
 With `exclude_tmpdir_env_var=false` the operator's own `$TMPDIR` is writable, so `true` is required. The command-line `network_access=false` wins over `network_access = true` in the operator's file, which is never edited.
 
 ## Decision
 
 1. **The codex review seat may run the PR's tests**, inside one per-run scratch directory. Reviewers other than the codex gate seat, and `codex_wrapper.codex_exec`, keep `--sandbox read-only` and do not run tests.
-2. **One function builds the argv.** `codex_review_argv.codex_review_argv_prefix(scratch)` is the only way to get `workspace-write`. It returns `--sandbox workspace-write --cd <scratch> --skip-git-repo-check -c sandbox_workspace_write.network_access=false -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true`. The scratch is no git repository, and codex-cli 0.175.0 then refuses to start (`Not inside a trusted directory and --skip-git-repo-check was not specified.`). No scratch means `--sandbox read-only`, without that flag. A scratch that is relative, missing, a symlink or not a directory raises `ValueError`.
+2. **One function builds the argv.** `codex_review_argv.codex_review_argv_prefix(scratch)` is the only way to get `workspace-write`. It returns `--sandbox workspace-write -c sandbox_workspace_write.writable_roots=["<scratch>"] -c sandbox_workspace_write.network_access=false -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true`. The cwd stays the gate worktree, so codex reads the PR head and runs its tests there; without a gate worktree (no cwd, or the main checkout) the review does not start. No scratch means `--sandbox read-only`. A scratch that is relative, missing, a symlink or not a directory raises `ValueError`.
 3. **The scratch directory is fresh per run:** mode 0700, created under the ADR-101 `VNX_DISPATCH_TMP_ROOT` (`<root>/<project>/review-scratch`) when configured, else `~/.vnx-review-scratch`. It is refused when inside the PR worktree or the main checkout, and never under the operator's `$TMPDIR`. It is removed when the run ends, on success, non-zero exit, timeout and spawn error. If it cannot be made, the review does not start (`subprocess_error`); it does not fall back silently.
-4. **Spawn env:** `TMPDIR=<scratch>` and `PYTHONDONTWRITEBYTECODE=1`, next to `VNX_REVIEW_PYTHON`. The prompt's pytest command already has `-p no:cacheprovider`. The worktree is not writable; codex runs tests from it.
+4. **Spawn env:** `TMPDIR=<scratch>` and `PYTHONDONTWRITEBYTECODE=1`, next to `VNX_REVIEW_PYTHON`. The prompt's pytest command already has `-p no:cacheprovider`.
 
 ## Consequences
 
-- Compared with read-only the reviewer gains one capability: writing in its own scratch. Reading is not wider.
-- **Still open:** `~/.codex/auth.json` stays readable, as under read-only. The PR's tests are now executed code on the operator's account, inside this boundary; an escape from the sandbox inherits everything. `--cd`, `-c key=value`, `skip-git-repo-check` and the refusal text were checked with `strings` on the codex-cli 0.175.0 binary; the argv has not started a real review yet.
+- Compared with read-only the reviewer gains writing in the scratch and in the gate's own throwaway checkout of the PR head; its `.git`, the main checkout, `$HOME` and `/tmp` stay refused. Reading is not wider.
+- **Still open:** `~/.codex/auth.json` stays readable, as under read-only. The PR's tests are now executed code on the operator's account; an escape from the sandbox inherits everything. They can rewrite the checkout, including the gate's `AGENTS.md`, and the ADR-102 re-ask runs in that same checkout. The argv has not started a real review yet.
 - OI-3215 closes only when a real codex review after the merge shows a report that runs pytest without "No usable temporary directory".
