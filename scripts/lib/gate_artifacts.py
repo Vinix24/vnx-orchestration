@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from governance_receipts import utc_now_iso
+import calibration_answer
 import final_answer_verdict
+import gate_calibration
 import gate_depth
 import gate_recorder
 import gate_status
@@ -671,6 +673,7 @@ def materialize_artifacts(
     results_dir: Path,
     reports_dir: Path,
     final_answer_dir: Optional[Path] = None,
+    calibration: Optional[calibration_answer.Booking] = None,
 ) -> Dict[str, Any]:
     """Atomic artifact materialization (GATE-11/12).
 
@@ -710,6 +713,8 @@ def materialize_artifacts(
             reason_detail="No report_path in request payload",
         )
 
+    if calibration is not None and calibration.outcome == "unavailable":
+        return _book_unavailable_calibration(calibration, duration_seconds, **_fail)
     # Parsed ahead of the report write (not after, as previously) so the
     # normalized findings section can be embedded in the report itself,
     # separate from the raw tool-output dump (OI-1394). _read_verdict says
@@ -719,11 +724,7 @@ def materialize_artifacts(
     # have its verdict in the run's final answer. Only a run that ended
     # normally gets it, read with this surface's own reader and bound to the
     # run's dispatch id and head (final_answer_verdict.recover_verdict).
-    recovery = None
-    if final_answer_dir is not None and not extract_verdict_block(stdout):
-        recovery = _recover_from_final_answer(stdout, request_payload, final_answer_dir)
-        if recovery.recovered:
-            verdict = _verdict_from_block(recovery.verdict)
+    recovery, verdict = _recovered_verdict(stdout, request_payload, final_answer_dir, verdict, calibration)
     findings, residual_risk, findings_parsed, raw_verdict = verdict
     canonical_verdict = canonical_review_verdict(raw_verdict)
     findings, reclassified = _booked_findings(findings, canonical_verdict, raw_verdict, findings_parsed)
@@ -773,7 +774,36 @@ def materialize_artifacts(
         _fail=_fail, report_file=report_file, findings=findings, blocking=blocking,
         advisory=advisory, residual_risk=residual_risk, raw_verdict=raw_verdict,
         canonical_verdict=canonical_verdict, recovery=recovery, reclassified=reclassified,
+        calibration_record=calibration.record if calibration is not None else None,
     )
+
+
+def _book_unavailable_calibration(
+    calibration: calibration_answer.Booking, duration_seconds: float, *, gate: str,
+    pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any], requests_dir: Path, results_dir: Path,
+) -> Dict[str, Any]:
+    """ADR-102: a re-ask that did not run or was refused books unavailable with its record, never completed."""
+    return gate_recorder.record_failure(
+        gate=gate, pr_number=pr_number, pr_id=pr_id,
+        result={"reason": calibration.reason.partition(":")[0], "reason_detail": calibration.reason,
+                "duration_seconds": duration_seconds, "partial_output_lines": 0, "runner_pid": os.getpid()},
+        request_payload=request_payload, requests_dir=requests_dir, results_dir=results_dir,
+        extra={"calibration": calibration.record},
+    )
+
+
+def _recovered_verdict(
+    stdout: str, request_payload: Dict[str, Any], final_answer_dir: Optional[Path], verdict: _Verdict,
+    calibration: Optional[calibration_answer.Booking],
+) -> Tuple[Optional[final_answer_verdict.FinalAnswerVerdict], _Verdict]:
+    """R6 (OI-2039): the final answer's verdict when the output has none; then the ADR-102 booking applied."""
+    recovery = None
+    if final_answer_dir is not None and not extract_verdict_block(stdout):
+        recovery = _recover_from_final_answer(stdout, request_payload, final_answer_dir)
+        verdict = _verdict_from_block(recovery.verdict) if recovery.recovered else verdict
+    findings, residual_risk, parsed, raw_verdict = verdict
+    findings, raw_verdict = gate_calibration.apply_booking(calibration, findings, raw_verdict)
+    return recovery, (findings, residual_risk, parsed, raw_verdict)
 
 
 def _refuse_or_book_run(
@@ -784,7 +814,7 @@ def _refuse_or_book_run(
     blocking: List[Dict[str, Any]], advisory: List[Dict[str, Any]],
     residual_risk: str, raw_verdict: Any, canonical_verdict: str,
     recovery: Optional[final_answer_verdict.FinalAnswerVerdict],
-    reclassified: bool = False,
+    reclassified: bool = False, calibration_record: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The tail of :func:`materialize_artifacts` once its report is on disk and valid.
 
@@ -870,7 +900,7 @@ def _refuse_or_book_run(
         _fail=_fail, report_file=report_file, findings=findings, blocking=blocking,
         advisory=advisory, residual_risk=residual_risk, raw_verdict=raw_verdict,
         canonical_verdict=canonical_verdict, recovery=recovery, depth=depth,
-        reclassified=reclassified,
+        reclassified=reclassified, calibration_record=calibration_record,
     )
 
 
@@ -883,7 +913,7 @@ def _book_completed_run(
     residual_risk: str, raw_verdict: Any, canonical_verdict: str,
     recovery: Optional[final_answer_verdict.FinalAnswerVerdict],
     depth: gate_depth.ExecutionDepth,
-    reclassified: bool = False,
+    reclassified: bool = False, calibration_record: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build the result payload of a run that cleared every refusal, write it and its sidecar.
 
@@ -937,6 +967,8 @@ def _book_completed_run(
         "execution_depth": depth.to_dict(),
         "recorded_at": now,
     }
+    if calibration_record:
+        result_payload["calibration"] = calibration_record
     if partial:
         result_payload["reason"] = "diff_truncated"
         result_payload["reason_detail"] = coverage_gap
