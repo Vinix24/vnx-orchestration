@@ -38,7 +38,9 @@ import gate_status
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
-from codex_review_argv import codex_review_argv_prefix
+from codex_review_argv import (
+    codex_review_argv_prefix, default_scratch_parent, make_review_scratch, remove_review_scratch,
+)
 import provider_costs
 import provider_switch
 import gate_dispatch_table
@@ -1351,7 +1353,7 @@ class GateRunner:
             plan = review_delta_decide.plan_round(  # DR-6: under delta the codex seat may decide with the delta round
                 gate=gate, prompt=prompt, request_payload=request_payload, state_dir=self._state_dir, worktree=worktree_path,
                 assemble=_reviewer_assembler(request_payload, self._project_root, gate == "codex_gate"))
-            result = self._run_with_stall_detection(
+            result = self._run_in_review_scratch(
                 gate=gate, binary=binary, prompt=plan.prompt,
                 timeout=gate_timeout(gate), stall_threshold=gate_stall_threshold(gate),
                 request_payload=request_payload,
@@ -1409,13 +1411,13 @@ class GateRunner:
             review_delta_shadow.run_shadow(
                 request_payload=request_payload, state_dir=self._state_dir, project_root=self._project_root,
                 assemble=_reviewer_assembler(request_payload, self._project_root, True),
-                run=lambda delta_prompt, cwd: self._run_with_stall_detection(
+                run=lambda delta_prompt, cwd: self._run_in_review_scratch(
                     gate=gate, binary=binary, prompt=delta_prompt, timeout=gate_timeout(gate),
                     stall_threshold=gate_stall_threshold(gate), request_payload=dict(request_payload), cwd=cwd))
 
     def _reask_codex(self, *, gate: str, binary: str, prompt: str, request_payload: Dict[str, Any], cwd: Path) -> str:
         """ADR-102: the same seat, binary, model and worktree; raises when the re-ask did not complete."""
-        result = self._run_with_stall_detection(
+        result = self._run_in_review_scratch(
             gate=gate, binary=binary, prompt=prompt, timeout=gate_timeout(gate),
             stall_threshold=gate_stall_threshold(gate), request_payload=request_payload, cwd=cwd)
         if result["status"] == "failed":
@@ -1865,9 +1867,13 @@ class GateRunner:
     # Subprocess execution — stays here so tests can patch gate_runner.subprocess.Popen,
     # gate_runner.os.read, gate_runner.select.select, gate_runner.os.getpgid
 
-    def _build_gate_cmd(self, gate: str, binary: str, request_payload: Dict[str, Any]) -> List[str]:
-        """Build CLI command list with model selection for the given gate."""
+    def _build_gate_cmd(self, gate: str, binary: str, request_payload: Dict[str, Any],
+                        scratch: Optional[Path] = None) -> List[str]:
+        """Build CLI command list with model selection for the given gate.
+        ``scratch`` (codex_gate only, ADR-104) swaps the read-only prefix for the scratch one."""
         cli_args = list(GATE_CLI_ARGS.get(gate, []))
+        if gate == "codex_gate" and scratch is not None:
+            cli_args = codex_review_argv_prefix(scratch)[1:]
         if gate == "gemini_review":
             model = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro")
             cli_args = ["--model", model] + cli_args
@@ -1972,7 +1978,7 @@ class GateRunner:
                 break
         return "ok", time.monotonic() - start, stdout_parts, stderr_parts, line_count
 
-    def _run_with_stall_detection(
+    def _run_in_review_scratch(
         self,
         *,
         gate: str,
@@ -1995,9 +2001,35 @@ class GateRunner:
         ``_run_subprocess_path`` books that as ``provider_switched_off``. A gate
         the switch never refuses (codex, claude) resolves no project for it.
         """
+        scratch: Optional[Path] = None
+        if gate == "codex_gate":  # ADR-104: the seat runs the PR's tests in its own scratch directory
+            try:
+                scratch = make_review_scratch(
+                    default_scratch_parent(request_payload.get("project_id")),
+                    forbidden=[p for p in (cwd, self._project_root) if p])
+            except (OSError, ValueError) as exc:
+                return {"status": "failed", "reason": "subprocess_error", "reason_detail": f"review scratch: {exc}",
+                        "stdout": "", "stderr": str(exc), "duration_seconds": 0.0, "partial_output_lines": 0,
+                        "runner_pid": os.getpid(), "spawn_refused": "subprocess_error"}
+        try:
+            return self._run_with_stall_detection(
+                gate=gate, binary=binary, prompt=prompt, timeout=timeout, stall_threshold=stall_threshold,
+                request_payload=request_payload, cwd=cwd, scratch=scratch)
+        finally:
+            remove_review_scratch(scratch)
+
+    def _run_with_stall_detection(
+        self, *, gate: str, binary: str, prompt: str, timeout: int, stall_threshold: int,
+        request_payload: Dict[str, Any], cwd: Optional[Path] = None, scratch: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """Spawn and monitor (GATE-6/7/8). Layer 1 of the provider switch runs first: a
+        switched-off family raises ``ProviderDisabledError`` without starting anything.
+        ``scratch`` (ADR-104) is made and removed by ``_run_in_review_scratch``; without one the
+        codex seat keeps ``--sandbox read-only``."""
         if not _rec.gate_never_switched(gate):
             provider_switch.require(gate, consumer=_SWITCH_CONSUMER, project_id=_rec.switch_project_id(self._state_dir))
-        cmd = self._build_gate_cmd(gate, binary, request_payload)
+        cmd = (self._build_gate_cmd(gate, binary, request_payload, scratch=scratch) if scratch is not None
+               else self._build_gate_cmd(gate, binary, request_payload))
         # OI-2591: only the codex seat gets one, and only to name the interpreter
         # that runs the PR's tests; every other gate inherits as before (env=None).
         # The run's one resolution (kept on the request since the prompt was built); no probe here.
@@ -2005,6 +2037,9 @@ class GateRunner:
         if cwd and prompt:
             prompt = _fill_worktree_token(prompt, cwd, request_payload.get(WORKTREE_TOKEN_FIELD))
         spawn_env = None if not interpreter else {**os.environ, "VNX_REVIEW_PYTHON": interpreter}
+        if scratch is not None:  # ADR-104: TMPDIR is the scratch; the read-only worktree gets no bytecode
+            spawn_env = {**(spawn_env if spawn_env is not None else os.environ),
+                         "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
         start = time.monotonic()
         try:
             proc = subprocess.Popen(

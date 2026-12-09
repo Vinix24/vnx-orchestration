@@ -73,6 +73,14 @@ def test_gate_runner_codex_argv_carries_read_only():
     assert not [a for a in argv if "bypass" in a]
 
 
+def test_gate_runner_default_args_stay_read_only_without_a_scratch():
+    import gate_runner  # ADR-104: workspace-write needs a scratch
+
+    runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)
+    cmd = runner._build_gate_cmd("codex_gate", "codex", {})
+    assert cmd[cmd.index("--sandbox") + 1] == "read-only" and "workspace-write" not in cmd
+
+
 def test_codex_wrapper_argv_carries_read_only():
     import codex_wrapper
 
