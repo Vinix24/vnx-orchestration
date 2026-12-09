@@ -23,6 +23,8 @@ from pathlib import Path
 
 SCOPE = ("scripts", "vnx_cli", "schemas", "bin", "hooks", "dashboard", "configs",
          "install-central.sh", "install-remote.sh", "CODEOWNERS")
+# These names stay in this guard until the public tree is clean of them. New
+# private names go to the list that scripts/ci/private_names.py reads, not here.
 # The names are built from halves so this module does not match itself.
 _SALES = "sales" + "minds"
 _NAMES = ("claude-" + _SALES, "kimi-" + "k3", "Vinix" + "24", "vincent" + "vandeth")

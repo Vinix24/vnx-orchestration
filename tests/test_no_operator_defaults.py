@@ -1,4 +1,4 @@
-"""Guard: no new operator name (kimi-k3, Vinix24, claude-salesminds, vnx-dev, vincentvandeth, salesminds) in shipped code.
+"""Guard: no new operator name (the names in ``operator_names._NAMES``) in shipped code.
 
 Every finding in scope has a row in tests/fixtures/operator_names/findings.tsv with the
 same (path, name, fingerprint) and count. The allowance is built in memory from that table only.
@@ -12,6 +12,9 @@ import sys
 from pathlib import Path
 
 import pytest
+
+_SALES = "sales" + "minds"
+_VX = "Vinix" + "24"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import operator_names as on
@@ -131,8 +134,8 @@ def test_clean_tree_is_green(tmp_path):
 @pytest.mark.parametrize("name", ["permission_events_sources", "permission_applied_check"])
 def test_ag3_new_account_literal_is_red(tmp_path, name):
     rel = f"scripts/lib/{name}.py"
-    repo = _repo(tmp_path, {rel: 'P = "~/.claude-salesminds"\n'})
-    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} claude-salesminds ")
+    repo = _repo(tmp_path, {rel: f'P = "~/.claude-{_SALES}"\n'})
+    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} claude-{_SALES} ")
 
 
 def test_new_line_in_a_file_that_already_has_an_allowed_one_is_red(tmp_path):
@@ -172,10 +175,10 @@ def test_deleting_a_fixed_finding_without_its_row_is_red(tmp_path):
 
 def test_new_file_and_other_names_are_red(tmp_path):
     repo, allow = _baseline(tmp_path)
-    (repo / "scripts/c.py").write_text("# Vinix24/x\nP = '~/.claude-salesminds'\n", encoding="utf-8")
+    (repo / "scripts/c.py").write_text(f"# {_VX}/x\nP = '~/.claude-{_SALES}'\n", encoding="utf-8")
     _git(repo, "add", "-A")
     names = sorted(p.split()[2] for p in on.compare(on.scan(repo), allow))
-    assert names == ["Vinix24", "claude-salesminds"]
+    assert names == [_VX, f"claude-{_SALES}"]
 
 
 def test_untracked_files_tests_and_markdown_are_out_of_scope(tmp_path):
@@ -285,7 +288,7 @@ def test_new_file_with_each_extra_name_is_red(tmp_path, name):
     assert len(problems) == 1 and problems[0].startswith(f"NEW scripts/n.py {name} ")
 
 
-def test_claude_salesminds_is_one_finding_not_two(tmp_path):
+def test_claude_prefixed_name_is_one_finding_not_two(tmp_path):
     repo = _repo(tmp_path, {"scripts/a.py": "P = '~/.claude-" + SALES + "'\n"})
     assert sorted(n for (_, n, _) in on.scan(repo)) == ["claude-" + SALES]
 

@@ -1,0 +1,49 @@
+# Private-name guard for fork PRs (public-repo-names PN-3b). A fork PR gets no secret in
+# vnx-ci.yml, so this pull_request_target job scans it with the secret instead.
+# Nothing from the PR head runs here: the workspace is the BASE commit, the head is fetched
+# as git objects and read as data by the base scanner (--rev). Output carries no name.
+name: Private names target
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  private-names-trusted:
+    name: Private names (trusted)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout base
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - name: Scan head as data
+        env:
+          VNX_PRIVATE_NAMES: ${{ secrets.VNX_PRIVATE_NAMES }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VNX_PRIVATE_NAMES}" ]; then
+            echo "private names list missing" >&2
+            exit 1
+          fi
+          printf '%s\n' "${VNX_PRIVATE_NAMES}" > "${RUNNER_TEMP}/private-names.txt"
+          export VNX_PRIVATE_NAMES_FILE="${RUNNER_TEMP}/private-names.txt"
+          export CI=true
+          git fetch --no-tags --depth=1 origin "refs/pull/${PR_NUMBER}/head"
+          if [ "$(git rev-parse FETCH_HEAD)" != "${HEAD_SHA}" ]; then
+            echo "head moved since the event; rerun" >&2
+            exit 1
+          fi
+          python3 scripts/ci/private_names.py --rev "${HEAD_SHA}"
+          python3 -c 'import json, os; pr = json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]; print(pr.get("title") or ""); print(pr.get("body") or "")' \
+            | python3 scripts/ci/private_names.py --text-only --stdin
