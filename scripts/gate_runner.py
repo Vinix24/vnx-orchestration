@@ -51,6 +51,7 @@ from gate_worktree import (
     create_gate_worktree,
     remove_gate_worktree,
     fetch_branch,
+    review_instructions_changed,
     GateWorktreeError,
 )
 from gate_prompt import (  # OI-1442: the diff is data, not instruction
@@ -1417,6 +1418,9 @@ class GateRunner:
 
     def _reask_codex(self, *, gate: str, binary: str, prompt: str, request_payload: Dict[str, Any], cwd: Path) -> str:
         """ADR-102: the same seat, binary, model and worktree; raises when the re-ask did not complete."""
+        changed = review_instructions_changed(cwd)  # OI-3226: the first run's tests could write this checkout
+        if changed:
+            raise gate_calibration.InstructionsChanged(changed)
         result = self._run_in_review_scratch(
             gate=gate, binary=binary, prompt=prompt, timeout=gate_timeout(gate),
             stall_threshold=gate_stall_threshold(gate), request_payload=request_payload, cwd=cwd)
@@ -1980,6 +1984,7 @@ class GateRunner:
     def _run_in_review_scratch(self, *, gate: str, request_payload: Dict[str, Any],
                                cwd: Optional[Path] = None, **spawn: Any) -> Dict[str, Any]:
         """``_run_with_stall_detection`` with the codex seat's scratch made before and removed after."""
+        from worktree_location import WorktreeLocationError  # noqa: PLC0415  deferred, as in gate_worktree
         scratch: Optional[Path] = None
         if gate == "codex_gate":  # ADR-104: the seat runs the PR's tests in its own scratch directory
             try:
@@ -1988,6 +1993,8 @@ class GateRunner:
                 scratch = make_review_scratch(
                     default_scratch_parent(request_payload.get("project_id")),
                     forbidden=[p for p in (cwd, self._project_root) if p])
+            except WorktreeLocationError as exc:  # OI-3230: the dispatch temp configuration did not resolve
+                return _unlaunched_codex_result("review_scratch_location_unresolved", exc)
             except (OSError, ValueError) as exc:
                 return {"status": "failed", "reason": "subprocess_error", "reason_detail": f"review scratch: {exc}",
                         "stdout": "", "stderr": str(exc), "duration_seconds": 0.0, "partial_output_lines": 0,

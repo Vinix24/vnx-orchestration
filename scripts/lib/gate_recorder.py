@@ -370,6 +370,8 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     # (OI-2288). Refused before the launch, like codex_model_unresolved: the
     # gate never started, so it books `unavailable` under its own name.
     "codex_review_effort_invalid",
+    # OI-3230: the review scratch location did not resolve; the gate never started.
+    "review_scratch_location_unresolved",
     # ADR-102: the severity re-ask was not run or its answer refused: absence, not a verdict.
     "calibration_not_run", "calibration_refused",
     # The gate ran to completion and investigated nothing (OI-1485). Absence

@@ -1,7 +1,9 @@
 """ADR-104: the codex review seat runs the PR's tests inside a per-run scratch boundary."""
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sys
 from pathlib import Path
 from unittest import mock
@@ -14,6 +16,8 @@ sys.path[:0] = [str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")]
 import codex_review_argv as cra
 import gate_runner
 from gate_runner import GateRunner
+
+_REAL_SCRATCH_PARENT = cra.default_scratch_parent  # conftest replaces it for every test
 
 
 @pytest.fixture
@@ -132,3 +136,94 @@ def test_make_scratch_is_fresh_and_private(tmp_path):
     a = cra.make_review_scratch(tmp_path / "p")
     b = cra.make_review_scratch(tmp_path / "p")
     assert a != b and (a.stat().st_mode & 0o777) == 0o700
+
+
+@pytest.fixture(params=[False, True], ids=["native", "forced_unsupported"])
+def nofollow_chmod(request, monkeypatch):
+    """The code's own platform check; the forced case runs the Linux branch everywhere."""
+    if request.param:
+        monkeypatch.setattr(cra.os, "supports_follow_symlinks", set())
+    return cra._has_nofollow_chmod()
+
+
+@pytest.mark.parametrize("swap_at, mode", [(None, 0o500), ("before_open", 0o500), ("before_chmod", 0o000)])
+def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch, nofollow_chmod, swap_at, mode):
+    outside, scratch = tmp_path / "outside", tmp_path / "scratch"
+    outside.mkdir()
+    outside.chmod(0o500)
+    victim = scratch / "locked"
+    victim.mkdir(parents=True)
+    victim.chmod(mode)
+    (scratch / "link").symlink_to(outside)
+    real_open, swapped = os.open, []
+
+    def swap():
+        victim.rmdir()
+        victim.symlink_to(outside)
+        swapped.append(True)
+
+    def racing_open(path, flags, *args, **kwargs):
+        if path != "locked" or swapped:
+            return real_open(path, flags, *args, **kwargs)
+        if swap_at == "before_open":
+            swap()
+        try:
+            return real_open(path, flags, *args, **kwargs)
+        except PermissionError:
+            swap()  # the open was refused; the name is a symlink by the time of the chmod
+            raise
+
+    if swap_at:
+        monkeypatch.setattr(cra.os, "open", racing_open)
+    try:
+        refused = swap_at == "before_chmod" and not nofollow_chmod
+        with pytest.raises(PermissionError) if refused else contextlib.nullcontext():
+            cra._make_dirs_writable(scratch)
+        assert bool(swapped) == bool(swap_at)
+        assert outside.stat().st_mode & 0o777 == 0o500
+        if not swap_at:
+            assert victim.stat().st_mode & 0o777 == 0o700
+    finally:
+        outside.chmod(0o700)
+
+
+@pytest.mark.parametrize("mode", [0o000, 0o100, 0o200, 0o300])
+def test_scratch_with_an_unreadable_directory_is_removed(tmp_path, scratch_parent, caplog, nofollow_chmod, mode):
+    locked = []
+
+    def _leave(scratch):
+        locked.append(scratch / "locked")
+        locked[0].mkdir()
+        (locked[0] / "file").write_text("x")
+        locked[0].chmod(mode)
+
+    try:
+        _, seen, result, _ = _run(tmp_path, returncode=2, leave=_leave)
+        _, _, clean, _ = _run(tmp_path, returncode=2)
+        assert {**result, "duration_seconds": 0} == {**clean, "duration_seconds": 0}
+        scratch = seen["env"]["TMPDIR"]
+        assert Path(scratch).exists() is not nofollow_chmod
+        assert caplog.text.count(f"scratch_left: {scratch}") == (0 if nofollow_chmod else 1)
+    finally:
+        if locked and locked[0].exists():
+            locked[0].chmod(0o700)
+
+
+def test_unreadable_tmp_configuration_is_a_recorded_failure(tmp_path, monkeypatch):
+    import gate_recorder
+    import worktree_location
+
+    def unreadable(*args, **kwargs):
+        raise OSError("config unreadable")
+
+    monkeypatch.setattr(worktree_location.config_runtime, "get", unreadable)
+    monkeypatch.setattr(gate_runner, "default_scratch_parent", _REAL_SCRATCH_PARENT)
+    runner = GateRunner(state_dir=tmp_path / "state", reports_dir=tmp_path / "reports", project_root=tmp_path / "main")
+    with mock.patch("gate_runner.subprocess.Popen") as popen:
+        result = runner._run_in_review_scratch(
+            gate="codex_gate", binary="codex", prompt="p", timeout=5, stall_threshold=5,
+            request_payload={}, cwd=tmp_path / "worktree")
+    popen.assert_not_called()
+    assert (result["status"], result["reason"]) == ("failed", "review_scratch_location_unresolved")
+    assert "config unreadable" in result["reason_detail"] and result["spawn_refused"]
+    assert result["reason"] in gate_recorder.EXECUTION_FAILURE_REASONS

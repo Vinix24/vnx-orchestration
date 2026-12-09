@@ -29,6 +29,13 @@ QUESTION = (
 )
 
 
+REASON_INSTRUCTIONS_CHANGED = "instructions_changed"
+
+
+class InstructionsChanged(RuntimeError):
+    """Raised by ``ask`` before any provider call: the reviewer's instruction files were altered (OI-3226)."""
+
+
 def is_calibration_case(canonical_verdict: str, findings: List[Dict[str, Any]], parsed: bool,
                         blocking: List[Dict[str, Any]]) -> bool:
     """A fail or blocked verdict over at least one finding, none of them blocking."""
@@ -93,12 +100,34 @@ def _calibrate_locked(
     try:
         atomic_io.atomic_write_json(path, {**attempt, "reask_result": None})
         validation = ca.validate_calibration_answer(findings, read_findings(ask(build_prompt(findings))))
+    except InstructionsChanged as exc:
+        logger.warning("calibration re-ask refused (%s): %s", REASON_INSTRUCTIONS_CHANGED, exc)
+        booking = _instructions_changed_booking(verdict, findings)
+        _write(path, {**attempt, "reask_result": booking.record["reask_result"], "booking": booking._asdict()})
+        return booking
     except Exception as exc:  # the re-ask failed: booked as not run, never as a pass
         logger.warning("calibration re-ask not run (%s): %s", type(exc).__name__, exc)
         validation = None
     booking = ca.book_calibration(verdict, findings, validation)
     _write(path, {**attempt, "reask_result": booking.record["reask_result"], "booking": booking._asdict()})
     return booking
+
+
+def _instructions_changed_booking(verdict: str, findings: List[Dict[str, Any]]) -> ca.Booking:
+    """The calibration is unavailable and nothing was asked; the first run's result is booked as it stands."""
+    record = {"original_verdict": verdict, "reask_attempted": False,
+              "reask_result": f"refused:{REASON_INSTRUCTIONS_CHANGED}"}
+    return ca.Booking("unavailable", list(findings), REASON_INSTRUCTIONS_CHANGED, record)
+
+
+def keeps_first_result(booking: ca.Booking) -> bool:
+    """True only for the refusal that leaves the first run's result in place."""
+    return booking.outcome == "unavailable" and booking.reason == REASON_INSTRUCTIONS_CHANGED
+
+
+def books_unavailable(booking: Optional[ca.Booking]) -> bool:
+    """True when the booking replaces the run's result with ``unavailable``."""
+    return booking is not None and booking.outcome == "unavailable" and not keeps_first_result(booking)
 
 
 def _stored_booking(prior: Optional[Dict[str, Any]], execution_id: Any) -> Optional[ca.Booking]:
@@ -134,6 +163,10 @@ def with_section(report_text: str, booking: Optional[ca.Booking]) -> str:
     """The report with the calibration section, whose last verdict block is the booked outcome."""
     if booking is None:
         return report_text
+    if keeps_first_result(booking):  # no verdict block of its own: the first run's stays the report's last
+        note = (f"{CALIBRATION_HEADING}\n\n- re-ask result: `{booking.record['reask_result']}`\n"
+                "- the first run's result stands; no re-ask was sent\n")
+        return final_answer_verdict.with_recovered_section(report_text, note)
     block = json.dumps({"verdict": booking.outcome, "findings": booking.findings}, indent=2, ensure_ascii=False)
     rec = booking.record
     section = "\n".join([

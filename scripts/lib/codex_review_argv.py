@@ -9,6 +9,7 @@ one, a fresh per-run scratch next to the cwd. Only ``codex_review_argv_prefix(sc
 """
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -63,15 +64,50 @@ def make_review_scratch(parent: Path, forbidden: Sequence[Path] = ()) -> Path:
     return scratch
 
 
+def _has_nofollow_chmod() -> bool:
+    return os.chmod in os.supports_follow_symlinks and os.chmod in os.supports_dir_fd
+
+
+def _open_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> int:
+    """A descriptor on the real directory at *path*, repairing a mode that lacks owner read.
+
+    The repair is a chmod that does not follow a symlink; without platform support the EACCES stands.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        return os.open(path, flags, dir_fd=dir_fd)
+    except PermissionError as exc:
+        if exc.errno != errno.EACCES or not _has_nofollow_chmod():
+            raise
+    os.chmod(path, 0o700, dir_fd=dir_fd, follow_symlinks=False)
+    return os.open(path, flags, dir_fd=dir_fd)
+
+
+def _chmod_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> None:
+    """Owner rwx through a descriptor, so a symlink swapped in at *path* is never followed (OI-3229)."""
+    try:
+        fd = _open_dir_nofollow(path, dir_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            return  # not a real directory: nothing to repair, rmtree unlinks it
+        raise
+    try:
+        os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
 def _make_dirs_writable(root: Path) -> None:
-    """Owner rwx on every real directory of the tree. A symlink is skipped: this runs unsandboxed."""
-    if os.path.islink(root):
-        return
-    os.chmod(root, 0o700)
-    for parent, names, _ in os.walk(root):
-        for path in (os.path.join(parent, name) for name in names):
-            if not os.path.islink(path):
-                os.chmod(path, 0o700)
+    """Owner rwx on every real directory of the tree; this runs unsandboxed while a test may still be running.
+
+    Each child is opened relative to its parent's descriptor. A directory that cannot be opened or
+    repaired raises: the caller then logs the leftover.
+    """
+    _chmod_dir_nofollow(str(root))
+    # os.fwalk is Unix-only and in the stdlib since Python 3.3.
+    for _, names, _, parent_fd in os.fwalk(root, follow_symlinks=False):
+        for name in names:
+            _chmod_dir_nofollow(name, dir_fd=parent_fd)
 
 
 def remove_review_scratch(scratch: Optional[Path]) -> None:

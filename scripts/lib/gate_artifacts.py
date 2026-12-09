@@ -713,7 +713,7 @@ def materialize_artifacts(
             reason_detail="No report_path in request payload",
         )
 
-    if calibration is not None and calibration.outcome == "unavailable":
+    if gate_calibration.books_unavailable(calibration):
         return _book_unavailable_calibration(calibration, duration_seconds, **_fail)
     # Parsed ahead of the report write (not after, as previously) so the
     # normalized findings section can be embedded in the report itself,
