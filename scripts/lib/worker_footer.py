@@ -10,13 +10,25 @@ assembled it. Only a build role receives it (the fail-closed block's gate).
 
 from __future__ import annotations
 
+import logging
+import re
+import shlex
+import sys
 from pathlib import Path
 
 from fail_closed_evidence import is_build_role
 
 _FOOTER_PATH = Path(__file__).resolve().parent / "prompts" / "worker_footer.md"
 
+# Absolute: a consumer worktree has no scripts/ci of its own.
+_PRE_PUSH_CHECK = Path(__file__).resolve().parents[1] / "ci" / "pre_push_check.py"
+
+# The id goes into a shell command: anything else stays the literal placeholder.
+_DISPATCH_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
 FOOTER_HEADING = "## Critical rules (lane footer)"
+
+logger = logging.getLogger(__name__)
 
 
 class WorkerFooterError(FileNotFoundError):
@@ -34,7 +46,40 @@ def load_footer() -> str:
     return text
 
 
-def with_footer(text: str, role: "str | None") -> str:
+def _check_interpreter() -> str:
+    """The interpreter for the pre-push check: it runs pytest with its own ``sys.executable``.
+
+    The project's review interpreter (``gate_runner``: ``VNX_REVIEW_PYTHON``, the
+    project's ``.venv``, then the fabric chain; each proven to import pytest),
+    else the interpreter this lane runs with.
+    """
+    try:
+        scripts_dir = str(_PRE_PUSH_CHECK.parents[1])
+        if scripts_dir not in sys.path:
+            sys.path.append(scripts_dir)
+        from gate_runner import resolve_review_interpreter  # lazy: gate_runner imports the assembler
+
+        resolved = resolve_review_interpreter()
+    except Exception as exc:  # a prompt must still carry its rules; the check goes red without pytest
+        logger.warning("worker footer: review interpreter lookup failed (%s); using %s", exc, sys.executable)
+        return sys.executable
+    if not resolved:
+        logger.warning("worker footer: no interpreter with pytest found; using %s", sys.executable)
+        return sys.executable
+    return resolved
+
+
+def render_footer(dispatch_id: "str | None") -> str:
+    """The footer with the check command and, when it is a safe one, the dispatch id."""
+    text = load_footer().replace(
+        "{{PRE_PUSH_COMMAND}}", f"{shlex.quote(_check_interpreter())} {shlex.quote(str(_PRE_PUSH_CHECK))}"
+    )
+    if dispatch_id and _DISPATCH_ID_RE.fullmatch(dispatch_id) and ".." not in dispatch_id:
+        text = text.replace("<dispatch_id>", dispatch_id)
+    return text
+
+
+def with_footer(text: str, role: "str | None", dispatch_id: "str | None" = None) -> str:
     """Append the footer to *text* for a build role, exactly once.
 
     Same predicate as the fail-closed block (``is_build_role``): a role that
@@ -42,4 +87,4 @@ def with_footer(text: str, role: "str | None") -> str:
     """
     if not is_build_role(role) or FOOTER_HEADING in text:
         return text
-    return f"{text}\n\n---\n\n{load_footer()}"
+    return f"{text}\n\n---\n\n{render_footer(dispatch_id)}"

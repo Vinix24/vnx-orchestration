@@ -6,6 +6,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -377,3 +378,19 @@ def test_tests_step_has_no_operator_git_identity(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", str(tmp_path / "r")], check=True, capture_output=True)
     cmd = ["git", "-C", str(tmp_path / "r"), "commit", "-q", "--allow-empty", "-m", "x"]
     assert subprocess.run(cmd, env=pps.ci_env(), capture_output=True).returncode != 0
+
+
+@pytest.mark.parametrize("plugin", [False, True])
+def test_record_green_run_is_not_dirtied_by_its_own_test_cache(tmp_path, monkeypatch, plugin):
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    repo = _repo(tmp_path)
+    # neither cache is ignored for the plug-in; the default steps keep the fabric's __pycache__ line
+    (repo / ".gitignore").write_text("" if plugin else "__pycache__/\n", encoding="utf-8")
+    files = {"tests/test_ok.py": "def test_ok():\n    assert True\n"}
+    if plugin:
+        files[".vnx/config.yml"] = f'pre_push_command: "{sys.executable} -m pytest -q tests"\n'
+    _commit(repo, files)
+    code, rec = _record_run(repo, tmp_path)
+    assert (code, rec["verdict"]) == (0, "green")
+    assert not (repo / ".pytest_cache").exists()

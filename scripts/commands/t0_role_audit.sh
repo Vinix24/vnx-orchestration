@@ -221,7 +221,11 @@ _t0_static_provider_role_drift() {
       echo "PROVIDER-ROLE-DRIFT: $provider_file carries a canonical-role block but $role_md does not exist — nothing to compare it against (run 'vnx role sync --apply')"
       continue
     fi
-    payload_file="$(mktemp)"
+    # A template, because macOS' bare mktemp ignores TMPDIR.
+    if ! payload_file="$(mktemp "${TMPDIR:-/tmp}/vnx-t0-role.XXXXXX")"; then
+      echo "PROVIDER-ROLE-DRIFT: $provider_file could not be compared with $role_md — no temp file in ${TMPDIR:-/tmp}"
+      continue
+    fi
     if ! _t0_static_role_block "$provider_file" > "$payload_file" || ! cmp -s "$role_md" "$payload_file"; then
       echo "PROVIDER-ROLE-DRIFT: $provider_file carries a canonical-role block that is not the text of $role_md — the codex/gemini role surface has diverged from the canonical role (run 'vnx role sync --apply')"
     fi

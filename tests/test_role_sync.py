@@ -20,6 +20,7 @@ an isolated cwd; a regression guard asserts the repo's own
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,19 @@ ROLE_MARKER_END = "<!-- VNX:END T0-ROLE -->"
 PB_BEGIN = "<!-- VNX:BEGIN T0-PLAYBOOK -->"
 PB_END = "<!-- VNX:END T0-PLAYBOOK -->"
 SHIPPED_PLAYBOOK = REPO / "skills" / "t0-orchestrator" / "SKILL.md"
+
+
+@pytest.fixture(autouse=True)
+def _mktemp_in_tmpdir(tmp_path_factory, monkeypatch):
+    """macOS' bare ``mktemp`` ignores TMPDIR, and a builder sandbox refuses /var/folders."""
+    shim = tmp_path_factory.mktemp("shim")
+    (shim / "mktemp").write_text(
+        "#!/bin/sh\n"
+        f'case "$*" in ""|-d) exec {shutil.which("mktemp")} "$@" "${{TMPDIR:-/tmp}}/tmp.XXXXXX";; esac\n'
+        f'exec {shutil.which("mktemp")} "$@"\n'
+    )
+    (shim / "mktemp").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim}{os.pathsep}{os.environ['PATH']}")
 
 
 # ---------------------------------------------------------------------------

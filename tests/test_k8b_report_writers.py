@@ -106,6 +106,13 @@ def _tenant(monkeypatch):
     monkeypatch.setenv("VNX_PROJECT_ID", PROJECT)
 
 
+@pytest.fixture(autouse=True)
+def _door_start_time(monkeypatch):
+    """``begin`` asks ``ps`` for the door's start time, which a builder sandbox forbids."""
+    monkeypatch.setattr(dispatch_start, "process_started_at",
+                        lambda _pid: "Tue Nov  3 09:59:00 2026")
+
+
 @pytest.fixture()
 def v3(monkeypatch):
     monkeypatch.setenv("VNX_LEDGER_LIFECYCLE", "1")
