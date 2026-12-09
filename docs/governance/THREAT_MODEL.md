@@ -43,7 +43,7 @@ Before ADR-100 the only boundary was the operator's operating-system account. An
 
 **B. Hostile diff before a reviewer.**
 
-- *Answered:* the codex reviewer runs with `--sandbox read-only` on every call, which overrides the operator's permissive config file (Q9, Q10). It cannot write (Q9). Reviewers do not run tests, so the diff is never executed. A kimi reviewer seat, which has no sandbox at all, is refused (decision 5).
+- *Answered:* the codex reviewer runs with `--sandbox read-only` on every call, which overrides the operator's permissive config file (Q9, Q10). It cannot write (Q9). The codex gate seat runs the PR's tests, so the diff is executed there, but only under `workspace-write` with network off and `/tmp` and `$TMPDIR` excluded; the added capability is writing in a fresh per-run scratch directory and in the gate's own throwaway checkout of the PR head, while its `.git`, the main checkout, `$HOME` and `/tmp` stay refused (ADR-104, amends ADR-100 decision 4). All other reviewers do not run tests. A kimi reviewer seat, which has no sandbox at all, is refused (decision 5).
 - *Left open:* what read-only does not stop is **unmeasured**: whether a read-only codex process can read `~/.codex/auth.json`, reach the keychain or use the network (ADR-100 decision 4; S5 measures it). Until then assume a reviewer can read what the operator can read, and treat exfiltration as limited only by whatever network restriction the later measurement shows. The measured codex workspace-write mode is *not* a defence: it can read the auth file, run `gh auth token`, reach github.com, and see environment secrets (Q10, QE), which is why codex is not admitted as a builder.
 
 **C. Compromised provider CLI.**

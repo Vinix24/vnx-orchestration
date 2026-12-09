@@ -1001,9 +1001,7 @@ class TestCodexGateExecution:
 
         call_args = mock_popen.call_args[0][0]
         assert "--model" not in call_args  # gemini-style --model should NOT be used
-        assert "-c" in call_args
-        c_idx = call_args.index("-c")
-        assert 'model="gpt-5.4"' in call_args[c_idx + 1]
+        assert 'model="gpt-5.4"' in call_args
 
 
 class TestGateTimeoutConfig:

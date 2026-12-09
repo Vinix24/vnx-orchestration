@@ -68,7 +68,8 @@ def test_reviewer_prefix_is_read_only():
 def test_gate_runner_codex_argv_carries_read_only():
     import gate_runner
 
-    argv = gate_runner.GATE_CLI_ARGS["codex_gate"]
+    runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)  # ADR-104: no scratch, no workspace-write
+    argv = runner._build_gate_cmd("codex_gate", "codex", {})
     assert argv[argv.index("--sandbox") + 1] == "read-only"
     assert not [a for a in argv if "bypass" in a]
 
