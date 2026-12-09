@@ -162,7 +162,9 @@ class PromptAssembler:
         else:
             context = f"{layer1}\n\n---\n\n{layer2}"
 
-        context = _with_worker_footer(_with_fail_closed_block(context, role), role)
+        context = _with_worker_footer(
+            _with_fail_closed_block(context, role), role, dispatch_metadata.get("dispatch_id")
+        )
         context = context.replace(
             REPORT_PATH_PLACEHOLDER, self._resolve_report_path(dispatch_metadata)
         )

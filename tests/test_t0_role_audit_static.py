@@ -795,6 +795,15 @@ class TestProviderRoleContentDrift:
         r = _run_static(project)
         assert "PROVIDER-ROLE-DRIFT" not in r.stdout, r.stdout
 
+    def test_no_temp_file_is_a_finding_not_a_pass(self, tmp_path, monkeypatch):
+        project = self._project(tmp_path)
+        self._write(project, "AGENTS.md", self._mirror(self.ROLE_BODY))
+        monkeypatch.setenv("TMPDIR", str(tmp_path / "absent"))
+
+        r = _run_static(project)
+        assert r.returncode != 0, r.stdout
+        assert "AGENTS.md could not be compared" in r.stdout, r.stdout
+
     def test_agents_md_diverging_from_role_is_flagged(self, tmp_path):
         project = self._project(tmp_path)
         drifted = self.ROLE_BODY.replace("You do not implement code.", "You DO implement code.")

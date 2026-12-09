@@ -21,12 +21,12 @@ A step whose script is not in the repo is skipped. Default steps run only in the
 --record <path>: removes any old record, then writes head_sha, tree, verdict and (when red) the
 masked, capped output tail. A run that dies leaves none. The lane reads it as data.
 
-Plug-in (ADR-079): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
+Plug-in (R1, #3156; ADR-105): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
 (flat `key: value`). When set, that command runs from the repo root instead of
 the default steps and its exit code decides. With neither the default scripts
 nor a command the check prints `no command configured` and exits 0.
 
-Each step's subprocess has a timeout (VNX_PRE_PUSH_STEP_TIMEOUT seconds, default 600);
+Each step's subprocess has a timeout (VNX_PRE_PUSH_STEP_TIMEOUT seconds, default 1200);
 a step that runs past it is red with reason `timeout`.
 
 Exit codes: 0 green, 1 red, 2 bad input (not a git repo, unknown base, unreadable config).
@@ -63,7 +63,7 @@ RATCHET_SCRIPT = "scripts/ci/check_function_size_ratchet.py"
 CODE_DIRS = ("scripts/", "dashboard/", "bin/", "hooks/", "vnx_cli/")
 GENERIC_NAMES = {"__init__.py", "conftest.py"}
 STEP_TIMEOUT_ENV = "VNX_PRE_PUSH_STEP_TIMEOUT"
-DEFAULT_STEP_TIMEOUT = 600.0
+DEFAULT_STEP_TIMEOUT = 1200.0  # a serial test selection took 724 s on a Mac without xdist
 
 
 class BadInput(Exception):
@@ -271,6 +271,12 @@ def ci_env() -> dict[str, str]:
     return env
 
 
+def command_env() -> dict[str, str]:
+    """The plug-in command's environment: Python and pytest leave no caches that ``--record`` reads as dirty."""
+    addopts = f"{os.environ.get('PYTEST_ADDOPTS', '')} -p no:cacheprovider".strip()
+    return {**os.environ, "PYTEST_ADDOPTS": addopts, "PYTHONDONTWRITEBYTECODE": "1"}
+
+
 def _run(cmd: list[str], repo: Path, stdin: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
@@ -355,7 +361,7 @@ def step_tests(repo: Path, touched: list[str]) -> bool:
     if not selected:
         print("[ok] tests: nothing selected")
         return True
-    cmd = [sys.executable, "-m", "pytest", "-q", *selected]
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *selected]  # no cache: --record
     if importlib.util.find_spec("xdist") is not None:
         cmd += ["-p", "xdist", "-n", "4"]
     proc = _run(cmd, repo, env=ci_env())
@@ -382,7 +388,9 @@ def run_check(repo: Path, base: str) -> int:
     if command:
         print(f"pre-push check: running pre_push_command: {command}")
         try:
-            code = subprocess.run(command, shell=True, cwd=repo, timeout=step_timeout()).returncode
+            code = subprocess.run(
+                command, shell=True, cwd=repo, timeout=step_timeout(), env=command_env()
+            ).returncode
         except subprocess.TimeoutExpired:
             print(f"[RED] pre_push_command: timeout (reason: timeout, limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})")
             print(RED_TAIL)

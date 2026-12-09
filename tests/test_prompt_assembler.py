@@ -717,7 +717,11 @@ def test_worker_footer_appears_exactly_once(assembler: PromptAssembler, basic_in
     assembled = assembler.assemble({"role": role, "terminal": "T1", "dispatch_id": "d-1"}, basic_instruction)
     text = _full_prompt(assembled)
     assert text.count(worker_footer.FOOTER_HEADING) == 1
-    assert "pre-push-check" not in text and "pre_push_check" not in text
+    check = Path(worker_footer.__file__).resolve().parents[1] / "ci" / "pre_push_check.py"
+    command = f"{worker_footer._check_interpreter()} {check} --record .vnx/report/d-1.pre-push.json"
+    assert text.count(command) == 1
+    assert text.count("Every commit body ends with the line `Dispatch-ID: d-1`") == 1
+    assert "{{PRE_PUSH_COMMAND}}" not in text
 
 
 @pytest.mark.parametrize("provider", ["claude", "codex", "litellm:kimi"])
@@ -762,3 +766,42 @@ def test_footer_follows_the_fail_closed_role_gate() -> None:
         out = skill_context._legacy_claude_md_resolution("T9", "do it", role, "")
         assert worker_footer.FOOTER_HEADING not in out, role
         assert worker_footer.with_footer("body", role) == "body", role
+
+
+def _use_resolver(monkeypatch, resolver) -> None:
+    sys.path.append(str(Path(worker_footer.__file__).resolve().parents[1]))
+    import gate_runner
+    monkeypatch.setattr(gate_runner, "resolve_review_interpreter", resolver)
+
+
+def test_footer_names_the_projects_review_interpreter(monkeypatch) -> None:
+    _use_resolver(monkeypatch, lambda: "/proj/.venv/bin/python")
+    assert "`/proj/.venv/bin/python /" in worker_footer.render_footer("d-1")
+
+
+@pytest.mark.parametrize("answer", [None, "", OSError("config unreadable")])
+def test_footer_interpreter_falls_back_to_the_lanes_and_says_so(monkeypatch, caplog, answer) -> None:
+    def resolver():
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    _use_resolver(monkeypatch, resolver)
+    with caplog.at_level("WARNING", logger="worker_footer"):
+        assert f"`{sys.executable} /" in worker_footer.render_footer("d-1")
+    assert "worker footer:" in caplog.text
+
+
+@pytest.mark.parametrize("dispatch_id", [None, "", "../x", "/abs", "a..b", "d 1", "d;rm", "d-1\n"])
+def test_footer_keeps_the_placeholder_for_a_missing_or_unsafe_id(dispatch_id) -> None:
+    text = worker_footer.render_footer(dispatch_id)
+    assert ".vnx/report/<dispatch_id>.pre-push.json" in text
+    assert "`Dispatch-ID: <dispatch_id>`" in text
+
+
+def test_legacy_role_route_renders_the_real_dispatch_id(monkeypatch) -> None:
+    import skill_context
+    monkeypatch.setattr("subprocess_dispatch._build_intelligence_section", lambda *a, **k: "")
+    out = skill_context._inject_skill_context("T9", "do it", "quality-engineer", {"dispatch_id": "dlv-abc"})
+    assert ".vnx/report/dlv-abc.pre-push.json" in out
+    assert "`Dispatch-ID: dlv-abc`" in out

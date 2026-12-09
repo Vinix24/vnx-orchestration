@@ -209,7 +209,7 @@ def _inject_skill_context(
     )
     if assembled is None:
         assembled = _legacy_claude_md_resolution(
-            terminal_id, instruction, role, intelligence_section,
+            terminal_id, instruction, role, intelligence_section, _dispatch_id,
         )
     # RS-2 (ADR-048): a skill the spec bound is prepended BEFORE the assembled
     # role/instruction body — one seam for every lane. No skill key = unchanged.
@@ -370,6 +370,7 @@ def _legacy_claude_md_resolution(
     instruction: str,
     role: str | None,
     intelligence_section: str,
+    dispatch_id: str = "",
 ) -> str:
     """Legacy CLAUDE.md resolution fallback (agents/, then the terminal file).
 
@@ -419,7 +420,7 @@ def _legacy_claude_md_resolution(
     # ship a build-role prompt with no block at all.
     body = _with_fail_closed_block(body, role)
     # Same role gate as the block above: is_build_role decides inside with_footer.
-    return _with_worker_footer(body, role)
+    return _with_worker_footer(body, role, dispatch_id)
 
 
 def _resolve_agent_cwd(role: str | None) -> Path | None:
