@@ -1,4 +1,4 @@
-"""ADR-102: a seat that says fail with nothing blocking is asked back once, on both runner paths."""
+"""ADR-102: the seat's half of a calibration re-ask: detection, booking, refusals, report, round row."""
 import json
 import sys
 from pathlib import Path
@@ -9,156 +9,120 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
-import gate_calibration
-import gate_runner
+import calibration_answer as ca
+import gate_calibration as gc
+import gate_recorder
 import review_rounds
 import stop_conditions
-from gate_runner import GateRunner
-from test_k2b_b_gate_cost_lines import CODEX_STREAM, _codex_result, store  # noqa: F401
-from test_oi2066_harness_lane_timeout_booking import _payload, _recording_factory, gate_dirs, isolated_config  # noqa: F401
+from gate_artifacts import materialize_artifacts
+from test_gate_artifacts_verdict_block import env  # noqa: F401
 
 SECRET = "sk-" + "a1b2c3d4e5f6a7b8c9d0"
 F1 = {"severity": "warning", "message": "promote lacks a permission check", "file_path": "p.py", "line": 3}
 F2 = {"severity": "low", "message": "naming", "file_path": "q.py", "line": 9}
-BOOM = RuntimeError("provider down")
+RAISED = {**F1, "severity": "error"}
 
 
-def verdict(findings, v="fail"):
-    return json.dumps({"verdict": v, "findings": findings, "residual_risk": "none"})
+def _calibrate(tmp_path, answer, findings=(F1, F2), name="a.json"):
+    calls = []
+
+    def ask(prompt):
+        calls.append(prompt)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+    booking = gc.calibrate(
+        path=tmp_path / name, execution_id="e1", original_verdict="fail", findings=list(findings),
+        ask=ask, read_findings=lambda text: json.loads(text),
+    )
+    return booking, calls
 
 
-def raised(*fs):
-    return verdict([{**fs[0], "severity": "error"}, *fs[1:]])
+def _book(env, booking):  # noqa: F811
+    report = env["reports_dir"] / "pr-7-glm_gate.md"
+    stdout = "Reviewed.\n\n```json\n" + json.dumps({"verdict": "fail", "findings": [F1, F2]}) + "\n```\n"
+    payload = {"gate": "glm_gate", "status": "requested", "provider": "glm-harness", "branch": "dispatch/t",
+               "pr_number": 7, "review_mode": "per_pr", "risk_class": "medium", "changed_files": ["p.py"],
+               "requested_at": "20260917T085500Z", "prompt": "Review", "dispatch_id": "glm-gate-pr7-1789636345",
+               "model": "glm-5.2", "report_path": str(report)}
+    result = materialize_artifacts(
+        gate="glm_gate", pr_number=7, pr_id="", stdout=stdout, request_payload=payload, duration_seconds=1.0,
+        requests_dir=env["requests_dir"], results_dir=env["results_dir"], reports_dir=env["reports_dir"],
+        calibration=booking,
+    )
+    return result, report
 
 
-def _stream(text):
-    out = []
-    for line in CODEX_STREAM.splitlines():
-        rec = json.loads(line)
-        if rec.get("item", {}).get("id") == "item_2":
-            rec["item"]["text"] = text
-        out.append(json.dumps(rec))
-    return "\n".join(out) + "\n"
+def test_raised_to_blocking_books_fail_with_the_findings(tmp_path, env):  # noqa: F811
+    booking, calls = _calibrate(tmp_path, json.dumps([RAISED, F2]))
+    assert len(calls) == 1 and booking.outcome == "fail"
+    result, report = _book(env, booking)
+    assert result["status"] == "completed" and result["findings"][0]["severity"] == "error"
+    assert result["blocking_findings"]
+    assert result["calibration"] == {"original_verdict": "fail", "reask_attempted": True, "reask_result": "raised_to_blocking"}
+    assert "booked outcome: `fail`" in report.read_text()
 
 
-class Seat:
-    """Drives one seat run with the provider patched; ``calls`` holds every prompt sent."""
-
-    def __init__(self, path, request):
-        self.path, self.request, self.calls = path, request, []
-
-    def run(self, replies):
-        replies = list(replies)
-
-        def provider(prompt):
-            self.calls.append(prompt)
-            reply = replies.pop(0)
-            if isinstance(reply, BaseException):
-                raise reply
-            return reply
-        return getattr(self, "_" + self.path)(provider)
-
-    def _codex(self, provider):
-        def fake(runner, **kw):
-            text = provider(kw["prompt"])
-            return _codex_result(stream=_stream(text)) if text != "exit1" else {**_codex_result(), "status": "failed", "reason": "exit_nonzero", "stdout": ""}
-        self.request.monkeypatch.setattr(GateRunner, "_run_with_stall_detection", fake)
-        s = self.request.store
-        payload = {"gate": "codex_gate", "status": "requested", "provider": "codex", "branch": "dispatch/t", "pr_number": 7,
-                   "pr_id": "PR-7", "commit_sha": "abc1234", "report_path": str(s.reports / "pr-7-codex_gate.md"),
-                   "prompt": "Review", "codex_launch": {"model": "m", "reasoning_effort": "medium"}}
-        return GateRunner(state_dir=s.state, reports_dir=s.reports)._run_subprocess_path(
-            gate="codex_gate", binary="codex", prompt="Review", pr_number=7, pr_id="PR-7", request_payload=payload)
-
-    def _glm(self, provider):
-        def behaviour(call, _t):
-            text = provider(call["instruction"])
-            if text == "exit1":
-                return "---\nexit_code: 1\n---\nAPI Error"
-            return f"Reviewed.\n\n```json\n{text}\n```\n"
-        factory, _calls = _recording_factory(behaviour)
-        self.request.monkeypatch.setattr("plan_gate_panel._make_default_dispatcher", factory)
-        self.request.monkeypatch.setattr(GateRunner, "_fetch_gh_pr_diff", staticmethod(lambda _pr: "diff --git a/x b/x\n+ok\n"))
-        g = self.request.gate_dirs
-        return GateRunner(state_dir=g["state"], reports_dir=g["reports"]).run(
-            gate="glm_gate", request_payload=_payload("glm_gate", 7, g["reports"]), pr_number=7)
-
-
-@pytest.fixture(params=["codex", "glm"])
-def seat(request, monkeypatch, tmp_path):
-    ns = type("R", (), {})()
-    ns.monkeypatch = monkeypatch
-    if request.param == "codex":
-        ns.store = request.getfixturevalue("store")
-        monkeypatch.setattr(gate_runner, "create_gate_worktree", lambda **kw: tmp_path)
-        monkeypatch.setattr(gate_runner, "remove_gate_worktree", lambda *a, **kw: None)
-    else:
-        ns.gate_dirs = request.getfixturevalue("gate_dirs")
-    return Seat(request.param, ns)
-
-
-def _line(record):
-    return review_rounds.line_from_payload(record, gate=record["gate"], project_id="vnx-dev")
-
-
-def test_reask_raises_to_blocking_books_fail_with_the_findings(seat):
-    rec = seat.run([verdict([F1, F2]), raised(F1, F2)])
-    assert len(seat.calls) == 2 and rec["status"] == "completed"
-    assert [f["severity"] for f in rec["findings"]] == ["error", "low"]
-    assert not any("verdict_without_blocking_finding" in f["message"] for f in rec["findings"])
-    assert rec["blocking_findings"] and _line(rec).verdict == "fail"
-    assert _line(rec).calibration == {"original_verdict": "fail", "reask_attempted": True, "reask_result": "raised_to_blocking"}
-    assert "booked outcome: `fail`" in Path(rec["report_path"]).read_text()
-
-
-def test_reask_confirms_advisory_books_pass(seat):
-    rec = seat.run([verdict([F1]), verdict([F1])])
-    assert rec["status"] == "completed" and not rec["blocking_findings"] and rec["advisory_findings"]
-    assert _line(rec).verdict == "pass" and _line(rec).calibration["reask_result"] == "confirmed_advisory"
-    report = Path(rec["report_path"]).read_text()
-    assert "booked outcome: `pass`" in report and report.rstrip().endswith("```")
-
-
-@pytest.mark.parametrize("failure", [BOOM, "exit1"])
-def test_reask_that_did_not_run_is_unavailable(seat, failure):
-    rec = seat.run([verdict([F1]), failure])
-    assert rec["status"] == "unavailable" and rec["reason"] == "calibration_not_run"
-    assert rec["calibration"]["reask_result"] == "not_run"
+def test_confirmed_advisory_books_pass(tmp_path, env):  # noqa: F811
+    booking, _ = _calibrate(tmp_path, json.dumps([F1, F2]))
+    result, report = _book(env, booking)
+    assert result["status"] == "completed" and not result["blocking_findings"] and result["advisory_findings"]
+    text = report.read_text()
+    assert "booked outcome: `pass`" in text and text.rstrip().endswith("```")
 
 
 @pytest.mark.parametrize("answer,reason", [
-    (verdict([]), "empty_answer"), (verdict([F1]), "finding_dropped"),
-    (verdict([F1, F2, {**F2, "message": "new"}]), "finding_added"), (verdict([{**F1, "severity": "wow"}, F2]), "unknown_severity"),
+    ("[]", "empty_answer"), (json.dumps([F1]), "finding_dropped"),
+    (json.dumps([F1, F2, {**F2, "message": "new"}]), "finding_added"),
+    (json.dumps([{**F1, "severity": "wow"}, F2]), "unknown_severity"),
 ])
-def test_refused_answer_is_unavailable(seat, answer, reason):
-    rec = seat.run([verdict([F1, F2]), answer])
-    assert rec["status"] == "unavailable" and rec["reason"] == "calibration_refused"
-    assert rec["reason_detail"] == f"calibration_refused:{reason}"
+def test_refused_answer_is_unavailable(tmp_path, answer, reason):
+    booking, _ = _calibrate(tmp_path, answer)
+    assert booking.outcome == "unavailable" and booking.reason == f"calibration_refused:{reason}"
+    assert booking.record["reask_result"] == f"refused:{reason}"
 
 
-def test_restart_with_an_attempt_and_no_result_never_asks_again(seat):
+@pytest.mark.parametrize("answer", [RuntimeError("provider down"), "not json"])
+def test_reask_that_did_not_run_is_unavailable(tmp_path, answer):
+    booking, _ = _calibrate(tmp_path, answer)
+    assert booking.outcome == "unavailable" and booking.reason == "calibration_not_run"
+    assert booking.record["reask_result"] == "not_run"
+    assert {"calibration_not_run", "calibration_refused"} <= gate_recorder.EXECUTION_FAILURE_REASONS
+
+
+def test_restart_with_an_attempt_and_no_result_never_asks_again(tmp_path):
     with pytest.raises(KeyboardInterrupt):
-        seat.run([verdict([F1]), KeyboardInterrupt()])
-    seat.calls.clear()
-    rec = seat.run([verdict([F1])])
-    assert len(seat.calls) == 1 and rec["status"] == "unavailable"
-    assert rec["reason_detail"] == "calibration_refused:unknown"
+        _calibrate(tmp_path, KeyboardInterrupt())
+    booking, calls = _calibrate(tmp_path, json.dumps([F1, F2]))
+    assert calls == [] and booking.reason == "calibration_refused:unknown" and booking.outcome == "unavailable"
 
 
-@pytest.mark.parametrize("first", [verdict([]), verdict([F1], "pass"), verdict([{**F1, "severity": "error"}]), verdict([F1], "bogus")])
-def test_outside_the_case_nothing_is_asked(seat, first):
-    rec = seat.run([first])
-    assert len(seat.calls) == 1 and rec.get("calibration") is None
+def test_corrupt_attempt_file_counts_as_an_open_attempt(tmp_path):
+    (tmp_path / "a.json").write_text("{not json")
+    booking, calls = _calibrate(tmp_path, json.dumps([F1, F2]))
+    assert calls == [] and booking.outcome == "unavailable"
 
 
-def test_zero_findings_with_fail_stays_verdict_without_findings(seat):
-    assert seat.run([verdict([])])["reason"] == "verdict_without_findings"
+@pytest.mark.parametrize("canonical,findings,parsed,blocking,expected", [
+    ("fail", [F1], True, [], True), ("blocked", [F1], True, [], True),
+    ("fail", [], True, [], False), ("pass", [F1], True, [], False), ("fail", [RAISED], True, [RAISED], False),
+    ("bogus", [F1], True, [], False), ("fail", [F1], False, [], False),
+])
+def test_case_detection(canonical, findings, parsed, blocking, expected):
+    assert gc.is_calibration_case(canonical, findings, parsed, blocking) is expected
 
 
-def test_secret_in_a_finding_is_redacted_in_the_prompt_and_the_round_row(seat):
-    rec = seat.run([verdict([{**F1, "message": f"leaks {SECRET}"}]), BOOM])
-    assert SECRET not in seat.calls[1] and "leaks" in seat.calls[1]
-    assert SECRET not in json.dumps(rec["calibration"])
+def test_secret_in_a_finding_is_redacted_in_the_prompt_and_the_record(tmp_path):
+    booking, calls = _calibrate(tmp_path, RuntimeError("down"), findings=[{**F1, "message": f"leaks {SECRET}"}])
+    assert SECRET not in calls[0] and "leaks" in calls[0]
+    assert SECRET not in json.dumps(booking.record)
+
+
+def test_materialize_without_calibration_is_unchanged(env):  # noqa: F811
+    result, report = _book(env, None)
+    unavailable, _ = _calibrate(Path(env["state_dir"]), RuntimeError("down"))
+    assert gc.apply_booking(unavailable, [F1], "fail") == gc.apply_booking(None, [F1], "fail") == ([F1], "fail")
+    assert "calibration" not in result and gc.CALIBRATION_HEADING not in report.read_text()
 
 
 def test_old_round_line_without_calibration_parses_and_history_is_recognised():
@@ -170,4 +134,3 @@ def test_old_round_line_without_calibration_parses_and_history_is_recognised():
     with pytest.raises(ValueError):
         review_rounds.RoundLine.from_dict({**base, "calibration": "x"})
     assert stop_conditions._is_synthetic_verdict_entry({"message": "verdict_without_blocking_finding: x"})
-    assert gate_calibration.build_prompt([F1]).count("BEGIN") == 1

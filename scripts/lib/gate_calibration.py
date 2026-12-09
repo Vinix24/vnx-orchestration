@@ -92,15 +92,19 @@ def _write(path: Path, payload: Dict[str, Any]) -> None:
         logger.warning("calibration attempt not closed on disk: %s", exc)
 
 
-def apply_booking(booking: ca.Booking, findings: List[Dict[str, Any]], raw_verdict: Any) -> tuple:
-    """``(findings, raw_verdict)`` the artifact writer books for a fail or pass booking."""
+def apply_booking(booking: Optional[ca.Booking], findings: List[Dict[str, Any]], raw_verdict: Any) -> tuple:
+    """``(findings, raw_verdict)`` the artifact writer books for a fail or pass booking; no booking, no change."""
+    if booking is None:
+        return findings, raw_verdict
     if booking.outcome == "pass":
         return booking.findings, "pass"
     return (booking.findings, raw_verdict) if booking.outcome == "fail" else (findings, raw_verdict)
 
 
-def with_section(report_text: str, booking: ca.Booking) -> str:
+def with_section(report_text: str, booking: Optional[ca.Booking]) -> str:
     """The report with the calibration section, whose last verdict block is the booked outcome."""
+    if booking is None:
+        return report_text
     block = json.dumps({"verdict": booking.outcome, "findings": booking.findings}, indent=2, ensure_ascii=False)
     rec = booking.record
     section = "\n".join([

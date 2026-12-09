@@ -728,8 +728,7 @@ def materialize_artifacts(
     # run's dispatch id and head (final_answer_verdict.recover_verdict).
     recovery, verdict = _recovered_verdict(stdout, request_payload, final_answer_dir, verdict)
     findings, residual_risk, findings_parsed, raw_verdict = verdict
-    if calibration is not None:
-        findings, raw_verdict = gate_calibration.apply_booking(calibration, findings, raw_verdict)
+    findings, raw_verdict = gate_calibration.apply_booking(calibration, findings, raw_verdict)
     canonical_verdict = canonical_review_verdict(raw_verdict)
     findings, reclassified = _booked_findings(findings, canonical_verdict, raw_verdict, findings_parsed)
     blocking, advisory = _classify_findings(findings)
@@ -747,8 +746,7 @@ def materialize_artifacts(
         report_text = final_answer_verdict.with_recovered_section(
             report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict),
         )
-    if calibration is not None:
-        report_text = gate_calibration.with_section(report_text, calibration)
+    report_text = gate_calibration.with_section(report_text, calibration)
     try:
         report_file.parent.mkdir(parents=True, exist_ok=True)
         report_file.write_text(report_text, encoding="utf-8")

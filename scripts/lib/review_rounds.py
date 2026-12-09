@@ -389,8 +389,7 @@ class RoundLine:
     patch_id: str = ""
     full_review_reason: str = ""
     finding_ids: Tuple[str, ...] = ()
-    # ADR-102: the calibration record (original_verdict, reask_attempted, reask_result)
-    # of a round whose seat was asked back. ``None`` is not written; an old line has none.
+    # ADR-102: record of a round whose seat was asked back; None is not written.
     calibration: Optional[Dict[str, Any]] = None
 
     @property
