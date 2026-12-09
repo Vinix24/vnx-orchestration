@@ -353,3 +353,29 @@ def test_dlv_with_unreadable_state_db_is_refused_not_opened(env, tmp_path):
         qa.ask(PID, bron="besluit", ref="dlv:d1", vraag="q?", sluit_bij="x", opened_by="T0",
                state_dir=env["q"], data_root=tmp_path / "none")
     assert _ledger(env) == ""
+
+
+def test_completed_dlv_flow_refusal_then_the_named_fallback_stays_open_until_answered(env, capsys):
+    _dispatch(env, "d1", state="completed")
+    with pytest.raises(qa.RefRefused, match=r"state completed.*antwoord"):
+        _ask(env, "besluit", "dlv:d1")
+    assert _points(env) == {} and _ledger(env) == ""
+
+    pid = _ask(env, "vraag", "antwoord", vraag="Promote d1 after the fact?")["point_id"]
+    assert _points(env)[pid]["state"] == "open"
+    assert _read(env)[8]["closed"] == [] and _points(env)[pid]["state"] == "open"
+
+    base = ["--project-id", PID, "--state-dir", str(env["q"]), "--data-root", str(env["root"])]
+    assert inbox_cli.main(base + ["--json", "--present"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert [p["point_id"] for p in shown["points"]] == [pid]
+    assert _points(env)[pid]["state"] == "open"
+
+    qa.answer(PID, pid, quote="yes, promote", vastgelegd_door="T0", state_dir=env["q"])
+    assert _points(env)[pid]["state"] == "open"  # the answer line alone does not close; the next read does
+    _read(env)
+    closed = _points(env)[pid]
+    assert closed["state"] == "beantwoord"
+    line = [json.loads(x) for x in _ledger(env).splitlines() if '"closed"' in x][0]
+    assert (line["point_id"], line["beantwoord_door"]) == (pid, "t0_namens_operator")
+    assert [a["citaat"] for a in oq.answers(PID, state_dir=env["q"])] == ["yes, promote"]
