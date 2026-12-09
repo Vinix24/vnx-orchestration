@@ -423,13 +423,12 @@ _DECLARED_FAILURE_STATUSES = FAILURE_STATUSES | frozenset({"timeout"})
 _STATUS_BOLD_RE = re.compile(r"\*\*Status\*\*\s*:\s*([^\n]+)", re.IGNORECASE)
 
 
-def _report_declares_failure(body: str) -> bool:
-    """True when a report body explicitly declares a terminal failure status.
+def declared_report_status(body: str) -> Optional[str]:
+    """The lowercased status a report body declares, or None when it declares none.
 
     Source order mirrors report_to_receipt_converter.build_receipt_from_report:
     a ``status`` key in YAML frontmatter wins, then a bold ``**Status**:``
-    field in the body prose. Only an EXPLICIT failure literal counts — an
-    absent or unknown status is not evidence of failure (OI-1202).
+    field in the first 3000 characters of the body prose.
     """
     fm, body_text = _split_yaml_frontmatter(body)
     status: Optional[str] = None
@@ -441,7 +440,22 @@ def _report_declares_failure(body: str) -> bool:
         m = _STATUS_BOLD_RE.search(body_text[:3000])
         if m:
             status = m.group(1).strip()
-    return bool(status) and status.lower() in _DECLARED_FAILURE_STATUSES
+    return status.lower() if status else None
+
+
+def declared_failure_status(body: str) -> Optional[str]:
+    """The declared literal when it is an explicit terminal failure, else None.
+
+    Only an EXPLICIT failure literal counts: an absent or unknown status is not
+    evidence of failure (OI-1202), and a declared ``done`` is not returned.
+    """
+    status = declared_report_status(body)
+    return status if status in _DECLARED_FAILURE_STATUSES else None
+
+
+def _report_declares_failure(body: str) -> bool:
+    """True when a report body explicitly declares a terminal failure status."""
+    return declared_failure_status(body) is not None
 
 
 def _govern_cost_fields(receipt_data: dict) -> dict:
