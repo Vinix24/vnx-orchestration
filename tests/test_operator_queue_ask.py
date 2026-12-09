@@ -56,7 +56,7 @@ def _dispatch(env, did, state="proposed", track=None):
 
 def _ask(env, bron="besluit", ref="dlv:d1", vraag="Promote d1?", **kw):
     return qa.ask(PID, bron=bron, ref=ref, vraag=vraag, sluit_bij="promote or not", opened_by="T0",
-                  state_dir=env["q"], **kw)
+                  state_dir=env["q"], data_root=env["root"], **kw)
 
 
 def _read(env):
@@ -324,3 +324,32 @@ def test_answers_returns_the_answer_lines_in_order_and_raises_on_a_bad_ledger(en
     (env["q"] / oq.LEDGER_FILENAME).write_text("{torn")
     with pytest.raises(oq.QueueUnreadable):
         oq.answers(PID, state_dir=env["q"])
+
+
+@pytest.mark.parametrize("bron,state", [("besluit", "completed"), ("promote", "ready")])
+def test_ask_refuses_a_dlv_ref_whose_dispatch_is_past_proposed(env, bron, state):
+    _dispatch(env, "d1", state=state)
+    with pytest.raises(qa.RefRefused, match=rf"state {state}.*antwoord"):
+        _ask(env, bron, "dlv:d1")
+    assert _points(env) == {} and _ledger(env) == ""
+
+
+def test_cli_ask_on_a_dlv_past_proposed_exits_2_writing_nothing(env, capsys):
+    _dispatch(env, "d1", state="completed")
+    code = inbox_cli.main(["--project-id", PID, "--state-dir", str(env["q"]), "--data-root", str(env["root"]),
+                           "ask", "--bron", "besluit", "--ref", "dlv:d1", "--vraag", "Promote d1?",
+                           "--sluit-bij", "x", "--opened-by", "T0"])
+    assert code == 2 and "completed" in capsys.readouterr().err and _ledger(env) == ""
+
+
+def test_dlv_on_a_proposed_dispatch_opens_and_stays_open(env):
+    _dispatch(env, "d1")
+    assert _ask(env, "besluit", "dlv:d1") is not None
+    assert _read(env)[2]["closed"] == [] and len(_points(env)) == 1
+
+
+def test_dlv_with_unreadable_state_db_is_refused_not_opened(env, tmp_path):
+    with pytest.raises(qa.RefRefused, match="unreadable"):
+        qa.ask(PID, bron="besluit", ref="dlv:d1", vraag="q?", sluit_bij="x", opened_by="T0",
+               state_dir=env["q"], data_root=tmp_path / "none")
+    assert _ledger(env) == ""

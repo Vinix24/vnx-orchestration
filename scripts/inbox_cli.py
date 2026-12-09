@@ -181,7 +181,7 @@ def main(argv: list) -> int:
         if args.cmd == "ask":
             line = qa.ask(project_id, bron=args.bron, ref=args.ref, vraag=args.vraag, sluit_bij=args.sluit_bij,
                           kopieerblok=args.kopieerblok, opened_by=args.opened_by, state_dir=sdir,
-                          ceiling=args.ceiling, reason=args.reason)
+                          ceiling=args.ceiling, reason=args.reason, data_root=root)
             print(f"point {line['point_id']} opened" if line else "point already open: nothing written")
         elif args.cmd == "answer":
             line = qa.answer(project_id, args.point_id, quote=args.quote, vastgelegd_door=args.by, state_dir=sdir,
