@@ -1466,6 +1466,32 @@ def _report_receipt_base(
     return base
 
 
+def _declared_success_vs_exit_code(
+    status_raw: str, merged: Dict[str, Any], dispatch_id: str,
+) -> str:
+    """A declared success never overrides a non-zero exit: that stays ``failed``.
+
+    One direction only: a declared failure is never touched here, and an absent
+    or unparseable exit code leaves the declared status as it is.
+    """
+    try:
+        if resolve_status_category(status_raw) != "success":
+            return status_raw
+    except UnknownStatusError:
+        return status_raw  # refused later as unknown_status
+    try:
+        exit_code = int(str(merged.get("exit_code")).strip())
+    except (TypeError, ValueError):
+        return status_raw
+    if exit_code == 0:
+        return status_raw
+    logger.warning(
+        "report_to_receipt_converter: dispatch=%s declares status=%r but exit_code=%d — failed",
+        dispatch_id, status_raw, exit_code,
+    )
+    return "failed"
+
+
 def _derive_report_status(
     merged: Dict[str, Any], dispatch_id: str, body_result: Any,
 ) -> Tuple[str, bool]:
@@ -1473,6 +1499,8 @@ def _derive_report_status(
     the report contract (only this sets ``status_derived``; see the call site)."""
     status_raw = (merged.get("status") or "").strip().lower()
     status_derived = False
+    if status_raw:
+        status_raw = _declared_success_vs_exit_code(status_raw, merged, dispatch_id)
     if not status_raw:
         exit_code_raw = merged.get("exit_code")
         if exit_code_raw is not None:

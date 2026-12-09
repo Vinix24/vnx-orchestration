@@ -242,6 +242,17 @@ def build_directive(
         f"- `**Model**: {model_value}`\n"
         f"- `**Provider**: {provider_value}`\n"
     )
+    status_note = (
+        "\nStatus: also stamp one bold field within the first 3000 characters of "
+        "your report (or as frontmatter `status`): `**Status**: done`, "
+        "`**Status**: blocked` or `**Status**: failed`. Those three are the only "
+        "values. Use `blocked` when the work could not start or could not finish "
+        "for a reason outside you (an input you cannot read, a missing access, a "
+        "dependency that is not there); use `failed` when you tried and the work "
+        "does not hold; use `done` only when the deliverable exists. A `blocked` "
+        "or `failed` report is recorded as a non-success outcome, whatever the "
+        "exit code of your process was.\n"
+    )
     red_labels = " / ".join(
         f"`{label}`" for label in RED_RUN_LABELS if not label.endswith("runs")
     )
@@ -261,6 +272,7 @@ def build_directive(
         "Each section must be non-empty. `## Open Items` may contain \"None\" explicitly.\n"
         f"{pr_ref_note}"
         f"{identity_note}"
+        f"{status_note}"
         f"{red_run_note}"
     )
 

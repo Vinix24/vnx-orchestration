@@ -526,6 +526,12 @@ def _emit_govern_report(
     return report_path
 
 
+def _declared_failure_of(report_text: str) -> Optional[str]:
+    """The failure status the report declares (``blocked``/``failed``/...), else None."""
+    from dispatch_govern import declared_failure_status  # noqa: PLC0415
+    return declared_failure_status(report_text)
+
+
 def _check_report_contract(
     spec: EnvelopeSpec,
     adapter_result: _AdapterResult,
@@ -563,6 +569,17 @@ def _check_report_contract(
             from report_body_contract import CONTRACT_INVALID_STATUS, validate_body  # noqa: PLC0415
             _report_text = report_path.read_text(encoding="utf-8", errors="replace")
             _body_result = validate_body(_report_text)
+            _declared = _declared_failure_of(_report_text)
+            if _declared is not None:
+                _contract_warnings.append({
+                    "code": "report_declared_failure",
+                    "severity": "warn",
+                    "message": f"report declares status={_declared}",
+                })
+                if adapter_result.status == "success":
+                    # A declared failure outranks both the lane's exit code and the
+                    # contract verdict: the worker said it did not deliver.
+                    _effective_status = adapter_result.governed_status = _declared
             if not _body_result.valid:
                 _violation_msg = (
                     f"{_CONTRACT_ENFORCE_MARKER}: report body contract "
@@ -577,7 +594,7 @@ def _check_report_contract(
                     "severity": "warn",
                     "message": _violation_msg,
                 })
-                if adapter_result.status == "success":
+                if adapter_result.status == "success" and _declared is None:
                     # OI-2519: publish the governed verdict as its own field
                     # (``status`` above is never rewritten, OI-1179) so the lane
                     # exit can publish the end line governance decided.
