@@ -389,6 +389,9 @@ class RoundLine:
     patch_id: str = ""
     full_review_reason: str = ""
     finding_ids: Tuple[str, ...] = ()
+    # ADR-102: the calibration record (original_verdict, reask_attempted, reask_result)
+    # of a round whose seat was asked back. ``None`` is not written; an old line has none.
+    calibration: Optional[Dict[str, Any]] = None
 
     @property
     def key(self) -> Tuple[str, int, str, str]:
@@ -426,6 +429,8 @@ class RoundLine:
             record["prescan_notice_count"] = self.prescan_notice_count
         if self.reviewer_model:
             record["reviewer_model"] = self.reviewer_model
+        if self.calibration:
+            record["calibration"] = dict(self.calibration)
         record.update(parent_chain_record(self.__dict__))
         return record
 
@@ -448,10 +453,13 @@ class RoundLine:
         override = data.get("override")
         if override is not None and not isinstance(override, dict):
             raise ValueError("override must be an object")
+        calibration = data.get("calibration")
+        if calibration is not None and not isinstance(calibration, dict):
+            raise ValueError("calibration must be an object")
         warning = _optional_count(data, "warning_count")
         notices = _optional_count(data, "prescan_notice_count")
         return cls(
-            pr_number=pr_number, blocking_count=blocking, override=override,
+            pr_number=pr_number, blocking_count=blocking, override=override, calibration=calibration,
             warning_count=warning, prescan_notice_count=notices, **values,
             **parse_parent_chain(data),
         )
@@ -1581,6 +1589,7 @@ def line_from_payload(payload: Dict[str, Any], *, gate: str, project_id: str) ->
         warning_count=counts.warnings if counts is not None else None,
         prescan_notice_count=counts.notices if counts is not None else None,
         reviewer_model=model.strip() if isinstance(model, str) else "",
+        calibration=payload["calibration"] if isinstance(payload.get("calibration"), dict) else None,
         **parse_parent_chain(payload),
     )
 

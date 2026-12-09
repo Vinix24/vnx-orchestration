@@ -740,9 +740,8 @@ def materialize_artifacts(
         # One truth on disk: the door's agreement check (invariant 7) and the
         # forge publisher re-read this report. Composed before the one write,
         # so the report never exists without the verdict the record books.
-        report_text = final_answer_verdict.with_recovered_section(
-            report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict),
-        )
+        report_text = final_answer_verdict.with_recovered_section(report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict))
+    report_text = gate_calibration.with_section(report_text, calibration)  # ADR-037: the report's last verdict is the booked one
     try:
         report_file.parent.mkdir(parents=True, exist_ok=True)
         report_file.write_text(report_text, encoding="utf-8")
