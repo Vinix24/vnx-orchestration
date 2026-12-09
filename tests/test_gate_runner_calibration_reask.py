@@ -101,8 +101,7 @@ def _line(record):
 
 def test_reask_raises_to_blocking_books_fail_with_the_findings(seat):
     rec = seat.run([verdict([F1, F2]), raised(F1, F2)])
-    assert len(seat.calls) == 2 and rec["status"] == "completed"
-    assert [f["severity"] for f in rec["findings"]] == ["error", "low"]
+    assert (len(seat.calls), rec["status"]) == (2, "completed") and [f["severity"] for f in rec["findings"]] == ["error", "low"]
     assert not any("verdict_without_blocking_finding" in f["message"] for f in rec["findings"])
     assert rec["blocking_findings"] and _line(rec).verdict == "fail"
     assert _line(rec).calibration == {"original_verdict": "fail", "reask_attempted": True, "reask_result": "raised_to_blocking"}
@@ -137,8 +136,7 @@ def test_restart_with_an_attempt_and_no_result_never_asks_again(seat):
         seat.run([verdict([F1]), KeyboardInterrupt()])
     seat.calls.clear()
     rec = seat.run([verdict([F1])])
-    assert len(seat.calls) == 1 and rec["status"] == "unavailable"
-    assert rec["reason_detail"] == "calibration_refused:unknown"
+    assert (len(seat.calls), rec["status"], rec["reason_detail"]) == (1, "unavailable", "calibration_refused:unknown")
 
 
 @pytest.mark.parametrize("first", [verdict([]), verdict([F1], "pass"), verdict([{**F1, "severity": "error"}])])
