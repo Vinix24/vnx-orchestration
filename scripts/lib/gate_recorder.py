@@ -370,6 +370,9 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     # (OI-2288). Refused before the launch, like codex_model_unresolved: the
     # gate never started, so it books `unavailable` under its own name.
     "codex_review_effort_invalid",
+    # ADR-102: the severity re-ask was not run, or its answer was refused. The seat
+    # said fail with nothing blocking and no validated answer decided it: absence.
+    "calibration_not_run", "calibration_refused",
     # The gate ran to completion and investigated nothing (OI-1485). Absence
     # of evidence, exactly like a timeout: the PR was never actually reviewed,
     # so this must book `unavailable` and be re-bought, never `failed` (which

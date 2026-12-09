@@ -24,7 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
@@ -33,6 +33,7 @@ from governance_receipts import utc_now_iso
 from headless_adapter import gate_timeout, gate_stall_threshold
 from unified_report_schema import SchemaViolation, extract_frontmatter, parse_frontmatter
 import gate_recorder as _rec
+import gate_calibration
 import gate_status
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
@@ -667,6 +668,16 @@ def _build_harness_lane_dispatcher(
     return gate_dispatch_table.build_dispatcher(
         gate, lane, data_dir, base_ref, timeouts, project_root,
     )
+
+
+def _harness_lane_reask(dispatcher: Any, gate: str, provider: str, model: str, prompt: str, dispatch_id: str) -> str:
+    """ADR-102: the calibration re-ask through the run's own dispatcher; raises unless the lane answered."""
+    text = dispatcher(provider, model, prompt, f"{dispatch_id}-calibration")
+    _raise_if_lane_deadline_fired(text, 0.0)
+    detail = _lifted_harness_lane_failure_reason(text) or _harness_lane_exit_nonzero_detail(gate, text)
+    if detail:
+        raise RuntimeError(str(detail))
+    return text
 
 
 def _raise_if_lane_deadline_fired(report_text: str, elapsed: float) -> None:
@@ -1335,6 +1346,7 @@ class GateRunner:
                 requests_dir=self._requests_dir, results_dir=self._results_dir,
             )
 
+        calibration: Tuple[Any, Any] = (None, None)
         try:
             plan = review_delta_decide.plan_round(  # DR-6: under delta the codex seat may decide with the delta round
                 gate=gate, prompt=prompt, request_payload=request_payload, state_dir=self._state_dir, worktree=worktree_path,
@@ -1345,6 +1357,11 @@ class GateRunner:
                 request_payload=request_payload,
                 cwd=worktree_path,
             )
+            if result["status"] != "failed":  # ADR-102: the re-ask runs in the same worktree
+                calibration = self._calibrate(
+                    gate=gate, stdout=plan.stdout_for(result["stdout"]), request_payload=request_payload,
+                    pr_number=pr_number, pr_id=pr_id, ask=lambda p: self._reask_codex(
+                        gate=gate, binary=binary, prompt=p, request_payload=request_payload, cwd=worktree_path))
         except provider_switch.ProviderDisabledError as exc:
             # Layer 1 refused the launch: the family was switched off after run()
             # decided. Nothing started, so this books the refusal, not a failure.
@@ -1376,21 +1393,65 @@ class GateRunner:
                 result=result, request_payload=request_payload,
                 requests_dir=self._requests_dir, results_dir=self._results_dir,
             )
+        if calibration[1] is not None:
+            return calibration[1]
         record = _art.materialize_artifacts(
             gate=gate, pr_number=pr_number, pr_id=pr_id,
             stdout=plan.stdout_for(result["stdout"]), request_payload=plan.request_for(request_payload),
             duration_seconds=result["duration_seconds"],
             requests_dir=self._requests_dir, results_dir=self._results_dir,
-            reports_dir=self._reports_dir,
+            reports_dir=self._reports_dir, calibration=calibration[0],
         )
-        if gate == "codex_gate" and review_scope.active_review_scope(self._state_dir).runs_shadow:  # DR-4b/DR-6: only under delta_shadow or delta; never changes ``record`` (fail-open)
+        self._run_delta_shadow(gate=gate, binary=binary, request_payload=request_payload)
+        return record
+
+    def _run_delta_shadow(self, *, gate: str, binary: str, request_payload: Dict[str, Any]) -> None:
+        """DR-4b/DR-6: only under delta_shadow or delta; never changes the booked record (fail-open)."""
+        if gate == "codex_gate" and review_scope.active_review_scope(self._state_dir).runs_shadow:
             review_delta_shadow.run_shadow(
                 request_payload=request_payload, state_dir=self._state_dir, project_root=self._project_root,
                 assemble=_reviewer_assembler(request_payload, self._project_root, True),
                 run=lambda delta_prompt, cwd: self._run_with_stall_detection(
                     gate=gate, binary=binary, prompt=delta_prompt, timeout=gate_timeout(gate),
                     stall_threshold=gate_stall_threshold(gate), request_payload=dict(request_payload), cwd=cwd))
-        return record
+
+    def _reask_codex(self, *, gate: str, binary: str, prompt: str, request_payload: Dict[str, Any], cwd: Path) -> str:
+        """ADR-102: the same seat, binary, model and worktree; raises when the re-ask did not complete."""
+        result = self._run_with_stall_detection(
+            gate=gate, binary=binary, prompt=prompt, timeout=gate_timeout(gate),
+            stall_threshold=gate_stall_threshold(gate), request_payload=request_payload, cwd=cwd)
+        if result["status"] == "failed":
+            raise RuntimeError(str(result.get("reason") or "reask_failed"))
+        return result["stdout"]
+
+    def _calibrate(
+        self, *, gate: str, stdout: str, request_payload: Dict[str, Any], pr_number: Optional[int],
+        pr_id: str, ask: Callable[[str], str],
+    ) -> Tuple[Optional[Any], Optional[Dict[str, Any]]]:
+        """ADR-102 for both runner strategies: ``(booking, failure record)``; ``(None, None)`` outside the case.
+
+        A fail or blocked verdict whose findings are all below blocking is asked back once, inside
+        this run (same execution id, lock, head and provider). A validated answer is booked by
+        ``materialize_artifacts``; an unavailable one is booked here by the failure writer.
+        """
+        verdict = _art._read_verdict(gate, stdout)
+        canonical = _art.canonical_review_verdict(verdict.raw_verdict)
+        blocking, _advisory = _art._classify_findings(verdict.findings)
+        if not gate_calibration.is_calibration_case(canonical, verdict.findings, verdict.parsed, blocking):
+            return None, None
+        booking = gate_calibration.calibrate(
+            path=gate_calibration.attempt_path(
+                self._state_dir, gate, pr_id or str(pr_number), str(request_payload.get("commit_sha") or "")),
+            execution_id=request_payload.get(gate_status.EXECUTION_ID_FIELD), original_verdict=verdict.raw_verdict,
+            findings=verdict.findings, ask=ask, read_findings=lambda text: _art._read_verdict(gate, text).findings)
+        if booking.outcome != "unavailable":
+            return booking, None
+        return booking, _rec.record_failure(
+            gate=gate, pr_number=pr_number, pr_id=pr_id,
+            result={"reason": booking.reason.split(":")[0], "reason_detail": booking.reason,
+                    "duration_seconds": 0.0, "partial_output_lines": 0, "runner_pid": os.getpid()},
+            request_payload=request_payload, requests_dir=self._requests_dir, results_dir=self._results_dir,
+            extra={"calibration": booking.record})
 
     def _refuse_unresolved_lane(
         self, gate: str, provider: str, pr_number: Optional[int], pr_id: str,
@@ -1573,6 +1634,35 @@ class GateRunner:
         # would be guessing at a shape only the harness lane actually
         # promises. Scoping the check to the one caller that has the
         # guarantee avoids a second, weaker half-check in the shared path.
+        refused_report = self._refuse_lane_report(
+            gate=gate, report_text=report_text, pr_number=pr_number, pr_id=pr_id,
+            request_payload=request_payload, started=_start)
+        if refused_report is not None:
+            return refused_report
+
+        # R6 (OI-2039): every failed, cut-off and timed-out run is booked
+        # above, so a run that reaches this line ended normally as far as the
+        # runner can see. final_answer_dir lets materialize_artifacts book the
+        # verdict of the run's final answer when the lane's report has none;
+        # the lane wrote that answer under the same data dir as its report.
+        booking, failed = self._calibrate(
+            gate=gate, stdout=report_text, request_payload=request_payload, pr_number=pr_number, pr_id=pr_id,
+            ask=lambda p: _harness_lane_reask(dispatcher, gate, provider, model, p, dispatch_id))
+        if failed is not None:
+            return failed
+        return _art.materialize_artifacts(
+            gate=gate, pr_number=pr_number, pr_id=pr_id,
+            stdout=report_text, request_payload=request_payload,
+            duration_seconds=time.monotonic() - _start,
+            requests_dir=self._requests_dir, results_dir=self._results_dir,
+            reports_dir=self._reports_dir, final_answer_dir=data_dir, calibration=booking,
+        )
+
+    def _refuse_lane_report(
+        self, *, gate: str, report_text: str, pr_number: Optional[int], pr_id: str,
+        request_payload: Dict[str, Any], started: float,
+    ) -> Optional[Dict[str, Any]]:
+        """OI-1748 / OI-1753: book a lane report that names a spawn failure or a non-zero exit; else ``None``."""
         no_response_reason = _lifted_harness_lane_failure_reason(report_text)
         if no_response_reason:
             return self._record_lane_failure(
@@ -1582,7 +1672,7 @@ class GateRunner:
                     f"{gate} report carries failure_reason in its frontmatter "
                     f"(spawn layer failed before the model ran): {no_response_reason}"
                 ),
-                started=_start, output_lines=len(report_text.splitlines()),
+                started=started, output_lines=len(report_text.splitlines()),
             )
 
         # OI-1753: the vangnet below the failure_reason check above. Some
@@ -1613,21 +1703,9 @@ class GateRunner:
             return self._record_lane_failure(
                 gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
                 reason="harness_lane_exit_nonzero", reason_detail=exit_nonzero,
-                started=_start, output_lines=len(report_text.splitlines()),
+                started=started, output_lines=len(report_text.splitlines()),
             )
-
-        # R6 (OI-2039): every failed, cut-off and timed-out run is booked
-        # above, so a run that reaches this line ended normally as far as the
-        # runner can see. final_answer_dir lets materialize_artifacts book the
-        # verdict of the run's final answer when the lane's report has none;
-        # the lane wrote that answer under the same data dir as its report.
-        return _art.materialize_artifacts(
-            gate=gate, pr_number=pr_number, pr_id=pr_id,
-            stdout=report_text, request_payload=request_payload,
-            duration_seconds=time.monotonic() - _start,
-            requests_dir=self._requests_dir, results_dir=self._results_dir,
-            reports_dir=self._reports_dir, final_answer_dir=data_dir,
-        )
+        return None
 
     def _record_lane_failure(
         self, *, gate: str, pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any],
