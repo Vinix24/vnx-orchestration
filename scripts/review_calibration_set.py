@@ -48,9 +48,6 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
 
 
-# ---------------------------------------------------------------- build
-
-
 def resolve_sha(repo: Path, prefix: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{4,40}", prefix or ""):
         raise SetError(f"sha prefix {prefix!r} is not 4 to 40 lowercase hex digits")
@@ -101,18 +98,14 @@ def cmd_build(args) -> int:
     terms = json.loads(Path(args.terms).read_text(encoding="utf-8"))
     cases = [build_case(repo, e, terms.get(e["id"], [])) for e in commits]
     out = Path(args.out)
-    version = int(VERSION.fullmatch(out.name).group(1)) if VERSION.fullmatch(out.name) else None
-    if version is None:
+    if not (named := VERSION.fullmatch(out.name)):
         raise SetError("--out must be a directory named v<N>")
+    version = int(named.group(1))
     out.mkdir(parents=True, exist_ok=True)
-    ordered = sorted(cases, key=lambda c: c["id"])
-    atomic_write_text(out / "cases.json", "[\n" + ",\n".join(canonical(c) for c in ordered) + "\n]\n")
+    atomic_write_text(out / "cases.json", "[\n" + ",\n".join(canonical(c) for c in sorted(cases, key=lambda c: c["id"])) + "\n]\n")
     atomic_write_text(out / "lock.json", lock_text(make_lock(version, cases)))
     print(f"built {len(cases)} cases into {out}")
     return 0
-
-
-# ---------------------------------------------------------------- verify
 
 
 def _read(path: Path) -> str:
@@ -122,15 +115,15 @@ def _read(path: Path) -> str:
         raise SetError(f"{path.name} unreadable: {exc}") from exc
 
 
+def _no_constant(name):
+    raise ValueError(f"non-finite value {name}")
+
+
 def _load(path: Path):
     try:
         return json.loads(_read(path), parse_constant=_no_constant)
     except ValueError as exc:
         raise SetError(f"{path.name} is not valid JSON: {exc}") from exc
-
-
-def _no_constant(name):
-    raise ValueError(f"non-finite value {name}")
 
 
 def _current(root: Path) -> int:
@@ -169,23 +162,32 @@ def _base_file(root: Path, base: str, rel: str):
 
 
 def _check_against_base(root: Path, base: str, version: int) -> None:
-    raw = _base_file(root, base, f"{SET_DIR}/CURRENT")
-    if raw is None:
+    if (raw := _base_file(root, base, f"{SET_DIR}/CURRENT")) is None:
         if version != 1:
             raise SetError(f"the set does not exist on {base} yet: only version 1 is accepted, found v{version}")
         return
     text = raw.decode("utf-8").strip()
     if not VERSION.fullmatch(text):
         raise SetError(f"CURRENT on {base} is not v<N>: {text!r}")
-    prev = int(text[1:])
-    if version < prev:
+    if version < (prev := int(text[1:])):
         raise SetError(f"version v{version} is lower than v{prev} on {base}")
     if version > prev + 1:
         raise SetError(f"version v{version} skips v{prev + 1} on {base}")
-    if version == prev:
-        for name in ("cases.json", "lock.json"):
-            if _base_file(root, base, f"{SET_DIR}/v{version}/{name}") != (root / SET_DIR / f"v{version}" / name).read_bytes():
-                raise SetError(f"{name} changed at the same version v{version}: bump the version (new v{version + 1}/ directory)")
+
+
+def _check_older_versions(root: Path, base: str) -> None:
+    """Every v<N>/ file on the base ref stays byte-identical in the tree and is never removed."""
+    listed = _git(root, "ls-tree", "-r", "--name-only", base, f"{SET_DIR}/")
+    if listed.returncode != 0:
+        raise SetError(f"base ref {base} cannot be read: {listed.stderr.strip()}")
+    for rel in listed.stdout.splitlines():
+        name, _, fname = rel[len(SET_DIR) + 1:].partition("/")
+        if not VERSION.fullmatch(name) or fname not in ("cases.json", "lock.json"):
+            continue
+        if not (path := root / rel).is_file():
+            raise SetError(f"older version {name} was removed: {fname} exists on {base}")
+        if _base_file(root, base, rel) != path.read_bytes():
+            raise SetError(f"older version {name} changed at the same version: {fname} differs from {base}, bump the version (new v<N+1>/ directory)")
 
 
 def verify(root: Path, base: str = "origin/main") -> str:
@@ -198,6 +200,7 @@ def verify(root: Path, base: str = "origin/main") -> str:
         raise SetError("lock.json must be an object")
     _check_hashes(cases, lock, version)
     _check_against_base(root, base, version)
+    _check_older_versions(root, base)
     return f"calibration set v{version} valid: {len(cases)} cases, digest {lock['set_digest'][:12]}"
 
 

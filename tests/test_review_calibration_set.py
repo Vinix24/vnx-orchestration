@@ -27,10 +27,14 @@ def commit_base(repo):
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 
 
+CASES = [{"id": f"A{i}", "group": "A", "pr": 2340 + i, "sha": "a" * 40} for i in (1, 2, 3)]
+
+
 @pytest.fixture
 def repo(tmp_path):
     git(tmp_path, "init", "-q")
-    shutil.copytree(ROOT / SET, tmp_path / SET)
+    write_version(tmp_path, 1, CASES)
+    (tmp_path / SET / "CURRENT").write_text("v1\n")
     return tmp_path
 
 
@@ -43,7 +47,7 @@ def run(repo, capsys):
 def write_version(repo, n, cases, lock=True):
     d = repo / SET / f"v{n}"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "cases.json").write_text(json.dumps(cases))
+    (d / "cases.json").write_text(json.dumps(cases, separators=(",", ":")))
     if lock:
         (d / "lock.json").write_text(json.dumps(rcs.make_lock(n, cases)))
 
@@ -52,7 +56,7 @@ def test_committed_set_verifies_alone_and_against_a_base(repo, capsys):
     git(repo, "commit", "-q", "--allow-empty", "-m", "x")
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     code, out = run(repo, capsys)  # no set on origin/main yet: version 1 accepted
-    assert code == 0 and "v1 valid: 15 cases" in out, out
+    assert code == 0 and "v1 valid: 3 cases" in out, out
     commit_base(repo)
     assert run(repo, capsys)[0] == 0
 
@@ -70,7 +74,7 @@ def test_set_not_on_base_refuses_a_version_above_one(repo, capsys):
 def test_case_edit_without_bump_is_refused(repo, capsys):
     commit_base(repo)
     p = repo / SET / "v1" / "cases.json"
-    p.write_text(p.read_text().replace('"pr":2342', '"pr":9999', 1))
+    p.write_text(p.read_text().replace('"pr":2341', '"pr":9999', 1))
     code, out = run(repo, capsys)
     assert code == 1 and "case hash differs" in out
 
@@ -140,6 +144,26 @@ def test_corrupt_and_non_finite_cases_are_refused(repo, capsys):
     p.write_text('[{"id": "A1", "pr": NaN}]')
     code, out = run(repo, capsys)
     assert code == 1 and "non-finite" in out
+
+
+def bumped_base(repo):
+    write_version(repo, 2, CASES)
+    (repo / SET / "CURRENT").write_text("v2")
+    commit_base(repo)
+
+
+def test_older_version_edited_after_a_bump_is_refused(repo, capsys):
+    bumped_base(repo)
+    write_version(repo, 1, [{**CASES[0], "pr": 1}, *CASES[1:]])  # consistent lock, v1 rewritten
+    code, out = run(repo, capsys)
+    assert code == 1 and "older version v1 changed" in out
+
+
+def test_older_version_removed_after_a_bump_is_refused(repo, capsys):
+    bumped_base(repo)
+    shutil.rmtree(repo / SET / "v1")
+    code, out = run(repo, capsys)
+    assert code == 1 and "older version v1 was removed" in out
 
 
 @pytest.fixture
