@@ -73,8 +73,9 @@ def calibrate(
     if done is not None:
         return done  # asked once per execution: the persisted booking, no second provider call
     if prior is not None and prior.get("reask_result") is None:
-        _write(path, {**attempt, "reask_result": "unknown"})
-        return ca.book_calibration(verdict, findings, ca.Validation(None, "unknown"))
+        booking = ca.book_calibration(verdict, findings, ca.Validation(None, "unknown"))
+        _write(path, {**attempt, "reask_result": "unknown", "booking": booking._asdict()})
+        return booking
     try:
         atomic_io.atomic_write_json(path, {**attempt, "reask_result": None})
         validation = ca.validate_calibration_answer(findings, read_findings(ask(build_prompt(findings))))

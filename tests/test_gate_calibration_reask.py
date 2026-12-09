@@ -92,6 +92,16 @@ def test_restart_with_an_attempt_and_no_result_never_asks_again(tmp_path):
     assert calls == [] and booking.reason == "calibration_refused:unknown" and booking.outcome == "unavailable"
 
 
+def test_second_restart_of_the_same_execution_never_asks_and_never_passes(tmp_path):
+    with pytest.raises(KeyboardInterrupt):
+        _calibrate(tmp_path, KeyboardInterrupt())
+    good = json.dumps([F1, F2])
+    for _ in range(2):
+        booking, calls = _calibrate(tmp_path, good)
+        assert calls == [] and booking.outcome == "unavailable"
+        assert booking.reason == "calibration_refused:unknown"
+
+
 def test_corrupt_attempt_file_counts_as_an_open_attempt(tmp_path):
     (tmp_path / "a.json").write_text("{not json")
     booking, calls = _calibrate(tmp_path, json.dumps([F1, F2]))
