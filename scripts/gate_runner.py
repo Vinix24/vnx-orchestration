@@ -1869,10 +1869,9 @@ class GateRunner:
 
     def _build_gate_cmd(self, gate: str, binary: str, request_payload: Dict[str, Any],
                         scratch: Optional[Path] = None) -> List[str]:
-        """Build CLI command list with model selection for the given gate.
-        ``scratch`` (codex_gate only, ADR-104) swaps the read-only prefix for the scratch one."""
+        """Build CLI command list with model selection for the given gate."""
         cli_args = list(GATE_CLI_ARGS.get(gate, []))
-        if gate == "codex_gate" and scratch is not None:
+        if gate == "codex_gate" and scratch is not None:  # ADR-104: swaps the read-only prefix
             cli_args = codex_review_argv_prefix(scratch)[1:]
         if gate == "gemini_review":
             model = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro")
@@ -1978,29 +1977,9 @@ class GateRunner:
                 break
         return "ok", time.monotonic() - start, stdout_parts, stderr_parts, line_count
 
-    def _run_in_review_scratch(
-        self,
-        *,
-        gate: str,
-        binary: str,
-        prompt: str,
-        timeout: int,
-        stall_threshold: int,
-        request_payload: Dict[str, Any],
-        cwd: Optional[Path] = None,
-    ) -> Dict[str, Any]:
-        """Spawn subprocess and monitor for timeout/stall (GATE-6/7/8).
-
-        `cwd` (OI-708) pins the subprocess's working directory to the isolated
-        gate worktree so the gate agent's own file reads match the PR branch
-        under review instead of the orchestrator's ambient checkout.
-
-        Layer 1 of the provider switch (provider-schakelaar C): the gate name is
-        the identifier, decided fresh right before the launch, and a switched-off
-        family raises ``ProviderDisabledError`` without starting anything.
-        ``_run_subprocess_path`` books that as ``provider_switched_off``. A gate
-        the switch never refuses (codex, claude) resolves no project for it.
-        """
+    def _run_in_review_scratch(self, *, gate: str, request_payload: Dict[str, Any],
+                               cwd: Optional[Path] = None, **spawn: Any) -> Dict[str, Any]:
+        """``_run_with_stall_detection`` with the codex seat's scratch made before and removed after."""
         scratch: Optional[Path] = None
         if gate == "codex_gate":  # ADR-104: the seat runs the PR's tests in its own scratch directory
             try:
@@ -2015,19 +1994,34 @@ class GateRunner:
                         "runner_pid": os.getpid(), "spawn_refused": "subprocess_error"}
         try:
             return self._run_with_stall_detection(
-                gate=gate, binary=binary, prompt=prompt, timeout=timeout, stall_threshold=stall_threshold,
-                request_payload=request_payload, cwd=cwd, scratch=scratch)
+                gate=gate, request_payload=request_payload, cwd=cwd, scratch=scratch, **spawn)
         finally:
             remove_review_scratch(scratch)
 
     def _run_with_stall_detection(
-        self, *, gate: str, binary: str, prompt: str, timeout: int, stall_threshold: int,
-        request_payload: Dict[str, Any], cwd: Optional[Path] = None, scratch: Optional[Path] = None,
+        self,
+        *,
+        gate: str,
+        binary: str,
+        prompt: str,
+        timeout: int,
+        stall_threshold: int,
+        request_payload: Dict[str, Any],
+        cwd: Optional[Path] = None,
+        scratch: Optional[Path] = None,  # ADR-104; none keeps codex read-only
     ) -> Dict[str, Any]:
-        """Spawn and monitor (GATE-6/7/8). Layer 1 of the provider switch runs first: a
-        switched-off family raises ``ProviderDisabledError`` without starting anything.
-        ``scratch`` (ADR-104) is made and removed by ``_run_in_review_scratch``; without one the
-        codex seat keeps ``--sandbox read-only``."""
+        """Spawn subprocess and monitor for timeout/stall (GATE-6/7/8).
+
+        `cwd` (OI-708) pins the subprocess's working directory to the isolated
+        gate worktree so the gate agent's own file reads match the PR branch
+        under review instead of the orchestrator's ambient checkout.
+
+        Layer 1 of the provider switch (provider-schakelaar C): the gate name is
+        the identifier, decided fresh right before the launch, and a switched-off
+        family raises ``ProviderDisabledError`` without starting anything.
+        ``_run_subprocess_path`` books that as ``provider_switched_off``. A gate
+        the switch never refuses (codex, claude) resolves no project for it.
+        """
         if not _rec.gate_never_switched(gate):
             provider_switch.require(gate, consumer=_SWITCH_CONSUMER, project_id=_rec.switch_project_id(self._state_dir))
         cmd = (self._build_gate_cmd(gate, binary, request_payload, scratch=scratch) if scratch is not None

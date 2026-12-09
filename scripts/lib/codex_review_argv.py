@@ -5,33 +5,26 @@ on the command line because the operator's ``~/.codex/config.toml`` may set a wi
 ``sandbox_mode`` and the command line wins over it.
 
 The gate seat runs the PR's tests and pytest needs a writable temp directory: ADR-104 gives it
-one, a fresh per-run scratch as an extra writable root next to the cwd (the gate worktree). ``codex_review_argv_prefix(scratch)`` is the only way to build a
-``workspace-write`` prefix and it carries every key that keeps the rest closed.
+one, a fresh per-run scratch next to the cwd. Only ``codex_review_argv_prefix(scratch)`` builds ``workspace-write``.
 """
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Optional, Sequence
 
+logger = logging.getLogger(__name__)
 CODEX_REVIEW_SANDBOX = "read-only"
 CODEX_SCRATCH_SANDBOX = "workspace-write"
-# The keys that keep workspace-write closed (ADR-104); the command line wins over the operator's file.
 _CLOSED_KEYS = (
     "sandbox_workspace_write.network_access=false",
     "sandbox_workspace_write.exclude_slash_tmp=true",
     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 )
-
-
-def _checked_scratch(scratch: Path) -> Path:
-    path = Path(scratch)
-    if not path.is_absolute() or path.is_symlink() or not path.is_dir():
-        raise ValueError(f"codex review scratch must be an existing absolute plain directory: {scratch!r}")
-    return path
 
 
 def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
@@ -40,7 +33,9 @@ def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
     stays the caller's and is writable too, so the caller must spawn in a throwaway checkout."""
     if scratch is None:
         return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX]
-    path = _checked_scratch(scratch)
+    path = Path(scratch)
+    if not path.is_absolute() or path.is_symlink() or not path.is_dir():
+        raise ValueError(f"codex review scratch must be an existing absolute plain directory: {scratch!r}")
     argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX]
     root = json.dumps(str(path), ensure_ascii=False)  # a TOML basic string
     for key in (f"sandbox_workspace_write.writable_roots=[{root}]", *_CLOSED_KEYS):
@@ -51,9 +46,7 @@ def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
 def default_scratch_parent(project_id: Optional[str]) -> Path:
     """The ADR-101 ``VNX_DISPATCH_TMP_ROOT`` when set, else ``~/.vnx-review-scratch``; never ``$TMPDIR``."""
     from worktree_location import dispatch_tmp_dir  # noqa: PLC0415
-
-    configured = dispatch_tmp_dir(project_id or "default", "review-scratch")
-    return configured if configured is not None else Path.home() / ".vnx-review-scratch"
+    return dispatch_tmp_dir(project_id or "default", "review-scratch") or Path.home() / ".vnx-review-scratch"
 
 
 def make_review_scratch(parent: Path, forbidden: Sequence[Path] = ()) -> Path:
@@ -70,8 +63,26 @@ def make_review_scratch(parent: Path, forbidden: Sequence[Path] = ()) -> Path:
     return scratch
 
 
+def _make_dirs_writable(root: Path) -> None:
+    """Owner rwx on every real directory of the tree. A symlink is skipped: this runs unsandboxed."""
+    if os.path.islink(root):
+        return
+    os.chmod(root, 0o700)
+    for parent, names, _ in os.walk(root):
+        for path in (os.path.join(parent, name) for name in names):
+            if not os.path.islink(path):
+                os.chmod(path, 0o700)
+
+
 def remove_review_scratch(scratch: Optional[Path]) -> None:
-    """Remove a scratch directory made by ``make_review_scratch``; a failure stays visible."""
+    """Never raises, the review's result wins; a leftover is logged once as ``scratch_left``."""
     if scratch is None:
         return
-    shutil.rmtree(scratch)
+    try:
+        try:
+            shutil.rmtree(scratch)
+        except OSError:
+            _make_dirs_writable(scratch)
+            shutil.rmtree(scratch)
+    except (OSError, RecursionError) as exc:  # RecursionError: a very deep tree left by the tests
+        logger.warning("codex review scratch_left: %s (%s)", scratch, exc)

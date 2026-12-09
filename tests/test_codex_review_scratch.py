@@ -9,9 +9,7 @@ from unittest import mock
 import pytest
 
 VNX_ROOT = Path(__file__).resolve().parent.parent
-for _p in (str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+sys.path[:0] = [str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")]
 
 import codex_review_argv as cra
 import gate_runner
@@ -26,16 +24,11 @@ def scratch_parent(tmp_path, monkeypatch):
 
 
 def _proc(returncode=0):
-    proc = mock.Mock()
-    proc.stdin, proc.stdout, proc.stderr = mock.Mock(), mock.Mock(), mock.Mock()
-    proc.stdout.fileno.return_value, proc.stderr.fileno.return_value = 10, 11
-    proc.poll.return_value = returncode
-    proc.returncode = returncode
-    proc.pid = 424242
-    return proc
+    fakes = {"poll.return_value": returncode, "stdout.fileno.return_value": 10, "stderr.fileno.return_value": 11}
+    return mock.Mock(returncode=returncode, pid=424242, **fakes)
 
 
-def _run(tmp_path, *, returncode=0, io_status="done", popen_side_effect=None):
+def _run(tmp_path, *, returncode=0, io_status="done", popen_side_effect=None, leave=lambda scratch: None):
     """One codex_gate spawn with Popen faked; returns (popen mock, seen scratch, result)."""
     runner = GateRunner(state_dir=tmp_path / "state", reports_dir=tmp_path / "reports", project_root=tmp_path / "main")
     worktree = tmp_path / "worktree"
@@ -45,13 +38,13 @@ def _run(tmp_path, *, returncode=0, io_status="done", popen_side_effect=None):
     def _spawn(cmd, **kw):
         seen["cmd"], seen["env"], seen["cwd"] = cmd, kw["env"], kw["cwd"]
         seen["existed"] = Path(kw["env"]["TMPDIR"]).is_dir()
+        leave(Path(kw["env"]["TMPDIR"]))
         if popen_side_effect:
             raise popen_side_effect
         return _proc(returncode)
 
-    io = (io_status, 1.0, [b""], [b""], 0)
     with mock.patch("gate_runner.subprocess.Popen", side_effect=_spawn) as popen, \
-            mock.patch.object(GateRunner, "_subprocess_io_loop", return_value=io), \
+            mock.patch.object(GateRunner, "_subprocess_io_loop", return_value=(io_status, 1.0, [b""], [b""], 0)), \
             mock.patch.object(gate_runner, "_run_interpreter", return_value=(sys.executable, 3)):
         result = runner._run_in_review_scratch(
             gate="codex_gate", binary="codex", prompt="review", timeout=5, stall_threshold=5,
@@ -72,8 +65,7 @@ def test_spawn_argv_and_env_carry_the_scratch_boundary(tmp_path, scratch_parent)
     assert "sandbox_workspace_write.network_access=false" in cmd
     assert "sandbox_workspace_write.exclude_slash_tmp=true" in cmd
     assert "sandbox_workspace_write.exclude_tmpdir_env_var=true" in cmd
-    assert seen["env"]["PYTHONDONTWRITEBYTECODE"] == "1"
-    assert seen["env"]["VNX_REVIEW_PYTHON"] == sys.executable
+    assert (seen["env"]["PYTHONDONTWRITEBYTECODE"], seen["env"]["VNX_REVIEW_PYTHON"]) == ("1", sys.executable)
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"returncode": 2}, {"io_status": "timeout"}, {"popen_side_effect": OSError("x")}])
@@ -83,6 +75,29 @@ def test_scratch_is_gone_after_every_outcome(tmp_path, scratch_parent, kwargs):
     assert list(scratch_parent.iterdir()) == []
     if kwargs.get("io_status") == "timeout":
         assert result["reason"] == "timeout"
+
+
+@pytest.mark.parametrize("healable", [True, False])
+def test_read_only_leftover_never_replaces_the_result(tmp_path, scratch_parent, monkeypatch, caplog, healable):
+    locked = []
+    def _leave(scratch):
+        locked.append(scratch / "locked")
+        locked[0].mkdir()
+        (locked[0] / "file").write_text("x")
+        locked[0].chmod(0o500)
+
+    if not healable:
+        monkeypatch.setattr(cra, "_make_dirs_writable", lambda root: None, raising=False)
+    try:
+        _, seen, result, _ = _run(tmp_path, returncode=2, leave=_leave)
+        _, _, clean, _ = _run(tmp_path, returncode=2)
+        assert {**result, "duration_seconds": 0} == {**clean, "duration_seconds": 0}
+        scratch = seen["env"]["TMPDIR"]
+        assert Path(scratch).exists() is not healable
+        assert caplog.text.count(f"scratch_left: {scratch}") == (0 if healable else 1)
+    finally:
+        if locked and locked[0].exists():
+            locked[0].chmod(0o700)
 
 
 @pytest.mark.parametrize("cwd_name,parent_name", [("w", "w/tmp"), ("w", "main/tmp"), (None, "p"), ("main", "p")])
@@ -100,8 +115,7 @@ def test_unsafe_scratch_or_cwd_is_refused_and_nothing_spawns(tmp_path, monkeypat
 def test_writable_root_is_one_quoted_argv_element(tmp_path):
     odd = tmp_path / 'a "b\\ c'
     odd.mkdir()
-    argv = cra.codex_review_argv_prefix(odd)
-    (root,) = [a for a in argv if "writable_roots" in a]
+    (root,) = [a for a in cra.codex_review_argv_prefix(odd) if "writable_roots" in a]
     assert json.loads(root.partition("=")[2]) == [str(odd)]
 
 

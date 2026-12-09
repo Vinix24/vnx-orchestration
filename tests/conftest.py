@@ -1147,11 +1147,9 @@ def approve_learning_persist(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):
-    """ADR-104: keep codex review scratch directories out of the real home."""
+def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):  # ADR-104: not in the real home
     parent = tmp_path_factory.mktemp("review-scratch")
     for name in ("codex_review_argv", "gate_runner"):
         module = sys.modules.get(name)
         if module is not None and hasattr(module, "default_scratch_parent"):
             monkeypatch.setattr(module, "default_scratch_parent", lambda project_id, _p=parent: _p)
-    yield
