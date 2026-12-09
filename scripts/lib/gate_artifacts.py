@@ -737,9 +737,7 @@ def materialize_artifacts(
         advisory=advisory if findings_parsed else None,
     )
     if recovery is not None and recovery.recovered:
-        # One truth on disk: the door's agreement check (invariant 7) and the
-        # forge publisher re-read this report. Composed before the one write,
-        # so the report never exists without the verdict the record books.
+        # One truth on disk (invariant 7, forge publisher): composed before the one write.
         report_text = final_answer_verdict.with_recovered_section(
             report_text, final_answer_verdict.recovered_section(recovery, recovery.verdict),
         )
