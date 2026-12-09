@@ -66,15 +66,19 @@ def question_ref(vraag: str) -> str:
 
 def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kopieerblok: str = "",
         opened_by: str, now: Optional[str] = None, state_dir: Optional[Path] = None,
-        ceiling: Optional[int] = None, reason: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        ceiling: Optional[int] = None, reason: Optional[str] = None,
+        data_root: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     """Open a point of source promote (1), besluit (2) or vraag (8); None when it already exists.
     A ``pr:<n>`` point needs ``ceiling`` and ``reason`` (ADR-088 decision 6, see ``_ask_pr``).
+    A ``dlv:<id>`` ref on a dispatch past ``proposed`` is refused (``_dlv_refusal``); ``data_root`` locates its state db.
     Raises RefRefused (bad ref or bron/ref mismatch) or operator_queue.QueueRefused (secret, bad field)."""
     if bron not in BRON:
         raise RefRefused("bron is one of: " + ", ".join(BRON))
     if bron == "vraag" and ref == "antwoord":
         ref = question_ref(vraag)
-    kind, _ = parse_ref(ref)
+    kind, parts = parse_ref(ref)
+    if kind == "dlv":
+        _dlv_refusal(project_id, parts[0], data_root)
     if bron == "promote" and kind != "dlv":
         raise RefRefused("bron promote takes only a dlv:<id> ref")
     if kind == "proposal" and bron != "besluit":
@@ -88,6 +92,26 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
         raise RefRefused("--ceiling and --reason are only for a pr:<n> ref")
     return oq.open_point(project_id, bron=BRON[bron], ref=ref, vraag=vraag, sluit_bij=sluit_bij,
                          kopieerblok=kopieerblok, opened_by=opened_by, now=now, state_dir=state_dir)
+
+def _dlv_refusal(project_id: str, dispatch_id: str, data_root: Optional[Path]) -> None:
+    """Refuse a ``dlv:`` ref whose dispatch the reader (``_eval_dlv``) would close at once: state is not ``proposed``.
+    A missing row opens (the reader says ``unknown``, never closes); an unreadable state db is refused (fail closed)."""
+    root = Path(data_root) if data_root is not None else resolve_central_data_dir(project_id)
+    src = _Source(project_id, root / "state")
+    try:
+        row = src.dispatch(dispatch_id)
+    except (OSError, sqlite3.Error) as exc:
+        raise RefRefused(f"dlv:{dispatch_id}: dispatch state is unreadable ({type(exc).__name__}: {exc}); no point opened") from exc
+    finally:
+        src.close()
+    if row is None:
+        return
+    state = row["state"]
+    if not isinstance(state, str) or not state.strip():
+        raise RefRefused(f"dlv:{dispatch_id}: dispatches.state is empty; no point opened")
+    if state != "proposed":
+        raise RefRefused(f"dlv:{dispatch_id} is already in state {state}, so the point would close at the next read; "
+                         "ask a question ref instead (bron vraag, ref antwoord) for a decision on work past proposed")
 
 def _pr_points(state: Dict[str, Any], ref: str) -> List[Dict[str, Any]]:
     return sorted((p for p in state["points"].values() if p["bron"] == BRON["besluit"] and p["ref"] == ref),
