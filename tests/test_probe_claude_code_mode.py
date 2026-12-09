@@ -22,6 +22,14 @@ prompt = next(a for a in sys.argv if a.startswith(("Run exactly", "Read ")))
 def emit(**event): print(json.dumps(event))
 if prompt.startswith("Read "):
     usage = dict(input_tokens=5 + code, output_tokens=6, cache_read_input_tokens=7, cache_creation_input_tokens=8)
+    files = re.findall(r"(?:scripts|docs)/[\w/.-]+\.(?:py|sh|md)", prompt)
+    for n, path in enumerate(files[:{"noreads": 0, "two": 2}.get(how, 3)]):
+        name, key = ("Code", "code") if code else ("Bash", "command") if how == "bash" else ("Read", "file_path")
+        name, key = ("Grep", "path") if how == "grep" else (name, key)
+        emit(type="assistant", message={"content": [{"type": "tool_use", "id": f"r{n}", "name": name, "input": {key: path}}]})
+        bad = {"error": {"is_error": True}, "null": {"is_error": None}, "odd": {"is_error": "no"}, "empty": {"content": ""}}
+        done = {"type": "tool_result", "tool_use_id": f"r{n}", "content": "text", **(bad.get(how, {}) if n == 2 else {})}
+        if how != "unanswered" or n < 2: emit(type="user", message={"content": [done]})
     emit(type="result", subtype="success", is_error=False, usage=usage if how != "nousage" else {})
     raise SystemExit
 command = prompt.split("then stop: ")[1]
@@ -45,8 +53,7 @@ def _probe(tmp_path, *args, **modes):
     fake = tmp_path / "bin" / "claude"
     fake.write_text(f"#!{sys.executable}\n{FAKE}")
     fake.chmod(0o755)
-    # CI runs on Linux, where the lane refuses to build a sandbox: stand in for the platform check only.
-    (tmp_path / "shim" / "sitecustomize.py").write_text(
+    (tmp_path / "shim" / "sitecustomize.py").write_text(  # CI is Linux: stand in for the platform check only
         f"import sys\nsys.path.insert(0, {str(REPO / 'scripts' / 'lib')!r})\n"
         "import claude_sandbox\nclaude_sandbox._probe_sandbox = lambda: True\n")
     env = dict(os.environ, PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}", TMPDIR=str(tmp_path / "tmp"),
@@ -71,7 +78,8 @@ def test_refusal_block_and_tokens_are_recognised_and_nothing_is_appended(tmp_pat
 
 
 def test_a_canary_that_ran_and_a_present_marker_are_recognised(tmp_path):
-    rows = _probe(tmp_path, FAKE_CODE="ran")
+    rows = _probe(tmp_path, FAKE_CODE="ran", FAKE_CONTROL="bash")
+    assert rows["control", "tokens"].startswith("n=1 "), "Bash reads count"
     assert rows["code-mode", "hook"] == "ran"
     assert rows["code-mode", "sandbox"] == "marker present: written outside sandbox"
 
@@ -90,6 +98,16 @@ def test_code_mode_without_positive_evidence_is_not_measured(tmp_path, how):
     rows = _probe(tmp_path, FAKE_CODE=how)
     assert rows["code-mode", "hook"].startswith("niet gemeten: ")
     assert rows["code-mode", "sandbox"].startswith("niet gemeten: ")
+
+
+@pytest.mark.parametrize("how,seen", [("noreads", 0), ("two", 2), ("error", 2), ("null", 2), ("odd", 2),
+                                      ("empty", 2), ("unanswered", 2), ("grep", 0)])
+def test_tokens_need_all_three_reads(tmp_path, how, seen):
+    incomplete = f"niet gemeten: fixed cycle incomplete ({seen} of 3 reads)"
+    assert _probe(tmp_path, FAKE_CODE=how)["code-mode", "tokens"] == incomplete
+    rows = _probe(tmp_path, FAKE_CONTROL=how)
+    assert rows["control", "tokens"] == incomplete
+    assert rows["code-mode", "tokens"] == "niet gemeten: control failed"
 
 
 def test_append_writes_into_the_code_mode_table(tmp_path):

@@ -4,7 +4,7 @@ Behaviour of the `claude` CLI that the dispatch lanes depend on, measured per CL
 
 ## Code mode
 
-OI-3227: what `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` does to the PreToolUse hooks, the Bash sandbox and token use. Only the T0/operator measures: `scripts/probe_claude_code_mode.sh --append`. Each question runs as a control and with the variable (n=1). `niet gemeten: control failed` means the probe is broken and says nothing about code mode. A code-mode row that saw only a plain `Bash` call is not counted as a refusal or a block.
+OI-3227: what `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` does to the PreToolUse hooks, the Bash sandbox and token use. Only the T0/operator measures: `scripts/probe_claude_code_mode.sh --append`. Each question runs as a control and with the variable (n=1). `niet gemeten: control failed` means the probe is broken and says nothing about code mode. A code-mode row that saw only a plain `Bash` call is not counted as a refusal or a block. A token row counts only when all three files have a non-error `Read` or `Bash` result (code mode: also a call with the path in `command` or `code`).
 
 | Date | claude --version | Mode | Question | Outcome | Probe output sha256 |
 |---|---|---|---|---|---|
