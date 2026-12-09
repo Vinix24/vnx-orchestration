@@ -23,7 +23,8 @@ masked, capped output tail. A run that dies leaves none. The lane reads it as da
 
 Plug-in (R1, #3156; ADR-105): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
 (flat `key: value`). When set, that command runs from the repo root instead of
-the default steps and its exit code decides. With neither the default scripts
+the default steps and its exit code decides; its stdout and stderr are captured,
+so a red record holds them (docs/operations/CONSUMER_PRE_PUSH.md). With neither the default scripts
 nor a command the check prints `no command configured` and exits 0.
 
 Each step's subprocess has a timeout (VNX_PRE_PUSH_STEP_TIMEOUT seconds, default 1800);
@@ -44,6 +45,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -383,24 +385,47 @@ def run_default(repo: Path, base: str, touched: list[str]) -> bool:
     return all(results)
 
 
+def _echo(sink) -> None:
+    """Print what the plug-in command wrote, so the record holds it; an unreadable capture is said, not dropped."""
+    try:
+        sink.seek(0)
+        text = sink.read().decode("utf-8", "replace")
+    except OSError as exc:
+        print(f"pre-push check: cannot read the pre_push_command output: {exc}")
+        return
+    if text:
+        print(text.rstrip("\n"))
+
+
+def run_plugin(repo: Path, command: str) -> int:
+    """Run ``pre_push_command``; its exit code decides. stdout and stderr go to one temp file, not to a
+    pipe: a child the command leaves behind cannot hold the check open, and a timeout keeps the output."""
+    print(f"pre-push check: running pre_push_command: {command}")
+    limit = step_timeout()
+    with tempfile.TemporaryFile(mode="a+b") as sink:
+        try:
+            code = subprocess.run(
+                command, shell=True, cwd=repo, timeout=limit, env=command_env(),
+                stdout=sink, stderr=subprocess.STDOUT,
+            ).returncode
+        except subprocess.TimeoutExpired:
+            code = None
+        _echo(sink)
+    if code == 0:
+        print("pre-push check: GREEN")
+        return 0
+    if code is None:
+        print(f"[RED] pre_push_command: timeout (reason: timeout, limit {limit:g}s via {STEP_TIMEOUT_ENV})")
+    else:
+        print(f"pre-push command exited {code}")
+    print(RED_TAIL)
+    return 1
+
+
 def run_check(repo: Path, base: str) -> int:
     command = read_config_command(repo)
     if command:
-        print(f"pre-push check: running pre_push_command: {command}")
-        try:
-            code = subprocess.run(
-                command, shell=True, cwd=repo, timeout=step_timeout(), env=command_env()
-            ).returncode
-        except subprocess.TimeoutExpired:
-            print(f"[RED] pre_push_command: timeout (reason: timeout, limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})")
-            print(RED_TAIL)
-            return 1
-        if code != 0:
-            print(f"pre-push command exited {code}")
-            print(RED_TAIL)
-            return 1
-        print("pre-push check: GREEN")
-        return 0
+        return run_plugin(repo, command)
     if not (repo / FABRIC_MARKER).is_file():
         print(NO_COMMAND)
         return 0
@@ -419,8 +444,12 @@ class _Tee(io.StringIO):  # writes through to stdout and keeps a copy for the re
         self._out = out
 
     def write(self, text: str) -> int:
-        self._out.write(text)
-        return super().write(text)
+        kept = super().write(text)  # first: the record keeps the text whatever the console does
+        try:
+            self._out.write(text)
+        except UnicodeEncodeError:  # a console that cannot encode the command's output must not kill the record
+            self._out.write(text.encode("ascii", "backslashreplace").decode("ascii"))
+        return kept
 
 
 def _dirty(repo: Path) -> bool:
@@ -451,7 +480,8 @@ def _checked(repo: Path, base: str, record: Path | None) -> int:
     elif _dirty(repo):
         verdict = "dirty"
     else:
-        verdict = "no_command" if NO_COMMAND in output.splitlines() else "green"
+        # the whole output, not one line of it: a command may print the same words
+        verdict = "no_command" if output.splitlines() == [NO_COMMAND] else "green"
     try:
         atomic_io.atomic_write_json(record, {
             "schema": "vnx-pre-push-record/1", "head_sha": git(repo, "rev-parse", "HEAD").strip(),
