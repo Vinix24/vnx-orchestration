@@ -23,12 +23,15 @@ from pathlib import Path
 
 SCOPE = ("scripts", "vnx_cli", "schemas", "bin", "hooks", "dashboard", "configs",
          "install-central.sh", "install-remote.sh", "CODEOWNERS")
-# The names are built from halves so this module does not match itself. Private names live in
-# the list that scripts/ci/private_names.py reads, never here.
-_NAMES = ("kimi-" + "k3", "Vinix" + "24")
+# These names stay in this guard until the public tree is clean of them. New
+# private names go to the list that scripts/ci/private_names.py reads, not here.
+# The names are built from halves so this module does not match itself.
+_SALES = "sales" + "minds"
+_NAMES = ("claude-" + _SALES, "kimi-" + "k3", "Vinix" + "24", "vincent" + "vandeth")
 _DEV = "vnx-" + "dev"
 NAMES = {n: re.compile(re.escape(n)) for n in _NAMES}
 NAMES[_DEV] = re.compile(re.escape(_DEV))
+NAMES[_SALES] = re.compile("(?<!claude-)" + re.escape(_SALES))
 CATEGORIES = ("frozen_migration", "legacy_tenant_reader", "model_catalog",
               "te_repareren", "upstream_url", "issue_link")
 COLUMNS = ("fingerprint", "path", "name", "count", "category", "reason", "group")
