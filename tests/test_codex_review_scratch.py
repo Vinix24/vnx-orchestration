@@ -1,6 +1,7 @@
 """ADR-104: the codex review seat runs the PR's tests inside a per-run scratch boundary."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -137,13 +138,16 @@ def test_make_scratch_is_fresh_and_private(tmp_path):
     assert a != b and (a.stat().st_mode & 0o777) == 0o700
 
 
-_NOFOLLOW_CHMOD = os.chmod in os.supports_follow_symlinks and os.chmod in os.supports_dir_fd
-_needs_nofollow_chmod = pytest.mark.skipif(not _NOFOLLOW_CHMOD, reason="no symlink-safe chmod on this platform")
+@pytest.fixture(params=[False, True], ids=["native", "forced_unsupported"])
+def nofollow_chmod(request, monkeypatch):
+    """The code's own platform check; the forced case runs the Linux branch everywhere."""
+    if request.param:
+        monkeypatch.setattr(cra.os, "supports_follow_symlinks", set())
+    return cra._has_nofollow_chmod()
 
 
-@pytest.mark.parametrize("swap_at, mode", [
-    (None, 0o500), ("before_open", 0o500), pytest.param("before_chmod", 0o000, marks=_needs_nofollow_chmod)])
-def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch, swap_at, mode):
+@pytest.mark.parametrize("swap_at, mode", [(None, 0o500), ("before_open", 0o500), ("before_chmod", 0o000)])
+def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch, nofollow_chmod, swap_at, mode):
     outside, scratch = tmp_path / "outside", tmp_path / "scratch"
     outside.mkdir()
     outside.chmod(0o500)
@@ -172,7 +176,9 @@ def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch,
     if swap_at:
         monkeypatch.setattr(cra.os, "open", racing_open)
     try:
-        cra._make_dirs_writable(scratch)
+        refused = swap_at == "before_chmod" and not nofollow_chmod
+        with pytest.raises(PermissionError) if refused else contextlib.nullcontext():
+            cra._make_dirs_writable(scratch)
         assert bool(swapped) == bool(swap_at)
         assert outside.stat().st_mode & 0o777 == 0o500
         if not swap_at:
@@ -181,34 +187,26 @@ def test_permission_repair_never_changes_a_symlink_target(tmp_path, monkeypatch,
         outside.chmod(0o700)
 
 
-def _locked_scratch(tmp_path, mode):
-    locked = tmp_path / "scratch" / "locked"
-    locked.mkdir(parents=True)
-    (locked / "file").write_text("x")
-    locked.chmod(mode)
-    return tmp_path / "scratch", locked
-
-
-@_needs_nofollow_chmod
 @pytest.mark.parametrize("mode", [0o000, 0o100, 0o200, 0o300])
-def test_scratch_with_an_unreadable_directory_is_removed(tmp_path, mode):
-    scratch, locked = _locked_scratch(tmp_path, mode)
-    try:
-        cra.remove_review_scratch(scratch)
-        assert not scratch.exists()
-    finally:
-        if locked.exists():
-            locked.chmod(0o700)
+def test_scratch_with_an_unreadable_directory_is_removed(tmp_path, scratch_parent, caplog, nofollow_chmod, mode):
+    locked = []
 
+    def _leave(scratch):
+        locked.append(scratch / "locked")
+        locked[0].mkdir()
+        (locked[0] / "file").write_text("x")
+        locked[0].chmod(mode)
 
-def test_unreadable_directory_is_logged_as_left_without_a_symlink_safe_chmod(tmp_path, monkeypatch, caplog):
-    scratch, locked = _locked_scratch(tmp_path, 0o000)
-    monkeypatch.setattr(cra.os, "supports_follow_symlinks", set())
     try:
-        cra.remove_review_scratch(scratch)
-        assert locked.exists() and "scratch_left" in caplog.text
+        _, seen, result, _ = _run(tmp_path, returncode=2, leave=_leave)
+        _, _, clean, _ = _run(tmp_path, returncode=2)
+        assert {**result, "duration_seconds": 0} == {**clean, "duration_seconds": 0}
+        scratch = seen["env"]["TMPDIR"]
+        assert Path(scratch).exists() is not nofollow_chmod
+        assert caplog.text.count(f"scratch_left: {scratch}") == (0 if nofollow_chmod else 1)
     finally:
-        locked.chmod(0o700)
+        if locked and locked[0].exists():
+            locked[0].chmod(0o700)
 
 
 def test_unreadable_tmp_configuration_is_a_recorded_failure(tmp_path, monkeypatch):

@@ -64,6 +64,10 @@ def make_review_scratch(parent: Path, forbidden: Sequence[Path] = ()) -> Path:
     return scratch
 
 
+def _has_nofollow_chmod() -> bool:
+    return os.chmod in os.supports_follow_symlinks and os.chmod in os.supports_dir_fd
+
+
 def _open_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> int:
     """A descriptor on the real directory at *path*, repairing a mode that lacks owner read.
 
@@ -73,8 +77,7 @@ def _open_dir_nofollow(path: str, dir_fd: Optional[int] = None) -> int:
     try:
         return os.open(path, flags, dir_fd=dir_fd)
     except PermissionError as exc:
-        if (exc.errno != errno.EACCES or os.chmod not in os.supports_follow_symlinks
-                or os.chmod not in os.supports_dir_fd):
+        if exc.errno != errno.EACCES or not _has_nofollow_chmod():
             raise
     os.chmod(path, 0o700, dir_fd=dir_fd, follow_symlinks=False)
     return os.open(path, flags, dir_fd=dir_fd)
