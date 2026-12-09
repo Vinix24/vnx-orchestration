@@ -105,14 +105,15 @@ def _consumer(tmp_path, command):
 @pytest.mark.parametrize("command, expected", [
     ("echo out-line; echo err-line >&2; exit 7", ["out-line", "err-line", "pre-push command exited 7"]),
     (r"printf 'bad-\377-byte\n'; exit 1", ["bad-\ufffd-byte"]),
-    ("echo before-hang; sleep 30", ["before-hang", "reason: timeout"]),
+    ("echo before-hang; sleep 30", ["before-hang", "[RED] pre_push_command: timeout (reason: timeout"]),
     ("kill -9 $$", ["pre-push command exited -9"]),
 ], ids=["both-streams", "undecodable", "timeout", "killed"])
 def test_a_failing_command_is_red_with_its_output(tmp_path, monkeypatch, command, expected):
     monkeypatch.setenv(pps.STEP_TIMEOUT_ENV, "3")
     code, record = _record_run(_consumer(tmp_path, command), tmp_path)
     assert (code, record["verdict"]) == (1, "red")
-    assert all(any(want in line for line in record["lines"]) for want in expected), record["lines"]
+    # startswith: the "running pre_push_command" line repeats the command's words and must not count
+    assert all(any(line.startswith(want) for line in record["lines"]) for want in expected), record["lines"]
 
 
 def test_long_output_keeps_the_capped_tail(tmp_path):
