@@ -21,6 +21,7 @@ import atexit
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -110,12 +111,23 @@ SUITE_EXCLUSIONS = "tests/test_excluded.py  # OI-0: excluded in this fixture\n"
 _SHIM: list = []
 
 
+def _write_python_shim(shim_dir: str, executable: str) -> str:
+    """Write `python3` in *shim_dir* as a script that execs *executable*.
+
+    Not a symlink: a link to a venv's python from outside the venv finds no pyvenv.cfg and loses its packages.
+    """
+    path = os.path.join(shim_dir, "python3")
+    Path(path).write_text(f'#!/bin/sh\nexec {shlex.quote(executable)} "$@"\n', encoding="utf-8")
+    os.chmod(path, 0o755)
+    return path
+
+
 def _python_shim_dir() -> str:
     """A dir whose `python3` is the interpreter running pytest, so the script's own `python3` can import pytest."""
     if not _SHIM:
         shim = tempfile.mkdtemp(prefix="vnx-python-shim-")
         atexit.register(shutil.rmtree, shim, ignore_errors=True)
-        os.symlink(sys.executable, os.path.join(shim, "python3"))
+        _write_python_shim(shim, sys.executable)
         _SHIM.append(shim)
     return _SHIM[0]
 
@@ -195,6 +207,21 @@ def _collected(root: Path, vector: list, tmp_path: Path, name: str) -> list:
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     return json.loads(manifest.read_text(encoding="utf-8"))["nodeids"]
+
+
+# --- the python3 shim -------------------------------------------------------
+
+
+def test_the_python3_shim_keeps_the_venv_of_its_interpreter(tmp_path):
+    pytest.importorskip("venv", reason="the venv module is unavailable, so no throwaway venv can be built")
+    venv_dir = tmp_path / "venv with space"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv_dir)], check=True)
+    shim_dir = tmp_path / "shim"
+    shim_dir.mkdir()
+    shim = _write_python_shim(str(shim_dir), str(venv_dir / "bin" / "python"))
+    proc = subprocess.run([shim, "-c", "import sys; print(sys.prefix)"], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert os.path.realpath(proc.stdout.strip()) == os.path.realpath(venv_dir)
 
 
 # --- golden: the full vector is the inline block's vector -------------------
