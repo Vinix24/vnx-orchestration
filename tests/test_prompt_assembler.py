@@ -717,7 +717,9 @@ def test_worker_footer_appears_exactly_once(assembler: PromptAssembler, basic_in
     assembled = assembler.assemble({"role": role, "terminal": "T1", "dispatch_id": "d-1"}, basic_instruction)
     text = _full_prompt(assembled)
     assert text.count(worker_footer.FOOTER_HEADING) == 1
-    assert "pre-push-check" not in text and "pre_push_check" not in text
+    check = str(Path(worker_footer.__file__).resolve().parents[1] / "ci" / "pre_push_check.py")
+    assert text.count(f"python3 {check} --record .vnx/report/<dispatch_id>.pre-push.json") == 1
+    assert "{{PRE_PUSH_CHECK}}" not in text
 
 
 @pytest.mark.parametrize("provider", ["claude", "codex", "litellm:kimi"])

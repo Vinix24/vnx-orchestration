@@ -22,6 +22,7 @@ BILLING SAFETY: No Anthropic SDK. CLI-only (git/gh via subprocess).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -33,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+import secret_patterns
 from gh_pr_ensure import ensure_pr
 
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
@@ -41,6 +43,8 @@ REPORT_SUBDIR = (".vnx", "report")
 REPORT_SUFFIXES = (".md", ".junit.xml")
 REPORT_MAX_BYTES = 2 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+PRE_PUSH_VERDICTS = ("green", "red", "no_command", "dirty")
+PRE_PUSH_MAX_LINES, PRE_PUSH_MAX_BYTES = 60, 8 * 1024
 PR_TITLE_MAX_CHARS = 256
 PR_BODY_MAX_BYTES = 64 * 1024
 
@@ -54,6 +58,8 @@ class PublishOutcome:
     pr_number: Optional[int] = None
     sha: Optional[str] = None
     detail: str = ""  # what the lane fell back on (e.g. auto title), for the receipt
+    pre_push: str = ""  # green, no_command, red, dirty, stale or not_run (the builder's pre-push record)
+    pre_push_lines: "tuple[str, ...]" = ()  # the red lines, masked and capped
 
 
 def _git(*args: str, cwd: "Path | str", timeout: int = 30) -> "subprocess.CompletedProcess[str]":
@@ -72,6 +78,38 @@ def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
         if proc.stdout.strip():
             return reason
     return None
+
+
+def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tuple[str, ...]]":
+    """``(state, red_lines)`` from the builder's ``.vnx/report/<id>.pre-push.json``, read as data only.
+
+    Same read as ``collect_report`` (regular file, no symlink). Only a ``red`` record on the
+    pinned sha blocks; a missing, unreadable, malformed or unknown record is ``not_run`` and
+    one for another sha or tree is ``stale``: both publish, counted, never green (ADR-105).
+    """
+    if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
+        return "not_run", ()
+    data, why = _read_regular(Path(wt_path), (*REPORT_SUBDIR, f"{dispatch_id}.pre-push.json"))
+    if data is None:
+        return "not_run", ()
+    try:
+        rec = json.loads(data, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+    except ValueError:
+        return "not_run", ()
+    verdict = rec.get("verdict") if isinstance(rec, dict) else None
+    if verdict not in PRE_PUSH_VERDICTS or not isinstance(rec.get("head_sha"), str):
+        return "not_run", ()
+    if rec["head_sha"] != sha:
+        return "stale", ()
+    if verdict == "red":
+        raw = rec.get("lines")
+        lines = [str(x) for x in raw[-PRE_PUSH_MAX_LINES:]] if isinstance(raw, list) else []
+        text = secret_patterns.mask("\n".join(lines))
+        return "red", tuple(text.encode("utf-8")[-PRE_PUSH_MAX_BYTES:].decode("utf-8", "ignore").splitlines())
+    tree = _git("rev-parse", f"{sha}^{{tree}}", cwd=wt_path)
+    if tree.returncode != 0 or rec.get("tree") != tree.stdout.strip():
+        return "stale", ()
+    return verdict, ()
 
 
 def read_remote_url(repo_root: Path) -> Optional[str]:
@@ -186,16 +224,20 @@ def _publish(
     reason = check_pinned_tree(wt_path, sha)
     if reason:
         return PublishOutcome(False, reason, sha=sha)
+    pre, red_lines = pre_push_state(wt_path, dispatch_id, sha)
+    if pre == "red":
+        return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
+                              pre_push=pre, pre_push_lines=red_lines)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
-        return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err)
+        return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre)
     if skip_pr:
-        return PublishOutcome(True, sha=sha, detail="pr_skipped")
+        return PublishOutcome(True, sha=sha, detail="pr_skipped", pre_push=pre)
     title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
-        return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]))
-    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=fallback)
+        return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre)
+    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=fallback, pre_push=pre)
 
 
 def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[bytes], str]":
