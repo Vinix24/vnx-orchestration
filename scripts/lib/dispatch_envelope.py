@@ -135,6 +135,20 @@ def _collect_lane_report(dispatch_id, wt_path, data_dir) -> None:
         logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
 
 
+def _append_pre_push_report(data_dir, dispatch_id, published) -> None:
+    """Show the pre-push state in the collected report (the red lines too), under its own heading."""
+    path = Path(data_dir or "") / "unified_reports" / f"{dispatch_id}.md"
+    if data_dir is None or not published.pre_push or not path.exists():
+        return  # never create the report: a stub would stand in for the governed one
+    from atomic_io import atomic_write_text  # noqa: PLC0415
+    body = "\n".join(published.pre_push_lines)
+    section = f"\n\n## Pre-push check (lane)\n\npre_push: {published.pre_push}\n" + (f"\n```\n{body}\n```\n" if body else "")
+    try:
+        atomic_write_text(path, path.read_text(encoding="utf-8") + section)
+    except (OSError, UnicodeError) as exc:  # vnx-silent-except: the report note never blocks the failure it explains
+        logger.warning("envelope: pre-push report note failed dispatch=%s: %s", dispatch_id, exc)
+
+
 def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None, *,
                   remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
@@ -155,6 +169,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
         remote_url=remote_url, skip_pr=skip_pr,
     )
+    _append_pre_push_report(data_dir, dispatch_id, published)
     if not published.ok:
         logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
                        dispatch_id, published.reason, published.detail)
@@ -166,6 +181,9 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
                 kind=published.reason, provider=provider, terminal=terminal)
         # replace(): the failure keeps model_resolved, governed_status and every other field.
         return dataclasses.replace(result, returncode=1, status="failure", error=error), None
+    if published.pre_push in ("not_run", "stale", "dirty"):
+        result = dataclasses.replace(
+            result, completion_text=f"{result.completion_text}\n[lane-publication] pre_push: {published.pre_push}")
     if published.detail and published.detail not in ("nothing_to_publish", "pr_skipped"):
         logger.warning("envelope: lane publication fallback dispatch=%s: %s", dispatch_id, published.detail)
         result = dataclasses.replace(
