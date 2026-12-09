@@ -3646,8 +3646,20 @@ class _LightTrackGrant:
 _LIGHT_TRACK_GRANT = _LightTrackGrant()
 
 
+def _track_row_exists(db_path: Path, project_id: str, track_id: str) -> bool:
+    """True when a ``tracks`` row exists for exactly ``(track_id, project_id)``. Read-only; raises on a read failure."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
+    try:
+        return conn.execute(
+            "SELECT 1 FROM tracks WHERE track_id=? AND project_id=? LIMIT 1", (track_id, project_id),
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def _light_track_without_plan_blocker(state_dir: Path, project_id: str, track_id: str, grant: Any) -> bool:
-    """True only on positive evidence: no grant exists, the plan scope reads light and no OI-PLAN row exists.
+    """True only on positive evidence: no grant exists, the track exists in the exact project, the plan
+    scope reads light and no OI-PLAN row exists. A missing or other-project track stays refused.
 
     A signature_invalid grant, an unreadable scope, an open, resolved or unreadable plan gate and any read
     failure all return False, so the promote stays refused.
@@ -3655,8 +3667,11 @@ def _light_track_without_plan_blocker(state_dir: Path, project_id: str, track_id
     if grant != plan_gate_enforcement.PromotionGrant.ABSENT:
         return False
     pge = plan_gate_enforcement
+    db_path = state_dir / tracks_lib.DB_FILENAME
     try:
-        facts = pge.track_plan_facts(state_dir / tracks_lib.DB_FILENAME, track_id, project_id)
+        if not _track_row_exists(db_path, project_id, track_id):
+            return False
+        facts = pge.track_plan_facts(db_path, track_id, project_id)
     except Exception:  # vnx-silent-except: an unreadable plan fact keeps the promote refused; the caller returns the grant refusal
         return False
     return facts.scope == "light" and not facts.scope_unreadable and facts.blocker == pge.BLOCKER_NONE

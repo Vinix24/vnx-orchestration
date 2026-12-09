@@ -176,7 +176,13 @@ def _light_refusal(monkeypatch, tmp_path, *, mandate="plan_gate_cleared", cls=T0
     monkeypatch.setattr(planning_cli, "_promotion_grant", lambda *a: grant)
     monkeypatch.setattr(pge, "plan_gate_state", lambda *a: DONE)
     monkeypatch.setattr(pge, "track_plan_facts", facts)
-    return planning_cli._promotion_refusal(_state(tmp_path, mandate), PID, {"output_kind": "pr"}, TRACK)
+    state_dir = _state(tmp_path, mandate)
+    conn = sqlite3.connect(str(state_dir / "runtime_coordination.db"))
+    conn.execute("CREATE TABLE tracks (track_id TEXT, project_id TEXT)")
+    conn.execute("INSERT INTO tracks VALUES (?, ?)", (TRACK, PID))
+    conn.commit()
+    conn.close()
+    return planning_cli._promotion_refusal(state_dir, PID, {"output_kind": "pr"}, TRACK)
 
 
 def test_light_track_without_plan_blocker_is_promoted_by_the_t0(monkeypatch, tmp_path):
@@ -211,3 +217,38 @@ def test_light_track_listing_view_agrees(monkeypatch, tmp_path):
 def test_light_track_rule_stays_closed_elsewhere(monkeypatch, tmp_path, kwargs):
     refusal, meta = _light_refusal(monkeypatch, tmp_path, **kwargs)
     assert refusal is not None and meta == {}
+
+
+# --- OI-3202 r1: the light-track rule needs an existing track in the exact project (real tracks DB) ---
+
+def _real_tracks_refusal(monkeypatch, tmp_path, rows):
+    """Promote under plan_gate_cleared against a real tracks DB holding ``rows`` ``(track_id, project_id)``."""
+    state_dir = _state(tmp_path, "plan_gate_cleared")
+    conn = sqlite3.connect(str(state_dir / "runtime_coordination.db"))
+    conn.execute("CREATE TABLE tracks (track_id TEXT, project_id TEXT, metadata_json TEXT, "
+                 "PRIMARY KEY (project_id, track_id))")
+    conn.execute("CREATE TABLE track_open_items (track_id TEXT, project_id TEXT, oi_id TEXT, "
+                 "link_type TEXT, resolved_at TEXT)")
+    conn.executemany("INSERT INTO tracks (track_id, project_id, metadata_json) VALUES (?, ?, ?)",
+                     [(t, p, '{"plan_scope": "light"}') for t, p in rows])
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(actor_class, "derive", lambda: T0)
+    monkeypatch.setattr(planning_cli, "_promotion_grant", lambda *a: G.ABSENT)
+    return planning_cli._promotion_refusal(state_dir, PID, {"output_kind": "pr"}, TRACK)
+
+
+def test_light_rule_refuses_a_track_without_a_row(monkeypatch, tmp_path):
+    refusal, meta = _real_tracks_refusal(monkeypatch, tmp_path, [])
+    assert refusal is not None and "is absent" in refusal and meta == {}
+
+
+def test_light_rule_refuses_a_track_of_another_project(monkeypatch, tmp_path):
+    refusal, meta = _real_tracks_refusal(monkeypatch, tmp_path, [(TRACK, "other-project")])
+    assert refusal is not None and "is absent" in refusal and meta == {}
+
+
+def test_light_rule_allows_a_real_light_track_in_the_exact_project(monkeypatch, tmp_path):
+    refusal, meta = _real_tracks_refusal(monkeypatch, tmp_path, [(TRACK, PID), (TRACK, "other-project")])
+    assert refusal is None
+    assert meta["grant"]["state"] == "light_track_no_plan_blocker"
