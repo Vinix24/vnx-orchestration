@@ -15,11 +15,13 @@ from typing import Any, Callable, Dict, List, Optional
 
 import atomic_io
 import calibration_answer as ca
+import final_answer_verdict
 import gate_prompt
 import secret_patterns
 
 logger = logging.getLogger(__name__)
 
+CALIBRATION_HEADING = "## Calibration (ADR-102)"
 QUESTION = (
     "Above are your own findings, each rated by severity. Does any of them block the merge? "
     "Answer with the same findings, unchanged except for severity, in the same verdict block "
@@ -64,8 +66,20 @@ def calibrate(
 
     The attempt is written before ``ask`` runs. An attempt found without a result
     (a restart) is never asked again: it books ``calibration_refused:unknown``
-    and closes the attempt, so the next fresh run of the seat may ask.
+    and closes the attempt, so the next fresh run of the seat may ask. Read, call and
+    write run under one lock on the attempt file (OI-3216), so two concurrent calls
+    for one execution make one provider call and the second returns the booking.
     """
+    with atomic_io.slot_lock(path):
+        return _calibrate_locked(
+            path=path, execution_id=execution_id, original_verdict=original_verdict,
+            findings=findings, ask=ask, read_findings=read_findings)
+
+
+def _calibrate_locked(
+    *, path: Path, execution_id: Any, original_verdict: Any, findings: List[Dict[str, Any]],
+    ask: Callable[[str], str], read_findings: Callable[[str], List[Dict[str, Any]]],
+) -> ca.Booking:
     verdict = secret_patterns.mask(str(original_verdict).strip())
     attempt = {"execution_id": execution_id, "reask_attempted": True}
     prior = _read_attempt(path)
@@ -114,3 +128,19 @@ def apply_booking(booking: Optional[ca.Booking], findings: List[Dict[str, Any]],
     if booking.outcome == "pass":
         return booking.findings, "pass"
     return (booking.findings, raw_verdict) if booking.outcome == "fail" else (findings, raw_verdict)
+
+
+def with_section(report_text: str, booking: Optional[ca.Booking]) -> str:
+    """The report with the calibration section, whose last verdict block is the booked outcome."""
+    if booking is None:
+        return report_text
+    block = json.dumps({"verdict": booking.outcome, "findings": booking.findings}, indent=2, ensure_ascii=False)
+    rec = booking.record
+    section = "\n".join([
+        CALIBRATION_HEADING, "",
+        f"- original verdict: `{rec['original_verdict']}`",
+        f"- re-ask result: `{rec['reask_result']}`",
+        f"- booked outcome: `{booking.outcome}`", "",
+        "```json", block.replace("`", "\\u0060"), "```", "",
+    ])
+    return final_answer_verdict.with_recovered_section(report_text, section)
