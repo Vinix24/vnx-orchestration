@@ -17,8 +17,8 @@ SET = "benchmarks/reviewer_calibration"
 
 
 def git(repo, *args):
-    subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@e.x", "-c", "user.name=t", *args],
-                   check=True, capture_output=True)
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@e.x", "-c", "user.name=t", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
 
 
 def commit_base(repo):
@@ -197,11 +197,11 @@ def test_build_refuses_unknown_or_malformed_prefix(source, prefix):
 
 
 def test_build_refuses_ambiguous_prefix(source):
-    tree = subprocess.run(["git", "-C", str(source), "write-tree"], capture_output=True, text=True).stdout.strip()
+    tree = git(source, "write-tree")
     seen = {}
     for i in range(3000):  # commit-tree only: cheap, until two commits share a 4-char prefix
-        sha = subprocess.run(["git", "-C", str(source), "commit-tree", tree, "-m", f"c{i}"],
-                             capture_output=True, text=True).stdout.strip()
+        sha = git(source, "commit-tree", tree, "-m", f"c{i}")
+        assert len(sha) == 40 and set(sha) <= set("0123456789abcdef")
         if sha[:4] in seen:
             git(source, "update-ref", "refs/heads/x1", seen[sha[:4]])
             git(source, "update-ref", "refs/heads/x2", sha)
