@@ -26,7 +26,7 @@ Plug-in (R1, #3156; ADR-105): `pre_push_command: "<shell command>"` in `.vnx/con
 the default steps and its exit code decides. With neither the default scripts
 nor a command the check prints `no command configured` and exits 0.
 
-Each step's subprocess has a timeout (VNX_PRE_PUSH_STEP_TIMEOUT seconds, default 1200);
+Each step's subprocess has a timeout (VNX_PRE_PUSH_STEP_TIMEOUT seconds, default 1800);
 a step that runs past it is red with reason `timeout`.
 
 Exit codes: 0 green, 1 red, 2 bad input (not a git repo, unknown base, unreadable config).
@@ -63,7 +63,7 @@ RATCHET_SCRIPT = "scripts/ci/check_function_size_ratchet.py"
 CODE_DIRS = ("scripts/", "dashboard/", "bin/", "hooks/", "vnx_cli/")
 GENERIC_NAMES = {"__init__.py", "conftest.py"}
 STEP_TIMEOUT_ENV = "VNX_PRE_PUSH_STEP_TIMEOUT"
-DEFAULT_STEP_TIMEOUT = 1200.0  # a serial test selection took 724 s on a Mac without xdist
+DEFAULT_STEP_TIMEOUT = 1800.0  # serial selections took up to 1170 s on a Mac without xdist
 
 
 class BadInput(Exception):
