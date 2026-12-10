@@ -187,12 +187,7 @@ terminal, in priority order):
   (`STALE_WORKING_SECONDS`)
 - `context-pressure`: `context_usage_pct` is above 80 (`CONTEXT_PRESSURE_THRESHOLD`)
 
-**`vnx jump` command** (`scripts/commands/jump.sh`):
-```bash
-vnx jump T2              # Switch tmux focus to T2
-vnx jump --attention     # Focus the highest-priority attention terminal
-```
-The dashboard "Jump" action calls `POST /api/jump/{terminal}`. It does not run `vnx jump`: `_jump_terminal` in `dashboard/api_operator.py` runs `tmux select-window` and `tmux select-pane` on the terminal's pane.
+The dashboard "Jump" action calls `POST /api/jump/{terminal}`: `_jump_terminal` in `dashboard/api_operator.py` runs `tmux select-window` and `tmux select-pane` on the terminal's pane. There is no `vnx jump` command any more (removed in tmux-laag-opruimen C8b).
 
 ---
 
@@ -570,7 +565,6 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   ├── gate_runner.py               # Deterministic gate execution
 │   ├── review_gate_manager.py       # Review-gate policy execution
 │   ├── commands/                    # Extracted CLI command files
-│   │   ├── jump.sh                  # vnx jump <terminal> | --attention
 │   │   ├── start.sh
 │   │   ├── stop.sh
 │   │   ├── doctor.sh
@@ -1198,7 +1192,6 @@ vnx stop              # Stop all orchestration processes
 vnx doctor            # Health check (tools, dirs, templates, path hygiene)
 vnx update            # Pull latest VNX from GitHub remote (.vnx-origin)
 vnx cost-report       # Token usage and cost metrics
-vnx jump <terminal>   # Switch tmux focus to terminal (or --attention for highest-priority)
 vnx analyze-sessions  # Populate session analytics from Claude Code JSONL logs
 vnx analyze-sessions --dry-run  # Diagnose session discovery without writing
 ```
@@ -1207,7 +1200,7 @@ vnx analyze-sessions --dry-run  # Diagnose session discovery without writing
 
 `bin/vnx` acts as a thin dispatcher. New commands are loaded from `scripts/commands/<name>.sh` via the `_load_command()` function, which sources the file and calls `cmd_<name>()`. This keeps the main script stable while allowing commands to be added independently.
 
-Extracted commands: `start`, `stop`, `doctor`, `regen-settings`, `new-worktree`, `merge-preflight`, `finish-worktree`, `recover`, `registry`, `status`, `ps`, `cleanup`, `restart`, `jump`.
+Extracted commands: `start`, `stop`, `doctor`, `regen-settings`, `new-worktree`, `merge-preflight`, `finish-worktree`, `recover`, `registry`, `status`, `ps`, `cleanup`, `restart`.
 
 ### Settings Patch Management
 

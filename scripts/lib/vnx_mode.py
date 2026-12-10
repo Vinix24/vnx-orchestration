@@ -75,7 +75,7 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
 })
 
 TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({
-    "start", "stop", "restart", "jump", "ps", "cleanup",
+    "start", "stop", "restart", "ps", "cleanup",
     "new-worktree", "finish-worktree", "worktree-start", "worktree-stop",
     "worktree-refresh", "worktree-status", "worktree-release", "merge-preflight",
     "dispatch-cleanup",

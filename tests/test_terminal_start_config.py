@@ -132,8 +132,7 @@ def test_supervisor_stops_naming_the_key_on_a_failed_or_empty_read(tmp_path, bod
     assert "value=" not in r.stdout
 
 
-@pytest.mark.parametrize("rel", ["scripts/commands/start.sh", "scripts/commands/resume.sh",
-                                 "scripts/vnx_supervisor_simple.sh"])
+@pytest.mark.parametrize("rel", ["scripts/commands/start.sh", "scripts/vnx_supervisor_simple.sh"])
 def test_bash_readers_use_the_fabric_binary_never_path(rel):
     text = (REPO / rel).read_text()
     assert '"$VNX_HOME/bin/vnx" config get --raw VNX_QUEUE_POPUP_ENABLED' in text

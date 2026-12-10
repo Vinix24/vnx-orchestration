@@ -359,7 +359,7 @@ Available:
 
 Not available (requires operator mode):
   - Multi-terminal orchestration (T0-T3 grid)
-  - tmux session management (start/stop/jump)
+  - tmux session management (start/stop)
   - Parallel multi-track dispatch
   - Provider profiles and presets
   - Worktree operations

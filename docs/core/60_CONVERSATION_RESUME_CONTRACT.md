@@ -200,7 +200,7 @@ The following are explicitly out of scope for this feature. Any PR that drifts i
 | **Cross-machine sync** | Conversation data is local to `~/.claude/`. Multi-machine resume requires Anthropic-side sync (not a VNX concern). |
 | **Conversation editing** | VNX does not modify, delete, or annotate conversations in the Claude Code index. Read-only access only (SOT-invariant). |
 | **Automatic resume on crash** | VNX may detect that a session ended unexpectedly but must not auto-resume without operator confirmation. The operator decides when to resume. |
-| **tmux session management** | tmux attach/detach is an orthogonal concern. The `vnx jump` command handles terminal navigation. Conversation resume handles conversation selection. They compose but do not merge. |
+| **tmux session management** | tmux attach/detach and terminal navigation are an orthogonal concern. Conversation resume handles conversation selection. They compose but do not merge. |
 | **Real-time conversation monitoring** | Watching live message streams is an observability feature (smart tap), not a resume feature. |
 
 ---
@@ -224,7 +224,6 @@ The following are explicitly out of scope for this feature. Any PR that drifts i
 | Dispatch broker | Dispatch-ID is the chain key per §5.1 |
 | Session profile | Terminal identity per LINK-2, but not conversation identity per SOT-5 |
 | Smart tap | Orthogonal — monitors live sessions, not historical resume |
-| `vnx jump` | Handles terminal navigation, composes with but does not replace resume |
 
 ---
 
