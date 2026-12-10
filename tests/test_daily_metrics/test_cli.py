@@ -66,10 +66,6 @@ def healthy_sources(tmp_path: Path) -> Path:
     src = tmp_path / "healthy_sources"
     src.mkdir()
     (src / "healthy.py").write_text(HEALTHY_SOURCE, encoding="utf-8")
-    # ``daily`` runs ``calibration-report``, which exits 1 without a round ledger.
-    ledger = tmp_path / "state" / "review_gates" / "rounds.ndjson"
-    ledger.parent.mkdir(parents=True)
-    ledger.touch()
     return src
 
 
@@ -163,6 +159,13 @@ def test_daily_writes_missing_settled_days_oldest_first_never_today(healthy_sour
     assert days[0] == "2026-10-25"
     assert days[-1] == "2026-11-07"
     assert "2026-11-08" not in days
+
+
+def test_daily_on_a_store_without_a_round_ledger_exits_zero(healthy_sources, tmp_path):
+    proc = _run_cli(healthy_sources, ["daily", *_args(tmp_path, [])])
+    assert proc.returncode == 0, proc.stderr
+    assert '"calibration_report": "ledger_absent"' in proc.stdout
+    assert not (tmp_path / "state" / "review_calibration").exists()
 
 
 def test_collect_unsettled_day_exits_two_without_writing(healthy_sources, tmp_path):

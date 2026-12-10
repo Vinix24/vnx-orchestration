@@ -99,11 +99,22 @@ def test_unreadable_existing_final_is_not_overwritten(command, tmp_path, capsys,
     assert "not written" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("kind", ["absent", "directory", "undecodable"])
+def test_absent_ledger_is_not_a_failure_and_writes_nothing(command, tmp_path, capsys):
+    assert _run(command, tmp_path) == 0
+    ledger = tmp_path / "state" / "review_gates" / "rounds.ndjson"
+    assert json.loads(capsys.readouterr().out) == {
+        "calibration_report": "ledger_absent", "ledger": str(ledger)}
+    assert not (tmp_path / "state" / "review_calibration").exists()
+
+
+@pytest.mark.parametrize("kind", ["directory", "dangling_symlink", "undecodable"])
 def test_unreadable_ledger_writes_nothing(command, tmp_path, capsys, kind):
     path = tmp_path / "state" / "review_gates" / "rounds.ndjson"
     if kind == "directory":
         path.mkdir(parents=True)
+    elif kind == "dangling_symlink":
+        path.parent.mkdir(parents=True)
+        path.symlink_to(tmp_path / "gone.ndjson")
     elif kind == "undecodable":
         path.parent.mkdir(parents=True)
         path.write_bytes(b"\xff\xfe\n")
@@ -111,6 +122,14 @@ def test_unreadable_ledger_writes_nothing(command, tmp_path, capsys, kind):
     line = json.loads(capsys.readouterr().out)
     assert line["calibration_report"] == "ledger_unreadable" and line["reason"]
     assert not (tmp_path / "state" / "review_calibration").exists()
+
+
+def test_malformed_line_is_named_in_the_report(command, tmp_path):
+    with _seed(tmp_path).open("a", encoding="utf-8") as handle:
+        handle.write("{not json\n")
+    assert _run(command, tmp_path) == 0
+    text = (tmp_path / "state" / "review_calibration" / f"{RUNNING}.md").read_text()
+    assert "UNREADABLE lines (not counted): 3 " in text
 
 
 def test_daily_runs_the_step_after_verdict(command):

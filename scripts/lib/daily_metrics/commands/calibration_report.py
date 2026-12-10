@@ -4,8 +4,10 @@ Two reports per run under ``<state_dir>/review_calibration/``, each as
 ``<YYYY>-W<ww>.md`` and ``.json``: the last full ISO week before ``now``
 (``final``, never rewritten once its ``.json`` says so) and the week of ``now``
 (``running``, rewritten on every run). The table is the one
-``scripts/review_calibration_report.py`` prints. An absent or unreadable round
-ledger writes nothing and exits 1: it is never shown as a week with zero rounds.
+``scripts/review_calibration_report.py`` prints. A ledger that cannot be counted
+is never shown as a week with zero rounds: an absent one (a project without
+review rounds) writes nothing and exits 0, an unreadable one writes nothing and
+exits 1. A malformed line is named in the report as not counted.
 """
 
 from __future__ import annotations
@@ -103,6 +105,9 @@ def run(args: Any) -> int:
     state_dir = Path(given) if given else resolve_central_data_dir(project_id) / "state"
     ledger = review_rounds.ledger_path(state_dir / "review_gates")
     try:
+        if review_rounds.ledger_state(ledger) == "absent":
+            print(json.dumps({"calibration_report": "ledger_absent", "ledger": str(ledger)}))
+            return EXIT_OK
         final = _week_report(ledger, project_id, now - timedelta(weeks=1), "final", now)
         running = _week_report(ledger, project_id, now, "running", now)
     except (review_rounds.RoundLedgerError, OSError, ValueError) as exc:

@@ -44,7 +44,15 @@ A missing receipt file or no matching merge leaves proposals pending without err
 
 ## Weekly calibration report
 
-`daily` runs `calibration-report` after `verdict`. It writes the table of `scripts/review_calibration_report.py` to `<state dir>/review_calibration/<YYYY>-W<ww>.md` and `.json`: the last full ISO week with status `final` (never rewritten) and the running week with status `running` (rewritten each run). It prints `{"calibration_report": {"final": <path or null>, "running": <path>}}`. An absent or unreadable `review_gates/rounds.ndjson` writes nothing, prints `{"calibration_report": "ledger_unreadable", "reason": ...}` and exits 1, so `daily` reports `command_failed` and exits 1 after writing its beacon. An existing week file whose `.json` has no readable status is left as it is and also exits 1. To run it by hand:
+`daily` runs `calibration-report` after `verdict`. It writes the table of `scripts/review_calibration_report.py` to `<state dir>/review_calibration/<YYYY>-W<ww>.md` and `.json`: the last full ISO week with status `final` (never rewritten) and the running week with status `running` (rewritten each run). It prints `{"calibration_report": {"final": <path or null>, "running": <path>}}`. When no report is written:
+
+- Exit 0: `review_gates/rounds.ndjson` is absent (a project without review rounds). It prints `{"calibration_report": "ledger_absent", "ledger": <path>}` and `daily` does not fail on it.
+- Exit 1: the ledger exists but is not a regular file or cannot be read. It prints `{"calibration_report": "ledger_unreadable", "reason": ...}`.
+- Exit 1: an existing week file whose `.json` has no readable status is left as it is.
+
+A malformed line in a readable ledger does not stop the report: it is written, and names the line under `UNREADABLE lines (not counted)`.
+
+On exit 1, `daily` reports `command_failed` and exits 1 after writing its beacon. To run it by hand:
 
 ```bash
 bash scripts/launchd/vnx_pinned_launcher.sh <id> scripts/daily_metrics.py calibration-report
