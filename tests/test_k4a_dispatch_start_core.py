@@ -19,6 +19,7 @@ directly against real stores in ``tmp_path``. One block per OI-2510 point:
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import importlib.util as _ilu
@@ -26,8 +27,10 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
 import sys
 import threading
+import time
 import types
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -599,3 +602,91 @@ def test_a_missing_database_path_is_still_no_row(tmp_path):
 
     assert attempt.status == dispatch_start.ATTEMPT_NO_ROW
     assert attempt.count == 0
+
+
+# --- bouwer-sandbox S9b: the start time without ps (ADR-100 amendment A1) -------
+
+darwin_only = pytest.mark.skipif(sys.platform != "darwin", reason="libproc exists on darwin only")
+
+
+def _refuse_ps(monkeypatch, platform: str = "darwin") -> None:
+    def _run(*args, **kwargs):
+        raise PermissionError(errno.EPERM, "operation not permitted", "ps")
+
+    monkeypatch.setattr(dispatch_start.subprocess, "run", _run)
+    monkeypatch.setattr(dispatch_start.sys, "platform", platform)
+
+
+@pytest.mark.parametrize("answer, expected", [
+    ((0, 1_000_000_000), "alive"),
+    ((errno.ESRCH, None), "dead"),
+    ((errno.EPERM, None), "unknown"),
+    ((errno.EINVAL, None), "unknown"),
+    ((None, None), "unknown"),
+    ((0, None), "unknown"),
+    ((0, 2**63), "unknown"),
+])
+def test_without_ps_the_libproc_answer_decides(monkeypatch, answer, expected):
+    _refuse_ps(monkeypatch)
+    monkeypatch.setattr(dispatch_start, "_libproc_start_seconds", lambda pid: answer)
+    state, started = dispatch_start.probe_process_started_at(os.getpid())
+    assert state == expected
+    assert (started is not None) == (expected == "alive")
+
+
+def test_without_ps_off_darwin_stays_unknown(monkeypatch):
+    _refuse_ps(monkeypatch, platform="linux")
+    monkeypatch.setattr(dispatch_start, "_libproc_start_seconds", lambda pid: (errno.ESRCH, None))
+    assert dispatch_start.probe_process_started_at(os.getpid()) == ("unknown", None)
+
+
+def test_a_libproc_that_does_not_load_is_unknown(monkeypatch, tmp_path):
+    _refuse_ps(monkeypatch)
+    monkeypatch.setattr(dispatch_start, "_LIBPROC_PATH", str(tmp_path / "missing.dylib"))
+    assert dispatch_start.probe_process_started_at(os.getpid()) == ("unknown", None)
+
+
+@pytest.mark.parametrize("written, pid_in_struct, seconds", [(64, 4242, 5), (136, 4243, 5),
+                                                             (136, 4242, 0), (0, 4242, 5)])
+def test_a_malformed_libproc_struct_is_unknown(monkeypatch, written, pid_in_struct, seconds):
+    def _call(pid, flavor, arg, ref, size):
+        ref._obj.pbi_pid, ref._obj.pbi_start_tvsec = pid_in_struct, seconds
+        return written
+
+    library = types.SimpleNamespace(proc_pidinfo=_call)
+    monkeypatch.setattr(dispatch_start.ctypes, "CDLL", lambda *args, **kwargs: library)
+    monkeypatch.setattr(dispatch_start.ctypes, "get_errno", lambda: 0)
+    assert dispatch_start._probe_through_libproc(4242) == ("unknown", None)
+
+
+def test_a_pid_beyond_the_c_int_range_is_unknown():
+    assert dispatch_start._probe_through_libproc(2**32 + 1) == ("unknown", None)
+
+
+@pytest.mark.parametrize("seconds", [1_000_000_000, 1_796_884_666])  # one- and two-digit day
+def test_the_formatted_start_matches_the_c_locale_layout(seconds):
+    """CPython leaves LC_TIME at "C" unless setlocale is called, so %c is the C layout."""
+    assert dispatch_start._format_lstart(seconds) == time.strftime("%c", time.localtime(seconds))
+
+
+@darwin_only
+def test_libproc_prints_the_same_start_as_ps():
+    """Skips where the setuid ``ps`` exec is refused (builder sandbox): run it outside."""
+    try:
+        ps = subprocess.run(["ps", "-p", str(os.getpid()), "-o", "lstart="], capture_output=True,
+                            text=True, check=True, env=dict(os.environ, LC_ALL="C"))
+    except PermissionError as exc:
+        pytest.skip(f"ps cannot be executed here, equality is unverified: {exc}")
+    assert dispatch_start._probe_through_libproc(os.getpid()) == ("alive", ps.stdout.strip())
+
+
+@darwin_only
+def test_libproc_reads_a_reaped_child_as_dead():
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    assert dispatch_start._probe_through_libproc(child.pid) == ("dead", None)
+
+
+@darwin_only
+def test_libproc_never_reads_pid_1_as_dead():
+    assert dispatch_start._probe_through_libproc(1)[0] != "dead"

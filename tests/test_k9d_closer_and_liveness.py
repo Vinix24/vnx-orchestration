@@ -248,7 +248,8 @@ def test_the_probe_separates_alive_dead_and_unknown(tmp_path, monkeypatch):
     assert dispatch_start.probe_process_started_at(os.getpid()) == (
         dispatch_start.PROBE_UNKNOWN, None)
 
-    # ps is not on PATH at all: unknown too, and ``process_started_at`` keeps its None.
+    # ps is not on PATH and libproc answers nothing: unknown, ``process_started_at`` keeps None.
+    monkeypatch.setattr(dispatch_start, "_libproc_start_seconds", lambda pid: (None, None))
     empty = tmp_path / "empty"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
