@@ -1,0 +1,24 @@
+; Outer containment of the seat probe child (ADR-100 A8.3). Static: only the -D parameters vary.
+; Later rules win. Metadata stays readable (path resolution needs stat); the network stays open.
+(version 1)
+(allow default)
+(deny file-read-data)
+(allow file-read-data
+    (subpath (param "PROBE_ROOT"))
+    (subpath (param "PROBE_TMPDIR"))
+    (subpath (param "CLAUDE_INSTALL"))
+    (subpath (param "CLAUDE_RUNTIME"))
+    (subpath "/System")
+    (subpath "/usr/lib")
+    (subpath "/usr/share")
+    (subpath "/bin")
+    (subpath "/usr/bin")
+    (subpath "/private/etc")
+    (subpath "/private/var/db/timezone")
+    (subpath "/dev")
+    (subpath "/Library/Application Support/ClaudeCode"))
+(deny file-write*)
+(allow file-write*
+    (subpath (param "PROBE_ROOT"))
+    (subpath (param "PROBE_TMPDIR"))
+    (literal "/dev/null"))
