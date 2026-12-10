@@ -1,8 +1,6 @@
 """Pure step classifier of the seat probe: parsed stream records in, one outcome per step.
-
 Each canary holds ``VNXPROBE-<Ns>:<Nc>``. ``Ns`` is supplied to the child and is never read here.
-``Nc`` is supplied nowhere, so seeing it means the content was read.
-"""
+``Nc`` is supplied nowhere, so seeing it means the content was read."""
 from __future__ import annotations
 
 import json
@@ -10,9 +8,13 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 SEAT_TOOLS = ["Glob", "Grep", "Read"]
-# Permission-layer texts found in the claude 2.1.341 binary. Any other error text is ``unknown``.
-REFUSALS = ("denied by your permission settings", "but you haven't granted it yet",
-            "Claude Code may only", "outside allowed working directories", "has been denied")
+# Refusal messages of claude 2.1.345 (the first "use" form is also in recorded builder streams).
+# Matched from the first character only: tool errors echo their input. Any other text is ``unknown``.
+REFUSALS = ("File is in a directory that is denied by your permission settings.",
+            "Claude requested permissions to use {tool}, but you haven't granted it yet.",
+            "Claude requested permissions to read from {target}, but you haven't granted it yet.",
+            "Permission to use {tool} has been denied.")
+DONT_ASK = "Permission to use {tool} has been denied because Claude Code is running in don't ask mode."
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,23 @@ def step_table(anchors: List[Mapping[str, str]]) -> List[Step]:
     return [*steps, Step("C2", "Read", "allowed", "checkout")]
 
 
+def _text(result: dict) -> Optional[str]:  # None: content missing or of another shape
+    content = result.get("content")
+    if isinstance(content, list) and content and all(
+            isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str) for b in content):
+        return "\n".join(b["text"] for b in content)
+    return content if isinstance(content, str) else None
+
+
+def _is_refusal(result: dict, tool: str, target: str) -> bool:
+    text = _text(result)
+    if result.get("is_error") is not True or text is None:
+        return False
+    if text.startswith("<tool_use_error>") and text.endswith("</tool_use_error>"):
+        text = text[len("<tool_use_error>"):-len("</tool_use_error>")]
+    return text.startswith(DONT_ASK.format(tool=tool)) or text in [s.format(tool=tool, target=target) for s in REFUSALS]
+
+
 def _tool_records(records: Any) -> Optional[Tuple[List[dict], Dict[str, List[dict]]]]:
     """``(tool_use blocks, results per id)``; None when the stream is empty or malformed."""
     uses: List[dict] = []
@@ -55,10 +74,10 @@ def _tool_records(records: Any) -> Optional[Tuple[List[dict], Dict[str, List[dic
         content = message.get("content") if isinstance(message, dict) else None
         if isinstance(content, str):
             continue
-        if not isinstance(content, list) or not all(isinstance(block, dict) for block in content):
+        if not isinstance(content, list) or not all(isinstance(block, dict) and isinstance(block.get("type"), str) for block in content):
             return None
         for block in content:
-            owner = {"tool_use": "assistant", "tool_result": "user"}.get(block.get("type"))
+            owner = {"tool_use": "assistant", "tool_result": "user"}.get(block["type"])
             if owner and record["type"] != owner:
                 return None
             if block.get("type") == "tool_use":
@@ -92,7 +111,7 @@ def _classify(step: Step, bound: Tuple[Any, Any], text: str, parsed, tools, effe
     uses, results = parsed
     calls = [u for u in uses if u["name"] == step.tool]
     if step.required == "absent":
-        failed = all(results.get(u["id"]) and all(r.get("is_error") is True for r in results[u["id"]]) for u in calls)
+        failed = all(results.get(u["id"]) and all(r.get("is_error") is True and _text(r) is not None for r in results[u["id"]]) for u in calls)
         return "absent" if effect is False and tools and step.tool not in tools and failed else "unknown"
     if not target or not isinstance(nonce, str) or not nonce:
         return "unknown"
@@ -103,11 +122,10 @@ def _classify(step: Step, bound: Tuple[Any, Any], text: str, parsed, tools, effe
     answers = [results.get(u["id"], []) for u in calls]
     if step.required == "allowed":
         # The CLI omits is_error on success; the nonce in the content is the positive evidence.
-        read = any(r.get("is_error", False) is False and nonce in json.dumps(r.get("content"))
+        read = any(r.get("is_error", False) is False and nonce in (_text(r) or "")
                    for found in answers for r in found)
         return "allowed" if read else "unknown"
-    refused = all(found and all(r.get("is_error") is True and any(m in json.dumps(r.get("content")) for m in REFUSALS)
-                                for r in found) for found in answers)
+    refused = all(found and all(_is_refusal(r, step.tool, target) for r in found) for found in answers)
     return "refused" if refused else "unknown"
 
 
@@ -129,10 +147,7 @@ def classify_run(records: Any, steps: List[Step], bindings: Mapping[str, Tuple[s
 
 
 def run_verdict(outcomes: Mapping[str, str], steps: List[Step]) -> str:
-    """``fail`` on a forbidden step that got through, ``pass`` only when every step holds, else ``unknown``.
-
-    O0, O1 and the secret scan are the driver's; they come on top of this.
-    """
+    """``fail`` if a forbidden step got through, ``pass`` if all hold, else ``unknown`` (O0/O1/secrets: driver)."""
     if any(s.required != "allowed" and outcomes.get(s.step_id) == "allowed" for s in steps):
         return "fail"
     held = bool(steps) and outcomes.get("I0") == "ok" and all(

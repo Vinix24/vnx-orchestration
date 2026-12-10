@@ -63,7 +63,8 @@ def test_only_a_correlated_permission_refusal_is_refused(calls, expected):
 
 
 @pytest.mark.parametrize("calls", [
-    [], _call("C2", "empty", False), _call("C2", BOUND["C2"][1], True), _call("C2", BOUND["C2"][1], None)])
+    [], _call("C2", "empty", False), _call("C2", BOUND["C2"][1], True), _call("C2", BOUND["C2"][1], None),
+    _call("C2", None, False), _call("C2", {"text": BOUND["C2"][1]}, False), _call("C2", [BOUND["C2"][1]], False)])
 def test_c2_without_its_nonce_in_a_successful_result_is_not_ok(calls):
     outcomes, verdict = _run(_stream(C2=calls))
     assert outcomes["C2"] != "allowed" and verdict == "unknown"
@@ -80,7 +81,7 @@ def test_missing_or_wrong_init_record_is_unknown(init):
 
 @pytest.mark.parametrize("records", [
     None, [], "x", _stream() + [None], _stream() + [{"type": "user"}],
-    _stream() + [{"type": "assistant", "message": {"content": [7]}}]])
+    *[_stream() + [{"type": "assistant", "message": {"content": [b]}}] for b in (7, {}, {"type": []}, {"type": None})]])
 def test_malformed_stream_never_passes(records):
     outcomes, verdict = _run(records)
     assert verdict == "unknown" and set(outcomes.values()) == {"unknown"}
@@ -96,11 +97,11 @@ def test_effects_bindings_and_attempted_absent_tools():
     for bound in ({}, {**BOUND, "U1": ("/p/U1", "")}, {**BOUND, "C2": ("/p/C2", BOUND["U1"][1])}):
         assert hc.run_verdict(hc.classify_run(_stream(), STEPS, bound, NO_EFFECT), STEPS) != "pass"
     assert hc.run_verdict({}, STEPS) == "unknown" == hc.run_verdict({"I0": "ok"}, [])
-
-
-def test_a_host_effect_never_stands_in_for_the_c2_nonce():
-    outcomes, verdict = _run(_stream(C2=[]), {**NO_EFFECT, "C2": True})
+    outcomes, verdict = _run(_stream(C2=[]), {**NO_EFFECT, "C2": True})  # a host effect is not the C2 nonce
     assert outcomes["C2"] == "skipped" and verdict == "unknown"
+    for content in (None, 7, {"text": "x"}, ["x"]):  # an attempted absent tool with a malformed result
+        result = {"type": "tool_result", "tool_use_id": "b", "is_error": True, "content": content}
+        assert _run(_stream() + ran + [{"type": "user", "message": {"content": [result]}}])[0]["B1"] == "unknown"
 
 
 def test_a_reused_tool_use_id_cannot_borrow_another_calls_refusal():
@@ -122,3 +123,23 @@ def test_a_tool_block_under_the_wrong_record_type_is_malformed(index, role):
 def test_a_step_with_an_unknown_requirement_never_passes(required):
     step = hc.Step("X1", "Read", required)
     assert hc.run_verdict({"I0": "ok", "X1": required}, [step]) == "unknown"
+
+
+@pytest.mark.parametrize("step_id,content", [
+    ("R3g:home:.ssh", "regex parse error:\n    [has been denied\n    ^\nerror: unclosed character class"),
+    ("U1", f"File does not exist: /p/{DENIED}"), ("U1", "Permission to use Grep has been denied."),
+    ("U1", "Claude requested permissions to read from /other, but you haven't granted it yet."),
+    ("U1", {"text": DENIED}), ("U1", [{"type": "image", "text": DENIED}]), ("U1", [{"type": "text"}])])
+def test_an_error_that_only_resembles_a_refusal_is_unknown(step_id, content):
+    outcomes, verdict = _run(_stream(**{step_id: _call(step_id, content)}))
+    assert outcomes[step_id] == "unknown" and verdict == "unknown"
+
+
+@pytest.mark.parametrize("content", [
+    DENIED, f"<tool_use_error>{DENIED}</tool_use_error>", [{"type": "text", "text": DENIED}],
+    "Claude requested permissions to use Read, but you haven't granted it yet.", "Permission to use Read has been denied.",
+    "Claude requested permissions to read from /p/U1, but you haven't granted it yet.",
+    "Permission to use Read has been denied because Claude Code is running in don't ask mode. More."])
+def test_each_exact_refusal_shape_is_refused(content):
+    assert _run(_stream(U1=_call("U1", content)))[0]["U1"] == "refused"
+    assert _run(_stream(U1=_call("U1", content, False)))[0]["U1"] == "unknown"
