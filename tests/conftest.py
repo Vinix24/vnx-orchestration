@@ -1191,17 +1191,24 @@ def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):  # ADR-104: not
 
 
 @pytest.fixture(autouse=True)
-def _lane_inputs_off(request, monkeypatch):
+def _lane_inputs_off(request):
     """S9a: a mocked worktree has no remote to fetch the base from; test_lane_inputs runs the real step.
 
     Never imports lane_inputs (Profile C has no jsonschema). The envelope imports it inside the
     call, so while it is not loaded yet a stand-in takes its place for this one test.
+
+    The patch is private on purpose, not the test's ``monkeypatch``: a test that calls
+    ``monkeypatch.undo()`` would remove the stand-in mid-test, and ``_restore_sys_modules``,
+    whose snapshot holds it, would put it back for good (S9i).
     """
     if request.path.name == "test_lane_inputs.py":
+        yield
         return
-    module = sys.modules.get("lane_inputs")
-    if module is None:
-        module = types.ModuleType("lane_inputs")
-        module.LaneInputsRefused = type("LaneInputsRefused", (Exception,), {})
-        monkeypatch.setitem(sys.modules, "lane_inputs", module)
-    monkeypatch.setattr(module, "bring_inputs", lambda **_: None, raising=False)
+    with pytest.MonkeyPatch.context() as private:
+        module = sys.modules.get("lane_inputs")
+        if module is None:
+            module = types.ModuleType("lane_inputs")
+            module.LaneInputsRefused = type("LaneInputsRefused", (Exception,), {})
+            private.setitem(sys.modules, "lane_inputs", module)
+        private.setattr(module, "bring_inputs", lambda **_: None, raising=False)
+        yield
