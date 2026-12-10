@@ -38,6 +38,7 @@ start (OI-2373); that one subdirectory is allowed when it holds only plain files
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -50,7 +51,9 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 from atomic_io import atomic_write_text
-from claude_sandbox import REASON_UNSANDBOXED, LaneUnsandboxed, seat_deny_rules
+from claude_sandbox import (
+    REASON_UNSANDBOXED, SEAT_READ_TOOLS, LaneUnsandboxed, deny_rule_anchors, seat_deny_rules,
+)
 from worker_permissions import WORKER_CLI_DENIED_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -107,6 +110,15 @@ PLUGIN_STORE_PATTERN = "cc-plugin-*_builtin-*.json"
 
 # Env pair that every harness spawn overlays last.
 AUTO_MEMORY_OFF_ENV = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+
+# ADR-100 A8: the seat boundary. ``--restricted`` confines the file tools to the working
+# directories and ignores user settings files, so the retention travels in ``--settings``.
+RESTRICTED_FLAG = "--restricted"
+SEAT_MECHANISM = "restricted_settings"
+BOUNDARY_DIGEST_SCHEMA = 2
+MANAGED_SETTINGS_DIR = Path("/Library/Application Support/ClaudeCode")
+# The config and permission env the harness sets itself, besides CLAUDE_CONFIG_DIR.
+SEAT_OWNED_ENV = {AUTO_MEMORY_OFF_ENV: "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 
 
 class HarnessConfigDirError(RuntimeError):
@@ -264,7 +276,7 @@ def harness_config_env(lane: str) -> Dict[str, str]:
     """Env overlay (applied last) that pins the child to the lane's config dir."""
     return {
         "CLAUDE_CONFIG_DIR": str(ensure_harness_config_dir(lane)),
-        AUTO_MEMORY_OFF_ENV: "1",
+        **SEAT_OWNED_ENV,
     }
 
 
@@ -345,18 +357,89 @@ def require_seat_deny_rules(cli_args: List[str], rules: List[str]) -> None:
         )
 
 
+def _managed_file_hash(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: cannot read managed settings {path}: {exc}") from exc
+
+
+def _managed_settings_state() -> Any:
+    """Content hashes of the managed settings file and ``.d`` entries, or ``"absent"``.
+
+    Only a name that does not exist is absent; anything present but unreadable refuses.
+    """
+    found: Dict[str, str] = {}
+    for name in ("managed-settings.json", "managed-settings.d"):
+        path = MANAGED_SETTINGS_DIR / name
+        try:
+            os.lstat(path)
+            entries = sorted(path.iterdir()) if name.endswith(".d") else [path]
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: cannot read managed settings {path}: {exc}") from exc
+        if name.endswith(".d"):
+            found[name] = "directory"
+        for entry in entries:
+            found[entry.relative_to(MANAGED_SETTINGS_DIR).as_posix()] = _managed_file_hash(entry)
+    return found or "absent"
+
+
+def seat_boundary_template() -> Dict[str, Any]:
+    """The seat's boundary, without HOME: production and the probe render the seat from this."""
+    from claude_gate_lane import SEAT_TOOLS, seat_scope_args
+
+    return {
+        "digest_schema": BOUNDARY_DIGEST_SCHEMA,
+        "mechanism": SEAT_MECHANISM,
+        "tools": sorted(SEAT_TOOLS),
+        "flags": [BARE_FLAG, DISALLOWED_TOOLS_FLAG, "--mcp-config", "--strict-mcp-config", RESTRICTED_FLAG],
+        "scope_args": seat_scope_args(),
+        "tool_denies": list(WORKER_CLI_DENIED_TOOLS),
+        "deny_rules": {"tools": list(SEAT_READ_TOOLS), "paths": deny_rule_anchors()},
+        "settings": {"cleanupPeriodDays": HARNESS_TRANSCRIPT_RETENTION_DAYS},
+        "env": {"CLAUDE_CONFIG_DIR": "${HARNESS_CONFIG_DIR}", **SEAT_OWNED_ENV},
+        "managed_settings": _managed_settings_state(),
+    }
+
+
+def boundary_digest(template: Optional[Dict[str, Any]] = None) -> str:
+    """sha256 over the canonical JSON of the template (schema 2); another mechanism is invalid."""
+    template = seat_boundary_template() if template is None else template
+    if template.get("mechanism") != SEAT_MECHANISM or template.get("digest_schema") != BOUNDARY_DIGEST_SCHEMA:
+        raise LaneUnsandboxed(
+            f"{REASON_UNSANDBOXED}:mechanism_changed: mechanism={template.get('mechanism')!r} "
+            f"digest_schema={template.get('digest_schema')!r}"
+        )
+    canonical = json.dumps(template, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _with_restricted(cli_args: List[str], template: Dict[str, Any]) -> List[str]:
+    # Right after ``--bare``: the argv keeps ending in the MCP-off tail that closes the variadic flags.
+    settings = json.dumps(template["settings"], sort_keys=True)
+    return [*cli_args[:1], RESTRICTED_FLAG, "--settings", settings, *cli_args[1:]]
+
+
+def require_restricted(cli_args: List[str]) -> None:
+    if RESTRICTED_FLAG not in cli_args:
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}:restricted_missing: harness seat argv lacks {RESTRICTED_FLAG}")
+
+
 def harness_seat_args(cli_args: List[str]) -> Tuple[List[str], Optional[Any]]:
-    """``(argv with the credential deny rules, None)``, or ``([], refused spawn result)``.
+    """``(argv with the deny rules and ``--restricted``, None)``, or ``([], refused spawn result)``.
 
     ``--bare`` seats run without the Claude Code sandbox (ADR-100 A3), so every harness
     spawn takes its argv from here, whatever its role: a missing role cannot skip the rules.
-    A path list that cannot be read, or an argv without the rules, is a refusal the caller
-    returns in place of ``spawn_claude``.
+    A path list or managed settings that cannot be read, or an argv without the rules or
+    ``--restricted``, is a refusal the caller returns in place of ``spawn_claude``.
     """
     try:
         rules = seat_deny_rules()
-        merged = _with_seat_deny_rules(cli_args, rules)
+        merged = _with_restricted(_with_seat_deny_rules(cli_args, rules), seat_boundary_template())
         require_seat_deny_rules(merged, rules)
+        require_restricted(merged)
     except (LaneUnsandboxed, OSError, RuntimeError) as exc:
         from provider_spawns.claude_spawn import ClaudeSpawnResult
         error = str(exc) if isinstance(exc, LaneUnsandboxed) else f"{REASON_UNSANDBOXED}: {exc}"

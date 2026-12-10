@@ -21,6 +21,8 @@ from load_deepseek_key import provider_env_file_path
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
+# The HOME-relative deny rules; the seat's boundary digest (ADR-100 A8) hashes these, not the paths.
+HOME_DENY_RELS = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".vnx-data", "Library/Keychains")
 _FIXED_ENV_DENY = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY",
                    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ZAI_API_KEY", "GLM_API_KEY",
                    "VNX_APP_PRIVATE_KEY", "VNX_APP_PRIVATE_KEY_PATH", "GITHUB_APP_PRIVATE_KEY",
@@ -90,12 +92,19 @@ def deny_read_paths(home: Optional[Path] = None) -> List[str]:
     home = Path(home) if home else Path.home()
     # Every Claude config location in the home directory (accounts via the glob). ~/.claude.json
     # is named so it is denied before it exists too (a first login during the run).
-    paths = [home / ".codex", home / ".config" / "gh", home / ".ssh", home / ".claude",
-             home / ".claude.json", *home.glob(".claude*"), home / ".vnx-data", home / "Library" / "Keychains"]
+    paths = [*(home / rel for rel in HOME_DENY_RELS), *home.glob(".claude*")]
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
         paths.append(Path(cfg).expanduser())
     return sorted({str(p) for p in paths} | _vnx_secret_paths(home))
+
+
+def deny_rule_anchors() -> List[Dict[str, str]]:
+    """:func:`deny_read_paths` as ``{anchor, rel}`` rules, equal on every HOME."""
+    rels = (*HOME_DENY_RELS, ".claude*", ".config/vnx/* except private-names.txt",
+            ".config/vnx/provider-usage.env")
+    return [*({"anchor": "home", "rel": rel} for rel in rels),
+            {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""}]
 
 
 def _env_deny_names() -> List[str]:
