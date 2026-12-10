@@ -71,7 +71,8 @@ def _git(*args: str, cwd: "Path | str", timeout: int = 30) -> "subprocess.Comple
 
 def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
     """Reason code if the pinned commit's tree holds lane-owned paths, else None."""
-    for path, reason in ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_commit")):
+    for path, reason in ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_commit"),
+                         (".vnx/inputs", "inputs_in_commit")):
         proc = _git("ls-tree", "-r", "--name-only", sha, "--", path, cwd=wt_path)
         if proc.returncode != 0:
             return "pinned_tree_unreadable"  # fail closed: cannot prove the tree is clean
