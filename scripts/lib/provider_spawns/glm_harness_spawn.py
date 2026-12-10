@@ -44,7 +44,7 @@ from provider_spawns.harness_config_dir import (
     harness_config_env,
     require_harness_credential,
     review_scope_kwargs,
-    spawn_sandboxed_seat,
+    harness_seat_args,
 )
 
 HARNESS_LANE = "glm-harness"
@@ -174,7 +174,7 @@ def spawn_glm_harness(
             timed_out=False, model=resolved_model, spawn_refused="proxy_unreachable",
             error=f"glm-harness proxy unreachable at {url} (start the litellm proxy first)",
         )
-
+    cli_args, refused = harness_seat_args(build_harness_cli_args(cwd if cwd is not None else os.getcwd()))
     # Mandatory harness env wins over caller extra_env so the redirect/auth cannot be overridden.
     merged_env: Dict[str, str] = dict(extra_env or {})
     merged_env.update(build_harness_env())
@@ -190,8 +190,8 @@ def spawn_glm_harness(
             error=f"harness config dir unsafe: {exc}",
         )
 
-    claude_result = spawn_sandboxed_seat(
-        spawn_claude, prompt=prompt,
+    claude_result = refused or spawn_claude(
+        prompt=prompt,
         model=resolved_model,
         dispatch_id=dispatch_id,
         terminal_id=terminal_id,
@@ -199,7 +199,7 @@ def spawn_glm_harness(
         health_monitor=health_monitor,
         on_event=on_event,
         extra_env=merged_env,
-        extra_cli_args=build_harness_cli_args(cwd if cwd is not None else os.getcwd()),
+        extra_cli_args=cli_args,
         cwd=cwd,
         scrub_env_keys=_HARNESS_SCRUB_KEYS,
         base_url_family=provider_switch.GLM,

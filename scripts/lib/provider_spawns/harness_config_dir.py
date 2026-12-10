@@ -43,7 +43,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 _LIB_DIR = str(Path(__file__).resolve().parents[1])
 if _LIB_DIR not in sys.path:
@@ -345,26 +345,27 @@ def require_seat_deny_rules(cli_args: List[str], rules: List[str]) -> None:
         )
 
 
-def spawn_sandboxed_seat(spawn: Callable[..., Any], **kwargs: Any) -> Any:
-    """Call ``spawn`` (``spawn_claude``) with the credential deny rules, or start nothing.
+def harness_seat_args(cli_args: List[str]) -> Tuple[List[str], Optional[Any]]:
+    """``(argv with the credential deny rules, None)``, or ``([], refused spawn result)``.
 
     ``--bare`` seats run without the Claude Code sandbox (ADR-100 A3), so every harness
-    spawn carries the rules, whatever its role: a missing role cannot skip them. A path
-    list that cannot be read, or an argv without the rules, returns a refused result.
+    spawn takes its argv from here, whatever its role: a missing role cannot skip the rules.
+    A path list that cannot be read, or an argv without the rules, is a refusal the caller
+    returns in place of ``spawn_claude``.
     """
     try:
         rules = seat_deny_rules()
-        cli_args = _with_seat_deny_rules(kwargs.get("extra_cli_args") or [], rules)
-        require_seat_deny_rules(cli_args, rules)
+        merged = _with_seat_deny_rules(cli_args, rules)
+        require_seat_deny_rules(merged, rules)
     except (LaneUnsandboxed, OSError, RuntimeError) as exc:
         from provider_spawns.claude_spawn import ClaudeSpawnResult
         error = str(exc) if isinstance(exc, LaneUnsandboxed) else f"{REASON_UNSANDBOXED}: {exc}"
-        logger.error("spawn_sandboxed_seat: %s; refusing to spawn.", error)
-        return ClaudeSpawnResult(
+        logger.error("harness_seat_args: %s; refusing to spawn.", error)
+        return [], ClaudeSpawnResult(
             returncode=1, completion={}, events_written=0, session_id=None,
             timed_out=False, error=error, spawn_refused=REASON_UNSANDBOXED,
         )
-    return spawn(**{**kwargs, "extra_cli_args": cli_args})
+    return merged, None
 
 
 def review_scope_kwargs(kwargs: dict, env: dict) -> dict:
