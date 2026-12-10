@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # VNX Command: resume
-# Restarts per-project daemons after a vnx pause.
+# Restarts the per-project receipt processor after a vnx pause.
 #
 # This file is sourced by bin/vnx's command loader. All functions and variables
 # from the main script (log, err, VNX_HOME, VNX_DATA_DIR, etc.) are available
@@ -24,13 +24,14 @@ _vnx_resume_validate_marker() {
   fi
 }
 
-# Helper: start all three daemons. Sets _resume_dispatcher_pid and
-# _resume_receipt_pid for use by _vnx_resume_verify_readiness.
+# Helper: start the receipt processor. Sets _resume_receipt_pid for use by
+# _vnx_resume_verify_readiness (empty when launchd manages the processor).
+# The dispatcher and queue legs went with the tmux-layer cleanup (row C8b).
 #
-# Exports VNX_RESUME_IN_PROGRESS=1 so the spawned daemon scripts bypass their
-# PAUSED-marker startup guards (added in PR #612). Without this bypass the
-# guards reject the daemons before flock acquisition, _vnx_resume_verify_readiness
-# sees the PIDs dead, and cmd_resume fails closed with PAUSED retained — a
+# Exports VNX_RESUME_IN_PROGRESS=1 so the spawned receipt processor bypasses its
+# PAUSED-marker startup guard (added in PR #612). Without this bypass the
+# guard rejects the daemon before flock acquisition, _vnx_resume_verify_readiness
+# sees the PID dead, and cmd_resume fails closed with PAUSED retained — a
 # chicken-and-egg deadlock between the audit-integrity ordering (PR #611:
 # verify daemons before clearing marker) and the defense layer (PR #612:
 # refuse start while marker present).
@@ -39,24 +40,6 @@ _vnx_resume_start_daemons() {
   local logs_dir="$2"
 
   export VNX_RESUME_IN_PROGRESS=1
-
-  # Restart dispatcher via supervisor (preferred) or directly
-  if [ -f "$scripts_dir/dispatcher_supervisor.sh" ]; then
-    log "[resume] Starting dispatcher via dispatcher_supervisor.sh..."
-    nohup bash "$scripts_dir/dispatcher_supervisor.sh" \
-      > "$logs_dir/dispatcher_supervisor.log" 2>&1 &
-    _resume_dispatcher_pid=$!
-    log "[resume] dispatcher_supervisor started (PID: $_resume_dispatcher_pid)."
-  elif [ -f "$scripts_dir/dispatcher_minimal.sh" ]; then
-    log "[resume] Starting dispatcher_minimal.sh directly..."
-    nohup bash "$scripts_dir/dispatcher_minimal.sh" \
-      > "$logs_dir/dispatcher.log" 2>&1 &
-    _resume_dispatcher_pid=$!
-    log "[resume] dispatcher started (PID: $_resume_dispatcher_pid)."
-  else
-    err "[resume] Neither dispatcher_supervisor.sh nor dispatcher_minimal.sh found."
-    return 1
-  fi
 
   # Restart receipt_processor via supervisor (preferred) or directly — unless
   # launchd already manages a per-project instance for this project (golf C,
@@ -84,48 +67,13 @@ _vnx_resume_start_daemons() {
     err "[resume] Neither receipt_processor_supervisor.sh nor receipt_processor.sh found."
     return 1
   fi
-
-  # Restart queue_watcher — mirrors pause.sh which stops it unconditionally.
-  # Use popup watcher when popup is enabled (default), auto-accept otherwise.
-  local queue_popup_enabled
-  queue_popup_enabled="$("$VNX_HOME/bin/vnx" config get --raw VNX_QUEUE_POPUP_ENABLED)" || {
-    err "[resume] vnx config get --raw VNX_QUEUE_POPUP_ENABLED failed; resume stopped"
-    return 1
-  }
-  if [ -z "$queue_popup_enabled" ]; then
-    err "[resume] VNX_QUEUE_POPUP_ENABLED has no value; resume stopped"
-    return 1
-  fi
-  if [ "$queue_popup_enabled" != "0" ]; then
-    if [ -f "$scripts_dir/queue_popup_watcher.sh" ]; then
-      log "[resume] Starting queue_popup_watcher.sh..."
-      nohup bash "$scripts_dir/queue_popup_watcher.sh" \
-        > "$logs_dir/queue_watcher.log" 2>&1 &
-      log "[resume] queue_watcher started (PID: $!)."
-    else
-      log "[resume] WARN: queue_popup_watcher.sh not found — queue_watcher skipped."
-    fi
-  else
-    if [ -f "$scripts_dir/queue_auto_accept.sh" ]; then
-      log "[resume] Starting queue_auto_accept.sh (queue popup disabled)..."
-      nohup bash "$scripts_dir/queue_auto_accept.sh" \
-        > "$logs_dir/queue_auto_accept.log" 2>&1 &
-      log "[resume] queue_auto_accept started (PID: $!)."
-    else
-      log "[resume] WARN: queue_auto_accept.sh not found — skipped."
-    fi
-  fi
 }
 
-# Helper: verify mandatory daemons (dispatcher + receipt_processor) are alive.
-# Uses _resume_dispatcher_pid and _resume_receipt_pid set by _vnx_resume_start_daemons.
+# Helper: verify the receipt processor is alive.
+# Uses _resume_receipt_pid set by _vnx_resume_start_daemons.
 _vnx_resume_verify_readiness() {
   sleep 1
   local resume_failed=0
-  if ! kill -0 "$_resume_dispatcher_pid" 2>/dev/null; then
-    log "[resume] WARNING: dispatcher did not stay alive (PID: $_resume_dispatcher_pid)."
-    resume_failed=1
-  fi
   # An empty _resume_receipt_pid means _vnx_resume_start_daemons deliberately
   # skipped the manual (re)start because launchd already manages this
   # project's receipt processor — nothing to verify here, not a failure.
@@ -174,7 +122,7 @@ cmd_resume() {
   else
     _vnx_resume_start_daemons "$scripts_dir" "$logs_dir" || return 1
     if ! _vnx_resume_verify_readiness; then
-      err "[resume] One or more mandatory daemons failed to start. PAUSED marker retained."
+      err "[resume] receipt_processor failed to start. PAUSED marker retained."
       return 1
     fi
   fi
@@ -183,6 +131,6 @@ cmd_resume() {
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   _vnx_resume_log_lifecycle "$paused_file" "$lifecycle_log" "$ts" "$by_dispatch_id" || return 1
 
-  log "[resume] VNX daemons resumed. Dispatcher and receipt_processor restarted."
+  log "[resume] VNX resumed. receipt_processor restarted."
   return 0
 }

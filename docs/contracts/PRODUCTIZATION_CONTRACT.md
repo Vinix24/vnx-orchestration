@@ -135,7 +135,6 @@ All 47 commands are available in operator mode. The public command surface must 
 | `vnx start` | Launch the T0 orchestration session |
 | `vnx stop` | Stop tmux session |
 | `vnx restart` | Restart session |
-| `vnx jump` | Navigate to terminal |
 | `vnx ps` | Show VNX processes |
 | `vnx cleanup` | Clean up orphan processes |
 | `vnx new-worktree` | Create git worktree |

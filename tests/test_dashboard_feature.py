@@ -2,7 +2,6 @@
 """Comprehensive tests for the VNX Operator Dashboard feature (PR-0 through PR-4).
 
 Covers:
-  1. Jump command logic (jump.sh + canonical_state_views.py)
   2. API endpoints (serve_dashboard.py)
   3. Attention ranking/priority (canonical_state_views.py)
   4. Confirmation behavior (dashboard/index.html — grep/parse verification)
@@ -16,7 +15,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from datetime import datetime, timezone, timedelta
 from http import HTTPStatus
@@ -40,143 +38,6 @@ if str(SCRIPTS_LIB) not in sys.path:
 _scripts_dir = str(PROJECT_ROOT / "scripts")
 while _scripts_dir in sys.path:
     sys.path.remove(_scripts_dir)
-
-
-# ===========================================================================
-# 1. Jump command shell tests (scripts/commands/jump.sh)
-# ===========================================================================
-
-class TestJumpShell(unittest.TestCase):
-    """Shell-level tests for the vnx jump command.
-
-    These invoke jump.sh indirectly via bash and verify exit codes + output.
-    tmux is NOT required — we test validation paths that fail before tmux calls.
-    """
-
-    JUMP_SCRIPT = PROJECT_ROOT / "scripts" / "commands" / "jump.sh"
-
-    @unittest.skipUnless(
-        (PROJECT_ROOT / "scripts" / "commands" / "jump.sh").exists(),
-        "jump.sh not found",
-    )
-    def test_jump_script_syntax_valid(self):
-        """jump.sh passes bash -n syntax check."""
-        result = subprocess.run(
-            ["bash", "-n", str(self.JUMP_SCRIPT)],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, f"Syntax error: {result.stderr}")
-
-    @unittest.skipUnless(
-        (PROJECT_ROOT / "scripts" / "commands" / "jump.sh").exists(),
-        "jump.sh not found",
-    )
-    def test_jump_invalid_target_returns_error(self):
-        """vnx jump T9 should fail with an error message about unknown terminal."""
-        # Source jump.sh and call cmd_jump with an invalid target.
-        # We provide stub functions for err/log and avoid real tmux/python calls.
-        script = textwrap.dedent(f"""\
-            export PROJECT_ROOT="{PROJECT_ROOT}"
-            export VNX_STATE_DIR="/nonexistent"
-            err() {{ echo "ERROR: $*" >&2; }}
-            log() {{ echo "$*"; }}
-            source "{self.JUMP_SCRIPT}"
-            cmd_jump T9
-        """)
-        result = subprocess.run(
-            ["bash", "-c", script],
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Unknown terminal", result.stderr)
-
-    @unittest.skipUnless(
-        (PROJECT_ROOT / "scripts" / "commands" / "jump.sh").exists(),
-        "jump.sh not found",
-    )
-    def test_jump_no_args_returns_error(self):
-        """vnx jump with no arguments returns usage error."""
-        script = textwrap.dedent(f"""\
-            export PROJECT_ROOT="{PROJECT_ROOT}"
-            export VNX_STATE_DIR="/nonexistent"
-            err() {{ echo "ERROR: $*" >&2; }}
-            log() {{ echo "$*"; }}
-            source "{self.JUMP_SCRIPT}"
-            cmd_jump
-        """)
-        result = subprocess.run(
-            ["bash", "-c", script],
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Usage", result.stderr)
-
-    @unittest.skipUnless(
-        (PROJECT_ROOT / "scripts" / "commands" / "jump.sh").exists(),
-        "jump.sh not found",
-    )
-    def test_jump_valid_terminal_accepted_before_tmux(self):
-        """vnx jump T2 passes validation (fails at tmux step, not validation)."""
-        # T2 is valid — the command should pass case validation and fail only
-        # because tmux session doesn't exist.
-        script = textwrap.dedent(f"""\
-            export PROJECT_ROOT="{PROJECT_ROOT}"
-            export VNX_STATE_DIR="/nonexistent"
-            export VNX_HOME="{PROJECT_ROOT}"
-            err() {{ echo "ERROR: $*" >&2; }}
-            log() {{ echo "$*"; }}
-            source "{self.JUMP_SCRIPT}"
-            cmd_jump T2
-        """)
-        result = subprocess.run(
-            ["bash", "-c", script],
-            capture_output=True,
-            text=True,
-        )
-        # Should fail because tmux session doesn't exist, NOT because of validation
-        self.assertNotIn("Unknown terminal", result.stderr)
-
-    @unittest.skipUnless(
-        (PROJECT_ROOT / "scripts" / "commands" / "jump.sh").exists(),
-        "jump.sh not found",
-    )
-    def test_jump_attention_no_terminals_needing_attention(self):
-        """vnx jump --attention with no attention terminals prints message and exits 0."""
-        # Create a state dir with a terminal_state.json that has no attention triggers.
-        with tempfile.TemporaryDirectory() as tmpdir:
-            state_dir = Path(tmpdir)
-            # Create minimal terminal_state.json with idle terminals
-            terminal_state = {
-                "schema_version": 1,
-                "terminals": {
-                    "T1": {"status": "idle", "last_activity": datetime.now(timezone.utc).isoformat()},
-                    "T2": {"status": "idle", "last_activity": datetime.now(timezone.utc).isoformat()},
-                    "T3": {"status": "idle", "last_activity": datetime.now(timezone.utc).isoformat()},
-                },
-            }
-            (state_dir / "terminal_state.json").write_text(json.dumps(terminal_state))
-
-            script = textwrap.dedent(f"""\
-                export PROJECT_ROOT="{PROJECT_ROOT}"
-                export VNX_STATE_DIR="{state_dir}"
-                export VNX_HOME="{PROJECT_ROOT}"
-                err() {{ echo "ERROR: $*" >&2; }}
-                log() {{ echo "$*"; }}
-                source "{self.JUMP_SCRIPT}"
-                cmd_jump --attention
-            """)
-            result = subprocess.run(
-                ["bash", "-c", script],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            # Should exit 0 with "No terminal currently needs" message
-            self.assertEqual(result.returncode, 0)
-            self.assertIn("No terminal", result.stdout)
 
 
 # ===========================================================================

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # VNX Command: pause
-# Gracefully stops per-project daemons for migration cutover.
+# Gracefully stops the per-project receipt processor for migration cutover.
 #
 # This file is sourced by bin/vnx's command loader. All functions and variables
 # from the main script (log, err, VNX_HOME, VNX_DATA_DIR, etc.) are available
@@ -9,10 +9,11 @@
 # Creates ${VNX_STATE_DIR}/PAUSED marker and appends service_paused event to
 # ${VNX_DATA_DIR}/events/lifecycle.ndjson.
 #
-# Daemons targeted: dispatcher, receipt_processor, queue_watcher.
-# Idempotent: skips already-stopped daemons without error.
-# Exit 0: all targeted daemons stopped + marker written.
-# Exit 1: one or more daemons could not be stopped (marker NOT written).
+# Daemon targeted: receipt_processor (the dispatcher and queue legs went with
+# the tmux-layer cleanup, row C8b).
+# Idempotent: skips an already-stopped daemon without error.
+# Exit 0: receipt_processor stopped (or not running) + marker written.
+# Exit 1: receipt_processor could not be stopped (marker NOT written).
 
 # Helper: returns 0 if PID refers to a live (non-zombie) process, 1 otherwise.
 # Zombies have exited but wait() hasn't been called on them; kill -0 succeeds for
@@ -112,13 +113,11 @@ _vnx_pause_validate_args() {
     "${VNX_LOGS_DIR:-${VNX_DATA_DIR}/logs}"
 }
 
-# Helper: stop all three targeted daemons; sets _pause_any_failed on error.
+# Helper: stop the targeted daemon; sets _pause_any_failed on error.
 _vnx_pause_stop_daemons() {
   local pids_dir="$1"
   _pause_any_failed=0
-  _vnx_pause_stop_daemon "dispatcher" "$pids_dir"
   _vnx_pause_stop_daemon "receipt_processor" "$pids_dir"
-  _vnx_pause_stop_daemon "queue_watcher" "$pids_dir"
 }
 
 # Helper: atomic write of PAUSED marker (tmp → mv to prevent partial reads).
@@ -162,7 +161,7 @@ cmd_pause() {
   _vnx_pause_stop_daemons "$pids_dir"
 
   if [ "${_pause_any_failed:-0}" -eq 1 ]; then
-    err "[pause] Some daemons could not be stopped. PAUSED marker NOT written."
+    err "[pause] receipt_processor could not be stopped. PAUSED marker NOT written."
     unset _pause_any_failed
     return 1
   fi
@@ -173,6 +172,6 @@ cmd_pause() {
   _vnx_pause_write_marker "$paused_file" "$ts" "$by_dispatch_id" "$reason"
   _vnx_pause_log_lifecycle "$lifecycle_log" "$ts" "$by_dispatch_id" "$reason"
 
-  log "[pause] VNX daemons paused. Marker: $paused_file"
+  log "[pause] receipt_processor paused. Marker: $paused_file"
   return 0
 }

@@ -1,0 +1,6 @@
+# Row C8b of track `tmux-laag-opruimen` (dispatch dlv-9d9f900f9b64, inventory
+# rows P02 and P19): `vnx pause` and `vnx resume` stop and start only the
+# receipt processor; the dispatcher and queue legs are gone from both, and
+# `vnx jump` is removed (operator decision, plan point 5: "vnx jump: nee").
+# `scripts/lib/tmux_session_profile.py` stays: `start.sh` uses it.
+scripts/commands/jump.sh

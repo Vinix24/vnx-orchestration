@@ -445,8 +445,6 @@ Process commands (visibility and control):
   ps [--json]        Show PID, parent PID, uptime, and health for VNX processes
   cleanup [--dry-run]  Remove orphan PIDs and stale locks
   restart <process>  Restart a managed VNX process
-  jump <terminal>    Switch tmux focus to T0/T1/T2/T3 pane
-  jump --attention   Jump to highest-priority terminal needing attention
   slot doctor        Check the host capacity slot store (exit 0 valid, 78 invalid store, policy or state)
   slot run <profile> --project-id <id> -- <cmd>
                      Run <cmd> in its own session under a slot lease; exits with the command's code
@@ -2838,9 +2836,6 @@ main() {
       ;;
     restart)
       "$VNX_PYTHON" "$VNX_HOME/scripts/vnx_process_ux.py" restart "$@"
-      ;;
-    jump)
-      cmd_jump "$@"
       ;;
     register)
       cmd_register "$@"

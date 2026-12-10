@@ -6,24 +6,23 @@ avoid bin/vnx path-override machinery (.vnx-data/.env_override etc.).
 
 Test matrix:
   1. pause with no daemons running — idempotent, PAUSED file created
-  2. pause with daemons running   — stops them, PAUSED file created
+  2. pause with receipt processor running — stops it, PAUSED file created
   3. pause when already paused    — exit 0, PAUSED file unchanged
   4. resume without PAUSED file   — exit 1 (error)
   5. resume with PAUSED file      — removes file, daemons started, event appended
   6. pause then immediate resume  — round-trip clean, events in correct format
+  7. C8b (tmux-laag-opruimen): pause and resume touch only the receipt
+     processor, never the dispatcher or the queue layer; `vnx jump` is gone
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 from pathlib import Path
 
 import pytest
-
-logger = logging.getLogger(__name__)
 
 VNX_ROOT = Path(__file__).resolve().parent.parent
 PAUSE_SH = VNX_ROOT / "scripts" / "commands" / "pause.sh"
@@ -38,8 +37,8 @@ def _make_dirs(tmp_path: Path) -> dict:
     """Create minimal .vnx-data layout and return env var mapping.
 
     Sets VNX_SKIP_DAEMON_SPAWN=1 so cmd_resume does not spawn real nohup
-    daemons. Without this, sourced resume.sh would launch operator-grade
-    dispatcher_supervisor.sh + receipt_processor_supervisor.sh that survive
+    daemons. Without this, sourced resume.sh would launch an operator-grade
+    receipt_processor_supervisor.sh that survives
     the test and proliferate against real .vnx-data state.
     """
     data = tmp_path / ".vnx-data"
@@ -58,8 +57,11 @@ def _make_dirs(tmp_path: Path) -> dict:
     return env
 
 
-def _run_cmd(cmd_name: str, env_vars: dict, args: list[str] | None = None) -> subprocess.CompletedProcess:
-    """Source the command file and call cmd_<cmd_name> directly (no bin/vnx)."""
+def _run_cmd(cmd_name: str, env_vars: dict, args: list[str] | None = None,
+             prelude: str = "") -> subprocess.CompletedProcess:
+    """Source the command file and call cmd_<cmd_name> directly (no bin/vnx).
+
+    ``prelude`` is bash run after sourcing, to replace a process call with a shim."""
     cmd_file = VNX_ROOT / "scripts" / "commands" / f"{cmd_name}.sh"
     exports = "\n".join(f'export {k}="{v}"' for k, v in env_vars.items())
     bash_script = f"""#!/bin/bash
@@ -69,6 +71,7 @@ mkdir -p "$VNX_STATE_DIR" "$VNX_PIDS_DIR" "$VNX_LOGS_DIR" "${{VNX_DATA_DIR}}/eve
 log() {{ echo "[log] $*"; }}
 err() {{ echo "[err] $*" >&2; }}
 source "{cmd_file}"
+{prelude}
 cmd_{cmd_name} {" ".join(args or [])}
 """
     return subprocess.run(
@@ -90,6 +93,29 @@ def _spawn_dummy_process() -> subprocess.Popen:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def _spawn_orphan() -> int:
+    """A `sleep` whose parent has exited, so init reaps it the moment it dies: no zombie
+    stays behind for pause's liveness check, also where `ps` is not allowed."""
+    out = subprocess.run(["bash", "-c", "sleep 600 >/dev/null 2>&1 & echo $!"],
+                         capture_output=True, text=True, check=True, timeout=10)
+    return int(out.stdout.strip())
+
+
+def _gone_within(pid: int, seconds: float = 15.0) -> bool:
+    for _ in range(int(seconds * 10)):
+        if not _is_running(pid):
+            return True
+        subprocess.run(["sleep", "0.1"], check=True)
+    return False
+
+
+def _kill_quietly(pid: int) -> None:
+    try:
+        os.kill(pid, 9)
+    except ProcessLookupError:
+        pass
 
 
 def _is_running(pid: int) -> bool:
@@ -157,36 +183,28 @@ def test_pause_writes_atomic_paused_file(tmp_path: Path):
 # Test 2: pause with daemons running
 # ---------------------------------------------------------------------------
 
-def test_pause_stops_running_daemons(tmp_path: Path):
-    """pause sends SIGTERM to running daemons and creates PAUSED file."""
+def test_pause_stops_running_receipt_processor(tmp_path: Path):
+    """pause sends SIGTERM to the running receipt processor and creates PAUSED file."""
     env = _make_dirs(tmp_path)
     env["VNX_DISPATCH_ID"] = "test-dispatch-002"
     pids_dir = env["VNX_PIDS_DIR"]
 
-    procs = {}
-    for name in ["dispatcher", "receipt_processor", "queue_watcher"]:
-        p = _spawn_dummy_process()
-        procs[name] = p
-        _write_pid_file(pids_dir, name, p.pid)
+    pid = _spawn_orphan()
+    _write_pid_file(pids_dir, "receipt_processor", pid)
 
     try:
         result = _run_cmd("pause", env)
-        assert result.returncode == 0, f"Expected exit 0\n{result.stderr}"
+        assert result.returncode == 0, f"Expected exit 0\n{result.stdout}{result.stderr}"
 
-        for name, proc in procs.items():
-            proc.wait(timeout=15)
-            assert not _is_running(proc.pid), f"{name} (PID {proc.pid}) still running"
+        assert _gone_within(pid), f"receipt_processor (PID {pid}) still running"
+        assert not (Path(pids_dir) / "receipt_processor.pid").exists()
+        assert "Stopping receipt_processor" in result.stdout
 
         paused_file = Path(env["VNX_STATE_DIR"]) / "PAUSED"
         assert paused_file.exists(), "PAUSED marker not written after stopping daemons"
 
     finally:
-        for proc in procs.values():
-            try:
-                proc.kill()
-                proc.wait(timeout=3)
-            except Exception as e:
-                logger.warning('cleanup failed: %s', e)
+        _kill_quietly(pid)
 
 
 def test_pause_cleans_stale_pid_files(tmp_path: Path):
@@ -194,10 +212,11 @@ def test_pause_cleans_stale_pid_files(tmp_path: Path):
     env = _make_dirs(tmp_path)
     env["VNX_DISPATCH_ID"] = "test-dispatch-003"
 
-    _write_pid_file(env["VNX_PIDS_DIR"], "dispatcher", 99999999)
+    _write_pid_file(env["VNX_PIDS_DIR"], "receipt_processor", 99999999)
 
     result = _run_cmd("pause", env)
     assert result.returncode == 0, f"Expected exit 0\n{result.stderr}"
+    assert not (Path(env["VNX_PIDS_DIR"]) / "receipt_processor.pid").exists()
 
     paused_file = Path(env["VNX_STATE_DIR"]) / "PAUSED"
     assert paused_file.exists(), "PAUSED file not created after stale-PID cleanup"
@@ -265,11 +284,8 @@ def test_resume_removes_paused_marker(tmp_path: Path):
     if result.returncode == 0:
         assert not paused_file.exists(), "PAUSED marker not removed after resume"
     else:
-        # If it failed because scripts aren't present, verify the marker was
-        # removed (it is removed before starting daemons in cmd_resume).
-        # Actually in the implementation, marker is removed AFTER daemons start.
-        # If dispatcher_supervisor.sh or dispatcher_minimal.sh is missing, resume fails.
-        # With VNX_HOME pointing to VNX_ROOT, the scripts DO exist, so expect exit 0.
+        # The marker is removed AFTER the receipt processor starts; with
+        # VNX_SKIP_DAEMON_SPAWN=1 nothing is spawned, so expect exit 0.
         pytest.fail(f"resume failed unexpectedly\n{result.stderr}")
 
 
@@ -312,16 +328,15 @@ def test_pause_then_resume_round_trip(tmp_path: Path):
     paused_file = Path(env["VNX_STATE_DIR"]) / "PAUSED"
     pids_dir = env["VNX_PIDS_DIR"]
 
-    proc = _spawn_dummy_process()
-    _write_pid_file(pids_dir, "dispatcher", proc.pid)
+    pid = _spawn_orphan()
+    _write_pid_file(pids_dir, "receipt_processor", pid)
 
     try:
         r_pause = _run_cmd("pause", env)
         assert r_pause.returncode == 0, f"pause failed\n{r_pause.stderr}"
         assert paused_file.exists(), "PAUSED file missing after pause"
 
-        proc.wait(timeout=15)
-        assert not _is_running(proc.pid), "dispatcher not stopped after pause"
+        assert _gone_within(pid), "receipt_processor not stopped after pause"
 
         r_resume = _run_cmd("resume", env)
         assert r_resume.returncode == 0, f"resume failed\n{r_resume.stderr}"
@@ -340,11 +355,7 @@ def test_pause_then_resume_round_trip(tmp_path: Path):
         assert paused_idx < resumed_idx, "service_paused must precede service_resumed"
 
     finally:
-        try:
-            proc.kill()
-            proc.wait(timeout=3)
-        except Exception as e:
-            logger.warning('cleanup failed: %s', e)
+        _kill_quietly(pid)
 
 
 def test_lifecycle_events_are_valid_ndjson(tmp_path: Path):
@@ -374,3 +385,139 @@ def test_lifecycle_events_are_valid_ndjson(tmp_path: Path):
         assert not missing, f"Event {i} missing fields {missing}: {event}"
         assert event["event_type"] in {"service_paused", "service_resumed"}, \
             f"Unknown event_type in event {i}: {event['event_type']}"
+
+
+# ---------------------------------------------------------------------------
+# Test 7: C8b — only the receipt processor; `vnx jump` is gone
+# ---------------------------------------------------------------------------
+
+_STUB = """#!/usr/bin/env bash
+touch "$(dirname "$0")/$(basename "$0" .sh).ran"
+exec sleep 30
+"""
+_LEFT_ALONE = ("dispatcher_supervisor.sh", "dispatcher_minimal.sh",
+               "queue_popup_watcher.sh", "queue_auto_accept.sh")
+
+
+def _stub_home(tmp_path: Path) -> Path:
+    """A VNX_HOME whose scripts are stubs that record they ran: the process calls of
+    resume are replaced, so nothing real is spawned. No bin/vnx in it: the old queue leg
+    read the popup key through "$VNX_HOME/bin/vnx config get" and stopped without it."""
+    home = tmp_path / "vnx_home"
+    scripts = home / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("receipt_processor_supervisor.sh",) + _LEFT_ALONE:
+        (scripts / name).write_text(_STUB)
+    return home
+
+
+def _kill_ran_stubs(output: str) -> None:
+    for line in output.splitlines():
+        if "started (PID: " in line:
+            _kill_quietly(int(line.rsplit("PID: ", 1)[1].rstrip(").").strip()))
+
+
+def test_resume_starts_only_the_receipt_processor(tmp_path: Path):
+    env = _make_dirs(tmp_path)
+    env.pop("VNX_SKIP_DAEMON_SPAWN")
+    env["VNX_DISPATCH_ID"] = "test-c8b-resume"
+    home = _stub_home(tmp_path)
+    env["VNX_HOME"] = str(home)
+    paused_file = Path(env["VNX_STATE_DIR"]) / "PAUSED"
+    paused_file.write_text('{"paused_at":"2026-01-01T00:00:00Z","by_dispatch_id":"t","reason":"t"}\n')
+
+    # nohup is replaced by a plain call: the stub is the process call under test,
+    # and detaching from a console is not what this test measures.
+    result = _run_cmd("resume", env, prelude='nohup() { "$@"; }')
+    try:
+        assert result.returncode == 0, result.stdout + result.stderr
+        ran = home / "scripts" / "receipt_processor_supervisor.ran"
+        for _ in range(50):
+            if ran.exists():
+                break
+            subprocess.run(["sleep", "0.1"], check=True)
+        assert ran.exists(), "resume did not start the receipt processor"
+        for name in _LEFT_ALONE:
+            assert not (home / "scripts" / name.replace(".sh", ".ran")).exists(), name
+        assert not paused_file.exists()
+        assert "dispatcher" not in result.stdout + result.stderr
+        assert "queue" not in result.stdout + result.stderr
+    finally:
+        _kill_ran_stubs(result.stdout)
+
+
+def test_resume_without_a_receipt_processor_script_fails_and_keeps_the_marker(tmp_path: Path):
+    env = _make_dirs(tmp_path)
+    env.pop("VNX_SKIP_DAEMON_SPAWN")
+    home = tmp_path / "empty_home"
+    (home / "scripts").mkdir(parents=True)
+    env["VNX_HOME"] = str(home)
+    paused_file = Path(env["VNX_STATE_DIR"]) / "PAUSED"
+    paused_file.write_text('{"paused_at":"2026-01-01T00:00:00Z","by_dispatch_id":"t","reason":"t"}\n')
+
+    result = _run_cmd("resume", env)
+    assert result.returncode == 1
+    assert "receipt_processor" in result.stderr
+    assert paused_file.exists(), "PAUSED marker must stay when nothing was started"
+
+
+def test_pause_leaves_dispatcher_and_queue_watcher_alone(tmp_path: Path):
+    env = _make_dirs(tmp_path)
+    pids_dir = env["VNX_PIDS_DIR"]
+    pids = {name: _spawn_orphan() for name in ("receipt_processor", "dispatcher", "queue_watcher")}
+    for name, pid in pids.items():
+        _write_pid_file(pids_dir, name, pid)
+    try:
+        result = _run_cmd("pause", env)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert _gone_within(pids["receipt_processor"])
+        assert _is_running(pids["dispatcher"])
+        assert _is_running(pids["queue_watcher"])
+        assert (Path(pids_dir) / "dispatcher.pid").exists()
+        assert (Path(pids_dir) / "queue_watcher.pid").exists()
+    finally:
+        for pid in pids.values():
+            _kill_quietly(pid)
+
+
+def test_pause_keeps_marker_unwritten_when_the_receipt_processor_survives(tmp_path: Path):
+    """A failed stop stays visible: kill is stubbed to do nothing, so the process lives."""
+    env = _make_dirs(tmp_path)
+    proc = _spawn_dummy_process()
+    _write_pid_file(env["VNX_PIDS_DIR"], "receipt_processor", proc.pid)
+    exports = "\n".join(f'export {k}="{v}"' for k, v in env.items())
+    script = f"""
+{exports}
+log() {{ echo "[log] $*"; }}
+err() {{ echo "[err] $*" >&2; }}
+sleep() {{ :; }}
+source "{PAUSE_SH}"
+kill() {{ if [ "$1" = "-0" ]; then command kill "$@"; return $?; fi; return 0; }}
+cmd_pause
+"""
+    try:
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
+        assert result.returncode == 1
+        assert "receipt_processor could not be stopped" in result.stderr
+        assert not (Path(env["VNX_STATE_DIR"]) / "PAUSED").exists()
+    finally:
+        proc.kill()
+        proc.wait(timeout=3)
+
+
+def test_vnx_jump_is_an_unknown_command(tmp_path: Path):
+    data = tmp_path / ".vnx-data"
+    (data / "state").mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_")}
+    env.update({
+        "VNX_DATA_DIR": str(data), "VNX_DATA_DIR_EXPLICIT": "1",
+        "VNX_STATE_DIR": str(data / "state"),
+        "VNX_DATA_HOME": str(tmp_path / "_vnx_account_home"),
+        "VNX_PROJECT_ID": "c8b-test",
+    })
+    result = subprocess.run(
+        ["bash", str(VNX_ROOT / "bin" / "vnx"), "jump", "T1"],
+        capture_output=True, text=True, env=env, cwd=str(VNX_ROOT), timeout=60,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Unknown command: jump" in result.stderr
