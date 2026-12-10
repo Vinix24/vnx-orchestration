@@ -2,8 +2,10 @@
 
 Two reports per run under ``<state_dir>/review_calibration/``, each as
 ``<YYYY>-W<ww>.md`` and ``.json``: the last full ISO week before ``now``
-(``final``, never rewritten once its ``.json`` says so) and the week of ``now``
-(``running``, rewritten on every run). The table is the one
+(``final``) and the week of ``now`` (``running``, rewritten on every run). A week
+whose ``.json`` says ``final`` is never rewritten, in either role, and is printed
+as ``null``; a ``.json`` whose status cannot be told writes neither week and
+exits 1. The table is the one
 ``scripts/review_calibration_report.py`` prints. A ledger that cannot be counted
 is never shown as a week with zero rounds: an absent one (a project without
 review rounds) writes nothing and exits 0, an unreadable one writes nothing and
@@ -58,10 +60,13 @@ def _week_report(ledger: Path, project_id: str, moment: datetime, status: str,
 def _is_final(path: Path) -> bool:
     """Whether the week at ``path`` is already final; raises when that cannot be told."""
     try:
-        text = path.read_text(encoding="utf-8")
+        document = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        if path.is_symlink():
+            raise ValueError(f"{path} is a dangling symlink; not overwriting it") from None
         return False
-    document = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{path} cannot be parsed ({exc}); not overwriting it") from exc
     status = document.get("status") if isinstance(document, dict) else None
     if status not in ("final", "running"):
         raise ValueError(f"{path} has no known status ({status!r}); not overwriting it")
@@ -86,13 +91,15 @@ def _write(directory: Path, report: dict[str, Any]) -> Path:
 
 
 def _write_weeks(directory: Path, final: dict[str, Any], running: dict[str, Any]) -> dict[str, Any]:
-    """Check and write under one lock, so a manual run cannot rewrite a final week."""
+    """Check both weeks, then write, under one lock; a final week is kept (``None``)."""
     directory.mkdir(parents=True, exist_ok=True)
     with open(directory / ".lock", "a", encoding="utf-8") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        done = _is_final(directory / f"{final['iso_week']}.json")
-        final_path = None if done else str(_write(directory, final))
-        return {"final": final_path, "running": str(_write(directory, running))}
+        reports = {"final": final, "running": running}
+        kept = {role: _is_final(directory / f"{report['iso_week']}.json")
+                for role, report in reports.items()}
+        return {role: None if kept[role] else str(_write(directory, report))
+                for role, report in reports.items()}
 
 
 def run(args: Any) -> int:

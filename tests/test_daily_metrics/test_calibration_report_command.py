@@ -99,6 +99,50 @@ def test_unreadable_existing_final_is_not_overwritten(command, tmp_path, capsys,
     assert "not written" in capsys.readouterr().err
 
 
+def _snapshot(directory: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in directory.iterdir() if p.name != ".lock"}
+
+
+def test_earlier_now_keeps_a_final_week(command, tmp_path, capsys):
+    _seed(tmp_path)
+    _run(command, tmp_path, NOW.replace(day=17))
+    out = tmp_path / "state" / "review_calibration"
+    frozen = {name: (out / name).read_bytes() for name in (f"{RUNNING}.md", f"{RUNNING}.json")}
+    capsys.readouterr()
+    assert _run(command, tmp_path) == 0
+    assert json.loads(capsys.readouterr().out) == {"calibration_report": {
+        "final": str(out / f"{FINAL}.md"), "running": None}}
+    assert {name: (out / name).read_bytes() for name in frozen} == frozen
+    assert json.loads((out / f"{RUNNING}.json").read_text())["status"] == "final"
+
+
+@pytest.mark.parametrize("content", [
+    b"{not json", b'{"status": "draft"}', b"{}", b"[]", b'{"status": null}', b"\xff\xfe"])
+def test_unknown_running_week_writes_neither_week(command, tmp_path, capsys, content):
+    _seed(tmp_path)
+    out = tmp_path / "state" / "review_calibration"
+    out.mkdir(parents=True)
+    (out / f"{RUNNING}.json").write_bytes(content)
+    (out / f"{RUNNING}.md").write_text("earlier")
+    before = _snapshot(out)
+    assert _run(command, tmp_path) == 1
+    assert _snapshot(out) == before
+    assert str(out / f"{RUNNING}.json") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("week", [FINAL, RUNNING])
+def test_dangling_symlink_week_writes_neither_week(command, tmp_path, capsys, week):
+    _seed(tmp_path)
+    out = tmp_path / "state" / "review_calibration"
+    out.mkdir(parents=True)
+    target = out / f"{week}.json"
+    target.symlink_to(tmp_path / "gone.json")
+    assert _run(command, tmp_path) == 1
+    assert target.is_symlink()
+    assert sorted(p.name for p in out.iterdir()) == [".lock", target.name]
+    assert str(target) in capsys.readouterr().err
+
+
 def test_absent_ledger_is_not_a_failure_and_writes_nothing(command, tmp_path, capsys):
     assert _run(command, tmp_path) == 0
     ledger = tmp_path / "state" / "review_gates" / "rounds.ndjson"
