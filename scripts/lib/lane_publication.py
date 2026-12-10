@@ -37,6 +37,9 @@ from typing import Optional
 import secret_patterns
 from gh_pr_ensure import ensure_pr
 
+LANE_PATHS = ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_commit"),
+              (".vnx/inputs", "inputs_in_commit"))
+_SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 PUSH_TIMEOUT_S = 120
 REPORT_SUBDIR = (".vnx", "report")
@@ -62,23 +65,52 @@ class PublishOutcome:
     pre_push_lines: "tuple[str, ...]" = ()  # the red lines, masked and capped
 
 
-def _git(*args: str, cwd: "Path | str", timeout: int = 30) -> "subprocess.CompletedProcess[str]":
+def _git(*args: str, cwd: "Path | str", timeout: int = 30,
+         env: "Optional[dict]" = None) -> "subprocess.CompletedProcess[str]":
     # --no-replace-objects: a worker-writable refs/replace/* must not change what the lane
     # inspects; the inspected tree has to be the tree that gets published.
     return subprocess.run(["git", "--no-replace-objects", *args], cwd=str(cwd),
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
 
 
 def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
     """Reason code if the pinned commit's tree holds lane-owned paths, else None."""
-    for path, reason in ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_commit"),
-                         (".vnx/inputs", "inputs_in_commit")):
+    for path, reason in LANE_PATHS:
         proc = _git("ls-tree", "-r", "--name-only", sha, "--", path, cwd=wt_path)
         if proc.returncode != 0:
             return "pinned_tree_unreadable"  # fail closed: cannot prove the tree is clean
         if proc.stdout.strip():
             return reason
     return None
+
+
+def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str) -> "tuple[Optional[str], str]":
+    """``(reason, detail)`` if a commit in ``base_sha..sha`` touches a lane-owned path, else ``(None, "")``.
+
+    Every commit is listed on its own, so a file added and removed again is still found. Git runs
+    in the trusted bare repo without the commit-graph: grafts, a shallow file or config that the
+    builder can write in the common dir must not hide a commit that the push would send.
+    """
+    unknown = "pushed_range_unknown"
+    if not base_sha or not _SHA_RE.fullmatch(base_sha):
+        return unknown, f"base sha missing or malformed: {base_sha!r}"
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            return unknown, error
+        graph_off = ("-c", "core.commitGraph=false")
+        ancestor = _git(*graph_off, "merge-base", "--is-ancestor", base_sha, sha, cwd=tmp, env=env)
+        if ancestor.returncode != 0:
+            return unknown, f"base {base_sha} is not a proven ancestor (rc={ancestor.returncode})"
+        log = _git(*graph_off, "log", "--diff-merges=separate", "--no-renames", "--no-show-signature",
+                   "--format=", "--name-only", "-z", f"{base_sha}..{sha}", "--", cwd=tmp, env=env)
+    if log.returncode != 0:
+        return unknown, f"git log rc={log.returncode}: {log.stderr.strip()[:400]}"
+    touched = [name.lstrip("\n") for name in log.stdout.split("\0")]
+    for path, reason in LANE_PATHS:
+        for name in touched:
+            if name == path or name.startswith(f"{path}/"):
+                return reason, f"a pushed commit touches {name}"
+    return None, ""
 
 
 def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tuple[str, ...]]":
@@ -216,13 +248,15 @@ def _publish(
 ) -> PublishOutcome:
     head = _git("rev-parse", "HEAD", cwd=wt_path)
     sha = head.stdout.strip()
-    if head.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+    if head.returncode != 0 or not _SHA_RE.fullmatch(sha):
         return PublishOutcome(False, "pinned_head_unreadable")
     if sha == base_sha:
         return PublishOutcome(True, sha=sha, detail="nothing_to_publish")
-    reason = check_pinned_tree(wt_path, sha)
+    reason, why = check_pinned_tree(wt_path, sha), ""
+    if not reason:
+        reason, why = check_pushed_range(wt_path, base_sha, sha)
     if reason:
-        return PublishOutcome(False, reason, sha=sha)
+        return PublishOutcome(False, reason, sha=sha, detail=why)
     pre, red_lines = pre_push_state(wt_path, dispatch_id, sha)
     if pre == "red":
         return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
