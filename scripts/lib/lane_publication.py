@@ -232,20 +232,55 @@ def _pr_text(dispatch_id: str, wt_path: Path, sha: str) -> "tuple[str, str, str]
     return subject, (f"{body}\n\n{footer}" if body else footer), ""
 
 
-def _added_by_file(patch: str) -> "dict[str, list[str]]":
-    """``{path: added lines}`` of a ``git log --patch`` output. Split on LF only: a CR stays content."""
-    added: "dict[str, list[str]]" = {}
-    path, in_hunk = "", False
+def _added_lines(patch: str) -> "list[str]":
+    """Added lines of one file's patch. Split on LF only: a CR stays content."""
+    added: "list[str]" = []
+    in_hunk = False
     for line in patch.split("\n"):
         if line.startswith("diff --git "):
-            # Also names a file without hunks (empty, mode change), so its name is checked.
-            path, in_hunk = line.rpartition(" b/")[2].rstrip('"'), False
-            added.setdefault(path, [])
+            in_hunk = False
         elif line.startswith("@@"):
             in_hunk = True
         elif in_hunk and line.startswith("+"):
-            added[path].append(line[1:])
+            added.append(line[1:])
     return added
+
+
+def _pushed_log(env: dict, tmp: str, rev_range: str, args: "list[str]",
+                paths: "tuple[str, ...]" = ()) -> Optional[bytes]:
+    """stdout of ``git log <args> <rev_range> -- <paths>`` in the trusted repo; None when git fails."""
+    cmd = ["git", "--no-replace-objects", "--literal-pathspecs", "-c", "core.commitGraph=false",
+           "log", "--no-show-signature", *args, rev_range, "--", *paths]
+    proc = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, timeout=60)
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _pushed_texts(env: dict, tmp: str, rev_range: str) -> "tuple[list[tuple[str, str]], str]":
+    """``([(place, text)], error)``: commit messages, every touched file name and its added lines.
+
+    Names come NUL-delimited from git, never from a patch header, and each file's lines are read
+    with its own literal pathspec. ``--full-history --sparse`` keeps history simplification from
+    dropping a side branch. A listed name without a diff is an error.
+    """
+    messages = _pushed_log(env, tmp, rev_range, ["--format=%an <%ae>%n%cn <%ce>%n%B"])
+    per_commit = ["--format=", "--diff-merges=separate", "--no-renames"]
+    names = _pushed_log(env, tmp, rev_range, [*per_commit, "--name-only", "-z"])
+    if messages is None or names is None:
+        return [], "git log failed"
+    texts = [("commit_message", messages.decode("utf-8", "replace"))]
+    for raw in dict.fromkeys(filter(None, names.split(b"\0"))):
+        path = raw.decode("utf-8", "replace")
+        label = "<path withheld>" if secret_patterns.find(path) else path
+        texts.append((label, path))
+        if path.lower().endswith(BINARY_SUFFIXES):
+            continue
+        patch = _pushed_log(env, tmp, rev_range, [
+            *per_commit, "--full-history", "--sparse", "--patch", "--text", "--no-textconv", "--no-ext-diff",
+            "--no-color", "--submodule=short"], (os.fsdecode(raw),))
+        if not patch:
+            return [], f"no diff for {label!r}"
+        texts.append((label, "\n".join(_added_lines(patch.decode("utf-8", "replace")))))
+    return texts, ""
 
 
 def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
@@ -256,27 +291,13 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
     still pushed, and so is every commit message. The detail holds places and pattern names,
     never a value. A git read that fails is a refusal, not a clean result.
     """
-    texts = [("pr_title", title), ("pr_body", body)]
     with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
         if error:
             return "secret_scan_failed", error
-        log = ["git", "--no-replace-objects", "-c", "core.commitGraph=false", "-c", "core.quotePath=false",
-               "log", "--no-show-signature"]
-        outputs = []
-        for args in (["--format=%an <%ae>%n%cn <%ce>%n%B"],
-                     ["--format=", "--patch", "--diff-merges=separate", "--no-renames", "--text", "--no-textconv",
-                      "--no-ext-diff", "--no-color", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/"]):
-            proc = subprocess.run([*log, *args, f"{base_sha}..{sha}", "--"], cwd=tmp, env=env,
-                                  capture_output=True, timeout=60)
-            if proc.returncode != 0:
-                return "secret_scan_failed", f"git log rc={proc.returncode}"
-            outputs.append(proc.stdout.decode("utf-8", "replace"))
-    texts.append(("commit_message", outputs[0]))
-    for path, lines in _added_by_file(outputs[1]).items():
-        label = "<path withheld>" if secret_patterns.find(path) else path
-        texts.append((label, path))
-        if not path.lower().endswith(BINARY_SUFFIXES):
-            texts.append((label, "\n".join(lines)))
+        pushed, error = _pushed_texts(env, tmp, f"{base_sha}..{sha}")
+    if error:
+        return "secret_scan_failed", error
+    texts = [("pr_title", title), ("pr_body", body), *pushed]
     hits = dict.fromkeys(f"{where}: {name}" for where, text in texts for name in secret_patterns.find(text))
     return ("secret_in_publication", "; ".join(hits)) if hits else (None, "")
 

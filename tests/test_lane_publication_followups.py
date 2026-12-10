@@ -205,6 +205,7 @@ CANARY = "ghp_" + "Ca7" * 10  # built at runtime, so this file holds no matching
 
 def commit_files(env, files, message="work"):
     for name, content in files.items():
+        (env["wt"] / name).parent.mkdir(parents=True, exist_ok=True)
         (env["wt"] / name).write_bytes(content if isinstance(content, bytes) else content.encode())
     git(env["wt"], "add", "-A")
     git(env["wt"], "commit", "-q", "--allow-empty", "-m", message)
@@ -306,3 +307,56 @@ def test_a_long_unbroken_line_is_checked_in_linear_time(env):
     with patch("lane_publication.ensure_pr", side_effect=ok_pr):
         assert publish(env).ok
     assert time.monotonic() - started < 30
+
+
+@pytest.mark.parametrize("name", [CANARY + " b/clean.txt", f'q\n"é {CANARY}.txt', CANARY + " b/img.png"],
+                         ids=["space-b-slash", "newline-quote-non-ascii", "binary-suffix"])
+def test_the_whole_file_name_is_checked(env, name):
+    commit_files(env, {name: ""})
+    assert refused(env).detail == "<path withheld>: github_token"
+
+
+@pytest.mark.parametrize("name", ['\nlead "é".py', "x b/y.py", ":(glob)*.py"])
+def test_added_lines_of_an_awkward_name_are_checked(env, name):
+    commit_files(env, {name: CANARY})
+    assert refused(env).detail == f"{name}: github_token"
+
+
+@pytest.mark.parametrize("old,new", [("clean.txt", f"{CANARY}.txt"), (f"{CANARY}.txt", "clean.txt")],
+                         ids=["new-name", "old-name"])
+def test_a_rename_with_the_secret_in_either_name_is_refused(env, old, new):
+    (env["repo"] / old).write_text("same")
+    git(env["repo"], "add", old), git(env["repo"], "commit", "-qm", "already on base")
+    env["base"] = git(env["repo"], "rev-parse", "HEAD")
+    git(env["wt"], "reset", "-q", "--hard", env["base"])
+    git(env["wt"], "mv", old, new)
+    git(env["wt"], "commit", "-qm", "rename")
+    assert refused(env).detail == "<path withheld>: github_token"
+
+
+def test_secret_added_and_removed_on_a_merged_side_branch_is_refused(env):
+    start = git(env["wt"], "rev-parse", "--abbrev-ref", "HEAD")
+    git(env["wt"], "checkout", "-qb", "side")
+    commit_files(env, {"s.py": CANARY})
+    git(env["wt"], "rm", "-q", "s.py"), git(env["wt"], "commit", "-qm", "remove")
+    git(env["wt"], "checkout", "-q", start)
+    commit_files(env, {"m.py": "clean"})
+    git(env["wt"], "merge", "-q", "--no-ff", "-m", "merge", "side")
+    assert refused(env).detail == "s.py: github_token"
+
+
+@pytest.mark.parametrize("flag,code", [("--name-only", 128), ("--patch", 0)],
+                         ids=["name-list-fails", "listed-name-without-a-diff"])
+def test_an_unusable_git_read_refuses_the_publication(env, flag, code):
+    real = subprocess.run
+
+    def broken(cmd, **kw):
+        if flag in cmd and "--no-show-signature" in cmd:  # only the secret check's own git log
+            return subprocess.CompletedProcess(cmd, code, b"", b"")
+        return real(cmd, **kw)
+
+    with patch("lane_publication.check_pushed_range", return_value=(None, "")), \
+         patch("lane_publication.subprocess.run", side_effect=broken), \
+         patch("lane_publication.trusted_push") as push:
+        out = publish(env)
+    assert not out.ok and out.reason == "secret_scan_failed" and push.call_count == 0
