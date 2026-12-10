@@ -96,7 +96,20 @@ def fx(tmp_path, monkeypatch) -> Fixture:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
+    # The guard records every removal decision in the receipt ledger before it removes.
+    # With VNX_STATE_DIR unset that writer resolves to the checkout that runs the tests:
+    # the operator's real ledger, which a sandboxed builder may not write.
+    monkeypatch.setenv("VNX_STATE_DIR", str(home / ".vnx-data" / "alpha" / "state"))
     return Fixture(tmp_path)
+
+
+def recorded_removals(home: Path, wt: Path) -> list[dict]:
+    """The removal decisions for *wt* in the temporary receipt ledger."""
+    ledger = home / ".vnx-data" / "alpha" / "state" / "t0_receipts.ndjson"
+    if not ledger.exists():
+        return []
+    records = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+    return [r for r in records if r.get("event_type") == "state_mutation" and r.get("file") == str(wt)]
 
 
 def stub_prs(monkeypatch, entries) -> None:
@@ -372,6 +385,7 @@ class TestRemovalBindsTheEvaluatedHead:
         assert result.reason == "removed"
         assert not wt.path.exists()
         assert not fx.branch_exists("dispatch/x")
+        assert [r["trigger"] for r in recorded_removals(Path.home(), wt.path)] == ["worktree_remove:x"]
 
 
 class TestSafety:
@@ -422,7 +436,11 @@ class TestSafety:
         git(fx.repo, "merge", "-q", "--no-ff", "-m", "merge", "dispatch/x")
         git(fx.repo, "push", "-q", "origin", "main")
         git(fx.repo, "fetch", "-q", "origin")
+        # The member snapshot runs `ps`, which a sandbox refuses: nothing would be recorded
+        # and there would be no holder for the guard to be unsure about.
+        monkeypatch.setattr(registry, "_snapshot_group_members", lambda pgid: [os.getpid()])
         registry.record_dispatch_pgids("x", [os.getpgid(0)], repo_root=fx.repo)
+        assert registry.load_dispatch_pgids("x", repo_root=fx.repo) == [os.getpgid(0)]
 
         def _denied(pid):
             raise PermissionError(f"not allowed to inspect {pid}")
@@ -571,6 +589,7 @@ class TestAGuardedRefusalKeepsTheLock:
         assert result.reason == "removed"
         assert not wt.path.exists()
         assert not fx.branch_exists("dispatch/x")
+        assert [r["trigger"] for r in recorded_removals(Path.home(), wt.path)] == ["worktree_remove:x"]
 
 
 class TestArchiveCompressionSweep:
