@@ -4768,6 +4768,8 @@ def cmd_deliverable_retarget(args: argparse.Namespace) -> int:
 WITHDRAWN_EVENT = "deliverable_withdrawn"
 WITHDRAWN_STATE = "withdrawn"
 _WITHDRAW_SCHEMA_VERSION = 36  # migration 0036: the view and the state CHECK know withdrawn
+# Not dead_letter: that one closes only behind a T0 reject (OI-2803).
+_WITHDRAWABLE_STATES = ("proposed", "ready", "failed_delivery", "timed_out")
 
 
 class _WithdrawRefused(Exception):
@@ -4789,8 +4791,9 @@ def _withdraw_check(conn: sqlite3.Connection, project_id: str, dispatch_id: str)
     ref = (row["output_ref"] or "").strip() if "output_ref" in row.keys() else ""
     if not ref or not _is_deliverable_row(row["metadata_json"]):
         raise _WithdrawRefused(f"{dispatch_id!r} is not a deliverable (no output_ref, or not marked as one)")
-    if row["state"] not in ("proposed", "ready"):
-        why = "it has delivery evidence" if row["state"] == "completed" else "only proposed or ready can be withdrawn"
+    if row["state"] not in _WITHDRAWABLE_STATES:
+        why = "it has delivery evidence" if row["state"] == "completed" else \
+            "only proposed, ready, failed_delivery or timed_out can be withdrawn"
         raise _WithdrawRefused(f"{dispatch_id!r} has state {row['state']!r}: {why}")
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version < _WITHDRAW_SCHEMA_VERSION:
@@ -4834,8 +4837,10 @@ def _withdraw_write(conn: sqlite3.Connection, project_id: str, dispatch_id: str,
 
 
 def cmd_deliverable_withdraw(args: argparse.Namespace) -> int:
-    """End a proposed/ready deliverable that will not be built: ``withdrawn``, with one event (ADR-049).
+    """End a deliverable this row will not deliver: ``withdrawn``, with one event (ADR-049).
 
+    Takes ``proposed``, ``ready``, ``failed_delivery`` and ``timed_out``; the event's
+    ``prior_state`` tells a withdrawn failed delivery from a withdrawn plan item.
     Same order and exits as ``retarget``: every check (a refusal is exit 2, nothing written), the
     ``state_mutation`` receipt, then the compare-and-swap with its ``deliverable_withdrawn`` event.
     """
@@ -7038,7 +7043,7 @@ def _add_deliverable_dependency_parsers(dlv_sub: Any, common: Any) -> None:
 
 
 def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
-    """``deliverable retarget`` and ``withdraw``: move, or end, a deliverable that has not started."""
+    """``deliverable retarget`` and ``withdraw``: move a deliverable, or end it without delivery."""
     p = dlv_sub.add_parser("retarget", help="move a proposed/ready deliverable to another track")
     common(p)
     p.add_argument("dispatch_id")
@@ -7046,10 +7051,10 @@ def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
     p.add_argument("--reason", required=True, help="why it moves (REQUIRED, in the audit event)")
     p.add_argument("--include-parked", action="store_true", dest="include_parked", help="allow a parked target")
     p.set_defaults(func=cmd_deliverable_retarget)
-    p = dlv_sub.add_parser("withdraw", help="end a proposed/ready deliverable that will not be built")
+    p = dlv_sub.add_parser("withdraw", help="end a proposed/ready/failed_delivery/timed_out deliverable")
     common(p)
     p.add_argument("dispatch_id")
-    p.add_argument("--reason", required=True, help="why it is not built (REQUIRED, in the audit event)")
+    p.add_argument("--reason", required=True, help="why it ends here (REQUIRED, in the audit event)")
     p.set_defaults(func=cmd_deliverable_withdraw)
 
 
