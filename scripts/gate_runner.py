@@ -194,6 +194,68 @@ _WORKTREE_TOKEN_RE = re.compile(r"@@VNX_GATE_WORKTREE_[0-9a-f]{16}@@")
 _TESTS_BLOCK_HEADER = "\n\n## Running the PR's tests\n\n"
 
 
+class _LocalPrDiff(str):
+    """A diff built by :func:`_local_pr_diff`; the type is what names its source."""
+
+
+def _sourced_coverage(diff_text: str, max_chars: int) -> Dict[str, Any]:
+    """``gate_depth.diff_coverage`` plus where the diff came from."""
+    source = (gate_depth.DIFF_SOURCE_LOCAL if isinstance(diff_text, _LocalPrDiff)
+              else gate_depth.DIFF_SOURCE_GH)
+    return {**gate_depth.diff_coverage(diff_text, max_chars), "diff_source": source}
+
+
+def _diff_step(step: str, cmd: List[str]) -> str:
+    """Stdout of one step of the local diff; any failure raises with the step's name."""
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"local PR diff: {step} failed: {exc}") from exc
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"local PR diff: {step} failed (exit {result.returncode}): {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def _pr_base_and_head(pr_number: int) -> Tuple[str, str]:
+    """Base branch name and head sha of the PR, refused unless safe to hand to git.
+
+    A base name with ``:`` would be a refspec that moves a local branch.
+    """
+    step = "gh pr view"
+    raw = _diff_step(step, ["gh", "pr", "view", str(pr_number), "--json", "baseRefName,headRefOid"])
+    try:
+        data = json.loads(raw)
+        base, head = data["baseRefName"], data["headRefOid"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"local PR diff: {step} gave no usable answer: {exc!r}") from exc
+    if not (isinstance(base, str) and re.fullmatch(r"[^-+:\s][^:\s]*", base)
+            and isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head)):
+        raise RuntimeError(f"local PR diff: {step} gave unsafe refs: {base!r}, {head!r}")
+    return base, head
+
+
+def _local_pr_diff(pr_number: int) -> _LocalPrDiff:
+    """The PR diff from git, deleted files as header only (OI-3312). Fetches, never checks out.
+
+    Prefixes and textconv are pinned so git config cannot change the shape the
+    ``diff --git a/ b/`` readers expect.
+    """
+    base, head = _pr_base_and_head(pr_number)
+    _diff_step("git fetch", ["git", "fetch", "origin", base, head])
+    merge_base = _diff_step("git merge-base", ["git", "merge-base", f"origin/{base}", head]).strip()
+    if not merge_base:
+        raise RuntimeError("local PR diff: git merge-base gave no commit")
+    diff = _diff_step("git diff", [
+        "git", "diff", "--irreversible-delete", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--src-prefix=a/", "--dst-prefix=b/", merge_base, head,
+    ])
+    if not diff.strip():
+        raise RuntimeError("local PR diff: git diff gave an empty diff")
+    return _LocalPrDiff(diff)
+
+
 def _valid_worktree_token(token: Any) -> bool:
     return isinstance(token, str) and bool(_WORKTREE_TOKEN_RE.fullmatch(token))
 
@@ -1724,7 +1786,9 @@ class GateRunner:
 
         Uses subprocess.run so tests can patch gate_runner.subprocess.run.
         Raises ValueError when pr_number is missing.
-        Raises RuntimeError when gh pr diff exits non-zero.
+        Raises RuntimeError when gh pr diff exits non-zero. One exception: GitHub's
+        20,000-line refusal (``too_large`` / HTTP 406) builds the diff locally
+        (OI-3312, :func:`_local_pr_diff`), and a failing local step raises too.
         Never returns empty on failure — callers get a loud error, not silent empty.
         """
         if not pr_number:
@@ -1737,6 +1801,8 @@ class GateRunner:
             capture_output=True, text=True, timeout=60,
         )
         if result.returncode != 0:
+            if "too_large" in result.stderr or "HTTP 406" in result.stderr:
+                return _local_pr_diff(pr_number)
             raise RuntimeError(
                 f"gh pr diff {pr_number} failed (exit {result.returncode}): "
                 f"{result.stderr.strip()}"
@@ -1774,7 +1840,7 @@ class GateRunner:
         pr_number = request_payload.get("pr_number")
         diff_content = GateRunner._fetch_gh_pr_diff(pr_number)
         # OI-1851: uncapped, but the record still carries the real size.
-        request_payload["diff_coverage"] = gate_depth.diff_coverage(diff_content, 0)
+        request_payload["diff_coverage"] = _sourced_coverage(diff_content, 0)
         return _assemble_reviewer_prompt(
             str(pr_number), diff_content, _REVIEWER_VERDICT_TEMPLATE,
             interpreter_rule=_run_interpreter(request_payload, None),
@@ -1809,7 +1875,7 @@ class GateRunner:
         pr_number = request_payload.get("pr_number")
         diff_content = GateRunner._fetch_gh_pr_diff(pr_number)
         # OI-1851: uncapped, but the record still carries the real size.
-        request_payload["diff_coverage"] = gate_depth.diff_coverage(diff_content, 0)
+        request_payload["diff_coverage"] = _sourced_coverage(diff_content, 0)
         l3 = build_review_prompt(
             gate_name="reviewer",
             pr=str(pr_number),
@@ -1853,7 +1919,7 @@ class GateRunner:
         diff_content = GateRunner._fetch_gh_pr_diff(pr_number)
         diff_cap = _harness_lane_max_diff_chars(gate)
         # OI-1851: the one place that knows what the lane was handed.
-        request_payload["diff_coverage"] = gate_depth.diff_coverage(diff_content, diff_cap)
+        request_payload["diff_coverage"] = _sourced_coverage(diff_content, diff_cap)
         instruction = (
             f"{default_review_instruction(gate, str(pr_number))}\n\n"
             f"{_HARNESS_LANE_ISOLATION_NOTICE}"
