@@ -10,3 +10,10 @@
 - Use atomic_io.atomic_write_text / atomic_write_json for state files, never "<dest>.tmp"; mark a deliberate silent except or non-atomic write with "# vnx-silent-except: <reason>" / "# vnx-atomic-write: <reason>", not "# noqa".
 - Do not rerun, cancel or act on a GitHub Actions run, and do not run a real codex/claude review against a PR: unit tests only.
 - Never force-add (`git add -f`) a path under `claudedocs/` or any other ignored path; a document meant for the public repository goes to `docs/investigations/`.
+
+## Self-review before you commit (the reviewer's rubric)
+
+{{RISK_CLASSES}}
+
+The reviewer blocks a touched class that has no minimum mechanism, with `missing_risk_class:`; the table detail is in `skills/proportionality/SKILL.md`.
+In your report, under `## Risk classes`, name each class the change touches with its mechanism and the test that proves it, or `none touched`.

@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +16,10 @@ import pytest
 SCRIPTS_LIB = Path(__file__).resolve().parent.parent / "scripts" / "lib"
 sys.path.insert(0, str(SCRIPTS_LIB))
 
+import envelope_prepare
+import proportionality_rubric
+import worker_footer
+from fail_closed_evidence import FailClosedBlockError
 from dispatch_footer import (
     _FOOTER_SENTINEL,
     _DEFAULT_MODE,
@@ -23,6 +29,9 @@ from dispatch_footer import (
     append_dispatch_footer,
     load_footer_template,
 )
+
+RUBRIC_HEADING = "## Self-review before you commit (the reviewer's rubric)"
+SKILL_FILE = SCRIPTS_LIB.parents[1] / "skills" / "proportionality" / "SKILL.md"
 
 
 class TestStripFrontmatter:
@@ -160,3 +169,45 @@ class TestAppendDispatchFooter:
         assert result.count(footer_body) == 1, (
             "Footer body appeared more than once — double-append bug not fixed"
         )
+
+
+def _skill_t_rows() -> list[str]:
+    rows = re.findall(r"^\| (T\d) — ([^|]+) \|", SKILL_FILE.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(rows) == 8
+    return [f"- {code} — {name.strip()}" for code, name in rows]
+
+
+class TestWorkerFooterRubric:
+    def test_build_role_footer_carries_heading_and_every_class(self):
+        result = worker_footer.with_footer("body", "backend-developer", "d-1")
+        assert result.count(RUBRIC_HEADING) == 1
+        for line in _skill_t_rows():
+            assert result.count(line) == 1
+        assert "`missing_risk_class:`" in result
+        assert "`## Risk classes`" in result
+        assert "{{RISK_CLASSES}}" not in result
+
+    @pytest.mark.parametrize("role", ["reviewer", "unknown-role", "", None])
+    def test_non_build_role_gets_neither_footer_nor_block(self, role):
+        assert worker_footer.with_footer("body", role) == "body"
+
+    def test_applied_twice_the_block_appears_once(self):
+        once = worker_footer.with_footer("body", "backend-developer")
+        twice = worker_footer.with_footer(once, "backend-developer")
+        assert twice == once
+        assert twice.count(RUBRIC_HEADING) == 1
+
+    def test_unreadable_skill_file_raises_at_assembly(self, tmp_path, monkeypatch):
+        missing = tmp_path / "SKILL.md"
+        monkeypatch.setattr(proportionality_rubric, "_SKILL_PATH", missing)
+        with pytest.raises(worker_footer.WorkerFooterError, match=re.escape(str(missing))):
+            worker_footer.with_footer("body", "backend-developer")
+
+    def test_lane_prepare_refuses_instead_of_falling_back_to_a_bare_prompt(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(proportionality_rubric, "_SKILL_PATH", tmp_path / "SKILL.md")
+        spec = SimpleNamespace(
+            dispatch_id="d-1", model="sonnet", provider="claude", pr_id=None, skill=None,
+            terminal_id="T1", role="backend-developer", dispatch_paths=[], instruction="do it",
+        )
+        with pytest.raises(FailClosedBlockError, match="proportionality_rubric_unavailable"):
+            envelope_prepare._prepare(spec)
