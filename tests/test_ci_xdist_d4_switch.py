@@ -282,7 +282,10 @@ def test_the_committed_skip_set_names_the_run_it_was_measured_on():
     assert "OI-2589" in header  # the third to fifth keys added after that run
     entries, problems = cxp.read_expected_skips(EXPECTED_SKIPS)
     assert problems == []
-    assert len(entries) == 57
+    assert len(entries) == 60
+    for name in ("never_reads_pid_1_as_dead", "prints_the_same_start_as_ps",
+                 "reads_a_reaped_child_as_dead"):  # S9b: darwin only
+        assert f"tests/test_k4a_dispatch_start_core.py::test_libproc_{name}" in entries
     assert ("tests/test_report_to_receipt_converter.py::TestFailClosedBranchNotOnOrigin"
             "::test_existing_branch_passes_check") in entries
     assert ("tests/test_launchd_interpreter_pin.py"
