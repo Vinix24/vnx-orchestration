@@ -7054,7 +7054,7 @@ def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
     p = dlv_sub.add_parser("withdraw", help="end a proposed/ready/failed_delivery/timed_out deliverable")
     common(p)
     p.add_argument("dispatch_id")
-    p.add_argument("--reason", required=True, help="why it ends here (REQUIRED, in the audit event)")
+    p.add_argument("--reason", required=True, help="why it is not built (REQUIRED, in the audit event)")
     p.set_defaults(func=cmd_deliverable_withdraw)
 
 
