@@ -56,6 +56,7 @@ from provider_spawns.harness_config_dir import (
     harness_config_env,
     require_harness_credential,
     review_scope_kwargs,
+    harness_seat_args,
 )
 
 HARNESS_LANE = "deepseek-harness"
@@ -321,7 +322,7 @@ def spawn_deepseek_harness(
         return missing_key
 
     resolved_model = resolve_harness_model(model)
-
+    cli_args, refused = harness_seat_args(build_harness_cli_args(cwd if cwd is not None else os.getcwd()))
     merged_env, refusal = _prepare_harness_env(resolved_key, extra_env)
     if refusal is not None:
         logger.error("spawn_deepseek_harness: %s; refusing to spawn.", refusal)
@@ -331,7 +332,7 @@ def spawn_deepseek_harness(
             error=f"harness config dir unsafe: {refusal}",
         )
 
-    claude_result = spawn_claude(
+    claude_result = refused or spawn_claude(
         prompt=prompt,
         model=resolved_model,
         dispatch_id=dispatch_id,
@@ -340,7 +341,7 @@ def spawn_deepseek_harness(
         health_monitor=health_monitor,
         on_event=on_event,
         extra_env=merged_env,
-        extra_cli_args=build_harness_cli_args(cwd if cwd is not None else os.getcwd()),
+        extra_cli_args=cli_args,
         cwd=cwd,
         scrub_env_keys=_HARNESS_SCRUB_KEYS,
         base_url_family=provider_switch.DEEPSEEK,

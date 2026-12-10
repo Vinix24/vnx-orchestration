@@ -5,6 +5,7 @@ import dataclasses
 import io
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -18,6 +19,7 @@ import envelope_adapters_claude as eac
 import worker_permissions
 from envelope_types import EnvelopeSpec
 from prompt_assembler import PromptAssembler
+from provider_spawns import deepseek_harness_spawn, glm_harness_spawn, harness_config_dir
 from subprocess_adapter import SubprocessAdapter
 
 
@@ -171,3 +173,97 @@ def test_report_is_collected_before_governance_on_every_outcome(tmp_path: Path, 
                              state_dir=tmp_path, wt_path=wt, project_root=tmp_path, base_ref="main",
                              target_branch="b", target_remote_head=None, skip_pr=True, integrity=None)
     assert at_govern == ["authored report"]
+
+
+# ADR-100 A3: the --bare harness review seats carry the credential deny rules.
+
+
+@pytest.fixture
+def seat_home(tmp_path: Path, monkeypatch) -> Path:
+    """An own HOME and data dir, so no operator file is listed or written."""
+    home = tmp_path / "home"
+    (home / ".config" / "vnx").mkdir(parents=True)
+    (home / ".config" / "vnx" / "some-service.env").write_text("")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("VNX_PROVIDER_ENV_FILE", str(home / "provider.env"))
+    for name in ("CLAUDE_CONFIG_DIR", "VNX_PRIVATE_NAMES_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    return home
+
+
+def _seat(lane_name: str, worktree: Path):
+    """Run one review seat down to Popen; return (spawn result, claude argv or None)."""
+    lane = glm_harness_spawn if lane_name == "glm" else deepseek_harness_spawn
+    spawn = getattr(lane, f"spawn_{lane.__name__.rsplit('.', 1)[-1].removesuffix('_spawn')}")
+    argv = []
+    real_popen = subprocess.Popen
+
+    def fake_popen(cmd, **kwargs):
+        if Path(str(cmd[0])).name != "claude":
+            return real_popen(cmd, **kwargs)
+        argv.extend(cmd)
+        proc = MagicMock(pid=4242, returncode=0, stdout=io.BytesIO(b""))
+        proc.poll.return_value = 0
+        return proc
+
+    with patch("subprocess_adapter.subprocess.Popen", side_effect=fake_popen), \
+            patch("subprocess_adapter.os.setsid", create=True), \
+            patch.object(glm_harness_spawn, "_proxy_reachable", return_value=True), \
+            patch.object(SubprocessAdapter, "_get_event_store", lambda self: None), \
+            patch.object(SubprocessAdapter, "read_events_with_timeout", lambda self, t, **k: iter([])):
+        result = spawn(prompt="review", model=None, dispatch_id=f"seat-{lane_name}", terminal_id="T1",
+                       cwd=worktree, extra_env={"VNX_WORKER_ROLE": "review-gate"})
+    return result, argv or None
+
+
+def _flag_entries(argv, flag: str):
+    return [entry for a, value in zip(argv, argv[1:]) if a == flag for entry in value.split(",")]
+
+
+@pytest.mark.parametrize("lane_name", ["deepseek", "glm"])
+def test_harness_seat_argv_carries_the_exact_credential_deny_rules(seat_home, worktree, lane_name) -> None:
+    _, argv = _seat(lane_name, worktree)
+    paths = claude_sandbox.deny_read_paths()
+    assert str(seat_home / ".ssh") in paths and str(seat_home / ".config" / "vnx" / "some-service.env") in paths
+    expected = {f"{tool}(/{p}{suffix})" for p in paths for tool in ("Read", "Grep", "Glob") for suffix in ("", "/**")}
+    denied = _flag_entries(argv, "--disallowedTools")
+    assert {r for r in denied if r.startswith(("Read(", "Grep(", "Glob("))} == expected
+    assert {"Bash(git stash:*)", "mcp__*"} <= set(denied)
+    assert "--bare" in argv and "--settings" not in argv
+
+
+@pytest.mark.parametrize("lane_name", ["deepseek", "glm"])
+def test_harness_seat_tool_set_is_exact(seat_home, worktree, lane_name) -> None:
+    _, argv = _seat(lane_name, worktree)
+    for flag in ("--tools", "--allowedTools"):
+        assert sorted(_flag_entries(argv, flag)) == ["Glob", "Grep", "Read"]
+    assert set(claude_sandbox.SEAT_READ_TOOLS) == {"Read", "Grep", "Glob"}
+
+
+@pytest.mark.parametrize("lane_name", ["deepseek", "glm"])
+@pytest.mark.parametrize("keep", [0, -1], ids=["no-rules", "one-rule-short"])
+def test_harness_seat_without_the_rules_is_refused(seat_home, worktree, lane_name, keep) -> None:
+    real = harness_config_dir._with_seat_deny_rules
+    broken = lambda args, rules: real(args, rules[:keep]) if keep else list(args)
+    with patch.object(harness_config_dir, "_with_seat_deny_rules", broken):
+        result, argv = _seat(lane_name, worktree)
+    assert argv is None
+    assert result.returncode == 1 and result.spawn_refused == "lane_unsandboxed"
+    assert result.error.startswith("lane_unsandboxed: harness seat argv lacks")
+
+
+@pytest.mark.parametrize("failure", [claude_sandbox.LaneUnsandboxed("lane_unsandboxed: cannot list"),
+                                     PermissionError("denied")], ids=["unlisted", "os-error"])
+def test_harness_seat_is_refused_when_the_path_list_cannot_be_read(seat_home, worktree, failure) -> None:
+    with patch.object(claude_sandbox, "deny_read_paths", side_effect=failure):
+        result, argv = _seat("deepseek", worktree)
+    assert argv is None
+    assert result.spawn_refused == "lane_unsandboxed" and "lane_unsandboxed" in result.error
+
+
+def test_an_empty_rule_list_never_passes_the_seat_check() -> None:
+    with pytest.raises(claude_sandbox.LaneUnsandboxed):
+        harness_config_dir.require_seat_deny_rules(["--disallowedTools", "mcp__*"], [])

@@ -20,6 +20,7 @@ from load_deepseek_key import provider_env_file_path
 
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
 _FIXED_ENV_DENY = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY",
                    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ZAI_API_KEY", "GLM_API_KEY",
                    "VNX_APP_PRIVATE_KEY", "VNX_APP_PRIVATE_KEY_PATH", "GITHUB_APP_PRIVATE_KEY",
@@ -158,12 +159,22 @@ def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path]
         "filesystem": {"denyRead": denied, "allowWrite": sorted(set(writable))},
         "network": {"allowedDomains": []},
     }}
-    # Exact path and descendants: covers a file (~/.claude.json) and a path not created yet.
-    # Claude Code reads one leading slash as project-relative; an absolute path needs two. Edit rules
-    # cover every file-editing tool, Write(...) rules are ignored (OI-3146).
-    rules = [f"{tool}(/{p}{suffix})" for p in denied for tool in ("Read", "Edit")
-             for suffix in ("", "/**")]
-    return Sandbox(settings=settings, deny_rules=rules)
+    # Edit rules cover every file-editing tool, Write(...) rules are ignored (OI-3146).
+    return Sandbox(settings=settings, deny_rules=_path_rules(("Read", "Edit"), denied))
+
+
+def _path_rules(tools: Sequence[str], paths: Sequence[str]) -> List[str]:
+    """Deny rules for ``tools`` on each path: the exact path and its descendants.
+
+    That covers a file (~/.claude.json) and a path not created yet. Claude Code reads one leading
+    slash as project-relative; an absolute path needs two."""
+    return [f"{tool}(/{p}{suffix})" for p in paths for tool in tools for suffix in ("", "/**")]
+
+
+def seat_deny_rules(home: Optional[Path] = None) -> List[str]:
+    """The credential deny rules of a seat without the sandbox (ADR-100 A3): the builder's
+    path list on the three tools a review seat reads with."""
+    return _path_rules(SEAT_READ_TOOLS, deny_read_paths(home))
 
 
 def _parse_settings(value: str) -> Dict[str, Any]:

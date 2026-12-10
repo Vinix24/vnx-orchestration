@@ -114,7 +114,7 @@ Taken 2026-12-10 inside the builder sandbox (HEAD `8855b20ae`, Claude Code 2.1.3
 **A3. Harness lanes** (M5). Decision 1 and the rule of the track already say that every lane is sandboxed or refuses. The `--bare` harness lanes (deepseek, glm) are not sandboxed, and the proof decision 1 assigned to S4 does not exist.
 
 - The harness builder is refused until a sandboxed harness run is measured (S10a).
-- The harness review seat has the tools Read, Grep and Glob, so it gets deny rules on those three. It also stays refused until a live run (S7b) shows the refusal, because whether `--bare` honours the `--settings` deny rules is unmeasured.
+- The harness review seat has the tools Read, Grep and Glob, so it gets deny rules on those three, on the credential paths of the builder sandbox. It is admitted with those rules (operator decision B-20261210-86ca3a0b), and a seat whose argv lacks them refuses with `lane_unsandboxed` (S10b). Whether `--bare` honours the deny rules is unmeasured; the live refusal is measured in S7b.
 
 **A4. The pre-push record is a round saver, not a boundary** (M6). The builder writes it, so a forged green record only skips the local stop. The boundary is CI on the PR and the merge door. No security claim may rest on the record.
 
