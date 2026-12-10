@@ -62,6 +62,11 @@ from dispatch_spec import (
 )
 
 
+from harness_build_support import harness_builder_admitted  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("harness_builder_admitted")
+
+
 @pytest.fixture(autouse=True)
 def _legacy_ledger_lifecycle(monkeypatch):
     """These door tests predate the K-act activation and use a fresh, un-migrated

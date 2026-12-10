@@ -54,6 +54,11 @@ MODEL = "sonnet"
 # Hermetic append: keep the real ledger layer, never fire its process hooks
 # ---------------------------------------------------------------------------
 
+from harness_build_support import harness_builder_admitted  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("harness_builder_admitted")
+
+
 @pytest.fixture(autouse=True)
 def _hermetic_append(monkeypatch):
     real = payload_module.append_receipt_payload

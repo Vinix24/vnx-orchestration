@@ -300,7 +300,11 @@ def _skill_reject(spec: DispatchSpec, snapshot: RuntimeSnapshot) -> Optional[Rej
 
 
 def _provider_reject(provider: Provider) -> Reject | None:
-    """The providers the door never compiles: an unresolved AUTO, kimi and codex (ADR-100 decisions 4, 5)."""
+    """The providers the door never compiles: an unresolved AUTO, kimi, codex and the harness lanes.
+
+    ADR-100 decisions 4 and 5 and amendment A3. Only builds reach this function: the review
+    seats and the plan-gate panel start ``provider_dispatch.py`` without ``compile_plan``.
+    """
     if provider == Provider.AUTO:
         return Reject(
             "unresolved-provider",
@@ -317,6 +321,12 @@ def _provider_reject(provider: Provider) -> Reject | None:
             "lane_unsandboxed",
             "provider=codex is refused as a builder: codex has no builder sandbox; codex runs "
             "only as a read-only reviewer (ADR-100 decision 4, builder sandbox)",
+        )
+    if provider in (Provider.DEEPSEEK_HARNESS, Provider.GLM_HARNESS):  # --bare skips the sandbox
+        return Reject(
+            "lane_unsandboxed",
+            f"provider={provider.value} is refused as a builder: the harness lane starts claude "
+            "with --bare and runs without the builder sandbox (ADR-100 A3, builder sandbox)",
         )
     return None
 

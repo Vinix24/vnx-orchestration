@@ -45,6 +45,10 @@ from dispatch_spec import (
 # Helpers
 # ---------------------------------------------------------------------------
 
+_HARNESS_PROVIDERS = (Provider.DEEPSEEK_HARNESS, Provider.GLM_HARNESS)
+_REFUSED_BUILDERS = (Provider.KIMI, Provider.CODEX, *_HARNESS_PROVIDERS)
+_BUILD_PROVIDERS = [p for p in Provider if p not in (Provider.AUTO, *_REFUSED_BUILDERS)]
+
 def _fake_instruction_file(tmp_path: Path) -> Path:
     f = tmp_path / "instruction.md"
     f.write_text("# Test instruction\n", encoding="utf-8")
@@ -131,7 +135,7 @@ def _healthy_snapshot(
 class TestPlanTotal:
     """Every non-AUTO Provider x every target slot → ExecutionPlan; never None, never raises."""
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
+    @pytest.mark.parametrize("provider", _BUILD_PROVIDERS)
     @pytest.mark.parametrize("target_slot", ["T0", "T1", "T2", "T3"])
     def test_compile_returns_plan(self, provider: Provider, target_slot: str, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=provider, target_slot=target_slot, tmp_path=tmp_path)
@@ -205,7 +209,7 @@ class TestLaneDefaultFlip:
 
 class TestProviderLaneParallel:
     def test_deepseek_provider_lane(self, tmp_path: Path) -> None:
-        vspec = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
+        vspec = _make_vspec(provider=Provider.LITELLM_DEEPSEEK, target_slot="T1", tmp_path=tmp_path)
         plan = compile_plan(vspec, _healthy_snapshot())
         assert isinstance(plan, ExecutionPlan)
         assert plan.lane == "provider"
@@ -221,9 +225,9 @@ class TestProviderLaneParallel:
         assert plan.billing == "local"
 
     def test_metered_providers_stay_metered(self, tmp_path: Path) -> None:
-        # glm-harness (OpenRouter) and deepseek-harness (own key) are genuinely
-        # metered — the kimi/local exceptions must not leak to them.
-        for prov in (Provider.GLM_HARNESS, Provider.DEEPSEEK_HARNESS, Provider.GEMINI):
+        # litellm (own key) and gemini are genuinely metered — the kimi/local
+        # exceptions must not leak to them.
+        for prov in (Provider.LITELLM_ZAI, Provider.LITELLM_DEEPSEEK, Provider.GEMINI):
             plan = compile_plan(
                 _make_vspec(provider=prov, target_slot="T1", tmp_path=tmp_path),
                 _healthy_snapshot(),
@@ -363,7 +367,7 @@ class TestModelTierPin:
 # ---------------------------------------------------------------------------
 
 class TestIsolationAlwaysWorktree:
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
+    @pytest.mark.parametrize("provider", _BUILD_PROVIDERS)
     def test_isolation_worktree(self, provider: Provider, tmp_path: Path) -> None:
         vspec = _make_vspec(provider=provider, target_slot="T1", tmp_path=tmp_path)
         plan = compile_plan(vspec, _healthy_snapshot())
@@ -378,7 +382,7 @@ class TestIsolationAlwaysWorktree:
 
 class TestTargetHealthProviderLane:
     def test_unhealthy_target_rejects(self, tmp_path: Path) -> None:
-        vspec = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
+        vspec = _make_vspec(provider=Provider.LITELLM_DEEPSEEK, target_slot="T1", tmp_path=tmp_path)
         snapshot = RuntimeSnapshot(
             staging_promoted=True,
             target_health={"T1": "unhealthy"},
@@ -389,7 +393,7 @@ class TestTargetHealthProviderLane:
         assert result.code == "R-6"
 
     def test_incapable_target_rejects(self, tmp_path: Path) -> None:
-        vspec = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
+        vspec = _make_vspec(provider=Provider.LITELLM_DEEPSEEK, target_slot="T1", tmp_path=tmp_path)
         snapshot = RuntimeSnapshot(
             staging_promoted=True,
             target_health={"T1": "healthy"},
@@ -441,7 +445,7 @@ class TestDigestStableAndPermitCompatible:
     def test_changed_field_different_digest(self, tmp_path: Path) -> None:
         snap = _healthy_snapshot()
         vspec_claude = _make_vspec(provider=Provider.CLAUDE, target_slot="T1", tmp_path=tmp_path)
-        vspec_deepseek = _make_vspec(provider=Provider.DEEPSEEK_HARNESS, target_slot="T1", tmp_path=tmp_path)
+        vspec_deepseek = _make_vspec(provider=Provider.LITELLM_DEEPSEEK, target_slot="T1", tmp_path=tmp_path)
         plan_claude = compile_plan(vspec_claude, snap)
         plan_deepseek = compile_plan(vspec_deepseek, snap)
         assert isinstance(plan_claude, ExecutionPlan)
@@ -479,7 +483,7 @@ class TestDigestStableAndPermitCompatible:
             "a stored decision whose fingerprint doesn't match is unverifiable"
         )
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
+    @pytest.mark.parametrize("provider", _BUILD_PROVIDERS)
     def test_canonical_dict_matches_digest_all_providers(
         self, provider: Provider, tmp_path: Path,
     ) -> None:
@@ -526,7 +530,7 @@ class TestInstructionSha256InPlan:
         assert plan.instruction_sha256 == vspec.instruction_sha256
         assert len(plan.instruction_sha256) == 64
 
-    @pytest.mark.parametrize("provider", [p for p in Provider if p not in (Provider.AUTO, Provider.KIMI, Provider.CODEX)])
+    @pytest.mark.parametrize("provider", _BUILD_PROVIDERS)
     def test_compiled_plan_hash_is_always_valid_64hex(self, provider: Provider, tmp_path: Path) -> None:
         """P0-3 (PR-4c): a plan from compile_plan never carries an empty/invalid hash —
         the empty default cannot flow through to an executor. Every lane is fail-closed."""
@@ -784,3 +788,28 @@ class TestClaudeAuthIdentityPredicate:
 
     def test_whitespace_only_key_is_subscription(self) -> None:
         assert claude_auth_is_api_metered({"ANTHROPIC_API_KEY": "   "}) is False
+
+
+# ---------------------------------------------------------------------------
+# Unsandboxed builders are refused (ADR-100 decisions 4, 5 and amendment A3)
+# ---------------------------------------------------------------------------
+
+class TestUnsandboxedBuilderRefused:
+    @pytest.mark.parametrize("provider", _HARNESS_PROVIDERS)
+    def test_harness_build_is_refused(self, provider: Provider, tmp_path: Path) -> None:
+        result = compile_plan(_make_vspec(provider=provider, tmp_path=tmp_path), _healthy_snapshot())
+        assert isinstance(result, Reject)
+        assert result.code == "lane_unsandboxed"
+        for part in (f"provider={provider.value}", "--bare", "builder sandbox", "ADR-100 A3"):
+            assert part in result.reason
+
+    @pytest.mark.parametrize("provider", [Provider.KIMI, Provider.CODEX])
+    def test_kimi_and_codex_builds_stay_refused(self, provider: Provider, tmp_path: Path) -> None:
+        result = compile_plan(_make_vspec(provider=provider, tmp_path=tmp_path), _healthy_snapshot())
+        assert isinstance(result, Reject)
+        assert result.code == "lane_unsandboxed"
+
+    def test_claude_build_still_compiles_headless(self, tmp_path: Path) -> None:
+        plan = compile_plan(_make_vspec(provider=Provider.CLAUDE, tmp_path=tmp_path), _healthy_snapshot())
+        assert isinstance(plan, ExecutionPlan)
+        assert plan.lane == "claude_headless"
