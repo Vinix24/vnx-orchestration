@@ -232,7 +232,7 @@ def test_harness_seat_argv_carries_the_exact_credential_deny_rules(seat_home, wo
     denied = _flag_entries(argv, "--disallowedTools")
     assert {r for r in denied if r.startswith(("Read(", "Grep(", "Glob("))} == expected
     assert {"Bash(git stash:*)", "mcp__*"} <= set(denied)
-    assert "--bare" in argv and "--settings" not in argv
+    assert "--bare" in argv
 
 
 @pytest.mark.parametrize("lane_name", ["deepseek", "glm"])
@@ -267,3 +267,101 @@ def test_harness_seat_is_refused_when_the_path_list_cannot_be_read(seat_home, wo
 def test_an_empty_rule_list_never_passes_the_seat_check() -> None:
     with pytest.raises(claude_sandbox.LaneUnsandboxed):
         harness_config_dir.require_seat_deny_rules(["--disallowedTools", "mcp__*"], [])
+
+
+# ADR-100 A8: --restricted on one boundary template, and its digest.
+
+NOT_BOUNDARY_FLAGS = {"--output-format", "--verbose", "--model", "--append-system-prompt-file"}
+
+
+def test_harness_seat_without_restricted_is_refused(seat_home, worktree) -> None:
+    with patch.object(harness_config_dir, "_with_restricted", lambda args, template: list(args)):
+        result, argv = _seat("deepseek", worktree)
+    assert argv is None
+    assert result.returncode == 1 and result.spawn_refused == "lane_unsandboxed"
+    assert result.error.startswith("lane_unsandboxed:restricted_missing")
+
+
+@pytest.mark.parametrize("lane_name", ["deepseek", "glm"])
+def test_harness_seat_argv_is_the_template(seat_home, worktree, lane_name) -> None:
+    _, argv = _seat(lane_name, worktree)
+    template = harness_config_dir.seat_boundary_template()
+    flags = {a for a in argv if a.startswith("--")} - NOT_BOUNDARY_FLAGS
+    assert flags == set(template["flags"]) | {a for a in template["scope_args"] if a.startswith("--")} | {"--settings"}
+    assert "--restricted" in flags and "--add-dir" not in argv
+    assert json.loads(argv[argv.index("--settings") + 1]) == template["settings"] == {"cleanupPeriodDays": 365}
+    assert argv[-len(template["scope_args"]):] == template["scope_args"]
+    assert sorted(_flag_entries(argv, "--tools")) == template["tools"] == ["Glob", "Grep", "Read"]
+
+
+def test_probe_and_production_render_the_same_owned_env(seat_home, worktree, monkeypatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(seat_home / "inherited"))
+    seen = {}
+    with patch("subprocess_adapter.SubprocessAdapter.deliver",
+               side_effect=lambda *a, **k: seen.update(k) or MagicMock(success=False, failure_reason="stop")):
+        _seat("deepseek", worktree)
+    owned = harness_config_dir.seat_boundary_template()["env"]
+    production = {k: v for k, v in seen["extra_env"].items() if k.startswith(("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_"))}
+    lane_dir = str(harness_config_dir.ensure_harness_config_dir("deepseek-harness"))
+    assert production == {k: v.replace("${HARNESS_CONFIG_DIR}", lane_dir) for k, v in owned.items()}
+
+
+def test_digest_ignores_home(seat_home, tmp_path, monkeypatch) -> None:
+    canary = harness_config_dir.boundary_digest()
+    other = tmp_path / "other-home"
+    (other / ".config" / "vnx").mkdir(parents=True)
+    (other / ".config" / "vnx" / "another.env").write_text("")
+    (other / ".claude-account-b").mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    assert harness_config_dir.boundary_digest() == canary
+
+
+@pytest.mark.parametrize("target,value", [
+    ("claude_sandbox.HOME_DENY_RELS", (".ssh",)),
+    ("claude_gate_lane.SEAT_TOOLS", ("Read",)),
+    ("claude_gate_lane.SEAT_PERMISSION_MODE", "auto"),
+    ("provider_spawns.harness_config_dir.BARE_FLAG", "--other"),
+    ("provider_spawns.harness_config_dir.SEAT_OWNED_ENV", {"CLAUDE_CODE_SIMPLE": "1"}),
+], ids=["rule", "tool", "flag", "bare", "env"])
+def test_digest_changes_with_the_boundary(seat_home, monkeypatch, target, value) -> None:
+    before = harness_config_dir.boundary_digest()
+    monkeypatch.setattr(target, value)
+    assert harness_config_dir.boundary_digest() != before
+
+
+def test_digest_follows_the_managed_settings(seat_home, tmp_path, monkeypatch) -> None:
+    managed = tmp_path / "managed"
+    monkeypatch.setattr(harness_config_dir, "MANAGED_SETTINGS_DIR", managed)
+    digests = [harness_config_dir.boundary_digest()]
+    (managed / "managed-settings.d").mkdir(parents=True)
+    for name, text in (("managed-settings.json", "{}"), ("managed-settings.d/a.json", "{}"),
+                       ("managed-settings.d/a.json", "[]")):
+        (managed / name).write_text(text)
+        digests.append(harness_config_dir.boundary_digest())
+    assert len(set(digests)) == 4
+
+
+@pytest.mark.parametrize("name", ["managed-settings.json", "managed-settings.d"])
+def test_unreadable_managed_settings_is_not_absent(seat_home, worktree, tmp_path, monkeypatch, name) -> None:
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    if name.endswith(".d"):
+        (managed / name).write_text("not a directory")
+    else:
+        (managed / name).mkdir()
+    monkeypatch.setattr(harness_config_dir, "MANAGED_SETTINGS_DIR", managed)
+    with pytest.raises(claude_sandbox.LaneUnsandboxed):
+        harness_config_dir.boundary_digest()
+    result, argv = _seat("deepseek", worktree)
+    assert argv is None and result.spawn_refused == "lane_unsandboxed"
+
+
+@pytest.mark.parametrize("mechanism", ["bare_settings", None, "", 2, "missing"])
+def test_only_restricted_settings_is_a_valid_mechanism(seat_home, mechanism) -> None:
+    template = harness_config_dir.seat_boundary_template()
+    if mechanism == "missing":
+        del template["mechanism"]
+    else:
+        template["mechanism"] = mechanism
+    with pytest.raises(claude_sandbox.LaneUnsandboxed, match="lane_unsandboxed:mechanism_changed"):
+        harness_config_dir.boundary_digest(template)
