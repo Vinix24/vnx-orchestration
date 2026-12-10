@@ -205,10 +205,13 @@ def _sourced_coverage(diff_text: str, max_chars: int) -> Dict[str, Any]:
     return {**gate_depth.diff_coverage(diff_text, max_chars), "diff_source": source}
 
 
-def _diff_step(step: str, cmd: List[str]) -> str:
+_DIFF_STEP_RUN: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": 300}
+
+
+def _diff_step(step: str, run: Callable[[], "subprocess.CompletedProcess[str]"]) -> str:
     """Stdout of one step of the local diff; any failure raises with the step's name."""
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        result = run()
     except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
         raise RuntimeError(f"local PR diff: {step} failed: {exc}") from exc
     if result.returncode != 0:
@@ -224,7 +227,8 @@ def _pr_base_and_head(pr_number: int) -> Tuple[str, str]:
     A base name with ``:`` would be a refspec that moves a local branch.
     """
     step = "gh pr view"
-    raw = _diff_step(step, ["gh", "pr", "view", str(pr_number), "--json", "baseRefName,headRefOid"])
+    raw = _diff_step(step, lambda: subprocess.run(
+        ["gh", "pr", "view", str(pr_number), "--json", "baseRefName,headRefOid"], **_DIFF_STEP_RUN))
     try:
         data = json.loads(raw)
         base, head = data["baseRefName"], data["headRefOid"]
@@ -243,14 +247,15 @@ def _local_pr_diff(pr_number: int) -> _LocalPrDiff:
     ``diff --git a/ b/`` readers expect.
     """
     base, head = _pr_base_and_head(pr_number)
-    _diff_step("git fetch", ["git", "fetch", "origin", base, head])
-    merge_base = _diff_step("git merge-base", ["git", "merge-base", f"origin/{base}", head]).strip()
+    _diff_step("git fetch", lambda: subprocess.run(["git", "fetch", "origin", base, head], **_DIFF_STEP_RUN))
+    merge_base = _diff_step("git merge-base", lambda: subprocess.run(
+        ["git", "merge-base", f"origin/{base}", head], **_DIFF_STEP_RUN)).strip()
     if not merge_base:
         raise RuntimeError("local PR diff: git merge-base gave no commit")
-    diff = _diff_step("git diff", [
+    diff = _diff_step("git diff", lambda: subprocess.run([
         "git", "diff", "--irreversible-delete", "--no-color", "--no-ext-diff", "--no-textconv",
         "--src-prefix=a/", "--dst-prefix=b/", merge_base, head,
-    ])
+    ], **_DIFF_STEP_RUN))
     if not diff.strip():
         raise RuntimeError("local PR diff: git diff gave an empty diff")
     return _LocalPrDiff(diff)
