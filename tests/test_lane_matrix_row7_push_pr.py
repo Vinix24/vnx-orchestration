@@ -52,6 +52,11 @@ from pr_enforcement import PrEnforcementResult
 # ---------------------------------------------------------------------------
 
 
+from harness_build_support import harness_builder_admitted  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("harness_builder_admitted")
+
+
 def _fake_instruction_file(tmp_path: Path) -> Path:
     f = tmp_path / "instruction.md"
     f.write_text("# Test instruction\n", encoding="utf-8")

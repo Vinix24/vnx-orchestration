@@ -17,6 +17,11 @@ from dispatch_spec import (
     DispatchPath, DispatchSpec, Provider, Reject, ValidatedSpec, validate,
 )
 
+from harness_build_support import harness_builder_admitted  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("harness_builder_admitted")
+
+
 def _seed(tracker: DispatchParameterTracker, n: int = 24) -> None:
     for i in range(n):
         role = "backend-developer" if i < 13 else ("test-engineer" if i < 21 else "")

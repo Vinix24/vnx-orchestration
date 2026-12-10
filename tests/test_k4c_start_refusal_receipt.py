@@ -41,6 +41,11 @@ from test_k4b_door_hand_over import (  # noqa: E402
 PROVIDER = "claude"
 
 
+from harness_build_support import harness_builder_admitted  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("harness_builder_admitted")
+
+
 @pytest.fixture(autouse=True)
 def _hermetic(_hermetic_append):
     """K-4b's fixture, imported: the append layer stays real, its process hooks never fire."""
