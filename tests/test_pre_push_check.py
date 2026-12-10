@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -394,3 +395,110 @@ def test_record_green_run_is_not_dirtied_by_its_own_test_cache(tmp_path, monkeyp
     code, rec = _record_run(repo, tmp_path)
     assert (code, rec["verdict"]) == (0, "green")
     assert not (repo / ".pytest_cache").exists()
+
+
+# --- failures that are already red on the merge base ------------------------------------------------
+
+_OLD = "def test_old():\n    assert False\n"
+_PASSES = "def test_new():\n    assert True\n"
+_BREAKS = "def test_new():\n    assert False\n"
+_OLD_ID, _NEW_ID = "tests/test_foo.py::test_old", "tests/test_foo.py::test_new"
+
+
+def _based_repo(tmp_path, monkeypatch, base_files, head_files):
+    """base_files are committed on main, head_files on the branch; temp copies land in tmp_path/scratch."""
+    repo = _repo(tmp_path)
+    _commit(repo, {"scripts/lib/foo.py": "X = 1\n", **base_files})
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "work")
+    _git(repo, "checkout", "-qb", "work2")
+    _commit(repo, {"scripts/lib/foo.py": "X = 2\n", **head_files})
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setattr(pps.tempfile, "tempdir", str(tmp_path / "scratch"))
+    return repo
+
+
+@needs_py311
+@pytest.mark.parametrize("base_src, head_src, verdict, old, new", [
+    (_OLD, _OLD + "# touched\n", "green", [_OLD_ID], []),
+    (_PASSES, _BREAKS, "red", [], [_NEW_ID]),
+    (_OLD + _PASSES, _OLD + _BREAKS, "red", [_OLD_ID], [_NEW_ID]),
+    (_OLD, _OLD + _BREAKS, "red", [_OLD_ID], [_NEW_ID]),
+])
+def test_only_failures_new_on_the_head_are_red(tmp_path, monkeypatch, base_src, head_src, verdict, old, new):
+    repo = _based_repo(tmp_path, monkeypatch, {"tests/test_foo.py": base_src}, {"tests/test_foo.py": head_src})
+    _, rec = _record_run(repo, tmp_path)
+    assert (rec["verdict"], rec["pre_existing"]) == (verdict, old), rec
+    red = "\n".join(rec["lines"])
+    assert all(i in red for i in new) and not any(i in red for i in old)
+    assert not list((tmp_path / "scratch").iterdir())
+
+
+@needs_py311
+def test_a_new_test_file_that_fails_is_red(tmp_path, monkeypatch):
+    repo = _based_repo(tmp_path, monkeypatch, {}, {"tests/test_foo.py": _BREAKS})
+    _, rec = _record_run(repo, tmp_path)
+    assert (rec["verdict"], rec["pre_existing"]) == ("red", [])
+    assert f"did not run on the base: new or renamed): {_NEW_ID}" in "\n".join(rec["lines"])
+
+
+@needs_py311
+@pytest.mark.parametrize("base_src, head_src, why", [
+    ("import absent_mod\n", "import absent_mod\n# x\n", "collection"),
+    # A module that exits at import: serial pytest dies without a junit XML, xdist loses its workers
+    # and ends with exit 5. CI has xdist, a sandbox may not.
+    (_OLD, "import os\nos._exit(1)\n", "no readable junit XML|pytest exit 5 is not a plain test failure"),
+    (_OLD, "import os\n\ndef test_old():\n    os._exit(3)\n", "no base comparison"),
+    ("import os\n\ndef test_old():\n    os._exit(3)\n", _OLD, "crashed|base run"),
+])
+def test_a_run_that_proves_nothing_stays_red(tmp_path, monkeypatch, base_src, head_src, why):
+    repo = _based_repo(tmp_path, monkeypatch, {"tests/test_foo.py": base_src}, {"tests/test_foo.py": head_src})
+    _, rec = _record_run(repo, tmp_path)
+    assert (rec["verdict"], rec["pre_existing"]) == ("red", [])
+    assert re.search(why, "\n".join(rec["lines"])), rec["lines"]
+    assert not list((tmp_path / "scratch").iterdir())
+
+
+def test_a_head_run_that_ends_with_exit_5_is_red(tmp_path, monkeypatch, capsys):
+    """What xdist makes of lost workers, asserted whether or not xdist is installed."""
+    repo = _repo(tmp_path)
+    _commit(repo, {"tests/test_foo.py": _OLD})
+    monkeypatch.setattr(pps, "_pytest",
+                        lambda cwd, targets, work, env: (subprocess.CompletedProcess([], 5, "", ""), work / "x.xml"))
+    pre_existing: list[str] = []
+    assert pps.step_tests(repo, "main", ["tests/test_foo.py"], pre_existing) is False
+    assert pre_existing == []
+    assert "pytest exit 5 is not a plain test failure" in capsys.readouterr().out
+
+
+@needs_py311
+@pytest.mark.parametrize("broken, why", [("clone", "cannot build the base copy"), ("pytest", "base run: timeout")])
+def test_a_base_copy_or_base_run_that_fails_is_red(tmp_path, monkeypatch, broken, why):
+    repo = _based_repo(tmp_path, monkeypatch, {"tests/test_foo.py": _OLD}, {"tests/test_foo.py": _OLD + "# x\n"})
+    real_run = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if broken == "clone" and "clone" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, "", "fatal: no space")
+        if broken == "pytest" and "pytest" in cmd and Path(kwargs["cwd"]).name == "base":
+            _expire(cmd, **kwargs)
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(pps.subprocess, "run", run)
+    _, rec = _record_run(repo, tmp_path)
+    assert (rec["verdict"], rec["pre_existing"]) == ("red", [])
+    assert why in "\n".join(rec["lines"])
+    assert not list((tmp_path / "scratch").iterdir())
+
+
+def test_a_base_ref_that_does_not_exist_is_red_with_the_reason(tmp_path, capsys):
+    repo = _repo(tmp_path)
+    _commit(repo, {"tests/test_foo.py": _OLD})
+    assert pps.step_tests(repo, "nope/none", ["tests/test_foo.py"], []) is False
+    assert "cannot build the base copy" in capsys.readouterr().out
+
+
+def test_base_run_never_imports_from_the_head_worktree(tmp_path, monkeypatch):
+    repo, clone = tmp_path / "head", tmp_path / "base"
+    monkeypatch.setenv("PYTHONPATH", f"{repo}/scripts{pps.os.pathsep}{repo}-sibling")
+    assert pps._base_env(repo, clone)["PYTHONPATH"] == f"{clone}/scripts{pps.os.pathsep}{repo}-sibling"
