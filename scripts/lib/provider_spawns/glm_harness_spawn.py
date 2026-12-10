@@ -44,6 +44,7 @@ from provider_spawns.harness_config_dir import (
     harness_config_env,
     require_harness_credential,
     review_scope_kwargs,
+    spawn_sandboxed_seat,
 )
 
 HARNESS_LANE = "glm-harness"
@@ -189,8 +190,8 @@ def spawn_glm_harness(
             error=f"harness config dir unsafe: {exc}",
         )
 
-    claude_result = spawn_claude(
-        prompt=prompt,
+    claude_result = spawn_sandboxed_seat(
+        spawn_claude, prompt=prompt,
         model=resolved_model,
         dispatch_id=dispatch_id,
         terminal_id=terminal_id,

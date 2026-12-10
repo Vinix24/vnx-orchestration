@@ -43,13 +43,14 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 _LIB_DIR = str(Path(__file__).resolve().parents[1])
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 from atomic_io import atomic_write_text
+from claude_sandbox import REASON_UNSANDBOXED, LaneUnsandboxed, seat_deny_rules
 from worker_permissions import WORKER_CLI_DENIED_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -317,6 +318,53 @@ def bare_harness_cli_args(cwd: Optional[Any] = None) -> List[str]:
         DISALLOWED_TOOLS_FLAG, ",".join(WORKER_CLI_DENIED_TOOLS),
     ]
     return [BARE_FLAG, *deny, *project_instructions_args(cwd)]
+
+
+def _with_seat_deny_rules(cli_args: List[str], rules: List[str]) -> List[str]:
+    """``cli_args`` with ``rules`` added to the value of its ``--disallowedTools`` flag."""
+    merged = list(cli_args)
+    for index, arg in enumerate(merged[:-1]):
+        if arg == DISALLOWED_TOOLS_FLAG:
+            merged[index + 1] = ",".join([merged[index + 1], *rules])
+            break
+    return merged
+
+
+def require_seat_deny_rules(cli_args: List[str], rules: List[str]) -> None:
+    """Raise ``LaneUnsandboxed`` unless every rule sits in a ``--disallowedTools`` value."""
+    present = {
+        entry
+        for flag, value in zip(cli_args, cli_args[1:]) if flag == DISALLOWED_TOOLS_FLAG
+        for entry in value.split(",")
+    }
+    missing = [rule for rule in rules if rule not in present]
+    if missing or not rules:
+        raise LaneUnsandboxed(
+            f"{REASON_UNSANDBOXED}: harness seat argv lacks {len(missing)} of "
+            f"{len(rules)} credential deny rules"
+        )
+
+
+def spawn_sandboxed_seat(spawn: Callable[..., Any], **kwargs: Any) -> Any:
+    """Call ``spawn`` (``spawn_claude``) with the credential deny rules, or start nothing.
+
+    ``--bare`` seats run without the Claude Code sandbox (ADR-100 A3), so every harness
+    spawn carries the rules, whatever its role: a missing role cannot skip them. A path
+    list that cannot be read, or an argv without the rules, returns a refused result.
+    """
+    try:
+        rules = seat_deny_rules()
+        cli_args = _with_seat_deny_rules(kwargs.get("extra_cli_args") or [], rules)
+        require_seat_deny_rules(cli_args, rules)
+    except (LaneUnsandboxed, OSError, RuntimeError) as exc:
+        from provider_spawns.claude_spawn import ClaudeSpawnResult
+        error = str(exc) if isinstance(exc, LaneUnsandboxed) else f"{REASON_UNSANDBOXED}: {exc}"
+        logger.error("spawn_sandboxed_seat: %s; refusing to spawn.", error)
+        return ClaudeSpawnResult(
+            returncode=1, completion={}, events_written=0, session_id=None,
+            timed_out=False, error=error, spawn_refused=REASON_UNSANDBOXED,
+        )
+    return spawn(**{**kwargs, "extra_cli_args": cli_args})
 
 
 def review_scope_kwargs(kwargs: dict, env: dict) -> dict:
