@@ -60,8 +60,7 @@ def test_door_invoked_non_dry_run(tmp_path):
     _promote_spec(dispatch_dir, "20260622-itemA-door")
     marker = tmp_path / "argv.marker"
     cmd = _preamble(stub_home, tmp_path, dispatch_dir, marker) + """
-VNX_SINGLE_ENTRY_DISPATCH=1
-unset VNX_DISPATCH_LEGACY
+unset VNX_DISPATCH_LEGACY VNX_SINGLE_ENTRY_DISPATCH
 cmd_dispatch '20260622-itemA-door'
 """
     r = _run(cmd)
@@ -79,7 +78,6 @@ def test_door_forwards_dry_run(tmp_path):
     _promote_spec(dispatch_dir, "20260622-itemA-dry")
     marker = tmp_path / "argv.marker"
     cmd = _preamble(stub_home, tmp_path, dispatch_dir, marker) + """
-VNX_SINGLE_ENTRY_DISPATCH=1
 cmd_dispatch '20260622-itemA-dry' --dry-run
 """
     r = _run(cmd)
@@ -88,8 +86,8 @@ cmd_dispatch '20260622-itemA-dry' --dry-run
     assert "--dry-run" in marker.read_text().split("\0")
 
 
-def test_rollback_does_not_invoke_door(tmp_path):
-    """Flag ON + VNX_DISPATCH_LEGACY=1 → the door stub is NEVER invoked (rollback wins)."""
+def test_retired_key_does_not_invoke_door(tmp_path):
+    """VNX_DISPATCH_LEGACY=1 → refused with retired_key (ADR-106); no door, no legacy lane."""
     stub_home = _make_stub_home(tmp_path)
     dispatch_dir = tmp_path / "dispatches"
     dispatch_dir.mkdir()
@@ -97,14 +95,14 @@ def test_rollback_does_not_invoke_door(tmp_path):
     dispatch_md.write_text("[[TARGET:T1]]\nRole: backend-developer\n\nx\n", encoding="utf-8")
     marker = tmp_path / "argv.marker"
     cmd = _preamble(stub_home, tmp_path, dispatch_dir, marker) + f"""
-VNX_SINGLE_ENTRY_DISPATCH=1
 VNX_DISPATCH_LEGACY=1
 cmd_dispatch '{dispatch_md}' --dry-run
 """
     r = _run(cmd)
-    assert r.returncode == 0, f"{r.stdout}\n{r.stderr}"
-    assert not marker.exists(), "door invoked despite VNX_DISPATCH_LEGACY=1 rollback"
-    assert "single-entry gate" not in (r.stdout + r.stderr).lower()
+    assert r.returncode != 0, f"{r.stdout}\n{r.stderr}"
+    assert "retired_key" in r.stderr
+    assert not marker.exists(), "door invoked despite the refusal"
+    assert "DRY RUN" not in r.stdout, "the legacy lane ran"
 
 
 def test_raw_md_refused_under_door_default(tmp_path):

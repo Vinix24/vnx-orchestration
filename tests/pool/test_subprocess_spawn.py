@@ -185,49 +185,6 @@ class TestSpawnViaProviderDispatch:
         assert result.pid == 99999
 
     @patch("pool_worktree_manager.create_worker_worktree")
-    @patch("pool_manager.subprocess.Popen")
-    @patch("pool_manager.os.kill")
-    def test_rollback_command_includes_dispatch_id(self, mock_kill, mock_popen, mock_wt):
-        """VNX_SINGLE_ENTRY_DISPATCH=0 keeps the legacy worker and its dispatch-id."""
-        mock_wt.return_value = Path("/tmp/fake-worktree")
-        mock_proc = MagicMock()
-        mock_proc.pid = 200
-        mock_popen.return_value = mock_proc
-
-        with patch.dict(os.environ, {"VNX_SINGLE_ENTRY_DISPATCH": "0",
-                                     "VNX_DISPATCH_LEGACY": ""}):
-            _spawn_via_provider_dispatch(
-                "vnx-dev", "default", "T1", "claude", "backend-developer"
-            )
-
-        cmd = mock_popen.call_args[0][0]
-        assert "--dispatch-id" in cmd
-        dispatch_id_idx = cmd.index("--dispatch-id") + 1
-        assert cmd[dispatch_id_idx].startswith("pool-spawn-T1-")
-
-    @patch("pool_worktree_manager.create_worker_worktree")
-    @patch("pool_manager.subprocess.Popen")
-    @patch("pool_manager.os.kill")
-    def test_rollback_command_includes_instruction(self, mock_kill, mock_popen, mock_wt):
-        """The rollback worker still carries the generic pool instruction."""
-        mock_wt.return_value = Path("/tmp/fake-worktree")
-        mock_proc = MagicMock()
-        mock_proc.pid = 300
-        mock_popen.return_value = mock_proc
-
-        with patch.dict(os.environ, {"VNX_SINGLE_ENTRY_DISPATCH": "0",
-                                     "VNX_DISPATCH_LEGACY": ""}):
-            _spawn_via_provider_dispatch(
-                "vnx-dev", "my-pool", "T2", "claude", "code-reviewer"
-            )
-
-        cmd = mock_popen.call_args[0][0]
-        assert "--instruction" in cmd
-        instr_idx = cmd.index("--instruction") + 1
-        assert "T2" in cmd[instr_idx]
-        assert "my-pool" in cmd[instr_idx]
-
-    @patch("pool_worktree_manager.create_worker_worktree")
     def test_spawn_failure_on_worktree_error(self, mock_wt):
         mock_wt.side_effect = RuntimeError("git worktree add failed")
 
@@ -444,14 +401,11 @@ class TestSpawnNegativePaths:
         mock_proc.pid = 400
         mock_popen.return_value = mock_proc
 
-        with patch.dict(os.environ, {"VNX_SINGLE_ENTRY_DISPATCH": "0",
-                                     "VNX_DISPATCH_LEGACY": ""}):
-            result = _spawn_via_provider_dispatch(
-                "vnx-dev", "default", "T1", "claude", ""
-            )
+        result = _spawn_via_provider_dispatch(
+            "vnx-dev", "default", "T1", "claude", ""
+        )
 
         assert result.success is True
         assert result.pid == 400
         cmd = mock_popen.call_args[0][0]
-        role_idx = cmd.index("--role") + 1
-        assert cmd[role_idx] == ""
+        assert "scripts.lib.pool_worker_runner" in cmd

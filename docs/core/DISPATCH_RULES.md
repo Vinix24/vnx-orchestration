@@ -8,9 +8,10 @@
 > routing policy → `scripts/lib/providers/routing_policy.yaml`; pricing/registry →
 > `scripts/lib/providers/wave7_models.yaml`. The single dispatch entry is the door
 > (`vnx dispatch` / `scripts/lib/dispatch_cli.py`); it runs `compile_plan` + a permit for every lane.
-> The door is merged (PR #896) and **default-ON** since 2026-06-24 (ADR-024;
-> `VNX_SINGLE_ENTRY_DISPATCH` resolves on via `scripts/lib/dispatch_flags.py` `_DEFAULT_ENABLED = True`;
-> `VNX_DISPATCH_LEGACY=1` is the absolute per-terminal rollback). Every dispatch routes through the
+> The door is merged (PR #896) and the only route (ADR-106): the rollback keys
+> `VNX_DISPATCH_LEGACY` and `VNX_SINGLE_ENTRY_DISPATCH` are retired, and either one set to any
+> non-empty value refuses with `retired_key` at `vnx dispatch`, `vnx dispatch-agent` and the pool
+> path (`scripts/lib/retired_dispatch_keys.py`). Every dispatch routes through the
 > door, which selects the per-lane path in §5/§8.
 >
 > End-to-end architecture (door → assembly → delivery → govern → intelligence): see
@@ -421,8 +422,8 @@ The single-entry-door rollout ships behind transition flags. They are retired in
 
 | Flag | Disposition at 1.0 |
 |---|---|
-| `VNX_SINGLE_ENTRY_DISPATCH` | REMOVE — the door becomes the only path; the flag becomes a no-op, then deleted |
-| `VNX_DISPATCH_LEGACY` | REMOVE — the legacy lane is deleted after one stable release on the door |
+| `VNX_SINGLE_ENTRY_DISPATCH` | RETIRED (ADR-106) — refuses with `retired_key` (`scripts/lib/retired_dispatch_keys.py`); its old reader is removed |
+| `VNX_DISPATCH_LEGACY` | RETIRED (ADR-106) — refuses with `retired_key` (`scripts/lib/retired_dispatch_keys.py`); its old reader is removed |
 | `VNX_AUTO_ROUTE` | REMOVE — legacy-only smart-route; the door's compile_plan owns routing. `dispatch-agent.sh`'s `--auto-route` path is inert under the door and is removed with it |
 | `VNX_USE_CENTRAL_DB` | CUTOVER VERIFIED 2026-07-10 — every consumer resolves state to central; the dual-write mirror is a proven no-op (`primary == central`). `vnx fabric-audit` GREEN. Flag + `dual_writer.py` scaffolding retained as the Phase-6-P6 rollback net; delete after Phase-0 burn-in |
 | `VNX_OVERRIDE_CLAUDE_HEADLESS` | KEEP — a real account-safety override, not transition scaffolding |
@@ -430,7 +431,7 @@ The single-entry-door rollout ships behind transition flags. They are retired in
 | `VNX_OVERRIDE_GLM_VIA_HARNESS_ONLY` | KEEP — the benchmark baseline escape for `glm-via-harness-only` |
 | `VNX_OVERRIDE_PHANTOM_GUARD` | KEEP — operator escape for a legitimate no-op delivery |
 
-KEEP = a genuine safety/operator override. REMOVE = transition scaffolding that only existed to make the flip reversible. The default-flip itself (`dispatch_flags._DEFAULT_ENABLED`) is the operator-gated cutover; the REMOVE flags are deleted only after it has run stably.
+KEEP = a genuine safety/operator override. REMOVE = transition scaffolding that only existed to make the flip reversible. The door has no default to flip any more (ADR-106); the REMOVE flags are deleted only after the door has run stably.
 
 ## 12. Autonomous dispatch — the staging flow
 
@@ -586,7 +587,7 @@ The block is additive, never a replacement: the role source (`agents/<role>/CLAU
 |---|---|---|
 | headless envelope (`claude_headless`) | the shared injector (`scripts/lib/envelope_prepare.py:83`) | the skill's bytes in the prompt; subscription tokens, no extra call |
 | provider (`provider_dispatch`) | the same injector (`scripts/lib/provider_dispatch.py:369`) | the same bytes at that provider's token price, no extra call |
-| pool | spawns `pool_worker_runner` (`scripts/lib/pool_manager.py:100`), i.e. the door, whose lane passes the same injector; the rollback route (`VNX_SINGLE_ENTRY_DISPATCH=0`) spawns `subprocess_dispatch`, which passes it too (`scripts/lib/subprocess_dispatch.py:167`) | nothing extra; no separate plumbing |
+| pool | spawns `pool_worker_runner` (`scripts/lib/pool_manager.py:100`), i.e. the door, whose lane passes the same injector | nothing extra; no separate plumbing |
 | any reviewer seat | nowhere | nothing; `enrichment_allowed` (`scripts/lib/reviewer_roles.py:32`) refuses it and the receipt reads `reviewer_bound` |
 
 **Rollback (ADR-048 §6).** RS-3 (the receipt fields), then RS-2 (the injection), then RS-1 (the staging refusal); RS-5 and the ADR revert independently of those three.

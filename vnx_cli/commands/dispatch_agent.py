@@ -276,7 +276,7 @@ def vnx_dispatch_agent(args) -> int:
     try:
         from subprocess_dispatch import deliver_with_recovery  # type: ignore[import]
         from dispatch_bridge import deliver_via_door  # type: ignore[import]
-        from dispatch_flags import single_entry_enabled  # type: ignore[import]
+        from retired_dispatch_keys import find_retired_key, refusal_message  # type: ignore[import]
     except ImportError as exc:
         print(
             f"Error: could not import subprocess_dispatch: {exc}\n"
@@ -285,39 +285,11 @@ def vnx_dispatch_agent(args) -> int:
         )
         return 1
 
-    # The legacy fallback lane (deliver_with_recovery / subprocess_dispatch) only ever drives the
-    # `claude` CLI — it has no concept of provider. When the single-entry door is disabled
-    # (VNX_DISPATCH_LEGACY=1 / VNX_SINGLE_ENTRY_DISPATCH=0) it would silently spawn a claude
-    # worker for a non-claude provider instead of honoring it, reintroducing the exact
-    # dispatch-agent-lane-coercion bug this fix closes on the door path. Hard-error instead.
-    if provider != "claude" and not single_entry_enabled():
-        print(
-            f"Error: --model {model!r} resolves to provider {provider!r}, but the single-entry "
-            "dispatch door is disabled (VNX_DISPATCH_LEGACY=1 / VNX_SINGLE_ENTRY_DISPATCH=0). "
-            "The legacy dispatch lane only drives the claude CLI and cannot honor a non-claude "
-            "provider. Unset VNX_DISPATCH_LEGACY / VNX_SINGLE_ENTRY_DISPATCH to use the door, "
-            "or request a claude model.",
-            file=sys.stderr,
-        )
+    # ADR-106: a set retired rollback key refuses before the door takes its claim.
+    retired = find_retired_key()
+    if retired is not None:
+        print(f"Error: {refusal_message(retired)}", file=sys.stderr)
         return 1
-
-    # --deadline-seconds is honored only on the door path (deliver_via_door ->
-    # bridge_dispatch -> stage_spec_bundle). The legacy fallback lane
-    # (deliver_with_recovery / subprocess_dispatch) has no deadline knob, so with the
-    # single-entry door disabled an explicit --deadline-seconds would be silently
-    # dropped — a flag the caller set must report itself, not vanish. Mirrors the
-    # non-claude guard's framing (same VNX_DISPATCH_LEGACY / VNX_SINGLE_ENTRY_DISPATCH
-    # explanation) but warns instead of hard-erroring: the dispatch still runs, just
-    # at the lane default.
-    if deadline_seconds is not None and not single_entry_enabled():
-        print(
-            f"Warning: --deadline-seconds {deadline_seconds} is ignored because the single-entry "
-            "dispatch door is disabled (VNX_DISPATCH_LEGACY=1 / VNX_SINGLE_ENTRY_DISPATCH=0). "
-            "The legacy dispatch lane does not honor a deadline override; the receipt-wait "
-            "deadline stays at the lane default. Unset VNX_DISPATCH_LEGACY / "
-            "VNX_SINGLE_ENTRY_DISPATCH to use the door and honor --deadline-seconds.",
-            file=sys.stderr,
-        )
 
     # Preflight (audit high #6): the default lane drives an installed, authenticated `claude` CLI as
     # a subprocess. A missing binary otherwise surfaces only as a bare "status: failed". Scoped to
@@ -332,8 +304,7 @@ def vnx_dispatch_agent(args) -> int:
         )
 
     # OI-1174: --allow-headless / --headless-reason passthrough. Headless is a
-    # door-only claude lane (the legacy subprocess fallback has no headless knob),
-    # and it requires a non-empty reason — the SAME rules dispatch_spec Rule 12
+    # claude lane and it requires a non-empty reason — the SAME rules dispatch_spec Rule 12
     # enforces at the door. Fail fast here so a half-wired flag can never silently
     # dispatch a non-headless worker instead of the lane the caller asked for.
     allow_headless = getattr(args, "allow_headless", False)
@@ -353,46 +324,13 @@ def vnx_dispatch_agent(args) -> int:
                 file=sys.stderr,
             )
             return 1
-        if not single_entry_enabled():
-            print(
-                "Error: --allow-headless requires the single-entry dispatch door "
-                "(VNX_DISPATCH_LEGACY=1 / VNX_SINGLE_ENTRY_DISPATCH=0 disables it). "
-                "The legacy dispatch lane cannot honor a headless request. Unset "
-                "VNX_DISPATCH_LEGACY / VNX_SINGLE_ENTRY_DISPATCH to use the door.",
-                file=sys.stderr,
-            )
-            return 1
 
     # OI-1390: --base-ref / --work-ref / --pr-id passthrough — a consumer fix-forward onto an
     # existing PR branch. Unset (None) preserves exactly the current behavior (stage_spec_bundle's
     # own defaults: base_ref="origin/main", pr_id/work_ref=None, a fresh dispatch/<id> branch).
-    # Honored only on the door path (deliver_via_door -> bridge_dispatch -> stage_spec_bundle); the
-    # legacy fallback lane has no ref-override knob at all, so with the single-entry door disabled
-    # these flags would otherwise vanish silently — the same trap --deadline-seconds closes above.
-    # A silently-dropped ref flag is worse than an error: the caller believes it staged a
-    # fix-forward when it actually opened a fresh branch off origin/main (OI-1390's root cause).
     base_ref = getattr(args, "base_ref", None)
     work_ref = getattr(args, "work_ref", None)
     pr_id = getattr(args, "pr_id", None)
-    ref_flags_set = [
-        flag_name
-        for flag_name, flag_value in (
-            ("--base-ref", base_ref),
-            ("--work-ref", work_ref),
-            ("--pr-id", pr_id),
-        )
-        if flag_value is not None
-    ]
-    if ref_flags_set and not single_entry_enabled():
-        print(
-            f"Warning: {', '.join(ref_flags_set)} ignored because the single-entry "
-            "dispatch door is disabled (VNX_DISPATCH_LEGACY=1 / VNX_SINGLE_ENTRY_DISPATCH=0). "
-            "The legacy dispatch lane has no fix-forward ref override; the dispatch runs a "
-            "fresh worktree off origin/main as if these flags were never passed. Unset "
-            "VNX_DISPATCH_LEGACY / VNX_SINGLE_ENTRY_DISPATCH to use the door and honor these "
-            "flags.",
-            file=sys.stderr,
-        )
 
     # Derive the project_id from the TARGET project (--project-dir), not the
     # CLI/engine cwd. Without this the door falls back to _resolve_project_id()
@@ -404,9 +342,7 @@ def vnx_dispatch_agent(args) -> int:
 
     print(f"Dispatching to agent '{agent}' (dispatch_id={dispatch_id}, project_id={project_id}) ...")
 
-    # Route through the single-entry door (gated by VNX_SINGLE_ENTRY_DISPATCH / VNX_DISPATCH_LEGACY);
-    # the legacy subprocess lane runs only when the door is off. codex flip-PR F3: the shipped
-    # `vnx dispatch-agent` must honor the flags like scripts/commands/dispatch-agent.sh, not bypass them.
+    # Route through the single-entry door, the only lane (ADR-106).
     success = deliver_via_door(
         lambda: deliver_with_recovery(
             terminal_id=agent,
