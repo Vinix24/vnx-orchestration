@@ -360,3 +360,39 @@ def test_an_unusable_git_read_refuses_the_publication(env, flag, code):
          patch("lane_publication.trusted_push") as push:
         out = publish(env)
     assert not out.ok and out.reason == "secret_scan_failed" and push.call_count == 0
+
+
+@pytest.mark.parametrize("failure", [
+    lambda cmd: subprocess.TimeoutExpired(cmd, 60),
+    lambda cmd: subprocess.CalledProcessError(128, cmd, output=cmd[-1], stderr=cmd[-1]),
+    lambda cmd: OSError(7, "Argument list too long", cmd[-1]),
+], ids=["timeout", "called-process", "os-error"])
+def test_a_failing_per_file_read_never_carries_the_name_out(env, caplog, monkeypatch, failure):
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-test")
+    commit_files(env, {f"{CANARY}.txt": "clean"})
+    real_run, real_publish, outcomes = subprocess.run, lp.publish, []
+
+    def run(cmd, **kw):
+        if "--patch" in cmd:
+            raise failure(cmd)
+        return real_run(cmd, **kw)
+
+    caplog.set_level("DEBUG")
+    with patch("lane_publication.subprocess.run", side_effect=run), \
+         patch("lane_publication.publish", side_effect=lambda **kw: outcomes.append(real_publish(**kw)) or outcomes[-1]):
+        res, enf = run_enforce(env, provider="claude", terminal="ephemeral")
+    receipts = (env["tmp"] / "r.ndjson").read_text()
+    assert outcomes[0].reason == "secret_scan_failed" and not outcomes[0].ok
+    assert res.status == "failure" and enf.call_count == 0 and remote_sha(env) == ""
+    assert "secret_scan_failed" in receipts and "secret_scan_failed" in caplog.text
+    assert CANARY not in repr(outcomes[0]) + repr(res) + receipts + caplog.text
+
+
+@pytest.mark.parametrize("error", [
+    subprocess.TimeoutExpired(["git", f"a\n{CANARY}.txt"], 30),
+    OSError(7, "Argument list too long", f"{CANARY}.txt"),
+], ids=["timeout", "os-error"])
+def test_the_shared_handler_masks_a_secret_in_its_detail(env, error):
+    with patch("lane_publication._publish", side_effect=error):
+        out = publish(env)
+    assert not out.ok and out.reason.startswith("lane_git_") and CANARY not in out.detail

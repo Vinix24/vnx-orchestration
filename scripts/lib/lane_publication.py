@@ -291,10 +291,14 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
     still pushed, and so is every commit message. The detail holds places and pattern names,
     never a value. A git read that fails is a refusal, not a clean result.
     """
-    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
-        if error:
-            return "secret_scan_failed", error
-        pushed, error = _pushed_texts(env, tmp, f"{base_sha}..{sha}")
+    try:
+        with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+            if error:
+                return "secret_scan_failed", error
+            pushed, error = _pushed_texts(env, tmp, f"{base_sha}..{sha}")
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
+        # The per-file argv holds a published name: report the step and the class, nothing else.
+        return "secret_scan_failed", f"git read of the pushed range: {type(exc).__name__}"
     if error:
         return "secret_scan_failed", error
     texts = [("pr_title", title), ("pr_body", body), *pushed]
@@ -310,9 +314,11 @@ def publish(**kwargs) -> PublishOutcome:
     try:
         return _publish(**kwargs)
     except subprocess.TimeoutExpired as exc:
-        return PublishOutcome(False, "lane_git_timeout", detail=f"{exc.cmd!r} after {exc.timeout}s")
+        # Shared by every step: mask each argument before repr (an escaped newline would hide a match).
+        argv = [secret_patterns.mask(str(arg)) for arg in exc.cmd]
+        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s")
     except OSError as exc:
-        return PublishOutcome(False, "lane_git_os_error", detail=f"{type(exc).__name__}: {exc}")
+        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"))
 
 
 def _publish(
