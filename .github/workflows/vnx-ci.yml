@@ -752,32 +752,6 @@ jobs:
           export VNX_DATA_DIR="$SNAPSHOT_REPO/.claude/vnx-system"
           python3 .claude/vnx-system/tests/test_pr_recommendation_integration.py
 
-  dashboard-lint:
-    name: Dashboard TS Lint (fixture-gate + typecheck)
-    runs-on: ubuntu-24.04
-    # See "Profile A" above: bounds a hung job to minutes, not GitHub's
-    # 6-hour hard limit (measured baseline 16-21 min, 45 min ceiling).
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: dashboard/token-dashboard/package-lock.json
-
-      - name: Install dashboard deps
-        working-directory: dashboard/token-dashboard
-        run: npm ci
-
-      - name: Run dashboard lint (fixture gate + typecheck)
-        working-directory: dashboard/token-dashboard
-        run: npm run test:lint
-
   lint-patterns:
     name: Lint Patterns (silent-except + atomic-write)
     runs-on: ubuntu-24.04

@@ -100,7 +100,7 @@ class TestDryRun:
         # and that number must be the fifteen this dispatch measured (that half
         # is what makes a silently vanished check fail here instead of passing
         # against a shrunken file).
-        assert len(out["required_status_checks"]["checks"]) == len(_real_config().checks) == 16
+        assert len(out["required_status_checks"]["checks"]) == len(_real_config().checks) == 15
         assert out["restrictions"] is None
 
     def test_dry_run_prints_payload_even_when_state_matches_exactly(self, monkeypatch, capsys):

@@ -14,7 +14,7 @@ The links, in the order a change meets them:
 2. The review gates run reviewers and write one record per seat, per head commit.
 3. The merge door (`scripts/pr_merge.py`) reads those records and runs five preflights.
 4. The `vnx-gate` GitHub App publishes the result as the check `vnx-gate/review` on the PR head.
-5. Branch protection on `main` requires that check and fourteen CI checks, for administrators too.
+5. Branch protection on `main` requires that check and thirteen CI checks, for administrators too.
 
 ## 1. The dispatch door
 
@@ -133,6 +133,8 @@ This equals `scripts/forge/branch_protection.yaml` on `origin/main`, so at the m
 
 `Red on base` is not in this list.
 
+Since row O1 of track `opruimronde-voor-2-0` (dispatch `dlv-d2a2d8b97910`) the CI job `dashboard-lint` and the Next.js app it linted are gone, and `scripts/forge/branch_protection.yaml` no longer lists `Dashboard TS Lint (fixture-gate + typecheck)`. The live protection above was read before that change. Dropping a required context is a weakening (`is_weakening` in `scripts/lib/forge_protection_drift.py`), so the merge door takes that PR only with `--allow-weaken "<reason>"`, and until the operator applies the file (`python3 scripts/forge/apply_branch_protection.py --allow-weaken "<reason>"`) GitHub still requires a context that no job produces.
+
 ## Red on base: a check that is not required
 
 `.github/workflows/red-on-base.yml`, job `red-on-base` (check name `Red on base (claimed tests prove a behaviour change)`), first in `v1.8.0` (#2310).
@@ -153,7 +155,6 @@ This equals `scripts/forge/branch_protection.yaml` on `origin/main`, so at the m
 | Profile D (pip install smoke) | `vnx-ci.yml` | `scripts/ci/pip_install_smoke.sh`: the package builds and installs | `docs/operations/PACKAGE_BUILD.md` |
 | ADR-003: No Anthropic SDK Imports | `.github/workflows/anthropic-sdk-block.yml` | No `import anthropic` in repo code | `CONTRIBUTING.md`, `docs/core/LOCKS_AND_RELEASES.md` |
 | Anchor Immutability Check | `.github/workflows/anchor-immutability-check.yml` | `governance/chain-origin.ndjson` only gains new keys: a line that existed on the base branch may not change or disappear. It runs on `pull_request_target`, so the trusted base-branch version of the job runs, never the PR's copy ([ADR-034](../governance/decisions/ADR-034-external-chain-origin-anchor.md)) | this page |
-| Dashboard TS Lint (fixture-gate + typecheck) | `vnx-ci.yml` job `dashboard-lint` | `npm run test:lint` in `dashboard/token-dashboard`: the fixture gate and the TypeScript typecheck | this page |
 | Dispatch-ID Slug-Match Gate | `vnx-ci.yml` | A commit body carries a `Dispatch-ID:` whose slug matches the branch slug (`scripts/check_ci_slug_match.py`). `VNX_SLUG_ENFORCEMENT` resolves override > project row > global config > env > default: the workflow's `"0"` is shadow mode unless a higher layer enables enforcement. Unreadable configuration retains enforcement | `docs/core/DISPATCH_RULES.md` |
 | docs/core/SUBSYSTEMS.md matches the live registry | `.github/workflows/subsystems-drift.yml` | The deterministic columns of the subsystem ledger equal `scripts/lib/config_registry.py`, and a LIVE status carries measured health | `docs/core/SUBSYSTEMS.md` |
 | Lint Patterns (silent-except + atomic-write) | `vnx-ci.yml` | Silent excepts and non-atomic state writes, the function-size ratchet ([ADR-052](../governance/decisions/ADR-052-functies-onder-200-in-scripts.md)), the changelog-fragment rules | `docs/core/DISPATCH_RULES.md`, `changelog.d/README.md` |

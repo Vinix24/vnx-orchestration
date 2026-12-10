@@ -1,0 +1,6 @@
+# O1 (dlv-d2a2d8b97910)
+# The Next.js token dashboard and its CI job dashboard-lint. Source:
+# claudedocs/2026-12-02-opruimronde-inventaris/inventaris.md, plan row O1 of
+# claudedocs/specs/opruimronde-voor-2-0/plan.md (operator decision
+# B-20261202-94b8cbd9).
+dashboard/token-dashboard

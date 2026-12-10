@@ -22,10 +22,6 @@ dashboard/.next/
 dashboard/dist/
 dashboard/build/
 dashboard/.cache/
-dashboard/token-dashboard/node_modules/
-dashboard/token-dashboard/.next/
-dashboard/token-dashboard/dist/
-dashboard/token-dashboard/build/
 
 # Generated and compiled outputs
 *.min.js

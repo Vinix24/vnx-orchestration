@@ -34,7 +34,6 @@ DASHBOARD_BUILD_DIRS_EXCLUDED = [
     "dashboard/.next",
     "dashboard/dist",
     "dashboard/build",
-    "dashboard/token-dashboard/node_modules",
 ]
 
 

@@ -35,7 +35,6 @@ required_status_checks:
     - {context: "Profile D (pip install smoke)", app_id: 15368}
     - {context: "ADR-003: No Anthropic SDK Imports", app_id: 15368}
     - {context: "Anchor Immutability Check", app_id: 15368}
-    - {context: "Dashboard TS Lint (fixture-gate + typecheck)", app_id: 15368}
     - {context: "Dispatch-ID Slug-Match Gate", app_id: 15368}
     - {context: "docs/core/SUBSYSTEMS.md matches the live registry", app_id: 15368}
     - {context: "Lint Patterns (silent-except + atomic-write)", app_id: 15368}
