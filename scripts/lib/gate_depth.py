@@ -78,8 +78,8 @@ _MESSAGE_ITEM_TYPES = frozenset({
     "error",
 })
 
-# Where the reviewed diff came from. A record without the field predates the
-# local fallback (OI-3312), so it can only have been ``gh pr diff``.
+# Where the reviewed diff came from. Only a local diff (OI-3312) is written; a
+# record without the field reads as ``gh pr diff``.
 DIFF_SOURCE_GH = "gh_pr_diff"
 DIFF_SOURCE_LOCAL = "local_irreversible_delete"
 
@@ -149,6 +149,9 @@ class ExecutionDepth:
     def to_dict(self) -> Dict[str, Any]:
         """JSON-shaped dict: ``unrecognised_item_types`` normalizes to a list.
 
+        ``diff_source`` is left out when it is ``gh_pr_diff``, the reading of
+        an absent field. Any other value, ``unknown`` included, is kept.
+
         ``asdict()`` alone preserves the field's tuple type. JSON has no tuple
         type, so a round trip through disk (write, then ``json.loads`` it back)
         already turns it into a list -- normalizing here means the in-memory
@@ -157,6 +160,8 @@ class ExecutionDepth:
         instead of silently disagreeing only on this one field's type.
         """
         data = asdict(self)
+        if data["diff_source"] == DIFF_SOURCE_GH:
+            del data["diff_source"]
         data["unrecognised_item_types"] = list(data["unrecognised_item_types"])
         data["truncated_files"] = list(data["truncated_files"])
         return data

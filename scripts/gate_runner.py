@@ -199,10 +199,11 @@ class _LocalPrDiff(str):
 
 
 def _sourced_coverage(diff_text: str, max_chars: int) -> Dict[str, Any]:
-    """``gate_depth.diff_coverage`` plus where the diff came from."""
-    source = (gate_depth.DIFF_SOURCE_LOCAL if isinstance(diff_text, _LocalPrDiff)
-              else gate_depth.DIFF_SOURCE_GH)
-    return {**gate_depth.diff_coverage(diff_text, max_chars), "diff_source": source}
+    """``gate_depth.diff_coverage``, naming the source only for a local diff."""
+    coverage = gate_depth.diff_coverage(diff_text, max_chars)
+    if isinstance(diff_text, _LocalPrDiff):
+        coverage["diff_source"] = gate_depth.DIFF_SOURCE_LOCAL
+    return coverage
 
 
 _DIFF_STEP_RUN: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": 300}

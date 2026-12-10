@@ -97,11 +97,14 @@ def test_coverage_and_depth_name_the_diff_source(repo, monkeypatch, gate, large)
     else:
         GateRunner._build_harness_lane_prompt(gate, payload)
 
-    expected = "local_irreversible_delete" if large else "gh_pr_diff"
-    assert payload["diff_coverage"]["diff_source"] == expected
+    written = "local_irreversible_delete" if large else None
+    assert payload["diff_coverage"].get("diff_source") == written
+    assert ("diff_source" in payload["diff_coverage"]) is large
     depth = gate_depth.with_diff_coverage(gate_depth.ExecutionDepth(), payload["diff_coverage"])
-    assert depth.to_dict()["diff_source"] == expected
-    assert gate_depth.from_dict(depth.to_dict()).diff_source == expected
+    record = depth.to_dict()
+    assert record.get("diff_source") == written
+    assert ("diff_source" in record) is large
+    assert gate_depth.from_dict(record).diff_source == (written or "gh_pr_diff")
 
 
 @pytest.mark.parametrize("stderr", ["HTTP 401: Bad credentials", "Could not resolve to a PullRequest", ""])
@@ -152,3 +155,4 @@ def test_unknown_diff_source_is_not_laundered_into_gh_pr_diff(value):
     assert gate_depth.from_dict({"diff_source": value}).diff_source == "unknown"
     stamped = gate_depth.with_diff_coverage(gate_depth.ExecutionDepth(), {"diff_source": value})
     assert stamped.diff_source == "unknown"
+    assert stamped.to_dict()["diff_source"] == "unknown"
