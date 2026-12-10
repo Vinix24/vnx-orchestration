@@ -17,8 +17,8 @@ calls. I recover observability through receipts, event streams, and a captured
 conversation log instead of SDK callbacks. The rest of this doc is the map of
 which lane runs which work, and where the lanes do not yet behave identically.
 
-Verified against `origin/main` at `c41411fea` on 2026-11-12, when `VERSION` said 1.8.0. It says 1.11.0 now
-(released 2026-12-02). Work that was on main but not in a release when this page was written is marked
+Verified against `origin/main` at `c41411fea` on 2026-11-12, when `VERSION` said 1.8.0. It says 1.12.0 now
+(released 2026-12-10). Work that was on main but not in a release when this page was written is marked
 with the release that carries it.
 
 ## The lanes

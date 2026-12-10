@@ -7,7 +7,7 @@
 
 This document does not stamp a product version. The running version is `VERSION`
 (repo root); a number copied here would drift the day the repo cuts a release.
-Verified against `origin/main` at `c41411fea` on 2026-11-12. `VERSION` says 1.11.0, so
+Verified against `origin/main` at `c41411fea` on 2026-11-12. `VERSION` says 1.12.0, so
 work merged after that release is marked "on main, not yet released".
 
 Layer A lives here. Dispatch flow, lanes and intelligence were rechecked against
