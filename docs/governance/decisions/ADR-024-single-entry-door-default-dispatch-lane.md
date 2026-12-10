@@ -27,6 +27,8 @@ This ADR records the flip itself and the lane decision.
 
 ## Decision
 
+> **Superseded in part (2026-12-10):** the rollback keys `VNX_DISPATCH_LEGACY=1` and `VNX_SINGLE_ENTRY_DISPATCH=0` named in this section, in Reasoning 3 and in Consequences are retired by ADR-106; a set key refuses with `retired_key`.
+
 **`dispatch_flags._DEFAULT_ENABLED` is True: the single-entry door is the DEFAULT dispatch lane.
 Unset `VNX_SINGLE_ENTRY_DISPATCH` resolves to the door. The legacy lane is reachable via the
 rollback hatch `VNX_DISPATCH_LEGACY=1` (always wins) or the explicit opt-out

@@ -61,6 +61,8 @@ Concrete rules:
 
 ## Amendment (2026-09-27)
 
+> **Superseded in part (2026-12-10):** the rollback hatch for the raw form (`VNX_DISPATCH_LEGACY=1` / `VNX_SINGLE_ENTRY_DISPATCH=0`, here and in the Decision's rollback exemption) is retired by ADR-106; a set key refuses with `retired_key`.
+
 Implemented 2026-09-27 in v1.6.7-dev: raw form refused when the door is the default; still
 available under the rollback flag. Measured before the change: zero DEPRECATED warnings had
 ever shown up in `~/.vnx-data/*/logs`, and production callers were already staged
