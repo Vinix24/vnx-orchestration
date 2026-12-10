@@ -1101,7 +1101,7 @@ def run_envelope_headless_plan(
     # the headless-lane blocker this dispatch fixes.
     _base_ref = plan.base_ref or "origin/main"
 
-    wt_path, _consumer_project_root, _refused = _isolated_worktree(
+    wt_path, _consumer_project_root, _refused = _worktree_with_inputs(
         plan, enriched_spec, base_ref=(base_sha or "").strip() or _base_ref, integrity=integrity,
         handover=handover, state_dir=state_dir, lane_fn="run_envelope_headless_plan",
         requirement="isolation required")
@@ -1185,6 +1185,29 @@ def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, 
             report_path=report_path, receipt_path=receipt_path,
         )
     return wt_path, _consumer_project_root, None
+
+
+def _worktree_with_inputs(plan, spec, **isolation):
+    """The worktree plus the builder's ``.vnx/inputs/`` (ADR-100 A2), or a governed refusal."""
+    from lane_inputs import LaneInputsRefused, bring_inputs  # noqa: PLC0415
+
+    wt_path, root, refused = _isolated_worktree(plan, spec, **isolation)
+    if refused is not None:
+        return wt_path, root, refused
+    try:
+        # The base by NAME: the door's pinned sha can be neither fetched nor matched to a branch.
+        bring_inputs(wt_path=wt_path, project_root=root, base_ref=plan.base_ref or "origin/main",
+                     dispatch_id=plan.dispatch_id, project_id=plan.project_id,
+                     data_dir=Path(spec.data_dir), state_dir=Path(isolation["state_dir"]))
+    except LaneInputsRefused as exc:
+        lane_exit = _LaneExit(isolation["handover"], state_dir=isolation["state_dir"], wt_path=wt_path,
+                              dispatch_id=plan.dispatch_id, project_root=root, terminal_id=plan.target_id)
+        lane_exit.reason = REASON_PRE_SPAWN_ERROR
+        failed = _AdapterResult(returncode=1, completion_text="", status="failure",
+                                error=str(exc), spawn_refused=exc.reason)
+        now = datetime.now(timezone.utc)
+        return None, None, lane_exit.govern(spec, failed, now, now, integrity=isolation["integrity"])
+    return wt_path, root, None
 
 
 def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, state_dir, wt_path,

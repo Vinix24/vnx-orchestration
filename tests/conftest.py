@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import uuid
 from pathlib import Path
 
@@ -1187,3 +1188,20 @@ def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):  # ADR-104: not
         module = sys.modules.get(name)
         if module is not None and hasattr(module, "default_scratch_parent"):
             monkeypatch.setattr(module, "default_scratch_parent", lambda project_id, _p=parent: _p)
+
+
+@pytest.fixture(autouse=True)
+def _lane_inputs_off(request, monkeypatch):
+    """S9a: a mocked worktree has no remote to fetch the base from; test_lane_inputs runs the real step.
+
+    Never imports lane_inputs (Profile C has no jsonschema). The envelope imports it inside the
+    call, so while it is not loaded yet a stand-in takes its place for this one test.
+    """
+    if request.path.name == "test_lane_inputs.py":
+        return
+    module = sys.modules.get("lane_inputs")
+    if module is None:
+        module = types.ModuleType("lane_inputs")
+        module.LaneInputsRefused = type("LaneInputsRefused", (Exception,), {})
+        monkeypatch.setitem(sys.modules, "lane_inputs", module)
+    monkeypatch.setattr(module, "bring_inputs", lambda **_: None, raising=False)
