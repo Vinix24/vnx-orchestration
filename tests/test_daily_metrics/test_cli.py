@@ -161,6 +161,13 @@ def test_daily_writes_missing_settled_days_oldest_first_never_today(healthy_sour
     assert "2026-11-08" not in days
 
 
+def test_daily_on_a_store_without_a_round_ledger_exits_zero(healthy_sources, tmp_path):
+    proc = _run_cli(healthy_sources, ["daily", *_args(tmp_path, [])])
+    assert proc.returncode == 0, proc.stderr
+    assert '"calibration_report": "ledger_absent"' in proc.stdout
+    assert not (tmp_path / "state" / "review_calibration").exists()
+
+
 def test_collect_unsettled_day_exits_two_without_writing(healthy_sources, tmp_path):
     proc = _run_cli(healthy_sources, ["collect", *_args(tmp_path, ["--day", "2026-11-08"])])
     assert proc.returncode == 2
