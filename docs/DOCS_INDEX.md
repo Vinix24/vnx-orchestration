@@ -48,6 +48,7 @@
 | Receipt Operations | `docs/operations/RECEIPT_PIPELINE.md` | Receipt generation, processing, and delivery |
 | Event Streams | `docs/operations/EVENT_STREAMS.md` | Per-terminal NDJSON ring-buffer lifecycle and archive layout |
 | Permission Policy Flip | `docs/operations/PERMISSION_POLICY_FLIP.md` | Operator runbook: read the permission posture report, the five flip conditions, and the manual steps to enable and revert enforcement |
+| Consumer Pre-push | `docs/operations/CONSUMER_PRE_PUSH.md` | How a consumer project plugs its own `pre_push_command` into the lane, with the `src/` layout example |
 | Forge Gate | `docs/operations/FORGE_GATE.md` | Operator runbook for gate-enforcement-to-forge: GitHub refuses any merge to `main` without a published gate verdict on the PR head |
 | CI Cost Measurement | `docs/operations/CI_COST_METING.md` | The measurement behind ADR-073: docs-only CI before and after, the merge-chain wait, and ready-for-merge to merge, each number with its command |
 | T0 Runbooks | `docs/operations/T0_RUNBOOKS.md` | Operational recipes for the `t0-orchestrator` role |

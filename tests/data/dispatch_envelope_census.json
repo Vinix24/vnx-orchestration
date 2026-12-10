@@ -141,6 +141,13 @@
       "symbol": "ProviderAdapter"
     },
     {
+      "file": "tests/test_consumer_pre_push.py",
+      "line": 22,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_lane_publish"
+    },
+    {
       "file": "tests/test_d1_reviewer_no_injection.py",
       "line": 43,
       "mechanism": "direct-call",
