@@ -6,6 +6,8 @@ that drifts. Same shape as ``fail_closed_evidence``: a missing or empty file
 raises instead of shipping a worker without the rules; the append is
 idempotent, so a prompt carries the footer exactly once whichever route
 assembled it. Only a build role receives it (the fail-closed block's gate).
+The footer ends with the reviewer's risk classes, read from the
+proportionality skill; an unreadable rubric raises like a missing footer.
 """
 
 from __future__ import annotations
@@ -16,7 +18,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from fail_closed_evidence import is_build_role
+from fail_closed_evidence import FailClosedBlockError, is_build_role
+from proportionality_rubric import ProportionalityRubricError, risk_classes
 
 _FOOTER_PATH = Path(__file__).resolve().parent / "prompts" / "worker_footer.md"
 
@@ -31,8 +34,12 @@ FOOTER_HEADING = "## Critical rules (lane footer)"
 logger = logging.getLogger(__name__)
 
 
-class WorkerFooterError(FileNotFoundError):
-    """The worker footer cannot be read from this install."""
+class WorkerFooterError(FailClosedBlockError):
+    """The worker footer cannot be read from this install.
+
+    A ``FailClosedBlockError`` so the lanes that re-raise that one do not fold
+    this into their role-label fallback, which carries no footer.
+    """
 
 
 def load_footer() -> str:
@@ -69,11 +76,21 @@ def _check_interpreter() -> str:
     return resolved
 
 
+def _risk_class_lines() -> str:
+    """One line per risk class of the reviewer's rubric; raise when it cannot be read."""
+    try:
+        classes = risk_classes()
+    except ProportionalityRubricError as exc:
+        raise WorkerFooterError(str(exc)) from exc
+    return "\n".join(f"- {code} — {name}" for code, name in classes)
+
+
 def render_footer(dispatch_id: "str | None") -> str:
-    """The footer with the check command and, when it is a safe one, the dispatch id."""
+    """The footer with the check command, the risk classes and, when safe, the dispatch id."""
     text = load_footer().replace(
         "{{PRE_PUSH_COMMAND}}", f"{shlex.quote(_check_interpreter())} {shlex.quote(str(_PRE_PUSH_CHECK))}"
     )
+    text = text.replace("{{RISK_CLASSES}}", _risk_class_lines())
     if dispatch_id and _DISPATCH_ID_RE.fullmatch(dispatch_id) and ".." not in dispatch_id:
         text = text.replace("<dispatch_id>", dispatch_id)
     return text

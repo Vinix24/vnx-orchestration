@@ -827,6 +827,13 @@
       "symbol": "_govern"
     },
     {
+      "file": "tests/test_dispatch_footer.py",
+      "line": 213,
+      "mechanism": "direct-call",
+      "module_target": "envelope_prepare",
+      "symbol": "_prepare"
+    },
+    {
       "file": "tests/test_dispatch_metadata_parent.py",
       "line": 21,
       "mechanism": "direct-call",
