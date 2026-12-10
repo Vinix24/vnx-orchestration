@@ -203,3 +203,113 @@ def test_equals_form_settings_is_merged(worktree: Path) -> None:
 def test_unreadable_settings_refuses(worktree: Path, given: list) -> None:
     with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed"):
         apply_to_argv(given, build_sandbox(worktree, "d-1"))
+
+
+_CANARY = "synthetic-canary-not-a-secret"
+
+
+@pytest.fixture
+def vnx_home(tmp_path: Path, monkeypatch) -> Path:
+    home = tmp_path.resolve() / "home"
+    (home / ".config" / "vnx").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    for var in ("VNX_PROVIDER_ENV_FILE", "VNX_PRIVATE_NAMES_FILE", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.delenv(var, raising=False)
+    return home
+
+
+def _canary(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"KEY={_CANARY}\n")
+    return path
+
+
+def _assert_denied(sb, *paths: Path) -> None:
+    deny = sb.settings["sandbox"]["filesystem"]["denyRead"]
+    for p in paths:
+        assert str(p) in deny
+        for tool in ("Read", "Edit"):
+            assert f"{tool}(/{p})" in sb.deny_rules and f"{tool}(/{p}/**)" in sb.deny_rules
+
+
+def _assert_readable(sb, path: Path) -> None:
+    """Neither the path nor a directory above it is denied."""
+    deny = sb.settings["sandbox"]["filesystem"]["denyRead"]
+    for p in (path, *path.parents):
+        assert str(p) not in deny
+        assert f"Read(/{p})" not in sb.deny_rules and f"Read(/{p}/**)" not in sb.deny_rules
+
+
+def test_vnx_secret_files_denied_names_list_stays_readable(worktree: Path, vnx_home: Path) -> None:
+    config = vnx_home / ".config" / "vnx"
+    secrets = [_canary(config / n) for n in ("provider-usage.env", "mc-api.env", "other-service.env")]
+    nested = _canary(config / "app" / "tokens.json")
+    names = _canary(config / "private-names.txt")
+    sb = build_sandbox(worktree, "d-1", home=vnx_home)
+    _assert_denied(sb, *secrets, nested.parent)
+    _assert_readable(sb, names)
+
+
+def test_provider_env_file_denied_before_it_exists(worktree: Path, vnx_home: Path) -> None:
+    _assert_denied(build_sandbox(worktree, "d-1", home=vnx_home),
+                   vnx_home / ".config" / "vnx" / "provider-usage.env")
+
+
+@pytest.mark.parametrize("value", ["{tmp}/elsewhere/keys.env", "~/elsewhere/keys.env", "$HOME/elsewhere/keys.env"])
+def test_provider_env_override_outside_config_dir_denied(worktree: Path, vnx_home: Path, monkeypatch, value) -> None:
+    raw = value.replace("{tmp}", str(vnx_home))
+    monkeypatch.setenv("VNX_PROVIDER_ENV_FILE", raw)
+    target = _canary(vnx_home / "elsewhere" / "keys.env")
+    _assert_denied(build_sandbox(worktree, "d-1", home=vnx_home), target)
+
+
+def test_symlinked_secret_denies_its_target(worktree: Path, vnx_home: Path, monkeypatch) -> None:
+    first = _canary(vnx_home / "store" / "a.env")
+    second = _canary(vnx_home / "store" / "b.env")
+    (vnx_home / ".config" / "vnx" / "linked.env").symlink_to(first)
+    link = vnx_home / "override-link.env"
+    link.symlink_to(second)
+    monkeypatch.setenv("VNX_PROVIDER_ENV_FILE", str(link))
+    _assert_denied(build_sandbox(worktree, "d-1", home=vnx_home), first, second, link)
+
+
+@pytest.mark.parametrize("relative", ["other-names.txt", "lists/names.txt"])
+def test_names_list_override_inside_config_dir_stays_readable(
+        worktree: Path, vnx_home: Path, monkeypatch, relative: str) -> None:
+    config = vnx_home / ".config" / "vnx"
+    names = _canary(config / relative)
+    sibling = _canary(names.parent / "secret.env")
+    monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(names))
+    sb = build_sandbox(worktree, "d-1", home=vnx_home)
+    _assert_readable(sb, names)
+    _assert_denied(sb, sibling)
+
+
+def test_symlinked_names_list_target_stays_readable(worktree: Path, vnx_home: Path) -> None:
+    config = vnx_home / ".config" / "vnx"
+    real = _canary(config / "names-real.txt")
+    (config / "private-names.txt").symlink_to(real)
+    sb = build_sandbox(worktree, "d-1", home=vnx_home)
+    _assert_readable(sb, real)
+    _assert_readable(sb, config / "private-names.txt")
+
+
+def test_unlistable_config_dir_refuses(worktree: Path, vnx_home: Path) -> None:
+    config = vnx_home / ".config" / "vnx"
+    real_iterdir = Path.iterdir
+
+    def iterdir(self):
+        if self == config:
+            raise PermissionError("denied")
+        return real_iterdir(self)
+
+    with patch.object(Path, "iterdir", iterdir):
+        with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed: cannot list"):
+            build_sandbox(worktree, "d-1", home=vnx_home)
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"])
+def test_auth_tokens_denied_without_parent_env(worktree: Path, monkeypatch, name: str) -> None:
+    monkeypatch.delenv(name, raising=False)
+    entries = build_sandbox(worktree, "d-1").settings["sandbox"]["credentials"]["envVars"]
+    assert {"name": name, "mode": "deny"} in entries

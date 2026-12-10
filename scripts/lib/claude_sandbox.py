@@ -13,15 +13,17 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
+from load_deepseek_key import provider_env_file_path
 
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _FIXED_ENV_DENY = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY",
                    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ZAI_API_KEY", "GLM_API_KEY",
-                   "VNX_APP_PRIVATE_KEY", "VNX_APP_PRIVATE_KEY_PATH", "GITHUB_APP_PRIVATE_KEY")
+                   "VNX_APP_PRIVATE_KEY", "VNX_APP_PRIVATE_KEY_PATH", "GITHUB_APP_PRIVATE_KEY",
+                   "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 
 
 class LaneUnsandboxed(RuntimeError):
@@ -47,6 +49,42 @@ def preflight() -> None:
             f"{REASON_UNSANDBOXED}: needs macOS and {SANDBOX_EXEC}; platform={sys.platform}")
 
 
+def _entries_except(directory: Path, keep: Set[Path]) -> List[Path]:
+    """Every entry of ``directory`` except ``keep``; a directory holding a kept file is walked."""
+    try:
+        entries = list(directory.iterdir())
+    except FileNotFoundError:
+        return []
+    except OSError as exc:  # an unlisted secret directory is a refusal, never an empty deny list
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: cannot list {directory}: {exc}") from exc
+    found: List[Path] = []
+    for entry in entries:
+        if any(entry in k.parents for k in keep):
+            found += _entries_except(entry, keep)
+        elif entry not in keep:
+            found.append(entry)
+    return found
+
+
+def _vnx_secret_paths(home: Path) -> Set[str]:
+    """The secret files of ``~/.config/vnx`` and the provider env file, each also symlink-resolved.
+
+    The directory itself stays open: ``scripts/ci/private_names.py`` reads its list there and on
+    Python 3.14+ reports a denied list as missing, which skips the scan with exit 0."""
+    config = home / ".config" / "vnx"
+    names = os.environ.get("VNX_PRIVATE_NAMES_FILE")
+    keep = {config / "private-names.txt"}
+    if names:
+        keep.add(Path(os.path.abspath(os.path.expanduser(names))))
+    keep |= {Path(os.path.realpath(k)) for k in keep}
+    listed = {str(p) for entry in _entries_except(config, keep)
+              for p in (entry, Path(os.path.realpath(entry))) if p not in keep}
+    # Named too, so they are denied before they exist; these win over the names-list exception.
+    for p in (config / "provider-usage.env", provider_env_file_path()):
+        listed.update((os.path.abspath(p), os.path.realpath(p)))
+    return listed
+
+
 def deny_read_paths(home: Optional[Path] = None) -> List[str]:
     home = Path(home) if home else Path.home()
     # Every Claude config location in the home directory (accounts via the glob). ~/.claude.json
@@ -56,7 +94,7 @@ def deny_read_paths(home: Optional[Path] = None) -> List[str]:
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
         paths.append(Path(cfg).expanduser())
-    return sorted({str(p) for p in paths})
+    return sorted({str(p) for p in paths} | _vnx_secret_paths(home))
 
 
 def _env_deny_names() -> List[str]:
