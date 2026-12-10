@@ -130,10 +130,10 @@ _RECORDER = ("import os, sys\n"
 def _agent_tree(tmp_path: Path) -> Path:
     root = tmp_path / "proj"
     (root / "scripts" / "commands").mkdir(parents=True)
-    (root / "scripts" / "lib").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "commands" / "dispatch-agent.sh", root / "scripts" / "commands")
-    for name in ("retired_dispatch_keys.py", "headless_dispatch_writer.py", "project_scope.py"):
-        shutil.copy(LIB / name, root / "scripts" / "lib")
+    # The whole tree, so a new import cannot go missing. A copy, not a symlink: the
+    # recorders below overwrite two of these files.
+    shutil.copytree(LIB, root / "scripts" / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("dispatch_bridge.py", "subprocess_dispatch.py"):
         (root / "scripts" / "lib" / name).write_text(_RECORDER, encoding="utf-8")
     (root / "agents" / "hello").mkdir(parents=True)
@@ -145,6 +145,7 @@ def _run_agent_sh(tmp_path: Path, **keys: str) -> tuple:
     root = _agent_tree(tmp_path)
     calls = tmp_path / "calls.log"
     env = _clean_env(VNX_TEST_CALLS=str(calls), VNX_PROJECT_ID="retired-key-test", **keys)
+    env.pop("PYTHONPATH", None)  # an inherited path would resolve imports from the real checkout
     r = subprocess.run(["bash", str(root / "scripts" / "commands" / "dispatch-agent.sh"),
                         "--agent", "hello", "--instruction", "hi"],
                        capture_output=True, text=True, env=env, cwd=str(root))
