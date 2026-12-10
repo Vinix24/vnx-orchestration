@@ -1,0 +1,117 @@
+"""``calibration-report``: write the weekly calibration report per reviewer seat.
+
+Two reports per run under ``<state_dir>/review_calibration/``, each as
+``<YYYY>-W<ww>.md`` and ``.json``: the last full ISO week before ``now``
+(``final``, never rewritten once its ``.json`` says so) and the week of ``now``
+(``running``, rewritten on every run). The table is the one
+``scripts/review_calibration_report.py`` prints. An absent or unreadable round
+ledger writes nothing and exits 1: it is never shown as a week with zero rounds.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import review_rounds
+from atomic_io import atomic_write_json, atomic_write_text
+from daily_metrics.collect import load_module
+from daily_metrics.commands.propose import _resolve
+from project_root import resolve_central_data_dir
+
+# Loaded by file path: putting ``scripts/`` on ``sys.path`` would let
+# ``scripts/daily_metrics.py`` shadow the ``daily_metrics`` package.
+_report_script = load_module(
+    "daily_metrics._review_calibration_report",
+    Path(__file__).resolve().parents[3] / "review_calibration_report.py",
+)
+
+#: ``daily`` runs this after ``verdict`` (20).
+DAILY_STEP = 30
+
+EXIT_OK = 0
+EXIT_UNREADABLE = 1
+EXIT_REFUSED = 2
+
+
+def register(subparsers: Any) -> None:
+    """Add the ``calibration-report`` subcommand with the shared options."""
+    parser = subparsers.add_parser(
+        "calibration-report", help="write the weekly calibration report per reviewer seat")
+    for option in ("--project-id", "--now", "--store", "--state-dir"):
+        parser.add_argument(option, dest=option[2:].replace("-", "_"), default=None)
+
+
+def _week_report(ledger: Path, project_id: str, moment: datetime, status: str,
+                 now: datetime) -> dict[str, Any]:
+    report = _report_script.build_report(ledger, project_id=project_id, weeks=1, now=moment)
+    return {**report, "iso_week": report["weeks"][0], "status": status,
+            "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def _is_final(path: Path) -> bool:
+    """Whether the week at ``path`` is already final; raises when that cannot be told."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    document = json.loads(text)
+    status = document.get("status") if isinstance(document, dict) else None
+    if status not in ("final", "running"):
+        raise ValueError(f"{path} has no known status ({status!r}); not overwriting it")
+    return status == "final"
+
+
+def _write(directory: Path, report: dict[str, Any]) -> Path:
+    """Write ``.md`` then ``.json``: the ``.json`` status marks the pair as complete."""
+    header = [
+        f"# Review calibration {report['iso_week']}", "",
+        f"- project: {report['project_id']}",
+        f"- ISO week: {report['iso_week']}",
+        f"- status: {report['status']}",
+        f"- generated_at: {report['generated_at']}",
+        f"- ledger: {report['ledger']}",
+    ]
+    markdown = directory / f"{report['iso_week']}.md"
+    table = _report_script.render_table(report)
+    atomic_write_text(markdown, "\n".join([*header, "", "```text", table, "```", ""]))
+    atomic_write_json(directory / f"{report['iso_week']}.json", report)
+    return markdown
+
+
+def _write_weeks(directory: Path, final: dict[str, Any], running: dict[str, Any]) -> dict[str, Any]:
+    """Check and write under one lock, so a manual run cannot rewrite a final week."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        done = _is_final(directory / f"{final['iso_week']}.json")
+        final_path = None if done else str(_write(directory, final))
+        return {"final": final_path, "running": str(_write(directory, running))}
+
+
+def run(args: Any) -> int:
+    """Write both weeks and print one JSON line; see the module doc."""
+    project_id, now, _store = _resolve(args)
+    if project_id is None:
+        print("error: --project-id or VNX_PROJECT_ID is required", file=sys.stderr)
+        return EXIT_REFUSED
+    given = getattr(args, "state_dir", None)
+    state_dir = Path(given) if given else resolve_central_data_dir(project_id) / "state"
+    ledger = review_rounds.ledger_path(state_dir / "review_gates")
+    try:
+        final = _week_report(ledger, project_id, now - timedelta(weeks=1), "final", now)
+        running = _week_report(ledger, project_id, now, "running", now)
+    except (review_rounds.RoundLedgerError, OSError, ValueError) as exc:
+        print(json.dumps({"calibration_report": "ledger_unreadable", "reason": str(exc)}))
+        return EXIT_UNREADABLE
+    try:
+        written = _write_weeks(state_dir / "review_calibration", final, running)
+    except (OSError, ValueError) as exc:
+        print(f"error: calibration report not written: {exc}", file=sys.stderr)
+        return EXIT_UNREADABLE
+    print(json.dumps({"calibration_report": written}))
+    return EXIT_OK

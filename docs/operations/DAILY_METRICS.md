@@ -42,6 +42,14 @@ A missing receipt file or no matching merge leaves proposals pending without err
 
 `daily` runs this application step before `verdict` and continues all steps after a nonzero exit. It reports `{"command_failed": "<step>", "exit_code": 1}` separately from `{"command_import_failed": "<module>", "exception": "<class>"}`; either makes `daily` exit 1. Without application, `verdict` lists `{proposal_id, reason: not_applied}` under `waiting`. Application day `p` starts the observation window `p+1..p+7`; it waits until `p+7` settles (next day at 02:00 UTC). The approval's frozen baseline, sample sufficiency and schema checks still apply; unknown yields `undetermined`. Each verdict opens one acknowledgment point through `inbox ask` (`bron: vraag`, stable `antwoord:` ref derived from `proposal verdict <id>` so display wording changes cannot reopen answered points). Judgment runs before notification replay: an unreadable inbox, refused ask or malformed old notification reports an error and exits 1 without blocking new due verdicts. Reruns recover failed notifications without reopening answered points.
 
+## Weekly calibration report
+
+`daily` runs `calibration-report` after `verdict`. It writes the table of `scripts/review_calibration_report.py` to `<state dir>/review_calibration/<YYYY>-W<ww>.md` and `.json`: the last full ISO week with status `final` (never rewritten) and the running week with status `running` (rewritten each run). It prints `{"calibration_report": {"final": <path or null>, "running": <path>}}`. An absent or unreadable `review_gates/rounds.ndjson` writes nothing, prints `{"calibration_report": "ledger_unreadable", "reason": ...}` and exits 1, so `daily` reports `command_failed` and exits 1 after writing its beacon. An existing week file whose `.json` has no readable status is left as it is and also exits 1. To run it by hand:
+
+```bash
+bash scripts/launchd/vnx_pinned_launcher.sh <id> scripts/daily_metrics.py calibration-report
+```
+
 ## What `report --check` checks
 
 Exit 0 only when every condition holds. Otherwise exit 1, and `unmet` names each failed condition. The window is the last seven settled UTC days, ending at the newest settled day (`now >= day + 1 day + 2 h`).

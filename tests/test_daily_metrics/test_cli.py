@@ -66,6 +66,10 @@ def healthy_sources(tmp_path: Path) -> Path:
     src = tmp_path / "healthy_sources"
     src.mkdir()
     (src / "healthy.py").write_text(HEALTHY_SOURCE, encoding="utf-8")
+    # ``daily`` runs ``calibration-report``, which exits 1 without a round ledger.
+    ledger = tmp_path / "state" / "review_gates" / "rounds.ndjson"
+    ledger.parent.mkdir(parents=True)
+    ledger.touch()
     return src
 
 

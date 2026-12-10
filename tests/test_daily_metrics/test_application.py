@@ -134,6 +134,9 @@ def test_daily_applies_before_judging_and_inbox_failure_recovers(tmp_path):
     state = seed(tmp_path, [MERGE])
     inbox = state / queue.LEDGER_FILENAME
     inbox.mkdir()
+    # calibration-report exits 1 without a round ledger; give it an empty one.
+    (state / "review_gates").mkdir(exist_ok=True)
+    (state / "review_gates" / "rounds.ndjson").touch()
     proc = _run(tmp_path, ["daily", *_args(tmp_path, "2026-11-10T02:00:00Z")])
     assert proc.returncode == 1 and "error:" in proc.stderr
     ci_run, *failures = [json.loads(line) for line in proc.stderr.splitlines() if line.startswith("{")]
