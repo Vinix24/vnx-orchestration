@@ -93,3 +93,5 @@ tests/test_w_init_project_id_threading.py::TestMigrationLinter::test_passes_actu
 tests/test_k4a_dispatch_start_core.py::test_libproc_never_reads_pid_1_as_dead  # libproc exists on darwin only (bouwer-sandbox S9b, host-conditional)
 tests/test_k4a_dispatch_start_core.py::test_libproc_prints_the_same_start_as_ps  # libproc exists on darwin only (bouwer-sandbox S9b, host-conditional)
 tests/test_k4a_dispatch_start_core.py::test_libproc_reads_a_reaped_child_as_dead  # libproc exists on darwin only (bouwer-sandbox S9b, host-conditional)
+tests/test_harness_sandbox_containment.py::test_host_cat_refuses_sentinels_and_reads_o1c  # host_sandbox: needs a macOS host outside any sandbox (CI has none)
+tests/test_harness_sandbox_containment.py::test_host_claude_version_runs_under_profile  # host_sandbox: needs a macOS host outside any sandbox (CI has none)
