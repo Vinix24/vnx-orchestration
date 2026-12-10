@@ -327,7 +327,7 @@ The fail switch is `FAIL_ON_OPEN_SIDEDOOR` in `dispatch_sidedoor_audit.py`. It i
 
 ### 5.1a Harness review seat and its probe (ADR-100 A8)
 
-Every harness review spawn carries `--restricted`, no `--add-dir`, and `cleanupPeriodDays` in `--settings`. The one door exception, decided and not yet built, is the operator's host run of `scripts/probes/harness_sandbox_probe.py --role review_seat`: on clean main outside any agent sandbox, publishing nothing, writing only its proof record, health file, cost-ledger lines and throwaway root.
+Every harness review spawn carries `--restricted`, no `--add-dir`, and `cleanupPeriodDays` in `--settings`. The one door exception, decided and not yet built, is the operator's host run of the harness sandbox probe for the review seat (command in ADR-100 A8.2): on clean main outside any agent sandbox, publishing nothing, writing only its proof record, health file, cost-ledger lines and throwaway root.
 
 ### 5.2 Hard predecessors (ADR-096 B2)
 
