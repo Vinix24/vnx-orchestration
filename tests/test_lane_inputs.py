@@ -1,6 +1,10 @@
-"""Publication refuses lane-owned paths in any pushed commit (ADR-100 amendment A2): real git repos."""
+"""Lane inputs and the publication refusal of lane-owned paths (ADR-100 amendment A2): real git repos."""
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +15,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
 
 import lane_publication as lp
+from dispatch_envelope import _AdapterResult, run_envelope_headless_plan
+from dispatch_internal import issue_permit
+from dispatch_plan import RuntimeSnapshot, compile_plan
+from dispatch_spec import DispatchSpec, Provider, ValidatedSpec
 
 DID = "dlv-inputs0001"
 REF = f"dispatch/{DID}"
@@ -206,3 +214,116 @@ def test_removed_canary_is_nowhere_in_the_remote(env):
     remove(env, ".vnx/inputs/x")
     assert_refused(env, "inputs_in_commit")
     assert canary not in git(env["origin"], "log", "--all", "-p")
+
+
+CANARY = "sk-canary0123456789abcdefXYZ"  # S9a: what the lane writes into .vnx/inputs/
+
+
+@pytest.fixture
+def lane(env):
+    data = env["tmp"] / "store"
+    (data / "unified_reports").mkdir(parents=True)
+    (data / "state").mkdir()
+    (data / ".vnx-project-id").write_text("proj-a\n")
+    (data / "unified_reports" / f"{DID}.md").write_text(f"round one\ntoken {CANARY}\n")
+    for other in ("dlv-other0001.md", f"{DID}0.md", f"x{DID}.md", f"{DID}-r2.md", f"{DID}-r3.md"):
+        (data / "unified_reports" / other).write_text("not for this round")
+    return {**env, "data": data}
+
+
+def select(lane, **over):
+    import lane_inputs
+    return lane_inputs.select_inputs(**{
+        "dispatch_id": f"{DID}-r2", "project_id": "proj-a", "data_dir": lane["data"],
+        "state_dir": lane["data"] / "state", "project_root": lane["repo"], "base_ref": "origin/main", **over})
+
+
+@pytest.mark.parametrize("over,names", [
+    ({}, [f"{DID}.md"]), ({"project_id": "proj-b"}, []), ({"project_id": ""}, []),
+    ({"dispatch_id": "dlv-nothing01-r2"}, []), ({"dispatch_id": None}, []), ({"dispatch_id": ""}, []),
+    ({"dispatch_id": f"../{DID}-r2"}, []), ({"dispatch_id": f"{DID} -r2"}, [])],
+    ids=["own", "other_project", "no_project", "other_delivery", "none", "empty", "traversal", "malformed"])
+def test_only_earlier_rounds_of_this_project_and_delivery_are_selected(lane, over, names):
+    assert list(select(lane, **over)) == names
+
+
+def select_with_ci(lane, report, log):
+    """A pushed delivery branch with one gate result for its head, and a fake ``gh``."""
+    (lane["data"] / "unified_reports" / "gate.md").write_text("gate finding")
+    git(lane["wt"], "push", "-q", "origin", f"HEAD:{REF}")
+    git(lane["repo"], "fetch", "-q", "origin")
+    results = lane["data"] / "state" / "review_gates" / "results"
+    results.mkdir(parents=True)
+    record = {"commit_sha": lane["base"], "branch": REF, "report_path": f"{lane['data']}/unified_reports/{report}"}
+    (results / "pr-7-codex_gate.json").write_text(json.dumps(record))
+    real = subprocess.run
+
+    def run(argv, **kwargs):
+        if argv[0] != "gh":
+            return real(argv, **kwargs)
+        out = '[{"databaseId": 5, "headSha": "abc"}]' if argv[2] == "list" else log
+        return subprocess.CompletedProcess(argv, 1 if out is None else 0, out or "", "")
+
+    with patch("lane_inputs.subprocess.run", side_effect=run):
+        return select(lane, base_ref=f"origin/{REF}")
+
+
+@pytest.mark.parametrize("report,log,ok", [
+    ("gate.md", "test_x FAILED", True), ("gone.md", "x", False), ("../../escape.md", "x", False),
+    ("gate.md", None, False), ("gate.md", "", False)], ids=["read", "gone", "outside", "gh_fails", "log_empty"])
+def test_gate_report_and_ci_lines_are_selected_or_refused(lane, report, log, ok):
+    import lane_inputs
+    if not ok:
+        with pytest.raises(lane_inputs.LaneInputsRefused, match="inputs_unavailable"):
+            select_with_ci(lane, report, log)
+        return
+    got = select_with_ci(lane, report, log)
+    assert got["gate-pr-7-codex_gate.md"] == "gate finding" and log in got["ci-failure.txt"]
+
+
+def run_lane(lane, base_ref="origin/main"):
+    """Through the envelope entry point; returns (result, spawn mock, receipts text)."""
+    instruction = lane["tmp"] / "instruction.md"
+    instruction.write_text("# round two\n")
+    spec = DispatchSpec(
+        schema_version=1, project_id="proj-a", dispatch_id=f"{DID}-r2", staging_id="s",
+        instruction_file=instruction, role="backend-developer", target_slot="T1", gate="codex_gate",
+        dispatch_paths=(), base_ref=base_ref, provider=Provider.CLAUDE, model="sonnet", pr_id=None,
+        allow_headless=True, headless_reason="test")
+    vspec = ValidatedSpec(spec, instruction.read_text(), (), hashlib.sha256(instruction.read_bytes()).hexdigest())
+    plan = compile_plan(vspec, RuntimeSnapshot(staging_promoted=True, target_health={"T1": "healthy"},
+                                               target_capable={"T1": True}))
+    with patch("dispatch_worktree_isolation.create_dispatch_worktree", return_value=lane["wt"]), \
+         patch("dispatch_worktree_isolation.resolve_consumer_project_root", return_value=lane["repo"]), \
+         patch("dispatch_worktree_isolation.remove_dispatch_worktree"), \
+         patch("dispatch_envelope.ClaudeSubprocessAdapter.run", return_value=_AdapterResult(1, "", "failure")) as spawn:
+        result = run_envelope_headless_plan(
+            plan, issue_permit(plan), state_dir=lane["data"] / "state", data_dir=lane["data"])
+    receipts = lane["data"] / "state" / "t0_receipts.ndjson"
+    return result, spawn, receipts.read_text() if receipts.exists() else ""
+
+
+def test_the_spawn_finds_masked_read_only_inputs_and_no_log_holds_the_value(lane, caplog):
+    caplog.set_level(logging.DEBUG)
+    _, spawn, _ = run_lane(lane)
+    written = lane["wt"] / ".vnx" / "inputs" / f"{DID}.md"
+    assert spawn.call_count == 1
+    assert "round one" in written.read_text() and CANARY not in written.read_text()
+    assert stat.S_IMODE(written.stat().st_mode) == 0o444
+    assert f"in {DID}.md" in caplog.text and CANARY not in caplog.text
+    assert git(lane["wt"], "status", "--porcelain", "--untracked-files=all") == ""
+
+
+@pytest.mark.parametrize("case,reason", [("fetch", "base_fetch_failed"), ("report", "inputs_unavailable"),
+                                         ("symlink", "inputs_unavailable")])
+def test_a_refusal_leaves_a_receipt_with_its_reason_and_spawns_nothing(lane, case, reason):
+    outside = lane["tmp"] / "outside"
+    outside.mkdir()
+    if case == "report":
+        (lane["data"] / "unified_reports" / f"{DID}-r1.md").mkdir()  # listed, but not a readable file
+    elif case == "symlink":
+        (lane["wt"] / ".vnx").mkdir()
+        (lane["wt"] / ".vnx" / "inputs").symlink_to(outside)
+    result, spawn, receipts = run_lane(lane, "origin/absent" if case == "fetch" else "origin/main")
+    assert spawn.call_count == 0 and result.status == "failure" and reason in result.error
+    assert reason in receipts and not list(outside.iterdir())

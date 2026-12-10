@@ -1187,3 +1187,10 @@ def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):  # ADR-104: not
         module = sys.modules.get(name)
         if module is not None and hasattr(module, "default_scratch_parent"):
             monkeypatch.setattr(module, "default_scratch_parent", lambda project_id, _p=parent: _p)
+
+
+@pytest.fixture(autouse=True)
+def _lane_inputs_off(request, monkeypatch):
+    """S9a: a mocked worktree has no remote to fetch the base from; test_lane_inputs runs the real step."""
+    if request.path.name != "test_lane_inputs.py":
+        monkeypatch.setattr("lane_inputs.bring_inputs", lambda **_: None)
