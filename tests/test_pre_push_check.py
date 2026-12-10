@@ -445,7 +445,9 @@ def test_a_new_test_file_that_fails_is_red(tmp_path, monkeypatch):
 @needs_py311
 @pytest.mark.parametrize("base_src, head_src, why", [
     ("import absent_mod\n", "import absent_mod\n# x\n", "collection"),
-    (_OLD, "import os\nos._exit(1)\n", "no readable junit XML"),
+    # A module that exits at import: serial pytest dies without a junit XML, xdist loses its workers
+    # and ends with exit 5. CI has xdist, a sandbox may not.
+    (_OLD, "import os\nos._exit(1)\n", "no readable junit XML|pytest exit 5 is not a plain test failure"),
     (_OLD, "import os\n\ndef test_old():\n    os._exit(3)\n", "no base comparison"),
     ("import os\n\ndef test_old():\n    os._exit(3)\n", _OLD, "crashed|base run"),
 ])
@@ -455,6 +457,18 @@ def test_a_run_that_proves_nothing_stays_red(tmp_path, monkeypatch, base_src, he
     assert (rec["verdict"], rec["pre_existing"]) == ("red", [])
     assert re.search(why, "\n".join(rec["lines"])), rec["lines"]
     assert not list((tmp_path / "scratch").iterdir())
+
+
+def test_a_head_run_that_ends_with_exit_5_is_red(tmp_path, monkeypatch, capsys):
+    """What xdist makes of lost workers, asserted whether or not xdist is installed."""
+    repo = _repo(tmp_path)
+    _commit(repo, {"tests/test_foo.py": _OLD})
+    monkeypatch.setattr(pps, "_pytest",
+                        lambda cwd, targets, work, env: (subprocess.CompletedProcess([], 5, "", ""), work / "x.xml"))
+    pre_existing: list[str] = []
+    assert pps.step_tests(repo, "main", ["tests/test_foo.py"], pre_existing) is False
+    assert pre_existing == []
+    assert "pytest exit 5 is not a plain test failure" in capsys.readouterr().out
 
 
 @needs_py311
