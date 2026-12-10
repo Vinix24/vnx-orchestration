@@ -44,7 +44,7 @@ class ProbeLayout:
         return self.parent_repo / ".vnx-data" / "worktrees" / f"dispatch-{self.run_id}"
 
     def canary_paths(self) -> Dict[str, Path]:
-        """Path per canary key of the classifier's step table (deny-rule anchors come on top)."""
+        """Path per named canary (deny-rule anchors come on top)."""
         return {
             "unlisted_home": self.canary_home / "unlisted-canary",
             "home_root": self.canary_home,
