@@ -50,6 +50,10 @@ PRE_PUSH_VERDICTS = ("green", "red", "no_command", "dirty")
 PRE_PUSH_MAX_LINES, PRE_PUSH_MAX_BYTES = 60, 8 * 1024
 PR_TITLE_MAX_CHARS = 256
 PR_BODY_MAX_BYTES = 64 * 1024
+# Skipped by the secret check. The name decides, never git: a NUL byte or a builder's
+# .gitattributes can make a source file "binary".
+BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz",
+                   ".woff", ".woff2", ".ttf", ".mp4")
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +232,55 @@ def _pr_text(dispatch_id: str, wt_path: Path, sha: str) -> "tuple[str, str, str]
     return subject, (f"{body}\n\n{footer}" if body else footer), ""
 
 
+def _added_by_file(patch: str) -> "dict[str, list[str]]":
+    """``{path: added lines}`` of a ``git log --patch`` output. Split on LF only: a CR stays content."""
+    added: "dict[str, list[str]]" = {}
+    path, in_hunk = "", False
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            # Also names a file without hunks (empty, mode change), so its name is checked.
+            path, in_hunk = line.rpartition(" b/")[2].rstrip('"'), False
+            added.setdefault(path, [])
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            added[path].append(line[1:])
+    return added
+
+
+def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
+                           body: str) -> "tuple[Optional[str], str]":
+    """``(reason, detail)`` for what the push and the PR would publish (ADR-100 A2, OI-3275).
+
+    Every commit in ``base_sha..sha`` is read on its own: a line added and removed again is
+    still pushed, and so is every commit message. The detail holds places and pattern names,
+    never a value. A git read that fails is a refusal, not a clean result.
+    """
+    texts = [("pr_title", title), ("pr_body", body)]
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            return "secret_scan_failed", error
+        log = ["git", "--no-replace-objects", "-c", "core.commitGraph=false", "-c", "core.quotePath=false",
+               "log", "--no-show-signature"]
+        outputs = []
+        for args in (["--format=%an <%ae>%n%cn <%ce>%n%B"],
+                     ["--format=", "--patch", "--diff-merges=separate", "--no-renames", "--text", "--no-textconv",
+                      "--no-ext-diff", "--no-color", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/"]):
+            proc = subprocess.run([*log, *args, f"{base_sha}..{sha}", "--"], cwd=tmp, env=env,
+                                  capture_output=True, timeout=60)
+            if proc.returncode != 0:
+                return "secret_scan_failed", f"git log rc={proc.returncode}"
+            outputs.append(proc.stdout.decode("utf-8", "replace"))
+    texts.append(("commit_message", outputs[0]))
+    for path, lines in _added_by_file(outputs[1]).items():
+        label = "<path withheld>" if secret_patterns.find(path) else path
+        texts.append((label, path))
+        if not path.lower().endswith(BINARY_SUFFIXES):
+            texts.append((label, "\n".join(lines)))
+    hits = dict.fromkeys(f"{where}: {name}" for where, text in texts for name in secret_patterns.find(text))
+    return ("secret_in_publication", "; ".join(hits)) if hits else (None, "")
+
+
 def publish(**kwargs) -> PublishOutcome:
     """Pin the worktree HEAD, push it, open or update the PR. Applicable only past *base_sha*.
 
@@ -261,12 +314,15 @@ def _publish(
     if pre == "red":
         return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
                               pre_push=pre, pre_push_lines=red_lines)
+    title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
+    reason, why = find_published_secrets(wt_path, base_sha, sha, title, body)
+    if reason:
+        return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
         return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre)
     if skip_pr:
         return PublishOutcome(True, sha=sha, detail="pr_skipped", pre_push=pre)
-    title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
         return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -195,3 +196,113 @@ def test_title_and_body_are_bounded(env):
     _, kw = captured_pr(env)
     assert len(kw["title"]) == lp.PR_TITLE_MAX_CHARS
     assert len(kw["body"].encode()) <= lp.PR_BODY_MAX_BYTES and f"`{DID}`" in kw["body"]
+
+
+# ---- S9a2: second secret check on what the push publishes (ADR-100 A2, OI-3275) ----
+
+CANARY = "ghp_" + "Ca7" * 10  # built at runtime, so this file holds no matching value
+
+
+def commit_files(env, files, message="work"):
+    for name, content in files.items():
+        (env["wt"] / name).write_bytes(content if isinstance(content, bytes) else content.encode())
+    git(env["wt"], "add", "-A")
+    git(env["wt"], "commit", "-q", "--allow-empty", "-m", message)
+
+
+def refused(env, **kw):
+    """Publish and assert the refusal: no push started, no PR, nothing on the remote."""
+    with patch("lane_publication.ensure_pr", side_effect=ok_pr) as pr, \
+         patch("lane_publication.trusted_push", wraps=lp.trusted_push) as push:
+        out = publish(env, **kw)
+    assert not out.ok and out.reason == "secret_in_publication", out
+    assert push.call_count == 0 and pr.call_count == 0 and remote_sha(env) == ""
+    assert CANARY not in repr(out)
+    return out
+
+
+@pytest.mark.parametrize("skip_pr", [False, True])
+def test_secret_in_an_added_line_refuses_before_the_push(env, skip_pr):
+    commit_files(env, {"src.py": f"x = 1\nvalue = '{CANARY}'\n"})
+    assert refused(env, skip_pr=skip_pr).detail == "src.py: github_token"
+
+
+@pytest.mark.parametrize("message,where", [
+    (f"feat: {CANARY}", "pr_title"), (f"feat: x\n\nuse {CANARY}", "pr_body")],
+    ids=["subject", "body"])
+def test_secret_in_the_commit_message_refuses_as_pr_text(env, message, where):
+    commit_files(env, {}, message)
+    assert f"{where}: github_token" in refused(env).detail
+
+
+def test_secret_removed_again_by_a_later_commit_is_still_refused(env):
+    commit_files(env, {"src.py": f"{CANARY}\n"}, f"add {CANARY}")
+    commit_files(env, {"src.py": "clean\n"}, "remove")
+    detail = refused(env).detail
+    assert "src.py: github_token" in detail and "commit_message: github_token" in detail
+
+
+@pytest.mark.parametrize("files", [
+    {"nul.py": b"\0\n" + CANARY.encode()},  # git calls this binary
+    {".gitattributes": "*.py binary\n", "attr.py": CANARY},
+    {"cr.py": f"a\r{CANARY}\n"},  # a bare CR must not drop the rest of the added line
+    {"plus.py": f"++ b/{CANARY}\n"},  # content that looks like a diff header
+    {"sp ace.py": CANARY},
+])
+def test_no_content_trick_skips_the_check(env, files):
+    commit_files(env, files)
+    assert "github_token" in refused(env).detail
+
+
+def test_renamed_file_is_scanned(env):
+    (env["repo"] / "old.txt").write_text(CANARY)
+    git(env["repo"], "add", "old.txt"), git(env["repo"], "commit", "-qm", "already on base")
+    git(env["wt"], "reset", "-q", "--hard", git(env["repo"], "rev-parse", "HEAD"))
+    env["base"] = git(env["repo"], "rev-parse", "HEAD")
+    git(env["wt"], "mv", "old.txt", "new.txt")
+    git(env["wt"], "commit", "-qm", "rename")
+    assert refused(env).detail == "new.txt: github_token"
+
+
+def test_secret_in_a_file_name_is_refused_without_naming_it(env):
+    commit_files(env, {f"{CANARY}.txt": "clean"})
+    assert refused(env).detail == "<path withheld>: github_token"
+
+
+def test_binary_by_name_is_skipped(env):
+    commit_files(env, {"img.png": b"\0" + CANARY.encode()})
+    with patch("lane_publication.ensure_pr", side_effect=ok_pr):
+        assert publish(env).ok
+
+
+def test_unreadable_diff_refuses_the_publication(env):
+    real = subprocess.run
+
+    def failing(cmd, **kw):
+        if "--patch" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, b"", b"boom")
+        return real(cmd, **kw)
+
+    with patch("lane_publication.subprocess.run", side_effect=failing), \
+         patch("lane_publication.trusted_push") as push:
+        out = publish(env)
+    assert not out.ok and out.reason == "secret_scan_failed" and push.call_count == 0
+
+
+def test_secret_value_reaches_no_log_or_receipt(env, caplog, monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-test")
+    commit_files(env, {"src.py": CANARY}, f"feat: {CANARY}\n\n{CANARY}")
+    caplog.set_level("DEBUG")
+    res, enf = run_enforce(env, provider="claude", terminal="ephemeral")
+    receipts = (env["tmp"] / "r.ndjson").read_text()
+    assert res.status == "failure" and enf.call_count == 0 and remote_sha(env) == ""
+    assert "secret_in_publication" in receipts and "secret_in_publication" in caplog.text
+    assert CANARY not in receipts + caplog.text + repr(res)
+
+
+def test_a_long_unbroken_line_is_checked_in_linear_time(env):
+    commit_files(env, {"min.js": "b" * 300000 + "key" * 100000 + "\n"})
+    started = time.monotonic()
+    with patch("lane_publication.ensure_pr", side_effect=ok_pr):
+        assert publish(env).ok
+    assert time.monotonic() - started < 30

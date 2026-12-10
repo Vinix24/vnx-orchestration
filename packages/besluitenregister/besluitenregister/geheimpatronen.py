@@ -6,7 +6,7 @@ from collections import namedtuple
 Patroon = namedtuple("Patroon", "name regex")
 
 PATTERNS = [
-    Patroon('secret_assignment', re.compile('([\\w-]*(?:KEY|TOKEN|SECRET|PASSWORD)[\\w-]*=)(?!<secret>)(?=\\S)', re.IGNORECASE)),
+    Patroon('secret_assignment', re.compile('(?<![\\w-])((?=[\\w-]*=)[\\w-]*(?:KEY|TOKEN|SECRET|PASSWORD)[\\w-]*=)(?!<secret>)(?=\\S)', re.IGNORECASE)),
     Patroon('sk_key', re.compile('\\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}')),
     Patroon('github_token', re.compile('\\bgh[pousr]_[A-Za-z0-9]{20,}')),
     Patroon('aws_key_id', re.compile('\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b')),
