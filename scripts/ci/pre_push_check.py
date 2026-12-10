@@ -16,6 +16,8 @@ one-line result:
                  (tests/test_<stem>.py, tests/test_<stem>_*.py); c a test that imports
                  the module; d a test that names the file as a string, builds its
                  directory from path segments, or globs/walks a directory holding it.
+                 Failures are rerun on the merge base: the step is green only when every
+                 failing node id also fails there (recorded as `pre_existing`).
 
 A step whose script is not in the repo is skipped. Default steps run only in the VNX repo.
 --record <path>: removes any old record, then writes head_sha, tree, verdict and (when red) the
@@ -46,6 +48,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -66,6 +69,7 @@ CODE_DIRS = ("scripts/", "dashboard/", "bin/", "hooks/", "vnx_cli/")
 GENERIC_NAMES = {"__init__.py", "conftest.py"}
 STEP_TIMEOUT_ENV = "VNX_PRE_PUSH_STEP_TIMEOUT"
 DEFAULT_STEP_TIMEOUT = 1800.0  # serial selections took up to 1170 s on a Mac without xdist
+NODEID_PLUGIN = "pre_push_nodeids"  # scripts/ci/pre_push_nodeids.py
 
 
 class BadInput(Exception):
@@ -352,7 +356,107 @@ def step_ratchet(repo: Path, base: str) -> bool:
     return True
 
 
-def step_tests(repo: Path, touched: list[str]) -> bool:
+class Unproven(Exception):
+    """The base comparison proves nothing, so the tests step stays red."""
+
+
+def _pytest(cwd: Path, targets: list[str], work: Path, env: dict) -> tuple[subprocess.CompletedProcess, Path]:
+    xml = work / f"{cwd.name}.junit.xml"
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *targets]  # no cache: --record
+    cmd += ["-p", NODEID_PLUGIN, "--maxfail=0", f"--junitxml={xml}"]  # maxfail: no test may stay unrun
+    if importlib.util.find_spec("xdist") is not None:
+        cmd += ["-p", "xdist", "-n", "4"]
+    path = os.pathsep.join(p for p in (env.get("PYTHONPATH"), str(work)) if p)
+    return _run(cmd, cwd, env={**env, "PYTHONPATH": path}), xml
+
+
+def junit_results(xml: Path) -> dict[str, str | None]:
+    """Node id -> failure text, or None when that test did not fail."""
+    try:
+        root = ET.parse(xml).getroot()
+    except (OSError, ET.ParseError) as exc:
+        raise Unproven(f"no readable junit XML: {exc}") from exc
+    results: dict[str, str | None] = {}
+    for case in root.iter("testcase"):
+        bad = [child for child in case if child.tag in ("failure", "error")]
+        nodeid = next((p.get("value") for p in case.iter("property") if p.get("name") == "vnx_nodeid"), None)
+        if any("crashed while running" in (child.get("message") or "") for child in bad):
+            raise Unproven(f"a test worker crashed: {case.get('name')}")
+        if bad and not nodeid:
+            raise Unproven(f"failure without a node id (collection or internal error): {case.get('name')}")
+        if bad:
+            results[nodeid] = bad[0].text or bad[0].get("message") or ""
+        elif nodeid:
+            results.setdefault(nodeid, None)
+    return results
+
+
+def _base_env(repo: Path, clone: Path) -> dict[str, str]:
+    """``ci_env()`` with every path into the head worktree moved to the base copy (never import head code)."""
+
+    def move(entry: str) -> str:
+        inside = entry == str(repo) or entry.startswith(f"{repo}{os.sep}")
+        if not inside or Path(entry).is_relative_to(sys.prefix):  # an in-repo venv is not cloned
+            return entry
+        return f"{clone}{entry[len(str(repo)):]}"
+
+    return {k: os.pathsep.join(map(move, v.split(os.pathsep))) for k, v in ci_env().items()
+            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+
+
+def base_results(repo: Path, base: str, failed: list[str], work: Path) -> dict[str, str | None]:
+    """Rerun the failed node ids in a clone of the repo at the merge base."""
+    clone = work / "base"
+    try:
+        sha = git(repo, "merge-base", base, "HEAD").strip()
+        for cmd in (["git", "clone", "-q", "--shared", "--no-checkout", str(repo), str(clone)],
+                    ["git", "-C", str(clone), "checkout", "-q", "--detach", sha]):
+            proc = _run(cmd, repo, env=ci_env())
+            if proc.returncode != 0:
+                raise Unproven(f"cannot build the base copy: {proc.stderr.strip()}")
+        files = sorted({f for f in (i.split("::")[0] for i in failed) if (clone / f).is_file()})
+        if not files:
+            return {}
+        atomic_io.atomic_write_json(work / "only.json", failed)
+        env = {**_base_env(repo, clone), "VNX_PRE_PUSH_ONLY": str(work / "only.json")}
+        proc, xml = _pytest(clone, files, work, env)
+    except BadInput as exc:
+        raise Unproven(f"cannot build the base copy: {exc}") from exc
+    except StepTimeout as exc:
+        raise Unproven(f"base run: timeout (limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})") from exc
+    if proc.returncode not in (0, 1, 5):  # 5: none of the ids exists on the base
+        raise Unproven(f"base run: pytest exit {proc.returncode}: {(proc.stdout + proc.stderr).strip()[-600:]}")
+    results = junit_results(xml)
+    if proc.returncode == 1 and all(text is None for text in results.values()):
+        raise Unproven("base run: pytest exit 1 but the junit XML names no failing test")
+    return results
+
+
+def _judge_red(repo: Path, base: str, code: int, xml: Path, work: Path, pre_existing: list[str]) -> bool:
+    """True only when every head failure is proven red on the merge base too."""
+    if code != 1:
+        raise Unproven(f"pytest exit {code} is not a plain test failure")
+    failed = {nodeid: text for nodeid, text in junit_results(xml).items() if text is not None}
+    if not failed:
+        raise Unproven("the junit XML names no failing test")
+    on_base = base_results(repo, base, sorted(failed), work)
+    new = [i for i in sorted(failed) if on_base.get(i) is None]
+    pre_existing.extend(i for i in sorted(failed) if on_base.get(i) is not None)
+    if not new:
+        for nodeid in pre_existing:
+            print(f"  pre-existing (also fails on the base): {nodeid}")
+        print(f"[ok] tests: {len(pre_existing)} failure(s), all red on the base too")
+        return True
+    for nodeid in new:
+        print("\n".join(failed[nodeid].rstrip().splitlines()[-15:]))
+    print(f"[RED] tests: {len(new)} failure(s) new on the head, {len(pre_existing)} also red on the base")
+    for nodeid in new:
+        why = "passes or is skipped on the base" if nodeid in on_base else "did not run on the base: new or renamed"
+        print(f"  new on head ({why}): {nodeid}")
+    return False
+
+
+def step_tests(repo: Path, base: str, touched: list[str], pre_existing: list[str]) -> bool:
     selected = select_tests(repo, touched)
     for test, reasons in selected.items():
         print(f"  selected {test}: {'; '.join(reasons[:3])}")
@@ -363,24 +467,27 @@ def step_tests(repo: Path, touched: list[str]) -> bool:
     if not selected:
         print("[ok] tests: nothing selected")
         return True
-    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *selected]  # no cache: --record
-    if importlib.util.find_spec("xdist") is not None:
-        cmd += ["-p", "xdist", "-n", "4"]
-    proc = _run(cmd, repo, env=ci_env())
-    if proc.returncode != 0:
-        print(f"[RED] tests: pytest exit {proc.returncode}")
-        print((proc.stdout + proc.stderr).rstrip()[-6000:])
-        return False
-    print(f"[ok] tests: {len(selected)} file(s) green")
-    return True
+    with tempfile.TemporaryDirectory(prefix="vnx-pre-push-") as tmp:  # removed on every outcome
+        work = Path(tmp)
+        shutil.copy(Path(__file__).with_name(f"{NODEID_PLUGIN}.py"), work)
+        proc, xml = _pytest(repo, list(selected), work, ci_env())
+        if proc.returncode == 0:
+            print(f"[ok] tests: {len(selected)} file(s) green")
+            return True
+        try:
+            return _judge_red(repo, base, proc.returncode, xml, work, pre_existing)
+        except (Unproven, OSError) as exc:
+            print((proc.stdout + proc.stderr).rstrip()[-6000:])
+            print(f"[RED] tests: pytest exit {proc.returncode}, no base comparison: {exc}")
+            return False
 
 
-def run_default(repo: Path, base: str, touched: list[str]) -> bool:
+def run_default(repo: Path, base: str, touched: list[str], pre_existing: list[str]) -> bool:
     results = [
         guarded("compile", lambda: step_compile(repo, touched)),
         guarded("lint patterns", lambda: step_lint(repo, base, touched)),
         guarded("ratchet", lambda: step_ratchet(repo, base)),
-        guarded("tests", lambda: step_tests(repo, touched)),
+        guarded("tests", lambda: step_tests(repo, base, touched, pre_existing)),
     ]
     return all(results)
 
@@ -422,7 +529,7 @@ def run_plugin(repo: Path, command: str) -> int:
     return 1
 
 
-def run_check(repo: Path, base: str) -> int:
+def run_check(repo: Path, base: str, pre_existing: list[str]) -> int:
     command = read_config_command(repo)
     if command:
         return run_plugin(repo, command)
@@ -431,7 +538,7 @@ def run_check(repo: Path, base: str) -> int:
         return 0
     touched = touched_files(repo, base)
     print(f"pre-push check: {len(touched)} touched file(s) against {base}")
-    if run_default(repo, base, touched):
+    if run_default(repo, base, touched, pre_existing):
         print("pre-push check: GREEN")
         return 0
     print(RED_TAIL)
@@ -470,8 +577,9 @@ def record_lines(output: str) -> list[str]:
 
 def _checked(repo: Path, base: str, record: Path | None) -> int:
     tee = _Tee(sys.stdout)
+    pre_existing: list[str] = []
     with contextlib.redirect_stdout(tee):
-        code = run_check(repo, base)
+        code = run_check(repo, base, pre_existing)
     if record is None:
         return code
     output = tee.getvalue()
@@ -487,6 +595,7 @@ def _checked(repo: Path, base: str, record: Path | None) -> int:
             "schema": "vnx-pre-push-record/1", "head_sha": git(repo, "rev-parse", "HEAD").strip(),
             "tree": git(repo, "rev-parse", "HEAD^{tree}").strip(), "verdict": verdict,
             "lines": record_lines(output) if verdict == "red" else [],
+            "pre_existing": record_lines("\n".join(pre_existing)),
         })
     except OSError as exc:
         raise BadInput(f"cannot write record {record}: {exc}") from exc

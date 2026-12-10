@@ -21,3 +21,12 @@
 - A forged green costs no more than today: CI still runs on every PR. A forged red only stops the builder's own push. Blocking on `not_run`, `stale` or `dirty` would add no protection against a forger and would stop work on a builder that merely skipped the step.
 - The share of `not_run`/`stale`/`dirty` measures whether builders follow the footer rule.
 - Other files a project's `pre_push_command` leaves untracked still record `dirty`.
+
+## Amendment 2026-12-10: red only for failures new on the head (R5, OI-3266)
+
+The builder sandbox refuses things CI allows, so tests that are red on the base as well blocked the push.
+
+- When pytest is red, the default `tests` step reads the failing node ids from a junit XML and reruns only those in a `git clone --shared` at the merge base of `--base` and HEAD, with the same interpreter and `ci_env()`. Paths into the head worktree are moved to the clone. The temp directory is removed on every outcome.
+- A failure is `pre_existing` only when the same node id also fails on the base. With only such failures the step is green. The record lists them in `pre_existing` (masked, capped like `lines`), so a base-red test stays visible. `pre_push_command` is unchanged.
+- Red, with the reason in the lines: a node id that passes, is skipped or does not exist on the base; a collection error; a crashed worker; a missing or unreadable junit XML; a pytest exit other than 1 on the head; a base copy that cannot be built; a base run that times out or exits outside 0, 1 or 5.
+- Limit: the match is on the node id, not on the failure text. A test that is red on the base and now fails for a second reason is `pre_existing`; CI still runs on every PR.
