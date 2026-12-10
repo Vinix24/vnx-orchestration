@@ -327,3 +327,14 @@ def test_a_refusal_leaves_a_receipt_with_its_reason_and_spawns_nothing(lane, cas
     result, spawn, receipts = run_lane(lane, "origin/absent" if case == "fetch" else "origin/main")
     assert spawn.call_count == 0 and result.status == "failure" and reason in result.error
     assert reason in receipts and not list(outside.iterdir())
+
+
+def test_an_unrelated_module_needs_no_jsonschema(tmp_path):
+    """Profile C installs pytest and pyyaml only: the suite-wide fixtures must not pull in the lane."""
+    tests = Path(__file__).resolve().parent
+    code = "import sys, pytest; sys.modules['jsonschema'] = None; sys.exit(pytest.main(sys.argv[1:]))"
+    run = subprocess.run(
+        [sys.executable, "-c", code, str(tests / "test_docs_command_validation.py"), "-q",
+         "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'inner'}"],
+        cwd=tests.parent, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout[-3000:]
