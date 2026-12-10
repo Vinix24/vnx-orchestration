@@ -130,9 +130,11 @@ def test_claude_dispatch_failure_produces_receipt(tmp_path):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.real_provider_worktree
+@pytest.mark.usefixtures("temp_consumer_repo")
 def test_codex_dispatch_produces_receipt(tmp_path):
     """The integration case: the ONE test in this file that keeps the real
-    isolation path (a real git worktree built and removed around the dispatch).
+    isolation path (a real git worktree built and removed around the dispatch, in a
+    throwaway repo).
     Every other test here runs on the stub in tests/provider_worktree_support.py,
     so this is where a break in the create/teardown wiring still shows up next
     to the receipt it is supposed to produce.

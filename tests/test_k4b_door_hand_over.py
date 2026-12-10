@@ -62,10 +62,20 @@ _GIT_ENV = {
     "GIT_COMMITTER_EMAIL": "vnx-test@example.invalid",
 }
 
+# The door takes an account-wide slot lock under HOME.
+pytestmark = pytest.mark.usefixtures("temp_lock_home")
+
 
 # ---------------------------------------------------------------------------
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _door_start_time(monkeypatch):
+    """The start line needs the door's kernel start time, read by spawning ``ps``,
+    which a builder sandbox refuses."""
+    monkeypatch.setattr(dispatch_start, "process_started_at", lambda pid: "Mon Nov  3 08:00:00 2026")
+
 
 @pytest.fixture(autouse=True)
 def _hermetic_append(monkeypatch):

@@ -542,6 +542,40 @@ def _provider_switch_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("VNX_PROVIDER_SWITCH_FILE", str(tmp_path / "_vnx_provider_switch" / "providers.json"))
 
 
+@pytest.fixture
+def temp_lock_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temporary HOME, so the door's account-wide slot locks (~/.vnx-data/locks)
+    are never the operator's and ``gh`` finds no real login."""
+    home = tmp_path / "lock-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GH_CONFIG_DIR", str(home / "gh"))
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    return home
+
+
+@pytest.fixture
+def temp_consumer_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A throwaway git repo as the consumer project, so dispatch worktrees and
+    the repo-wide worktree lock never land in the real git common dir."""
+    repo = tmp_path / "consumer-project"
+    origin = tmp_path / "consumer-origin.git"
+    identity = ["-c", "user.name=vnx-test", "-c", "user.email=vnx-test@example.invalid",
+                "-c", "commit.gpgsign=false"]
+    for args in (
+        ["init", "-q", "--bare", str(origin)],
+        ["init", "-q", str(repo)],
+        ["-C", str(repo), *identity, "commit", "-q", "--allow-empty", "-m", "seed"],
+        ["-C", str(repo), "remote", "add", "origin", str(origin)],
+        ["-C", str(repo), "push", "-q", "origin", "HEAD:refs/heads/main"],
+    ):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+    import dispatch_worktree_isolation  # noqa: PLC0415
+    monkeypatch.setattr(dispatch_worktree_isolation, "resolve_consumer_project_root", lambda: repo)
+    return repo
+
+
 @pytest.fixture(autouse=True)
 def _global_config_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the global config file (ADR-087 layer 3) to an absent file in an empty temp dir.

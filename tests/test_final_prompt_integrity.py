@@ -453,6 +453,7 @@ def _last_receipt(state_dir: Path) -> dict:
     return json.loads(line)
 
 
+@pytest.mark.usefixtures("temp_consumer_repo")
 def test_provider_lane_persists_final_prompt_and_stamps_receipt(tmp_path, monkeypatch):
     """The legacy provider-lane path (_dispatch_kimi, no envelope flag) must persist
     final_prompt.md + stamp final_prompt_path/sha/injection_reconstructs onto the
@@ -487,6 +488,7 @@ def test_provider_lane_persists_final_prompt_and_stamps_receipt(tmp_path, monkey
     assert receipt["final_prompt_path"] == str(final_prompt_file)
 
 
+@pytest.mark.usefixtures("temp_consumer_repo")
 def test_provider_lane_mismatch_fails_loud_and_stamps_false(tmp_path, monkeypatch, caplog):
     """A recorded intelligence_injections row whose content never actually reached
     the enriched prompt (the real, unmocked IntelligenceSelector finds nothing
@@ -548,6 +550,7 @@ def test_provider_lane_strict_mode_raises_and_propagates(tmp_path, monkeypatch):
         pd._enrich_instruction(args)
 
 
+@pytest.mark.usefixtures("temp_consumer_repo")
 def test_provider_lane_records_exactly_once(tmp_path, monkeypatch):
     """_enrich_instruction must call record_final_prompt_integrity exactly once per
     dispatch — no double-recording within the legacy provider-lane call chain.

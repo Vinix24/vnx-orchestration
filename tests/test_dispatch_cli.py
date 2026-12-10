@@ -889,6 +889,7 @@ def test_constraint_engine_blocks_codex_deep_forms(form_id, snippet):
 
 
 @pytest.mark.parametrize("form_id,snippet", _CODEX_SDK_FORMS, ids=[f[0] for f in _CODEX_SDK_FORMS])
+@pytest.mark.usefixtures("temp_lock_home", "temp_consumer_repo")
 def test_dispatch_gate_codex_deep_forms_proceed(form_id, snippet, tmp_path, monkeypatch):
     """PR-4e: every codex SDK deep form → dispatch PROCEEDS (warn only, not blocking).
 
