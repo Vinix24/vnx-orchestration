@@ -9,12 +9,15 @@ sha (OI-2510 p. 5), and a failed attempt read is never "attempt 1" (p. 6/7).
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import fcntl
 import hashlib
 import json
 import logging
 import os
 import subprocess
+import sys
 import time
 from collections import namedtuple
 from contextlib import contextmanager
@@ -93,13 +96,66 @@ def probe_process_started_at(pid: object) -> Tuple[str, Optional[str]]:
     try:
         probe = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True,
                                text=True, timeout=10, env=dict(os.environ, LC_ALL="C"), check=False)
-    except (OSError, subprocess.SubprocessError): return PROBE_UNKNOWN, None
+    except OSError:  # ps cannot be executed: setuid, so refused in the builder sandbox (ADR-100 A1)
+        return _probe_through_libproc(pid) if sys.platform == "darwin" else (PROBE_UNKNOWN, None)
+    except subprocess.SubprocessError: return PROBE_UNKNOWN, None
     started = probe.stdout.strip()
     if probe.returncode == 0 and started: return PROBE_ALIVE, started
     # Measured on this Mac 2026-11-04: a missing pid exits 1 with BOTH streams empty,
     # while every real ``ps`` failure writes to stderr — so only that is "dead".
     if probe.returncode == 1 and not started and not probe.stderr.strip(): return PROBE_DEAD, None
     return PROBE_UNKNOWN, None
+
+
+_LIBPROC_PATH = "/usr/lib/libproc.dylib"
+_PROC_PIDTBSDINFO = 3
+_LSTART_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_LSTART_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+class _ProcBsdInfo(ctypes.Structure):
+    """``struct proc_bsdinfo`` of ``<sys/proc_info.h>``; only pid and start seconds are read."""
+
+    _fields_ = [("pbi_head", ctypes.c_uint32 * 3), ("pbi_pid", ctypes.c_uint32),
+                ("pbi_ids", ctypes.c_uint32 * 8), ("pbi_names", ctypes.c_char * 48),
+                ("pbi_tail", ctypes.c_uint32 * 6), ("pbi_start_tvsec", ctypes.c_uint64),
+                ("pbi_start_tvusec", ctypes.c_uint64)]
+
+
+def _libproc_start_seconds(pid: int) -> Tuple[Optional[int], Optional[int]]:
+    """``(0, start seconds)``, ``(errno, None)`` from the kernel, or ``(None, None)`` when
+    libproc does not load or answers with anything but this pid's whole struct."""
+    if pid > 0x7FFFFFFF: return None, None  # c_int would truncate it to another process
+    try:
+        call = ctypes.CDLL(_LIBPROC_PATH, use_errno=True).proc_pidinfo
+    except (OSError, AttributeError): return None, None
+    call.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    call.restype = ctypes.c_int
+    info = _ProcBsdInfo()
+    size = ctypes.sizeof(info)
+    ctypes.set_errno(0)
+    # arg=1 includes an exited, unreaped child, which ``ps`` still lists.
+    written = call(pid, _PROC_PIDTBSDINFO, 1, ctypes.byref(info), size)
+    if written <= 0: return ctypes.get_errno() or None, None
+    if written != size or info.pbi_pid != pid or info.pbi_start_tvsec <= 0: return None, None
+    return 0, info.pbi_start_tvsec
+
+
+def _format_lstart(seconds: int) -> str:
+    """``ps -o lstart=`` under ``LC_ALL=C``, independent of this process's locale."""
+    t = time.localtime(seconds)
+    return (f"{_LSTART_DAYS[t.tm_wday]} {_LSTART_MONTHS[t.tm_mon - 1]} {t.tm_mday:2d} "
+            f"{t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d} {t.tm_year}")
+
+
+def _probe_through_libproc(pid: int) -> Tuple[str, Optional[str]]:
+    """The probe without ``ps``: only ESRCH is dead; EPERM and every other failure is unknown."""
+    code, seconds = _libproc_start_seconds(pid)
+    if code == errno.ESRCH: return PROBE_DEAD, None
+    if code != 0 or seconds is None: return PROBE_UNKNOWN, None
+    try:
+        return PROBE_ALIVE, _format_lstart(seconds)
+    except (OverflowError, ValueError, OSError): return PROBE_UNKNOWN, None
 
 
 def read_attempt_state(state_dir: str | Path, project_id: str, dispatch_id: str) -> AttemptState:
