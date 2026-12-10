@@ -1,6 +1,6 @@
 # Known Limitations & Scope
 
-**Verified against `origin/main` at c41411fea on 2026-11-12.** `VERSION` says 1.11.0. Work merged after it is marked "on main, not yet released" (`CHANGELOG.md`, `changelog.d/`). Live per-feature status lives in the tracks database (`vnx objective list`, ADR-047), not in `ROADMAP.yaml`.
+**Verified against `origin/main` at c41411fea on 2026-11-12.** `VERSION` says 1.12.0. Work merged after it is marked "on main, not yet released" (`CHANGELOG.md`, `changelog.d/`). Live per-feature status lives in the tracks database (`vnx objective list`, ADR-047), not in `ROADMAP.yaml`.
 
 ## Tested
 

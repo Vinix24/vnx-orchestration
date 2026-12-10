@@ -338,7 +338,7 @@ the lifecycle diagram, see `docs/core/00_VNX_ARCHITECTURE.md`
 
 ## 10. The Governance Chain on Main
 
-Checked against `origin/main` `7c6098886` on 2026-11-12. `VERSION` is `1.11.0`. Release markers below identify when the named mechanisms shipped. The whole chain from the door to branch protection is on one page: `docs/core/ENFORCEMENT_CHAIN.md`. The mechanism is described once, in the linked file.
+Checked against `origin/main` `7c6098886` on 2026-11-12. `VERSION` is `1.12.0`. Release markers below identify when the named mechanisms shipped. The whole chain from the door to branch protection is on one page: `docs/core/ENFORCEMENT_CHAIN.md`. The mechanism is described once, in the linked file.
 
 **The merge door.** `scripts/pr_merge.py` runs six preflights in the order of `PREFLIGHT_ORDER`: CI on the head, the review gate, the ADR number check, `contract_invalid`, branch protection and the door check (ADR-061: the door publishes `vnx-gate/door` on the approved head and revokes it when the merge does not happen). It stops at the first refusal, writes a `pr_merge_refused` receipt and exits non-zero. A merge runs pinned to the approved head (`--match-head-commit`), GitHub must report `MERGED`, and only then does the binding `pr_merged` receipt land. A raw `gh pr merge` runs none of this. Checks, releases and exit codes: `docs/core/DISPATCH_RULES.md` §2.1 and §2.2. Every release of the door and what it leaves behind: `docs/core/LOCKS_AND_RELEASES.md`. `vnx pr-ready <PR>` shows the evidence per PR before the door is called.
 
