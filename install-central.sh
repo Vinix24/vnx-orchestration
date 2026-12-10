@@ -361,7 +361,7 @@ verify_install() {
     local db_init="${version_dir}/scripts/quality_db_init.py"
     if [ -f "$db_init" ]; then
       local tmp_db
-      tmp_db="$(mktemp -d)"
+      tmp_db="$(mktemp -d "${TMPDIR:-/tmp}/vnx.XXXXXX")" || die "mktemp failed for schema validation"
       if VNX_HOME="$version_dir" VNX_DATA_DIR="$tmp_db" VNX_STATE_DIR="$tmp_db/state" \
            python3 "$db_init" >/dev/null 2>&1; then
         success "Schema validation passed (temp dir)"

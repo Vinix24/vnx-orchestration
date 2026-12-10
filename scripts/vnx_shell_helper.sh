@@ -94,9 +94,16 @@ uninstall_helper() {
 
   # Remove the helper block (marker to end marker)
   local tmpfile
-  tmpfile="$(mktemp)"
-  awk "/$VNX_HELPER_MARKER/{skip=1} /$VNX_HELPER_END/{skip=0; next} !skip" "$rc_file" > "$tmpfile"
-  mv "$tmpfile" "$rc_file"
+  if ! tmpfile="$(mktemp "${TMPDIR:-/tmp}/vnx.XXXXXX")"; then
+    echo "[vnx] ERROR: mktemp failed; $rc_file not changed" >&2
+    return 1
+  fi
+  if ! awk "/$VNX_HELPER_MARKER/{skip=1} /$VNX_HELPER_END/{skip=0; next} !skip" "$rc_file" > "$tmpfile" \
+      || ! mv "$tmpfile" "$rc_file"; then
+    rm -f "$tmpfile"
+    echo "[vnx] ERROR: could not rewrite $rc_file" >&2
+    return 1
+  fi
 
   echo "[vnx] Shell helper removed from $rc_file"
 }

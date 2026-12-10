@@ -48,10 +48,11 @@ echo "[vnx-install] Repo: $VNX_REPO_URL (branch: $VNX_BRANCH)"
 echo "[vnx-install] Target: $TARGET_DIR"
 
 # Clone to temp directory
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+# Not named TMPDIR: that would repoint the temp dir of every child process.
+CLONE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vnx.XXXXXX")" || { echo "ERROR: mktemp failed" >&2; exit 1; }
+trap 'rm -rf "$CLONE_DIR"' EXIT
 
-if ! git clone --depth 1 --branch "$VNX_BRANCH" "$VNX_REPO_URL" "$TMPDIR" 2>/dev/null; then
+if ! git clone --depth 1 --branch "$VNX_BRANCH" "$VNX_REPO_URL" "$CLONE_DIR" 2>/dev/null; then
   echo "ERROR: Failed to clone $VNX_REPO_URL (branch: $VNX_BRANCH)" >&2
   exit 1
 fi
@@ -60,7 +61,7 @@ fi
 INSTALL_ARGS=("$TARGET_DIR")
 [ -n "$LAYOUT" ] && INSTALL_ARGS=("--layout" "$LAYOUT" "$TARGET_DIR")
 
-bash "$TMPDIR/install.sh" "${INSTALL_ARGS[@]}"
+bash "$CLONE_DIR/install.sh" "${INSTALL_ARGS[@]}"
 
 # Determine VNX bin path based on layout
 case "${LAYOUT:-vnx}" in

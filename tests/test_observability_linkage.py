@@ -198,6 +198,7 @@ class TestEventsPathInReceipt:
         lines = [l for l in receipt_path.read_text().splitlines() if l.strip()]
         return json.loads(lines[-1]) if lines else None
 
+    @pytest.mark.usefixtures("temp_consumer_repo")
     def test_events_path_present_after_codex_dispatch(self, tmp_path):
         """Codex dispatch with EventStore wired produces events_path in receipt."""
         args = _make_args("codex", dispatch_id="test-evpath-codex-001")
@@ -225,6 +226,7 @@ class TestEventsPathInReceipt:
         assert "test-evpath-codex-001" in receipt["events_path"]
         assert receipt["events_path"].endswith(".ndjson")
 
+    @pytest.mark.usefixtures("temp_consumer_repo")
     def test_events_path_null_for_claude_dispatch(self, tmp_path):
         """Claude dispatch (no EventStore wired) produces events_path=null in receipt."""
         args = _make_args("claude", dispatch_id="test-evpath-claude-001")

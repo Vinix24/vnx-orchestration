@@ -40,6 +40,11 @@ import project_id_migration
 from dispatch_cli import _persist_dispatch_row, _persist_track_id, load_spec, run_dispatch
 
 
+# The door takes a slot lock and resolves its base: neither may touch the real
+# ~/.vnx-data, git common dir or origin.
+pytestmark = pytest.mark.usefixtures("temp_lock_home", "temp_consumer_repo")
+
+
 @pytest.fixture(autouse=True)
 def _legacy_ledger_lifecycle(monkeypatch):
     """These door tests predate the K-act activation and use a fresh, un-migrated
