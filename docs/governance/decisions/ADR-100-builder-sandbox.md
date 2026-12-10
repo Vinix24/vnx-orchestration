@@ -1,6 +1,6 @@
 # ADR-100 - Builder sandbox
 
-**Status:** Proposed 2026-12-02 (track `bouwer-sandbox`, deliverable S2, dispatch `dlv-3841ced36ef3`).
+**Status:** Proposed 2026-12-02 (track `bouwer-sandbox`, deliverable S2, dispatch `dlv-3841ced36ef3`). Amended 2026-12-10 (S9-0, dispatch `dlv-ca8e2ab1d286`), see the amendment at the end.
 **Date:** 2026-12-02
 **Decided by:** plan v2 of track `bouwer-sandbox` (gitignored, not in the repo), section "Approach" and "Versie 2", and the S1 measurement (see References). Every statement below about what a sandbox does cites a question of that measurement as `Q<n>`; nothing rests on documentation alone.
 **Cross-refs:** ADR-101 (worktree and scratch location; it fixes that the write boundary comes from the resolved `WorktreeLocation`, not from a path name), ADR-087 (one configuration surface), ADR-063 (unknown is never zero). Threat model: `docs/governance/THREAT_MODEL.md`.
@@ -77,3 +77,55 @@ Each lane's sandbox block is one function; removing the call from a lane restore
 ## References
 
 S1 measurement: `claudedocs/2026-12-02-bouwer-sandbox-meting/meting.md` (gitignored, not in the repo; dispatch `dlv-0e74ae5035b4`; Claude Code 2.1.334, codex-cli 0.164.0, macOS 27.0.1, run of 2026-12-02). Cited as "S1 measurement, Q<n>" in the threat model.
+
+## Amendment 2026-12-10 (S9-0)
+
+The decisions above are unchanged. This amendment adds to them after builders hit sandbox refusals that now block a build, because a red pre-push record stops the lane's push (ADR-105, #3332, #3335). The code follows in rows S9a1, S9a, S9b, S9c, S9d, S9e, S9f, S10a, S10b and S11 of the track plan; until a row lands, what it names is decided, not built.
+
+### Measurements
+
+Taken 2026-12-10 inside the builder sandbox (HEAD `8855b20ae`, Claude Code 2.1.341). The report is in the central store, not in the repo; M1 to M4 are runs and show that no refusal needs a new grant, M5 and M6 are readings of the code and receipts.
+
+| Row | What | Command or source | Result |
+|---|---|---|---|
+| M1 | bare `mktemp` | `mktemp`, `mktemp -d`, `mktemp -t vnx` | EPERM on `/var/folders/...` (the Darwin user temp dir). `TMPDIR=/tmp/claude-501` is set in Bash, and `mktemp "${TMPDIR:-/tmp}/vnx.XXXXXX"` succeeds |
+| M2 | `ps` | `ps -o pid=,lstart= -p $$` | `operation not permitted: ps`; `/bin/ps` is setuid root (`-rwsr-xr-x root wheel`) |
+| M3 | process info | libproc `proc_pidinfo` via ctypes | own process, parent and child succeed; pid 1 and the claude process give EPERM. The Seatbelt profile in the claude binary carries `(allow process-info* (target same-sandbox))`; no settings key for process info exists |
+| M4 | worktree lock | `open(<common>/worktrees/.vnx-lock, "a")` | EPERM. This is the repo-wide worktree add/remove flock (`scripts/lib/tmux_worktree.py:86`, `scripts/lib/dispatch_worktree_isolation.py:537`, `scripts/lib/gate_worktree.py:237`) |
+| M5 | harness lanes | `scripts/lib/subprocess_adapter.py:252`; `scripts/lib/dispatch_plan.py:302`; `tests/test_claude_sandbox_wiring.py:91`; receipts | `_sandbox_step` returns no sandbox when `--bare` is in the args; `_provider_reject` refuses only kimi and codex (and an unresolved AUTO); `test_harness_lane_argv_unchanged` pins it. 22 deepseek-harness builds from 2026-11-10 to 2026-11-23, none since #3273 |
+| M6 | pre-push record | `lane_publication.pre_push_state` (`scripts/lib/lane_publication.py:83`, `:226`); `scripts/pr_merge.py:708`, `:956`, `:1071` | the builder writes the record in its own worktree; only `red` on the pinned sha blocks; `not_run` and `stale` publish. CI runs on every PR and the merge door reads CI and every review seat itself |
+
+### Decisions
+
+**A1. No new grant** (M1 to M4). Temporary files, process info and the worktree lock get no write or process grant.
+
+- Temporary files: scripts use a template on `TMPDIR` (S9c).
+- Process start time: libproc for the own process when `ps` cannot run. EPERM and every other error is `unknown`, never `dead` (S9b). The sandbox profile already scopes process info to the own sandbox.
+- Worktree lock: tests that take it get a temporary repository (S9c).
+
+**A2. Lane inputs** (M6: the lane, outside the sandbox, is where a builder's data is read and published). `denyRead` on `~/.vnx-data` stays. What a builder needs from outside its worktree, the lane brings in.
+
+- Before the spawn the lane fetches the base and writes read-only inputs to `.vnx/inputs/`: only reports and gate output of the same project and the same delivery, plus CI failure lines.
+- A secret check runs on each input before it is written.
+- A second secret check runs on the pinned diff plus PR title and body before `ensure_pr`, because a value copied out of `.vnx/inputs/` into a source file or the PR body is not caught by a path rule. The push (`scripts/lib/lane_publication.py:229`) already publishes the commit, so this check also precedes the push, including when the PR step is skipped.
+- Publication refuses a commit holding `.vnx/inputs/` with reason `inputs_in_commit`, next to `report_in_commit` (`scripts/lib/lane_publication.py:74`).
+- A failed fetch stops before the spawn with `base_fetch_failed`; a missing required input stops before the spawn with `inputs_unavailable`.
+
+**A3. Harness lanes** (M5). Decision 1 and the rule of the track already say that every lane is sandboxed or refuses. The `--bare` harness lanes (deepseek, glm) are not sandboxed, and the proof decision 1 assigned to S4 does not exist.
+
+- The harness builder is refused until a sandboxed harness run is measured (S10a).
+- The harness review seat has the tools Read, Grep and Glob, so it gets deny rules on those three. It also stays refused until a live run (S7b) shows the refusal, because whether `--bare` honours the `--settings` deny rules is unmeasured.
+
+**A4. The pre-push record is a round saver, not a boundary** (M6). The builder writes it, so a forged green record only skips the local stop. The boundary is CI on the PR and the merge door. No security claim may rest on the record.
+
+**A5. Durable publication record** (M6: publication is a lane step outside the sandbox; no measurement covers a crash during it).
+
+- The lane writes a record (dispatch, sha, ref, state) atomically before the push. The states are `pending`, `published`, `failed` and `unknown`.
+- The claim is the per-dispatch occupancy flock that S3 already uses (`scripts/lib/dispatch_worktree_isolation.py:592`), shared by the live lane and `crash_recovery_sweep`, so exactly one owner retries.
+- A restart publishes the same recorded sha and finds the same PR.
+- A missing or malformed record, or a state outside the four, is `unknown` and never counts as published.
+- If the record lives in a central-DB table, its key includes `project_id` (ADR-007).
+
+**A6. Sandbox refusal cause** (M1, M2, M4: a red step can be the sandbox and not the code). The pre-push record and the report carry `cause` = `sandbox_refused` | `test_failure` | `unknown`. `sandbox_refused` is set only when every red step shows an explicit refusal text. The verdict stays `red` and still blocks. T0 and the report reader read the cause; no gate branches on it.
+
+**A7. Codex review configuration** (no row above; measured in ADR-104). The codex review seat runs `workspace-write` with a per-run scratch directory, not read-only, as ADR-104 decides; this supersedes the read-only reviewer of decision 4 for that seat only. Which credential material it can read is recorded in `docs/governance/THREAT_MODEL.md`. S7b proves isolation or refusal on the admitted configuration.
