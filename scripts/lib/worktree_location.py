@@ -223,6 +223,7 @@ TMPDIR_ENV = "VNX_DISPATCH_TMPDIR"  # the lane's own TMPDIR, the scope hook's se
 
 
 TMP_OWNER_FILE = ".vnx-tmp-owner"  # the project id the spawn writes in its TMPDIR at creation
+REVIEW_SCRATCH_ID = "review-scratch"  # the codex reviewers' shared scratch parent, not a dispatch
 
 
 def _tmp_project(project_id: Optional[str]) -> str:
@@ -316,9 +317,16 @@ def dispatch_tmp_root(project_id: str) -> Optional[Path]:
     return root
 
 
+NO_PROCESS_RECORD_REFUSAL = "no end receipt and no process record: liveness unproven"
+
+
 def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, project_id: str,
-                        repo_root: Path) -> Optional[str]:
+                        repo_root: Path, require_process_record: bool = False) -> Optional[str]:
     """Why *tmp* must stay, or None when it may go (SV-4b).
+
+    *require_process_record* is for a dir with no end receipt (the SV-4c sweep): nothing then
+    says the dispatch stopped, so an absent registry entry is no proof and the dir also needs
+    at least one recorded group, all proven dead.
 
     It may go only when it is a plain directory (no symlink) directly inside *tmp_root*,
     *project_id* provably owns it (:func:`tmp_owner_refusal`) and ``live_process_groups``
@@ -339,6 +347,8 @@ def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, project_
     if live:
         return (f"process group alive or unmeasurable: alive={list(live.alive)} "
                 f"unknown={list(live.unknown)} unmeasurable={live.unmeasurable!r}")
+    if require_process_record and not live.dead:
+        return NO_PROCESS_RECORD_REFUSAL
     return None
 
 
