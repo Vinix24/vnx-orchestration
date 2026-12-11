@@ -159,3 +159,20 @@ def test_a_main_commit_touching_a_lane_path_passes(env):
     git(env["wt"], "reset", "-q", "--hard", signed_main(env, {".vnx/pr/title": "from main\n"}))
     commit_files(env, {"work.txt": "clean work\n"})
     assert scan(env, git(env["wt"], "rev-parse", "HEAD"))[0] == (None, "")
+
+
+@pytest.mark.parametrize("config,why", [
+    ('[url "{second}"]\npushInsteadOf = {first}\n', "push_url_differs"),
+    ('[remote "{first}"]\npushurl = {second}\n', "push_url_unresolved"),
+    ('[url "{second}"]\npushInsteadOf = {first}\n[remote "vnxpub"]\npushurl = {first}\n', "push_url_unresolved"),
+])
+def test_a_push_that_lands_elsewhere_exempts_nothing(env, monkeypatch, config, why):
+    git(env["wt"], "reset", "-q", "--hard", signed_main(env, {"k.txt": f"{BEGIN}\nabc\n{END}\n"}))
+    commit_files(env, {"work.txt": "clean work\n"})
+    second = env["tmp"] / "second.git"
+    git(env["tmp"], "init", "--bare", "-q", str(second))
+    (env["tmp"] / ".gitconfig").write_text(config.format(first=env["origin"], second=second))
+    monkeypatch.setenv("HOME", str(env["tmp"]))  # the trusted bare drops GIT_CONFIG_GLOBAL
+    out = published(env)
+    assert out.reason == "secret_in_publication" and "k.txt: pem_block" in out.detail and why in out.detail, out
+    assert git(second, "for-each-ref") == ""

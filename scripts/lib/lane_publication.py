@@ -110,8 +110,21 @@ def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
     return None
 
 
+def _push_goes_elsewhere(env: dict, tmp: str, remote_url: str) -> str:
+    """``""`` only when git, with this env, reads and pushes *remote_url* at one address, else why not."""
+    keys = _git("config", "--list", "--name-only", "-z", cwd=tmp, env=env)
+    taken = ("remote.vnxpub.", f"remote.{remote_url}.")  # such a section redirects the probe or the push
+    if keys.returncode or any(key.startswith(taken) for key in keys.stdout.split("\0")) \
+            or _git("config", "remote.vnxpub.url", remote_url, cwd=tmp, env=env).returncode:
+        return "push_url_unresolved"
+    read, push = (_git("remote", "get-url", "--all", *flag, "vnxpub", cwd=tmp, env=env) for flag in ((), ("--push",)))
+    if read.returncode or push.returncode or not push.stdout.strip():
+        return "push_url_unresolved"
+    return "" if read.stdout == push.stdout else "push_url_differs"
+
+
 def _remote_main(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Optional[str], str]":
-    """``(sha, "")`` of the remote's ``main`` when the object store holds that commit, else ``(None, why)``.
+    """``(sha, "")`` of the push destination's ``main`` when the object store holds that commit, else ``(None, why)``.
 
     The remote itself is asked: a ref in the worktree or common dir is worker-writable. *why* never
     carries git output, which can name a URL with credentials.
@@ -119,6 +132,8 @@ def _remote_main(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Optio
     if not remote_url or remote_url.startswith("-"):
         return None, "remote_url_unresolved"
     try:
+        if why := _push_goes_elsewhere(env, tmp, remote_url):
+            return None, why
         proc = subprocess.run(
             ["git", "-c", "protocol.ext.allow=never", "ls-remote", remote_url, "refs/heads/main"],
             cwd=tmp, env=env, capture_output=True, text=True, errors="replace", timeout=LS_REMOTE_TIMEOUT_S)
