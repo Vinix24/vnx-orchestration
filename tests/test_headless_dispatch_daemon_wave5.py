@@ -199,8 +199,7 @@ def test_worker_import_failure_refuses_delivery(tmp_path, caplog, error_type):
 class TestDeliverFallbackPathPropagatesPrId:
     """The adapter-less fallback hands pr_id to the single-entry door.
 
-    Since 99fd28cd9 (door-flip D2) the door is on by default, so
-    ``deliver_with_recovery`` only runs as the VNX_DISPATCH_LEGACY=1 rollback route.
+    The door is the only route (ADR-106): ``deliver_with_recovery`` is never called.
     """
 
     def _run(self, tmp_path, meta, env=None):
@@ -230,36 +229,3 @@ class TestDeliverFallbackPathPropagatesPrId:
         _, _, mock_door = self._run(tmp_path, _minimal_meta(pr_id=None))
         assert mock_door.called
         assert mock_door.call_args.kwargs.get("pr_id") is None
-
-    def test_legacy_rollback_deliver_with_recovery_receives_pr_id(self, tmp_path):
-        """The legacy lambda handed to the door still forwards pr_id."""
-        state_dir = tmp_path / "state"
-        state_dir.mkdir()
-        mock_dwr = MagicMock(return_value=True)
-        mock_sd = MagicMock()
-        mock_sd.deliver_with_recovery = mock_dwr
-        meta = _minimal_meta(pr_id="461")
-        with (
-            patch("headless_dispatch_daemon._repo_root", return_value=tmp_path),
-            patch.dict("sys.modules", {"adapters": None, "subprocess_dispatch": mock_sd}),
-            patch.dict("os.environ", {"VNX_DISPATCH_LEGACY": "1"}),
-        ):
-            _deliver(meta, tmp_path / "active.md", state_dir)
-        assert mock_dwr.called, "deliver_with_recovery was not called on rollback path"
-        assert mock_dwr.call_args.kwargs.get("pr_id") == "461"
-
-    def test_legacy_rollback_pr_id_none_propagated(self, tmp_path):
-        state_dir = tmp_path / "state"
-        state_dir.mkdir()
-        mock_dwr = MagicMock(return_value=True)
-        mock_sd = MagicMock()
-        mock_sd.deliver_with_recovery = mock_dwr
-        meta = _minimal_meta(pr_id=None)
-        with (
-            patch("headless_dispatch_daemon._repo_root", return_value=tmp_path),
-            patch.dict("sys.modules", {"adapters": None, "subprocess_dispatch": mock_sd}),
-            patch.dict("os.environ", {"VNX_DISPATCH_LEGACY": "1"}),
-        ):
-            _deliver(meta, tmp_path / "active.md", state_dir)
-        assert mock_dwr.called
-        assert mock_dwr.call_args.kwargs.get("pr_id") is None

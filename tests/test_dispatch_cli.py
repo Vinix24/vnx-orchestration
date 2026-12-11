@@ -552,11 +552,11 @@ def test_staging_binding_required(tmp_path, monkeypatch, capsys):
 
 
 # ---------------------------------------------------------------------------
-# test_legacy_rollback
+# test_retired_legacy_key_refuses (ADR-106)
 # ---------------------------------------------------------------------------
 
-def test_legacy_rollback(tmp_path):
-    """VNX_DISPATCH_LEGACY=1 forces legacy path even when VNX_SINGLE_ENTRY_DISPATCH=1."""
+def test_retired_legacy_key_refuses(tmp_path):
+    """VNX_DISPATCH_LEGACY=1 no longer reaches the legacy lane: it refuses with retired_key."""
     dispatch_md = tmp_path / "test-rollback.md"
     dispatch_md.write_text(
         "[[TARGET:T1]]\nRole: backend-developer\nGate: codex_gate\n\nTest rollback.\n",
@@ -582,14 +582,10 @@ cmd_dispatch '{dispatch_md}' --dry-run
 """
     result = subprocess.run(["bash", "-c", bash_cmd], capture_output=True, text=True)
 
-    assert result.returncode == 0, (
-        f"Expected legacy rollback to succeed; rc={result.returncode}\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    )
     combined = result.stdout + result.stderr
-    assert "DRY RUN" in combined
-    # VNX_DISPATCH_LEGACY=1 must force the legacy path, not the single-entry gate
-    assert "single-entry gate" not in combined.lower()
+    assert result.returncode != 0, combined
+    assert "retired_key" in combined and "ADR-106" in combined
+    assert "DRY RUN" not in combined, "the legacy lane ran"
 
 
 # ---------------------------------------------------------------------------
@@ -814,7 +810,6 @@ VNX_HOME='{_REPO_ROOT}'
 VNX_DATA_DIR='{tmp_path}'
 VNX_DISPATCH_DIR='{dispatches_dir}'
 VNX_STATE_DIR='{tmp_path}/state'
-VNX_SINGLE_ENTRY_DISPATCH=1
 log() {{ echo "[LOG] $*"; }}
 err() {{ echo "[ERR] $*" >&2; }}
 source '{dispatch_sh}'

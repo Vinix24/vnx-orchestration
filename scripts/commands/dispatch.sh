@@ -21,11 +21,9 @@
 # Fallback keeps this file safe if ever sourced outside bin/vnx directly.
 VNX_PYTHON="${VNX_PYTHON:-python3}"
 
-# Single-source routing predicate (vnx_single_entry_enabled). Sourced RELATIVE to this file
-# (not VNX_HOME) so it resolves even under a test/stub VNX_HOME; the helper itself falls back
-# to its own dir for dispatch_flags.py.
-# shellcheck source=/dev/null
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/vnx_dispatch_flags.sh"
+# ADR-106 refusal of the retired rollback keys. Resolved RELATIVE to this file (not VNX_HOME)
+# so it resolves even under a test/stub VNX_HOME.
+_D_RETIRED_KEYS_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/retired_dispatch_keys.py"
 
 # ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -167,11 +165,11 @@ _d_is_staged_form() {
   return 1
 }
 
-# ── Single-entry dispatch (VNX_SINGLE_ENTRY_DISPATCH=1) ───────────────────
+# ── Single-entry dispatch (the door; ADR-106) ─────────────────────────────
 
 _d_single_entry_dispatch() {
   # Accepts --spec-file <abs> or <pending-id> (resolved to its bundle's dispatch-spec.json).
-  # VNX_DISPATCH_LEGACY=1 is checked by the caller — not re-checked here.
+  # The retired rollback keys are refused by the caller (ADR-106) — not re-checked here.
   local spec_file=""
   local dry_run_flag=""
   local pending_id=""
@@ -216,12 +214,13 @@ Single-entry gate (the default lane). Staged forms route through the door:
   --spec-file <abs>            Absolute path to dispatch-spec.json
   <pending-id>                 Dispatch ID resolved to dispatches/pending/<id>/dispatch-spec.json
   --dry-run                    Print plan + fingerprint; spawn nothing
-  (The raw 'vnx dispatch <file.md>' form is REFUSED per ADR-025 while the door is the
-   default lane. Stage it to a pending-id, or set VNX_DISPATCH_LEGACY=1 to fall back.)
+  (The raw 'vnx dispatch <file.md>' form is REFUSED per ADR-025: the door is the only
+   lane. Stage it to a pending-id first.)
   --force-release-lock [CLASS] Release stale serial lock for CLASS (default: claude-tmux).
                                Prints prior holder pid+dispatch_id; removes lock file.
                                Does NOT kill the holder — use the printed pid if needed.
-  VNX_DISPATCH_LEGACY=1        Force legacy path even when gate is on
+  VNX_DISPATCH_LEGACY, VNX_SINGLE_ENTRY_DISPATCH
+                               Retired (ADR-106): set to any value, they refuse with retired_key
 
 Any other --flag (with its value, if any) is passed through verbatim to the door
 (dispatch_cli.py), which decides whether it recognizes it — e.g. --refire REASON,
@@ -233,7 +232,7 @@ Headless lane: set allow_headless=true + headless_reason in dispatch-spec.json.
   without an own ANTHROPIC_API_KEY/ANTHROPIC_BASE_URL a headless dispatch bills as
   "subscription", not "api_metered".
   The --adapter subprocess / VNX_ADAPTER / VNX_AUTO_ROUTE flags are LEGACY-ONLY
-  (cmd_dispatch path when VNX_SINGLE_ENTRY_DISPATCH is unset) and have no effect here.
+  (the raw-file path, refused per ADR-025) and have no effect here.
 HELP
         return 0 ;;
       --terminal|-t|--terminal=*|--model|-m|--model=*|--adapter|--adapter=*)
@@ -327,7 +326,7 @@ cmd_dispatch() {
   # OI-1639: `vnx dispatch stage ...` is a STAGE-ONLY entry (dispatch_bridge.py stage):
   # it never fires — it writes a dispatch-spec.json bundle and prints its path, for an
   # operator to promote through the door afterwards. Checked before the routing split
-  # below, independent of VNX_SINGLE_ENTRY_DISPATCH (staging is always available).
+  # below (staging is always available).
   if [ "${1:-}" = "stage" ]; then
     shift
     local bridge_script="${VNX_HOME}/scripts/lib/dispatch_bridge.py"
@@ -340,21 +339,16 @@ cmd_dispatch() {
     return $?
   fi
 
-  # Routing (flag contract — also documented in --help). The door owns STAGED forms only;
-  # raw `vnx dispatch <file.md>` is REFUSED when the door is the default, per ADR-025:
-  #   door enabled  + staged form (--spec-file / <pending-id> with a bundle / --force-release-lock)
+  # Routing (also documented in --help). The door owns STAGED forms only:
+  #   staged form (--spec-file / <pending-id> with a bundle / --force-release-lock)
   #       -> DOOR (_d_single_entry_dispatch)
-  #   door enabled  + raw form (a path, *.md, or a bare slug without a bundle)
-  #       -> REFUSED (exit 1, stderr tells the caller to stage first)
-  #   door disabled (rollback VNX_DISPATCH_LEGACY=1, or explicit VNX_SINGLE_ENTRY_DISPATCH=0)
-  #       -> LEGACY lane, byte-identical, the rollback hatch for when the door itself is broken
-  # POST-FLIP (door-flip D2, ADR-024): the door is the DEFAULT — unset VNX_SINGLE_ENTRY_DISPATCH
-  # now resolves to the door. Pre-flip the default was the legacy lane.
-  # The rollback hatch (VNX_DISPATCH_LEGACY=1) always wins (single-source helper).
-  # _door_on is captured ONCE here (not re-evaluated) so the refusal fires iff the door is the
-  # reason a raw form was rejected, never under explicit legacy/rollback.
-  local _door_on=0
-  vnx_single_entry_enabled && _door_on=1
+  #   raw form (a path, *.md, or a bare slug without a bundle)
+  #       -> REFUSED (exit 1, stderr tells the caller to stage first; ADR-025)
+  # ADR-106: a set retired key refuses here, before the door takes its claim.
+  VNX_DISPATCH_LEGACY="${VNX_DISPATCH_LEGACY-}" VNX_SINGLE_ENTRY_DISPATCH="${VNX_SINGLE_ENTRY_DISPATCH-}" \
+    "$VNX_PYTHON" "$_D_RETIRED_KEYS_PY" || return 1
+  # Door only (ADR-106); the _door_on=0 branches below are unreachable until O4b removes them.
+  local _door_on=1
   if [ "$_door_on" = 1 ] && _d_is_staged_form "$@"; then
     _d_single_entry_dispatch "$@"
     return $?
@@ -365,7 +359,7 @@ cmd_dispatch() {
   # (VNX_DISPATCH_LEGACY=1 / VNX_SINGLE_ENTRY_DISPATCH=0) _door_on is 0 and the raw form still
   # reaches the unchanged legacy lane below — the rollback hatch for when the door itself is broken.
   if [ "$_door_on" = 1 ]; then
-    err "[dispatch] raw-file dispatch (vnx dispatch <file.md>) is refused: the single-entry door is the default lane (ADR-025). Stage it first — vnx dispatch stage --instruction <file.md> --dispatch-id <id> --role <role> --slot <TX> (or python3 scripts/lib/dispatch_bridge.py stage --instruction <file.md> --dispatch-id <id> --role <role> --slot <TX>) — then run vnx dispatch <pending-id>. Rollback (door broken): VNX_DISPATCH_LEGACY=1 vnx dispatch <file.md> still uses the legacy lane."
+    err "[dispatch] raw-file dispatch (vnx dispatch <file.md>) is refused: the single-entry door is the default lane (ADR-025). Stage it first — vnx dispatch stage --instruction <file.md> --dispatch-id <id> --role <role> --slot <TX> (or python3 scripts/lib/dispatch_bridge.py stage --instruction <file.md> --dispatch-id <id> --role <role> --slot <TX>) — then run vnx dispatch <pending-id>."
     return 1
   fi
 
@@ -632,7 +626,7 @@ HELP
   # Door-flip A / Option X1 (ADR-024): this legacy lane is reached ONLY for raw-file forms.
   # Staged forms route through the door at cmd_dispatch's intercept and never get here, so this
   # delivery is unconditionally the legacy subprocess lane. The old
-  # `if vnx_single_entry_enabled -> dispatch_bridge.py` branch was removed: routing raw input
+  # door-predicate -> dispatch_bridge.py branch was removed: routing raw input
   # through the bridge would silently drop --adapter. The bridge is still the door's delivery
   # for STAGED callers elsewhere.
   # VNX_AUTO_ROUTE=1 forwards --auto-route so smart routing is honoured. LEGACY PATH ONLY: it

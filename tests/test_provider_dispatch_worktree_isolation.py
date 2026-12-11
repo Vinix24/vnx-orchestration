@@ -1330,7 +1330,7 @@ class TestOi1106BaseFromClaimNotPlanBaseRef:
 # _create_provider_worktree -> create_dispatch_worktree, for EVERY provider lane.
 # Before the fix _prepare_provider_workdir called _create_provider_worktree
 # (dispatch_id) with no base_ref, so a dispatch with base_ref=origin/<branch>
-# silently isolated on origin/main. The VNX_DISPATCH_LEGACY=1 rollback routes
+# silently isolated on origin/main. The retired rollback key (ADR-106) used to route
 # straight here, so the rollback button was also the base_ref-drop button.
 # ---------------------------------------------------------------------------
 

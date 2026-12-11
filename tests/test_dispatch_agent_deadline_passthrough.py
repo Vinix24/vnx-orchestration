@@ -168,7 +168,6 @@ class TestDeliverViaDoorDeadlineDefault:
             return 0
 
         monkeypatch.setattr(dispatch_bridge, "bridge_dispatch", fake_bridge_dispatch)
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
 
         ok = dispatch_bridge.deliver_via_door(
@@ -208,7 +207,6 @@ class TestDeadlineSecondsReachesStagedSpec:
     def _stage_via_door(self, tmp_path, monkeypatch, *, deadline_seconds):
         import dispatch_cli
         monkeypatch.setattr(dispatch_cli, "run_dispatch", lambda spec_file, dry_run=False: 0)
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
         monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
         monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path))

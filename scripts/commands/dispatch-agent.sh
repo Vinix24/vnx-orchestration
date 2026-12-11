@@ -45,6 +45,10 @@ if [[ -z "$INSTRUCTION" ]]; then
   echo "[dispatch-agent] --instruction is required" >&2; exit 1
 fi
 
+# --- ADR-106: a set retired rollback key refuses before anything is written or claimed ---
+VNX_DISPATCH_LEGACY="${VNX_DISPATCH_LEGACY-}" VNX_SINGLE_ENTRY_DISPATCH="${VNX_SINGLE_ENTRY_DISPATCH-}" \
+  python3 "$SCRIPTS_LIB/retired_dispatch_keys.py" || exit 1
+
 # --- validate agent directory ---
 if [[ ! -f "$PROJECT_ROOT/agents/$AGENT/CLAUDE.md" ]]; then
   echo "[dispatch-agent] Agent not found: agents/$AGENT/CLAUDE.md does not exist" >&2
@@ -106,8 +110,8 @@ PYEOF
 
 echo "[dispatch-agent] Created dispatch: $DISPATCH_ID"
 
-# --- execute via the single-entry door (gated by VNX_SINGLE_ENTRY_DISPATCH) ---
-# When ON, route through dispatch_bridge -> run_dispatch so this agent delivery funnels through
+# --- execute via the single-entry door ---
+# Route through dispatch_bridge -> run_dispatch so this agent delivery funnels through
 # the door. This is a claude-AGENT dispatcher by design (no provider variable), so the bridge's
 # claude default is correct here. Post-flip behavior is INTENTIONAL (door-flip / ADR-024): claude
 # routes via the door's headless lane, the only claude lane; --auto-route is moot
@@ -115,9 +119,8 @@ echo "[dispatch-agent] Created dispatch: $DISPATCH_ID"
 _ar_flag=()
 [[ "${VNX_AUTO_ROUTE:-0}" == "1" ]] && _ar_flag=(--auto-route)
 
-# shellcheck source=/dev/null
-source "$SCRIPTS_LIB/vnx_dispatch_flags.sh"
-if vnx_single_entry_enabled; then
+# Door only (ADR-106); the else-branch below is unreachable until O4b removes it.
+if true; then
   printf '%s' "$INSTRUCTION" | python3 "$SCRIPTS_LIB/dispatch_bridge.py" \
     --dispatch-id "$DISPATCH_ID" \
     --terminal "T1" \

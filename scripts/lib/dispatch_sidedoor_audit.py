@@ -503,7 +503,7 @@ def main(
     fail = False
     if result["unaudited"]:
         print(f"\nFAIL: {len(result['unaudited'])} unaudited delivery caller(s); audit + wire "
-              "through dispatch_bridge before flipping VNX_SINGLE_ENTRY_DISPATCH.", file=sys.stderr)
+              "through dispatch_bridge.", file=sys.stderr)
         fail = True
     if result["raw_claude_unaudited"]:
         print(f"\nFAIL: {len(result['raw_claude_unaudited'])} unaudited raw claude -p/--print spawn(s); "

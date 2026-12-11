@@ -2283,7 +2283,7 @@ def _reject_claude_provider(args: argparse.Namespace) -> int:
     print(
         "[provider_dispatch] REJECT: 'claude' is not a provider-lane provider. "
         "Claude dispatches route via the single-entry dispatch door. "
-        "Use 'vnx dispatch <pending-id>' (VNX_SINGLE_ENTRY_DISPATCH=1) or "
+        "Use 'vnx dispatch <pending-id>' or "
         "'python3 scripts/lib/dispatch_cli.py --spec-file <path>'. "
         "For headless/api-billed runs set allow_headless=true in the DispatchSpec.",
         file=sys.stderr,
