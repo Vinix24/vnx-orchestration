@@ -4,6 +4,10 @@ Selects stored intelligence and contextual material for dispatch prompts using d
 
 Background: [dispatch intelligence](../core/DISPATCH_AND_INTELLIGENCE_ARCHITECTURE.md#7-intelligence--injection-and-the-self-learning-loop), [intelligence system](../core/technical/INTELLIGENCE_SYSTEM.md).
 
+## Failure it prevents
+
+Without this module the intelligence put into a dispatch prompt would be chosen by a model call that costs tokens, varies per run and cannot be replayed. `IntelligenceSelector.select` uses deterministic queries with confidence and evidence thresholds and payload limits, and `fetch_intelligence_section` formats the result and records which dispatch received which items. It adds context only: it refuses nothing, and a failed selection means a prompt without that section, not a blocked dispatch. No catalogue row yet.
+
 ## Entry points
 
 [`scripts/lib/intelligence_selector.py::IntelligenceSelector.select`](../../scripts/lib/intelligence_selector.py), [`scripts/lib/intelligence_injection.py::fetch_intelligence_section`](../../scripts/lib/intelligence_injection.py).
