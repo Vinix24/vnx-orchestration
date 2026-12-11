@@ -1,6 +1,6 @@
 # ADR-088 - De merge-deur meet de PR-grootte, met een uitzondering per PR als inbox-antwoord
 
-**Status:** Voorgesteld 18-11-2026 (track `pr-grootte-afgedwongen`, levering ADR, dispatch `dlv-66da10ebcabd`). Amendeert ADR-076 besluit 4 en besluit 6 via cross-ref; dat bestand blijft ongewijzigd (ADR-079 § 83).
+**Status:** Accepted 2026-11-21 (implemented by #3028, #3057, #3058, #3065, #3066, #3077, #3089, #3129). Amendeert ADR-076 besluit 4 en besluit 6 via cross-ref; dat bestand blijft ongewijzigd (ADR-079 § 83).
 **Datum:** 2026-11-18
 **Besloten door:** T0, op de plan-gate van 18-11 (ronde 2: codex REVISE, opus REVISE, tiebreaker START met één verplichte wijziging, verwerkt als V2.1). Vlootregel van de operator van 09-11 (PR's 300 tot 450 regels, beveiligingspaden 300 of minder); operatorbesluit B-20261118-c767df96 (variant A: uitzondering per PR met plafond, reden en citaat, afgedwongen door de deur).
 **Cross-refs:** ADR-007 (project_id in elke centrale tabel), ADR-056 (`actor_class`), ADR-061 § 3 (`door` als laatste preflight), ADR-063 (onleesbaar is `unknown`), ADR-076 (besluit 4 en 6, de operator-wachtrij), ADR-079 (§ 83, bestaande ADR's zijn bevroren); plan `claudedocs/specs/pr-grootte-afgedwongen/plan.md` (gitignored, niet in de repo), versie 1 plus § Versie 2 (V2.1 tot en met V2.11); track `pr-grootte-afgedwongen`.

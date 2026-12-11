@@ -1,6 +1,6 @@
 # ADR-080 - Een afwijzing zonder bevinding is afwezigheid: amendement op ADR-046 en ADR-037
 
-**Status:** Voorgesteld 15-11-2026 (T0, track `reviews-zonder-uitkomst`, levering D0)
+**Status:** Accepted 2026-11-18 (implemented by #2965, #2978, #2980, #2985, #3001)
 **Datum:** 2026-11-15
 **Besloten door:** de operator, met zijn akkoord van 15-11-2026 (inbox 28ad40bfaf74e4db), en de plan-gate op het plan `claudedocs/specs/reviews-zonder-uitkomst/plan.md`: codex gaf op versie 1 en versie 2 REVISE, de tiebreaker koos beide keren START (`decision_ref: tiebreak:START`). Versie 3 draagt de verplichte wijziging van de tiebreaker (het herhalingscontract, besluit 3) en de wijziging uit het eerste codex-punt (de uitkomst vooraf in een ADR vastleggen). Het nummer 080 is gekozen omdat ADR-079 gelijktijdig door de docs-track (A0) wordt geschreven.
 **Cross-refs:** ADR-046 (§1 de vier uitkomsten, §3 `attempt_seq`), ADR-037 (amendement R5b: elke seat een eigen reviewer, het rapport op schijf blokkeert de kop), ADR-007 (geen nieuwe centrale tabel), ADR-063 (onbekend is nooit 0), ADR-079 (een bestaand bestand onder `docs/governance/decisions/` verandert niet).

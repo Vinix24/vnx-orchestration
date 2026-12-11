@@ -1,6 +1,6 @@
 # ADR-089 - Linux is een volwaardig platform, Windows via WSL2, native Windows buiten scope
 
-**Status:** Voorgesteld 18-11-2026 (track `agnostisch-standaard`, levering ADR-P, dispatch `dlv-09267f67f0fc`).
+**Status:** Voorgesteld 18-11-2026 (track `agnostisch-standaard`, levering ADR-P, dispatch `dlv-09267f67f0fc`). (open: track agnostisch-standaard; no merge found)
 **Datum:** 2026-11-18
 **Besloten door:** de operator, besluit B-20261118-ee6c4aae (18-11). Geschreven door T0 uit het plan.
 **Cross-refs:** plan `claudedocs/specs/agnostisch-standaard/plan.md` (gitignored, niet in de repo), § "De platform-ADR" en V2.7; onderzoek `claudedocs/specs/framework-instelbaar/onderzoek-2026-11-18.md` (gitignored), § A.4 en § A.7; levering INV-A (`dlv-5e9c0072f381`, onderdeel 4: de macOS-only constructies op het Linux-pad); track `daemons-expliciet` (afgesplitst van `optionele-features-expliciet` op 18-11, besluit B-20261118-3ced8444); vervolgtrack `linux-gebruikerspad`.

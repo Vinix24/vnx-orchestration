@@ -1,6 +1,6 @@
 # ADR-084 - Permissievoorstellen in de wachtrij: amendement op ADR-072 besluit 10 en 14
 
-**Status:** Voorgesteld 16-11-2026 (track `permissieblokkades-leren`, levering L5c, dispatch `dlv-a3ada95bb4e6-d`)
+**Status:** Accepted 2026-11-17 (implemented by #2977)
 **Besloten door:** de plan-gate op plan v4 (`5ee12e546c02`, tiebreaker START, 16-11) met `bindingen-v4.md` punt 9 en 10.
 **Cross-refs:** ADR-072 (besluit 9 de store, 10 de identiteit, 14 heropenen), ADR-065 (leren is voorstellen), ADR-075, ADR-082.
 

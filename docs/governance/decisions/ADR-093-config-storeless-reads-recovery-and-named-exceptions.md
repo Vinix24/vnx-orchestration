@@ -1,6 +1,6 @@
 # ADR-093 - Config: reads without a store, recovery of the global file, and named exceptions
 
-**Status:** Proposed 2026-11-20 (track `config-een-oppervlak`, dispatch `dlv-eda94b3d4f5c`). Amends ADR-087 decision 5 by cross-reference; ADR-087 stays unchanged (ADR-079 § 83).
+**Status:** Proposed 2026-11-20 (track `config-een-oppervlak`, dispatch `dlv-eda94b3d4f5c`). Amends ADR-087 decision 5 by cross-reference; ADR-087 stays unchanged (ADR-079 § 83). (open: track config-een-oppervlak)
 **Date:** 2026-11-20
 **Decided by:** T0, on the plan-gate of 2026-11-18 on plan version 5 (round 8: codex REVISE with five points, opus REVISE with three, tiebreaker deepseek-v4-pro START with one mandatory change). Plan version 6 carries out that change; this ADR records the contracts it adds.
 **Cross-refs:** ADR-026 (one store per project), ADR-044 (the provider switch file, the write pattern of the global file), ADR-079 (§ 83, existing ADRs are frozen), ADR-087 (one configuration surface: the global layer, the five-layer chain, the enforcement profile); plan `claudedocs/specs/config-een-oppervlak/plan.md` (gitignored, not in the repo), § V3.1, V3.2, V5.3, V5.4, V5.7, V6.1, V6.2, V6.3, V6.6 and V6.7; deliverables PR-Q3a, PR-Q3c, PR-Q3d, G1b, N8, PR-9a and PR-9c.

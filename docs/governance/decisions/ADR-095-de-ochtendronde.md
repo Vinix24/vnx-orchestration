@@ -1,6 +1,6 @@
 # ADR-095 - De ochtendronde, contract `ochtendronde/1`
 
-**Status:** Voorgesteld 19-11-2026 (T0, track `ochtendronde`, levering D0). Amendeert ADR-066 via cross-ref (besluit 12); het bestand van ADR-066 blijft ongewijzigd (ADR-079 § 83).
+**Status:** Accepted 2026-11-21 (implemented by #3051, #3052, #3053, #3054, #3055, #3056, #3060, #3063, #3067, #3072, #3073, #3088, #3111, #3133). Amendeert ADR-066 via cross-ref (besluit 12); het bestand van ADR-066 blijft ongewijzigd (ADR-079 § 83).
 **Datum:** 2026-11-19
 **Besloten door:** de operator, 19-11-2026 (elke ochtend om 07:00 Europe/Amsterdam gaan vuren en mergen dicht in elk project; learning- en dreamvoorstellen worden met hem besproken); plan v2 `claudedocs/specs/ochtendronde/plan.md` (gitignored, niet in de repo), na de plan-gate van v1 met de verplichte wijziging van de tiebreaker (besluit 2).
 **Cross-refs:** ADR-007 (composite sleutel over `project_id`), ADR-063 (onbekend is nooit 0), ADR-066 (dream-liveness), ADR-072 (steering-store, `applied` en `applied_ref`), ADR-076 (de inbox als enige wachtrij van punten), ADR-079 (§ 83, bestaande ADR's zijn bevroren), ADR-086 (effectmeting vanaf het moment van toepassen), ADR-087 (een configuratie-oppervlak); onderzoek `dlv-herwerk-bronnen-onderzoek` (19-11).

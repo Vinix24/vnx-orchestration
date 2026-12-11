@@ -1,6 +1,6 @@
 # ADR-079 - Documentatie volgt de code: een gemeten scanset, vier regels en een eigenaar per bestand
 
-**Status:** Voorgesteld 15-11-2026 (T0, track `documentatie-volgt-de-code`, levering A0)
+**Status:** Accepted 2026-11-25 (implemented by #3099, #3168, #3179, #3180, #3200)
 **Datum:** 2026-11-15
 **Besloten door:** de operator voor de track (mandaat van 15-11-2026 ~10:08Z) en de plan-gate op het plan `claudedocs/specs/documentatie-volgt-de-code/plan.md`: codex REVISE, tiebreaker START op versie 14 (`decision_ref: tiebreak:START`, rapport `plan-tiebreak-documentatie-volgt-de-code-24678f81`). Versie 15 draagt de verplichte wijziging (regel 7 en M5-b). Het nummer 079 is voor dit ADR gereserveerd; een parallelle levering schrijft ADR-080.
 **Cross-refs:** ADR-063 (onbekend is nooit 0), ADR-078 (geheugen in de store), `scripts/ci/check_architecture_doc_paths.py`, `scripts/ci/check_docs_file_line_refs.py`, `scripts/check_subsystems_drift.py`, `scripts/lib/config_registry.py`.

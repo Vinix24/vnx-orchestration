@@ -1,6 +1,6 @@
 # ADR-086 - Effectmeting vanaf het moment van toepassen, en wat een handmatige /permissions-wijziging bewijst
 
-**Status:** Voorgesteld 17-11-2026 (track `permissieblokkades-leren`, levering L7a0, dispatch `dlv-70eab6f401a8-a0`). Amendeert ADR-072 en ADR-075 via cross-ref; hun bestanden blijven ongewijzigd (ADR-079 § 83).
+**Status:** Accepted 2026-11-18 (implemented by #3000, #3003). Amendeert ADR-072 en ADR-075 via cross-ref; hun bestanden blijven ongewijzigd (ADR-079 § 83).
 **Datum:** 2026-11-17
 **Besloten door:** T0, op binding 12 van de plan-gate van 16-11 (plan v4, `bindingen-v4.md`).
 **Cross-refs:** ADR-065 (een T0 wijzigt nooit zijn eigen permissies), ADR-072 (besluit 9, `applied` en `applied_ref`), ADR-075 (besluit 6, bewaring; de lezer over de grens), ADR-079 (§ 83, bestaande ADR's zijn bevroren), ADR-084 (de drie permissiesoorten); plan `claudedocs/specs/permissieblokkades-leren/plan.md` (gitignored, niet in de repo), § Effectmeting; track `permissieblokkades-leren`, levering L7a.

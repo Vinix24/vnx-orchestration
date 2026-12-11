@@ -1,6 +1,6 @@
 # ADR-102 - A validated calibration answer decides the seat's outcome
 
-**Status:** Proposed 2026-12-09 (track `reviewer-verdict-follows-severity`, deliverable K1, dispatch `dlv-8cb17e5c5d0a`).
+**Status:** Proposed 2026-12-09 (track `reviewer-verdict-follows-severity`, deliverable K1, dispatch `dlv-8cb17e5c5d0a`). (open: track reviewer-verdict-follows-severity)
 **Date:** 2026-12-09
 **Cross-refs:** OI-1938, ADR-080 decision 1, ADR-037, ADR-063.
 

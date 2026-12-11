@@ -1,6 +1,6 @@
 # ADR-048 - Een skill is geen rol: één `skill`-veld en één naad
 
-**Status:** Proposed (dispatch dlv-bb5dcfc182bd, track refactor-skill-en-levering)
+**Status:** Accepted 2026-11-03 (implemented by #2243, #2258, #2322)
 **Datum:** 2026-10-25
 **Besloten door:** T0 in plan-revisie 2 van de track, na de plan-gate van 24-10. Dit ADR legt de zes besluiten vast en opent ze niet opnieuw. Alle metingen staan op main `7762a44c`.
 **Cross-refs:** ADR-022 (provider-agnostische skill-injectie — dit ADR haakt daar op in en wijzigt één punt); ADR-024 (de deur); ADR-035 (receipt v2); ADR-042 (het harness-contract); ADR-044 (de provider-schakelaar); ADR-046 en ADR-047 (de vorm van dit besluit).

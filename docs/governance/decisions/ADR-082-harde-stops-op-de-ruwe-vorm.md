@@ -1,6 +1,6 @@
 # ADR-082 - Harde stops op de ruwe vorm: amendement op ADR-075 besluit 4 en 9
 
-**Status:** Voorgesteld 16-11-2026 (track `permissieblokkades-leren`, levering L5a, dispatch `dlv-a3ada95bb4e6-a4`)
+**Status:** Accepted 2026-11-16 (implemented by #2972)
 **Besloten door:** de plan-gate op `claudedocs/specs/permissieblokkades-leren/plan.md`: de verplichte wijzigingen op versie 2 (ronde 4) en versie 3 (`ab4410ee7e54`, ronde 6), en versie 4 (`5ee12e546c02`, tiebreaker START, ronde 8, 16-11) met `bindingen-v4.md`.
 **Cross-refs:** ADR-075 (besluit 3 maskering, 4 normalisatie en `event_id`, 9 harde stops), ADR-056 (promoveren), ADR-065 (leren is voorstellen), ADR-079.
 

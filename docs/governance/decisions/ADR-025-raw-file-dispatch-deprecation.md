@@ -4,6 +4,7 @@
 **Date:** 2026-06-24
 **Decided by:** Operator (Vincent van Deth)
 **Resolves:** The deprecation half of the door-flip (item B). Companion to ADR-024 (single-entry door as default dispatch lane).
+**Superseded in part by:** ADR-106 (the rollback exemption and the 2026-09-27 rollback hatch)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-103 - The locked calibration set: what it measures and what it never decides
 
-**Status:** Proposed 2026-12-09 (track `ijkset-reviewstoelen-op-slot`, deliverable I1, dispatch `dlv-ef84812a20a6`).
+**Status:** Proposed 2026-12-09 (track `ijkset-reviewstoelen-op-slot`, deliverable I1, dispatch `dlv-ef84812a20a6`). (open: track ijkset-reviewstoelen-op-slot)
 **Date:** 2026-12-09
 **Cross-refs:** ADR-008, ADR-102, OI-3210, OI-3214.
 
