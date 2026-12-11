@@ -38,7 +38,12 @@ def env(tmp_path, monkeypatch):
     git(repo, "worktree", "add", "-q", "-b", f"dispatch/{DID}", str(wt))
     (wt / "b.txt").write_text("b")
     git(wt, "add", "b.txt"), git(wt, "commit", "-qm", "work")
-    return {"origin": origin, "repo": repo, "wt": wt, "base": base, "tmp": tmp_path}
+    # S11: the publication record needs a project id and the lane's occupancy claim.
+    monkeypatch.setenv("VNX_PROJECT_ID", "lane-pub-test")
+    import dispatch_worktree_isolation as dwi
+    dwi._acquire_occupancy(DID, wt, repo)
+    yield {"origin": origin, "repo": repo, "wt": wt, "base": base, "tmp": tmp_path}
+    dwi._release_occupancy(wt)
 
 
 def remote_sha(env, ref=f"dispatch/{DID}"):
@@ -75,7 +80,9 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 import lane_publication as lp
+import dispatch_worktree_isolation as dwi
 wt = Path(sys.argv[2]); opened = []
+dwi._acquire_occupancy(sys.argv[3], wt, Path(sys.argv[4]))  # the child is the lane: it holds the claim
 real_open, real_osopen = builtins.open, os.open
 def spy_open(f, *a, **k):
     opened.append(str(f)); return real_open(f, *a, **k)
@@ -126,6 +133,8 @@ def test_worker_pr_metadata_is_never_read_the_lane_owns_title_and_body(env, plan
     d = env["wt"] / ".vnx" / "pr"
     d.mkdir(parents=True)
     plant(env, d)
+    import dispatch_worktree_isolation as dwi
+    dwi._release_occupancy(env["wt"])  # handed to the child, which publishes as the lane
     proc = subprocess.run(
         [sys.executable, "-c", CHILD, str(Path(lp.__file__).parent), str(env["wt"]), DID,
          str(env["repo"]), env["base"]],
