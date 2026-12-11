@@ -347,6 +347,11 @@ class TestC3SkillValidationPreDelivery(unittest.TestCase):
             cls._skip = None
         except Exception as exc:
             cls._skip = str(exc)
+        except SystemExit as exc:
+            # SkillValidator calls sys.exit(1) when skills.yaml is not found;
+            # SystemExit is not an Exception, so without this the class errors.
+            # The reason names the exit code so it is never an empty string.
+            cls._skip = f"SystemExit({exc.code!r}) while loading the skills registry"
 
     def _maybe_skip(self):
         if getattr(self, "_skip", None):
