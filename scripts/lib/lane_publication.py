@@ -31,6 +31,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Optional
 
@@ -50,10 +51,7 @@ PRE_PUSH_VERDICTS = ("green", "red", "no_command", "dirty")
 PRE_PUSH_MAX_LINES, PRE_PUSH_MAX_BYTES = 60, 8 * 1024
 PR_TITLE_MAX_CHARS = 256
 PR_BODY_MAX_BYTES = 64 * 1024
-# Skipped by the secret check. The name decides, never git: a NUL byte or a builder's
-# .gitattributes can make a source file "binary".
-BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz",
-                   ".woff", ".woff2", ".ttf", ".mp4")
+SCAN_MAX_OBJECT_BYTES = 5 * 1024 * 1024  # a larger blob or commit is refused, never skipped
 
 logger = logging.getLogger(__name__)
 
@@ -232,77 +230,91 @@ def _pr_text(dispatch_id: str, wt_path: Path, sha: str) -> "tuple[str, str, str]
     return subject, (f"{body}\n\n{footer}" if body else footer), ""
 
 
-def _added_lines(patch: str) -> "list[str]":
-    """Added lines of one file's patch. Split on LF only: a CR stays content."""
-    added: "list[str]" = []
-    in_hunk = False
-    for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            in_hunk = False
-        elif line.startswith("@@"):
-            in_hunk = True
-        elif in_hunk and line.startswith("+"):
-            added.append(line[1:])
-    return added
+class _ScanRefused(Exception):
+    """A published byte could not be read. The message names the step, never a name or content."""
 
 
-def _pushed_log(env: dict, tmp: str, rev_range: str, args: "list[str]",
-                paths: "tuple[str, ...]" = ()) -> Optional[bytes]:
-    """stdout of ``git log <args> <rev_range> -- <paths>`` in the trusted repo; None when git fails."""
-    cmd = ["git", "--no-replace-objects", "--literal-pathspecs", "-c", "core.commitGraph=false",
-           "log", "--no-show-signature", *args, rev_range, "--", *paths]
-    proc = subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, timeout=60)
-    return proc.stdout if proc.returncode == 0 else None
+def _scan_git(env: dict, tmp: str, args: "list[str]", step: str, stdin: Optional[bytes] = None) -> bytes:
+    cmd = ["git", "--no-replace-objects", "-c", "core.commitGraph=false", *args]
+    proc = subprocess.run(cmd, cwd=tmp, env=env, input=stdin, capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        raise _ScanRefused(step)
+    return proc.stdout
 
 
-def _pushed_texts(env: dict, tmp: str, rev_range: str) -> "tuple[list[tuple[str, str]], str]":
-    """``([(place, text)], error)``: commit messages, every touched file name and its added lines.
+def _object_text(env: dict, tmp: str, oid: str, kind: str) -> str:
+    """The whole object, decoded whatever it holds. Its type must be *kind*: git would peel a tag."""
+    step = f"unreadable_{kind}"
+    head = _scan_git(env, tmp, ["cat-file", "--batch-check"], step, f"{oid}\n".encode()).split()
+    if len(head) != 3 or head[1] != kind.encode() or not head[2].isdigit():
+        raise _ScanRefused(step)
+    if int(head[2]) > SCAN_MAX_OBJECT_BYTES:
+        raise _ScanRefused(f"{kind}_too_large")
+    data = _scan_git(env, tmp, ["cat-file", kind, oid], step)
+    if len(data) != int(head[2]):
+        raise _ScanRefused(step)
+    return data.decode("utf-8", "replace")
 
-    Names come NUL-delimited from git, never from a patch header, and each file's lines are read
-    with its own literal pathspec. ``--full-history --sparse`` keeps history simplification from
-    dropping a side branch. A listed name without a diff is an error.
+
+def _pushed_texts(env: dict, tmp: str, base_sha: str, sha: str):
+    """Yield ``(place, text)`` for what ``base_sha..sha`` publishes; no file name decides anything.
+
+    Raw commit objects (headers and message), then every changed tree entry of every commit:
+    its path and, for a file or symlink, the whole new blob. A gitlink publishes its sha.
     """
-    messages = _pushed_log(env, tmp, rev_range, ["--format=%an <%ae>%n%cn <%ce>%n%B"])
-    per_commit = ["--format=", "--diff-merges=separate", "--no-renames"]
-    names = _pushed_log(env, tmp, rev_range, [*per_commit, "--name-only", "-z"])
-    if messages is None or names is None:
-        return [], "git log failed"
-    texts = [("commit_message", messages.decode("utf-8", "replace"))]
-    for raw in dict.fromkeys(filter(None, names.split(b"\0"))):
+    commits = _scan_git(env, tmp, ["rev-list", f"{base_sha}..{sha}", "--"], "commit_list").decode().split()
+    if not commits:
+        raise _ScanRefused("commit_list")
+    for commit in dict.fromkeys([sha, *commits]):
+        yield "commit_message", _object_text(env, tmp, commit, "commit")
+    # -t lists directory names too; --root and --ignore-submodules overrule the operator's git config.
+    changes = iter(_scan_git(env, tmp, [
+        "log", "--no-show-signature", "--format=", "--diff-merges=separate", "--no-renames", "--root",
+        "--ignore-submodules=none", "--raw", "-t", "--no-abbrev", "-z", f"{base_sha}..{sha}", "--",
+    ], "change_list").split(b"\0"))
+    entries = {}
+    for token in changes:
+        fields = token.split()  # ":<old mode> <new mode> <old id> <new id> <status>", then the path
+        if not fields:
+            continue
+        path = next(changes, b"")
+        if len(fields) != 5 or not fields[0].startswith(b":") or not path:
+            raise _ScanRefused("change_list")
+        entries[(fields[1].decode(), fields[3].decode(), path)] = None
+    for mode, oid, raw in entries:
         path = raw.decode("utf-8", "replace")
         label = "<path withheld>" if secret_patterns.find(path) else path
-        texts.append((label, path))
-        if path.lower().endswith(BINARY_SUFFIXES):
-            continue
-        patch = _pushed_log(env, tmp, rev_range, [
-            *per_commit, "--full-history", "--sparse", "--patch", "--text", "--no-textconv", "--no-ext-diff",
-            "--no-color", "--submodule=short"], (os.fsdecode(raw),))
-        if not patch:
-            return [], f"no diff for {label!r}"
-        texts.append((label, "\n".join(_added_lines(patch.decode("utf-8", "replace")))))
-    return texts, ""
+        yield label, path
+        if mode.startswith("100") or mode == "120000":  # file or symlink (the blob is the target)
+            yield label, _object_text(env, tmp, oid, "blob")
+        elif mode == "160000":  # gitlink
+            yield label, oid
+        elif mode not in ("000000", "040000"):  # deletion, directory: the name is all there is
+            raise _ScanRefused("unknown_entry_mode")
 
 
 def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
-                           body: str) -> "tuple[Optional[str], str]":
+                           body: str, ref: str) -> "tuple[Optional[str], str]":
     """``(reason, detail)`` for what the push and the PR would publish (ADR-100 A2, OI-3275).
 
-    Every commit in ``base_sha..sha`` is read on its own: a line added and removed again is
-    still pushed, and so is every commit message. The detail holds places and pattern names,
-    never a value. A git read that fails is a refusal, not a clean result.
+    Every commit in ``base_sha..sha`` is read on its own: content added and removed again is
+    still pushed. The detail holds places and pattern names, never a value. A read that fails
+    or an object too large to read is a refusal, not a clean result.
     """
+    hits: "dict[str, None]" = {}
     try:
         with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
             if error:
                 return "secret_scan_failed", error
-            pushed, error = _pushed_texts(env, tmp, f"{base_sha}..{sha}")
+            texts = chain((("pr_title", title), ("pr_body", body), ("branch_name", ref)),
+                          _pushed_texts(env, tmp, base_sha, sha))
+            for where, text in texts:
+                hits.update(dict.fromkeys(f"{where}: {name}" for name in secret_patterns.find(text)))
+    except _ScanRefused as exc:
+        return "secret_scan_failed", str(exc)
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
-        # The per-file argv holds a published name: report the step and the class, nothing else.
+        # An exception can carry argv or output: report the step and the class, nothing else.
         return "secret_scan_failed", f"git read of the pushed range: {type(exc).__name__}"
-    if error:
-        return "secret_scan_failed", error
-    texts = [("pr_title", title), ("pr_body", body), *pushed]
-    hits = dict.fromkeys(f"{where}: {name}" for where, text in texts for name in secret_patterns.find(text))
     return ("secret_in_publication", "; ".join(hits)) if hits else (None, "")
 
 
@@ -342,7 +354,7 @@ def _publish(
         return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
                               pre_push=pre, pre_push_lines=red_lines)
     title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
-    reason, why = find_published_secrets(wt_path, base_sha, sha, title, body)
+    reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
