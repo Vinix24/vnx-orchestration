@@ -1,0 +1,18 @@
+# worktree-opruiming-structureel: Finished worktrees are removed safely
+
+One read-only inventory lists every fabric worktree, and every removal goes through one guard that holds the slot and rechecks HEAD and a clean status. Dirty or unpushed work is salvaged and verified before removal, only when asked. A gate seat's provider worktree is reaped when its child is killed, and merged local dispatch branches can be removed.
+
+## How
+
+Dry-run by default: `python3 scripts/cleanup_reviewed_worktrees.py --repo-root <repo>`; add `--apply` to release, `--max-age-days N`, `--include-dirty` to salvage first, `--all` for the inventory. Branches: `python3 scripts/lib/branch_gc.py [--apply]`. Flags: `--help` on each. See [scratch volume](../operations/SCRATCH_VOLUME.md).
+
+## Modules
+
+- [Git-grounded reconcile](../modules/git-grounded-reconcile.md)
+- [Pool](../modules/pool.md)
+
+## Pull requests
+
+Track closed: 2026-11-05 (UTC).
+
+[#2213](https://github.com/Vinix24/vnx-orchestration/pull/2213), [#2212](https://github.com/Vinix24/vnx-orchestration/pull/2212), [#2280](https://github.com/Vinix24/vnx-orchestration/pull/2280), [#2311](https://github.com/Vinix24/vnx-orchestration/pull/2311), [#2299](https://github.com/Vinix24/vnx-orchestration/pull/2299), [#2320](https://github.com/Vinix24/vnx-orchestration/pull/2320), [#2331](https://github.com/Vinix24/vnx-orchestration/pull/2331), [#2341](https://github.com/Vinix24/vnx-orchestration/pull/2341), [#2349](https://github.com/Vinix24/vnx-orchestration/pull/2349), [#2354](https://github.com/Vinix24/vnx-orchestration/pull/2354).
