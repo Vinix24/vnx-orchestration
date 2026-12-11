@@ -1,7 +1,7 @@
 """SV-3a (scratch-volume): every worktree reader looks in all ``discovery_roots``.
 
 One worktree lives under the default root (``<repo>/.vnx-data/worktrees``) and one under a temp
-``VNX_WORKTREE_ROOT``. Each reader must see both; with the key unset it behaves as before.
+``VNX_WORKTREE_ROOT``. Each reader must see both, also with the key unset again (SV-3c).
 """
 import argparse
 import contextlib
@@ -77,13 +77,13 @@ def test_inventory_classifies_worktrees_of_both_roots(proj):
         assert entries[name].owned is True, name
 
 
-def test_inventory_key_unset_is_unchanged(proj):
+def test_inventory_key_unset_still_owns_the_old_root(proj):
     import worktree_inventory as wi
 
     _unset(proj)
     entries = {e.path.name: e for e in wi.inventory(proj["repo"])}
     assert entries["dispatch-old"].kind == wi.KIND_DISPATCH and entries["dispatch-old"].owned
-    assert entries["dispatch-new"].kind == wi.KIND_OTHER and not entries["dispatch-new"].owned
+    assert entries["dispatch-new"].kind == wi.KIND_DISPATCH and entries["dispatch-new"].owned
 
 
 def test_inventory_refuses_when_location_unreadable(proj):
@@ -100,7 +100,7 @@ def test_inventory_refuses_when_location_unreadable(proj):
 
 @pytest.mark.parametrize("mode,name,expected", [
     ("both", "old", True), ("both", "new", True), ("both", "absent", False),
-    ("unset", "old", True), ("unset", "new", False),
+    ("unset", "old", True), ("unset", "new", True),
     # No positive evidence of "no worktree": an unreadable location never flags the dispatch stale.
     ("refused", "absent", True),
 ])
@@ -192,10 +192,10 @@ def test_doctor_refused_location_is_a_failure(proj):
     assert check.status == "FAIL" and "worktree_root_parent_missing" in check.detail
 
 
-def test_doctor_key_unset_has_no_old_root(proj):
+def test_doctor_key_unset_reports_the_volume_as_old_root(proj):
     _unset(proj)
     [check] = _roots_check(proj["repo"], proj["tmp"] / "data")
-    assert check.status == "PASS" and "no old root" in check.detail
+    assert check.status == "PASS" and f"{proj['new'].parent}: 1 worktree(s)" in check.detail
 
 
 # --------------------------------------------------------------------------- fleet_pin_audit
@@ -229,10 +229,10 @@ def test_fleet_pin_audit_scan_finds_worktree_pins_in_the_new_root(proj, capsys):
     assert rows["dispatch-new"]["registered"] is False
 
 
-def test_fleet_pin_audit_key_unset_adds_no_implicit_root(proj, capsys):
+def test_fleet_pin_audit_key_unset_still_scans_the_old_root(proj, capsys):
     _unset(proj)
     _, rows, _ = _fleet_run(proj, capsys)
-    assert set(rows) == {PROJECT}
+    assert set(rows) == {PROJECT, "dispatch-new"}
 
 
 def _second_project(proj, project_id="svproj2"):
@@ -263,7 +263,8 @@ def test_fleet_pin_audit_a_shared_root_is_listed_once(proj):
 
     proj["mp"].setenv(KEY, str(proj["vol"]))
     entries = [{"name": n, "path": str(p)} for n, p in ((PROJECT, proj["repo"]), ("svproj2", _second_project(proj)))]
-    assert fpa._worktree_scan_roots(entries, []) == [proj["vol"].resolve()]
+    roots = fpa._worktree_scan_roots(entries, [])
+    assert roots.count(proj["vol"].resolve()) == 1 and len(roots) == len(set(roots))
 
 
 def test_fleet_pin_audit_refused_location_exits_two(proj, capsys):
@@ -315,7 +316,7 @@ def test_folder_scope_worktree_coding_roots_follow_the_resolver(proj):
     roots = fs.worktree_coding_roots(proj["repo"])
     assert str(proj["new"].parent) in roots and str(proj["old"].parent) in roots
     _unset(proj)
-    assert fs.worktree_coding_roots(proj["repo"]) == [str(proj["old"].parent)]
+    assert fs.worktree_coding_roots(proj["repo"]) == [str(proj["old"].parent), str(proj["new"].parent)]
 
 
 def test_folder_scope_refused_location_raises(proj):
@@ -358,7 +359,7 @@ def test_conversation_sessions_in_a_new_root_worktree_are_linked(proj, tmp_path)
     assert roots[str(proj["repo"])] == str(proj["repo"])
 
 
-def test_conversation_key_unset_links_exactly_as_before(proj, tmp_path):
+def test_conversation_key_unset_still_links_the_old_root(proj, tmp_path):
     from conversation_read_model import ConversationReadModel
 
     _unset(proj)
@@ -366,7 +367,7 @@ def test_conversation_key_unset_links_exactly_as_before(proj, tmp_path):
     _index(db, [proj["new"], proj["old"]])
     model = ConversationReadModel(db, worktree_roots=[str(proj["repo"])])
     roots = {s.cwd: s.worktree_root for s in model.list_sessions()}
-    assert roots[str(proj["new"])] is None
+    assert roots[str(proj["new"])] == str(proj["new"])
     assert roots[str(proj["old"])] == str(proj["repo"])
 
 
@@ -397,8 +398,9 @@ def test_permission_origin_of_a_worker_in_either_root(proj):
     proj["mp"].setenv(KEY, f"{proj['tmp']}/gone/{{project}}")  # unreadable: the marker rules stay
     assert origin(proj["old"]) == "worker"
     assert pes.origin_of("-Volumes-x-worktrees-svproj-dispatch-new") == "unknown"
-    _unset(proj)  # key unset: the new root is not seen
-    assert origin(proj["old"]) == "worker" and origin(proj["new"]) != "worker"
+    _unset(proj)  # key unset: the root that still holds a worktree is still seen
+    pes._ROOT_SLUGS.clear()
+    assert origin(proj["old"]) == "worker" and origin(proj["new"]) == "worker"
 
 
 # --------------------------------------------------------------------------- worktree_discovery
