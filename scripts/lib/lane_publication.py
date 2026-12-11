@@ -29,6 +29,7 @@ import re
 import stat
 import subprocess
 import tempfile
+from bisect import bisect_left
 from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass
@@ -55,6 +56,19 @@ PRE_PUSH_CAUSES = ("sandbox_refused", "test_failure", "unknown")
 PR_TITLE_MAX_CHARS = 256
 PR_BODY_MAX_BYTES = 64 * 1024
 SCAN_MAX_OBJECT_BYTES = 5 * 1024 * 1024  # a larger blob or commit is refused, never skipped
+
+# A secret_assignment value that is code, not a literal (OI-3322). Judged on the value, never on a
+# file name. A placeholder must be the whole value and names only: no shell default, no glued tail.
+# A lambda or a call is not excused with a long letters-and-digits string on the same line.
+# "<secret>" needs no branch: the pattern itself never matches it.
+_NAME = r"[A-Za-z_]\w*"
+_CODE_VALUE_RE = re.compile(
+    rf"(?:lambda(?=[ \t:*])|{_NAME}(?:\.{_NAME})*\()"
+    r"""(?![^\n]{0,500}?["'](?=[^"'\n]*\d)(?=[^"'\n]*[A-Za-z])[A-Za-z0-9+/=_.-]{16,}["'])"""
+    rf"|(?:\$?\{{{_NAME}(?:\.{_NAME})*(?:![rsa])?\}}|\${_NAME})"
+    r"""(?=(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
+)
+_HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 logger = logging.getLogger(__name__)
 
@@ -247,8 +261,8 @@ def _scan_git(env: dict, tmp: str, args: "list[str]", step: str, stdin: Optional
     return proc.stdout
 
 
-def _object_text(env: dict, tmp: str, oid: str, kind: str) -> str:
-    """The whole object, decoded whatever it holds. Its type must be *kind*: git would peel a tag."""
+def _object_bytes(env: dict, tmp: str, oid: str, kind: str) -> bytes:
+    """The whole object. Its type must be *kind*: git would peel a tag."""
     step = f"unreadable_{kind}"
     head = _scan_git(env, tmp, ["cat-file", "--batch-check"], step, f"{oid}\n".encode()).split()
     if len(head) != 3 or head[1] != kind.encode() or not head[2].isdigit():
@@ -258,26 +272,27 @@ def _object_text(env: dict, tmp: str, oid: str, kind: str) -> str:
     data = _scan_git(env, tmp, ["cat-file", kind, oid], step)
     if len(data) != int(head[2]):
         raise _ScanRefused(step)
-    return data.decode("utf-8", "replace")
+    return data
 
 
-def _pushed_texts(env: dict, tmp: str, base_sha: str, sha: str):
-    """Yield ``(place, text)`` for what ``base_sha..sha`` publishes; no file name decides anything.
+def _added_lines(env: dict, tmp: str, old: str, new: str) -> "set[int]":
+    """Zero-based numbers of the lines blob *new* adds to blob *old*. Only hunk headers are read."""
+    out = _scan_git(env, tmp, ["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-color",
+                               "--unified=0", "--inter-hunk-context=0", old, new], "line_diff")
+    hunks = [_HUNK_RE.match(line) for line in out.split(b"\n") if line.startswith(b"@@")]
+    if not hunks or None in hunks:  # two different blobs always have a hunk
+        raise _ScanRefused("line_diff")
+    return {n for h in hunks for n in range(int(h[1]) - 1, int(h[1]) - 1 + int(h[2] or 1))}
 
-    Raw commit objects (headers and message), then every changed tree entry of every commit:
-    its path and, for a file or symlink, the whole new blob. A gitlink publishes its sha.
-    """
-    commits = _scan_git(env, tmp, ["rev-list", f"{base_sha}..{sha}", "--"], "commit_list").decode().split()
-    if not commits:
-        raise _ScanRefused("commit_list")
-    for commit in dict.fromkeys([sha, *commits]):
-        yield "commit_message", _object_text(env, tmp, commit, "commit")
+
+def _commit_entries(env: dict, tmp: str, commit: str) -> "dict[tuple[str, bytes], list[tuple[str, str, str]]]":
+    """``{(new mode, path): [(old mode, old id, new id), ...]}``, one item per parent that differs."""
     # -t lists directory names too; --root and --ignore-submodules overrule the operator's git config.
     changes = iter(_scan_git(env, tmp, [
-        "log", "--no-show-signature", "--format=", "--diff-merges=separate", "--no-renames", "--root",
-        "--ignore-submodules=none", "--raw", "-t", "--no-abbrev", "-z", f"{base_sha}..{sha}", "--",
+        "log", "-1", "--no-show-signature", "--format=", "--diff-merges=separate", "--no-renames", "--root",
+        "--ignore-submodules=none", "--raw", "-t", "--no-abbrev", "-z", commit, "--",
     ], "change_list").split(b"\0"))
-    entries = {}
+    entries: dict = {}
     for token in changes:
         fields = token.split()  # ":<old mode> <new mode> <old id> <new id> <status>", then the path
         if not fields:
@@ -285,17 +300,81 @@ def _pushed_texts(env: dict, tmp: str, base_sha: str, sha: str):
         path = next(changes, b"")
         if len(fields) != 5 or not fields[0].startswith(b":") or not path:
             raise _ScanRefused("change_list")
-        entries[(fields[1].decode(), fields[3].decode(), path)] = None
-    for mode, oid, raw in entries:
-        path = raw.decode("utf-8", "replace")
-        label = "<path withheld>" if secret_patterns.find(path) else path
-        yield label, path
-        if mode.startswith("100") or mode == "120000":  # file or symlink (the blob is the target)
-            yield label, _object_text(env, tmp, oid, "blob")
-        elif mode == "160000":  # gitlink
-            yield label, oid
-        elif mode not in ("000000", "040000"):  # deletion, directory: the name is all there is
-            raise _ScanRefused("unknown_entry_mode")
+        old_mode, mode, old, new = (f.decode().lstrip(":") for f in fields[:4])
+        entries.setdefault((mode, path), []).append((old_mode, old, new))
+    return entries
+
+
+def _blob_text(env: dict, tmp: str, sides: "list[tuple[str, str, str]]",
+               parents: int) -> "tuple[str, Optional[set[int]]]":
+    """``(text, added lines)``; ``None`` means every byte counts (binary or not UTF-8).
+
+    A line of a merge is new only when no parent has it: a parent outside the range is already
+    on the remote, and a parent inside the range is read as its own commit.
+    """
+    data = _object_bytes(env, tmp, sides[0][2], "blob")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("utf-8", "replace"), None
+    if "\0" in text:
+        return text, None
+    if len(sides) < parents:  # one parent already holds exactly this entry
+        return text, set()
+    added: Optional[set] = None
+    for old_mode, old, new in sides:
+        if old == new:  # a mode change only
+            return text, set()
+        if old_mode.startswith("100") or old_mode == "120000":
+            lines = _added_lines(env, tmp, old, new)
+            added = lines if added is None else added & lines
+    return text, set(range(text.count("\n") + 1)) if added is None else added
+
+
+def _pushed_texts(env: dict, tmp: str, base_sha: str, sha: str):
+    """Yield ``(place, text, added)`` for what ``base_sha..sha`` publishes; no file name decides anything.
+
+    Raw commit objects (headers and message), then every changed tree entry of every commit:
+    its path and, for a file or symlink, the new blob with the lines that commit adds. A gitlink
+    publishes its sha.
+    """
+    commits = _scan_git(env, tmp, ["rev-list", f"{base_sha}..{sha}", "--"], "commit_list").decode().split()
+    if not commits:
+        raise _ScanRefused("commit_list")
+    for commit in dict.fromkeys([sha, *commits]):
+        message = _object_bytes(env, tmp, commit, "commit").decode("utf-8", "replace")
+        yield "commit_message", message, None
+        parents = sum(line.startswith("parent ") for line in message.split("\n\n", 1)[0].split("\n"))
+        for (mode, raw), sides in _commit_entries(env, tmp, commit).items():
+            path = raw.decode("utf-8", "replace")
+            label = "<path withheld>" if secret_patterns.find(path) else path
+            yield label, path, None
+            if mode.startswith("100") or mode == "120000":  # file or symlink (the blob is the target)
+                yield (label, *_blob_text(env, tmp, sides, parents))
+            elif mode == "160000":  # gitlink
+                yield label, sides[0][2], None
+            elif mode not in ("000000", "040000"):  # deletion, directory: the name is all there is
+                raise _ScanRefused("unknown_entry_mode")
+
+
+def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
+    """Pattern names with a match that touches an added line (``None``: any match counts).
+
+    The whole text is matched, so a block that spans old and new lines is still seen.
+    """
+    if added is not None and not added:
+        return []
+    breaks = [m.start() for m in re.finditer("\n", text)]
+
+    def counts(name: str, match: "re.Match[str]") -> bool:
+        if name == "secret_assignment" and _CODE_VALUE_RE.match(text, match.end()):
+            return False
+        if added is None:
+            return True
+        first, last = (bisect_left(breaks, at) for at in (match.start(), max(match.start(), match.end() - 1)))
+        return any(n in added for n in range(first, last + 1))
+
+    return [p.name for p in secret_patterns.PATTERNS if any(counts(p.name, m) for m in p.regex.finditer(text))]
 
 
 def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
@@ -303,18 +382,19 @@ def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
     """``(reason, detail)`` for what the push and the PR would publish (ADR-100 A2, OI-3275).
 
     Every commit in ``base_sha..sha`` is read on its own: content added and removed again is
-    still pushed. The detail holds places and pattern names, never a value. A read that fails
-    or an object too large to read is a refusal, not a clean result.
+    still pushed. A line already on the remote is not published again (OI-3322). The detail holds
+    places and pattern names, never a value. A read that fails or an object too large to read is
+    a refusal, not a clean result.
     """
     hits: "dict[str, None]" = {}
     try:
         with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
             if error:
                 return "secret_scan_failed", error
-            texts = chain((("pr_title", title), ("pr_body", body), ("branch_name", ref)),
+            texts = chain((("pr_title", title, None), ("pr_body", body, None), ("branch_name", ref, None)),
                           _pushed_texts(env, tmp, base_sha, sha))
-            for where, text in texts:
-                hits.update(dict.fromkeys(f"{where}: {name}" for name in secret_patterns.find(text)))
+            for where, text, added in texts:
+                hits.update(dict.fromkeys(f"{where}: {name}" for name in _hit_names(text, added)))
     except _ScanRefused as exc:
         return "secret_scan_failed", str(exc)
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
