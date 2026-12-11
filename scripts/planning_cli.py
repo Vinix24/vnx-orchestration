@@ -75,6 +75,7 @@ import objective_reconcile  # noqa: E402
 import plan_gate_enforcement  # noqa: E402
 import actor_class  # noqa: E402
 import deliverable_dependencies as dlv_deps
+import deliverable_predecessor_gate
 import deliverable_fireable as dlv_fireable
 from delivery_identity import delivery_identity_fields
 import plan_scope
@@ -3911,11 +3912,14 @@ def cmd_deliverable_close(args: argparse.Namespace) -> int:
     promote; the operator signs again here, and the attestation is named as
     such in the audit event so it is never mistaken for a verified merge.
 
-    Two endings, one rule (ADR-049 amendment for OI-2262). A ``ready`` deliverable ends
-    ``completed`` on the operator's evidence, as before; a ``failed_delivery`` or
-    ``timed_out`` base ends ``expired`` when its own ``<id>-rK`` round is ``completed``,
-    booked on that round's evidence and never on a PR that did not deliver it. Without a
-    completed round: refused, nothing changes.
+    Three endings, one rule (ADR-049 amendment for OI-2262, OI-3337). A ``ready``
+    deliverable ends ``completed`` on the operator's evidence, as before. A
+    ``failed_delivery`` or ``timed_out`` base ends ``expired`` when its own ``<id>-rK`` round
+    is ``completed``, booked on that round's evidence and never on a PR that did not deliver
+    it; or it ends ``completed`` (``attestation: own_merge_receipt``) when the receipt ledger
+    holds a ``pr_merged`` receipt of this project, on branch ``dispatch/<id>``, for the
+    ``--evidence`` PR: its own merge is not foreign evidence. Without either: refused,
+    nothing changes.
 
     ADR-007: the lookup AND the audit event both carry the resolved project_id.
     No silent 'vnx-dev' fallback — an empty project_id is refused with exit 2.
@@ -4193,6 +4197,11 @@ def _superseded_refusal(action: str, dispatch_id: str, current_state: str, detai
         "no_round": f"no round {dispatch_id}-rK is 'completed', so nothing of its own "
                     "delivered this work (ADR-049: never closed on foreign evidence)",
         "bad_metadata": "its metadata_json does not parse, so the row is not rewritten",
+        "receipt_unreadable": "the receipt ledger cannot be read, so its own merge cannot be shown",
+        "no_own_merge": f"no round {dispatch_id}-rK is 'completed', so nothing of its own "
+                        "delivered this work, and the receipt ledger shows no merged PR of its own "
+                        "on branch dispatch/<id> for the evidence PR (ADR-049: never closed on "
+                        "foreign evidence)",
         "row_changed": f"its state or its metadata_json changed under the read (it must still "
                        f"be {current_state!r} with the metadata the write compared against)",
         "no_decision_log": "there is no t0_decision_log.jsonl, so no T0 reject of this base "
@@ -4205,6 +4214,98 @@ def _superseded_refusal(action: str, dispatch_id: str, current_state: str, detai
                              "(OI-2803: a dead_letter base closes only behind a reject)",
     }
     return reasons.get(action, "the transition was refused")
+
+
+def _own_merge_receipt_state(
+    state_dir: Path, project_id: str, dispatch_id: str, evidence_number: int,
+) -> str:
+    """``found``, ``receipt_unreadable`` or ``no_own_merge``: is the evidence PR the base's own merge?
+
+    Reuses ``deliverable_predecessor_gate.read_merged`` (no second ledger reader): the base must
+    have a ``pr_merged``/``merged`` receipt of this project on ``dispatch/<id>``, and the evidence
+    PR a merged receipt of this project on that same branch. Only the positive match is ``found``.
+    """
+    ledger = state_dir / RETARGET_RECEIPTS_NAME
+    if not ledger.exists():
+        return "no_own_merge"  # no ledger holds no merge receipt; an existing one that fails to read is refused below
+    by_pr: dict = {evidence_number: []}
+    merged = deliverable_predecessor_gate.read_merged(
+        ledger, project_id, {dispatch_id}, by_pr=by_pr,
+    )
+    if merged is None:
+        return "receipt_unreadable"
+    if dispatch_id in merged and f"dispatch/{dispatch_id}" in by_pr[evidence_number]:
+        return "found"
+    return "no_own_merge"
+
+
+def _close_on_own_merge(
+    conn: sqlite3.Connection, *, project_id: str, dispatch_id: str, from_state: str,
+    pr_ref: str, evidence_number: int,
+) -> dict:
+    """Book a base on its own merge receipt: ``completed`` plus ``deliverable_completed`` (``own_merge_receipt``).
+
+    One ``BEGIN IMMEDIATE`` transaction; the UPDATE compares against the state it read
+    (compare-and-swap). Returns ``own_merge`` or ``row_changed`` (nothing written).
+    """
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = _read_superseded_row(conn, project_id, dispatch_id)
+        if row is None or row["state"] != from_state:
+            conn.rollback()
+            return {"action": "row_changed"}
+        now = _now_utc()
+        changed = conn.execute(
+            "UPDATE dispatches SET state = 'completed', pr_ref = ?, updated_at = ? "
+            "WHERE dispatch_id = ? AND project_id = ? AND state = ?",
+            (pr_ref, now, dispatch_id, project_id, from_state),
+        ).rowcount
+        if changed != 1:
+            conn.rollback()
+            return {"action": "row_changed"}
+        _append_coordination_event(
+            conn, event_type="deliverable_completed", dispatch_id=dispatch_id,
+            from_state=from_state, to_state="completed",
+            reason=f"deliverable close: PR {pr_ref} is its own merge receipt (own_merge_receipt)",
+            project_id=project_id,
+            **_derived_actor("operator", {
+                "evidence_pr": evidence_number, "pr_ref": pr_ref,
+                "attestation": "own_merge_receipt", "receipt_branch": f"dispatch/{dispatch_id}",
+                "attested_at": now,
+            }),
+        )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return {"action": "own_merge"}
+
+
+def _print_closed_on_own_merge(args: argparse.Namespace, project_id: str, dispatch_id: str,
+                               from_state: str, pr_ref: str, evidence_number: int) -> None:
+    if args.json:
+        print(json.dumps({
+            "deliverable": dispatch_id, "project_id": project_id, "from_state": from_state,
+            "to_state": "completed", "evidence_pr": evidence_number, "pr_ref": pr_ref,
+            "attestation": "own_merge_receipt", "action": "closed_on_own_merge", "applied": True,
+        }, indent=2, default=str))
+    else:
+        print(f"\nvnx deliverable close — {dispatch_id} (project '{project_id}')\n")
+        print(f"  {from_state} -> completed (own merge receipt: PR {pr_ref})\n")
+
+
+def _try_own_merge(
+    conn: sqlite3.Connection, *, state_dir: Path, project_id: str, dispatch_id: str,
+    from_state: str, pr_ref: str, evidence_number: int,
+) -> dict:
+    """The own-merge ending after ``no_round``: the receipt check, then the booking; else the refusal key."""
+    shown = _own_merge_receipt_state(state_dir, project_id, dispatch_id, evidence_number)
+    if shown != "found":
+        return {"action": shown}
+    return _close_on_own_merge(
+        conn, project_id=project_id, dispatch_id=dispatch_id, from_state=from_state,
+        pr_ref=pr_ref, evidence_number=evidence_number,
+    )
 
 
 def _close_off_ready(
@@ -4226,6 +4327,14 @@ def _close_off_ready(
                 conn, project_id=project_id, dispatch_id=dispatch_id, from_state=current_state,
                 pr_ref=pr_ref, evidence_number=evidence_number, extra_metadata=extra_metadata,
             )
+        if outcome["action"] == "no_round" and current_state in SUPERSEDED_CLOSE_STATES:
+            outcome = _try_own_merge(
+                conn, state_dir=state_dir, project_id=project_id, dispatch_id=dispatch_id,
+                from_state=current_state, pr_ref=pr_ref, evidence_number=evidence_number,
+            )
+            if outcome["action"] == "own_merge":
+                _print_closed_on_own_merge(args, project_id, dispatch_id, current_state, pr_ref, evidence_number)
+                return 0
         if outcome["action"] == "superseded":
             round_id = outcome["round"]
             if args.json:
@@ -6968,8 +7077,9 @@ def _add_deliverable_parsers(sub: Any, common: Any) -> None:
     p_dclose = dlv_sub.add_parser(
         "close",
         help="afboeken (done): close a ready deliverable -> completed "
-             "(operator-attested PR evidence), or a failed_delivery/timed_out "
-             "base -> expired on its own completed round <id>-rK",
+             "(operator-attested PR evidence), a failed_delivery/timed_out "
+             "base -> expired on its own completed round <id>-rK, or such a base "
+             "-> completed on its own pr_merged receipt for the evidence PR",
     )
     common(p_dclose)
     p_dclose.add_argument("dispatch_id")
