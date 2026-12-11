@@ -156,6 +156,20 @@ def test_ready_withdraw_says_what_it_did(store):
     assert _row(store, dlv)["state"] == "withdrawn" and len(_events(store, dlv)) == 1
 
 
+@pytest.mark.parametrize("prior", ["failed_delivery", "timed_out"])
+def test_a_failed_delivery_withdraws_and_the_event_keeps_the_prior_state(store, prior):
+    dlv = _set_state(store, _add(store), prior)
+    rc, out, err = _withdraw(store, dlv, reason="delivered by a sibling")
+    assert rc == 0, err
+    assert f"{prior} -> withdrawn on {SRC}" in out
+    assert _row(store, dlv)["state"] == "withdrawn"
+    [ev] = _events(store, dlv)
+    assert (ev["from_state"], ev["to_state"], ev["reason"]) == (prior, "withdrawn", "delivered by a sibling")
+    assert json.loads(ev["metadata_json"]) == {"track": SRC, "prior_state": prior}
+    [line] = _ledger(store)
+    assert (line["trigger"], line["prior_state"], line["reason"]) == (INTENT, prior, "delivered by a sibling")
+
+
 def _not_a_deliverable(store, output_ref, meta):
     _sql(store, "INSERT INTO dispatches (dispatch_id, project_id, state, track, output_ref, metadata_json) "
                 "VALUES ('plain', ?, 'proposed', ?, ?, ?)", (PID, SRC, output_ref, meta))
@@ -196,8 +210,7 @@ _REFUSALS = {
     "store with the 0022 CHECK": (_with_the_0022_check, {}, "CHECK"),
     "no events table": (lambda s: (_add(s), _sql(s, "DROP TABLE coordination_events"))[0], {}, "coordination_events"),
     **{f"state {st!r}": (lambda s, st=st: _set_state(s, _add(s), st), {}, f"state {st!r}") for st in (
-        "active", "failed", "queued", "claimed", "delivering", "accepted", "running", "timed_out",
-        "failed_delivery", "expired", "recovered", "dead_letter", "", "Proposed", "withdrawn ", "weird")},
+        "active", "failed", "queued", "claimed", "delivering", "accepted", "running", "expired", "recovered", "dead_letter", "", "Proposed", "withdrawn ", "weird")},
 }
 
 
