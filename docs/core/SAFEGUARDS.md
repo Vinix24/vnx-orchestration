@@ -10,7 +10,7 @@ Every area chapter has one table per sub-area, with these columns:
 
 | Column | Meaning |
 |---|---|
-| id | A stable anchor, `D-NN` for the dispatch chapter. Links and reviews cite it. |
+| id | A stable anchor, `D-NN` for the dispatch chapter, `R-NN` for the review and merge chapter. Links and reviews cite it. |
 | failure prevented | The concrete thing that would go wrong without the safeguard. |
 | mechanism | What the code does, in one or two sentences. |
 | kind | Who decides: see below. |
@@ -22,7 +22,7 @@ Every area chapter has one table per sub-area, with these columns:
 Kinds:
 
 - `deterministic`: code decides, no model and no person in the loop.
-- `llm`: a model judges (a review seat, a panel). The dispatch chapter has none; the model-judged steps sit before or after its checks.
+- `llm`: a model judges (a review seat, a panel). The dispatch chapter has none; the model-judged steps sit before or after its checks. The review and merge chapter has two: the reviewer seat (R-85) and the cap tiebreaker (R-95).
 - `human`: a person's decision is the mechanism itself.
 - `deterministic + human override`: the code decides and refuses, and an operator can lift the refusal with a reason that is logged.
 
@@ -38,7 +38,7 @@ A proof is a test that names the code. It was not run against a mutated source, 
 | Area | Page | Rows |
 |---|---|---|
 | Dispatch: the door, lanes and publication, worktree and tmp dirs, sandbox, providers and routing, cost | `docs/core/safeguards/dispatch.md` | 122 |
-| Review and merge | review-and-merge, to come | - |
+| Review and merge: pre-push and CI checks, review seats and verdicts, rounds and the cap, the merge door, rework metrics | `docs/core/safeguards/review-and-merge.md` | 134 |
 | Planning, state and operator | planning-state-operator, to come | - |
 
-The dispatch chapter was read on `72d30c317`. Its row count is the number of safeguards read, not a claim that the area has no others; the chapter lists what it did not read.
+The dispatch chapter was read on `72d30c317`. The review and merge chapter was read on `72d30c317` and re-checked against `116696a11`. Its row count is the number of safeguards read, not a claim that the area has no others; the chapter lists what it did not read.
