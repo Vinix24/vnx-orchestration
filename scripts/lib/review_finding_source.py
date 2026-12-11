@@ -61,6 +61,7 @@ class Finding:
     text: str
     recorded_at: str
     finding_id: str
+    branch: str = ""
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,7 @@ def _finding(row: review_rounds.RoundLine, role: Optional[str], entry: Dict[str,
         reviewer=row.reviewer, role=role, rubric_tag=tag.group(1) if tag else "", file_path=path,
         line=line if type(line) is int else 0, text=text, recorded_at=row.recorded_at,
         finding_id=finding_id(row.project_id, row.pr_number, row.seat, path, text),
+        branch=row.branch,
     )
 
 
