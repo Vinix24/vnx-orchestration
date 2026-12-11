@@ -30,11 +30,13 @@ import stat
 import subprocess
 import tempfile
 from contextlib import contextmanager
+import dataclasses
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 from typing import Optional
 
+import publication_record
 import secret_patterns
 from gh_pr_ensure import ensure_pr
 
@@ -357,15 +359,58 @@ def _publish(
     reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
+    record = _PublicationRecord(dispatch_id, wt_path, repo_root, sha, ref)
+    reason, why = record.write(publication_record.PENDING)  # the same sha after a crash: push it again
+    if reason:
+        return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
-        return PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre)
+        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre))
     if skip_pr:
-        return PublishOutcome(True, sha=sha, detail="pr_skipped", pre_push=pre)
+        return record.end(PublishOutcome(True, sha=sha, detail="pr_skipped", pre_push=pre))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
-        return PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre)
-    return PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=fallback, pre_push=pre)
+        return record.end(PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre))
+    return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=fallback, pre_push=pre))
+
+
+class _PublicationRecord:
+    """The durable record of this publication (ADR-100 A5): ``pending`` before the push, then
+    ``published`` or ``failed``. Every write asserts, never takes, the lane's per-dispatch
+    occupancy claim (``_acquire_occupancy``): a write outside it is a refusal."""
+
+    def __init__(self, dispatch_id: str, wt_path: Path, repo_root: Path, sha: str, ref: str) -> None:
+        self.dispatch_id, self.wt_path, self.repo_root, self.sha, self.ref = dispatch_id, wt_path, repo_root, sha, ref
+        self.directory, self.project_id = None, ""
+
+    def write(self, state: str) -> "tuple[Optional[str], str]":
+        """``(None, "")`` when written, else ``(reason, detail)``. ``pending`` refuses when a
+        ``pending`` or ``published`` record names another sha; ``ensure_pr`` finds an existing PR."""
+        import dispatch_worktree_isolation as dwi  # noqa: PLC0415  (only the publication step needs it)
+        if str(Path(self.wt_path).resolve()) not in dwi._OCCUPANCY_LOCKS:
+            return "publication_outside_occupancy", ""
+        try:
+            if self.directory is None:
+                self.directory = publication_record.record_dir(self.repo_root, self.wt_path)
+                self.project_id = publication_record.project_id_for(self.repo_root)
+            if state == publication_record.PENDING:  # the check and its write, both under the claim
+                prior_state, prior = publication_record.read_record(
+                    self.directory, dispatch_id=self.dispatch_id, project_id=self.project_id)
+                if prior_state in (publication_record.PENDING, publication_record.PUBLISHED) and prior["sha"] != self.sha:
+                    return "publication_record_conflict", (
+                        f"record {prior_state} for {prior['sha'][:12]}, pinned {self.sha[:12]}")
+            publication_record.write_record(self.directory, dispatch_id=self.dispatch_id, project_id=self.project_id,
+                                            sha=self.sha, ref=self.ref, state=state)
+        except (publication_record.RecordUnavailable, OSError) as exc:
+            return "publication_record_unavailable", f"{type(exc).__name__}: {exc}"
+        return None, ""
+
+    def end(self, outcome: PublishOutcome) -> PublishOutcome:
+        """Write ``published`` or ``failed``; a failed ``published`` write turns the success into a failure."""
+        reason, detail = self.write(publication_record.PUBLISHED if outcome.ok else publication_record.FAILED)
+        if reason is None or not outcome.ok:
+            return outcome  # a failed outcome keeps its own reason
+        return dataclasses.replace(outcome, ok=False, reason=reason, detail=detail)
 
 
 def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[bytes], str]":

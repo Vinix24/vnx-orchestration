@@ -51,7 +51,12 @@ def env(tmp_path, monkeypatch):
     base = git(repo, "rev-parse", "HEAD")
     wt = tmp_path / "wt"
     git(repo, "worktree", "add", "-q", "-b", REF, str(wt))
-    return {"origin": origin, "repo": repo, "wt": wt, "base": base, "tmp": tmp_path}
+    # S11: the publication record needs a project id and the lane's occupancy claim.
+    monkeypatch.setenv("VNX_PROJECT_ID", "lane-inputs-test")
+    import dispatch_worktree_isolation as dwi
+    dwi._acquire_occupancy(DID, wt, repo)
+    yield {"origin": origin, "repo": repo, "wt": wt, "base": base, "tmp": tmp_path}
+    dwi._release_occupancy(wt)
 
 
 def commit_forced(env, path, *, link_to=None):
