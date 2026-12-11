@@ -1145,10 +1145,8 @@ The VNX operator dashboard is a projection over `.vnx-data/state/`.
 **Stack**:
 - Server: `dashboard/serve_dashboard.py`, a Python stdlib HTTP server with API modules
   under `dashboard/api_*.py`. It reads `PORT` from the environment and falls back to
-  4173. `dashboard/launch-dashboard.sh` sets `PORT` to 4174 by default, because the
-  Next.js proxy targets that port.
-- Frontend: `dashboard/index.html` (vanilla HTML/JS, no build step) and the token-usage
-  app under `dashboard/token-dashboard/` (Next.js, its own `npm` build; setup in `dashboard/README.md`).
+  4173. `dashboard/launch-dashboard.sh` sets `PORT` to 4174 by default.
+- Frontend: `dashboard/index.html` (vanilla HTML/JS, no build step).
 - State source: `.vnx-data/state/` files, polled from the page (a 7-second refresh in
   `index.html`).
 

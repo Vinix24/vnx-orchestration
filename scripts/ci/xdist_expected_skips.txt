@@ -10,6 +10,7 @@
 # (PR #2449, 2026-11-07): host-conditional, no Homebrew 3.12 (CI run 42317512164).
 # OI-2589 (closing PR 1): two host-conditional gemini skips, no gemini binary; (closing PR 2): one disk-state skip and one unconditional OI-2080 skip.
 # S9b (PR #3343): three host-conditional skips, libproc exists on darwin only.
+# O1 (dlv-d2a2d8b97910): the token-dashboard jest key left with the Next.js app.
 #
 # ENTRY RULE. One key per line: a test nodeid
 # (`tests/<path>.py::<Class>::<test>[<param>]`) or a file (`tests/<path>.py`)
@@ -25,7 +26,6 @@
 # This file is not part of the selection fingerprint: it never changes what
 # pytest selects, only whether a new skip is accepted.
 
-tests/dashboard/test_page_subsystems.py::test_subsystem_cockpit_tile_rtl_suite_passes  # token-dashboard Node toolchain not installed (no node_modules/.bin/jest) -- run `cd dashboard/token-dashboard && npm ci` first
 tests/integration/test_codex_streaming.py::TestCodexLiveStreaming::test_all_events_have_tier_1  # codex binary not installed
 tests/integration/test_codex_streaming.py::TestCodexLiveStreaming::test_archive_populated_after_dispatch  # codex binary not installed
 tests/integration/test_codex_streaming.py::TestCodexLiveStreaming::test_execute_returns_done_status  # codex binary not installed
