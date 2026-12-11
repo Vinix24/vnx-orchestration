@@ -101,3 +101,43 @@ def test_close_removes_what_claude_code_writes_inside_the_dispatch_dir(tmp_root,
     (nested / "x.txt").write_text("x")
     out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
     assert out.removed and not (root / DID).exists()
+
+
+PYTEST_KEY = "PYTEST_DEBUG_TEMPROOT"  # the literal pytest reads before tempfile.gettempdir() (r1)
+
+
+def test_key_set_points_pytest_temproot_at_the_dispatch_dir_itself(tmp_root):
+    root = tmp_root(True)
+    env = eac._worker_extra_env(_spec())
+    assert env[PYTEST_KEY] == env["TMPDIR"] == str(root / DID)
+
+
+def test_no_pytest_temproot_when_unset_or_for_a_seat(tmp_root):
+    tmp_root(False)
+    assert PYTEST_KEY not in eac._worker_extra_env(_spec())
+    tmp_root(True)
+    assert PYTEST_KEY not in eac._worker_extra_env(_spec(), seat=True)
+
+
+def test_run_passes_pytest_temproot_to_a_builder_spawn_and_not_to_a_seat(tmp_root, tmp_path, monkeypatch):
+    root = tmp_root(True)
+    assert _run_env(monkeypatch)[PYTEST_KEY] == str(root / DID)
+    assert PYTEST_KEY not in _run_env(monkeypatch, sandbox_allow_write=[tmp_path / "seat"])
+
+
+def test_a_real_pytest_puts_tmp_path_under_pytest_debug_temproot(tmp_path):
+    import os
+    import subprocess
+    temproot = tmp_path / "temproot"
+    temproot.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "test_probe.py").write_text("def test_probe(tmp_path):\n    print('TMP_PATH=' + str(tmp_path))\n")
+    env = {**os.environ, PYTEST_KEY: str(temproot)}
+    env.pop("PYTEST_ADDOPTS", None)
+    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider", "test_probe.py"],
+                         cwd=work, env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stdout + out.stderr
+    line = next(ln for ln in out.stdout.splitlines() if ln.startswith("TMP_PATH="))
+    seen = Path(line.split("=", 1)[1]).resolve()
+    assert seen.is_relative_to(temproot.resolve())

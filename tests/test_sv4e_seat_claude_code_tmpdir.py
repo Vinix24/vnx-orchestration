@@ -2,8 +2,8 @@
 
 The claude gate seat spawns with ``sandbox=True`` and no explicit write list, so its sandbox
 boundary is the builder one: its worktree, the git common dir and its dispatch TMPDIR
-(``claude_sandbox._tmp_dir``). Pointing Claude Code's temp dir at that same dir keeps a seat's
-pytest ``tmp_path`` off ``/tmp/claude-<uid>`` without widening the boundary.
+(``claude_sandbox._tmp_dir``). Pointing Claude Code's temp dir and PYTEST_DEBUG_TEMPROOT at that
+same dir keeps a seat's pytest ``tmp_path`` off ``/tmp/claude-<uid>`` without widening the boundary.
 """
 import sys
 from pathlib import Path
@@ -71,3 +71,22 @@ def test_the_seat_write_boundary_is_unchanged_by_the_key(tmp_root, tmp_path, mon
     before = allow_write()
     env = claude_gate_lane.seat_env_overlay(DID, tmp_path / "data")
     assert allow_write() == before == sorted({str(wt.resolve()), env[KEY]})
+
+
+PYTEST_KEY = "PYTEST_DEBUG_TEMPROOT"  # pytest's tmp_path root, read before tempfile.gettempdir() (r1)
+
+
+def test_key_set_points_the_seat_pytest_temproot_at_its_dispatch_dir(tmp_root, tmp_path):
+    root = tmp_root(True)
+    env = claude_gate_lane.seat_env_overlay(DID, tmp_path / "data")
+    assert env[PYTEST_KEY] == env["TMPDIR"] == str(root / DID)
+
+
+def test_key_unset_adds_no_pytest_temproot(tmp_root, tmp_path):
+    tmp_root(False)
+    assert PYTEST_KEY not in claude_gate_lane.seat_env_overlay(DID, tmp_path / "data")
+
+
+def test_the_seat_scrub_set_keeps_the_pytest_key():
+    import fnmatch
+    assert not any(fnmatch.fnmatchcase(PYTEST_KEY, p) for p in claude_gate_lane.SUBSCRIPTION_SCRUB_KEYS)

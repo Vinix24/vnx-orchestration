@@ -3270,6 +3270,27 @@
       "symbol": "_worker_extra_env"
     },
     {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 111,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 117,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 119,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
       "file": "tests/test_verification_junit_counts.py",
       "line": 227,
       "mechanism": "direct-call",
