@@ -299,6 +299,14 @@ def _decision_router(tmp_path, monkeypatch):
     return lambda: llm_decision_router._call_ollama_adapter({"event": "x"}, "what now?", 5)
 
 
+def _seat_probe_spawn(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS / "probes"))
+    from harness_sandbox_probe import spawn_held
+    plan = SimpleNamespace(project_id=PROJECT, argv=["/usr/bin/true"], env={},
+                           layout=SimpleNamespace(checkout=tmp_path))
+    return lambda: spawn_held(plan)
+
+
 INVOCATIONS: Dict[str, Tuple[str, Callable]] = {
     "scripts/benchmark/field-tests/runners/scorer.py:_judge_kimi": ("kimi", _scorer_judge_kimi),
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._try_deepseek_harness":
@@ -321,6 +329,7 @@ INVOCATIONS: Dict[str, Tuple[str, Callable]] = {
     "scripts/lib/providers/local_gemma/spawn.py:_run_ollama_fallback": ("local", _local_gemma_ollama),
     "scripts/llm_benchmark.py:_ollama_api": ("local", _llm_benchmark_api),
     "scripts/llm_benchmark.py:_ollama_stream": ("local", _llm_benchmark_stream),
+    "scripts/probes/harness_sandbox_probe.py:spawn_held": ("deepseek", _seat_probe_spawn),
     "scripts/lib/provider_spawns/claude_spawn.py:spawn_claude": ("deepseek", _claude_spawn),
     "scripts/lib/provider_spawns/deepseek_harness_spawn.py:spawn_deepseek_harness":
         ("deepseek", _deepseek_harness),
