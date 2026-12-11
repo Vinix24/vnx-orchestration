@@ -41,6 +41,7 @@ LAYER_RULES = (
     )),
     ("M-achtergrond", (
         "docs/core/*.md", "docs/core/technical/*.md",  # Regel 4 row 9: mechanism background.
+        "docs/core/safeguards/*.md",  # Regel 4 row 9: the safeguards catalogue chapters.
         "docs/contracts/*.md", "docs/intelligence/*.md",  # Regel 4 row 9.
         "docs/governance/*.md", "docs/gates/*.md",  # Regel 4 row 9.
         "docs/project-root-resolution.md",  # Regel 4 row 9.

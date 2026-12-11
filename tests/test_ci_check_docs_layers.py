@@ -95,6 +95,7 @@ def test_stub_five_nonempty_lines_and_relative_links(target):
 
 @pytest.mark.parametrize("path,expected", [
     ("docs/core/technical/X.md", "M-achtergrond"), ("docs/core/X.md", "M-achtergrond"),
+    ("docs/core/safeguards/X.md", "M-achtergrond"),
     ("docs/core/00_VNX_ARCHITECTURE.md", "A"), ("docs/core/00_GETTING_STARTED.md", "R"),
     ("docs/core/SUBSYSTEMS.md", "M-index"), ("docs/modules/X.md", "M-index"),
     ("docs/features/X.md", "F"), ("docs/features/nested/X.md", "no category"),
