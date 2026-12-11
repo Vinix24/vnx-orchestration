@@ -7,6 +7,7 @@ documented default, a readable key gives its value, an unreadable configuration 
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ WORKTREE_ROOT_KEY = "VNX_WORKTREE_ROOT"
 DISPATCH_TMP_ROOT_KEY = "VNX_DISPATCH_TMP_ROOT"
 REASON_UNREADABLE = "worktree_root_unreadable"
 REASON_PARENT_MISSING = "worktree_root_parent_missing"
+REASON_CONTAINS_CHECKOUT = "worktree_root_contains_checkout"
 _PLACEHOLDER = "{project}"
 
 
@@ -74,14 +76,109 @@ def _prepare(key: str, raw: str, project_id: str) -> Path:
     return root
 
 
-def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocation:
-    """Resolve create_root and discovery_roots; raises WorktreeLocationError on refusal."""
-    default = default_worktree_root(repo_root)
+def _configured_create_root(project_id: str, repo_root: Path) -> Path:
     raw = _read_key(WORKTREE_ROOT_KEY)
-    create = _prepare(WORKTREE_ROOT_KEY, raw, project_id) if raw else default
+    return _prepare(WORKTREE_ROOT_KEY, raw, project_id) if raw else default_worktree_root(repo_root)
+
+
+def _registered_worktrees(repo_root: Path) -> "tuple[Path, list[Path]]":
+    """Main checkout and the linked worktrees with a VNX name that ``git worktree list`` registers.
+
+    No ``.git`` at or above *repo_root* means there is no repository and so nothing registered.
+    Any failure to look, or of git itself, raises: it is not "no old roots".
+    """
+    from worktree_inventory import _NAME_KINDS  # deferred: worktree_inventory imports this module
+
+    prefixes = tuple(prefix for prefix, _ in _NAME_KINDS)
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
+    try:
+        base = Path(repo_root).resolve()
+        if not any(_exists(level / ".git") for level in (base, *base.parents)):
+            return base, []
+        proc = subprocess.run(["git", "-C", str(base), "worktree", "list", "--porcelain"],
+                              capture_output=True, text=True, timeout=30, check=False, env=env)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"git worktree list of {repo_root}: {exc}") from exc
+    if proc.returncode != 0:
+        raise WorktreeLocationError(
+            REASON_UNREADABLE,
+            f"git worktree list of {repo_root} exit {proc.returncode}: {proc.stderr.strip()}")
+    listed = [Path(line[len("worktree "):]) for line in proc.stdout.splitlines()
+              if line.startswith("worktree ")]
+    if not listed:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"git worktree list of {repo_root} names no worktree")
+    return listed[0], [path for path in listed[1:] if path.name.startswith(prefixes)]  # [0] is the main checkout
+
+
+def _exists(path: Path) -> bool:
+    """Like ``Path.exists`` but a stat that fails for another reason than absence raises."""
+    try:
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def _claimed_worktrees(repo_root: Path) -> "list[Path]":
+    """The worktrees named by the project's claim registry.
+
+    A missing registry holds no claim; an unlistable registry or an unusable claim raises.
+    """
+    from dispatch_worktree_isolation import _claim_dir  # deferred: it imports this module
+
+    claimed = []
+    try:
+        registry = _claim_dir(Path(repo_root))
+        names = sorted(os.listdir(registry)) if _exists(registry) else []
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            try:
+                claim = json.loads((registry / name).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue  # released between the listing and the read
+            except ValueError as exc:
+                raise ValueError(f"claim {registry / name}: {exc}") from exc
+            recorded = claim.get("worktree_path") if isinstance(claim, dict) else None
+            if not isinstance(recorded, str) or not os.path.isabs(recorded):
+                raise ValueError(f"claim {registry / name} names no absolute worktree_path")
+            claimed.append(Path(recorded))
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"worktree claims of {repo_root}: {exc}") from exc
+    return claimed
+
+
+def _refuse_root_over_checkout(worktree: Path, main_checkout: Path) -> None:
+    """The parent of *worktree* may not be a root when it is or contains the main checkout."""
+    root, main = worktree.parent.resolve(), main_checkout.resolve()
+    if root == main or root in main.parents:
+        raise WorktreeLocationError(
+            REASON_CONTAINS_CHECKOUT,
+            f"worktree {worktree} would make root {worktree.parent} a discovery root, "
+            f"which contains the main checkout {main}")
+
+
+def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocation:
+    """Resolve create_root and discovery_roots; raises WorktreeLocationError on refusal.
+
+    discovery_roots is the create root, the repo default when it exists, and every other root that
+    still holds a registered worktree or a claim (ADR-101 decision 3). Such an other root that is or
+    contains the main checkout refuses: everything beside the repo would count as a worktree.
+    """
+    create = _configured_create_root(project_id, repo_root)
+    default = default_worktree_root(repo_root)
     roots = [create]
-    if default != create and default.exists():
+    seen = {create.resolve()}
+    if default.exists() and default.resolve() not in seen:
+        seen.add(default.resolve())
         roots.append(default)
+    main_checkout, registered = _registered_worktrees(repo_root)
+    for worktree in registered + _claimed_worktrees(repo_root):
+        candidate = worktree.parent
+        if candidate.resolve() not in seen:
+            _refuse_root_over_checkout(worktree, main_checkout)
+            seen.add(candidate.resolve())
+            roots.append(candidate)
     return WorktreeLocation(create_root=create, discovery_roots=tuple(roots))
 
 
@@ -178,23 +275,25 @@ def repo_root_of_worktree(path: Path) -> Optional[Path]:
     return None
 
 
-def location_for(repo_root: Path) -> WorktreeLocation:
-    """Create and discovery roots of the project that owns ``repo_root``.
-
-    The project id is resolved lazily: an undeterminable id yields "" and is refused by
+def _project_id_for(repo_root: Path) -> str:
+    """The id is resolved lazily: an undeterminable id yields "" and is refused by
     ``_expand`` only when the configured value needs it (``{project}``), never papered over.
     """
     try:
         from project_root import resolve_project_id
-        project_id = resolve_project_id(repo_root)
+        return resolve_project_id(repo_root)
     except RuntimeError:
-        project_id = ""
-    return resolve_worktree_location(project_id, Path(repo_root))
+        return ""
+
+
+def location_for(repo_root: Path) -> WorktreeLocation:
+    """Create and discovery roots of the project that owns ``repo_root``."""
+    return resolve_worktree_location(_project_id_for(repo_root), Path(repo_root))
 
 
 def create_root_for(repo_root: Path) -> Path:
-    """Create root for new worktrees of the project that owns ``repo_root``."""
-    return location_for(repo_root).create_root
+    """Create root for new worktrees; makers do not depend on the old-root measurement."""
+    return _configured_create_root(_project_id_for(repo_root), Path(repo_root))
 
 
 def configured_create_root_for(repo_root: Path) -> Optional[Path]:

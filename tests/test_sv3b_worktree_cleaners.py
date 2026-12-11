@@ -103,7 +103,7 @@ def test_directory_git_does_not_list_is_kept(proj, cleaner):
 
 @pytest.mark.parametrize("cleaner", sorted(CLEANERS))
 def test_symlink_inside_the_root_pointing_outside_is_kept(proj, cleaner):
-    target = _worktree(proj["repo"], proj["tmp"] / "outside" / "dispatch-link1", "link1")
+    target = _worktree(proj["repo"], proj["tmp"] / "outside" / "link-target", "link1")
     link = proj["root"] / "dispatch-link1"
     link.symlink_to(target, target_is_directory=True)
     CLEANERS[cleaner](proj, link)
@@ -120,7 +120,7 @@ def test_key_unset_removes_under_the_default_root(proj, cleaner):
 
 
 def test_release_keeps_a_locked_worktree_outside_every_root(proj):
-    wt = _worktree(proj["repo"], proj["tmp"] / "elsewhere" / "dispatch-far1", "far1")
+    wt = _worktree(proj["repo"], proj["tmp"] / "elsewhere" / "hand-made", "far1")
     _git(proj["repo"], "worktree", "lock", str(wt))
     report = worktree_release.release_locked_worktrees(repo_root=proj["repo"], dry_run=False)
     assert wt.is_dir()
