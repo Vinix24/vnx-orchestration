@@ -109,7 +109,6 @@ def _row(
 _REGISTER: Tuple[DaemonSpec, ...] = (
     _row("dispatcher", "dispatcher_minimal.sh", expected=False),
     _row("receipt_processor", "receipt_processor.sh"),
-    _row("heartbeat_ack_monitor", "heartbeat_ack_monitor.py", expected=False),
     _row("queue_watcher", "queue_auto_accept.sh", state=STATE_PARKED, expected=False),
     _row("dashboard", "generate_valid_dashboard.sh", expected=False),
     _row("state_manager", "unified_state_manager.py", expected=False),
@@ -224,7 +223,7 @@ def measure_daemon_liveness(
             # PID -- measured directly while building this module (all nine
             # matched the current `claude -p` worker PID). Basename equality
             # on a single token only matches the real
-            # `nohup python /.../heartbeat_ack_monitor.py &` invocation shape.
+            # `nohup bash /.../receipt_processor.sh &` invocation shape.
             basenames = {Path(tok).name for tok in cmdline if tok}
             for spec in register:
                 if spec.name in matches:

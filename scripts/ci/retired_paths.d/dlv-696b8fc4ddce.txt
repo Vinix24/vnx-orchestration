@@ -1,0 +1,6 @@
+# C4 (dlv-696b8fc4ddce)
+# P14: the ACK monitor and its daemon. Source:
+# claudedocs/specs/tmux-laag-opruimen/plan.md (row C4).
+# scripts/notify_dispatch.py stays until C7c (dlv-04bef3648430).
+scripts/heartbeat_ack_monitor.py
+scripts/heartbeat_ack_monitor_daemon.py

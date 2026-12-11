@@ -5,7 +5,7 @@ OI-1075 / Q1ba — unavailable runtime core fails closed with exit 1
 OI-1118 — _build_report_path produces unique paths within the same second
 OI-1119 — _canonical_report_path raises ValueError on path traversal
 OI-1156 — metric.last_used assigned as tz-aware (no tz-naive/aware compare crash)
-OI-1148 — heartbeat_ack_monitor_daemon uses VNX_DATA_DIR for socket (no cross-project collision)
+OI-1148 — notify_dispatch uses VNX_DATA_DIR for socket (no cross-project collision)
 """
 
 from __future__ import annotations
@@ -358,24 +358,10 @@ class TestLearningLoopTzAwareLastUsed:
 
 
 # ---------------------------------------------------------------------------
-# OI-1148 — heartbeat daemon uses VNX_DATA_DIR for socket (no cross-project collision)
+# OI-1148 — notify_dispatch uses VNX_DATA_DIR for socket (no cross-project collision)
 # ---------------------------------------------------------------------------
 
 class TestHeartbeatSocketProjectScope:
-    def test_daemon_socket_in_vnx_data_dir(self, tmp_path, monkeypatch):
-        """heartbeat_ack_monitor_daemon must derive socket_path from VNX_DATA_DIR."""
-        data_dir_a = tmp_path / "project_a" / ".vnx-data"
-        data_dir_b = tmp_path / "project_b" / ".vnx-data"
-        data_dir_a.mkdir(parents=True)
-        data_dir_b.mkdir(parents=True)
-
-        socket_a = str(data_dir_a / "heartbeat_ack_monitor.sock")
-        socket_b = str(data_dir_b / "heartbeat_ack_monitor.sock")
-
-        assert socket_a != socket_b, "Sockets for different projects must differ"
-        assert "project_a" in socket_a
-        assert "project_b" in socket_b
-
     def test_notify_dispatch_uses_vnx_data_dir(self, tmp_path, monkeypatch):
         """notify_dispatch.py must use VNX_DATA_DIR socket path when env var is set."""
         data_dir = tmp_path / ".vnx-data"

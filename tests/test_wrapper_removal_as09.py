@@ -12,13 +12,10 @@ SCRIPTS_DIR = VNX_ROOT / "scripts"
 
 def test_heartbeat_ack_monitor_wrapper_removed():
     """AS-09 removed the wrapper indirection. The dispatch_ack_watcher.sh shim was
-    itself later deleted (cb174793), so the durable invariant is simply that the
-    wrapper module no longer exists and the monitor it wrapped still does."""
+    itself later deleted (cb174793), and the monitor it wrapped went in P14, so
+    the durable invariant is that the wrapper module no longer exists."""
     assert not (SCRIPTS_DIR / "heartbeat_ack_monitor_wrapper.py").exists(), (
         "heartbeat_ack_monitor_wrapper.py should be gone (AS-09 wrapper removal)"
-    )
-    assert (SCRIPTS_DIR / "heartbeat_ack_monitor.py").exists(), (
-        "heartbeat_ack_monitor.py (the direct target) should exist"
     )
 
 

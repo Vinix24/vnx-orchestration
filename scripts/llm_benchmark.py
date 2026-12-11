@@ -559,7 +559,7 @@ QUEUE_DIR="$VNX_DISPATCH_DIR/queue"
 COMPLETED_DIR="$VNX_DISPATCH_DIR/completed"
 LOG_FILE="$VNX_LOGS_DIR/dispatch_ack_watcher.log"
 PID_FILE="$VNX_PIDS_DIR/dispatch_ack_watcher.pid"
-MONITOR_SCRIPT="$VNX_HOME/scripts/heartbeat_ack_monitor.py"
+MONITOR_SCRIPT="$VNX_HOME/scripts/ack_monitor.py"
 PROC_NAME="dispatch_ack_watcher"
 
 TRACKING_FILE="$STATE_DIR/ack_tracking.json"

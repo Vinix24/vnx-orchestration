@@ -51,7 +51,6 @@ def _process_stub():
         "processes": {
             "dispatcher": True,
             "receipt_processor": True,
-            "heartbeat_monitor": True,
         },
         "core_pipeline_healthy": True,
     }

@@ -203,9 +203,7 @@ start_all() {
     start_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
     # ack_dispatcher_v2 is deprecated - dispatcher_minimal handles all dispatching
-    # dispatch_ack_watcher is also deprecated - heartbeat_ack_monitor socket path is canonical ACK flow
     # start_process "ack_dispatcher" "ack_dispatcher_v2.sh"
-    start_process "heartbeat_ack_monitor" "heartbeat_ack_monitor.py"
     start_process "dashboard" "generate_valid_dashboard.sh"
     start_process "state_manager" "unified_state_manager.py"
     start_process "intelligence_daemon" "intelligence_daemon.py"
@@ -225,7 +223,6 @@ stop_all() {
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
     # ack_dispatcher_v2 is deprecated
     # stop_process "ack_dispatcher" "ack_dispatcher_v2.sh"
-    stop_process "heartbeat_ack_monitor" "heartbeat_ack_monitor.py"
     stop_process "dashboard" "generate_valid_dashboard.sh"
     stop_process "state_manager" "unified_state_manager.py"
     stop_process "intelligence_daemon" "intelligence_daemon.py"
@@ -240,7 +237,7 @@ status() {
     echo -e "${BLUE}            VNX Process Status Report                   ${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════════${NC}\n"
 
-    for name in dispatcher "$RECEIPT_SERVICE_NAME" heartbeat_ack_monitor dashboard state_manager intelligence_daemon recommendations_engine; do
+    for name in dispatcher "$RECEIPT_SERVICE_NAME" dashboard state_manager intelligence_daemon recommendations_engine; do
         printf "%-25s: " "$name"
         if is_process_running "$name"; then
             local pid=$(cat "$PID_DIR/${name}.pid")
@@ -328,7 +325,7 @@ monitor() {
                 log "WARNING: Log rotation check failed"
         fi
         receipt_item="${RECEIPT_SERVICE_NAME}:${RECEIPT_SCRIPT}"
-        local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item heartbeat_ack_monitor:heartbeat_ack_monitor.py"
+        local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item"
         _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh state_manager:unified_state_manager.py intelligence_daemon:intelligence_daemon.py recommendations_engine:recommendations_engine_daemon.sh"
         # Check each process
         for item in $_monitor_items; do

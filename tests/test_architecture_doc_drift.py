@@ -42,7 +42,7 @@ def test_daemon_rows_cover_every_active_register_daemon():
     rows = ac.build_daemon_rows()
     names = {row["name"] for row in rows}
     assert names == {
-        "dispatcher", "receipt_processor", "heartbeat_ack_monitor",
+        "dispatcher", "receipt_processor",
         "dashboard", "state_manager", "intelligence_daemon",
         "recommendations_engine",
     }

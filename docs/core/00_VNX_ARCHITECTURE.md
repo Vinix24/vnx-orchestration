@@ -221,17 +221,7 @@ not this doc).
 - Expected Outputs section (implementation summary, files modified, testing evidence, open items)
 - Report write path: `$VNX_DATA_DIR/unified_reports/`
 
-### 2. Heartbeat ACK Monitor (`heartbeat_ack_monitor.py`)
-
-**Purpose**: Acknowledgment receipt processing and timeout management
-
-**Functionality**:
-- Monitors for `task_ack` receipts
-- Tracks acknowledgment timestamps
-- Manages timeout detection
-- Updates dispatch status
-
-### 3. Receipt Processor (`receipt_processor.sh`): Primary
+### 2. Receipt Processor (`receipt_processor.sh`): Primary
 
 **Purpose**: Parse new markdown reports into receipts, attach evidence to open items, and append to `t0_receipts.ndjson`.
 
@@ -248,7 +238,7 @@ not this doc).
 
 **Governance**: Receipt processor is evidence-only. T0 reviews evidence, closes satisfied open items, and completes PRs when all blockers/warnings are resolved.
 
-### 4. Report Parser (`report_parser.py`)
+### 3. Report Parser (`report_parser.py`)
 
 **Purpose**: Extract a structured receipt from a worker markdown report
 
@@ -259,7 +249,7 @@ not this doc).
 
 **Note**: `report_watcher.sh` exists but production receipt ingestion is handled by `receipt_processor.sh`.
 
-### 5. Context Rotation Hooks
+### 4. Context Rotation Hooks
 
 **Purpose**: Context-rotation automation for long-running T0 sessions.
 
@@ -279,7 +269,7 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 **Receipts**:
 - `context_rotation` receipts are **informational only**. T0 does not need to act on these receipts unless paired with a human decision or explicit dispatch.
 
-### 6. T0 Intelligence Aggregator (`t0_intelligence_aggregator.py`)
+### 5. T0 Intelligence Aggregator (`t0_intelligence_aggregator.py`)
 
 **Purpose**: Context aggregation for T0 orchestration
 
@@ -292,7 +282,7 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 
 **Output**: `state/t0_intelligence.ndjson`
 
-### 7. VNX Supervisor (`vnx_supervisor_simple.sh`)
+### 6. VNX Supervisor (`vnx_supervisor_simple.sh`)
 
 **Purpose**: Process health monitoring and auto-restart
 
@@ -302,7 +292,7 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 - PID tracking in `state/pids/`
 - Health checks every 5 seconds (`CHECK_INTERVAL`)
 
-### 8. Dashboard Generator (`generate_valid_dashboard.sh`)
+### 7. Dashboard Generator (`generate_valid_dashboard.sh`)
 
 **Purpose**: Real-time system metrics visualization
 
@@ -653,11 +643,10 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 <!-- BEGIN GENERATED: supervised-components -->
 - Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:110`
 - Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:111`
-- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/lib/daemon_register.py:112`
-- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:114`
-- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:115`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:116`
-- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:117`
+- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:113`
+- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:114`
+- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:115`
+- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:116`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)

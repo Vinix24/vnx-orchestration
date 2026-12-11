@@ -20,7 +20,7 @@ VNX projects on the same host. The helpers below route those state
 surfaces through ``VNX_DATA_DIR`` (already project-scoped) or stamp a
 short project hash into legacy ``/tmp`` paths::
 
-    sock = project_socket_path("heartbeat_ack_monitor.sock")
+    sock = project_socket_path("<name>.sock")
     lock = project_lock_path("dispatcher.lock")
     prefix = project_tmpfile_prefix("dispatch")  # → 'vnx-<hash>-dispatch-'
 """

@@ -322,10 +322,6 @@ def test_runtime_writers_use_append_receipt_helper_and_no_direct_append():
             "must_contain": ["append_receipt.py"],
             "must_not_contain": [">> \"$RECEIPTS_FILE\""],
         },
-        "heartbeat_ack_monitor.py": {
-            "must_contain": ["append_receipt_payload"],
-            "must_not_contain": ["with open(self.receipts_file, 'a')"],
-        },
     }
 
     for script_name, expectation in script_expectations.items():

@@ -1026,7 +1026,6 @@ vnx_kill_all_orchestration() {
       "unified_state_manager.py" \
       "generate_valid_dashboard.sh" \
       "intelligence_daemon.py" \
-      "heartbeat_ack_monitor.py" \
       "dispatch_ack_watcher.sh" \
       "generate_t0_brief.sh" \
       "receipt_notifier.sh" \
