@@ -280,9 +280,16 @@ def dispatch_tmp_root(project_id: str) -> Optional[Path]:
     return root
 
 
+NO_PROCESS_RECORD_REFUSAL = "no end receipt and no process record: liveness unproven"
+
+
 def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, project_id: str,
-                        repo_root: Path) -> Optional[str]:
+                        repo_root: Path, require_process_record: bool = False) -> Optional[str]:
     """Why *tmp* must stay, or None when it may go (SV-4b).
+
+    *require_process_record* is for a dir with no end receipt: nothing then says the dispatch
+    stopped, so an absent registry entry is no proof and the dir also needs at least one
+    recorded group, all dead. With an end receipt (or at the close) the default applies.
 
     It may go only when it is a plain directory (no symlink) directly inside *tmp_root*,
     *project_id* provably owns it (:func:`tmp_owner_refusal`) and ``live_process_groups``
@@ -303,6 +310,8 @@ def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, project_
     if live:
         return (f"process group alive or unmeasurable: alive={list(live.alive)} "
                 f"unknown={list(live.unknown)} unmeasurable={live.unmeasurable!r}")
+    if require_process_record and not live.dead:
+        return NO_PROCESS_RECORD_REFUSAL
     return None
 
 

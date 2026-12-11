@@ -262,11 +262,46 @@ def test_sweep_removes_a_dir_with_an_end_receipt(tmp_on, tmp_path):
     assert res.to_dict()["tmp_removed"] == [ev]
 
 
-def test_sweep_removes_a_dir_older_than_24h_without_receipt(tmp_on, tmp_path):
+def test_sweep_removes_a_dir_older_than_24h_without_receipt_when_every_recorded_group_is_dead(tmp_on, tmp_path):
     _state(tmp_path, [])
     d = _mkdir(tmp_on, age=DAY + 60)
+    pgid = subprocess.Popen(["sleep", "0"], start_new_session=True)
+    pgid.wait(timeout=10)
+    _registry((tmp_path / "repo").resolve(), DID, {pgid.pid: [pgid.pid]})
     res = _sweep(tmp_path)
     assert not d.exists() and res.tmp_removed[0]["end"] == "older_than_24h_no_receipt"
+
+
+def test_r2_sweep_keeps_an_old_no_receipt_dir_without_a_process_record(tmp_on, tmp_path):
+    _state(tmp_path, [])
+    d = _mkdir(tmp_on, age=DAY + 60)
+    child = subprocess.Popen(["sleep", "60"])
+    try:
+        res = _sweep(tmp_path)
+        assert child.poll() is None
+        assert d.exists() and res.tmp_removed == []
+        assert res.tmp_kept[0]["reason"] == wl.NO_PROCESS_RECORD_REFUSAL
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+
+
+@pytest.mark.parametrize("groups", [{}, None])
+def test_r2_sweep_keeps_an_old_no_receipt_dir_whose_record_holds_no_group(tmp_on, tmp_path, groups):
+    _state(tmp_path, [])
+    d = _mkdir(tmp_on, age=DAY + 60)
+    path = _registry((tmp_path / "repo").resolve(), DID, {})
+    if groups is None:
+        path.write_text(json.dumps({"dispatch_id": DID}))
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_kept[0]["reason"] == wl.NO_PROCESS_RECORD_REFUSAL
+
+
+def test_r2_an_end_receipt_dir_still_goes_without_a_process_record(tmp_on, tmp_path):
+    _state(tmp_path, [END])
+    d = _mkdir(tmp_on)
+    _sweep(tmp_path)
+    assert not d.exists()
 
 
 def test_sweep_keeps_a_young_dir_without_receipt(tmp_on, tmp_path):

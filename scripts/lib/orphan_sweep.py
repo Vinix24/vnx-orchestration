@@ -625,7 +625,8 @@ def _sweep_tmp_entry(entry: Path, tmp_root: Path, root: Path, receipts: "Optiona
         if ev["end"] is None:
             raise _TmpKept(why)
         refusal = worktree_location.tmp_removal_refusal(entry, tmp_root, did, project_id=project_id,
-                                                        repo_root=root)
+                                                        repo_root=root,
+                                                        require_process_record=ev["end"] != "end_receipt")
         if refusal:
             raise _TmpKept(refusal)
         ev.update(inside_tmp_root=True, owner=project_id, process_groups="none_live", dry_run=dry_run)
