@@ -91,7 +91,8 @@ def test_completed_run_writes_one_redacted_record_and_nothing_else(env):
     everything = json.dumps(rec) + proc.stdout + proc.stderr
     assert NAME not in everything and token not in everything and "RAWTEXT" not in everything
     written = [p for p in env[2].parent.rglob("*") if p.is_file()]
-    assert written == [env[2] / "review_calibration" / "runs.ndjson"]
+    assert sorted(p.relative_to(env[2] / "review_calibration").parts[0] for p in written) == [
+        "claims", "claims", "runs.ndjson"]  # the claim and the claims lock
 
 
 @pytest.mark.parametrize("reply,outcome", [
@@ -177,7 +178,7 @@ def test_an_unloadable_guard_refuses_before_the_call(env, monkeypatch, capsys, b
 def test_a_real_or_unknown_seat_is_refused(env, seat):
     make_set(env[1], "b = 2")
     proc = run(env, {"answer": answer([])}, seat=seat)
-    assert proc.returncode == 1 and "real_seat_refused_no_claim_or_budget" in proc.stderr
+    assert proc.returncode == 1 and "seat_not_supported" in proc.stderr
     assert records(env[2]) == []
     with pytest.raises(rcr.Refused):
         rcr.call_seat(seat, "p", cwd=env[1], env={}, stub_response=env[0] / "reply.json")

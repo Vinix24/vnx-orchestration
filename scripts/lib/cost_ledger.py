@@ -1639,7 +1639,7 @@ _RESERVED = "unknown:budget_reservation"
 
 
 def reserve_run(run_id: str, *, provider: str, model: str, bound_usd: float, price_version: str,
-                ledger_path: Path) -> WrittenRecord:
+                ledger_path: Path, headroom_usd: float = 0.0) -> WrittenRecord:
     """Reserve ``bound_usd`` against today's paid-lane ceiling under one hold of the locks, or raise.
 
     Narrow guarantee: these are ledger lines only. ``enforce_daily_budget`` counts them while the
@@ -1658,7 +1658,7 @@ def reserve_run(run_id: str, *, provider: str, model: str, bound_usd: float, pri
     if not path.exists():
         raise BudgetRefused(f"budget_gate_closed:no cost ledger at {path}")
     refuse_real_central_store_write_under_test_runner(path)
-    budget, now = paid_lane_budget.get_daily_budget_usd(), _now_iso()
+    budget, now = paid_lane_budget.get_daily_budget_usd() - headroom_usd, _now_iso()
 
     def record_for(fh) -> Dict[str, Any]:
         _check_the_ceiling(path, fh, run_id, bound_usd, budget)
