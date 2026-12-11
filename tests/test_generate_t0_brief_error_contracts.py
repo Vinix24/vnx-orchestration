@@ -10,8 +10,9 @@ import subprocess
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = TESTS_DIR.parents[2]
 VNX_ROOT = TESTS_DIR.parent
+# The test's own checkout; a fixed depth above it leaves a worktree on a volume (SV-6).
+PROJECT_ROOT = VNX_ROOT
 SCRIPT_PATH = VNX_ROOT / "scripts" / "generate_t0_brief.sh"
 
 

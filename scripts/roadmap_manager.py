@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -28,8 +29,11 @@ from gate_status import is_pass as gate_is_pass, has_producer_identity as gate_h
 from project_scope import resolve_stamp_project_id, TenantUnresolved
 from project_id_refusals import record_project_id_refusal
 from vnx_worktree import worktree_start
+from worktree_location import WorktreeLocationError, resolve_worktree_location
 import tracks as tracks_db
 
+
+logger = logging.getLogger("roadmap_manager")
 
 ALLOWED_DRIFT_CATEGORIES = {"bugfix", "post_cleanup", "governance_gap", "path/runtime regression"}
 
@@ -238,7 +242,12 @@ class RoadmapManager:
     def _provision_feature_worktree(self, branch_name: str) -> str:
         """Create a git worktree for branch_name and initialize .vnx-data isolation. Returns path or empty."""
         slug = branch_name.replace("/", "-")
-        wt_path = self.state_dir.parent / "worktrees" / slug
+        try:
+            create_root = resolve_worktree_location(self.project_id, self.project_root).create_root
+        except WorktreeLocationError as exc:
+            logger.warning("feature worktree for %s not created: %s", branch_name, exc.reason)
+            return ""
+        wt_path = create_root / slug
         cwd = str(self.project_root)
         if not wt_path.exists():
             r = subprocess.run(

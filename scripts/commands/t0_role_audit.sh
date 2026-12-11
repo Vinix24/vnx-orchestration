@@ -495,6 +495,23 @@ _t0_audit_row() {
   printf '%-22s %-6s %-9s %-9s %-55s\n' "$1" "$2" "$3" "$4" "$5"
 }
 
+# Is $1 inside a linked git worktree (a worker checkout), not a main checkout?
+# The path match on the repo-default layout (<repo>/.vnx-data/worktrees/) is
+# the fast first case; a worktree elsewhere (VNX_WORKTREE_ROOT on a scratch
+# volume) is recognised through git: its --git-dir differs from its
+# --git-common-dir. A path git cannot read is not a linked worktree.
+_t0_audit_is_linked_worktree() {
+  local path="$1" out git_dir common_dir
+  case "$path" in
+    */.vnx-data/worktrees/*) return 0 ;;
+  esac
+  out="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR \
+    git -C "$path" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null)" || return 1
+  git_dir="$(printf '%s\n' "$out" | sed -n 1p)"
+  common_dir="$(printf '%s\n' "$out" | sed -n 2p)"
+  [ -n "$git_dir" ] && [ -n "$common_dir" ] && [ "$git_dir" != "$common_dir" ]
+}
+
 main() {
   if [ "${1:-}" = "--static" ]; then
     local static_root="${2:-}"
@@ -527,14 +544,11 @@ main() {
   while IFS=' ' read -r pane_id pane_pid pane_path; do
     [ -z "$pane_id" ] && continue
 
-    # Skip per-dispatch worker worktrees (tmux_interactive_dispatch.py checks
-    # out one worktree per dispatch under .vnx-data/worktrees/). Those panes
-    # run a worker (T1/T2/T3-style implementation task), never a T0
-    # orchestrator, even though the checkout also happens to contain a
-    # .claude/terminals/T0/CLAUDE.md file inherited from the repo tree.
-    case "$pane_path" in
-      */.vnx-data/worktrees/*) continue ;;
-    esac
+    # Skip per-dispatch worker worktrees. Those panes run a worker
+    # (T1/T2/T3-style implementation task), never a T0 orchestrator, even
+    # though the checkout also contains a .claude/terminals/T0/CLAUDE.md file
+    # inherited from the repo tree.
+    _t0_audit_is_linked_worktree "$pane_path" && continue
 
     local project_root="" loaded=""
     if [ "${pane_path%/.claude/terminals/T0}" != "$pane_path" ]; then
