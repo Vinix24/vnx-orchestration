@@ -7,10 +7,8 @@ Claude: deliver_with_recovery (subprocess.Popen). Non-Claude: provider_dispatch.
 Lease ownership (ADR-042 besluit 6, amended 2026-10-27): the pool starts this runner by
 default and delivers through the single-entry door. From the moment the pool manager writes
 the `terminal_leases` row for a worker, THIS worker owns it: it renews
-`last_heartbeat_at` while it runs (``_PoolLease``) and releases the row when it ends. The
-legacy ``subprocess_dispatch._pool_heartbeat_loop`` still renews for the rollback route
-(``VNX_SINGLE_ENTRY_DISPATCH=0`` / ``VNX_DISPATCH_LEGACY=1``); T-G1 keeps it because that
-rollback net is hard-parked (plan-gate point 1, 2026-10-27).
+`last_heartbeat_at` while it runs (``_PoolLease``) and releases the row when it ends.
+A set retired rollback key (ADR-106) refuses in ``main`` before the lease and the claim.
 """
 from __future__ import annotations
 import logging, os, re, sys, threading, time
@@ -25,6 +23,7 @@ if str(_LIB_DIR) not in sys.path:
 
 from coordination_db import db_path_from_state_dir  # noqa: E402
 from pool_state_repo import PoolStateRepository  # noqa: E402
+from retired_dispatch_keys import find_retired_key, refusal_message  # noqa: E402
 from runtime_coordination import claim_next_queued_dispatch, get_connection, get_dispatch  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -39,6 +38,7 @@ EXIT_NO_WORK = 3           # ADR-018 Rule 2: queue empty; re-spawn on next tick
 EXIT_PROJECT_MISMATCH = 4  # ADR-018 FM-4: claimed dispatch project_id != worker project_id
 EXIT_BUNDLE_MISSING = 5    # bundle.json or prompt.txt absent for claimed dispatch
 EXIT_INVALID_DISPATCH_ID = 6  # dispatch_id failed security validation (path-traversal guard)
+EXIT_RETIRED_KEY = 7       # ADR-106: a retired rollback key is set; nothing claimed
 
 # Safe slug: alphanumerics, hyphens, underscores, dots — no path separators or traversal
 _SAFE_DISPATCH_ID_RE = re.compile(r'^[A-Za-z0-9_\-\.]+$')
@@ -162,8 +162,8 @@ def _deliver_claude(terminal_id: str, dispatch_id: str, instruction: str,
                     model: str, role: Optional[str], gate: str,
                     deadline_seconds: int = 900,
                     skill: Optional[str] = None) -> int:
-    # PR-12: route through the single-entry door when VNX_SINGLE_ENTRY_DISPATCH=1; OFF default =
-    # the legacy deliver_with_recovery call (the lambda), byte-identical.
+    # PR-12: route through the single-entry door (deliver_via_door); the lambda is its legacy
+    # callable, which the door no longer calls (ADR-106).
     try:
         from subprocess_dispatch import deliver_with_recovery  # noqa: PLC0415
         import dispatch_bridge  # noqa: PLC0415
@@ -342,6 +342,10 @@ def main(argv=None) -> int:
     p.add_argument("--dispatch-dir", default=None)
     p.add_argument("--model", default=None)
     a = p.parse_args(argv)
+    retired = find_retired_key()
+    if retired is not None:
+        logger.error("pool worker refused: %s", refusal_message(retired))
+        return EXIT_RETIRED_KEY
     state_dir = Path(a.state_dir) if a.state_dir else _resolve_state_dir()
     dispatch_dir = Path(a.dispatch_dir) if a.dispatch_dir else _resolve_dispatch_dir()
     # The worker process owns its terminal lease for as long as it runs (ADR-042 §6).

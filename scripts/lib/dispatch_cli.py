@@ -2,8 +2,8 @@
 
 spec -> validate -> snapshot -> compile_plan -> permit -> execute
 
-Feature-gated by VNX_SINGLE_ENTRY_DISPATCH=1 in dispatch.sh. When the flag is
-unset the bash layer uses the legacy path; this module's logic is unchanged.
+The only dispatch route (ADR-106): dispatch.sh refuses a set retired rollback key
+before it reaches this module (retired_dispatch_keys.py).
 
 BILLING SAFETY: no anthropic SDK import. Claude lane executes headless (claude -p, on
 the subscription unless an own API key is present). Provider lane executes via

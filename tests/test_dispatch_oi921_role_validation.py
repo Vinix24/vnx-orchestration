@@ -131,7 +131,6 @@ class TestBridgeDoesNotSilentlyDefaultRole:
 
     def test_an_empty_role_fails_the_door_loud(self, tmp_path, monkeypatch):
         """End-to-end bridge → door: an unset role is rejected (bad-role), not silently run."""
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         rc = dispatch_bridge.bridge_dispatch(
             instruction_text="x", dispatch_id=_GOOD_ID, role="",
             target_slot="T1", project_id="p1", data_dir=tmp_path, dry_run=True,

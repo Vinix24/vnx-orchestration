@@ -1,7 +1,7 @@
 """PR-10 ratchet: the legacy dispatcher lane forwards its dispatch id to the gather.
 
 ``gather_dispatch_intelligence`` in ``scripts/dispatcher_minimal.sh`` is the parked
-rollback lane (``VNX_DISPATCH_LEGACY=1`` / ``VNX_SINGLE_ENTRY_DISPATCH=0``). It called
+rollback lane (its keys are retired by ADR-106 and refuse). It called
 ``gather_intelligence.py gather <task> <terminal> <role> <gate>`` — four positional
 arguments, no dispatch id — so an injection row written through that lane could never be
 tied back to its dispatch. This file pins the fifth argument (the dispatch id, last) and
@@ -146,8 +146,7 @@ def _run_door_harness(tmp_path: Path) -> tuple[subprocess.CompletedProcess, Path
         log() {{ :; }}
         err() {{ echo "[ERR] $*" >&2; }}
         source '{DISPATCH_SH}'
-        VNX_SINGLE_ENTRY_DISPATCH=1
-        unset VNX_DISPATCH_LEGACY
+        unset VNX_DISPATCH_LEGACY VNX_SINGLE_ENTRY_DISPATCH
         cmd_dispatch '{pending_id}'
         """
     )
@@ -182,7 +181,7 @@ def test_legacy_gather_passes_dispatch_id_as_fifth_argument(tmp_path: Path) -> N
 # --------------------------------------------------------------------------- #
 
 def test_door_does_not_reach_dispatcher_minimal(tmp_path: Path) -> None:
-    """VNX_SINGLE_ENTRY_DISPATCH=1 routes a staged dispatch through the door stub and never
+    """The door (both retired keys unset) routes a staged dispatch through the door stub and never
     executes the legacy lane sentinel at VNX_HOME/scripts/dispatcher_minimal.sh."""
     proc, door_marker, legacy_marker = _run_door_harness(tmp_path)
 
@@ -191,6 +190,6 @@ def test_door_does_not_reach_dispatcher_minimal(tmp_path: Path) -> None:
         f"the single-entry door (dispatch_cli.py) was NOT invoked\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     )
     assert not legacy_marker.exists(), (
-        "the door reached dispatcher_minimal.sh — the legacy lane must not run under "
-        "VNX_SINGLE_ENTRY_DISPATCH=1"
+        "the door reached dispatcher_minimal.sh — the legacy lane must not run on "
+        "the door"
     )

@@ -23,9 +23,7 @@ Covers:
      dispatch-spec.json (the actual lane-call payload).
   5. End-to-end: omitting all three produces a spec identical to before this change
      (base_ref="origin/main", pr_id=None, work_ref=None).
-  6. Legacy-lane warning: with the single-entry door disabled, setting any of the three
-     flags prints a loud warning instead of silently dropping it (mirrors the
-     --deadline-seconds warning).
+  6. A set retired rollback key refuses with retired_key (ADR-106) before the door.
 """
 
 from __future__ import annotations
@@ -169,7 +167,6 @@ class TestDeliverViaDoorRefFlagsDefault:
             return 0
 
         monkeypatch.setattr(dispatch_bridge, "bridge_dispatch", fake_bridge_dispatch)
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
 
         ok = dispatch_bridge.deliver_via_door(
@@ -218,7 +215,6 @@ class TestRefFlagsReachStagedSpec:
     def _stage_via_door(self, tmp_path, monkeypatch, *, base_ref=None, work_ref=None, pr_id=None):
         import dispatch_cli
         monkeypatch.setattr(dispatch_cli, "run_dispatch", lambda spec_file, dry_run=False: 0)
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
         monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
         monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path))
@@ -265,64 +261,18 @@ class TestRefFlagsReachStagedSpec:
 
 
 # ---------------------------------------------------------------------------
-# 6. Legacy-lane warning — a ref flag on a path that cannot honor it must be loud,
-#    never silently dropped (mirrors --deadline-seconds's warning pattern).
+# 5. A retired rollback key refuses (ADR-106): the ref flags never reach a lane
 # ---------------------------------------------------------------------------
 
-# The distinctive marker of the legacy no-op warning under test — the claude-not-found
-# preflight emits its own "Warning: ..." line when the binary is absent (CI), so the
-# assertions below must target THIS text, not the bare substring "Warning".
-_LEGACY_REF_WARNING = "ignored because the single-entry dispatch door is disabled"
-
-
-class TestLegacyRefFlagsWarning:
-    def test_legacy_mode_warns_when_work_ref_set(self, tmp_path, monkeypatch, capsys):
+class TestRetiredKeyRefusesRefFlags:
+    def test_retired_key_refuses_with_ref_flags_set(self, tmp_path, monkeypatch, capsys):
         rc, captured = _run_dispatch_capturing_door_kwargs(
             tmp_path, work_ref="dispatch/D-85e3c124", legacy=True, monkeypatch=monkeypatch,
         )
 
-        assert rc == 0, "a warning is not a hard-error — the dispatch still runs"
-        assert captured.get("work_ref") == "dispatch/D-85e3c124"
+        assert rc == 1
+        assert captured == {}
         err = capsys.readouterr().err
-        assert _LEGACY_REF_WARNING in err
-        assert "--work-ref" in err
+        assert "retired_key" in err
         assert "VNX_DISPATCH_LEGACY" in err
 
-    def test_legacy_mode_warns_listing_all_flags_set(self, tmp_path, monkeypatch, capsys):
-        rc, captured = _run_dispatch_capturing_door_kwargs(
-            tmp_path,
-            base_ref="origin/dispatch/D-abc123",
-            work_ref="dispatch/D-85e3c124",
-            pr_id="1642",
-            legacy=True,
-            monkeypatch=monkeypatch,
-        )
-
-        assert rc == 0
-        err = capsys.readouterr().err
-        assert _LEGACY_REF_WARNING in err
-        assert "--base-ref" in err
-        assert "--work-ref" in err
-        assert "--pr-id" in err
-
-    def test_legacy_mode_no_warning_when_flags_unset(self, tmp_path, monkeypatch, capsys):
-        """No ref flags, no warning — the unset default is preserved byte-for-byte."""
-        rc, captured = _run_dispatch_capturing_door_kwargs(tmp_path, legacy=True, monkeypatch=monkeypatch)
-
-        assert rc == 0
-        assert captured.get("base_ref") is None
-        assert captured.get("work_ref") is None
-        assert captured.get("pr_id") is None
-        err = capsys.readouterr().err
-        assert _LEGACY_REF_WARNING not in err
-
-    def test_door_mode_no_warning_when_flags_set(self, tmp_path, monkeypatch, capsys):
-        """Door on (default): the ref flags ARE honored, so no warning fires."""
-        rc, captured = _run_dispatch_capturing_door_kwargs(
-            tmp_path, base_ref="origin/dispatch/D-abc123", monkeypatch=monkeypatch,
-        )
-
-        assert rc == 0
-        assert captured.get("base_ref") == "origin/dispatch/D-abc123"
-        err = capsys.readouterr().err
-        assert _LEGACY_REF_WARNING not in err

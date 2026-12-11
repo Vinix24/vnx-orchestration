@@ -370,12 +370,10 @@ with any harness. The coupling points that remain are mapped in
 
 Lane selection runs behind one entry point, the dispatch door
 (`scripts/lib/dispatch_cli.py`): a spec is validated, a plan is compiled, a
-permit is issued, and only then does a lane execute. The door is **default-ON**
-since 2026-06-24 (ADR-024). The single-source routing predicate
-(`scripts/lib/dispatch_flags.py`) resolves `VNX_SINGLE_ENTRY_DISPATCH` on
-(`_DEFAULT_ENABLED = True`); `VNX_DISPATCH_LEGACY=1` is the absolute per-terminal
-rollback to the legacy per-lane paths described above. Every dispatch now goes
-through the door.
+permit is issued, and only then does a lane execute. The door is the only
+route (ADR-106): the rollback keys `VNX_DISPATCH_LEGACY` and
+`VNX_SINGLE_ENTRY_DISPATCH` are retired and refuse with `retired_key`
+(`scripts/lib/retired_dispatch_keys.py`). Every dispatch goes through the door.
 
 At the door, GLM is normalized to a claude-CLI harness lane (`glm-harness`, the
 local litellm proxy in front of OpenRouter): the plain `litellm:zai` runner is

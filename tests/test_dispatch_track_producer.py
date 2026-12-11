@@ -287,7 +287,6 @@ class TestDispatchShUnknownFlagPassthrough:
         _promote_spec(dispatch_dir, "20260906-passthrough")
         marker = tmp_path / "argv.marker"
         cmd = _preamble(stub_home, tmp_path, dispatch_dir, marker) + """
-VNX_SINGLE_ENTRY_DISPATCH=1
 cmd_dispatch '20260906-passthrough' --dry-run --override-stop-conditions "operator says go" --track oi1639-track
 """
         r = _run(cmd)
@@ -309,7 +308,6 @@ cmd_dispatch '20260906-passthrough' --dry-run --override-stop-conditions "operat
         _promote_spec(dispatch_dir, "20260906-shortflag")
         marker = tmp_path / "argv.marker"
         cmd = _preamble(stub_home, tmp_path, dispatch_dir, marker) + """
-VNX_SINGLE_ENTRY_DISPATCH=1
 cmd_dispatch '20260906-shortflag' -x
 """
         r = _run(cmd)

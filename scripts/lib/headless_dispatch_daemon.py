@@ -521,8 +521,8 @@ def _deliver(
         return False, eff_terminal, eff_generation
 
     try:
-        # PR-12: route through the single-entry door when VNX_SINGLE_ENTRY_DISPATCH=1; OFF
-        # default = the legacy deliver_with_recovery call (the lambda), byte-identical.
+        # PR-12: route through the single-entry door (the only route since ADR-106); the
+        # lambda is the delivery the door's plan executes.
         import dispatch_bridge  # noqa: PLC0415
         success = dispatch_bridge.deliver_via_door(
             lambda: deliver_with_recovery(

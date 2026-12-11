@@ -17,9 +17,8 @@ Covers:
      instead of silently coercing to claude.
   5. vnx_dispatch_agent: agent_config["provider"] is honored when no explicit
      --model is given (the previously-discarded config field).
-  6. vnx_dispatch_agent: when the single-entry door is disabled (legacy lane),
-     a non-claude provider hard-errors instead of falling through to the
-     claude-only legacy `deliver_with_recovery` path.
+  6. vnx_dispatch_agent: a set retired rollback key refuses with retired_key
+     (ADR-106) for any provider, before deliver_via_door.
 """
 
 from __future__ import annotations
@@ -221,28 +220,17 @@ class TestAgentConfigProviderHonored:
 
 
 # ---------------------------------------------------------------------------
-# 6. Legacy (door-disabled) lane hard-errors for a non-claude provider
+# 6. A retired rollback key refuses before the door (ADR-106), for any provider
 # ---------------------------------------------------------------------------
 
-class TestLegacyLaneGuardsNonClaudeProvider:
-    def test_kimi_model_hard_errors_when_door_disabled(self, tmp_path, monkeypatch, capsys):
-        """VNX_DISPATCH_LEGACY=1 routes deliver_via_door() straight to the claude-only
-        legacy deliver_with_recovery() callable, which cannot honor a kimi request —
-        must hard-error rather than silently spawning a claude worker."""
+class TestRetiredKeyRefusesForAnyProvider:
+    @pytest.mark.parametrize("model", ["kimi", "sonnet"])
+    def test_retired_key_refuses_before_the_door(self, tmp_path, monkeypatch, capsys, model):
         rc, captured = _run_dispatch_capturing_door_kwargs(
-            tmp_path, model="kimi", legacy=True, monkeypatch=monkeypatch,
+            tmp_path, model=model, legacy=True, monkeypatch=monkeypatch,
         )
 
         assert rc == 1
-        assert captured == {}, "deliver_via_door must never be reached on the legacy-lane guard"
-        err = capsys.readouterr().err
-        assert "legacy dispatch lane only drives the claude CLI" in err
+        assert captured == {}, "deliver_via_door must never be reached once a retired key is set"
+        assert "retired_key" in capsys.readouterr().err
 
-    def test_claude_model_still_works_when_door_disabled(self, tmp_path, monkeypatch):
-        """No regression: a genuine claude model must still work on the legacy lane."""
-        rc, captured = _run_dispatch_capturing_door_kwargs(
-            tmp_path, model="sonnet", legacy=True, monkeypatch=monkeypatch,
-        )
-
-        assert rc == 0
-        assert captured.get("provider") == "claude"
