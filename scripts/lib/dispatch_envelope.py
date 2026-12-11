@@ -717,6 +717,7 @@ class _LaneExit:
         # what governance decided.
         self.exit_status: "Optional[str]" = None
         self.returncode, self.error = 1, None
+        self._receipted = False  # SV-4b: the TMPDIR goes only after a report and a receipt
 
     def govern(self, spec, result, start, end, *, phantom_diff=None, integrity=None,
                base_ref=None) -> "EnvelopeResult":
@@ -734,6 +735,7 @@ class _LaneExit:
             raise
         self.status, self.returncode, self.error = _envelope_outcome(
             result.status, receipt_path, result.error)
+        self._receipted = bool(report_path) and bool(receipt_path)
         # OI-2519: the end line follows the GOVERNED verdict. When the work
         # succeeded (and only then) but governance downgraded it — a report body
         # that fails the contract, a phantom delivery — the attempt is that
@@ -772,6 +774,10 @@ class _LaneExit:
                 # stays last), so the events it wrote are appended to the
                 # dispatch's archive here, with no live stream left behind.
                 _archive_late_dispatch_events(self.terminal_id, self.dispatch_id)
+                if self._receipted:  # SV-4b: after the report, the receipt and the teardown
+                    import worktree_location  # noqa: PLC0415
+                    worktree_location.close_dispatch_tmp(
+                        self.dispatch_id, self.state_dir, repo_root=self.project_root)
 
 
 def run_envelope_plan(

@@ -311,6 +311,30 @@ def clear_dispatch_pgids(dispatch_id: str, *, repo_root: Path) -> None:
         )
 
 
+def release_dispatch_pgids(dispatch_id: str, *, repo_root: Path) -> LivenessReport:
+    """Clear the entry only when :func:`live_process_groups` proves every recorded group dead.
+
+    The one rule every teardown uses after a kill (SV-4b): a group the kill skipped
+    because its recorded members exited may still run, and the entry is the only
+    record that it does. An alive, unknown or unmeasurable group keeps the entry, so a
+    later liveness check (the TMPDIR cleanup, the removal guard) still sees it. Returns
+    the report; a truthy report means the entry was kept.
+    """
+    try:
+        report = live_process_groups(dispatch_id, repo_root=repo_root)
+    except OSError as exc:
+        report = LivenessReport(unmeasurable=f"liveness read failed: {exc}")
+    if report:
+        logger.warning(
+            "dispatch_process_registry: keeping the pgid entry of %s — alive=%s unknown=%s%s",
+            dispatch_id, list(report.alive), list(report.unknown),
+            f" unmeasurable={report.unmeasurable}" if report.unmeasurable else "",
+        )
+        return report
+    clear_dispatch_pgids(dispatch_id, repo_root=repo_root)
+    return report
+
+
 # ---------------------------------------------------------------------------
 # Teardown
 # ---------------------------------------------------------------------------
@@ -425,14 +449,15 @@ def cleanup_dispatch_processes(
     *,
     repo_root: Path,
 ) -> int:
-    """Kill dispatch processes via BOTH teardown mechanisms, then clear.
+    """Kill dispatch processes via BOTH teardown mechanisms, then release the entry.
 
     Mechanism 1 (existing): the worktree-scoped lsof scan — finds processes
     with files or CWD inside *wt_path*.  Mechanism 2 (this module): the
     pgid registry — finds dispatch processes recorded at spawn that run
     outside the worktree.
 
-    Returns the total number of process groups signalled.
+    The entry is cleared only when every recorded group is proven dead
+    (:func:`release_dispatch_pgids`). Returns the total number of process groups signalled.
     """
     total = 0
     try:
@@ -446,5 +471,5 @@ def cleanup_dispatch_processes(
             exc,
         )
     total += kill_dispatch_pgids(dispatch_id, repo_root=repo_root)
-    clear_dispatch_pgids(dispatch_id, repo_root=repo_root)
+    release_dispatch_pgids(dispatch_id, repo_root=repo_root)
     return total

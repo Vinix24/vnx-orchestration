@@ -1220,11 +1220,11 @@ def remove_dispatch_worktree(
             )
         try:
             from dispatch_process_registry import (  # noqa: PLC0415
-                clear_dispatch_pgids,
                 kill_dispatch_pgids,
+                release_dispatch_pgids,
             )
             kill_dispatch_pgids(dispatch_id, repo_root=root)
-            clear_dispatch_pgids(dispatch_id, repo_root=root)
+            release_dispatch_pgids(dispatch_id, repo_root=root)
         except Exception as _pgid_exc:
             log.warning(
                 "remove_dispatch_worktree: pgid-based process cleanup failed for "
