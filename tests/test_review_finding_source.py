@@ -51,7 +51,7 @@ def _row(store, **over):
 def _result(store, row, findings, **over):
     record = {"commit_sha": row["head_sha"], "report_path": row["report_path"],
               "blocking_findings": findings, **over}
-    path = store / "state" / "review_gates" / "results" / f"pr-{row['pr_number']}-{row['seat']}.json"
+    path = store / "state" / "review_gates" / "results" / f"pr-{row['pr_number']}-{row['reviewer']}.json"
     path.write_text(json.dumps(record), encoding="utf-8")
 
 
@@ -132,6 +132,56 @@ def test_result_file_of_another_run_is_not_used(store, over):
     assert (finding.text, finding.file_path, finding.line) == ("from the report", "", 0)
 
 
+def test_takeover_row_reads_the_record_of_the_reviewer_that_ran(store):
+    _good(store)
+    assert (store / "state" / "review_gates" / "results" / "pr-7-claude_gate.json").is_file()
+    result = _read(store)
+    (finding,) = result.findings
+    assert (finding.seat, finding.reviewer) == ("deepseek_gate", "claude_gate")
+    assert (finding.file_path, finding.line) == ("scripts/lib/x.py", 71)
+    assert result.counts["findings_unreadable"] == 0
+
+
+def test_stale_record_under_the_seat_name_is_not_used(store):
+    row = _row(store)
+    _result(store, {**row, "reviewer": row["seat"], "head_sha": "b" * 40}, [FINDING])
+    result = _read(store)
+    assert result.findings == () and result.counts["findings_unreadable"] == 1
+
+
+def test_record_under_the_seat_name_is_not_used_on_a_takeover_row(store):
+    row = _row(store)
+    _result(store, {**row, "reviewer": row["seat"]}, [FINDING])
+    result = _read(store)
+    assert result.findings == () and result.counts["findings_unreadable"] == 1
+
+
+def test_codex_row_reads_its_own_record(store):
+    _good(store, seat="codex_gate", reviewer="codex_gate", takeover_from="")
+    (finding,) = _read(store).findings
+    assert (finding.seat, finding.file_path, finding.line) == ("codex_gate", "scripts/lib/x.py", 71)
+
+
+@pytest.mark.parametrize("reviewer", ["x/../../escape", "/abs/escape"])
+def test_reviewer_that_is_not_a_plain_name_reaches_no_record(store, reviewer):
+    row = _row(store, reviewer=reviewer)
+    results = store / "state" / "review_gates" / "results"
+    (results / "pr-7-x").mkdir()
+    record = {"commit_sha": HEAD, "report_path": row["report_path"], "blocking_findings": [FINDING]}
+    (results.parent / "escape.json").write_text(json.dumps(record), encoding="utf-8")
+    result = _read(store)
+    assert result.findings == () and result.counts["findings_unreadable"] == 1
+
+
+def test_record_symlinked_outside_the_results_dir_is_refused(store):
+    row = _row(store)
+    record = {"commit_sha": HEAD, "report_path": row["report_path"], "blocking_findings": [FINDING]}
+    (store / "outside.json").write_text(json.dumps(record), encoding="utf-8")
+    (store / "state" / "review_gates" / "results" / "pr-7-claude_gate.json").symlink_to(store / "outside.json")
+    result = _read(store)
+    assert result.findings == () and result.counts["findings_unreadable"] == 1
+
+
 @pytest.mark.parametrize("report", [
     None, "no findings section", "## Findings\n\nBlocking count: 2\n\n### Blocking\n\n- [BLOCKING] one\n",
     "## Gate Output\n\n## Findings\n\nBlocking count: 1\n\n### Blocking\n\n- [BLOCKING] quoted\n",
@@ -140,7 +190,7 @@ def test_nothing_readable_is_counted_never_guessed(store, report):
     row = _row(store, blocking_count=3)
     if report is not None:
         Path(row["report_path"]).write_text(report, encoding="utf-8")
-    (store / "state" / "review_gates" / "results" / "pr-7-deepseek_gate.json").write_text("{torn", encoding="utf-8")
+    (store / "state" / "review_gates" / "results" / "pr-7-claude_gate.json").write_text("{torn", encoding="utf-8")
     result = _read(store)
     assert result.findings == () and result.counts["findings_unreadable"] == 1
 

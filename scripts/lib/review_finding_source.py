@@ -6,8 +6,9 @@ called. Only positive evidence yields a finding; everything set aside is counted
 under its own name. A ledger that cannot be read raises
 ``review_rounds.RoundLedgerError``.
 
-A finding's text comes from the seat's result record when that record belongs to
-the row (same head, same report), else from the row's own report. The report
+A finding's text comes from the result record of the reviewer that ran (during a
+takeover not the seat) when that record belongs to the row (same head, same
+report), else from the row's own report. The report
 carries no ``file_path``, so a report-read finding whose text a result record
 also names (same project, PR and seat) is folded into the latter.
 """
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+import gate_recorder
 import review_rounds
 from dispatch_identity import normalize_role
 from failure_classification import VERDICT_ENTRY_PREFIX
@@ -109,9 +111,18 @@ def _builder_role(data_dir: Path, branch: str) -> Optional[str]:
     return (normalize_role(role) or None) if isinstance(role, str) else None
 
 
+def _result_record(state_dir: Path, row: review_rounds.RoundLine) -> Any:
+    """The record of ``row.reviewer``; ``None`` when unreadable or its name leaves the results directory."""
+    if not _PLAIN_ID_RE.fullmatch(row.reviewer):
+        return None
+    results = (state_dir / "review_gates" / "results").resolve()
+    path = gate_recorder.result_file_path(results, row.reviewer, row.pr_number, "").resolve()
+    return _read_json(path) if path.is_relative_to(results) else None
+
+
 def _from_result(state_dir: Path, row: review_rounds.RoundLine) -> Optional[List[Dict[str, Any]]]:
-    """The row's findings from the seat's result record; ``None`` when it is not this row's or unusable."""
-    record = _read_json(state_dir / "review_gates" / "results" / f"pr-{row.pr_number}-{row.seat}.json")
+    """The row's findings from the reviewer's result record; ``None`` when it is not this row's or unusable."""
+    record = _result_record(state_dir, row)
     if not isinstance(record, dict) or record.get("commit_sha") != row.head_sha:
         return None
     report = record.get("report_path")
