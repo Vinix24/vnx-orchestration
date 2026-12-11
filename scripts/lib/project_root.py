@@ -64,10 +64,11 @@ def resolve_project_root(caller_file: str | None = None) -> Path:
 def _run_explicit_data_dir_guard(resolved: Path) -> None:
     """Run the data-dir/project-id guard on an explicitly pinned data-dir.
 
-    Signal only: this never changes the returned path. In the default
-    (``warn``) mode it emits ``VNXDataDirMismatchWarning`` when the pinned
-    dir does not belong to the active project_id; ``enforce`` raises and
-    ``off`` skips (see ``scripts/lib/data_dir_guard.py``).
+    Signal only: this never changes the returned path and never raises. It
+    emits ``VNXDataDirMismatchWarning`` and records the finding when the pinned
+    dir does not belong to the active project_id; ``config_runtime.autowire``
+    aborts on it later when ``VNX_ENFORCEMENT_PROFILE`` is ``enforced`` (phase 2,
+    see ``scripts/lib/data_dir_guard.py``).
 
     Only the explicit branch (VNX_DATA_DIR + VNX_DATA_DIR_EXPLICIT=1) is
     guarded — that is the branch the fleet-wide mitigation tells every

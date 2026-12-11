@@ -27,7 +27,7 @@ def _tree(tmp_path: Path, skills: dict[str, str | None]) -> Path:
 def _list(tmp_path: Path, tree: Path) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith("VNX") and k != "PROJECT_ROOT"}
     env.update(PROJECT_ROOT=str(tmp_path / "proj"), VNX_HOME=str(tmp_path / "home"),
-               VNX_SKILLS_DIR=str(tree), VNX_DATA_DIR=str(tmp_path / "data"), VNX_DATA_DIR_GUARD="off")
+               VNX_SKILLS_DIR=str(tree), VNX_DATA_DIR=str(tmp_path / "data"))
     return subprocess.run([sys.executable, str(SCRIPT), "--list"], env=env, capture_output=True, text=True)
 
 

@@ -68,7 +68,6 @@ def _shell_env(repo: Path, tmp_path: Path) -> dict:
         PROJECT_ROOT=str(repo),
         VNX_HOME=str(REPO_ROOT),
         VNX_DATA_DIR=str(repo / ".vnx-data"),
-        VNX_DATA_DIR_GUARD="off",
         NEW_WORKTREE_SCRIPT=str(SCRIPT),
     )
     return env
@@ -117,7 +116,6 @@ def test_vnx_init_writes_no_feature_plan(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
-    monkeypatch.setenv("VNX_DATA_DIR_GUARD", "off")
     monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
     # launchd agents are a host side effect, never the thing under test.
     for name in (

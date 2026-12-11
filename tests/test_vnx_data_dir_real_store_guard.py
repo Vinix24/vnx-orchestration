@@ -58,7 +58,7 @@ def _clean_env(monkeypatch):
         "VNX_CANONICAL_ROOT", "VNX_INTELLIGENCE_DIR",
         "VNX_DATA_HOME", "XDG_DATA_HOME", "VNX_PROJECT_ID", "VNX_PROJECT_ROOT",
         "VNX_OPERATOR_ID", "VNX_ORCHESTRATOR_ID", "VNX_AGENT_ID",
-        "VNX_DATA_DIR_GUARD",
+        "VNX_ENFORCEMENT_PROFILE", "VNX_OVERRIDE_ENFORCEMENT_PROFILE",
     ):
         monkeypatch.delenv(key, raising=False)
 

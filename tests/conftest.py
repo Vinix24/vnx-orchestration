@@ -178,10 +178,6 @@ def _install_launchctl_shim() -> None:
 _install_launchctl_shim()
 del _install_launchctl_shim
 
-# Keep the new data-dir guard from emitting warnings during normal tests.
-# Tests that exercise the guard override this explicitly.
-os.environ.setdefault("VNX_DATA_DIR_GUARD", "off")
-
 # OI-975 git-target guard: disabled for the suite by default. When the suite
 # runs INSIDE a dispatch worker the lanes export VNX_CURRENT_DISPATCH_ID /
 # VNX_DISPATCH_ID, and the guard would refuse every tmp repo in the suite (a
@@ -354,6 +350,9 @@ def pytest_configure(config: pytest.Config) -> None:
         "live: real headless-LLM inference (f39 replays; deselected by default — "
         "opt in with -m live or --dry-run, OI-908)",
     )
+    # The data-dir guard warns on every temp data dir the suite pins (PR-Q3c-2: no `off` is left);
+    # a guard test records it with its own catch_warnings, which beats this filter.
+    config.addinivalue_line("filterwarnings", "ignore:VNX data-dir mismatch")
 
 
 # ---------------------------------------------------------------------------

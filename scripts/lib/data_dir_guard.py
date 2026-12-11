@@ -1,21 +1,15 @@
 #!/usr/bin/env python3
 """VNX data-dir / project_id consistency guard (ADR-028 Phase-0).
 
-Advisory by default: warns when the resolved VNX_DATA_DIR does not belong to
-the project identified by ``.vnx-project-id`` / ``VNX_PROJECT_ID``.  When
-``VNX_DATA_DIR_GUARD=enforce`` the same check aborts startup.
-
-This is intentionally separate from path resolution so it can be imported and
-called at the natural startup point (``vnx_paths.resolve_paths()``) without
-duplicating path logic.
-
 Two phases, "paths first, then policy" (ADR-093; config-een-oppervlak V3.2, V6.2).
-Phase 1 (:func:`check_data_dir_project_id_guard`) runs inside path resolution and
-records a mismatch next to its warn/enforce action. Phase 2
-(:func:`enforce_recorded`) runs after ``config_runtime.autowire`` has read the store
-and aborts on a recorded finding when ``VNX_ENFORCEMENT_PROFILE`` is ``enforced``.
-This module never imports ``config_runtime``: the profile comes in as an argument,
-so path resolution cannot loop back into config.
+Phase 1 (:func:`check_data_dir_project_id_guard`) runs inside path resolution: it
+warns when the resolved VNX_DATA_DIR does not belong to the project identified by
+``.vnx-project-id`` / ``VNX_PROJECT_ID`` and records the finding, but never aborts,
+because the project row of ``VNX_ENFORCEMENT_PROFILE`` has not been read yet.
+Phase 2 (:func:`enforce_recorded`) runs once the profile is known
+(``config_runtime.autowire``) and aborts on a recorded finding when it is
+``enforced``. This module never imports ``config_runtime``: the profile comes in
+as an argument, so path resolution cannot loop back into config.
 """
 from __future__ import annotations
 
@@ -31,13 +25,6 @@ from vnx_ids import PROJECT_ID_RE
 
 class VNXDataDirMismatchWarning(UserWarning):
     """Emitted when the resolved data-dir does not match the resolved project_id."""
-
-
-def _guard_mode() -> str:
-    raw = os.environ.get("VNX_DATA_DIR_GUARD", "warn").lower().strip()
-    if raw in ("off", "warn", "enforce"):
-        return raw
-    return "warn"
 
 
 class Finding(NamedTuple):
@@ -68,6 +55,16 @@ def enforce_recorded(profile_enforced: bool) -> None:
         raise RuntimeError(_recorded.message)
 
 
+def _storeless_profile() -> str:
+    """``VNX_ENFORCEMENT_PROFILE`` without a store, as ``value from source``, for the warning only."""
+    try:
+        import enforcement_profile
+        value, source = enforcement_profile.enforced_storeless()
+    except Exception as exc:  # vnx-silent-except: phase 1 must never abort; the cause is named in the warning
+        return f"unreadable ({type(exc).__name__}: {exc})"
+    return f"{value!r} from {source}"
+
+
 def _expected_central_dir(project_id: str) -> Path:
     return resolve_central_data_dir(project_id).resolve()
 
@@ -83,15 +80,12 @@ def check_data_dir_project_id_guard(
     data_dir: str | Path,
     project_id: Optional[str] = None,
 ) -> None:
-    """Check that ``data_dir`` belongs to ``project_id``'s central data directory.
+    """Phase 1: check that ``data_dir`` belongs to ``project_id``'s central data directory.
 
-    Behavior is controlled by ``VNX_DATA_DIR_GUARD``:
-      * ``off``    — no check.
-      * ``warn``   — emit a ``VNXDataDirMismatchWarning`` on mismatch (default).
-      * ``enforce`` — raise ``RuntimeError`` on mismatch.
-
-    In ``warn`` and ``enforce`` a mismatch is also recorded (:func:`recorded`) for
-    phase 2, :func:`enforce_recorded`.
+    On mismatch it records the finding (see :func:`recorded`) and emits a
+    ``VNXDataDirMismatchWarning``. It never raises: whether the process aborts is
+    decided by :func:`enforce_recorded` once ``VNX_ENFORCEMENT_PROFILE`` is read
+    with the project row (``shadow`` warns only, ``enforced`` aborts).
 
     If ``project_id`` is not supplied it is resolved from the environment / marker
     file via ``project_root.resolve_project_id()``.  A missing or invalid
@@ -102,16 +96,8 @@ def check_data_dir_project_id_guard(
         data_dir: The resolved VNX_DATA_DIR to check.
         project_id: Optional explicit project_id.  When omitted the ambient
                     project_id is resolved.
-
-    Raises:
-        RuntimeError: In ``enforce`` mode when the data-dir is not under the
-                      expected central directory for the resolved project_id.
     """
     global _recorded
-    mode = _guard_mode()
-    if mode == "off":
-        return
-
     resolved = Path(data_dir).expanduser().resolve()
 
     pid = project_id
@@ -136,15 +122,12 @@ def check_data_dir_project_id_guard(
         "Fix: ensure VNX_PROJECT_ID matches the intended project, add a "
         ".vnx-project-id marker in the project root, or stop pinning a "
         "repo-local VNX_DATA_DIR / VNX_STATE_DIR. "
-        "Set VNX_DATA_DIR_GUARD=enforce to abort on this condition, "
-        "or =off to silence this warning."
+        "VNX_ENFORCEMENT_PROFILE=enforced aborts on this condition once the "
+        "config store is read; shadow only warns."
     )
     _recorded = Finding(resolved, expected, pid, msg)
-
-    if mode == "enforce":
-        raise RuntimeError(msg)
-
-    warnings.warn(VNXDataDirMismatchWarning(msg), stacklevel=2)
+    warnings.warn(VNXDataDirMismatchWarning(
+        f"{msg} Storeless VNX_ENFORCEMENT_PROFILE: {_storeless_profile()}."), stacklevel=2)
 
 
 def _candidate_report_stores(data_dir: "str | Path") -> "list[Path]":

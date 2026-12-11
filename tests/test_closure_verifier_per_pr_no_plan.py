@@ -41,7 +41,7 @@ def env(tmp_path, monkeypatch):
         "VNX_STATE_DIR": str(state_dir), "VNX_DISPATCH_DIR": str(dispatch_dir),
         "VNX_LOGS_DIR": str(data / "logs"), "VNX_PIDS_DIR": str(data / "pids"),
         "VNX_LOCKS_DIR": str(data / "locks"), "VNX_REPORTS_DIR": str(data / "unified_reports"),
-        "VNX_DB_DIR": str(data / "database"), "VNX_DATA_DIR_GUARD": "off",
+        "VNX_DB_DIR": str(data / "database"),
     }
     for key, value in values.items():
         monkeypatch.setenv(key, value)

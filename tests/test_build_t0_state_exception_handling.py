@@ -51,7 +51,6 @@ class TestRunsClean:
             "VNX_DATA_DIR": str(data_dir),
             "VNX_STATE_DIR": str(data_dir / "state"),
             "VNX_DISPATCH_DIR": str(data_dir / "dispatches"),
-            "VNX_DATA_DIR_GUARD": "off",
         })
         result = subprocess.run(
             [sys.executable, str(_SCRIPTS_DIR / "build_t0_state.py"), "--output", str(out)],
