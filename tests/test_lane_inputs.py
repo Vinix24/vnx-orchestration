@@ -259,6 +259,18 @@ def test_only_earlier_rounds_of_this_project_and_delivery_are_selected(lane, ove
     assert list(select(lane, **over)) == names
 
 
+@pytest.mark.parametrize("suffix,names", [
+    ("", []), ("-r1", [f"{DID}.md"]), ("-r2", [f"{DID}-r1.md", f"{DID}.md"])],
+    ids=["base_is_round_0", "r1", "r2"])
+def test_the_base_dispatch_is_round_0_and_rk_is_round_k(lane, suffix, names):
+    reports = lane["data"] / "unified_reports"
+    (reports / f"{DID}-r1.md").write_text("first rebuild")
+    got = select(lane, dispatch_id=f"{DID}{suffix}")
+    assert list(got) == names
+    assert all(got[name] == (reports / name).read_text() for name in names)
+    assert select(lane, dispatch_id=f"{DID}{suffix}", project_id="proj-b") == {}
+
+
 def select_with_ci(lane, report, log):
     """A pushed delivery branch with one gate result for its head, and a fake ``gh``."""
     (lane["data"] / "unified_reports" / "gate.md").write_text("gate finding")

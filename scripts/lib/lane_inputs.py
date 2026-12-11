@@ -49,11 +49,11 @@ def _names(directory: Path) -> "list[str]":  # unlistable raises: refused by bri
 
 
 def _round_reports(data_dir: Path, delivery: str, this_round: int) -> "dict[str, str]":
-    # <delivery>.md is round 1; -rK.md counts for every K below this_round.
+    # <delivery>.md is round 0, <delivery>-rK.md is round K; a report counts when its round is below this_round.
     pattern = re.compile(re.escape(delivery) + r"(?:-r([1-9][0-9]*))?\.md")
     matches = [pattern.fullmatch(name) for name in _names(data_dir / "unified_reports")]
     return {m.string: _read(data_dir, "unified_reports", m.string)
-            for m in matches if m and int(m.group(1) or 1) < this_round}
+            for m in matches if m and int(m.group(1) or 0) < this_round}
 
 
 def _gate_reports(data_dir: Path, state_dir: Path, branch: str, head: str) -> "dict[str, str]":
@@ -96,7 +96,7 @@ def select_inputs(*, dispatch_id: str, project_id: str, data_dir: Path, state_di
         logger.warning("lane inputs: none selected, bad dispatch id or store not of project %r", project_id)
         return {}
     delivery = base_delivery_id(dispatch_id)
-    inputs = _round_reports(data_dir, delivery, int(dispatch_id[len(delivery) + 2:] or 1))
+    inputs = _round_reports(data_dir, delivery, int(dispatch_id[len(delivery) + 2:] or 0))
     branch = base_ref.removeprefix("origin/")
     if base_ref.startswith("origin/") and base_delivery_id(branch) == f"dispatch/{delivery}":
         head = _run(["git", "rev-parse", "--verify", f"refs/remotes/{base_ref}"], project_root).strip()
