@@ -42,7 +42,9 @@ _GOLDEN_SCOPE_ARGS = [
     "--permission-mode", "acceptEdits",
     "--mcp-config", '{"mcpServers":{}}', "--strict-mcp-config",
     "--allowedTools", "Read,Write,Edit,Bash",
-    "--disallowedTools", "WebFetch,Bash(git stash:*),mcp__*",
+    "--disallowedTools",
+    "WebFetch,Bash(git stash:*),Agent,Workflow,ScheduleWakeup,ReportFindings,"
+    "ListAgents,ShareOnboardingGuide,mcp__*",
 ]
 _INSTRUCTION = "# instruction\n"
 

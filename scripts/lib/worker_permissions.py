@@ -125,6 +125,18 @@ MCP_NAMESPACE_DENY = "mcp__*"
 # store) and every argument of each.
 WORKER_CLI_DENIED_TOOLS = ("Bash(git stash:*)",)
 
+# CD-11 (t0-context-diet): tools a claude build worker never uses, denied so their
+# definitions are not sent at every start (operator decision, inbox d8dbaf08).
+# Measured in claudedocs/2026-12-06-memory-en-t0-context-meting.md §7 and §10:
+# Workflow, SendFeedback, ScheduleWakeup, ReportFindings, Agent and its agent
+# list cost about 13.6k tokens per T0 start; the builder estimate is ~8k per
+# start over ~470 starts a week. Kept apart from WORKER_CLI_DENIED_TOOLS, which
+# is part of the harness seat boundary and its digest.
+BUILDER_UNUSED_TOOLS = (
+    "Agent", "Workflow", "ScheduleWakeup", "ReportFindings",
+    "ListAgents", "ShareOnboardingGuide",
+)
+
 # OI-2587: the same deny in shell form, for lanes that have no --disallowedTools
 # (kimi). The first token is the executable, the second the git subcommand it
 # must not run; scripts/kimi_deny_git_stash.py reads this tuple, never a copy.
@@ -767,7 +779,7 @@ def build_claude_scope_args(
     # OI-1447: the shared stash is outside every worker's isolation boundary;
     # the deny is unconditional (also under requires_mcp) and merged into this
     # one --disallowedTools value, never a second flag.
-    for tool in WORKER_CLI_DENIED_TOOLS:
+    for tool in WORKER_CLI_DENIED_TOOLS + BUILDER_UNUSED_TOOLS:
         if tool not in disallowed:
             disallowed.append(tool)
     if not requires_mcp:
