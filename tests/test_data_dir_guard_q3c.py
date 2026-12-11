@@ -182,3 +182,13 @@ def test_importing_the_guard_leaves_config_runtime_unloaded():
             "assert 'config_runtime' not in sys.modules, sorted(sys.modules)" % str(LIB))
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_stderr_filter_drops_only_the_one_mismatch_warning():
+    from conftest import drop_data_dir_mismatch_warning as drop
+    warning = "/x/vnx_paths.py:674: VNXDataDirMismatchWarning: VNX data-dir mismatch: resolved data-dir /t\n"
+    other = '{"code":"a"}\n'
+    assert drop(other + warning + "  guard(source)\n" + other) == other + other
+    assert drop(warning + "not indented\n") == "not indented\n"
+    assert drop("x: UserWarning: VNX data-dir mismatch: y\n  src\n") == "x: UserWarning: VNX data-dir mismatch: y\n  src\n"
+    assert drop(warning + warning) == warning

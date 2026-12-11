@@ -24,7 +24,7 @@ def two_projects(monkeypatch, tmp_path):
     next(isolation)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("VNX_GLOBAL_CONFIG_FILE", str(tmp_path / "global.json"))
-    monkeypatch.setenv("VNX_DATA_HOME", str(tmp_path / "stores"))
+    monkeypatch.setenv("VNX_DATA_HOME", str(tmp_path / ".vnx-data"))
     monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT", raising=False)
     monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
     projects = [tmp_path / name for name in ("project-a", "project-b")]
@@ -32,7 +32,7 @@ def two_projects(monkeypatch, tmp_path):
         (root / ".vnx").mkdir(parents=True)
         (root / ".vnx-project-id").write_text(root.name + "\n")
         (root / ".vnx" / "branch_protection.yaml").write_text(_yaml(GATES))
-        state = tmp_path / "stores" / root.name / "state"
+        state = tmp_path / ".vnx-data" / root.name / "state"
         state.mkdir(parents=True)
         (state.parent / ".vnx-project-id").write_text(root.name + "\n")
         with sqlite3.connect(state / "runtime_coordination.db") as conn:
@@ -43,10 +43,10 @@ def two_projects(monkeypatch, tmp_path):
                              (root.name, "VNX_CI_GATE_REQUIRED", "0", "test"))
     ambient = projects[0]
     monkeypatch.chdir(ambient)
-    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / "stores" / ambient.name / "state"))
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / ".vnx-data" / ambient.name / "state"))
     monkeypatch.setenv("PROJECT_ROOT", str(ambient))
     monkeypatch.setenv("VNX_HOME", str(ambient))
-    assert doctor._engine.resolve_data_root(projects[1]) == tmp_path / "stores" / "project-b"
+    assert doctor._engine.resolve_data_root(projects[1]) == tmp_path / ".vnx-data" / "project-b"
     assert config_runtime.autowire() is True
     yield projects
     next(isolation, None)
@@ -238,14 +238,14 @@ def project(monkeypatch, tmp_path):
     monkeypatch.setenv("VNX_GLOBAL_CONFIG_FILE", str(tmp_path / "global.json"))
     monkeypatch.setenv("VNX_CI_GATE_REQUIRED", "0")
     monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
-    monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / ".vnx-data" / "acme"))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
-    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / "data" / "state"))
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / ".vnx-data" / "acme" / "state"))
     monkeypatch.setenv("VNX_PROJECT_ID", "acme")
     monkeypatch.setenv("VNX_HOME", str(tmp_path))
     monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
-    (tmp_path / "data" / "state").mkdir(parents=True)
-    with sqlite3.connect(tmp_path / "data" / "state" / "runtime_coordination.db") as conn:
+    (tmp_path / ".vnx-data" / "acme" / "state").mkdir(parents=True)
+    with sqlite3.connect(tmp_path / ".vnx-data" / "acme" / "state" / "runtime_coordination.db") as conn:
         config_store_db.ensure_config_tables(conn)
     (tmp_path / ".vnx-project-id").write_text("acme\n")
     (tmp_path / ".vnx").mkdir()
@@ -277,7 +277,7 @@ def test_of8_nothing_waived_is_one_line_and_fresh(project, monkeypatch):
 ])
 def test_of8_refusal_is_doctor_failure(project, monkeypatch, bad, code):
     if bad == "unreadable":
-        (project / "data" / "state" / "runtime_coordination.db").write_bytes(b"not a sqlite database")
+        (project / ".vnx-data" / "acme" / "state" / "runtime_coordination.db").write_bytes(b"not a sqlite database")
     else:
         monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", bad)
     checks = doctor._check_optional_features(project)

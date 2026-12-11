@@ -19,6 +19,7 @@ from typing import List
 from unittest.mock import MagicMock, patch
 
 import pytest
+from conftest import drop_data_dir_mismatch_warning
 
 TESTS_DIR = Path(__file__).resolve().parent
 VNX_ROOT = TESTS_DIR.parent
@@ -41,7 +42,9 @@ def _build_env(tmp_path: Path) -> dict:
 
 def _parse_stderr_lines(stderr: str) -> List[dict]:
     lines = []
-    for raw in stderr.splitlines():
+    # The temp data dir is deliberate: a guard-consistent one sits under $HOME/.vnx-data, where
+    # vnx_paths refuses every write under pytest. So the one data-dir warning is expected here.
+    for raw in drop_data_dir_mismatch_warning(stderr).splitlines():
         raw = raw.strip()
         if not raw:
             continue

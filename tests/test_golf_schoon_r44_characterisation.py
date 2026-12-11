@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import guard_consistent_env
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
@@ -44,9 +45,16 @@ def _make_db(db_path: Path, *, project: bool, provider: bool) -> None:
     conn.close()
 
 
+def _db(tmp_path: Path) -> Path:
+    """The store under the data dir the data-dir guard expects for vnx-dev (see _run_ldm)."""
+    return Path(guard_consistent_env(tmp_path / "home")["VNX_DATA_DIR"]) / "state" / "quality_intelligence.db"
+
+
 def _run_ldm(db_path: Path, *args: str, project_id: str | None = "vnx-dev"):
     env = {k: v for k, v in os.environ.items() if k not in ("VNX_PROJECT_ID", "VNX_CANONICAL_ROOT")}
-    env.update(VNX_STATE_DIR=str(db_path.parent), VNX_DATA_DIR=str(db_path.parent.parent))
+    env.update(guard_consistent_env(db_path.parents[3]))
+    del env["VNX_PROJECT_ID"]
+    env.update(VNX_STATE_DIR=str(db_path.parent))
     if project_id is not None:
         env["VNX_PROJECT_ID"] = project_id
     r = subprocess.run([sys.executable, str(SCRIPTS_DIR / "log_dispatch_metadata.py"), *args],
@@ -74,13 +82,13 @@ _OK = (0, "Logged dispatch metadata: r44-d1\n", "")
 
 
 def test_ldm_missing_db_warns_and_exits_1(tmp_path):
-    db = tmp_path / "state" / "quality_intelligence.db"
+    db = _db(tmp_path)
     db.parent.mkdir(parents=True)
     assert _run_ldm(db, *_BASE) == (1, "", f"WARNING: DB not found: {db}\n")
 
 
 def test_ldm_project_store_insert_then_update(tmp_path):
-    db = tmp_path / "state" / "quality_intelligence.db"
+    db = _db(tmp_path)
     _make_db(db, project=True, provider=True)
     assert _run_ldm(db, *_FULL, "--provider", "claude", "--model", "opus") == _OK
     [row] = _rows(db)
@@ -106,7 +114,7 @@ def test_ldm_project_store_insert_then_update(tmp_path):
 
 
 def test_ldm_project_store_update_scoped_to_project(tmp_path):
-    db = tmp_path / "state" / "quality_intelligence.db"
+    db = _db(tmp_path)
     _make_db(db, project=True, provider=True)
     with sqlite3.connect(str(db)) as conn:
         conn.execute("INSERT INTO dispatch_metadata (dispatch_id, project_id, terminal, track) "
@@ -119,7 +127,7 @@ def test_ldm_project_store_update_scoped_to_project(tmp_path):
 
 
 def test_ldm_legacy_store_without_project_or_provider(tmp_path):
-    db = tmp_path / "state" / "quality_intelligence.db"
+    db = _db(tmp_path)
     _make_db(db, project=False, provider=False)
     assert _run_ldm(db, *_FULL, "--provider", "claude", "--model", "opus", project_id=None) == _OK
     [row] = _rows(db)
@@ -130,7 +138,7 @@ def test_ldm_legacy_store_without_project_or_provider(tmp_path):
 
 
 def test_ldm_legacy_store_with_provider_columns(tmp_path):
-    db = tmp_path / "state" / "quality_intelligence.db"
+    db = _db(tmp_path)
     _make_db(db, project=False, provider=True)
     assert _run_ldm(db, *_BASE, "--model", "opus", project_id=None) == _OK
     assert [(r["provider"], r["model"]) for r in _rows(db)] == [(None, "opus")]
@@ -139,7 +147,7 @@ def test_ldm_legacy_store_with_provider_columns(tmp_path):
 
 
 def test_ldm_tenant_unresolved_refuses_write(tmp_path):
-    db = tmp_path / "state" / "quality_intelligence.db"
+    db = _db(tmp_path)
     _make_db(db, project=True, provider=True)
     rc, out, err = _run_ldm(db, *_BASE, project_id="Not A Valid Id!")
     assert (rc, out) == (1, "")
