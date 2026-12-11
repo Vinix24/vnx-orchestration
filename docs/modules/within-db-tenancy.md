@@ -34,6 +34,10 @@ name; missing sources name `vnx init` and `VNX_PROJECT_ID`. Existing daemon
 error boundaries continue their loops; inbox processing returns a retry without
 registering a dispatch. The shell refuses startup with a non-zero exit.
 
+## Failure it prevents
+
+Without this module two projects that share one database would read each other's rows: a track id reused by another project returns the wrong track, and an upsert on a natural key overwrites another tenant's row. `get_track` selects on both project and track id, `upsert_conflict_target` prefers the composite project/natural-key constraint when the store has one, and an unresolved project raises `TenantUnresolved` instead of selecting a default (fail closed). Rows: [P-03](../core/safeguards/planning-state-operator.md#p-03), [P-04](../core/safeguards/planning-state-operator.md#p-04), [P-05](../core/safeguards/planning-state-operator.md#p-05) and 10 more in [planning-state-operator.md](../core/safeguards/planning-state-operator.md) for `tracks.py`; the door's project refusal is [D-23](../core/safeguards/dispatch.md#d-23).
+
 ## Entry points
 
 [`scripts/lib/tracks.py::get_track`](../../scripts/lib/tracks.py), [`scripts/lib/coordination_db.py::upsert_conflict_target`](../../scripts/lib/coordination_db.py).
