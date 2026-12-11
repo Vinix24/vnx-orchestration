@@ -174,7 +174,7 @@ cmd_init_terminals() {
                      "$wt_data/profiles" \
                      "$wt_data/startup_presets"
             # Snapshot intelligence from main
-            for db_name in intelligence.db quality_intelligence.db unified_state.db vnx_intelligence.db; do
+            for db_name in intelligence.db quality_intelligence.db vnx_intelligence.db; do
                 [ -f "$main_data/$_db_sub/$db_name" ] && cp "$main_data/$_db_sub/$db_name" "$wt_data/$_db_sub/$db_name" 2>/dev/null || true
             done
             [ -f "$VNX_STATE_DIR/t0_receipts.ndjson" ] && cp "$VNX_STATE_DIR/t0_receipts.ndjson" "$wt_data/$_state_sub/t0_receipts.ndjson" 2>/dev/null || true

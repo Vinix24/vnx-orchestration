@@ -43,7 +43,6 @@ MANAGED_PROCESSES = {
     "dispatcher": "dispatcher_minimal.sh",
     "receipt_processor": "receipt_processor.sh",
     "dashboard": "generate_valid_dashboard.sh",
-    "state_manager": "unified_state_manager.py",
     "intelligence_daemon": "intelligence_daemon.py",
     "recommendations_engine": "recommendations_engine_daemon.sh",
     "vnx_supervisor": "vnx_supervisor_simple.sh",

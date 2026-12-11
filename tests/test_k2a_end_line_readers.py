@@ -226,7 +226,6 @@ import receipt_classifier  # noqa: E402
 import state_rebuild_trigger  # noqa: E402
 import stop_conditions  # noqa: E402
 import terminal_state_reconciler  # noqa: E402
-import unified_state_manager  # noqa: E402
 from pr_discovery import PRDiscovery  # noqa: E402
 
 
@@ -604,22 +603,6 @@ def test_pr_discovery_legacy_failure_status_is_not_done() -> None:
     discovered: dict = {}
     PRDiscovery([])._process_receipt_pr_refs(discovered, record)
     assert discovered[701]["receipt_done"] is False
-
-
-# -- unified_state_manager --------------------------------------------------
-
-def test_unified_state_counts_both_vocabularies_alike(tmp_path: Path, monkeypatch) -> None:
-    pictures = []
-    for kind in ("legacy", "lifecycle"):
-        manager = unified_state_manager.UnifiedStateManagerV2.__new__(
-            unified_state_manager.UnifiedStateManagerV2)
-        monkeypatch.setattr(manager, "get_recent_receipts", lambda hours=24, k=kind: _ledger(k))
-        monkeypatch.setattr(manager, "get_recent_dispatches", lambda hours=24: [])
-        monkeypatch.setattr(unified_state_manager, "UNIFIED_STATE_PATH",
-                            str(tmp_path / f"{kind}-unified.ndjson"))
-        agg = manager.write_unified_state()
-        pictures.append(agg["completed_today"])
-    assert pictures == [2, 2]
 
 
 # -- queue_reconciler -------------------------------------------------------

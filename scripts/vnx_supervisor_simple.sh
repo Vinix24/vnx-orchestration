@@ -199,13 +199,11 @@ start_all() {
     # Note: Deprecated scripts moved to archive/legacy_scripts_2026-02-11/scripts/archived_phase1b/
     # - dispatcher_v7_compilation.sh (Phase 1B: replaced by V8 native skills)
     # - dispatcher_v6_ack_timeout.sh replaced by v7
-    # - unified_state_manager.py replaced by v2
     start_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
     # ack_dispatcher_v2 is deprecated - dispatcher_minimal handles all dispatching
     # start_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     start_process "dashboard" "generate_valid_dashboard.sh"
-    start_process "state_manager" "unified_state_manager.py"
     start_process "intelligence_daemon" "intelligence_daemon.py"
     start_process "recommendations_engine" "recommendations_engine_daemon.sh"
     # report_watcher and receipt_notifier removed - receipt_processor.sh handles
@@ -224,7 +222,6 @@ stop_all() {
     # ack_dispatcher_v2 is deprecated
     # stop_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     stop_process "dashboard" "generate_valid_dashboard.sh"
-    stop_process "state_manager" "unified_state_manager.py"
     stop_process "intelligence_daemon" "intelligence_daemon.py"
     stop_process "recommendations_engine" "recommendations_engine_daemon.sh"
     # report_watcher and receipt_notifier removed (handled by receipt_processor)
@@ -237,7 +234,7 @@ status() {
     echo -e "${BLUE}            VNX Process Status Report                   ${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════════${NC}\n"
 
-    for name in dispatcher "$RECEIPT_SERVICE_NAME" dashboard state_manager intelligence_daemon recommendations_engine; do
+    for name in dispatcher "$RECEIPT_SERVICE_NAME" dashboard intelligence_daemon recommendations_engine; do
         printf "%-25s: " "$name"
         if is_process_running "$name"; then
             local pid=$(cat "$PID_DIR/${name}.pid")
@@ -252,7 +249,7 @@ status() {
     # Check for duplicates
     echo "Checking for duplicate processes..."
     local has_duplicates=false
-    for script in dispatcher_minimal receipt_processor generate_valid_dashboard unified_state_manager report_watcher recommendations_engine_daemon; do
+    for script in dispatcher_minimal receipt_processor generate_valid_dashboard report_watcher recommendations_engine_daemon; do
         local count=$(pgrep -fc "$script" 2>/dev/null || echo "0")
         if [ "$count" -gt 1 ]; then
             echo -e "${RED}⚠️  WARNING: $script has $count instances running!${NC}"
@@ -326,7 +323,7 @@ monitor() {
         fi
         receipt_item="${RECEIPT_SERVICE_NAME}:${RECEIPT_SCRIPT}"
         local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item"
-        _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh state_manager:unified_state_manager.py intelligence_daemon:intelligence_daemon.py recommendations_engine:recommendations_engine_daemon.sh"
+        _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh intelligence_daemon:intelligence_daemon.py recommendations_engine:recommendations_engine_daemon.sh"
         # Check each process
         for item in $_monitor_items; do
 

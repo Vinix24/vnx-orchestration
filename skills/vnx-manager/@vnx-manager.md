@@ -40,7 +40,6 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 - `verify_completion.py` - Task completion validation
 
 **State Management**:
-- `unified_state_manager.py` - Centralized state tracking
 - `pr_queue_manager.py` - PR queue and feature plan management
 
 ### Data Flow Architecture

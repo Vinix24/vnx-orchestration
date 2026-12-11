@@ -25,7 +25,6 @@ echo ""
 echo "Creating backups of critical state files..."
 mkdir -p "$STATE_DIR/backup_before_cleanup"
 cp "$STATE_DIR/t0_receipts.ndjson" "$STATE_DIR/backup_before_cleanup/" 2>/dev/null || true
-cp "$STATE_DIR/unified_state.ndjson" "$STATE_DIR/backup_before_cleanup/" 2>/dev/null || true
 echo "✓ Critical files backed up"
 echo ""
 

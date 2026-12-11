@@ -7,7 +7,7 @@ The old doc hand-listed 15 "Active Components", carrying a stale
 ``Last Updated`` stamp. Two measured examples of the drift this caused:
 ``Smart Tap V7`` / ``Unified State Manager V2`` named launcher-era aliases
 that no longer match the scripts ``start_all()`` actually runs
-(``unified_state_manager.py`` carries no "v2" in its filename), and "Worker Intelligence Injection" claimed a
+(``generate_valid_dashboard.sh`` carries no version suffix in its filename), and "Worker Intelligence Injection" claimed a
 hook (``userpromptsubmit_worker_intelligence_inject.sh``) that
 ``.claude/settings.json`` never wires -- its only other reference in the
 tree is its own test.
@@ -53,7 +53,6 @@ DAEMON_DESCRIPTIONS: Dict[str, str] = {
     "dispatcher": "Dispatcher (native skills, multi-provider dispatch).",
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
     "dashboard": "Dashboard Generator (real-time metrics -> dashboard_status.json).",
-    "state_manager": "Unified State Manager (state consolidation, 5s cycle).",
     "intelligence_daemon": "Intelligence Daemon (real-time intelligence updates).",
     "recommendations_engine": "Recommendations Engine (T0 dispatch suggestions, max 5 pending).",
 }

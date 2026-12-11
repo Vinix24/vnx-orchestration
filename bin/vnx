@@ -1023,7 +1023,6 @@ vnx_kill_all_orchestration() {
       "dispatcher_minimal.sh" \
       "receipt_processor.sh" \
       "vnx_supervisor_simple.sh" \
-      "unified_state_manager.py" \
       "generate_valid_dashboard.sh" \
       "intelligence_daemon.py" \
       "dispatch_ack_watcher.sh" \
@@ -2200,7 +2199,7 @@ _snapshot_intelligence() {
   local _state_sub; _state_sub="$(basename "$VNX_STATE_DIR")"
 
   # Snapshot intelligence databases
-  for db_name in intelligence.db quality_intelligence.db unified_state.db vnx_intelligence.db; do
+  for db_name in intelligence.db quality_intelligence.db vnx_intelligence.db; do
     if [ -f "$main_data/$_db_sub/$db_name" ]; then
       cp "$main_data/$_db_sub/$db_name" "$wt_data/$_db_sub/$db_name"
       copied=$((copied + 1))

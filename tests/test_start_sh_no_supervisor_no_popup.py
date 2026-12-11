@@ -47,8 +47,7 @@ def test_start_sh_binds_no_popup_key():
 def test_start_sh_starts_no_supervisor_fallback_daemons():
     """The fallback branch only ran without the supervisor; it leaves with it."""
     lines = _code_lines()
-    for script in ("dispatcher_minimal.sh",
-                   "generate_valid_dashboard.sh", "unified_state_manager.py"):
+    for script in ("dispatcher_minimal.sh", "generate_valid_dashboard.sh"):
         assert not any("nohup" in line and script in line for line in lines), script
 
 
