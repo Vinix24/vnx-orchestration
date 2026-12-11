@@ -163,7 +163,6 @@ class Run:
             "VNX_DATA_DIR": str(self.data),
             "VNX_DATA_DIR_EXPLICIT": "1",
             "VNX_STATE_DIR": str(self.state),
-            "VNX_DATA_DIR_GUARD": "off",
             "STUB_MARK_DIR": str(self.marks),
         }
         self.env.update(env_extra)
@@ -514,7 +513,6 @@ def _analyzer_cli(data: Path, home: Path, *args: str) -> subprocess.CompletedPro
         "VNX_DATA_DIR": str(data),
         "VNX_DATA_DIR_EXPLICIT": "1",
         "VNX_STATE_DIR": str(data / "state"),
-        "VNX_DATA_DIR_GUARD": "off",
     }
     return subprocess.run([sys.executable, str(_REAL_ANALYZER), *args],
                           env=env, capture_output=True, text=True, timeout=60)

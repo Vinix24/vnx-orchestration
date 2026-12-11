@@ -1,4 +1,4 @@
-"""Data-dir guard in two phases: record during path resolution, enforce after autowire (PR-Q3c-1, V6.2)."""
+"""Data-dir guard in two phases: record during path resolution, enforce after autowire (PR-Q3c-1/2, V6.2)."""
 import sqlite3
 import subprocess
 import sys
@@ -25,8 +25,6 @@ KEY = "VNX_ENFORCEMENT_PROFILE"
 def _clean(tmp_path, monkeypatch):
     for k in (KEY, "VNX_OVERRIDE_ENFORCEMENT_PROFILE", "VNX_STATE_DIR", "VNX_PROJECT_ID"):
         monkeypatch.delenv(k, raising=False)
-    # conftest sets the guard off for the suite; phase 1 must run here (part 2 removes the variable).
-    monkeypatch.setenv("VNX_DATA_DIR_GUARD", "warn")
     home = tmp_path / "home"
     (home / ".vnx-data" / PID).mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
@@ -103,8 +101,7 @@ def test_row_enforced_aborts_after_the_store_is_read(tmp_path):
         crt.autowire(state_dir=sd, project_id=PID)
 
 
-def test_default_profile_warns_and_continues(tmp_path, monkeypatch):
-    monkeypatch.delenv("VNX_DATA_DIR_GUARD")
+def test_default_profile_warns_and_continues(tmp_path):
     assert len(_phase1(tmp_path)) == 1
     empty = tmp_path / "no-store"
     empty.mkdir()
@@ -112,17 +109,49 @@ def test_default_profile_warns_and_continues(tmp_path, monkeypatch):
     assert data_dir_guard.recorded() is not None
 
 
-def test_guard_off_records_nothing(tmp_path, monkeypatch):
-    monkeypatch.setenv("VNX_DATA_DIR_GUARD", "off")
-    assert _phase1(tmp_path) == []
-    assert data_dir_guard.recorded() is None
-
-
-def test_guard_enforce_still_raises_in_phase1_and_records(tmp_path, monkeypatch):
-    monkeypatch.setenv("VNX_DATA_DIR_GUARD", "enforce")
-    with pytest.raises(RuntimeError, match="VNX data-dir mismatch"):
-        _phase1(tmp_path)
+def test_profile_enforced_phase1_never_raises_autowire_aborts(tmp_path, monkeypatch):
+    """PR-Q3c-2: no VNX_DATA_DIR_GUARD anywhere; the profile alone decides, and only in phase 2."""
+    monkeypatch.setenv(KEY, "enforced")
+    caught = _phase1(tmp_path)
+    assert len(caught) == 1
     assert data_dir_guard.recorded().project_id == PID
+    empty = tmp_path / "no-store"
+    empty.mkdir()
+    with pytest.raises(RuntimeError, match="VNX_ENFORCEMENT_PROFILE=enforced aborts"):
+        crt.autowire(state_dir=empty, project_id=PID)
+
+
+@pytest.mark.parametrize("old", ["enforce", "off"])
+def test_old_guard_variable_is_ignored(tmp_path, monkeypatch, old):
+    """VNX_DATA_DIR_GUARD is gone: ``enforce`` no longer aborts and ``off`` no longer silences."""
+    monkeypatch.setenv("VNX_DATA_DIR_GUARD", old)
+    assert len(_phase1(tmp_path)) == 1
+    assert data_dir_guard.recorded().project_id == PID
+    empty = tmp_path / "no-store"
+    empty.mkdir()
+    assert crt.autowire(state_dir=empty, project_id=PID) is False
+
+
+@pytest.mark.parametrize("profile", [None, "enforced"])
+def test_phase1_reads_no_configuration(tmp_path, monkeypatch, profile):
+    """ADR-087 decision 5: phase 1 never calls into enforcement_profile or config_registry."""
+    import enforcement_profile
+
+    if profile:
+        monkeypatch.setenv(KEY, profile)
+
+    def _boom(*_a, **_k):
+        raise AssertionError("phase 1 read configuration")
+
+    for name in ("enforced_storeless", "read"):
+        monkeypatch.setattr(enforcement_profile, name, _boom)
+    for name in ("resolve_with_source", "get"):
+        monkeypatch.setattr(cr, name, _boom)
+    caught = _phase1(tmp_path)
+    assert len(caught) == 1
+    assert "VNX_ENFORCEMENT_PROFILE=enforced aborts" in str(caught[0].message)
+    found = data_dir_guard.recorded()
+    assert found.project_id == PID and str(caught[0].message) == found.message
 
 
 def test_no_finding_enforced_is_a_noop(tmp_path, monkeypatch):
@@ -161,3 +190,13 @@ def test_importing_the_guard_leaves_config_runtime_unloaded():
             "assert 'config_runtime' not in sys.modules, sorted(sys.modules)" % str(LIB))
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_stderr_filter_drops_only_the_one_mismatch_warning():
+    from conftest import drop_data_dir_mismatch_warning as drop
+    warning = "/x/vnx_paths.py:674: VNXDataDirMismatchWarning: VNX data-dir mismatch: resolved data-dir /t\n"
+    other = '{"code":"a"}\n'
+    assert drop(other + warning + "  guard(source)\n" + other) == other + other
+    assert drop(warning + "not indented\n") == "not indented\n"
+    assert drop("x: UserWarning: VNX data-dir mismatch: y\n  src\n") == "x: UserWarning: VNX data-dir mismatch: y\n  src\n"
+    assert drop(warning + warning) == warning

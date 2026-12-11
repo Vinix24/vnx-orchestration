@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+import data_dir_guard
 from data_dir_guard import VNXDataDirMismatchWarning
 from scripts.lib.project_root import (
     resolve_data_dir,
@@ -291,7 +292,7 @@ class TestResolveDataDirProjectIdGuard:
         """The measured live case (OI-900): foreign data root pinned via the
         fleet-wide mitigation env vars (VNX_DATA_DIR + VNX_DATA_DIR_EXPLICIT=1)
         must produce a mismatch signal for the active project_id."""
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "warn")
+        monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "shadow")
         home = _fake_home(tmp_path, monkeypatch)
         (home / ".vnx-data" / "vnx-dev").mkdir(parents=True)
         foreign = tmp_path / "mission-control-root"
@@ -308,22 +309,28 @@ class TestResolveDataDirProjectIdGuard:
         assert "vnx-dev" in str(mismatch[0].message)
         assert str(foreign.resolve()) in str(mismatch[0].message)
 
-    def test_explicit_foreign_root_enforce_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "enforce")
+    def test_explicit_foreign_root_enforced_records_then_phase2_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Resolution records and never raises (PR-Q3c); phase 2 aborts on the record."""
+        monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "enforced")
         home = _fake_home(tmp_path, monkeypatch)
         (home / ".vnx-data" / "vnx-dev").mkdir(parents=True)
         foreign = tmp_path / "mission-control-root"
         foreign.mkdir()
         self._pin_explicit(monkeypatch, foreign, "vnx-dev")
 
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter("always")
+            assert resolve_data_dir() == foreign.resolve()
         with pytest.raises(RuntimeError, match="VNX data-dir mismatch"):
-            resolve_data_dir()
+            data_dir_guard.enforce_recorded(True)
 
-    @pytest.mark.parametrize("mode", ["off", "warn", "enforce"])
+    @pytest.mark.parametrize("mode", ["shadow", "enforced"])
     def test_explicit_matching_central_dir_is_silent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
     ) -> None:
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", mode)
+        monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", mode)
         home = _fake_home(tmp_path, monkeypatch)
         central = home / ".vnx-data" / "vnx-dev"
         central.mkdir(parents=True)
@@ -336,24 +343,10 @@ class TestResolveDataDirProjectIdGuard:
         assert result == central.resolve()
         assert len(caught) == 0
 
-    def test_guard_off_is_silent_on_mismatch(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "off")
-        _fake_home(tmp_path, monkeypatch)
-        foreign = tmp_path / "mission-control-root"
-        foreign.mkdir()
-        self._pin_explicit(monkeypatch, foreign, "vnx-dev")
-
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            result = resolve_data_dir()
-
-        assert result == foreign.resolve()
-        assert len(caught) == 0
-
     def test_unresolvable_project_id_stays_silent(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """An unresolvable project_id means 'cannot verify' — no mismatch may
-        be fabricated and resolution must not raise, even in enforce mode."""
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "enforce")
+        be fabricated and resolution must not raise, even when enforced."""
+        monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "enforced")
         _fake_home(tmp_path, monkeypatch)
         foreign = tmp_path / "some-root"
         foreign.mkdir()
@@ -384,8 +377,8 @@ class TestResolveDataDirProjectIdGuard:
         expected_state = expected_data / "state"
         expected_dispatch = expected_data / "dispatches"
 
-        for mode in ("off", "warn"):  # enforce is covered separately (raises by design)
-            monkeypatch.setenv("VNX_DATA_DIR_GUARD", mode)
+        for mode in ("shadow", "enforced"):  # resolution never raises; phase 2 is separate
+            monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", mode)
             with warnings.catch_warnings(record=True):
                 warnings.simplefilter("always")
                 assert resolve_data_dir() == expected_data
@@ -397,7 +390,7 @@ class TestResolveDataDirProjectIdGuard:
     ) -> None:
         """No double-fire: callers in the resolution chain must not multiply
         the guard signal — one resolution produces at most one warning."""
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "warn")
+        monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "shadow")
         home = _fake_home(tmp_path, monkeypatch)
         (home / ".vnx-data" / "vnx-dev").mkdir(parents=True)
         foreign = tmp_path / "mission-control-root"
@@ -415,8 +408,8 @@ class TestResolveDataDirProjectIdGuard:
     def test_default_branch_is_not_guarded(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """The repo-local default ($PROJECT_ROOT/.vnx-data) is legitimately not
         under ~/.vnx-data/<pid>; guarding it would flood every ordinary
-        resolution. It must stay silent even in warn mode."""
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "warn")
+        resolution. It must stay silent even in shadow."""
+        monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "shadow")
         _fake_home(tmp_path, monkeypatch)
         repo = tmp_path / "plainrepo"
         repo.mkdir()
@@ -468,7 +461,7 @@ class TestResolveDataDirProjectIdGuard:
                 "VNX_DATA_DIR": str(foreign),
                 "VNX_DATA_DIR_EXPLICIT": "1",
                 "VNX_PROJECT_ID": "vnx-dev",
-                "VNX_DATA_DIR_GUARD": "warn",
+                "VNX_ENFORCEMENT_PROFILE": "shadow",
             }
         )
         proc = subprocess.run(

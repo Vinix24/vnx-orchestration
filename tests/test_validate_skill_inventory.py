@@ -81,7 +81,7 @@ def _small_project(root: Path) -> Path:
 def _run(root: Path, project: Path, *args: str, script: Path = SCRIPT) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith("VNX") and k != "PROJECT_ROOT"}
     env.update(PROJECT_ROOT=str(root / "proj"), VNX_HOME=str(root / "home"),
-               VNX_SKILLS_DIR=str(project), VNX_DATA_DIR=str(root / "data"), VNX_DATA_DIR_GUARD="off")
+               VNX_SKILLS_DIR=str(project), VNX_DATA_DIR=str(root / "data"))
     return subprocess.run([sys.executable, str(script), *args], env=env, capture_output=True, text=True)
 
 
@@ -134,7 +134,7 @@ def test_list_output_is_byte_equal_to_origin_main(tmp_path):
 
 @pytest.mark.skipif(not (REPO / "skills" / "skills.yaml").is_file(), reason="repo skills tree absent")
 def test_inventory_on_the_real_repo_has_the_shape(tmp_path):
-    env = {**os.environ, "VNX_HOME": str(REPO), "VNX_DATA_DIR_GUARD": "off",
+    env = {**os.environ, "VNX_HOME": str(REPO),
            "VNX_SKILLS_DIR": str(REPO / "skills"), "PROJECT_ROOT": str(REPO)}
     result = subprocess.run([sys.executable, str(SCRIPT), "--inventory"], env=env,
                             capture_output=True, text=True)

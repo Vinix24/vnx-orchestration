@@ -23,10 +23,10 @@ ADR-087 fixes the global layer, the precedence chain and the enforcement profile
 *Reader.* `enforcement_profile.enforced_storeless(key)` is the only read of the profile without a store. It calls `config_registry.resolve_with_source(key, use_default_resolver=False, strict_resolver=True, layers=("override", "global_config", "env", "default"))` and returns `(value, source)`; an unreadable global file gives `global_config_error`.
 
 - Today: built by PR-Q3a (`scripts/lib/enforcement_profile.py:19`, `scripts/lib/enforcement_profile.py:57-60`). The module has no module-level `config_runtime` import; only `read()` imports it inside the function (`scripts/lib/enforcement_profile.py:63-68`). The layer subset is validated against `CHAIN_LAYERS` (`scripts/lib/config_registry.py:947`, `scripts/lib/config_registry.py:957-966`).
-- There are exactly two callers: phase 1 of `data_dir_guard` (PR-Q3c) and the migration path (decision 2, PR-Q3d). A third storeless reader is a defect.
+- Callers: the migration path (decision 2, PR-Q3d) and the entry points without `autowire` below. Phase 1 of `data_dir_guard` is not a caller: it reads no configuration (ADR-087 decision 5).
 - Decided, PR-9c: a test imports `enforcement_profile`, `config_registry` and `config_global` each in a clean subprocess and fails if `config_runtime` is in `sys.modules`.
 
-*Phase 1, during path resolution: record, never abort.* `data_dir_guard` reads the profile with `enforced_storeless` and records its finding. It never aborts, whatever the storeless layers say, because the project row, which ranks higher, is not read yet. **This replaces the sentence in ADR-087 decision 5 "Geven die `enforced`, dan breekt hij meteen af".**
+*Phase 1, during path resolution: record, never abort.* `data_dir_guard` reads no configuration and records its finding. It never aborts, whatever the storeless layers say, because the project row, which ranks higher, is not read yet. **This replaces the sentence in ADR-087 decision 5 "Geven die `enforced`, dan breekt hij meteen af".**
 
 *Phase 2, at the end of every `autowire`, successful or not: decide.* `config_runtime.autowire` calls `data_dir_guard.enforce_recorded(profile)` with the profile it determined itself:
 

@@ -148,7 +148,6 @@ class TestModeWriteGuard:
         other.mkdir()
         monkeypatch.setenv("VNX_DATA_DIR", str(scratch))
         monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT", raising=False)
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "off")
         with pytest.raises(RuntimeError, match="VNX_DATA_DIR_EXPLICIT"):
             write_mode(VNXMode.STARTER, str(other))
 
@@ -158,7 +157,6 @@ class TestModeWriteGuard:
         home.mkdir()
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "off")
         other = home / ".vnx-data" / "other-project"
         other.mkdir(parents=True)
         with pytest.raises(RuntimeError, match="another project"):
@@ -187,7 +185,6 @@ class TestModeWriteGuard:
 
         monkeypatch.setenv("HOME", str(fake_home))
         monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
-        monkeypatch.setenv("VNX_DATA_DIR_GUARD", "off")
         monkeypatch.chdir(no_git_cwd)
 
         # Sanity: this scenario really makes resolve_project_id() fail —
@@ -226,7 +223,6 @@ class TestModeWriteGuard:
             "HOME": str(fake_home),
             "VNX_PROJECT_ID": pid,
             "VNX_DATA_DIR": str(scratch),  # bare — EXPLICIT deliberately removed
-            "VNX_DATA_DIR_GUARD": "off",
             "PATH": os.environ.get("PATH", ""),
         }
         result = subprocess.run(

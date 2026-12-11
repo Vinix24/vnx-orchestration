@@ -147,7 +147,7 @@ class TestShadowMode:
 
 
 class TestStrictMode:
-    def test_raises_on_invalid(self, tmp_data, monkeypatch):
+    def test_raises_on_invalid(self, tmp_data, monkeypatch, guard_consistent_data_dir):
         monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
         kwargs = _base_report_kwargs(tmp_data)
         kwargs["dispatch_id"] = "test-strict-001"
@@ -155,7 +155,7 @@ class TestStrictMode:
         with pytest.raises(SchemaViolation):
             emit_unified_report(**kwargs)
 
-    def test_passes_on_valid(self, tmp_data, monkeypatch):
+    def test_passes_on_valid(self, tmp_data, monkeypatch, guard_consistent_data_dir):
         monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
         kwargs = _base_report_kwargs(tmp_data)
         kwargs["frontmatter"] = _valid_frontmatter()
@@ -224,7 +224,7 @@ class TestSchemaIntegration:
         from unified_report_schema import validate_file
         validate_file(path)
 
-    def test_wrong_schema_version_fails_strict(self, tmp_data, monkeypatch):
+    def test_wrong_schema_version_fails_strict(self, tmp_data, monkeypatch, guard_consistent_data_dir):
         monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
         kwargs = _base_report_kwargs(tmp_data)
         kwargs["dispatch_id"] = "test-wrong-version"

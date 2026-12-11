@@ -87,7 +87,6 @@ export VNX_PIDS_DIR="{pids}"
 export VNX_LOCKS_DIR="{locks}"
 export VNX_REPORTS_DIR="{unified}"
 export VNX_HEADLESS_REPORTS_DIR="{headless}"
-export VNX_DATA_DIR_GUARD=off
 source "{rp_script}" || {{ echo "FATAL: source failed" >&2; exit 1; }}
 """
 
@@ -509,7 +508,6 @@ def _brief_env(tmp_path: Path) -> dict:
     env["VNX_DATA_DIR"] = str(data_dir)
     env["VNX_STATE_DIR"] = str(state_dir)
     env["VNX_DISPATCH_DIR"] = str(dispatch_dir)
-    env["VNX_DATA_DIR_GUARD"] = "off"
     return env
 
 

@@ -178,10 +178,6 @@ def _install_launchctl_shim() -> None:
 _install_launchctl_shim()
 del _install_launchctl_shim
 
-# Keep the new data-dir guard from emitting warnings during normal tests.
-# Tests that exercise the guard override this explicitly.
-os.environ.setdefault("VNX_DATA_DIR_GUARD", "off")
-
 # OI-975 git-target guard: disabled for the suite by default. When the suite
 # runs INSIDE a dispatch worker the lanes export VNX_CURRENT_DISPATCH_ID /
 # VNX_DISPATCH_ID, and the guard would refuse every tmp repo in the suite (a
@@ -354,6 +350,9 @@ def pytest_configure(config: pytest.Config) -> None:
         "live: real headless-LLM inference (f39 replays; deselected by default — "
         "opt in with -m live or --dry-run, OI-908)",
     )
+    # The data-dir guard warns on every temp data dir the suite pins (PR-Q3c-2: no `off` is left);
+    # a guard test records it with its own catch_warnings, which beats this filter.
+    config.addinivalue_line("filterwarnings", "ignore:VNX data-dir mismatch")
 
 
 # ---------------------------------------------------------------------------
@@ -414,6 +413,39 @@ def pin_vnx_data_dir(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
     # a subsystem dir under it) -- see the module-level pin's comment above
     # for why this needs isolating too (OI-1424's cross-project owner scan).
     monkeypatch.setenv("VNX_DATA_HOME", str(data_dir.parent / "_vnx_account_home"))
+
+
+def guard_consistent_env(home: Path, project_id: str = "vnx-dev") -> dict[str, str]:
+    """HOME, VNX_PROJECT_ID and an explicit VNX_DATA_DIR on which the data-dir guard agrees.
+
+    scripts/lib/data_dir_guard.py expects the data dir under $HOME/.vnx-data/<project_id>;
+    a temp ``home`` keeps the real store out of reach. Creates the data dir.
+    """
+    data_dir = home / ".vnx-data" / project_id
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return {"HOME": str(home), "VNX_PROJECT_ID": project_id,
+            "VNX_DATA_DIR": str(data_dir), "VNX_DATA_DIR_EXPLICIT": "1"}
+
+
+def drop_data_dir_mismatch_warning(stderr: str) -> str:
+    """``stderr`` without the one VNXDataDirMismatchWarning: its header line and the indented
+    source line ``warnings`` prints under it. Every other line stays, the order too."""
+    lines = stderr.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if ": VNXDataDirMismatchWarning: VNX data-dir mismatch: " in line:
+            end = i + 2 if i + 1 < len(lines) and lines[i + 1].startswith("  ") else i + 1
+            return "".join(lines[:i] + lines[end:])
+    return stderr
+
+
+@pytest.fixture
+def guard_consistent_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """In-process: the guard_consistent_env pin, every subsystem dir included; returns the data dir."""
+    env = guard_consistent_env(tmp_path / "guard-home")
+    monkeypatch.setenv("HOME", env["HOME"])
+    monkeypatch.setenv("VNX_PROJECT_ID", env["VNX_PROJECT_ID"])
+    pin_vnx_data_dir(monkeypatch, Path(env["VNX_DATA_DIR"]))
+    return Path(env["VNX_DATA_DIR"])
 
 
 @pytest.fixture
