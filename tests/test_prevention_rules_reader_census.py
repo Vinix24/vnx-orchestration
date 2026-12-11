@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 READ = re.compile(r"\b(?:FROM|JOIN)\s+prevention_rules\b", re.IGNORECASE)
 GUARD = "injectable_clause("
 WINDOW = 15
-ROOTS = ("scripts", "vnx_cli", "bin", "dashboard")
+ROOTS = ("scripts", "vnx_cli", "bin")
 
 ALLOWLIST = {  # (path, stripped line): (occurrences, reason)
     ("scripts/check_intelligence_health.py", '"SELECT COUNT(*) FROM prevention_rules"'): (1, "COUNT(*) only"),

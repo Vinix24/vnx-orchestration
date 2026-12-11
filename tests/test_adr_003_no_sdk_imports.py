@@ -181,14 +181,6 @@ def test_scan_repo_detects_in_tests(tmp_path: Path) -> None:
     assert len(violations) == 1
 
 
-def test_scan_repo_detects_in_dashboard(tmp_path: Path) -> None:
-    dash_dir = tmp_path / "dashboard"
-    dash_dir.mkdir()
-    _write(dash_dir, "bad.py", "from anthropic import Anthropic\n")
-    violations = scan_repo(tmp_path)
-    assert len(violations) == 1
-
-
 def test_scan_repo_respects_magic_comment(tmp_path: Path) -> None:
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir()

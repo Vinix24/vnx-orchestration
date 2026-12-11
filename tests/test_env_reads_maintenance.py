@@ -1,6 +1,6 @@
 """PR-8 of config-een-oppervlak: the maintenance and operations constants are gone.
 
-An AST scan over ``scripts/``, ``vnx_cli/`` and ``dashboard/`` (Python) plus a text scan of
+An AST scan over ``scripts/`` and ``vnx_cli/`` (Python) plus a text scan of
 seven bash files asserts zero reads of every variable this PR deleted. The scan itself is
 exercised on synthetic sources so a blind scanner cannot pass for a clean tree.
 
@@ -30,7 +30,7 @@ DELETED = (
     "VNX_DASHBOARD_BIND", "VNX_REGISTER_STREAM_HEARTBEAT", "VNX_NODE_PATH",
     "VNX_INTEL_STRICT_SCOPE", "VNX_ACTOR",
 )
-PY_ROOTS = ("scripts", "vnx_cli", "dashboard")
+PY_ROOTS = ("scripts", "vnx_cli")
 BASH_FILES = (
     "scripts/aggregator/refresh_loop.sh", "scripts/commands/recover.sh",
     "scripts/lib/process_lifecycle.sh", "scripts/commands/doctor.sh",
@@ -150,10 +150,8 @@ def test_fixed_values_hold():
     import process_cleanup
     import vnx_db_maintenance
     import vnx_cli.commands.update as update
-    import dashboard.api_register_stream as stream
 
     assert process_cleanup.IDLE_THRESHOLD_SECONDS == 14400
     assert process_cleanup.CPU_IDLE_MAX == 1.0
     assert vnx_db_maintenance.DEFAULT_RETENTION_DAYS == 180
-    assert stream._HEARTBEAT_INTERVAL == 30.0
     assert update._resolve_pin_scan_roots() == [update.DEFAULT_PIN_SCAN_ROOT]

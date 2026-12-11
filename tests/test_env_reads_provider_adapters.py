@@ -1,4 +1,4 @@
-"""config-een-oppervlak PR-5: none of the 18 deleted VNX_* switches is read in scripts/, vnx_cli/, dashboard/."""
+"""config-een-oppervlak PR-5: none of the 18 deleted VNX_* switches is read in scripts/ or vnx_cli/."""
 from __future__ import annotations
 
 import ast
@@ -24,7 +24,7 @@ _READ_METHODS = {"get", "setdefault", "pop"}
 
 
 def _tracked(*suffixes: str) -> list[Path]:
-    out = subprocess.run(["git", "ls-files", "scripts", "vnx_cli", "dashboard", "bin"],
+    out = subprocess.run(["git", "ls-files", "scripts", "vnx_cli", "bin"],
                          cwd=REPO, check=True, capture_output=True, text=True).stdout.splitlines()
     return [REPO / p for p in out if p.endswith(suffixes) and (REPO / p).is_file()]
 

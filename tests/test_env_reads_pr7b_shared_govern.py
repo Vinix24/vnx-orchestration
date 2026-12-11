@@ -1,6 +1,6 @@
 """PR-7b-b2 (config-een-oppervlak): VNX_SHARED_GOVERN is deleted.
 
-A text scan over ``scripts/``, ``vnx_cli/``, ``dashboard/`` and ``bin/`` (Python and bash alike) finds
+A text scan over ``scripts/``, ``vnx_cli/`` and ``bin/`` (Python and bash alike) finds
 zero occurrences of each name. Code, comments and docstrings count: a name that is still written
 down is a name someone can still believe in.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 VNX_ROOT = Path(__file__).resolve().parent.parent
-SCAN_DIRS = ("scripts", "vnx_cli", "dashboard", "bin")
+SCAN_DIRS = ("scripts", "vnx_cli", "bin")
 SUFFIXES = {".py", ".sh", ""}
 
 DELETED_NAMES = ("VNX_SHARED_GOVERN",)

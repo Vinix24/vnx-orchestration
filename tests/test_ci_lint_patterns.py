@@ -184,7 +184,7 @@ _REPO = Path(__file__).resolve().parent.parent
 
 
 def test_full_scan_repo_clean():
-    # The real default full-scan (scripts/ + dashboard/) must be finding-free.
+    # The real default full-scan (scripts/) must be finding-free.
     # Fails the moment anyone reintroduces a silent-except or drops a marker.
     assert lint.main([]) == 0
 

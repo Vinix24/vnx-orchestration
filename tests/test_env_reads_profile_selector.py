@@ -1,4 +1,4 @@
-"""No read of VNX_PROFILE_SELECTOR is left in scripts/, vnx_cli/ or dashboard/ (ADR-087)."""
+"""No read of VNX_PROFILE_SELECTOR is left in scripts/ or vnx_cli/ (ADR-087)."""
 from __future__ import annotations
 
 import ast
@@ -12,7 +12,7 @@ NAME = "VNX_PROFILE_SELECTOR"
 
 
 def _files(pattern):
-    return [p for d in ("scripts", "vnx_cli", "dashboard") for p in (ROOT / d).rglob(pattern) if "__pycache__" not in p.parts]
+    return [p for d in ("scripts", "vnx_cli") for p in (ROOT / d).rglob(pattern) if "__pycache__" not in p.parts]
 
 
 def _str(node):

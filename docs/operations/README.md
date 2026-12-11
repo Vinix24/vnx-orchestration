@@ -44,8 +44,8 @@
 - Migration rollback runbook (Wave 2a rollback chain, migrations 0010+): `migration-rollback-runbook.md`
 - Legacy XDG store migration (copy a pre-#1437 store into `~/.vnx-data/<project_id>` with `vnx migrate --relocate-legacy`): `LEGACY-XDG-STORE-MIGRATION.md`
 
-> **Note**: `MONITORING_GUIDE.md` was retired. Runtime monitoring is now available
-> via the dashboard server (`dashboard/serve_dashboard.py`) at `/api/health`.
+> **Note**: `MONITORING_GUIDE.md` was retired. Runtime health is available through
+> `scripts/health_check.py` and `vnx subsystems`.
 > `MULTI_MODEL_GUIDE.md`, `AUTONOMOUS_PRODUCTION_GUIDE.md`, and `RECEIPT_PROCESSING_FLOW.md`
 > were archived 2026-09-27 (docs-verversing sweep) — see `../_archive/ARCHIVED_MANIFEST.md`.
 

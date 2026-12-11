@@ -30,7 +30,7 @@ EXIT_OK = 0
 EXIT_UNKNOWN_KEY = 2
 EXIT_UNREADABLE = 3
 EXIT_REFUSED = 4
-ACTOR = "operator"  # the operator user, as dashboard/api_config.py records a write without an actor
+ACTOR = "operator"  # the operator user: set/unset run from the operator's own shell
 
 
 def _strict_resolver(state_dir: Path) -> cr.DbResolver:

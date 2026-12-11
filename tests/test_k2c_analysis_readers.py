@@ -20,7 +20,6 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -28,7 +27,6 @@ _REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO))
 sys.path.insert(0, str(_REPO / "scripts"))
 sys.path.insert(0, str(_REPO / "scripts" / "lib"))
-sys.path.insert(0, str(_REPO / "dashboard"))
 
 
 DISPATCH_ID = "20260101-test-dispatch"
@@ -775,36 +773,3 @@ def test_link_sessions_end_line_without_end_state_is_never_a_success(tmp_path, g
     linked, status = _linked_outcome(tmp_path, garbage())
     assert linked == 1
     assert status != "success"
-
-
-# ---------------------------------------------------------------------------
-# dashboard/api_token_stats.py — the receipts feed
-# ---------------------------------------------------------------------------
-
-def _feed_types(tmp_path: Path, monkeypatch, record: dict) -> list[str]:
-    import api_token_stats
-
-    ledger = _write_ledger(tmp_path / "t0_receipts.ndjson", [record])
-    monkeypatch.setattr(api_token_stats, "_sd",
-                        lambda: SimpleNamespace(RECEIPTS_PATH=ledger))
-    return [event["type"] for event in api_token_stats._parse_receipts_events(limit=10)]
-
-
-def test_token_stats_feed_legacy_and_end_line_look_the_same(tmp_path, monkeypatch):
-    legacy = _feed_types(tmp_path / "legacy", monkeypatch, _legacy_line(gate="codex_gate"))
-    v3 = _feed_types(tmp_path / "v3", monkeypatch, _end_line(gate="codex_gate"))
-
-    assert v3 == legacy == ["gate_passed"]
-
-
-def test_token_stats_feed_failed_end_line_is_a_failed_gate(tmp_path, monkeypatch):
-    types = _feed_types(tmp_path, monkeypatch, _end_line("failed", status="success",
-                                                         gate="codex_gate"))
-    assert types == ["gate_failed"]
-
-
-@pytest.mark.parametrize("garbage", _NO_GOVERNED_OUTCOME)
-def test_token_stats_feed_end_line_without_end_state_is_never_a_pass(
-        tmp_path, monkeypatch, garbage):
-    types = _feed_types(tmp_path, monkeypatch, garbage(gate="codex_gate"))
-    assert "gate_passed" not in types

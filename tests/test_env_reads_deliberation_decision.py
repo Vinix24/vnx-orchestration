@@ -22,7 +22,7 @@ NAMES = [
 
 def test_no_tracked_source_names_a_deleted_variable():
     proc = subprocess.run(
-        ["git", "grep", "-nwE", "|".join(NAMES), "--", "scripts", "vnx_cli", "dashboard", "bin", "hooks"],
+        ["git", "grep", "-nwE", "|".join(NAMES), "--", "scripts", "vnx_cli", "bin", "hooks"],
         cwd=REPO_ROOT, capture_output=True, text=True,
     )
     assert proc.returncode == 1, f"unexpected git grep result ({proc.returncode}): {proc.stdout}{proc.stderr}"

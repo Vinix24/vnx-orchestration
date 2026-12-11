@@ -3,8 +3,6 @@
 Cases:
   A — vnx suggest review --weekly aggregates by target file correctly
   B — vnx insights surfaces F57 dispatch parameter data
-  C — /api/operator/recommendations dashboard endpoint returns JSON
-  D — empty t0_recommendations.json → graceful empty response
 """
 
 from __future__ import annotations
@@ -22,9 +20,7 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPTS_DIR = _REPO_ROOT / "scripts"
 _LIB_DIR = _SCRIPTS_DIR / "lib"
-_DASHBOARD_DIR = _REPO_ROOT / "dashboard"
-
-for _p in (_SCRIPTS_DIR, _LIB_DIR, _DASHBOARD_DIR):
+for _p in (_SCRIPTS_DIR, _LIB_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -235,114 +231,3 @@ class TestVnxInsights:
         assert "parameter_insights" in parsed
         assert "context_load_signals" in parsed
         assert "behavioral" in parsed
-
-
-# ---------------------------------------------------------------------------
-# Case C: dashboard endpoint returns JSON
-# ---------------------------------------------------------------------------
-
-class TestDashboardRecommendationsEndpoint:
-    """GET /api/operator/recommendations returns structured JSON."""
-
-    def test_returns_recommendations_with_counts(self, tmp_path, monkeypatch):
-        import api_recommendations as mod
-
-        recs_file = tmp_path / "t0_recommendations.json"
-        recs_file.write_text(
-            json.dumps({
-                "timestamp": "2026-04-30T10:00:00",
-                "engine_version": "1.1.0",
-                "recommendations": [
-                    {"trigger": "task_success", "action": "create_dispatch", "priority": "P1"},
-                    {"trigger": "task_failure", "action": "create_dispatch", "priority": "P0"},
-                    {"trigger": "pr_ready", "action": "start_next_pr", "priority": "P1"},
-                ],
-                "active_conflicts": {},
-            }),
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(mod, "RECOMMENDATIONS_FILE", recs_file)
-
-        result = mod.get_operator_recommendations()
-
-        assert result["total"] == 3
-        assert result["total_p0"] == 1
-        assert result["total_p1"] == 2
-        assert result["total_p2"] == 0
-        assert result["engine_version"] == "1.1.0"
-        assert isinstance(result["recommendations"], list)
-        assert len(result["recommendations"]) == 3
-
-    def test_returns_counts_by_priority(self, tmp_path, monkeypatch):
-        import api_recommendations as mod
-
-        recs_file = tmp_path / "t0_recommendations.json"
-        recs_file.write_text(
-            json.dumps({
-                "recommendations": [
-                    {"priority": "P0"},
-                    {"priority": "P0"},
-                    {"priority": "P2"},
-                ],
-                "active_conflicts": {"config.yaml": ["d1"]},
-            }),
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(mod, "RECOMMENDATIONS_FILE", recs_file)
-
-        result = mod.get_operator_recommendations()
-
-        assert result["total_p0"] == 2
-        assert result["total_p2"] == 1
-        assert result["active_conflicts"] == {"config.yaml": ["d1"]}
-
-
-# ---------------------------------------------------------------------------
-# Case D: empty / missing t0_recommendations → graceful empty response
-# ---------------------------------------------------------------------------
-
-class TestEmptyRecommendationsGraceful:
-    """Absent or broken recommendations file returns a safe empty response."""
-
-    def test_missing_file_returns_empty(self, tmp_path, monkeypatch):
-        import api_recommendations as mod
-
-        monkeypatch.setattr(mod, "RECOMMENDATIONS_FILE", tmp_path / "nonexistent.json")
-
-        result = mod.get_operator_recommendations()
-
-        assert result["total"] == 0
-        assert result["recommendations"] == []
-        assert result["active_conflicts"] == {}
-        assert result["timestamp"] is None
-        assert "error" not in result
-
-    def test_malformed_json_returns_error_key(self, tmp_path, monkeypatch):
-        import api_recommendations as mod
-
-        recs_file = tmp_path / "t0_recommendations.json"
-        recs_file.write_text("{broken json", encoding="utf-8")
-        monkeypatch.setattr(mod, "RECOMMENDATIONS_FILE", recs_file)
-
-        result = mod.get_operator_recommendations()
-
-        assert result["total"] == 0
-        assert result["recommendations"] == []
-        assert result.get("error") == "parse_error"
-
-    def test_empty_recommendations_list(self, tmp_path, monkeypatch):
-        import api_recommendations as mod
-
-        recs_file = tmp_path / "t0_recommendations.json"
-        recs_file.write_text(
-            json.dumps({"recommendations": [], "active_conflicts": {}, "timestamp": "2026-04-30"}),
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(mod, "RECOMMENDATIONS_FILE", recs_file)
-
-        result = mod.get_operator_recommendations()
-
-        assert result["total"] == 0
-        assert result["total_p0"] == 0
-        assert result["recommendations"] == []
-        assert "error" not in result

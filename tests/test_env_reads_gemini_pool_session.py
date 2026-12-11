@@ -32,7 +32,7 @@ def _bash_reads(path: Path) -> list[tuple[str, int]]:
 
 
 def test_deleted_names_have_zero_reads():
-    files = [p for root in ("scripts", "vnx_cli", "dashboard") for p in sorted((REPO / root).rglob("*"))]
+    files = [p for root in ("scripts", "vnx_cli") for p in sorted((REPO / root).rglob("*"))]
     files += [REPO / "bin/vnx"]
     found = []
     for p in files:

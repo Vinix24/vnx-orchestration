@@ -148,7 +148,7 @@ def test_components_without_reader_flags_a_synthetic_orphan() -> None:
 
 def test_a_single_generic_reader_covers_every_name_including_future_ones() -> None:
     fake_register = (
-        brr.ReaderSpec(component=None, source_file="dashboard/api_health.py", line=96, kind="generic"),
+        brr.ReaderSpec(component=None, source_file="scripts/build_t0_state.py", line=96, kind="generic"),
     )
     orphans = brr.components_without_reader(("a", "b", "never_registered_yet"), fake_register)
     assert orphans == ()
@@ -161,12 +161,12 @@ def test_no_readers_at_all_flags_every_name() -> None:
 
 def test_readers_for_component_includes_generic_and_matching_specific() -> None:
     register = (
-        brr.ReaderSpec(component=None, source_file="dashboard/api_health.py", line=1, kind="generic"),
+        brr.ReaderSpec(component=None, source_file="scripts/build_t0_state.py", line=1, kind="generic"),
         brr.ReaderSpec(component="x", source_file="hooks/fake.sh", line=2, kind="specific"),
         brr.ReaderSpec(component="y", source_file="hooks/other.sh", line=3, kind="specific"),
     )
     readers = brr.readers_for_component("x", register)
-    assert {r.source_file for r in readers} == {"dashboard/api_health.py", "hooks/fake.sh"}
+    assert {r.source_file for r in readers} == {"scripts/build_t0_state.py", "hooks/fake.sh"}
 
 
 # ---------------------------------------------------------------------------
@@ -200,8 +200,7 @@ def test_check_coverage_is_clean_when_a_generic_reader_exists(monkeypatch: pytes
 
 
 def test_real_tree_has_a_generic_reader_covering_every_ast_registered_beacon() -> None:
-    """Measured 2026-09-09: dashboard/api_health.py and
-    scripts/build_t0_state.py both already call
+    """scripts/build_t0_state.py calls
     beacon_summary(data_dir, expected=expected_component_names()) -- a
     generic reader that covers every beacon_register.py-derived name,
     present or not. This is what makes ALL of them mechanically covered

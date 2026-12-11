@@ -1,7 +1,7 @@
 """No read of VNX_T0_ROTATION is left in the code (ADR-087).
 
 The switch is deleted with the no-op Stop hook ``session_stop_rotation.py`` it gated.
-A scan over the Python of ``scripts/``, ``vnx_cli/`` and ``dashboard/`` and over the bash
+A scan over the Python of ``scripts/`` and ``vnx_cli/`` and over the bash
 of ``scripts/`` and ``.claude/settings.json`` finds no read: ``os.environ.get/[...]/
 setdefault/pop``, ``os.getenv``, ``in os.environ``, the ``from os import environ/getenv``
 forms, and a ``$VAR`` / ``${VAR...}`` expansion.
@@ -16,7 +16,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "VNX_T0_ROTATION"
-PY_DIRS = ("scripts", "vnx_cli", "dashboard")
+PY_DIRS = ("scripts", "vnx_cli")
 _SKIP_PARTS = {"__pycache__", "node_modules", ".venv"}
 
 

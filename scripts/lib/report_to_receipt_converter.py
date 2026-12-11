@@ -2398,7 +2398,7 @@ def _write_scan_heartbeat(state_dir: Path, stats: ScanStats) -> None:
     cleanup_worker_exit.py all use for their own heartbeats
     (scripts/lib/health_beacon.py), auto-discovered by
     health_beacon.all_beacons() / beacon_summary() (consumed by
-    scripts/health_check.py, dashboard/api_health.py, vnx_cli subsystems).
+    scripts/health_check.py, vnx_cli subsystems).
     Reusing this channel means no new monitoring surface is invented (OI-998).
 
     ``state_dir`` here is $VNX_STATE_DIR (<data_root>/state — it holds

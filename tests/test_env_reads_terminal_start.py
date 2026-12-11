@@ -24,7 +24,7 @@ START_FILES = (
     "scripts/lib/vnx_start_runtime.py", "scripts/commands/start.sh",
     "scripts/commands/resume.sh", "scripts/vnx_supervisor_simple.sh",
 )
-ROOTS = ("scripts", "vnx_cli", "dashboard")
+ROOTS = ("scripts", "vnx_cli")
 BASH_FILES = (
     "bin/vnx", "scripts/commands/start.sh", "scripts/commands/resume.sh",
     "scripts/queue_auto_accept.sh", "scripts/vnx_supervisor_simple.sh",

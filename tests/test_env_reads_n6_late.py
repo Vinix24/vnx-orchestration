@@ -21,7 +21,7 @@ DELETED_NAMES = ("VNX_POOL_LEASE_HEARTBEAT_SECONDS", *AGENTIC, "VNX_LEARNING_LOO
 
 
 def _files():
-    for d in ("scripts", "vnx_cli", "dashboard", "bin"):
+    for d in ("scripts", "vnx_cli", "bin"):
         for p in sorted((VNX_ROOT / d).rglob("*")) if (VNX_ROOT / d).is_dir() else ():
             if p.is_file() and p.suffix in {".py", ".sh", ""} and "__pycache__" not in p.parts:
                 yield p

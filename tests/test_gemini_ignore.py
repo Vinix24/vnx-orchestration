@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""OI-1154 regression: .geminiignore must not exclude dashboard source files.
+"""OI-1154 regression: .geminiignore excludes build artifacts, never source trees.
 
 Background: The Gemini CLI uses .geminiignore (gitignore-format) to filter
-files it includes in review context. A broad 'dashboard/' or 'dashboard/**'
-pattern causes dashboard PRs to produce empty review prompts.
+files it includes in review context. A broad pattern over a source directory
+produces empty review prompts for PRs that touch it.
 
 Fix: .geminiignore at repo root must only exclude build artifacts
-(node_modules/, .next/, dist/, etc.), never whole dashboard/ source trees.
+(node_modules/, .next/, dist/, etc.), never whole source trees.
 """
 
 from __future__ import annotations
@@ -21,19 +21,14 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GEMINIIGNORE = REPO_ROOT / ".geminiignore"
 
-DASHBOARD_SOURCE_FILES = [
-    "dashboard/api_operator.py",
-    "dashboard/api_intelligence.py",
-    "dashboard/serve_dashboard.py",
-    "dashboard/api_health.py",
-    "dashboard/index.html",
-]
+SOURCE_DIRS = ["scripts", "vnx_cli", "tests", "hooks", "bin"]
 
-DASHBOARD_BUILD_DIRS_EXCLUDED = [
-    "dashboard/node_modules",
-    "dashboard/.next",
-    "dashboard/dist",
-    "dashboard/build",
+BUILD_DIRS_EXCLUDED = [
+    "node_modules",
+    "web/node_modules",
+    "web/.next",
+    "web/dist",
+    "web/build",
 ]
 
 
@@ -49,7 +44,7 @@ class TestGeminiIgnoreExists:
 
 
 class TestGeminiIgnoreContent:
-    """Parse .geminiignore and assert no whole-directory dashboard exclusions."""
+    """Parse .geminiignore and assert no whole-directory source exclusions."""
 
     def _non_comment_lines(self) -> list[str]:
         content = GEMINIIGNORE.read_text(encoding="utf-8")
@@ -59,19 +54,19 @@ class TestGeminiIgnoreContent:
             if ln.strip() and not ln.strip().startswith("#")
         ]
 
-    def test_dashboard_source_dir_not_globally_excluded(self):
+    def test_source_dirs_not_globally_excluded(self):
         lines = self._non_comment_lines()
-        # Patterns that would exclude ALL dashboard source files
-        forbidden = {"dashboard/", "dashboard/**", "dashboard/*", "/dashboard/"}
+        forbidden = {f"{d}{suffix}" for d in SOURCE_DIRS for suffix in ("/", "/**", "/*")}
+        forbidden |= {f"/{d}/" for d in SOURCE_DIRS}
         offending = [ln for ln in lines if ln in forbidden]
         assert not offending, (
-            f".geminiignore must not globally exclude dashboard source: {offending}. "
-            "Only exclude build artifacts like dashboard/node_modules/."
+            f".geminiignore must not globally exclude source: {offending}. "
+            "Only exclude build artifacts like node_modules/."
         )
 
     def test_known_build_artifact_dirs_excluded(self):
         content = GEMINIIGNORE.read_text(encoding="utf-8")
-        for artifact in ("dashboard/node_modules/", "node_modules/"):
+        for artifact in ("node_modules/", ".next/", "dist/", "build/"):
             assert artifact in content, (
                 f"Expected {artifact!r} to be excluded in .geminiignore "
                 "(build artifacts should not appear in Gemini review context)"
@@ -79,11 +74,11 @@ class TestGeminiIgnoreContent:
 
 
 class TestGeminiIgnoreViaGitLsFiles:
-    """Functional: git ls-files --exclude-from must NOT exclude dashboard sources."""
+    """Functional: git ls-files --exclude-from must NOT exclude source files."""
 
-    @pytest.mark.parametrize("rel_path", DASHBOARD_SOURCE_FILES)
-    def test_dashboard_source_not_excluded(self, tmp_path, rel_path):
-        """A simulated dashboard source file must not be excluded by .geminiignore."""
+    @pytest.mark.parametrize("rel_path", [f"{d}/example.py" for d in SOURCE_DIRS])
+    def test_source_not_excluded(self, tmp_path, rel_path):
+        """A simulated source file must not be excluded by .geminiignore."""
         # Create a temp git repo so git ls-files works correctly
         result = subprocess.run(
             ["git", "init", str(tmp_path)],
@@ -92,7 +87,7 @@ class TestGeminiIgnoreViaGitLsFiles:
         if result.returncode != 0:
             pytest.skip("git init failed — git unavailable in test environment")
 
-        # Place an untracked file at the dashboard source path inside the temp repo
+        # Place an untracked file at the source path inside the temp repo
         file_path = tmp_path / rel_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text("# placeholder\n")
@@ -113,11 +108,11 @@ class TestGeminiIgnoreViaGitLsFiles:
 
         # If the file appears in output, it IS being excluded (bad)
         assert str(file_path) not in result.stdout and rel_path not in result.stdout, (
-            f"Dashboard source file {rel_path!r} is excluded by .geminiignore. "
-            "Fix: remove any broad dashboard/ pattern from .geminiignore."
+            f"Source file {rel_path!r} is excluded by .geminiignore. "
+            "Fix: remove the broad pattern that matches it from .geminiignore."
         )
 
-    @pytest.mark.parametrize("build_dir", DASHBOARD_BUILD_DIRS_EXCLUDED)
+    @pytest.mark.parametrize("build_dir", BUILD_DIRS_EXCLUDED)
     def test_build_artifact_is_excluded(self, tmp_path, build_dir):
         """Build artifact directories SHOULD be excluded by .geminiignore."""
         result = subprocess.run(

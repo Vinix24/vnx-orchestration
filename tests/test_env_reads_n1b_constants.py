@@ -1,7 +1,7 @@
 """config-een-oppervlak N1b: 8 deleted names, constants and always-on behaviour.
 
-The deleted names have zero string-literal reads left in scripts/, vnx_cli/ and
-dashboard/. With the old value exported, the code behaves as it does with nothing set.
+The deleted names have zero string-literal reads left in scripts/ and vnx_cli/.
+With the old value exported, the code behaves as it does with nothing set.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ DELETED = (
 def _literal_reads():
     """{name: [file:line]} for every string literal equal to a DELETED name."""
     hits = {name: [] for name in DELETED}
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in sorted((ROOT / top).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):

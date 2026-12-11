@@ -14,9 +14,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
-sys.path.insert(0, str(REPO / "dashboard"))
 
-import api_config as ac  # noqa: E402
 import config_registry as cr  # noqa: E402
 import config_store_db as cs  # noqa: E402
 
@@ -75,21 +73,6 @@ def test_allowed_values_exact_match(conn):
     cs.set_config(conn, PID, FREE_KEY, "Whatever 123", actor="op")  # no allowed_values: as today
     assert cs.read_config(conn, PID, ENUM_KEY) == "enforced"
     assert cs.read_config(conn, PID, FREE_KEY) == "Whatever 123"
-
-
-def test_dashboard_maps_global_to_403_and_enum_to_400(tmp_path):
-    db_path = tmp_path / "runtime_coordination.db"
-    sqlite3.connect(db_path).close()
-    ac._wire_resolver(tmp_path)
-    try:
-        res, status = ac.operator_post_config_set({"key": GLOBAL_KEY, "value": "x"}, project_id=PID, db_path=db_path)
-        assert status == 403 and "global key" in res["message"]
-        res, status = ac.operator_post_config_set({"key": ENUM_KEY, "value": "loose"}, project_id=PID, db_path=db_path)
-        assert status == 400 and "loose" in res["message"]
-    finally:
-        cr.set_db_resolver(None)
-    with closing(sqlite3.connect(db_path)) as c:
-        assert _rows(c, "project_config") == [] and _rows(c, "project_config_audit") == []
 
 
 def test_set_reason_is_stored_and_empty_value_is_a_set(conn):

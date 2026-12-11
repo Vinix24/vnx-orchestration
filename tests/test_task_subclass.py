@@ -59,7 +59,7 @@ class TestInferTaskSubclass(unittest.TestCase):
         self.assertEqual(result, "coding_sql")
 
     def test_ui_html_path(self):
-        result = infer_task_subclass(None, ["dashboard/index.html"], None)
+        result = infer_task_subclass(None, ["dashboard/page.html"], None)
         self.assertEqual(result, "coding_ui")
 
     def test_ui_tsx_path(self):
@@ -127,7 +127,7 @@ class TestResolveTaskClassWithPaths(unittest.TestCase):
         self.assertEqual(result, "coding_sql")
 
     def test_infers_ui_from_paths(self):
-        result = resolve_task_class(None, "backend-developer", ["dashboard/index.html"], None)
+        result = resolve_task_class(None, "backend-developer", ["dashboard/page.html"], None)
         self.assertEqual(result, "coding_ui")
 
     def test_no_paths_returns_base_class(self):

@@ -405,7 +405,7 @@ class GovernanceEnforcer:
     def effective_summary(self) -> Dict[str, Any]:
         """Public read-only summary: active mode + highest configured check level.
 
-        Used by the cockpit (dashboard/api_subsystems.py, OI-1385) to report the REAL
+        Built for the cockpit (OI-1385) to report the REAL
         governance-enforcement-stack afdwingniveau read from this loaded config, instead of a
         static registry bool that has no read-site of its own
         (docs/_archive/core/framework-status-audit-and-cockpit_PRD.md:89, archived). ``max_level`` is 0 when no

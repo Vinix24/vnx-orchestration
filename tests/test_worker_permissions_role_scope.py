@@ -115,7 +115,7 @@ class TestQualityEngineerRoleScope:
             "scripts/lib/worker_permissions.py",
             "scripts/lib/dispatch_govern.py",
             "vnx_cli/main.py",
-            "dashboard/index.html",
+            "dashboard/page.html",
             "docs/x.md",
         ):
             assert match_file_write_scope(path, p, None) is False, path

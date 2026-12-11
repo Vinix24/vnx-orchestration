@@ -244,7 +244,7 @@ to a landed commit, 364 had no linkable commit:
   because the role scope is the layer that becomes hard when the flip is on.
   110 of those 139 declared no `dispatch_paths` at all, so the role scope is
   their entire boundary (e.g. `backend-developer` — `scripts/**`, `tests/**`,
-  `dashboard/**` — writing `vnx_cli/`, `docs/`, `schemas/`, `templates/`,
+  `dashboard/**`, the last a directory removed in opruimronde O1b — writing `vnx_cli/`, `docs/`, `schemas/`, `templates/`,
   `hooks/`, `configs/`, `bin/`, `CHANGELOG.md`, `VERSION`, `pyproject.toml`,
   `.github/`, `.vnx/`).
 - **Dispatch-scope compliance** (the 58 dispatches that declared write-granting

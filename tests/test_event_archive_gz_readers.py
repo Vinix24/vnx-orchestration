@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
 """OI-1944 C1: every archive reader opens ``.ndjson.gz``; footprint probe thresholds.
 
-G1-G5 drive readers that exist at the base commit; P1-P2 drive the subsystem
+G4-G5 drive the event_analyzer and backfill readers; P1-P2 drive the subsystem
 aggregator. The helper tests at the bottom cover the new archive helper surface.
 """
 
 import gzip
-import io
 import json
 import os
 import sys
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
-import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "dashboard"))
 
 DAY = 86400
 
@@ -48,138 +44,6 @@ def _write_gz(path: Path, events: list) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wb") as fh:
         fh.write(_ndjson(events))
-
-
-def _handler():
-    handler = MagicMock()
-    handler.wfile = io.BytesIO()
-    return handler
-
-
-def _body(handler):
-    return json.loads(handler.wfile.getvalue())
-
-
-def _status(handler) -> int:
-    return int(handler.send_response.call_args[0][0])
-
-
-@pytest.fixture
-def stream(tmp_path, monkeypatch):
-    import api_agent_stream as mod
-    from event_store import EventStore
-
-    store = EventStore(events_dir=tmp_path / "events")
-    monkeypatch.setattr(mod, "_store", store)
-    return mod, store
-
-
-# --------------------------------------------------------------------------
-# G1 / G2 / G5: dashboard agent-stream
-# --------------------------------------------------------------------------
-
-def test_g1_agent_stream_list_shows_gz_only_archive(stream):
-    mod, store = stream
-    _write_gz(store.archive_dir("T1") / "x.ndjson.gz", _events("gz"))
-
-    handler = _handler()
-    mod.handle_agent_stream_archive_list(handler, "T1")
-
-    entries = _body(handler)
-    assert [e["dispatch_id"] for e in entries] == ["x"]
-    assert entries[0]["file_size"] > 0
-
-
-def test_g2_agent_stream_archive_serves_gz_events(stream):
-    mod, store = stream
-    _write_gz(store.archive_dir("T1") / "x.ndjson.gz", _events("gz"))
-
-    handler = _handler()
-    mod.handle_agent_stream_archive(handler, "T1", "x")
-
-    assert _status(handler) == 200
-    assert [e["type"] for e in _body(handler)] == ["init", "tool_use", "tool_result"]
-
-
-def test_g5_agent_stream_plain_wins_over_gz(stream):
-    mod, store = stream
-    _write_plain(store.archive_dir("T1") / "x.ndjson", _events("plain"))
-    _write_gz(store.archive_dir("T1") / "x.ndjson.gz", _events("gz"))
-
-    handler = _handler()
-    mod.handle_agent_stream_archive(handler, "T1", "x")
-    assert _body(handler)[0]["data"]["tag"] == "plain"
-
-    listing = _handler()
-    mod.handle_agent_stream_archive_list(listing, "T1")
-    assert [e["dispatch_id"] for e in _body(listing)] == ["x"]
-
-
-def test_agent_stream_archive_missing_is_404(stream):
-    mod, store = stream
-    handler = _handler()
-    mod.handle_agent_stream_archive(handler, "T1", "nope")
-    assert _status(handler) == 404
-
-
-def test_agent_stream_corrupt_gz_is_500_not_crash(stream):
-    mod, store = stream
-    bad = store.archive_dir("T1") / "x.ndjson.gz"
-    bad.parent.mkdir(parents=True)
-    bad.write_bytes(b"not a gzip stream")
-
-    handler = _handler()
-    mod.handle_agent_stream_archive(handler, "T1", "x")
-
-    assert _status(handler) == 500
-
-
-# --------------------------------------------------------------------------
-# G3 / G5: dashboard dispatch events
-# --------------------------------------------------------------------------
-
-def _sd(tmp_path: Path):
-    sd = MagicMock()
-    sd.VNX_DATA_DIR = tmp_path
-    return sd
-
-
-def test_g3_dispatch_events_serves_gz_archive(tmp_path):
-    import api_intelligence
-
-    _write_gz(tmp_path / "events" / "archive" / "T1" / "x.ndjson.gz", _events("gz"))
-
-    with patch.object(api_intelligence, "_sd", return_value=_sd(tmp_path)):
-        payload, status = api_intelligence._dispatch_get_events("x")
-
-    assert status == 200
-    assert payload["dispatch_id"] == "x"
-    assert any(e.get("tool_name") == "Read" for e in payload["events"])
-
-
-def test_g5_dispatch_events_plain_wins_over_gz(tmp_path):
-    import api_intelligence
-
-    arch = tmp_path / "events" / "archive" / "T1"
-    plain = _events("plain")
-    plain[1]["data"]["name"] = "Edit"
-    _write_plain(arch / "x.ndjson", plain)
-    _write_gz(arch / "x.ndjson.gz", _events("gz"))
-
-    with patch.object(api_intelligence, "_sd", return_value=_sd(tmp_path)):
-        payload, status = api_intelligence._dispatch_get_events("x")
-
-    assert status == 200
-    assert [e["tool_name"] for e in payload["events"] if e["type"] == "tool_use"] == ["Edit"]
-
-
-def test_dispatch_events_unknown_is_404(tmp_path):
-    import api_intelligence
-
-    (tmp_path / "events" / "archive").mkdir(parents=True)
-    with patch.object(api_intelligence, "_sd", return_value=_sd(tmp_path)):
-        _, status = api_intelligence._dispatch_get_events("nope")
-    assert status == 404
 
 
 # --------------------------------------------------------------------------

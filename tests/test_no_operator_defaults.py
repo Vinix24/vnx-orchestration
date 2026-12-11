@@ -3,7 +3,7 @@
 Every finding in scope has a row in tests/fixtures/operator_names/findings.tsv with the
 same (path, name, fingerprint) and count. The allowance is built in memory from that table only.
 ``vnx-dev`` counts quoted and bare (AG-G3), which includes ``DEFAULT 'vnx-dev'``; the scope covers
-``dashboard/``, ``configs/``, the two installers and ``CODEOWNERS``; ``migration_linter.py``
+``configs/``, the two installers and ``CODEOWNERS``; ``migration_linter.py``
 runs on this matcher and this table.
 """
 import copy
@@ -270,8 +270,8 @@ def test_ag2a1_packaged_worker_default_remains_in_scope(tmp_path):
     assert len(problems) == 1 and problems[0].startswith(f"NEW {rel} {DEV} ")
 
 
-@pytest.mark.parametrize("rel", ["dashboard/app.js", "dashboard/api/x.py", "configs/panel.yaml"])
-def test_new_file_with_a_quoted_vnx_dev_under_dashboard_or_configs_is_red(tmp_path, rel):
+@pytest.mark.parametrize("rel", ["configs/app.js", "configs/api/x.py", "configs/panel.yaml"])
+def test_new_file_with_a_quoted_vnx_dev_under_configs_is_red(tmp_path, rel):
     problems = _new_file_verdict(tmp_path, rel, f'project: "{DEV}"\n')
     assert len(problems) == 1 and problems[0].startswith(f"NEW {rel} {DEV} ")
 
@@ -294,7 +294,7 @@ def test_claude_prefixed_name_is_one_finding_not_two(tmp_path):
 
 
 def test_extra_names_are_case_sensitive_and_markdown_stays_out(tmp_path):
-    repo = _repo(tmp_path, {"dashboard/a.js": f"// {VINCENT.upper()} {SALES.title()}\n", "configs/n.md": VINCENT + "\n"})
+    repo = _repo(tmp_path, {"configs/a.js": f"// {VINCENT.upper()} {SALES.title()}\n", "configs/n.md": VINCENT + "\n"})
     assert on.scan(repo) == {}
 
 
@@ -304,8 +304,8 @@ def test_files_outside_the_scope_stay_out(tmp_path):
 
 
 def test_an_unreadable_scope_file_fails_loudly(tmp_path):
-    repo = _repo(tmp_path, {"dashboard/a.js": "x\n"})
-    (repo / "dashboard/a.js").unlink()
+    repo = _repo(tmp_path, {"configs/a.js": "x\n"})
+    (repo / "configs/a.js").unlink()
     with pytest.raises(FileNotFoundError):
         on.scan(repo)
 

@@ -1,6 +1,6 @@
 """N5 (config-een-oppervlak): the merge-gate, tenant-filter, constraint-scan and process-owner names are deleted.
 
-A text scan over ``scripts/``, ``vnx_cli/``, ``dashboard/`` and ``bin/`` (Python and bash alike) finds
+A text scan over ``scripts/``, ``vnx_cli/`` and ``bin/`` (Python and bash alike) finds
 zero occurrences of each name. Code, comments and docstrings count: a name that is still written
 down is a name someone can still believe in.
 
@@ -23,7 +23,7 @@ import actor_class
 import merge_preflight_ci_check as mpci
 import project_scope
 
-SCAN_DIRS = ("scripts", "vnx_cli", "dashboard", "bin")
+SCAN_DIRS = ("scripts", "vnx_cli", "bin")
 SUFFIXES = {".py", ".sh", ""}
 
 DELETED_NAMES = (

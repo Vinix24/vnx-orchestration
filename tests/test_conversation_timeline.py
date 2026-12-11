@@ -23,10 +23,6 @@ SCRIPTS_LIB = str(Path(__file__).resolve().parent.parent / "scripts" / "lib")
 if SCRIPTS_LIB not in sys.path:
     sys.path.insert(0, SCRIPTS_LIB)
 
-DASHBOARD_DIR = str(Path(__file__).resolve().parent.parent / "dashboard")
-if DASHBOARD_DIR not in sys.path:
-    sys.path.insert(0, DASHBOARD_DIR)
-
 from conversation_read_model import (
     ConversationReadModel,
     ConversationSession,

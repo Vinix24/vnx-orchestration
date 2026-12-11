@@ -163,7 +163,7 @@ def test_zero_environment_reads():
     counts = dict.fromkeys((*DELETED, *(k for k, _ in READERS)), 0)
     modules = {"check_ci_slug_match.py", "worker_permissions.py", "trace_token_validator.py",
                "ndjson_hash_chain.py", "dispatch_govern.py"}
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in (ROOT / top).rglob("*.py"):
             tree = ast.parse(path.read_text())
             for key in counts:

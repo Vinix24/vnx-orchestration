@@ -396,8 +396,8 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "Resolved per project through config_runtime (VNX_OVERRIDE_REVIEW_ROUND_CAP > "
         "project_config row > VNX_REVIEW_ROUND_CAP > default); review_rounds.round_cap parses it "
         "as a positive integer and fails loud on an empty, zero, negative or non-integer value. "
-        "There is no vnx config verb: a non-default goes through dashboard/api_config.py or a "
-        "project_config row. Setting it high is the rollback without code.",
+        "A non-default goes through `vnx config set VNX_REVIEW_ROUND_CAP <n> --reason <why>`, "
+        "which writes the project_config row. Setting it high is the rollback without code.",
         subsystem="governance-enforcement-stack", status="LIVE"),
     # Track gate-profiel-per-project, P1: the project's gate weight. Read ONLY through
     # gate_profile.resolve (never as a bare string by a reader), which validates it
@@ -888,8 +888,7 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     # (the ledger/CLI generator) still picks a subsystem's displayed flag by
     # LAST-INSERTED dict order, a separate, older implementation from this
     # module's own ``canonical_flags()`` below (which correctly honors
-    # ``cockpit_canonical``; ``dashboard/api_subsystems.py`` already delegates to
-    # it, OI-1385). Making the ledger generator delegate too is the real fix,
+    # ``cockpit_canonical``, OI-1385). Making the ledger generator delegate too is the real fix,
     # but it is NOT done here: governance-enforcement-stack already has its own
     # pre-existing last-inserted-vs-cockpit_canonical mismatch (VNX_GOVERNANCE_ENFORCED
     # vs VNX_CI_GATE_REQUIRED) that predates this dispatch, and switching the
@@ -1046,7 +1045,7 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
     },
     "subsystem-cockpit": {
         "status": "COCKPIT",
-        "description": "SUBSYSTEMS.md + config_registry + vnx subsystems + dashboard tile.",
+        "description": "SUBSYSTEMS.md + config_registry + vnx subsystems.",
     },
     "effectiveness-probe-framework": {
         "status": "COCKPIT",

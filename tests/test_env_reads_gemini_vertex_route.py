@@ -31,7 +31,7 @@ DELETED_NAMES = (
 def test_no_tracked_source_names_a_deleted_variable():
     proc = subprocess.run(
         ["git", "grep", "-nwE", "|".join(DELETED_NAMES), "--",
-         "scripts", "vnx_cli", "dashboard", "bin", "hooks", "tests", ":!tests/test_env_reads_gemini_vertex_route.py"],
+         "scripts", "vnx_cli", "bin", "hooks", "tests", ":!tests/test_env_reads_gemini_vertex_route.py"],
         cwd=REPO_ROOT, capture_output=True, text=True,
     )
     # exit 1 = no match (the wanted outcome); 0 = a hit; anything else = grep itself failed.

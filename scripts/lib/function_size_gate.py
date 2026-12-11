@@ -13,7 +13,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 # Per-PR ratchet: a function may not cross this many executable lines.
 FUNCTION_SIZE_LIMIT = 70
-RATCHET_SCOPE_DIRS = ("scripts/", "vnx_cli/", "dashboard/")
+RATCHET_SCOPE_DIRS = ("scripts/", "vnx_cli/")
 
 _SHELL_FUNCTION_RE = re.compile(r"^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(\))?\s*\{\s*$")
 

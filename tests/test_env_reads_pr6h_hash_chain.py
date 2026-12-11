@@ -81,7 +81,7 @@ def test_explicit_store_never_reuses_ambient_store(store, tmp_path, monkeypatch,
 
 
 def test_retired_flag_has_no_environment_readers():
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in (ROOT / top).rglob("*.py"):
             assert python_reads(ast.parse(path.read_text()), "VNX_CHAIN_RECEIPTS") == 0, path
         for path in (ROOT / top).rglob("*.sh"):

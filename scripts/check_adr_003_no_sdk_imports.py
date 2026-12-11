@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ADR-003 enforcement: scan for forbidden Anthropic SDK imports.
 
-Scans scripts/, dashboard/, and tests/ for Python files that import the
+Scans scripts/ and tests/ for Python files that import the
 Anthropic Python SDK or Claude Agent SDK. Exits 1 if any violations found.
 
 Magic-comment opt-in: place the following comment on the line IMMEDIATELY
@@ -20,7 +20,7 @@ from pathlib import Path
 # Constants
 # ---------------------------------------------------------------------------
 
-SCAN_DIRS = ("scripts", "dashboard", "tests")
+SCAN_DIRS = ("scripts", "tests")
 
 # Forbidden imports per ADR-003 (no Anthropic SDK / Claude Agent SDK in VNX runtime).
 # Pattern catches:

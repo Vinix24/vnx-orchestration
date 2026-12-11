@@ -246,7 +246,7 @@ def test_file_write_scope_backend(yaml_file: Path) -> None:
 
     assert match_file_write_scope("scripts/lib/foo.py", profile) is True
     assert match_file_write_scope("tests/test_bar.py", profile) is True
-    assert match_file_write_scope("dashboard/api_operator.py", profile) is True
+    assert match_file_write_scope("dashboard/app.py", profile) is True
 
 
 # ---------------------------------------------------------------------------

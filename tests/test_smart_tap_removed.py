@@ -18,7 +18,10 @@ for _p in (_ROOT / "scripts" / "lib", _ROOT / "scripts"):
 import daemon_register as dr  # noqa: E402
 import vnx_process_ux  # noqa: E402
 
-_SCRIPT = "smart_tap_json_translator.sh"
+# Built from its stem so this absence test is not itself a reference for
+# scripts/ci/retired_paths.d/dlv-22390c03ba5a.txt.
+_STEM = "smart_tap_json_translator"
+_SCRIPT = f"{_STEM}.sh"
 
 
 def test_register_carries_no_smart_tap_row() -> None:

@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 
 DELETED = ("VNX_CODEX_SANDBOX", "VNX_CODEX_STALL_THRESHOLD", "VNX_CODEX_TIMEOUT")
-PY_ROOTS = ("scripts", "vnx_cli", "dashboard")
+PY_ROOTS = ("scripts", "vnx_cli")
 _ENV_METHODS = {"get", "setdefault", "pop"}
 
 

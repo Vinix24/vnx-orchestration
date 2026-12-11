@@ -3,22 +3,19 @@
 
 Quality gate: gate_pr4_governance_digest_certification
 - Daemon produces digest file from real signal sources
-- API serves digest with freshness tracking
 - Advisory-only enforcement in recommendations
-- Contract alignment (D-1..D-5 invariants)
-- End-to-end pipeline (daemon -> JSON -> API -> typed envelope)
+- Contract alignment (D-1..D-4 invariants)
+- End-to-end pipeline (daemon -> JSON)
 """
 
 from __future__ import annotations
 
 import importlib
 import json
-import os
 import sys
-import time
 import types
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -30,9 +27,7 @@ import pytest
 
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
 LIB_DIR = SCRIPTS_DIR / "lib"
-DASHBOARD_DIR = Path(__file__).parent.parent / "dashboard"
-
-for p in (str(SCRIPTS_DIR), str(LIB_DIR), str(DASHBOARD_DIR)):
+for p in (str(SCRIPTS_DIR), str(LIB_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -125,7 +120,6 @@ from retrospective_digest import (
 )
 from governance_signal_extractor import collect_governance_signals
 
-import serve_dashboard as sd
 from signal_store import SignalStore
 
 
@@ -159,71 +153,6 @@ class TestDaemonProducesDigest:
 
         mock_collect.assert_called_once()
         mock_build.assert_called_once()
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Section 2: API serves digest with freshness tracking
-# ═══════════════════════════════════════════════════════════════════════════
-
-class TestAPIFreshnessEnvelope:
-    """Certify GET /api/operator/governance-digest returns FreshnessEnvelope."""
-
-    def test_envelope_contains_required_keys(self, tmp_path):
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-        required = {"view", "queried_at", "source_freshness", "staleness_seconds", "degraded", "degraded_reasons", "data"}
-        missing = required - set(result.keys())
-        assert not missing, f"Missing envelope keys: {missing}"
-
-    def test_view_is_governance_digest_view(self, tmp_path):
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-        assert result["view"] == "GovernanceDigestView"
-
-    def test_degraded_true_when_file_missing(self, tmp_path):
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-        assert result["degraded"] is True
-        assert any("not found" in r for r in result["degraded_reasons"])
-
-    def test_degraded_false_when_file_fresh(self, tmp_path):
-        digest_file = tmp_path / "governance_digest.json"
-        digest_file.write_text(json.dumps({
-            "runner_version": "1.0",
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "total_signals_processed": 0,
-            "recurring_patterns": [],
-            "recommendations": [],
-        }), encoding="utf-8")
-        result = sd._operator_get_governance_digest(digest_path=digest_file)
-        assert result["degraded"] is False
-
-    def test_staleness_seconds_numeric_when_file_present(self, tmp_path):
-        digest_file = tmp_path / "governance_digest.json"
-        digest_file.write_text(json.dumps({"runner_version": "1.0"}), encoding="utf-8")
-        result = sd._operator_get_governance_digest(digest_path=digest_file)
-        assert isinstance(result["staleness_seconds"], (int, float))
-        assert result["staleness_seconds"] >= 0
-
-    def test_staleness_none_when_file_missing(self, tmp_path):
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-        assert result["staleness_seconds"] is None
-
-    def test_degraded_true_when_file_stale(self, tmp_path):
-        """File older than _DIGEST_STALE_THRESHOLD triggers degraded."""
-        digest_file = tmp_path / "governance_digest.json"
-        digest_file.write_text(json.dumps({"runner_version": "1.0"}), encoding="utf-8")
-        # Set mtime to 20 minutes ago
-        old_time = time.time() - 1200
-        os.utime(digest_file, (old_time, old_time))
-        result = sd._operator_get_governance_digest(digest_path=digest_file)
-        assert result["degraded"] is True
-        assert any("stale" in r for r in result["degraded_reasons"])
-
-    def test_source_freshness_has_governance_digest_key(self, tmp_path):
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-        assert "governance_digest" in result["source_freshness"]
-
-    def test_queried_at_is_valid_iso_timestamp(self, tmp_path):
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-        datetime.fromisoformat(result["queried_at"].replace("Z", "+00:00"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -277,7 +206,7 @@ class TestAdvisoryOnlyEnforcement:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Section 4: Contract invariants D-1..D-5
+# Section 4: Contract invariants D-1..D-4
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestContractInvariants:
@@ -311,19 +240,6 @@ class TestContractInvariants:
         public_methods = [m for m in dir(runner_cls) if not m.startswith("_")]
         mutator_methods = [m for m in public_methods if "status" in m or "ack" in m or "dismiss" in m]
         assert mutator_methods == [], f"Runner should not have status-mutating methods: {mutator_methods}"
-
-    # D-5: Dashboard reads only from governance_digest.json
-    def test_d5_api_reads_from_digest_file_only(self, tmp_path):
-        """API function takes digest_path parameter — does not read signal stores directly."""
-        import inspect
-        sig = inspect.signature(sd._operator_get_governance_digest)
-        params = list(sig.parameters.keys())
-        assert "digest_path" in params
-        # And it works with just a digest file
-        digest_file = tmp_path / "governance_digest.json"
-        digest_file.write_text(json.dumps({"test": True}), encoding="utf-8")
-        result = sd._operator_get_governance_digest(digest_path=digest_file)
-        assert result["data"]["test"] is True
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -410,23 +326,11 @@ class TestSchedulingLifecycle:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Section 8: Dashboard type alignment
+# Section 8: Recommendation type alignment
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestDashboardTypeAlignment:
-    """Certify dashboard TypeScript types match Python output shape."""
-
-    def test_envelope_keys_match_typescript_interface(self, tmp_path):
-        """GovernanceDigestEnvelope TS interface fields present in API output."""
-        result = sd._operator_get_governance_digest(digest_path=tmp_path / "governance_digest.json")
-
-        # Keys from GovernanceDigestEnvelope in lib/types.ts
-        ts_keys = {
-            "view", "queried_at", "source_freshness",
-            "staleness_seconds", "degraded", "degraded_reasons", "data",
-        }
-        for key in ts_keys:
-            assert key in result, f"TS GovernanceDigestEnvelope expects key {key!r}"
+    """Certify the recommendation dict keeps the DigestRecommendation shape."""
 
     def test_recommendation_dict_matches_typescript_interface(self):
         """Recommendation.to_dict() keys match DigestRecommendation TS interface."""

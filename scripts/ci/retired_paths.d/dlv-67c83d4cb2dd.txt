@@ -1,0 +1,24 @@
+# opruimronde-voor-2-0 O1b (dlv-67c83d4cb2dd): the dashboard web server on :4173,
+# its API modules, its page and its launcher. Operator decision B-20261202-94b8cbd9.
+# The checker takes file paths, not a directory, so the files are listed one by
+# one. dashboard/index.html is the one file not listed: a bare "index.html" (the
+# Jinja template name in scripts/aggregator/aggregator_dashboard.py) would count
+# as a reference to it. The status generator (scripts/generate_valid_dashboard.sh)
+# stays.
+# The plan row is O1b in claudedocs/specs/opruimronde-voor-2-0/plan.md.
+dashboard/PRD.md
+dashboard/README.md
+dashboard/TTD.md
+dashboard/api_agent_stream.py
+dashboard/api_config.py
+dashboard/api_health.py
+dashboard/api_intelligence.py
+dashboard/api_observability.py
+dashboard/api_operator.py
+dashboard/api_planning.py
+dashboard/api_recommendations.py
+dashboard/api_register_stream.py
+dashboard/api_subsystems.py
+dashboard/api_token_stats.py
+dashboard/launch-dashboard.sh
+dashboard/serve_dashboard.py

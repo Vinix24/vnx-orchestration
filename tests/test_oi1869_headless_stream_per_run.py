@@ -21,7 +21,7 @@ The tests run the real code: SubprocessAdapter's start of a dispatch (only
 ``subprocess.Popen`` replaced) and its append of the worker's events, the
 worktree teardown event, the envelope teardown (``envelope_govern_support``),
 the full ``run_envelope_headless_plan`` with only the claude binary and the git
-worktree replaced, and the dashboard readers. Module-level imports use only
+worktree replaced. Module-level imports use only
 names that exist before the change, so the red runs fail on their assertions
 on the old code.
 """
@@ -29,27 +29,19 @@ on the old code.
 from __future__ import annotations
 
 import gzip
-import io
 import json
 import os
 import subprocess
 import sys
-import threading
-import time
-from http import HTTPStatus
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 VNX_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_LIB = VNX_ROOT / "scripts" / "lib"
-sys.path.insert(0, str(VNX_ROOT / "dashboard"))
 sys.path.insert(0, str(SCRIPTS_LIB))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import api_agent_stream
-import api_intelligence
 import dispatch_plan
 import envelope_govern_support
 import event_store
@@ -478,235 +470,3 @@ class TestTerminalPinnedStream:
         assert Path(events_path) == _events_dir() / "archive" / "T1" / "20261017-t1-build.ndjson"
         assert [e["type"] for e in _archive_events("20261017-t1-build", "T1")] == SECOND_TYPES
         assert not (_events_dir() / "T1").exists()
-
-
-# ---------------------------------------------------------------------------
-# Dashboard readers: api_agent_stream (status, SSE, archives)
-# ---------------------------------------------------------------------------
-
-
-def _handler():
-    handler = MagicMock()
-    handler.wfile = io.BytesIO()
-    return handler
-
-
-def _sse_events(handler):
-    body = handler.wfile.getvalue().decode("utf-8")
-    return [json.loads(line[len("data: "):]) for line in body.splitlines() if line.startswith("data: ")]
-
-
-def _stream_once(handler, *args):
-    """Run the SSE handler for one poll: the second flush is the client going away."""
-    flushes = []
-
-    def flush():
-        flushes.append(True)
-        if len(flushes) > 1:
-            raise BrokenPipeError("client disconnected")
-
-    handler.wfile.flush = flush
-    with patch.object(api_agent_stream, "_store", EventStore()), patch.object(api_agent_stream.time, "sleep"):
-        api_agent_stream.handle_agent_stream(handler, *args)
-
-
-def _two_live_runs():
-    """Two running builders, their events interleaved; a pause keeps each timestamp its own."""
-    first, second = _HeadlessRun(FIRST), _HeadlessRun(SECOND)
-    for step in (first.start, second.start,
-                 lambda: first.write("text", {"text": "first at work"}),
-                 lambda: second.write("text", {"text": "second at work"})):
-        step()
-        time.sleep(0.005)
-    return first, second
-
-
-class TestAgentStreamDashboard:
-    def test_the_status_lists_every_live_run_of_the_headless_lane(self):
-        _write_old_shared_stream()
-        _two_live_runs()
-        handler = _handler()
-        with patch.object(api_agent_stream, "_store", EventStore()):
-            api_agent_stream.handle_agent_stream_status(handler)
-
-        status = json.loads(handler.wfile.getvalue().decode("utf-8"))
-        lane = next(entry for entry in status["lanes"] if entry["id"] == TERMINAL)
-        assert lane["event_count"] == 2 + 2 + 2  # the old shared file and both runs' own streams
-        assert lane["dispatch_id"] == SECOND  # the most recent event
-        assert [run["dispatch_id"] for run in lane["runs"]] == [SECOND, FIRST]
-        assert [run["event_count"] for run in lane["runs"]] == [2, 2]
-        assert status["terminals"][TERMINAL]["event_count"] == 6
-
-    def test_one_run_streams_alone_with_its_dispatch_id(self):
-        _write_old_shared_stream()
-        _two_live_runs()
-        handler = _handler()
-        _stream_once(handler, TERMINAL, None, FIRST)
-        events = _sse_events(handler)
-        assert [(e["dispatch_id"], e["type"]) for e in events] == [(FIRST, "init"), (FIRST, "text")]
-
-    def test_the_lane_streams_every_run_and_the_old_shared_file_in_time_order(self):
-        _write_old_shared_stream()
-        _two_live_runs()
-        handler = _handler()
-        _stream_once(handler, TERMINAL, None)
-        events = _sse_events(handler)
-        assert [e["dispatch_id"] for e in events] == [OLD, OLD, FIRST, SECOND, FIRST, SECOND]
-        assert [e["timestamp"] for e in events] == sorted(e["timestamp"] for e in events)
-
-    def test_a_terminal_pinned_lane_streams_as_before(self):
-        run = _HeadlessRun("20261017-t1-build", terminal="T1")
-        run.start()
-        run.write("text", {"text": "t1 at work"})
-        handler = _handler()
-        _stream_once(handler, "T1", None)
-        assert [e["type"] for e in _sse_events(handler)] == ["init", "text"]
-
-    def test_an_invalid_dispatch_id_is_refused(self):
-        handler = _handler()
-        api_agent_stream.handle_agent_stream(handler, TERMINAL, None, "../T1")
-        handler.send_response.assert_called_with(HTTPStatus.BAD_REQUEST)
-
-    @pytest.mark.parametrize("gz", [False, True])
-    def test_an_archive_written_before_the_change_is_listed_and_read(self, gz):
-        old = _write_old_archive(OLD, gz=gz)
-        run = _HeadlessRun(FIRST)
-        run.start()
-        run.answer("work")
-        run.teardown()
-
-        with patch.object(api_agent_stream, "_store", EventStore()):
-            listing = _handler()
-            api_agent_stream.handle_agent_stream_archive_list(listing, TERMINAL)
-            read_old = _handler()
-            api_agent_stream.handle_agent_stream_archive(read_old, TERMINAL, OLD)
-            read_new = _handler()
-            api_agent_stream.handle_agent_stream_archive(read_new, TERMINAL, FIRST)
-
-        listed = json.loads(listing.wfile.getvalue().decode("utf-8"))
-        assert sorted(entry["dispatch_id"] for entry in listed) == sorted([OLD, FIRST])
-        assert old.exists()
-        old_events = json.loads(read_old.wfile.getvalue().decode("utf-8"))
-        assert [e["data"]["text"] for e in old_events if e["type"] == "result"] == ["old final answer"]
-        new_events = json.loads(read_new.wfile.getvalue().decode("utf-8"))
-        assert [e["type"] for e in new_events] == SECOND_TYPES
-
-
-class TestDashboardRouting:
-    """serve_dashboard.do_GET hands the query's dispatch_id to both live readers."""
-
-    @pytest.mark.parametrize("query, expected", [(f"&dispatch_id={FIRST}", FIRST), ("", None)])
-    def test_the_agent_stream_route_forwards_the_dispatch_id(self, query, expected):
-        import serve_dashboard
-
-        captured = []
-        handler = MagicMock()
-        handler.path = f"/api/agent-stream/{TERMINAL}?since=2026-10-16T10:00:00Z{query}"
-        with patch.object(serve_dashboard, "handle_agent_stream", lambda *args: captured.append(args[1:])):
-            serve_dashboard.DashboardHandler.do_GET(handler)
-        assert captured == [(TERMINAL, "2026-10-16T10:00:00Z", expected)]
-
-    @pytest.mark.parametrize("query, expected", [(f"&dispatch_id={FIRST}", FIRST), ("", None)])
-    def test_the_events_stream_route_forwards_the_dispatch_id(self, query, expected):
-        import serve_dashboard
-
-        captured = []
-        handler = MagicMock()
-        handler.path = f"/api/events/stream?terminal={TERMINAL}{query}"
-        with patch.object(serve_dashboard, "handle_events_stream", lambda *args: captured.append(args[1:])):
-            serve_dashboard.DashboardHandler.do_GET(handler)
-        assert captured == [(TERMINAL, expected)]
-
-
-# ---------------------------------------------------------------------------
-# Dashboard reader: api_intelligence.handle_events_stream (raw tail)
-# ---------------------------------------------------------------------------
-
-
-class _OneWriteThenGone:
-    """A client that reads one write and then goes away, so a tail that never refuses still ends."""
-
-    def __init__(self):
-        self.writes = []
-
-    def write(self, data):
-        if self.writes:
-            raise BrokenPipeError("client disconnected")
-        self.writes.append(data)
-
-    def flush(self):
-        pass
-
-
-@pytest.fixture
-def intelligence_data_dir(monkeypatch):
-    sd = MagicMock()
-    sd.VNX_DATA_DIR = _data_dir()
-    monkeypatch.setattr(api_intelligence, "_sd", lambda: sd)
-    monkeypatch.setattr(api_intelligence, "_SSE_POLL_INTERVAL", 0.02)
-    monkeypatch.setattr(api_intelligence, "_SSE_KEEPALIVE_INTERVAL", 0.02)
-    return sd.VNX_DATA_DIR
-
-
-class TestEventsStreamEndpoint:
-    def test_one_run_is_tailed_through_its_own_stream(self, intelligence_data_dir, monkeypatch):
-        first, second = _two_live_runs()
-        written = []
-        handler = MagicMock()
-        handler.wfile.write = written.append
-        polling = threading.Event()
-        real_sleep = time.sleep
-
-        def signalling_sleep(seconds):
-            polling.set()
-            real_sleep(seconds)
-
-        def write_then_disconnect():
-            if not polling.wait(timeout=5.0):
-                return
-            second.write("text", {"text": "the second run's new event"})
-            first.write("text", {"text": "the first run's new event"})
-            deadline = time.monotonic() + 5.0
-            while time.monotonic() < deadline and not any(b"data:" in chunk for chunk in written):
-                real_sleep(0.01)
-
-            def gone(_data):
-                raise BrokenPipeError("client disconnected")
-
-            handler.wfile.write = gone
-
-        monkeypatch.setattr(api_intelligence.time, "sleep", signalling_sleep)
-        injector = threading.Thread(target=write_then_disconnect, daemon=True)
-        injector.start()
-        api_intelligence.handle_events_stream(handler, TERMINAL, FIRST)
-        injector.join(timeout=5.0)
-
-        handler.send_response.assert_called_once_with(200)
-        sent = [json.loads(chunk.decode("utf-8")[len("data: "):]) for chunk in written if chunk.startswith(b"data: ")]
-        assert [(e["dispatch_id"], e["data"]["text"]) for e in sent] == [(FIRST, "the first run's new event")]
-
-    def test_a_per_run_lane_without_a_dispatch_id_is_refused(self, intelligence_data_dir):
-        """Tailing the shared file would wait forever: no run writes it any more."""
-        _write_old_shared_stream()
-        _two_live_runs()
-        handler = _handler()
-        handler.wfile = _OneWriteThenGone()
-        api_intelligence.handle_events_stream(handler, TERMINAL)
-        handler.send_response.assert_called_once_with(400)
-        assert "pass dispatch_id" in json.loads(handler.wfile.writes[0].decode("utf-8"))["error"]
-
-    def test_an_invalid_dispatch_id_is_refused(self, intelligence_data_dir):
-        handler = _handler()
-        api_intelligence.handle_events_stream(handler, TERMINAL, "../T1")
-        handler.send_response.assert_called_once_with(400)
-        assert json.loads(handler.wfile.getvalue().decode("utf-8"))["error"] == "invalid dispatch_id: ../T1"
-
-    def test_a_run_that_ended_has_no_live_stream_to_tail(self, intelligence_data_dir):
-        run = _HeadlessRun(FIRST)
-        run.start()
-        run.answer("work")
-        run.teardown()
-        handler = _handler()
-        api_intelligence.handle_events_stream(handler, TERMINAL, FIRST)
-        handler.send_response.assert_called_once_with(400)
-        assert json.loads(handler.wfile.getvalue().decode("utf-8"))["error"] == f"events file not found: {FIRST}.ndjson"

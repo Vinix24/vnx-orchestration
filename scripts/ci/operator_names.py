@@ -7,7 +7,7 @@ per-finding table (``tests/fixtures/operator_names/findings.tsv``) and builds th
 in-memory allowance the guard compares against: no path rule, no category per directory.
 A new finding is allowed by a new table row, which shows in the diff, never by
 regenerating. The sentinel tenant name is matched quoted and bare (AG-G3), which
-includes the ``DEFAULT`` clause of a column definition. The scope covers ``dashboard/``,
+includes the ``DEFAULT`` clause of a column definition. The scope covers
 ``configs/``, the two installers and ``CODEOWNERS``. The two extra names are
 case-sensitive and the second one skips ``claude-<name>``, which is already a name of its own.
 ``scripts/lib/migration_linter.py`` calls this matcher and this table for that clause.
@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCOPE = ("scripts", "vnx_cli", "schemas", "bin", "hooks", "dashboard", "configs",
+SCOPE = ("scripts", "vnx_cli", "schemas", "bin", "hooks", "configs",
          "install-central.sh", "install-remote.sh", "CODEOWNERS")
 # These names stay in this guard until the public tree is clean of them. New
 # private names go to the list that scripts/ci/private_names.py reads, not here.
