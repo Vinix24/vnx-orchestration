@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
-"""OI-1079 regression: notify_dispatch and heartbeat_ack_monitor_daemon must use
-project-scoped socket paths so concurrent VNX projects never cross-talk.
+"""OI-1079 regression: notify_dispatch must use a project-scoped socket path
+so concurrent VNX projects never cross-talk.
 
-Before the fix:
-- heartbeat_ack_monitor_daemon.py bound to VNX_DATA_DIR/heartbeat_ack_monitor.sock
-- notify_dispatch.py (after W4G) connected to VNX_DATA_DIR/sockets/heartbeat_ack_monitor.sock
-This path mismatch meant either the client could not connect, OR both sides used a
-shared /tmp path that leaked receipts across VNX-T0 sessions.
-
-After the fix:
-- Both daemon and client use project_socket_path("heartbeat_ack_monitor.sock")
-  which resolves to VNX_DATA_DIR/sockets/heartbeat_ack_monitor.sock.
+notify_dispatch.py connects through project_socket_path("heartbeat_ack_monitor.sock"),
+which resolves to VNX_DATA_DIR/sockets/heartbeat_ack_monitor.sock. The monitor
+daemon that listened there is retired (P14); notify_dispatch.py and its caller
+go in C7c.
 """
 
 from __future__ import annotations
@@ -139,27 +134,3 @@ class TestNotifyCrossSessionIsolation:
         assert len(received_a) == 1, "Project-A must receive exactly one notification"
         assert received_a[0]["dispatch_id"] == "test-123"
 
-
-class TestDaemonUsesProjectSocketPath:
-    """Verify heartbeat_ack_monitor_daemon binds via project_socket_path."""
-
-    def test_daemon_imports_project_socket_path(self):
-        """heartbeat_ack_monitor_daemon must import project_socket_path."""
-        import importlib.util
-        daemon_path = SCRIPTS / "heartbeat_ack_monitor_daemon.py"
-        assert daemon_path.exists(), f"daemon not found at {daemon_path}"
-        source = daemon_path.read_text(encoding="utf-8")
-        assert "project_socket_path" in source, (
-            "heartbeat_ack_monitor_daemon.py must use project_socket_path "
-            "(OI-1079: cross-project socket isolation)"
-        )
-
-    def test_daemon_does_not_use_bare_data_dir_socket(self):
-        """Daemon must not bind to VNX_DATA_DIR/heartbeat_ack_monitor.sock (pre-fix path)."""
-        daemon_path = SCRIPTS / "heartbeat_ack_monitor_daemon.py"
-        source = daemon_path.read_text(encoding="utf-8")
-        # The pre-fix pattern was: data_dir / "heartbeat_ack_monitor.sock"
-        # After fix, the path goes through project_socket_path which adds sockets/
-        assert 'data_dir / "heartbeat_ack_monitor.sock"' not in source, (
-            "Daemon must not use the bare data_dir path (OI-1079 regression)"
-        )

@@ -42,7 +42,6 @@ from vnx_paths import ensure_env
 MANAGED_PROCESSES = {
     "dispatcher": "dispatcher_minimal.sh",
     "receipt_processor": "receipt_processor.sh",
-    "heartbeat_ack_monitor": "heartbeat_ack_monitor.py",
     "dashboard": "generate_valid_dashboard.sh",
     "state_manager": "unified_state_manager.py",
     "intelligence_daemon": "intelligence_daemon.py",

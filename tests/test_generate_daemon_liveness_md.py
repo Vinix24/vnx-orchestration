@@ -28,14 +28,15 @@ import generate_daemon_liveness_md as gen  # noqa: E402
 
 
 class TestRenderTable:
-    def test_render_includes_all_seven_active_daemons(self) -> None:
+    def test_render_includes_all_six_register_daemons(self) -> None:
         table = gen.render_table()
         for name in (
-            "dispatcher", "receipt_processor",
-            "heartbeat_ack_monitor", "dashboard",
+            "dispatcher", "receipt_processor", "dashboard",
             "state_manager", "intelligence_daemon", "recommendations_engine",
         ):
             assert f"`{name}`" in table
+        # P14 retired the ACK monitor: its row must not come back.
+        assert "`heartbeat_ack_monitor`" not in table
 
     def test_render_has_markers(self) -> None:
         table = gen.render_table()

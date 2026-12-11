@@ -52,7 +52,6 @@ SETTINGS_RELATIVE_PATH = ".claude/settings.json"
 DAEMON_DESCRIPTIONS: Dict[str, str] = {
     "dispatcher": "Dispatcher (native skills, multi-provider dispatch).",
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
-    "heartbeat_ack_monitor": "Heartbeat ACK Monitor (ACK processing + timeout tracking).",
     "dashboard": "Dashboard Generator (real-time metrics -> dashboard_status.json).",
     "state_manager": "Unified State Manager (state consolidation, 5s cycle).",
     "intelligence_daemon": "Intelligence Daemon (real-time intelligence updates).",

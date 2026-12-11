@@ -37,7 +37,7 @@ import daemon_register as dr  # noqa: E402
 import project_root  # noqa: E402
 
 _EXPECTED_NAMES = {
-    "dispatcher", "receipt_processor", "heartbeat_ack_monitor",
+    "dispatcher", "receipt_processor",
     "dashboard", "state_manager", "intelligence_daemon",
     "recommendations_engine",
 }
@@ -75,7 +75,7 @@ def project_with_supervisor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 class TestReadDaemonRegisterIsATable:
-    def test_default_register_is_the_seven_active_daemons(self) -> None:
+    def test_default_register_is_the_six_register_daemons(self) -> None:
         reg = dr.read_daemon_register()
         assert {spec.name for spec in reg} == _EXPECTED_NAMES
         assert all(spec.state == "active" for spec in reg)
@@ -86,11 +86,11 @@ class TestReadDaemonRegisterIsATable:
 
     def test_register_survives_a_quote_style_change_in_the_supervisor(self, project_with_supervisor) -> None:
         project_with_supervisor(_BROKEN_QUOTES_SUPERVISOR)
-        assert len(dr.read_daemon_register()) == 7
+        assert len(dr.read_daemon_register()) == 6
 
     def test_register_survives_a_missing_supervisor(self, project_with_supervisor) -> None:
         project_with_supervisor()
-        assert len(dr.read_daemon_register()) == 7
+        assert len(dr.read_daemon_register()) == 6
 
     def test_liveness_does_not_depend_on_the_supervisor_script(self, project_with_supervisor) -> None:
         project_with_supervisor()

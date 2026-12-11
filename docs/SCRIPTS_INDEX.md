@@ -83,7 +83,6 @@ These scripts process worker outputs into auditable receipts:
 - `scripts/append_receipt.py` — canonical receipt append helper
 - `scripts/report_parser.py` — parse report markdown into structured receipt fields
 - `scripts/receipt_processor.sh` — receipt processing and T0 delivery pipeline (`scripts/report_watcher.sh` is a deprecated `exit 0` stub kept only as a historical marker; it is replaced by this script)
-- `scripts/heartbeat_ack_monitor.py` — receipt/ACK confirmation monitoring
 - `scripts/receipt_query.py` — read the receipt ledger (`by-dispatch`, `by-pr`, `by-track`, `since`, `digest`) and record a T0's decision on an outcome (`open-outcomes`, `decide`; `docs/core/DISPATCH_RULES.md` §13)
 
 Related docs:

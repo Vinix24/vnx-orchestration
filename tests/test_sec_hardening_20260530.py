@@ -82,66 +82,6 @@ def test_check_dispatch_has_no_bash_handler():
 
 
 # ---------------------------------------------------------------------------
-# Blocker 2 — heartbeat terminal id validation
-# ---------------------------------------------------------------------------
-
-def test_invalid_terminal_id_rejected_by_parse_dispatch_payload():
-    """_parse_dispatch_payload raises ValueError on shell-injectable terminal id."""
-    from heartbeat_ack_monitor import _parse_dispatch_payload
-
-    bad_terminals = [
-        "T1; touch /tmp/pwned",
-        "$(id)",
-        "`id`",
-        "T1 && rm -rf /",
-        "T1\nT2",
-        "a" * 65,  # too long
-        "",
-    ]
-    for terminal in bad_terminals:
-        payload = json.dumps({
-            "dispatch_id": "DISP-SEC-001",
-            "terminal": terminal,
-            "task_id": "TASK-001",
-            "sent_time": "2026-05-30T12:00:00Z",
-        })
-        with pytest.raises(ValueError, match=r"(Invalid terminal id|Missing required)"):
-            _parse_dispatch_payload(payload)
-
-
-def test_valid_terminal_ids_accepted():
-    """Well-formed terminal ids pass validation."""
-    from heartbeat_ack_monitor import _parse_dispatch_payload
-
-    valid_terminals = ["T1", "T2", "T1-worker", "terminal_A", "T1234"]
-    for terminal in valid_terminals:
-        payload = json.dumps({
-            "dispatch_id": "DISP-SEC-002",
-            "terminal": terminal,
-            "task_id": "TASK-002",
-            "sent_time": "2026-05-30T12:00:00Z",
-        })
-        result = _parse_dispatch_payload(payload)
-        assert result["terminal"] == terminal
-
-
-def test_no_shell_true_in_heartbeat_monitor():
-    """heartbeat_ack_monitor.py must contain no shell=True."""
-    source = (SCRIPTS_DIR / "heartbeat_ack_monitor.py").read_text(encoding="utf-8")
-    # Comments are allowed; only actual kwarg assignments are forbidden
-    import re
-    # Match `shell=True` not inside a comment
-    hits = []
-    for i, line in enumerate(source.splitlines(), 1):
-        stripped = line.lstrip()
-        if stripped.startswith("#"):
-            continue
-        if re.search(r"\bshell\s*=\s*True\b", line):
-            hits.append((i, line.rstrip()))
-    assert not hits, f"shell=True found at lines: {hits}"
-
-
-# ---------------------------------------------------------------------------
 # Blocker 3 — PII absent from llm_benchmark.py
 # ---------------------------------------------------------------------------
 

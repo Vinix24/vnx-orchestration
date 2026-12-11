@@ -238,7 +238,6 @@ def _probe_process_health() -> Dict[str, Any]:
     proc_patterns = {
         "dispatcher": r"dispatcher_minimal|dispatcher_v7_compilation",
         "receipt_processor": r"receipt_processor",
-        "heartbeat_monitor": r"heartbeat_ack_monitor",
     }
 
     processes: Dict[str, bool] = {}
