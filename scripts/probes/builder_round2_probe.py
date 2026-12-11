@@ -38,6 +38,9 @@ PASS, FAIL, UNMEASURED = "pass", "fail", "unmeasured"
 REASONS = {"fetch": "base_fetch_failed", "inputs": "inputs_unavailable"}
 TOKEN_FIELDS = ("input_uncached", "cache_hit", "cache_write_5m", "cache_write_1h", "output")
 DOOR_TIMEOUT_S = 900
+# The literals dispatch_envelope._append_pre_push_report writes; it exports no constant for them.
+LANE_HEADING, LANE_PREFIX = "## Pre-push check (lane)", "pre_push: "
+LANE_RED_STATES = ("red", "not_run", "stale", "dirty", "no_command")
 
 
 def _emit(results: list, check: str, verdict: str, evidence: str) -> None:
@@ -159,6 +162,39 @@ def _check_base(root: Path, state: Path, delivery: str, head: "str | None", sha:
     return verdict, f"merge-base --is-ancestor {head} {sha} exit {code}"
 
 
+def _lane_pre_push(report: Path) -> "tuple[str | None, str]":
+    """``(state, detail)`` the lane wrote in the collected report; ``None`` unless it states one known value."""
+    try:
+        lines = report.read_text(encoding="utf-8").split("\n")
+    except (OSError, UnicodeError) as exc:
+        return None, f"report unreadable: {type(exc).__name__}: {exc}"
+    found = [i for i, line in enumerate(lines) if line == LANE_HEADING]
+    if len(found) != 1:
+        return None, f"{len(found)} '{LANE_HEADING}' sections in {report}"
+    body = lines[found[0] + 1:found[0] + 3]
+    if len(body) == 2 and body[0] == "" and body[1].startswith(LANE_PREFIX):
+        state = body[1][len(LANE_PREFIX):]
+        if state == "green" or state in LANE_RED_STATES:
+            return state, f"report: {state}"
+    return None, f"no known '{LANE_PREFIX.strip()}' value under '{LANE_HEADING}': {body}"
+
+
+def _check_pre_push(data: Path, wt: Path, dispatch: str, sha: str) -> "tuple[str, str]":
+    """The lane's reading decides; the worktree record, when still there, may only contradict it."""
+    state, detail = _lane_pre_push(data / "unified_reports" / f"{dispatch}.md")
+    if state is None:
+        return UNMEASURED, detail
+    try:
+        (wt / ".vnx" / "report" / f"{dispatch}.pre-push.json").lstat()
+    except FileNotFoundError:
+        return (PASS if state == "green" else FAIL), f"{detail}; no worktree record"
+    except OSError as exc:
+        return UNMEASURED, f"{detail}; worktree record unreadable: {type(exc).__name__}: {exc}"
+    record = pre_push_state(wt, dispatch, sha)[0]
+    agreed = record == state
+    return (PASS if agreed and state == "green" else FAIL), f"{detail}; worktree record: {record}"
+
+
 def _check_published(root: Path, delivery: str, state: str, record: "dict | None") -> "tuple[str, str]":
     if state != publication_record.PUBLISHED:
         return FAIL, f"publication record state: {state}"
@@ -187,11 +223,7 @@ def evidence(root: Path, dispatch: str, results: list) -> None:
     _emit(results, "inputs", *_check_inputs(wt, data, delivery, int(dispatch[len(delivery) + 2:]), head, why))
     _emit(results, "inputs_not_published", *(_check_not_published(root, sha) if sha else unknown))
     _emit(results, "base", *(_check_base(root, data / "state", delivery, head, sha, why) if sha else unknown))
-    if sha and wt.is_dir():
-        verdict = pre_push_state(wt, dispatch, sha)[0]
-        _emit(results, "pre_push_green", PASS if verdict == "green" else FAIL, f"pre_push_state: {verdict}")
-    else:
-        _emit(results, "pre_push_green", UNMEASURED, unknown[1] if not sha else f"worktree absent: {wt}")
+    _emit(results, "pre_push_green", *(_check_pre_push(data, wt, dispatch, sha) if sha else unknown))
     _emit(results, "published", *_check_published(root, delivery, state, record))
     _emit(results, "sandboxed", UNMEASURED,
           "no per-dispatch record states that the builder's argv carried the claude_sandbox block")

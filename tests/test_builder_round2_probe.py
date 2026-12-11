@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import lane_inputs  # noqa: F401 — loaded at collection, so the suite's stand-in never replaces it
 import publication_record
+from dispatch_envelope import _append_pre_push_report
 from harness_run_cost import SPAWN_REFUSED_SOURCE
 
 PID, DLV, DID = "probe-test", "dlv-probe0001", "dlv-probe0001-r1"
@@ -78,7 +80,23 @@ def build_round(env):
     records = publication_record.record_dir(repo, wt)
     publication_record.write_record(records, dispatch_id=DID, project_id=PID, sha=sha,
                                     ref=f"dispatch/{DLV}", state="published")
-    return {"wt": wt, "base": base, "sha": sha, "record": record, "publication": records / f"{DID}.json"}
+    report = data / "unified_reports" / f"{DID}.md"
+    lane_report(env, "green")
+    return {"wt": wt, "base": base, "sha": sha, "record": record, "publication": records / f"{DID}.json",
+            "report": report}
+
+
+def lane_report(env, state, lines=()):
+    """The collected report of r1 as the lane leaves it: its own writer appends the section."""
+    put(env["data"] / "unified_reports" / f"{DID}.md", "## Summary\n\nbuilt\n")
+    _append_pre_push_report(env["data"], DID, SimpleNamespace(pre_push=state, pre_push_lines=lines))
+
+
+def pre_push_line(env, capsys):
+    capsys.readouterr()
+    env["probe"].main(["evidence", "--dispatch", DID])
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"check"')]
+    return next(line for line in lines if line["check"] == "pre_push_green")
 
 
 def run(env, capsys, *argv):
@@ -119,13 +137,63 @@ def test_an_input_path_in_the_published_tree_fails(env, capsys):
     assert got["inputs_not_published"] == "fail" and code == 1
 
 
-@pytest.mark.parametrize("record", [None, "{", {"head_sha": "0" * 40, "verdict": "green"}, {"verdict": None},
-                                    {"verdict": "unheard_of"}])
-def test_a_pre_push_record_that_is_not_green_on_the_sha_fails(env, capsys, record):
+@pytest.mark.parametrize("record", ["{", {"head_sha": "0" * 40, "verdict": "green"}, {"verdict": None},
+                                    {"verdict": "unheard_of"}, "directory"])
+def test_a_pre_push_record_that_disagrees_with_a_green_report_fails(env, capsys, record):
     path = build_round(env)["record"]
-    path.unlink() if record is None else put(path, record)
+    if record == "directory":
+        path.unlink(), path.mkdir()
+    else:
+        put(path, record)
     code, got = run(env, capsys, "evidence", "--dispatch", DID)
     assert got["pre_push_green"] == "fail" and code == 1
+
+
+@pytest.mark.parametrize("worktree", ["no_record", "no_worktree"])
+def test_a_report_the_lane_marked_green_passes_without_the_worktree_record(env, capsys, worktree):
+    round_ = build_round(env)
+    round_["record"].unlink()
+    if worktree == "no_worktree":
+        git(env["repo"], "worktree", "remove", "--force", str(round_["wt"]))
+    assert pre_push_line(env, capsys)["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("state", ["red", "not_run", "stale", "dirty", "no_command"])
+def test_a_report_the_lane_did_not_mark_green_fails(env, capsys, state):
+    build_round(env)["record"].unlink()
+    lane_report(env, state, ("## Pre-push", "pre_push: green") if state == "red" else ())
+    line = pre_push_line(env, capsys)
+    assert line["verdict"] == "fail" and state in line["evidence"]
+
+
+SECTION = "## Pre-push check (lane)\n\npre_push: green\n"
+
+
+@pytest.mark.parametrize("report", [
+    None, "## Summary\n\npre_push: green\n", SECTION + "\n" + SECTION, "## Pre-push check (lane)\n",
+    "## Pre-push check (lane)\n\n", SECTION.replace(" green", ""), SECTION.replace("green", "None"),
+    SECTION.replace("green", "unheard_of"), SECTION.replace("green", "green or red"),
+    SECTION.replace("\n\npre_push", "\npre_push"), "directory", b"\xff" + SECTION.encode()])
+@pytest.mark.parametrize("record", ["present", "absent"])
+def test_a_report_that_does_not_state_one_known_value_is_unmeasured(env, capsys, report, record):
+    round_ = build_round(env)
+    path = round_["report"]
+    if record == "absent":
+        round_["record"].unlink()
+    path.unlink()
+    if report == "directory":
+        path.mkdir()
+    elif report is not None:
+        path.write_bytes(report if isinstance(report, bytes) else report.encode())
+    assert pre_push_line(env, capsys)["verdict"] == "unmeasured"
+
+
+def test_a_green_report_and_a_red_record_on_the_same_sha_fail_and_name_both(env, capsys):
+    round_ = build_round(env)
+    put(round_["record"], {"head_sha": round_["sha"], "verdict": "red"})
+    line = pre_push_line(env, capsys)
+    assert line["verdict"] == "fail"
+    assert "report: green" in line["evidence"] and "worktree record: red" in line["evidence"]
 
 
 @pytest.mark.parametrize("state", ["pending", "failed", "unheard_of", None, "missing", "{"])
