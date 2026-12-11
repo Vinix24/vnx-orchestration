@@ -8,13 +8,21 @@ the project identified by ``.vnx-project-id`` / ``VNX_PROJECT_ID``.  When
 This is intentionally separate from path resolution so it can be imported and
 called at the natural startup point (``vnx_paths.resolve_paths()``) without
 duplicating path logic.
+
+Two phases, "paths first, then policy" (ADR-093; config-een-oppervlak V3.2, V6.2).
+Phase 1 (:func:`check_data_dir_project_id_guard`) runs inside path resolution and
+records a mismatch next to its warn/enforce action. Phase 2
+(:func:`enforce_recorded`) runs after ``config_runtime.autowire`` has read the store
+and aborts on a recorded finding when ``VNX_ENFORCEMENT_PROFILE`` is ``enforced``.
+This module never imports ``config_runtime``: the profile comes in as an argument,
+so path resolution cannot loop back into config.
 """
 from __future__ import annotations
 
 import os
 import warnings
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from project_root import resolve_central_data_dir, resolve_project_id
 from project_root import resolve_data_dir as _resolve_repo_local_data_dir
@@ -30,6 +38,34 @@ def _guard_mode() -> str:
     if raw in ("off", "warn", "enforce"):
         return raw
     return "warn"
+
+
+class Finding(NamedTuple):
+    """A recorded mismatch: the resolved data dir, the central dir it should be under, the id."""
+    data_dir: Path
+    expected: Path
+    project_id: str
+    message: str
+
+
+_recorded: Optional[Finding] = None
+
+
+def recorded() -> Optional[Finding]:
+    """The last mismatch phase 1 recorded in this process, or None."""
+    return _recorded
+
+
+def clear_recorded() -> None:
+    """Forget the recorded finding (a test resets the process state with this)."""
+    global _recorded
+    _recorded = None
+
+
+def enforce_recorded(profile_enforced: bool) -> None:
+    """Phase 2: raise ``RuntimeError`` when the profile is enforced and a finding is recorded."""
+    if profile_enforced and _recorded is not None:
+        raise RuntimeError(_recorded.message)
 
 
 def _expected_central_dir(project_id: str) -> Path:
@@ -54,6 +90,9 @@ def check_data_dir_project_id_guard(
       * ``warn``   — emit a ``VNXDataDirMismatchWarning`` on mismatch (default).
       * ``enforce`` — raise ``RuntimeError`` on mismatch.
 
+    In ``warn`` and ``enforce`` a mismatch is also recorded (:func:`recorded`) for
+    phase 2, :func:`enforce_recorded`.
+
     If ``project_id`` is not supplied it is resolved from the environment / marker
     file via ``project_root.resolve_project_id()``.  A missing or invalid
     project_id is treated as "cannot verify" and the guard skips silently rather
@@ -68,6 +107,7 @@ def check_data_dir_project_id_guard(
         RuntimeError: In ``enforce`` mode when the data-dir is not under the
                       expected central directory for the resolved project_id.
     """
+    global _recorded
     mode = _guard_mode()
     if mode == "off":
         return
@@ -99,6 +139,7 @@ def check_data_dir_project_id_guard(
         "Set VNX_DATA_DIR_GUARD=enforce to abort on this condition, "
         "or =off to silence this warning."
     )
+    _recorded = Finding(resolved, expected, pid, msg)
 
     if mode == "enforce":
         raise RuntimeError(msg)

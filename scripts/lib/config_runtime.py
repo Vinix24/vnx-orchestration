@@ -109,6 +109,33 @@ def _resolve_project_id(state_dir: Path, project_id: Optional[str]) -> Optional[
 
 
 def autowire(state_dir: "str | Path | None" = None, project_id: Optional[str] = None) -> bool:
+    """Wire the store (:func:`_wire`), then run data-dir guard phase 2 (ADR-093, PR-Q3c).
+
+    Phase 2 sits outside ``_wire``'s fail-soft ``try``: a ``RuntimeError`` from
+    ``data_dir_guard.enforce_recorded`` leaves this call instead of becoming ``False``."""
+    wired = _wire(state_dir, project_id)
+    import data_dir_guard
+    data_dir_guard.enforce_recorded(
+        _profile_enforced(wired) if data_dir_guard.recorded() is not None else False)
+    return wired
+
+
+def _profile_enforced(wired: bool) -> bool:
+    """``VNX_ENFORCEMENT_PROFILE`` for phase 2: the full chain with the strict resolver this call
+    wired, else the storeless layers. Never ``enforcement_profile.read()``: that calls autowire.
+    An unreadable store or an unknown value reads as enforced (``enforcement_profile._strict``)."""
+    import enforcement_profile
+    strict = strict_resolver() if wired else None
+    if strict is None:
+        value, source = enforcement_profile.enforced_storeless()
+    else:
+        resolver, pid = strict
+        value, source = config_registry.resolve_with_source(
+            enforcement_profile.KEY, pid, resolver, strict_resolver=True)
+    return enforcement_profile._strict(value, source)
+
+
+def _wire(state_dir: "str | Path | None" = None, project_id: Optional[str] = None) -> bool:
     """Wire config_registry's DB resolver + default project for this runtime process.
 
     Keyed by (state_dir, project_id): every successful call restores that pair's resolver
