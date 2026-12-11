@@ -20,6 +20,7 @@ Look at the design before you build. Resolve deterministically wherever that is 
 A dispatch instruction describing the change to make in the CALLING project.
 Follow that project's own `CLAUDE.md` for local conventions — this file only
 describes the worker's role and report obligations.
+Read the project's ADR index first, as STEP 0 of the `architect` skill (`skills/architect/SKILL.md`) says.
 
 ## Output
 
