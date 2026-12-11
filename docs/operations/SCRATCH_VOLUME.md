@@ -5,20 +5,18 @@ that Time Machine excludes. This runbook carries out
 [ADR-101](../governance/decisions/ADR-101-worktree-and-scratch-location.md). Run it once per
 project, in order. `<project>` is the project id.
 
-## Known gaps in the current code
+## What removes a per-dispatch TMPDIR
 
-Read these before switching.
-
-- **A per-dispatch TMPDIR is created but never removed.** SV-4 shipped creation only. Neither the
-  close path nor `orphan_sweep` deletes it (ADR-101 decision 4 asks for both). With
-  `VNX_DISPATCH_TMP_ROOT` set, directories pile up until removed by hand.
-- **Unsetting `VNX_WORKTREE_ROOT` drops the volume root from `discovery_roots`.** The resolver
-  returns only the create root and `<repo>/.vnx-data/worktrees` (ADR-101 "Way back" expects the
-  volume root to stay). See "Rollback".
+- The lane's close removes the dir it created and marked as its own, after report and receipt
+  (SV-4b, `7e5e689f9`, #3401; `close_dispatch_tmp` in `scripts/lib/worktree_location.py`, called
+  from `scripts/lib/dispatch_envelope.py` and `scripts/lib/claude_gate_lane.py`).
+- A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
+  The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
+  `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.
 
 ## 1. Preconditions
 
-- The project's fabric contains SV-1 to SV-4. Their merge commits on `main`:
+- The project's fabric contains SV-1 to SV-6. Their merge commits on `main`:
 
   | Step | Commit |
   |---|---|
@@ -28,6 +26,11 @@ Read these before switching.
   | SV-3a readers | `62784df7f` (#3284) |
   | SV-3b cleaners | `ebc7ca1dd` (#3306) |
   | SV-4 TMPDIR | `cf97b57fc` (#3305) |
+| SV-3c discovery roots keep every root with a worktree or claim | `ba2ab6a0f` (#3397) |
+| SV-6 upward walks resolve through git and the resolver | `f09e31184` (#3396) |
+| SV-4b TMPDIR removed at close | `7e5e689f9` (#3401) |
+| SV-3d one unusable claim no longer stops discovery | `98f327b49` (#3410) |
+| SV-4c crash sweep for TMPDIRs | `a94dfac96` (#3412) |
 
   In a git checkout, `git merge-base --is-ancestor <commit> HEAD` exits 0 for each. A release
   install has no history: use a release cut after all of them.
@@ -83,8 +86,8 @@ honoured:
    `/Volumes/Werkruimte/worktrees/<project>/`.
 2. Run one review gate. While it runs, its worktree shows under the same root.
 3. While the dispatch runs, `/Volumes/Werkruimte/tmp/<project>/<dispatch-id>` exists.
-4. After its report and receipt, the directory is still there (see "Known gaps"). Remove it by
-   hand, only for a dispatch with a receipt and no live process.
+4. After its report and receipt, the lane's close has removed the directory. After a crash,
+   `orphan_sweep` removes it (see "What removes a per-dispatch TMPDIR").
 
 ## 5. Before and after measurement
 
@@ -110,9 +113,13 @@ vnx config unset VNX_DISPATCH_TMP_ROOT --project-id <project> --reason "scratch 
 ```
 
 New worktrees go to `<repo>/.vnx-data/worktrees` again and builders inherit TMPDIR. Worktrees
-still on the volume stay on disk and in `git worktree list`, but readers and cleaners that use
-`discovery_roots` no longer find them, and `vnx doctor` does not measure that root. List them
-with `git worktree list`, salvage uncommitted work, then `git worktree remove` each one.
+still on the volume stay on disk and in `git worktree list`. Since SV-3c, `discovery_roots`
+(`resolve_worktree_location` in `scripts/lib/worktree_location.py`) keeps the create root, the
+repo default and every other root that still holds a registered worktree or a claim, so readers
+and cleaners still find them and drain them in place. A root that is or contains the main checkout
+refuses. One unusable claim file does not stop discovery; it is listed and its worktree stays
+protected (SV-3d). Once a root holds no worktree and no claim it drops out; `vnx doctor`, row
+`worktrees:roots`, shows when.
 
 **Never use `mv` or `git worktree move` across the volume boundary.** Existing worktrees drain in
 place.
@@ -126,12 +133,14 @@ drop only when it reads `may drop`: zero worktrees and zero claims. A failed row
 
 | Project | State | Upward-walk test |
 |---|---|---|
-| vnx-dev | Waits for a fix of the breaking hits below | 9 breaking lines, see below |
+| vnx-dev | Switched 2026-12-11 (SV-5b); before/after measurement by operating pending | 9 breaking lines fixed by SV-6 (#3396); rescan at `a94dfac96`: none breaking |
 | mission-control | Not switched | Not run yet |
 | sales-copilot | Not switched | Not run yet |
 | SEOcrawler_v2 | Waits for its OI-658 fix | Two known breaking walks (OI-658) |
 
 ### vnx-dev scan (`scripts/`, `bin/`, `vnx_cli/`, `tests/`, at `91cb90441`)
+
+History: SV-6 (#3396) fixed every breaking hit below.
 
 - `resolve().parents` or `parents[...]` on `__file__`: 734 lines, 1 breaking.
 - `find_dotenv(` and `load_dotenv(`: no calls in code that runs (only benchmark task text).
@@ -142,14 +151,13 @@ drop only when it reads `may drop`: zero worktrees and zero claims. A failed row
 - Path-name checks on `.vnx-data/worktrees`: 1 breaking line. The hook shim and the T0 guard are
   covered by the git-based second check in `hook_coverage`.
 
-| Breaking hit | What it reaches |
-|---|---|
-| `tests/test_dashboard_sync.py:23` | `parents[3]`: the `.vnx-data` of the main checkout, on the volume the shared `worktrees` directory |
-| `tests/test_report_parser_dispatch_identity.py:15` | `TESTS_DIR.parents[3]`: the main checkout, on the volume `/Volumes/Werkruimte` |
-| `tests/test_error_contracts.py:15` | same |
-| `tests/test_result_contract_as06.py:14` | same |
-| `tests/test_cli_json_output.py:12` | same, and reads `.claude/skills` there |
-| `tests/test_generate_t0_brief_error_contracts.py:13` | `TESTS_DIR.parents[2]`: above the worktree |
-| `scripts/load_dispatch.py:41` | `.vnx-data/state` of the main checkout; on the volume a cwd-relative path |
-| `scripts/load_dispatch.py:53` | `.vnx-data/dispatches`, same |
-| `scripts/commands/t0_role_audit.sh:536` | a worker pane on the volume is no longer skipped and is listed as a T0 |
+Files that held the breaking hits:
+
+- `tests/test_dashboard_sync.py`
+- `tests/test_report_parser_dispatch_identity.py`
+- `tests/test_error_contracts.py`
+- `tests/test_result_contract_as06.py`
+- `tests/test_cli_json_output.py`
+- `tests/test_generate_t0_brief_error_contracts.py`
+- `scripts/load_dispatch.py` (two lines)
+- `scripts/commands/t0_role_audit.sh`
