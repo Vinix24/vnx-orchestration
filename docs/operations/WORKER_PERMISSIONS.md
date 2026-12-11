@@ -47,6 +47,13 @@ profile. The `--disallowedTools` list also carries `mcp__*` (unless
 `requires_mcp=True`) to deny the whole MCP tool namespace — see the
 extension-bridge gap below.
 
+Every claude worker's `--disallowedTools` also carries, with or without
+`requires_mcp`, `Bash(git stash:*)` (`WORKER_CLI_DENIED_TOOLS`) and six tools a
+builder never uses (`BUILDER_UNUSED_TOOLS`: `Agent`, `Workflow`,
+`ScheduleWakeup`, `ReportFindings`, `ListAgents`, `ShareOnboardingGuide`), so
+their definitions are not sent at every start. The six are not part of the
+harness seat boundary.
+
 ## The extension-bridge gap: the empty `--mcp-config` is not enough
 
 The empty `--mcp-config '{"mcpServers":{}}'` only reaches the `mcpServers`
