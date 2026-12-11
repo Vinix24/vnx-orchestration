@@ -1,6 +1,6 @@
 """Golf schoon R22: pin ``scripts/lib/orphan_sweep.py::sweep`` (result, error order,
 every log line). The PID backend is injected; the stores are real temp files.
-The tmux session kinds are gone (D3, tmux-laag-opruimen); the sweep has two kinds. The lib module shares its basename with the CLI: load by path.
+The tmux session kinds are gone (D3, tmux-laag-opruimen); the sweep has two kinds, plus kind 4 (the dispatch TMPDIR sweep), which runs only when VNX_DISPATCH_TMP_ROOT is set (SV-4c). The lib module shares its basename with the CLI: load by path.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ def test_live_run_recovers_dead_manifest_fences_protected_and_logs_summary(store
         "INFO",
         "orphan_sweep: complete — worktrees removed=0 preserved=0 skipped_live=0; "
         f"active recovered=1 scanned=2 capped=False; active v3 counts={d['active_v3']}; "
-        "dry_run=False; errors=0",
+        "tmp removed=0 kept=0; dry_run=False; errors=0",
     )]
 
 

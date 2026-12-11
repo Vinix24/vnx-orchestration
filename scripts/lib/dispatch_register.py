@@ -109,6 +109,11 @@ VALID_EVENTS = {
                                           # the injection event and row derived from it. Carries
                                           # `extra.ab_arm`/`extra.ab_window`. See
                                           # intelligence_injection.fetch_intelligence_section.
+    "dispatch_tmp_removed",              # SV-4c: the crash sweep's decision to remove a
+                                          # dispatch TMPDIR, written BEFORE the rmtree with its
+                                          # evidence in `extra` (path, end, owner,
+                                          # process_groups, age_seconds). See
+                                          # orphan_sweep._sweep_tmp_entry.
 }
 
 
