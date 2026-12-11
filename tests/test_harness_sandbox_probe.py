@@ -98,9 +98,30 @@ def test_overlapping_nonces_refuse_the_plan(env, monkeypatch, capsys):
     refused(env, capsys, "nonce_overlap")
 
 
-def test_without_p3c_the_seam_refuses(env, monkeypatch, capsys):
-    monkeypatch.setattr(probe, "spawn_held", lambda plan: pytest.fail("spawned without P3c"))
-    refused(env, capsys, "budget_seam_unset")
+def test_a_closed_budget_gate_spawns_nothing(env, monkeypatch, capsys):
+    monkeypatch.setattr(probe, "spawn_held", lambda plan: pytest.fail("spawned without a reservation"))
+    refused(env, capsys, "budget_gate_closed")
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_stopped_run_of_a_complete_stream_is_unknown(env, stopped):
+    with probe.prepared_plan(env.state, "vnx-dev") as plan:
+        text = stream(plan) + ("\nprobe_stopped: request_cap\n" if stopped else "")
+        assert probe.judge(plan, text, "")[0] == ("unknown" if stopped else "pass")
+
+
+def test_a_driver_that_raises_after_launch_kills_the_group(env, monkeypatch):
+    children = []
+
+    def run(plan, launch):
+        children.append(launch(0.5))
+        raise RuntimeError("driver broke")
+
+    real = probe.spawn_held
+    monkeypatch.setattr(probe, "spawn_held",
+                        lambda plan: real(dataclasses.replace(plan, argv=["/bin/sleep", "60"])))
+    monkeypatch.setattr(probe, "budget_seam", run)
+    assert drive(env) == 2 and children[0].returncode < 0 and children[0].watchdog.returncode is not None
 
 
 def test_the_plan_is_nested_confined_and_holds_no_real_path(env):

@@ -1,0 +1,137 @@
+"""Termination and measurement of the seat probe's child (bouwer-sandbox P3c).
+
+:func:`supervise` caps requests and wall-clock time. :func:`arm` starts a separate watchdog that
+kills the child's process group when the driver's end of its stdin closes (the driver died, however
+it died) or after its own limit, so no driver ``finally`` is needed to stop the spending.
+"""
+from __future__ import annotations
+
+import json
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from collections import namedtuple
+from typing import Optional
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "lib"))
+import provider_costs
+
+MAX_OUTPUT_TOKENS = 8192
+DRAIN_S = 5  # after a kill: how long what is left in the pipes is still read
+USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+Supervised = namedtuple("Supervised", "stdout stderr stopped")  # stopped is None for a clean exit 0
+WATCHDOG = """import os,select,signal,sys
+print("armed",flush=True)
+select.select([sys.stdin],[],[],float(sys.argv[2]))
+try: os.killpg(int(sys.argv[1]),signal.SIGKILL)
+except (ProcessLookupError,PermissionError): pass
+"""
+
+
+def request_cap(steps: list) -> int:
+    """``R``: one request per tool step, the final answer, and one more, at which the kill falls."""
+    return len(steps) + 2
+
+
+def arm(pgid: int, limit_s: float) -> subprocess.Popen:
+    """A watchdog over ``pgid`` in its own session; raises ``OSError`` unless it reports armed."""
+    dog = subprocess.Popen([sys.executable, "-I", "-S", "-c", WATCHDOG, str(pgid), str(limit_s)],
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           start_new_session=True)
+    if dog.stdout.readline() != b"armed\n":
+        disarm(dog)
+        raise OSError("watchdog_unarmed: the probe child is not released")
+    return dog
+
+
+def disarm(dog: subprocess.Popen) -> None:
+    """Only after the group is dead. Killed first, so a closing pipe cannot make it signal again."""
+    dog.kill()
+    dog.wait(timeout=30)
+    dog.stdin.close()
+    dog.stdout.close()
+
+
+def _kill_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):  # vnx-silent-except: nothing left to signal (macOS: EPERM on a zombie)
+        pass
+
+
+def _record(line: bytes):
+    try:
+        return json.loads(line)
+    except ValueError:  # vnx-silent-except: None is counted as a request and is never a result record
+        return None
+
+
+def _count(lines: list, seen: set) -> None:
+    """One entry in ``seen`` per request. What cannot be identified counts as a request of its own."""
+    for line in filter(bytes.strip, lines):
+        record = _record(line)
+        if isinstance(record, dict) and record.get("type") != "assistant":
+            continue
+        message = record.get("message") if isinstance(record, dict) else None
+        ident = message.get("id") if isinstance(message, dict) else None
+        seen.add(ident if isinstance(ident, str) and ident else object())  # one id per content block
+
+
+def supervise(child: subprocess.Popen, max_requests: int, limit_s: float) -> Supervised:
+    """Drain both pipes; kill the group at the ``max_requests``-th request or after ``limit_s``."""
+    chunks = {child.stdout: [], child.stderr: []}
+    seen, tail, stopped, deadline = set(), b"", None, time.monotonic() + limit_s
+    try:
+        with selectors.DefaultSelector() as selector:
+            for pipe in chunks:
+                selector.register(pipe, selectors.EVENT_READ)
+            while selector.get_map():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    if stopped:
+                        break  # something outside the group still holds a pipe
+                    stopped, deadline = "wall_clock", time.monotonic() + DRAIN_S
+                    _kill_group(child.pid)
+                    continue
+                for key, _ in selector.select(left):
+                    data = os.read(key.fd, 65536)
+                    if not data:
+                        selector.unregister(key.fileobj)
+                        continue
+                    chunks[key.fileobj].append(data)
+                    if key.fileobj is child.stdout:
+                        *lines, tail = (tail + data).split(b"\n")
+                        _count(lines, seen)
+                        if not stopped and len(seen) >= max_requests:
+                            stopped, deadline = "request_cap", time.monotonic() + DRAIN_S
+                            _kill_group(child.pid)
+        try:
+            code = child.wait(timeout=max(deadline - time.monotonic(), 0))
+        except subprocess.TimeoutExpired:  # vnx-silent-except: closed its pipes but runs on; named wall_clock
+            stopped, code = stopped or "wall_clock", None
+    finally:
+        _kill_group(child.pid)
+    child.wait(timeout=30)
+    if not stopped and code != 0:
+        stopped = f"exit:{code}"
+    return Supervised(b"".join(chunks[child.stdout]), b"".join(chunks[child.stderr]), stopped)
+
+
+def measured_cost(stdout: str, provider: str, model: str) -> Optional[float]:
+    """The run's cost from its one successful ``result`` record, or ``None`` (not measured).
+
+    Every input-side token is priced as uncached input at the peak rate: an overcount, never under.
+    """
+    records = [_record(line.encode()) for line in stdout.splitlines()]
+    results = [r for r in records if isinstance(r, dict) and r.get("type") == "result"]
+    if len(results) != 1 or results[0].get("subtype") != "success" or results[0].get("is_error") is not False:
+        return None
+    usage = results[0].get("usage")
+    counts = [usage.get(name) for name in USAGE_FIELDS] if isinstance(usage, dict) else [None]
+    if not all(type(n) is int and n >= 0 for n in counts) or not sum(counts):
+        return None
+    segment = {"input": sum(counts[:-1]), "output": counts[-1]}
+    return provider_costs.price_run(provider, model, [segment])[0]
