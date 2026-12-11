@@ -81,7 +81,7 @@ class TestParseProtectionConfig:
         assert config.checks[0].app_id == 15368
         assert config.enforce_admins is True
 
-    def test_the_real_shipped_yaml_parses_and_has_sixteen_checks(self):
+    def test_the_real_shipped_yaml_parses_and_has_fifteen_checks(self):
         """The actual scripts/forge/branch_protection.yaml this dispatch ships.
 
         Fourteen until OP-B3, fifteen after it: that step moved
@@ -91,13 +91,18 @@ class TestParseProtectionConfig:
         App ID the same file declares under ``app:``. Read, not repeated here:
         a second literal copy of that number in the test could drift from the
         one that signs, which is the very thing the YAML comment warns about.
+        ``vnx-gate/door`` made it sixteen; O1 removes the ``Dashboard TS Lint``
+        context, back to fifteen. The context leaves this declaration first
+        (O1c, dlv-9ddf1c0093c3) and its job leaves ``vnx-ci.yml`` after
+        (PR #3354), because a required context without a producer blocks every
+        merge.
         """
         path = VNX_ROOT / "scripts" / "forge" / "branch_protection.yaml"
         config = fpd.load_protection_config(path)
         app_id = yaml.safe_load(path.read_text(encoding="utf-8"))["app"]["app_id"]
 
         by_context = {c.context: c.app_id for c in config.checks}
-        assert len(config.checks) == 16
+        assert len(config.checks) == 15
         assert by_context["vnx-gate/review"] == app_id
         assert by_context["vnx-gate/door"] == app_id
         assert all(
