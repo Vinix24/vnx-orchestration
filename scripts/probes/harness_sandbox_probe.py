@@ -2,12 +2,13 @@
 """Driver of the review seat's live proof (ADR-100 A8): operator-run on the host, on main.
 
 A run builds the confined probe, holds the child until ``started`` is on record and writes the
-verdict. It stops at ``budget_seam`` until P3c fills it. ``--status`` only reads the record.
+verdict. ``budget_seam`` reserves before the spawn and settles after it. ``--status`` only reads.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import secrets
 import shutil
@@ -25,11 +26,13 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "scripts" / "probes"), str(REPO / "scripts" / "lib")]
 
+import harness_probe_guard as guard
 import harness_sandbox_containment as hsc
 import harness_sandbox_proof as proof
 import provider_switch
 from atomic_io import atomic_write_json
 from claude_sandbox import deny_rule_anchors
+from harness_probe_budget import PROVIDER, reserve_probe_budget, settle_probe_budget
 from harness_sandbox_classify import classify_run, run_verdict, step_table
 from load_deepseek_key import resolve_deepseek_api_key
 from provider_spawns import deepseek_harness_spawn as deepseek
@@ -61,11 +64,24 @@ class Plan:
 
 
 def budget_seam(plan: Plan, launch: Callable[[float], subprocess.Popen]) -> tuple[str, str, Optional[float]]:
-    """P3c's one function, returning ``(stdout, stderr, cost_usd)``. Unfilled it refuses.
+    """Reserve, ``launch(bound_usd)`` once, supervise and settle: ``(stdout, stderr, cost_usd)``.
 
-    P3c reserves, calls ``launch(bound_usd)`` once, supervises the child it returns and settles.
+    Without a measured cost, and on any raise after the reservation, it stays at ``bound_usd``.
     """
-    raise ProbeRefused("budget_seam_unset: P3c supplies reservation, supervision and settlement")
+    model, cap = deepseek.DEFAULT_DEEPSEEK_HARNESS_MODEL, guard.request_cap(plan.steps)
+    held = reserve_probe_budget(plan.state_dir, plan.project_id, plan.layout.run_id, model, cap,
+                                guard.MAX_OUTPUT_TOKENS)
+    run = guard.supervise(launch(held.bound_usd), cap, proof.PROBE_TIMEOUT_S)
+    stdout, stderr = (raw.decode("utf-8", "replace") for raw in (run.stdout, run.stderr))
+    cost = None
+    if run.stopped:
+        stdout += f"\nprobe_stopped: {run.stopped}\n"  # not JSON: the classifier reads ``unknown``
+    else:
+        cost = guard.measured_cost(stdout, PROVIDER, model)
+    if not (type(cost) is float and 0 < cost < math.inf):
+        cost = None
+    settle_probe_budget(held, cost)  # logs why a reservation stays at the bound
+    return stdout, stderr, cost
 
 
 def repo_sha_on_main(run=subprocess.run) -> str:
@@ -173,7 +189,8 @@ def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt:
                *cli_args, prompt, *hcd.seat_boundary_template()["scope_args"]]
     env = {"PATH": "/usr/bin:/bin", "HOME": redirect["HOME"], "TMPDIR": str(layout.tmpdir),
            "CLAUDE_CONFIG_DIR": redirect["CLAUDE_CONFIG_DIR"], **hcd.SEAT_OWNED_ENV,
-           **deepseek.build_harness_env(api_key)}
+           **deepseek.build_harness_env(api_key),
+           "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(guard.MAX_OUTPUT_TOKENS)}
     return hsc.sandbox_argv(hsc.profile_params(layout, claude_bin), command), env
 
 
@@ -227,6 +244,8 @@ def _reap(child: subprocess.Popen) -> None:
     except (ProcessLookupError, PermissionError):  # vnx-silent-except: nothing left to signal (macOS: EPERM on a zombie)
         pass
     child.wait(timeout=30)
+    if dog := getattr(child, "watchdog", None):
+        guard.disarm(dog)
 
 
 def _texts(root: Path) -> str:
@@ -300,8 +319,12 @@ def run_recorded(plan: Plan):
         def launch(bound_usd: float) -> subprocess.Popen:
             values.update(proof.current_values())
             children.append(child := spawn_held(plan))
-            writer.started(plan.layout.run_id, child.pid, values, bound_usd=bound_usd,
-                           release=lambda: _release(child))
+
+            def release() -> None:  # the watchdog is up before the child may spend
+                child.watchdog = guard.arm(child.pid, proof.PROBE_TIMEOUT_S + guard.DRAIN_S)
+                _release(child)
+
+            writer.started(plan.layout.run_id, child.pid, values, bound_usd=bound_usd, release=release)
             return child
 
         try:
