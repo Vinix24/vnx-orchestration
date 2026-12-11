@@ -46,6 +46,7 @@ LANE_PATHS = ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_c
 _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 PUSH_TIMEOUT_S = 120
+LS_REMOTE_TIMEOUT_S = 30
 REPORT_SUBDIR = (".vnx", "report")
 REPORT_SUFFIXES = (".md", ".junit.xml")
 REPORT_MAX_BYTES = 2 * 1024 * 1024
@@ -109,8 +110,53 @@ def check_pinned_tree(wt_path: Path, sha: str) -> Optional[str]:
     return None
 
 
-def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str) -> "tuple[Optional[str], str]":
-    """``(reason, detail)`` if a commit in ``base_sha..sha`` touches a lane-owned path, else ``(None, "")``.
+def _remote_main(env: dict, tmp: str, remote_url: Optional[str]) -> "tuple[Optional[str], str]":
+    """``(sha, "")`` of the remote's ``main`` when the object store holds that commit, else ``(None, why)``.
+
+    The remote itself is asked: a ref in the worktree or common dir is worker-writable. *why* never
+    carries git output, which can name a URL with credentials.
+    """
+    if not remote_url or remote_url.startswith("-"):
+        return None, "remote_url_unresolved"
+    try:
+        proc = subprocess.run(
+            ["git", "-c", "protocol.ext.allow=never", "ls-remote", remote_url, "refs/heads/main"],
+            cwd=tmp, env=env, capture_output=True, text=True, errors="replace", timeout=LS_REMOTE_TIMEOUT_S)
+        if proc.returncode != 0:
+            return None, f"ls_remote_failed rc={proc.returncode}"
+        # ls-remote matches on the tail of a ref name: only the exact ref counts.
+        rows = [line.split("\t") for line in proc.stdout.splitlines()]
+        found = [row[0] for row in rows if row[1:] == ["refs/heads/main"] and _SHA_RE.fullmatch(row[0])]
+        if len(found) != 1:
+            return None, "ls_remote_no_main"
+        kind = _git("cat-file", "-t", found[0], cwd=tmp, env=env)
+    except subprocess.TimeoutExpired:
+        return None, "ls_remote_timeout"
+    except OSError as exc:
+        return None, f"ls_remote_os_error {type(exc).__name__}"
+    if kind.returncode != 0 or kind.stdout.strip() != "commit":
+        return None, "main_object_missing"
+    return found[0], ""
+
+
+def _published_range(env: dict, tmp: str, base_sha: str, sha: str,
+                     remote_url: Optional[str]) -> "tuple[list[str], Optional[str], str]":
+    """``(revision args, remote main sha, note)`` for the commits the push would publish.
+
+    Without a proven remote main the range stays ``base_sha..sha``, which scans more, never less.
+    """
+    main, why = _remote_main(env, tmp, remote_url)
+    if main is None:
+        return [f"{base_sha}..{sha}"], None, f"published_range_fallback: {why}, scanned base..sha"
+    return [sha, "--not", base_sha, main], main, ""
+
+
+def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
+                       remote_url: Optional[str] = None) -> "tuple[Optional[str], str]":
+    """``(reason, detail)`` if a commit the push publishes touches a lane-owned path, else ``(None, note)``.
+
+    The commits are those in ``base_sha..sha`` that the remote main does not already hold;
+    *note* is empty, or names why the remote main could not be left out.
 
     Every commit is listed on its own, so a file added and removed again is still found. Git runs
     in the trusted bare repo without the commit-graph: grafts, a shallow file or config that the
@@ -126,16 +172,22 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str) -> "tup
         ancestor = _git(*graph_off, "merge-base", "--is-ancestor", base_sha, sha, cwd=tmp, env=env)
         if ancestor.returncode != 0:
             return unknown, f"base {base_sha} is not a proven ancestor (rc={ancestor.returncode})"
+        revs, _main, note = _published_range(env, tmp, base_sha, sha, remote_url)
         log = _git(*graph_off, "log", "--diff-merges=separate", "--no-renames", "--no-show-signature",
-                   "--format=", "--name-only", "-z", f"{base_sha}..{sha}", "--", cwd=tmp, env=env)
+                   "--format=", "--name-only", "-z", *revs, "--", cwd=tmp, env=env)
     if log.returncode != 0:
-        return unknown, f"git log rc={log.returncode}: {log.stderr.strip()[:400]}"
+        return unknown, _joined(f"git log rc={log.returncode}: {log.stderr.strip()[:400]}", note)
     touched = [name.lstrip("\n") for name in log.stdout.split("\0")]
     for path, reason in LANE_PATHS:
         for name in touched:
             if name == path or name.startswith(f"{path}/"):
-                return reason, f"a pushed commit touches {name}"
-    return None, ""
+                return reason, _joined(f"a pushed commit touches {name}", note)
+    return None, note
+
+
+def _joined(*details: str) -> str:
+    """The non-empty details once each, in order."""
+    return "; ".join(dict.fromkeys(d for d in details if d))
 
 
 def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tuple[str, ...], str]":
@@ -337,17 +389,20 @@ def _blob_text(env: dict, tmp: str, sides: "list[tuple[str, str, str]]",
     return text, set(range(text.count("\n") + 1)) if added is None else added
 
 
-def _pushed_texts(env: dict, tmp: str, base_sha: str, sha: str):
-    """Yield ``(place, text, added)`` for what ``base_sha..sha`` publishes; no file name decides anything.
+def _pushed_texts(env: dict, tmp: str, revs: "list[str]", sha: str, main: Optional[str]):
+    """Yield ``(place, text, added)`` for what the commits in *revs* publish; no file name decides anything.
 
     Raw commit objects (headers and message), then every changed tree entry of every commit:
     its path and, for a file or symlink, the new blob with the lines that commit adds. A gitlink
     publishes its sha.
     """
-    commits = _scan_git(env, tmp, ["rev-list", f"{base_sha}..{sha}", "--"], "commit_list").decode().split()
+    commits = _scan_git(env, tmp, ["rev-list", *revs, "--"], "commit_list").decode().split()
     if not commits:
-        raise _ScanRefused("commit_list")
-    for commit in dict.fromkeys([sha, *commits]):
+        if main is None:
+            raise _ScanRefused("commit_list")
+        # Nothing to read only when the remote main is proven to hold the pinned commit.
+        _scan_git(env, tmp, ["merge-base", "--is-ancestor", sha, main], "commit_list")
+    for commit in dict.fromkeys([sha, *commits] if commits else []):
         message = _object_bytes(env, tmp, commit, "commit").decode("utf-8", "replace")
         yield "commit_message", message, None
         parents = sum(line.startswith("parent ") for line in message.split("\n\n", 1)[0].split("\n"))
@@ -451,29 +506,31 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
 
 
 def find_published_secrets(wt_path: Path, base_sha: str, sha: str, title: str,
-                           body: str, ref: str) -> "tuple[Optional[str], str]":
+                           body: str, ref: str, remote_url: Optional[str] = None) -> "tuple[Optional[str], str]":
     """``(reason, detail)`` for what the push and the PR would publish (ADR-100 A2, OI-3275).
 
-    Every commit in ``base_sha..sha`` is read on its own: content added and removed again is
-    still pushed. A line already on the remote is not published again (OI-3322). The detail holds
+    Every commit in ``base_sha..sha`` that the remote main does not hold is read on its own:
+    content added and removed again is still pushed. A line already on the remote is not published again (OI-3322). The detail holds
     places and pattern names, never a value. A read that fails or an object too large to read is
     a refusal, not a clean result.
     """
     hits: "dict[str, None]" = {}
+    note = ""
     try:
         with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
             if error:
                 return "secret_scan_failed", error
+            revs, main, note = _published_range(env, tmp, base_sha, sha, remote_url)
             texts = chain((("pr_title", title, None), ("pr_body", body, None), ("branch_name", ref, None)),
-                          _pushed_texts(env, tmp, base_sha, sha))
+                          _pushed_texts(env, tmp, revs, sha, main))
             for where, text, added in texts:
                 hits.update(dict.fromkeys(f"{where}: {name}" for name in _hit_names(text, added)))
     except _ScanRefused as exc:
-        return "secret_scan_failed", str(exc)
+        return "secret_scan_failed", _joined(str(exc), note)
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:
         # An exception can carry argv or output: report the step and the class, nothing else.
-        return "secret_scan_failed", f"git read of the pushed range: {type(exc).__name__}"
-    return ("secret_in_publication", "; ".join(hits)) if hits else (None, "")
+        return "secret_scan_failed", _joined(f"git read of the pushed range: {type(exc).__name__}", note)
+    return ("secret_in_publication", _joined(*hits, note)) if hits else (None, note)
 
 
 def publish(**kwargs) -> PublishOutcome:
@@ -504,7 +561,8 @@ def _publish(
         return PublishOutcome(True, sha=sha, detail="nothing_to_publish")
     reason, why = check_pinned_tree(wt_path, sha), ""
     if not reason:
-        reason, why = check_pushed_range(wt_path, base_sha, sha)
+        reason, why = check_pushed_range(wt_path, base_sha, sha, remote_url)
+    range_note = why
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why)
     pre, red_lines, cause = pre_push_state(wt_path, dispatch_id, sha)
@@ -513,9 +571,10 @@ def _publish(
         return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
                               pre_push=pre, pre_push_lines=red_lines)
     title, body, fallback = _pr_text(dispatch_id, wt_path, sha)
-    reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref)
+    reason, why = find_published_secrets(wt_path, base_sha, sha, title, body, ref, remote_url)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
+    notes = (range_note, why)  # a fallback range reaches the receipt of a successful publication too
     record = _PublicationRecord(dispatch_id, wt_path, repo_root, sha, ref)
     reason, why = record.write(publication_record.PENDING)  # the same sha after a crash: push it again
     if reason:
@@ -524,11 +583,12 @@ def _publish(
     if err:
         return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre))
     if skip_pr:
-        return record.end(PublishOutcome(True, sha=sha, detail="pr_skipped", pre_push=pre))
+        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
         return record.end(PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre))
-    return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=fallback, pre_push=pre))
+    return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=_joined(fallback, *notes),
+                                     pre_push=pre))
 
 
 class _PublicationRecord:
