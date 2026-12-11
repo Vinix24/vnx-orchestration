@@ -51,6 +51,7 @@ REPORT_MAX_BYTES = 2 * 1024 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 PRE_PUSH_VERDICTS = ("green", "red", "no_command", "dirty")
 PRE_PUSH_MAX_LINES, PRE_PUSH_MAX_BYTES = 60, 8 * 1024
+PRE_PUSH_CAUSES = ("sandbox_refused", "test_failure", "unknown")
 PR_TITLE_MAX_CHARS = 256
 PR_BODY_MAX_BYTES = 64 * 1024
 SCAN_MAX_OBJECT_BYTES = 5 * 1024 * 1024  # a larger blob or commit is refused, never skipped
@@ -117,34 +118,36 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str) -> "tup
     return None, ""
 
 
-def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tuple[str, ...]]":
-    """``(state, red_lines)`` from the builder's ``.vnx/report/<id>.pre-push.json``, read as data only.
+def pre_push_state(wt_path: Path, dispatch_id: str, sha: str) -> "tuple[str, tuple[str, ...], str]":
+    """``(state, red_lines, cause)`` from the builder's ``.vnx/report/<id>.pre-push.json``, read as data only.
     Only ``red`` on the pinned sha blocks. A missing, unreadable, malformed or unknown record is
     ``not_run``, one for another sha or tree is ``stale``: both publish, neither counts as green.
+    ``cause`` (ADR-100 A6) is ``""`` unless red; it is shown, never branched on.
     """
     if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
-        return "not_run", ()
+        return "not_run", (), ""
     data, why = _read_regular(Path(wt_path), (*REPORT_SUBDIR, f"{dispatch_id}.pre-push.json"))
     if data is None:
-        return "not_run", ()
+        return "not_run", (), ""
     try:
         rec = json.loads(data, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
     except (ValueError, RecursionError):
-        return "not_run", ()
+        return "not_run", (), ""
     verdict = rec.get("verdict") if isinstance(rec, dict) else None
     if verdict not in PRE_PUSH_VERDICTS or not isinstance(rec.get("head_sha"), str):
-        return "not_run", ()
+        return "not_run", (), ""
     if rec["head_sha"] != sha:
-        return "stale", ()
+        return "stale", (), ""
     if verdict == "red":
         raw = rec.get("lines")
         lines = [str(x) for x in raw[-PRE_PUSH_MAX_LINES:]] if isinstance(raw, list) else []
         text = secret_patterns.mask("\n".join(lines))
-        return "red", tuple(text.encode("utf-8")[-PRE_PUSH_MAX_BYTES:].decode("utf-8", "ignore").splitlines())
+        cause = rec.get("cause") if rec.get("cause") in PRE_PUSH_CAUSES else "unknown"
+        return "red", tuple(text.encode("utf-8")[-PRE_PUSH_MAX_BYTES:].decode("utf-8", "ignore").splitlines()), cause
     tree = _git("rev-parse", f"{sha}^{{tree}}", cwd=wt_path)
     if tree.returncode != 0 or rec.get("tree") != tree.stdout.strip():
-        return "stale", ()
-    return verdict, ()
+        return "stale", (), ""
+    return verdict, (), ""
 
 
 def read_remote_url(repo_root: Path) -> Optional[str]:
@@ -351,8 +354,9 @@ def _publish(
         reason, why = check_pushed_range(wt_path, base_sha, sha)
     if reason:
         return PublishOutcome(False, reason, sha=sha, detail=why)
-    pre, red_lines = pre_push_state(wt_path, dispatch_id, sha)
+    pre, red_lines, cause = pre_push_state(wt_path, dispatch_id, sha)
     if pre == "red":
+        red_lines = (f"cause: {cause}", *red_lines)  # first: it reaches the receipt and the report
         return PublishOutcome(False, "pre_push_red", sha=sha, detail="\n".join(red_lines),
                               pre_push=pre, pre_push_lines=red_lines)
     title, body, fallback = _pr_text(dispatch_id, wt_path, sha)

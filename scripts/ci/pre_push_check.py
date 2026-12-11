@@ -23,6 +23,10 @@ A step whose script is not in the repo is skipped. Default steps run only in the
 --record <path>: removes any old record, then writes head_sha, tree, verdict and (when red) the
 masked, capped output tail. A run that dies leaves none. The lane reads it as data.
 
+A red record also holds ``cause`` (ADR-100 A6): ``sandbox_refused`` (every red step, and every new
+test failure, shows a line of REFUSAL_LINES), ``test_failure`` (a test failed, nothing mentions a
+refusal) or ``unknown`` (all else). The T0 and the report reader read it; no gate branches on it.
+
 Plug-in (R1, #3156; ADR-105): `pre_push_command: "<shell command>"` in `.vnx/config.yml`
 (flat `key: value`). When set, that command runs from the repo root instead of
 the default steps and its exit code decides; its stdout and stderr are captured,
@@ -70,6 +74,18 @@ GENERIC_NAMES = {"__init__.py", "conftest.py"}
 STEP_TIMEOUT_ENV = "VNX_PRE_PUSH_STEP_TIMEOUT"
 DEFAULT_STEP_TIMEOUT = 1800.0  # serial selections took up to 1170 s on a Mac without xdist
 NODEID_PLUGIN = "pre_push_nodeids"  # scripts/ci/pre_push_nodeids.py
+# The closed list of refusal lines. Each is anchored to the line macOS or Python prints, so a quoted
+# string in test source does not count; ``lane_unsandboxed`` alone is normal test output, so only
+# claude_sandbox's refusal that carries the EPERM itself is listed.
+REFUSAL_LINES = tuple(re.compile(p, re.MULTILINE) for p in (
+    r"^(?:E\s+|(?:FAILED|ERROR) \S+ - )?(?:PermissionError|(?:[\w.]*LaneUnsandboxed): lane_unsandboxed)"
+    r":.*\[Errno 1\] Operation not permitted",
+    # shell tools and sandbox-exec: "<program>: ...: Operation not permitted"
+    r"^(?:E\s+)?(?!\w*(?:Error|Exception)\b|assert\b|Failed\b)[\w./-]+: (?:.*: )?Operation not permitted$",
+    r"^[^'\"=\n]*Sandbox: [^()\n]+\(\d+\) deny\(\d+\) [a-z]",  # the Seatbelt violation log line
+))
+REFUSAL_MENTION = re.compile(r"Operation not permitted|\bdeny\(\d+\)")
+PYTEST_SUMMARY = re.compile(r"^(?:FAILED|ERROR) \S+\.py(?:::| - |$).*$", re.MULTILINE)
 
 
 class BadInput(Exception):
@@ -292,13 +308,44 @@ def _run(cmd: list[str], repo: Path, stdin: str | None = None, env: dict | None 
         raise StepTimeout(" ".join(cmd[:3])) from exc
 
 
-def guarded(name: str, step) -> bool:
-    """Run one step; a timeout is a red step with reason ``timeout``, never a hang."""
-    try:
-        return step()
-    except StepTimeout:
-        print(f"[RED] {name}: timeout (reason: timeout, limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})")
-        return False
+def guarded(name: str, step, red: list | None = None, failures: list[str] | None = None) -> bool:
+    """Run one step; a timeout is a red step with reason ``timeout``, never a hang.
+
+    A red step adds ``(text, is_junit_failure)`` to ``red``: one per entry the step put in
+    ``failures``, else one with the step's whole output."""
+    tee = _Tee(sys.stdout)
+    with contextlib.redirect_stdout(tee):
+        try:
+            ok = step()
+        except StepTimeout:
+            print(f"[RED] {name}: timeout (reason: timeout, limit {step_timeout():g}s via {STEP_TIMEOUT_ENV})")
+            ok = False
+    if not ok and red is not None:
+        red.extend([(text, True) for text in failures or []] or [(tee.getvalue(), False)])
+    return ok
+
+
+def _unit_cause(text: str, junit: bool) -> str:
+    """One red step or new test failure: sandbox_refused, test_failure, mentioned or unknown."""
+    if "(reason: timeout" in text:
+        return "unknown"
+    summary = PYTEST_SUMMARY.findall(text)
+    refused = any(p.search(text) for p in REFUSAL_LINES)
+    if refused and all(any(p.search(line) for p in REFUSAL_LINES) for line in summary):
+        return "sandbox_refused"
+    if refused or REFUSAL_MENTION.search(text):
+        return "mentioned"  # a refusal next to something else, or in a form not on the list
+    return "test_failure" if junit or summary else "unknown"
+
+
+def red_cause(red: list[tuple[str, bool]]) -> str:
+    """The ``cause`` of a red record; anything mixed or unrecognised is ``unknown``."""
+    causes = {_unit_cause(text, junit) for text, junit in red}
+    if causes == {"sandbox_refused"}:
+        return "sandbox_refused"
+    if "test_failure" in causes and not causes & {"sandbox_refused", "mentioned"}:
+        return "test_failure"
+    return "unknown"
 
 
 def step_compile(repo: Path, touched: list[str]) -> bool:
@@ -432,7 +479,8 @@ def base_results(repo: Path, base: str, failed: list[str], work: Path) -> dict[s
     return results
 
 
-def _judge_red(repo: Path, base: str, code: int, xml: Path, work: Path, pre_existing: list[str]) -> bool:
+def _judge_red(repo: Path, base: str, code: int, xml: Path, work: Path, pre_existing: list[str],
+               failures: list[str]) -> bool:
     """True only when every head failure is proven red on the merge base too."""
     if code != 1:
         raise Unproven(f"pytest exit {code} is not a plain test failure")
@@ -447,6 +495,7 @@ def _judge_red(repo: Path, base: str, code: int, xml: Path, work: Path, pre_exis
             print(f"  pre-existing (also fails on the base): {nodeid}")
         print(f"[ok] tests: {len(pre_existing)} failure(s), all red on the base too")
         return True
+    failures.extend(failed[nodeid] for nodeid in new)
     for nodeid in new:
         print("\n".join(failed[nodeid].rstrip().splitlines()[-15:]))
     print(f"[RED] tests: {len(new)} failure(s) new on the head, {len(pre_existing)} also red on the base")
@@ -456,7 +505,8 @@ def _judge_red(repo: Path, base: str, code: int, xml: Path, work: Path, pre_exis
     return False
 
 
-def step_tests(repo: Path, base: str, touched: list[str], pre_existing: list[str]) -> bool:
+def step_tests(repo: Path, base: str, touched: list[str], pre_existing: list[str],
+               failures: list[str] | None = None) -> bool:
     selected = select_tests(repo, touched)
     for test, reasons in selected.items():
         print(f"  selected {test}: {'; '.join(reasons[:3])}")
@@ -475,19 +525,21 @@ def step_tests(repo: Path, base: str, touched: list[str], pre_existing: list[str
             print(f"[ok] tests: {len(selected)} file(s) green")
             return True
         try:
-            return _judge_red(repo, base, proc.returncode, xml, work, pre_existing)
+            failures = [] if failures is None else failures
+            return _judge_red(repo, base, proc.returncode, xml, work, pre_existing, failures)
         except (Unproven, OSError) as exc:
             print((proc.stdout + proc.stderr).rstrip()[-6000:])
             print(f"[RED] tests: pytest exit {proc.returncode}, no base comparison: {exc}")
             return False
 
 
-def run_default(repo: Path, base: str, touched: list[str], pre_existing: list[str]) -> bool:
+def run_default(repo: Path, base: str, touched: list[str], pre_existing: list[str], red: list) -> bool:
+    failures: list[str] = []
     results = [
-        guarded("compile", lambda: step_compile(repo, touched)),
-        guarded("lint patterns", lambda: step_lint(repo, base, touched)),
-        guarded("ratchet", lambda: step_ratchet(repo, base)),
-        guarded("tests", lambda: step_tests(repo, base, touched, pre_existing)),
+        guarded("compile", lambda: step_compile(repo, touched), red),
+        guarded("lint patterns", lambda: step_lint(repo, base, touched), red),
+        guarded("ratchet", lambda: step_ratchet(repo, base), red),
+        guarded("tests", lambda: step_tests(repo, base, touched, pre_existing, failures), red, failures),
     ]
     return all(results)
 
@@ -529,16 +581,16 @@ def run_plugin(repo: Path, command: str) -> int:
     return 1
 
 
-def run_check(repo: Path, base: str, pre_existing: list[str]) -> int:
+def run_check(repo: Path, base: str, pre_existing: list[str], red: list) -> int:
     command = read_config_command(repo)
     if command:
-        return run_plugin(repo, command)
+        return 0 if guarded("pre_push_command", lambda: run_plugin(repo, command) == 0, red) else 1
     if not (repo / FABRIC_MARKER).is_file():
         print(NO_COMMAND)
         return 0
     touched = touched_files(repo, base)
     print(f"pre-push check: {len(touched)} touched file(s) against {base}")
-    if run_default(repo, base, touched, pre_existing):
+    if run_default(repo, base, touched, pre_existing, red):
         print("pre-push check: GREEN")
         return 0
     print(RED_TAIL)
@@ -578,8 +630,9 @@ def record_lines(output: str) -> list[str]:
 def _checked(repo: Path, base: str, record: Path | None) -> int:
     tee = _Tee(sys.stdout)
     pre_existing: list[str] = []
+    red: list[tuple[str, bool]] = []
     with contextlib.redirect_stdout(tee):
-        code = run_check(repo, base, pre_existing)
+        code = run_check(repo, base, pre_existing, red)
     if record is None:
         return code
     output = tee.getvalue()
@@ -596,6 +649,7 @@ def _checked(repo: Path, base: str, record: Path | None) -> int:
             "tree": git(repo, "rev-parse", "HEAD^{tree}").strip(), "verdict": verdict,
             "lines": record_lines(output) if verdict == "red" else [],
             "pre_existing": record_lines("\n".join(pre_existing)),
+            **({"cause": red_cause(red)} if verdict == "red" else {}),
         })
     except OSError as exc:
         raise BadInput(f"cannot write record {record}: {exc}") from exc

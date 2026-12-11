@@ -16,6 +16,8 @@ How a project outside the VNX repository plugs its own check into the lane. Deci
 | `dirty` (uncommitted or untracked files after the run) | publishes, counted, not green |
 | `stale` (another commit) or `not_run` (no readable record) | publishes, counted, not green |
 
+A red record also names a `cause` (ADR-100 A6), shown as the first red line: `sandbox_refused` (every red step, and every new test failure, shows an explicit sandbox refusal), `test_failure` (a pytest failure and no mention of a refusal) or `unknown` (all else, including a missing value). It is information for the T0 and the report reader. Every `red` blocks, whatever the cause.
+
 CI still runs on every PR. This check only saves a red round that you could have seen before the push.
 
 ## The key
