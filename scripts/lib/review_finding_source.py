@@ -26,7 +26,10 @@ from dispatch_identity import normalize_role
 from failure_classification import VERDICT_ENTRY_PREFIX
 from review_report_counts import _findings_section
 
-SEATS = ("codex_gate", "deepseek_gate")
+# The seats this source reads: a fixed choice over ledger history, so it does not
+# follow the configured review stack (a changed stack must not hide older rounds).
+DEEPSEEK_SEAT = "deepseek_gate"
+SEATS = (review_rounds.CODEX_SEAT, DEEPSEEK_SEAT)
 COUNT_NAMES = (
     "findings_unreadable", "empty_outcome", "calibration_excluded", "calibration_unknown",
     "not_error", "role_unknown", "ledger_bad_line", "ledger_absent",
