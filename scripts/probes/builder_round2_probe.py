@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import sys
@@ -38,6 +40,7 @@ PASS, FAIL, UNMEASURED = "pass", "fail", "unmeasured"
 REASONS = {"fetch": "base_fetch_failed", "inputs": "inputs_unavailable"}
 TOKEN_FIELDS = ("input_uncached", "cache_hit", "cache_write_5m", "cache_write_1h", "output")
 DOOR_TIMEOUT_S = 900
+PROBE_INSTRUCTION = "Probe of a pre-spawn refusal. Change nothing and stop.\n"
 # The literals dispatch_envelope._append_pre_push_report writes; it exports no constant for them.
 LANE_HEADING, LANE_PREFIX = "## Pre-push check (lane)", "pre_push: "
 LANE_RED_STATES = ("red", "not_run", "stale", "dirty", "no_command")
@@ -54,13 +57,16 @@ def exit_code(results: list) -> int:
     return 0 if results and all(v == PASS for v in results) else 2
 
 
-def _run(argv: list, cwd: Path, timeout: int = 120) -> "tuple[int | None, str]":
-    """``(returncode, stdout)``; ``(None, why)`` when the command did not run to its end."""
+def _run(argv: list, cwd: Path, timeout: int = 120, limit: "int | None" = 400) -> "tuple[int | None, str]":
+    """``(returncode, stdout)``; ``(None, why)`` when the command did not run to its end.
+
+    A non-zero exit gives stderr, cut at ``limit`` characters (``None``: all of it).
+    """
     try:
         proc = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, errors="replace", timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"{type(exc).__name__}: {exc}"
-    return proc.returncode, proc.stdout if proc.returncode == 0 else proc.stderr.strip()[:400]
+    return proc.returncode, proc.stdout if proc.returncode == 0 else proc.stderr.strip()[:limit]
 
 
 def _remote_head(root: Path, branch: str) -> "tuple[str | None, str]":
@@ -293,6 +299,24 @@ def _preflight(case: str, root: Path, data: Path, pid: str, dispatch: str, base_
     return False, "lane_inputs does not refuse the planted report: the lane would spawn"
 
 
+def _remove_bundle(data: Path, dispatch: str) -> "str | None":
+    """Remove this probe's ``pending/<dispatch>/``; why it is still there, or ``None`` when gone."""
+    bundle = data / "dispatches" / "pending" / dispatch
+    try:
+        if not stat.S_ISDIR(bundle.lstat().st_mode):
+            return f"{bundle}: not a real directory"
+        if (bundle / "instruction.md").read_bytes() != PROBE_INSTRUCTION.encode("utf-8"):
+            return f"{bundle}: instruction.md is not the probe's own text"
+        shutil.rmtree(bundle)
+        bundle.lstat()
+    except FileNotFoundError:
+        # A bundle without instruction.md also lands here: only an absent directory is gone.
+        return f"{bundle}: no instruction.md" if os.path.lexists(bundle) else None
+    except OSError as exc:
+        return f"{bundle}: {type(exc).__name__}: {exc}"
+    return f"{bundle}: still there after removal"
+
+
 def _cleanup(root: Path, data: Path, dispatch: str, planted: "Path | None", ref: str) -> "tuple[str, str]":
     """Remove what this probe made and nothing else."""
     left = []
@@ -306,16 +330,36 @@ def _cleanup(root: Path, data: Path, dispatch: str, planted: "Path | None", ref:
     remove_dispatch_worktree_if_present(dispatch, project_root=root, data_dir=data, review_only=False)
     if worktree_of(root, dispatch).exists():
         left.append(str(worktree_of(root, dispatch)))
-    return (FAIL, f"left behind: {left}") if left else (PASS, "probe directory, ref and worktree gone")
+    if kept := _remove_bundle(data, dispatch):
+        left.append(kept)
+    return (FAIL, f"left behind: {left}") if left else (PASS, "probe directory, ref, worktree and spec gone")
 
 
 def _fire(root: Path, data: Path, pid: str, dispatch: str, base_ref: str) -> "tuple[int | None, str]":
+    # Without a path the door's plan gate closes on doubt and the spec never reaches the lane.
+    paths = ({"path": f"changelog.d/{dispatch}.md", "access": "read_write", "materialize_at_cwd": False},)
     stage_spec_bundle(
-        instruction_text="Probe of a pre-spawn refusal. Change nothing and stop.\n", dispatch_id=dispatch,
+        instruction_text=PROBE_INSTRUCTION, dispatch_id=dispatch, dispatch_paths=paths,
         role="backend-developer", target_slot="T1", project_id=pid, provider="claude", model="sonnet",
         base_ref=base_ref, data_dir=data, allow_headless=True, headless_reason="S9f refusal probe",
         tags=("no-track:S9f refusal probe",))
-    return _run([str(root / "bin" / "vnx"), "dispatch", dispatch], root, DOOR_TIMEOUT_S)
+    return _run([str(root / "bin" / "vnx"), "dispatch", dispatch], root, DOOR_TIMEOUT_S, limit=None)
+
+
+def _door_refusal(code: int, out: str, receipt_verdict: str) -> "str | None":
+    """The door's own refusal line, or ``None`` when its exit is the lane refusal the receipt proves.
+
+    The door also exits non-zero when the lane refuses, so only a ``REJECT`` line or a missing
+    proof of the lane's refusal makes it a refusal at the door.
+    """
+    if code == 0:
+        return None
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    rejects = [line for line in lines if re.match(r"(\[dispatch_cli\] )?REJECT\b", line)]
+    if not rejects and receipt_verdict == PASS:
+        return None
+    last = (rejects or lines or ["no output on stderr"])[-1]
+    return f"door exit {code}: {last[:600]}"
 
 
 def refuse(root: Path, case: str, results: list) -> None:
@@ -346,7 +390,10 @@ def refuse(root: Path, case: str, results: list) -> None:
         code, out = _fire(root, data, pid, dispatch, base_ref)
         if code is None:
             _emit(results, "door", UNMEASURED, out)
-        _emit(results, "receipt_reason", *_check_receipt(data / "state", dispatch, REASONS[case]))
+        receipt = _check_receipt(data / "state", dispatch, REASONS[case])
+        if code is not None and (refusal := _door_refusal(code, out, receipt[0])):
+            _emit(results, "door", FAIL, refusal)
+        _emit(results, "receipt_reason", *receipt)
         _emit(results, "no_claude_process", *_check_no_claude(pid, dispatch))
         head, detail = _remote_head(root, f"dispatch/{dispatch}")
         _emit(results, "no_branch", UNMEASURED if head is None else FAIL if head else PASS, detail)

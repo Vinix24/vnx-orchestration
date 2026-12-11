@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -213,7 +214,8 @@ def test_an_id_that_is_no_round_or_escapes_is_refused(env, capsys):
         assert run(env, capsys, "evidence", "--dispatch", bad) == (1, {"dispatch": "fail"})
 
 
-def fake_door(env, calls, *, reason=None, push=False, cost=None, prs="[]", raises=None, receipt=True):
+def fake_door(env, calls, *, reason=None, push=False, cost=None, prs="[]", raises=None, receipt=True,
+              stderr="refused"):
     """Patch the two things that need the network: ``bin/vnx dispatch`` and ``gh``."""
     real, repo, data = subprocess.run, env["repo"], env["data"]
 
@@ -243,7 +245,7 @@ def fake_door(env, calls, *, reason=None, push=False, cost=None, prs="[]", raise
         put(env["probe"].caller_costs_path(PID), line)
         if push:
             git(repo, "push", "-q", "origin", f"HEAD:refs/heads/dispatch/{did}")
-        return subprocess.CompletedProcess(argv, 1, "", "refused")
+        return subprocess.CompletedProcess(argv, 1, "", stderr)
 
     env["monkeypatch"].setattr(subprocess, "run", run_)
 
@@ -259,6 +261,7 @@ def test_a_refusal_through_the_door_passes_and_cleans_up(env, capsys, case):
     fake_door(env, calls)
     code, got = run(env, capsys, "refuse", "--case", case)
     assert code == 0 and set(got) == {"receipt_reason", "no_claude_process", "no_branch", "no_pr", "cleanup"}
+    assert not bundle(env, calls["did"]).exists()
     assert calls["did"].startswith(f"probe-s9f-{case}-") and calls["planted"] is (case == "inputs")
     assert left_over(env) == ([], "")
 
@@ -317,3 +320,107 @@ def test_a_published_sha_that_does_not_descend_from_the_reviewed_head_fails(env,
                                     sha=other, ref=f"dispatch/{DLV}", state="published")
     code, got = run(env, capsys, "evidence", "--dispatch", DID)
     assert (got["base"], got["published"], code) == ("fail", "fail", 1)
+
+
+def bundle(env, did):
+    return env["data"] / "dispatches" / "pending" / did
+
+
+def refuse_lines(env, capsys, case="inputs"):
+    capsys.readouterr()
+    code = env["probe"].main(["refuse", "--case", case])
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"check"')]
+    return code, {line["check"]: line for line in lines}
+
+
+@pytest.mark.parametrize("case", ["fetch", "inputs"])
+def test_the_staged_spec_names_only_the_changelog_fragment_of_the_probe(env, capsys, case):
+    calls = {}
+    fake_door(env, calls)
+    run(env, capsys, "refuse", "--case", case)
+    assert calls["spec"]["dispatch_paths"] == [
+        {"path": f"changelog.d/{calls['did']}.md", "access": "read_write", "materialize_at_cwd": False}]
+    assert calls["spec"]["tags"] == ["no-track:S9f refusal probe"]
+
+
+REJECT = "[dispatch_cli] REJECT [plan_gate_track_unlinked]: build dispatch without track_id"
+
+
+@pytest.mark.parametrize("stderr,expected", [
+    (f"{'warning: noise ' * 60}\n{REJECT}\ntrailing hint\n", REJECT),
+    ("REJECT [plan_gate_track_unlinked]: bare form\n", "REJECT [plan_gate_track_unlinked]: bare form"),
+    ("first line\nvnx: the last words\n\n", "vnx: the last words"),
+    ("", "no output on stderr")])
+def test_a_refusal_at_the_door_is_a_failed_door_line_with_its_text(env, capsys, stderr, expected):
+    fake_door(env, {}, receipt=False, stderr=stderr)
+    code, got = refuse_lines(env, capsys)
+    assert code == 1 and got["door"]["verdict"] == "fail" and expected in got["door"]["evidence"]
+    assert "first line" not in got["door"]["evidence"]
+
+
+def test_a_reject_line_fails_the_door_even_with_the_expected_receipt(env, capsys):
+    fake_door(env, {}, stderr=REJECT)
+    code, got = refuse_lines(env, capsys)
+    assert code == 1 and got["door"]["verdict"] == "fail" and REJECT in got["door"]["evidence"]
+
+
+@pytest.mark.parametrize("receipt", [
+    {}, {"failure_reason": None}, {"failure_reason": "garbled"}, {"status": "unheard_of"}, "{"])
+def test_a_door_exit_without_proof_of_the_lane_refusal_is_a_failed_door_line(env, capsys, receipt):
+    fake_door(env, {}, receipt=False)
+    inner = subprocess.run
+
+    def run_(argv, *args, **kwargs):
+        proc = inner(argv, *args, **kwargs)
+        if str(argv[0]).endswith("bin/vnx"):
+            line = {"event_type": "task_complete", "dispatch_id": argv[2], "status": "failure"}
+            text = f"{{{argv[2]}\n" if receipt == "{" else {**line, **receipt}
+            put(env["data"] / "state" / "t0_receipts.ndjson", text)
+        return proc
+
+    env["monkeypatch"].setattr(subprocess, "run", run_)
+    code, got = refuse_lines(env, capsys)
+    assert code == 1 and got["door"]["verdict"] == "fail"
+
+
+def test_cleanup_removes_only_the_probes_own_pending_directory(env, capsys):
+    sibling = bundle(env, "probe-s9f-inputs-other-r2")
+    put(sibling / "instruction.md", env["probe"].PROBE_INSTRUCTION)
+    calls = {}
+    fake_door(env, calls)
+    code, got = run(env, capsys, "refuse", "--case", "inputs")
+    assert code == 0 and got["cleanup"] == "pass"
+    assert not bundle(env, calls["did"]).exists() and (sibling / "instruction.md").is_file()
+
+
+@pytest.mark.parametrize("break_it", ["foreign_text", "no_instruction", "not_utf8", "symlink", "rmtree_fails"])
+def test_a_pending_directory_that_stays_makes_cleanup_fail(env, capsys, tmp_path, break_it):
+    fake_door(env, {})
+    inner, made = subprocess.run, {}
+    outside = tmp_path / "outside"
+
+    def run_(argv, *args, **kwargs):
+        proc = inner(argv, *args, **kwargs)
+        if str(argv[0]).endswith("bin/vnx"):
+            made["dir"] = directory = bundle(env, argv[2])
+            instruction = directory / "instruction.md"
+            if break_it == "foreign_text":
+                instruction.write_text("someone else's work\n")
+            elif break_it == "no_instruction":
+                instruction.unlink()
+            elif break_it == "not_utf8":
+                instruction.write_bytes(b"\xff")
+            elif break_it == "symlink":
+                directory.rename(outside)
+                directory.symlink_to(outside)
+        return proc
+
+    def refuses(*_args, **_kwargs):
+        raise PermissionError("locked")
+
+    env["monkeypatch"].setattr(subprocess, "run", run_)
+    if break_it == "rmtree_fails":
+        env["monkeypatch"].setattr(shutil, "rmtree", refuses)
+    code, got = refuse_lines(env, capsys)
+    assert code == 1 and got["cleanup"]["verdict"] == "fail" and str(made["dir"]) in got["cleanup"]["evidence"]
+    assert made["dir"].exists() and (break_it != "symlink" or (outside / "instruction.md").is_file())
