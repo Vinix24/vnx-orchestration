@@ -116,6 +116,92 @@ def stub_prs(monkeypatch, entries) -> None:
     monkeypatch.setattr(crw, "run_gh_pr_list", lambda slug, branch: json.dumps(entries))
 
 
+def stub_prs_by_branch(monkeypatch, by_branch) -> list[str]:
+    """Answer per looked-up name (default: no PR); a str value is gh's raw reply. Returns the names asked."""
+    asked: list[str] = []
+
+    def fake(slug, branch):
+        asked.append(branch)
+        reply = by_branch.get(branch, [])
+        return reply if isinstance(reply, str) else json.dumps(reply)
+
+    monkeypatch.setattr(crw, "run_gh_pr_list", fake)
+    return asked
+
+
+class TestRoundWorktree:
+    """dispatch-worktree-levensloop W1: a round pushes to the base branch, so its PR is found there."""
+
+    ROUND, BASE = "dispatch/x-r2", "dispatch/x"
+
+    @staticmethod
+    def _pr(state, oid, number=7):
+        return {"number": number, "state": state, "headRefOid": oid}
+
+    @pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+    def test_a_base_pr_holding_head_releases_and_names_both_branches(self, fx, monkeypatch, state):
+        wt = fx.worktree("x-r2")
+        stub_prs_by_branch(monkeypatch, {self.BASE: [self._pr(state, wt.head_sha)]})
+        verdict = crw.evaluate_candidate(fx.repo, wt, "o/r")
+        assert verdict.safe, verdict.reason
+        assert f"{state} PR voor 'dispatch/x' (ronde 'dispatch/x-r2')" in verdict.reason
+        assert verdict.delete_branch is (state == "MERGED")
+
+    def test_a_base_pr_not_holding_head_keeps_the_tree(self, fx, monkeypatch):
+        wt = fx.worktree("x-r2")
+        stub_prs_by_branch(monkeypatch, {self.BASE: [self._pr("MERGED", git(fx.repo, "rev-parse", "main"))]})
+        verdict = crw.evaluate_candidate(fx.repo, wt, "o/r")
+        assert not verdict.safe and "niet in" in verdict.reason, verdict.reason
+
+    @pytest.mark.parametrize("locked", [True, False])
+    @pytest.mark.parametrize("open_on", [ROUND, BASE])
+    def test_an_open_pr_on_either_name_keeps_the_tree(self, fx, monkeypatch, locked, open_on):
+        wt = fx.worktree("x-r2", push=True)
+        if not locked:
+            git(fx.repo, "worktree", "unlock", str(wt.path))
+            wt = crw.discover_candidates(fx.repo)[0]
+        replies = {self.BASE: [self._pr("MERGED", wt.head_sha)]}
+        replies[open_on] = replies.get(open_on, []) + [self._pr("OPEN", wt.head_sha, 9)]
+        stub_prs_by_branch(monkeypatch, replies)
+        verdict = crw.evaluate_candidate(fx.repo, wt, "o/r")
+        assert not verdict.safe
+        assert verdict.reason.startswith("open_pr") and f"'{open_on}'" in verdict.reason
+
+    def test_an_open_base_pr_keeps_a_head_that_is_already_in_main(self, fx, monkeypatch):
+        wt = fx.worktree("x-r2", commit=False)
+        stub_prs_by_branch(monkeypatch, {self.BASE: [self._pr("OPEN", wt.head_sha)]})
+        verdict = crw.evaluate_candidate(fx.repo, wt, "o/r")
+        assert not verdict.safe and verdict.reason.startswith("open_pr"), verdict.reason
+
+    @pytest.mark.parametrize("locked", [True, False])
+    @pytest.mark.parametrize("reply", [
+        "", "not json", "{}", '["junk"]', '[{"number": 7}]', '[{"state": null}]', '[{"state": "DRAFT"}]',
+    ])
+    def test_an_unreadable_base_lookup_keeps_the_tree(self, fx, monkeypatch, tmp_path, locked, reply):
+        wt = fx.worktree("x-r2", push=True)
+        if not locked:
+            git(fx.repo, "worktree", "unlock", str(wt.path))
+            wt = crw.discover_candidates(fx.repo)[0]
+        stub_prs_by_branch(monkeypatch, {self.ROUND: [self._pr("MERGED", wt.head_sha)], self.BASE: reply})
+        decisions = {"x-r2": {"decision": "reject"}}
+        verdict = crw.evaluate_candidate(fx.repo, wt, "o/r", decisions)
+        assert not verdict.safe and verdict.reason.startswith("no_gh"), verdict.reason
+
+    @pytest.mark.parametrize("branch_id, names", [
+        ("x", ["dispatch/x"]),
+        ("x-r2", ["dispatch/x-r2", "dispatch/x"]),
+        ("x-r1-r2", ["dispatch/x-r1-r2", "dispatch/x-r1"]),
+    ])
+    def test_only_one_round_suffix_is_looked_up(self, fx, monkeypatch, branch_id, names):
+        wt = fx.worktree(branch_id)
+        asked = stub_prs_by_branch(monkeypatch, {"dispatch/x": [self._pr("MERGED", wt.head_sha)]})
+        verdict = crw.evaluate_candidate(fx.repo, wt, "o/r")
+        assert asked == names
+        assert verdict.safe is ("dispatch/x" in names)
+        if branch_id == "x":
+            assert verdict.reason.endswith("MERGED PR voor 'dispatch/x'")
+
+
 def write_decision(home: Path, project_id: str, dispatch_id: str, decision: str, log_project: str) -> None:
     state = home / ".vnx-data" / log_project / "state"
     state.mkdir(parents=True, exist_ok=True)

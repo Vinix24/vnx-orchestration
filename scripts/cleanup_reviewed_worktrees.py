@@ -39,6 +39,12 @@ worktrees sit locked this way, three of them freed by hand overnight
 16/17-08 (dispatch-D-e6712386, dispatch-D-0c729d74, dispatch-D-06334377)
 because nothing else does it.
 
+A round worktree sits on ``<base>-rN`` while its commits are pushed to
+``<base>``, so one round suffix (``governance_receipts.base_delivery_id``) is
+stripped and the pull requests of both names are looked up, in both regimes.
+With a recognised origin, an OPEN pull request or a failed lookup on either
+name keeps the tree, whatever other proof it has.
+
 For a LOCKED tree, "reviewed" means one specific, git-provable fact, never an
 age guess (``.claude/rules/rode-test-eigenschap-of-momentopname.md``): the
 worktree's checked-out branch has NO commit that isn't already captured
@@ -334,6 +340,7 @@ class PrEntry:
     number: int | None
     state: str
     head_ref_oid: str
+    branch: str  # the name the pull request was found on
 
 
 def _parse_pr_json(raw: str) -> list[dict[str, Any]] | None:
@@ -350,28 +357,52 @@ def _parse_pr_json(raw: str) -> list[dict[str, Any]] | None:
         return None
     if not isinstance(entries, list):
         return None
-    return [entry for entry in entries if isinstance(entry, dict)]
+    if not all(isinstance(e, dict) and e.get("state") in ("OPEN", "MERGED", "CLOSED") for e in entries):
+        return None
+    return entries
 
 
-def find_captured_prs(repo_slug: str, branch: str) -> list[PrEntry]:
-    """MERGED and CLOSED pull requests for *branch* that carry a
-    ``headRefOid``, MERGED first. Empty when ``gh`` found none or is not
-    usable. Multiple PRs can share a branch name over time; any one of them
-    that holds the worktree's HEAD is sufficient proof."""
-    entries = _parse_pr_json(run_gh_pr_list(repo_slug, branch))
-    if entries is None:
-        return []
-    found: list[PrEntry] = []
-    for entry in entries:
+def lookup_prs(repo_slug: str | None, branch: str) -> tuple[list[tuple[str, dict[str, Any]]], str]:
+    """``([(name, entry), ...], refusal)`` for every name *branch*'s PR can have.
+
+    A round branch ``<base>-rN`` is pushed to ``<base>``, so both names are
+    asked. Fail-closed: no origin slug, or a lookup that raises or replies
+    unreadably on either name, is ``no_gh``, never "no pull request"; an OPEN
+    pull request on either name is ``open_pr``."""
+    from governance_receipts import base_delivery_id
+
+    if repo_slug is None:
+        return [], REASON_NO_GH
+    found: list[tuple[str, dict[str, Any]]] = []
+    for name in dict.fromkeys((branch, base_delivery_id(branch))):
+        try:
+            entries = _parse_pr_json(run_gh_pr_list(repo_slug, name))
+        except Exception as exc:  # the lookup is the boundary: any failure keeps the tree
+            return [], f"{REASON_NO_GH}: gh-lookup voor {name!r} faalde ({exc})"
+        if entries is None:
+            return [], f"{REASON_NO_GH}: gh-antwoord voor {name!r} ontbreekt of is onleesbaar"
+        found.extend((name, entry) for entry in entries)
+    for name, entry in found:
+        if entry["state"] == "OPEN":
+            return found, f"{REASON_OPEN_PR}: PR #{entry.get('number')} voor {name!r} staat open"
+    return found, ""
+
+
+def captured_prs(found: list[tuple[str, dict[str, Any]]]) -> list[PrEntry]:
+    """The MERGED and CLOSED pull requests of a lookup that carry a
+    ``headRefOid``, MERGED first. Multiple PRs can share a branch name over
+    time; any one of them that holds the worktree's HEAD is sufficient proof."""
+    captured: list[PrEntry] = []
+    for name, entry in found:
         if not entry.get("headRefOid"):
             continue
         state = entry.get("state")
         if state not in ("MERGED", "CLOSED"):
             continue
         number = entry.get("number")
-        found.append(PrEntry(number if isinstance(number, int) else None, state, str(entry["headRefOid"])))
-    found.sort(key=lambda e: e.state != "MERGED")
-    return found
+        captured.append(PrEntry(number if isinstance(number, int) else None, state, str(entry["headRefOid"]), name))
+    captured.sort(key=lambda e: e.state != "MERGED")
+    return captured
 
 
 def _holds_head(repo_root: Path, head_sha: str, oid: str) -> bool:
@@ -398,6 +429,22 @@ def remote_holds_head(repo_root: Path, wt: Candidate, pr_number: int | None) -> 
     return False, "geen van " + " / ".join(refs) + " op de remote bevat HEAD"
 
 
+def _pr_proof(repo_root: Path, wt: Candidate, prs: list[PrEntry]) -> Verdict | None:
+    """The release verdict of the first captured PR that holds HEAD, else None."""
+    for pr in prs:
+        if not _holds_head(repo_root, wt.head_sha or "", pr.head_ref_oid):
+            continue
+        where = repr(pr.branch) if pr.branch == wt.branch else f"{pr.branch!r} (ronde {wt.branch!r})"
+        head_proof = f"HEAD is (ancestor van) de headRefOid ({pr.head_ref_oid[:12]}) van een {pr.state} PR voor {where}"
+        if pr.state == "MERGED":
+            return Verdict(True, head_proof)
+        proven, found = remote_holds_head(repo_root, wt, pr.number)
+        if proven:
+            return Verdict(True, f"{head_proof}; remote bewijs: {found}")
+        return Verdict(True, f"{head_proof}; lokale branch blijft: {found}", delete_branch=False)
+    return None
+
+
 def evaluate_worktree(
     repo_root: Path,
     wt: Candidate,
@@ -411,6 +458,12 @@ def evaluate_worktree(
     if not is_worktree_clean(wt.path, repo_root):
         return Verdict(False, "werkmap is niet schoon (ongecommitte wijzigingen of untracked bestanden) — dataverlies-risico")
 
+    found: list[tuple[str, dict[str, Any]]] = []
+    if repo_slug is not None:
+        found, refusal = lookup_prs(repo_slug, wt.branch)
+        if refusal:
+            return Verdict(False, refusal)
+
     if is_ancestor(repo_root, wt.head_sha, "origin/main"):
         return Verdict(True, f"HEAD ({wt.head_sha[:12]}) is ancestor van origin/main")
 
@@ -418,17 +471,10 @@ def evaluate_worktree(
     if repo_slug is None:
         pr_note = "HEAD zit niet in origin/main en de PR-status kon niet gecontroleerd worden (geen origin-remote herkend)"
     else:
-        prs = find_captured_prs(repo_slug, wt.branch)
-        for pr in prs:
-            if not _holds_head(repo_root, wt.head_sha, pr.head_ref_oid):
-                continue
-            if pr.state == "MERGED":
-                return Verdict(True, f"HEAD is (ancestor van) de headRefOid ({pr.head_ref_oid[:12]}) van een MERGED PR voor {wt.branch!r}")
-            proven, found = remote_holds_head(repo_root, wt, pr.number)
-            head_proof = f"HEAD is (ancestor van) de headRefOid ({pr.head_ref_oid[:12]}) van een CLOSED PR voor {wt.branch!r}"
-            if proven:
-                return Verdict(True, f"{head_proof}; remote bewijs: {found}")
-            return Verdict(True, f"{head_proof}; lokale branch blijft: {found}", delete_branch=False)
+        prs = captured_prs(found)
+        proof = _pr_proof(repo_root, wt, prs)
+        if proof is not None:
+            return proof
         if not prs:
             pr_note = f"geen MERGED of CLOSED pull request gevonden voor branch {wt.branch!r} — werk is niet aantoonbaar afgerond"
         else:
@@ -448,23 +494,9 @@ def evaluate_worktree(
 
 
 def open_pr_refusal(repo_slug: str | None, branch: str) -> str:
-    """``""`` when *branch* has no OPEN pull request; otherwise the named reason.
-
-    Fail-closed: no recognised origin slug, no usable ``gh`` (its reply is
-    ``""`` when it is missing), a lookup that raises, or an unreadable reply
-    all mean the open-PR state is unmeasurable — ``no_gh``, never "no open PR"."""
-    if repo_slug is None:
-        return REASON_NO_GH
-    try:
-        entries = _parse_pr_json(run_gh_pr_list(repo_slug, branch))
-    except Exception as exc:  # the lookup is the boundary: any failure keeps the tree
-        return f"{REASON_NO_GH}: gh-lookup faalde ({exc})"
-    if entries is None:
-        return REASON_NO_GH
-    for entry in entries:
-        if entry.get("state") == "OPEN":
-            return f"{REASON_OPEN_PR}: PR #{entry.get('number')} voor {branch!r} staat open"
-    return ""
+    """``""`` when *branch* (and its round base) has no OPEN pull request;
+    otherwise the named reason of :func:`lookup_prs`."""
+    return lookup_prs(repo_slug, branch)[1]
 
 
 def evaluate_unlocked(repo_root: Path, wt: Candidate, repo_slug: str | None) -> Verdict:
