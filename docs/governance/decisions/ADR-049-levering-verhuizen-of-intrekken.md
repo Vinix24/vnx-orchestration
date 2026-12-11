@@ -1,6 +1,6 @@
 # ADR-049 - Een levering verhuist of wordt ingetrokken, nooit afgeboekt met bewijs dat haar niet leverde
 
-**Status:** Proposed (dispatch dlv-6370c2e33cce, track deliverable-retarget-withdraw, PR-0)
+**Status:** Accepted 2026-10-27 (implemented by #2241, #2255)
 **Datum:** 2026-10-25
 **Besloten door:** T0, op het operatorbesluit van 25-10 naar aanleiding van OI-2325. Dit ADR legt de regel en de twee verben vast vóór PR-1 en PR-2 ze bouwen. Alle metingen staan op main `1ce78b68`.
 **Cross-refs:** ADR-005 (eerst schrijven, dan de toestand wijzigen); ADR-007 (`project_id` op elke tabel en elke sleutel); ADR-030 (de plan-first-gate); ADR-046 en ADR-047 (de vorm van dit besluit); OI-1969 (een receipt zegt niet dat een levering verscheen); OI-2325 (de aanleiding).

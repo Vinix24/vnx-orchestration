@@ -1,6 +1,6 @@
 # ADR-091 - Eén bron voor provider en model van een bouwer
 
-**Status:** Voorgesteld 18-11-2026 (track `agnostisch-standaard`, levering ADR-M, dispatch `dlv-74cc8f6dc0df`). Vervangt het besluit worker-provider-kimi-flip van 23-07-2026 (commit `a68b35beb`) via cross-ref; geen bestaande ADR verandert (ADR-079 § 83).
+**Status:** Accepted 2026-12-01 (implemented by #3190, #3214, #3230, #3234, #3240, #3248). Vervangt het besluit worker-provider-kimi-flip van 23-07-2026 (commit `a68b35beb`) via cross-ref; geen bestaande ADR verandert (ADR-079 § 83).
 **Datum:** 2026-11-18
 **Besloten door:** T0, op de plan-gate van 18-11 (ronde 5, tiebreaker STOP volgens de stop-rule, planversie 6).
 **Cross-refs:** ADR-013 (werkers zijn configuratie, geen constante), ADR-018 (de elastische pool), ADR-036 § 2 (een onbekende provider of een onbekend model weigert luid), ADR-079 (§ 83, bestaande ADR's zijn bevroren), ADR-087 (één configuratie-oppervlak; de lezer van `VNX_T{n}_*` komt uit PR-3 van die track); plan `claudedocs/specs/agnostisch-standaard/plan.md` (gitignored, niet in de repo), V2.5, V3.2, V4.1, V4.2, V5.1, V5.3, V5.4, V6.1 tot en met V6.4; leveringen AG-2a1, AG-2a2, AG-2p, AG-2c, AG-2b, AG-2d.

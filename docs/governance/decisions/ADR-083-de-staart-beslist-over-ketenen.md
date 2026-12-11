@@ -1,6 +1,6 @@
 # ADR-083 - De staart van het grootboek beslist over ketenen
 
-**Status:** Voorgesteld 2026-11-16 (dispatch dlv-f4f302c32567, track receipt-hashketen-aan, levering H3).
+**Status:** Accepted 2026-11-17 (implemented by #2976, #2981).
 **Datum:** 2026-11-16
 **Besloten door:** de T0 op plan v1 van `receipt-hashketen-aan` en de bindingen van de plan-gate van 16-11-2026 (punten 4, 5 en 7).
 **Amendeert:** ADR-023 (receipt-hashketen) en ADR-029 (tijdvakken en het zegel). Bestaande ADR-bestanden blijven bevroren (ADR-079).

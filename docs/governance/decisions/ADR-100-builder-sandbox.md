@@ -1,6 +1,6 @@
 # ADR-100 - Builder sandbox
 
-**Status:** Proposed 2026-12-02 (track `bouwer-sandbox`, deliverable S2, dispatch `dlv-3841ced36ef3`). Amended 2026-12-10 (S9-0, dispatch `dlv-ca8e2ab1d286`), see the amendment at the end.
+**Status:** Proposed 2026-12-02 (track `bouwer-sandbox`, deliverable S2, dispatch `dlv-3841ced36ef3`). Amended 2026-12-10 (S9-0, dispatch `dlv-ca8e2ab1d286`), see the amendment at the end. (open: track bouwer-sandbox)
 **Date:** 2026-12-02
 **Decided by:** plan v2 of track `bouwer-sandbox` (gitignored, not in the repo), section "Approach" and "Versie 2", and the S1 measurement (see References). Every statement below about what a sandbox does cites a question of that measurement as `Q<n>`; nothing rests on documentation alone.
 **Cross-refs:** ADR-101 (worktree and scratch location; it fixes that the write boundary comes from the resolved `WorktreeLocation`, not from a path name), ADR-087 (one configuration surface), ADR-063 (unknown is never zero). Threat model: `docs/governance/THREAT_MODEL.md`.

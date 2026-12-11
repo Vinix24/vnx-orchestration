@@ -1,6 +1,6 @@
 # ADR-087 - Eén configuratie-oppervlak: de globale laag, vijf lagen voorrang, scope, de lezersgrens en het handhavingsprofiel
 
-**Status:** Voorgesteld 18-11-2026 (track `config-een-oppervlak`, dispatch `dlv-253486b12a21`). Amendeert ADR-023 via cross-ref; dat bestand blijft ongewijzigd (ADR-079 § 83).
+**Status:** Voorgesteld 18-11-2026 (track `config-een-oppervlak`, dispatch `dlv-253486b12a21`). Amendeert ADR-023 via cross-ref; dat bestand blijft ongewijzigd (ADR-079 § 83). (open: track config-een-oppervlak)
 **Datum:** 2026-11-18
 **Besloten door:** T0, op de plan-gate van 18-11 (rondes 3 en 4: codex REVISE twee keer, opus REVISE één keer, tiebreaker START twee keer). Operatorbesluit B-20261118-e0417fd9 (Q3: één handhavingssleutel).
 **Cross-refs:** ADR-007 (project_id in elke centrale sleutel), ADR-023 (receipt-hashketen; geamendeerd door besluit 9), ADR-026 (een store per project), ADR-044 (de providerschakelaar als globaal bestand), ADR-079 (§ 83, bestaande ADR's zijn bevroren); plan `claudedocs/specs/config-een-oppervlak/plan.md` (gitignored, niet in de repo), § V2.1, V2.2 en V3.1 tot en met V3.6; track `config-een-oppervlak`, leveringen G1, G2, G3, PR-6, PR-10a, PR-Q3a en PR-Q3c.

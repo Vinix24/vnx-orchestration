@@ -1,6 +1,6 @@
 # ADR-094 - A cost line without a resolved tenant goes to one unattributed ledger
 
-**Status:** Proposed 19-11-2026 (track `agnostisch-standaard`, deliverable ADR-094, dispatch `dlv-1598a6064fee`). Follows up ADR-007 amendment 2026-06-24 point 4 and ADR-043 via cross-ref; their files stay unchanged (ADR-079 § 83).
+**Status:** Accepted 2026-12-01 (implemented by #3084, #3241, #3242). Follows up ADR-007 amendment 2026-06-24 point 4 and ADR-043 via cross-ref; their files stay unchanged (ADR-079 § 83).
 **Date:** 2026-11-19
 **Decided by:** T0, on the plan-gate of the `agnostisch-standaard` plan, round 9 (section V9.1, open item OI-3024). The number 094 is reserved by the plan: 087 to 092 are on main, 093 belongs to track `config-een-oppervlak`.
 **Cross-refs:** ADR-005 (the decision lands before the state change), ADR-007 (amendment 2026-06-24, points 2 and 4; Decision rule 2, the composite key over `project_id`), ADR-043 (§ 1 the `run_id` with its project part, § 2 `RunIdProjectMismatch`, § 6 one lock file next to the ledger), ADR-079 (§ 83, existing ADRs are frozen), ADR-090 and ADR-091 (sibling decisions of the same track; ADR-091 established that the door writes what a builder runs as into the spec and the bundle, and this ADR puts the project id in that same carrier); plan `claudedocs/specs/agnostisch-standaard/plan.md` (gitignored, not in the repo), V9.1 and V9.3; deliverables AG-1f1, AG-1f3 and AG-1o.

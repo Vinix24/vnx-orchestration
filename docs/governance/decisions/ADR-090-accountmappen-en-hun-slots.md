@@ -1,6 +1,6 @@
 # ADR-090 - De accountmappen en hun slots komen uit CLAUDE_CONFIG_DIR en een mapping
 
-**Status:** Voorgesteld 18-11-2026 (track `agnostisch-standaard`, levering ADR-A, dispatch `dlv-b96737603d5c`). Volgt ADR-075 op voor de accountbron en ADR-086 besluit 2 voor de paden van het toepassingsbewijs, via cross-ref; hun bestanden blijven ongewijzigd (ADR-079 § 83).
+**Status:** Accepted 2026-11-30 (implemented by #3194). Volgt ADR-075 op voor de accountbron en ADR-086 besluit 2 voor de paden van het toepassingsbewijs, via cross-ref; hun bestanden blijven ongewijzigd (ADR-079 § 83).
 **Datum:** 2026-11-18
 **Besloten door:** T0, op de plan-gate van 18-11 (ronde 5, tiebreaker STOP volgens de stop-rule, gaten opgelost in versie 6 van het plan). Het nummer 090 is door de T0 op 18-11 voor deze levering gereserveerd.
 **Cross-refs:** ADR-065 (een T0 wijzigt nooit zijn eigen permissies), ADR-075 (de alinea over `account` na de lijst van wat de bestanden nooit verlaat; slots `vnx`, `sm`, `unknown`), ADR-079 (§ 83, bestaande ADR's zijn bevroren), ADR-086 (besluit 2, de tabel met settings-paden), ADR-087 (de globale laag en `scope: global`); plan `claudedocs/specs/agnostisch-standaard/plan.md` (gitignored, niet in de repo), § V2.6, V3.3, V4.5 en V6.5; open item OI-3000; track `agnostisch-standaard`, levering AG-3 (`dlv-1c991e361f55`).

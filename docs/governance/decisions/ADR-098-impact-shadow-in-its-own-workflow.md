@@ -1,6 +1,6 @@
 # ADR-098 - The impact shadow job in its own workflow
 
-**Status:** Proposed 2026-11-25 (T0, track `shadow-job-off-the-merge-path`, deliverable S1). Amends ADR-074 decision 15; ADR-074 itself stays unchanged (ADR-079 section 83).
+**Status:** Accepted 2026-11-25 (implemented by #3154, #3157). Amends ADR-074 decision 15; ADR-074 itself stays unchanged (ADR-079 section 83).
 **Date:** 2026-11-25
 **Decided by:** plan v1 `claudedocs/specs/shadow-job-off-the-merge-path/plan.md` (not in the repo). Plan-gate 2026-11-25: codex REVISE, opus REVISE, tiebreaker deepseek-v4-pro START, with this ADR as the required change.
 **Cross-refs:** ADR-074 (impact selection and its shadow), ADR-063 (unknown is never zero).

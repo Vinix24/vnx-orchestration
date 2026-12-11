@@ -2,7 +2,7 @@
 
 ## Status
 
-**Status:** Proposed 2026-11-25 (track `ci-measurement-every-project`, M1, dispatch `dlv-0f6c01ee3691`). The two policy changes are explicit amendments in [ADR-063, Amendment 2026-11-25](ADR-063-dagelijkse-doorloopmeting.md#amendment-2026-11-25-adr-097); the earlier text remains unchanged.
+**Status:** Accepted 2026-12-02 (implemented by #3165, #3174, #3176, #3182, #3183, #3198, #3215, #3219, #3249, #3252, #3253, #3255, #3257). The two policy changes are explicit amendments in [ADR-063, Amendment 2026-11-25](ADR-063-dagelijkse-doorloopmeting.md#amendment-2026-11-25-adr-097); the earlier text remains unchanged.
 **Date:** 2026-11-25
 **Decision basis:** version 2 of the track plan, cleared by the plan gate on 2026-11-24 with tiebreaker START. This is the contract for the later deliverables, not evidence that their behavior is already deployed.
 **Cross-refs:** ADR-026 (central project store), ADR-007 (central database keys), ADR-063 (unknown values, settled days and operator approval), ADR-074 (project impact command).

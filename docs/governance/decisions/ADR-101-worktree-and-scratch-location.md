@@ -1,6 +1,6 @@
 # ADR-101 - Worktree and scratch location
 
-**Status:** Proposed 2026-12-02 (track `scratch-volume`, deliverable SV-0, dispatch `dlv-fe2915c2b7fb`).
+**Status:** Proposed 2026-12-02 (track `scratch-volume`, deliverable SV-0, dispatch `dlv-fe2915c2b7fb`). (open: track scratch-volume)
 **Date:** 2026-12-02
 **Decided by:** plan v3 `claudedocs/specs/scratch-volume/plan.md` (gitignored, not in the repo), sections "Approach", "Herziening v3 (plan-gate 21-11)", "Nulmeting (operating, 21-11)", "Symlink getoetst" and "Uitrol per project (SV-5), voorwaarden". Plan-gate 2026-11-21: codex REVISE (seven points), tiebreaker deepseek-v4-pro START with one required change; v3 takes the stricter form of that change (no move). This ADR records those decisions; it does not reopen them.
 **Cross-refs:** ADR-087 (one configuration surface; decision 2 scope, decision 3 precedence chain, decision 5 two-phase bootstrap), ADR-063 (unknown is never zero), ADR-100 (builder sandbox, reserved for track `bouwer-sandbox` S2; this ADR decides nothing that belongs there).

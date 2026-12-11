@@ -1,6 +1,6 @@
 # ADR-081 - De levenscyclus en synchronisatie van het eventarchief
 
-**Status:** Voorgesteld 17-11-2026 (T0, track `eventarchief-compressie`, levering C0)
+**Status:** Accepted 2026-11-17 (implemented by #2984, #2990, #2998, #2999)
 **Datum:** 2026-11-17
 **Besloten door:** de operator, besluit `B-20261116-a82b8824` (Vincent, 16-11-2026: "Compressor eventarchieven (Recommended)"), en de plan-gate op het plan `claudedocs/specs/eventarchief-compressie/plan.md`: codex gaf op versie 1 REVISE met acht punten, de tiebreaker (deepseek-v4-pro) koos START met één vereiste wijziging (C1 dekt elk archiefschrijverpad, en C4 draait pas als elke schrijver van dat store de versie met het slot draait). Versie 2 van het plan draagt die wijziging en de acht punten; punt 7 vroeg om dit ADR vóór de code.
 **Cross-refs:** OI-1944 (acceptatiepunt 1, het comprimeren; de lezers, het verwijderen na M dagen en de salvage-retentie), ADR-007 (geen centrale tabel, dus niet van toepassing), ADR-079 (een bestaand bestand onder `docs/governance/decisions/` verandert niet). Het plan noemt verder geen ADR.

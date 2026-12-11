@@ -1,6 +1,6 @@
 # ADR-092 - Een optionele feature staat aan en faalt dicht, of staat benoemd uit; wat wegvalt staat op het receipt
 
-**Status:** Voorgesteld 18-11-2026 (track `optionele-features-expliciet`, levering ADR, dispatch `dlv-25bb2364ca7b`). Breidt ADR-060 § 5 uit en vervangt drie regels van ADR-030 via cross-ref; die bestanden blijven ongewijzigd (ADR-079 § 83).
+**Status:** Voorgesteld 18-11-2026 (track `optionele-features-expliciet`, levering ADR, dispatch `dlv-25bb2364ca7b`). Breidt ADR-060 § 5 uit en vervangt drie regels van ADR-030 via cross-ref; die bestanden blijven ongewijzigd (ADR-079 § 83). (open: track optionele-features-expliciet)
 **Datum:** 2026-11-18
 **Besloten door:** de operator (B-20261118-bdb7faf4: deze track hoort bij 2.0) en T0 op de plan-gate van 18-11 (ronde 5, tiebreaker STOP onder de stopregel, plan versie 6 met OI-3004 tot en met OI-3007 opgelost).
 **Cross-refs:** ADR-030 (plan-first-gate; regels 29, 30 en 38 vervangen door besluit 5), ADR-060 (§ 5, twee views met één bron; uitgebreid door besluit 4), ADR-079 (§ 83, bestaande ADR's zijn bevroren), ADR-087 (één configuratie-oppervlak; PR-6 levert de lezer van `VNX_HASH_CHAIN_REQUIRED`); plan `claudedocs/specs/optionele-features-expliciet/plan.md` (gitignored, niet in de repo), versie 1 § Ontwerp, V2.1 tot en met V2.3, V3.4, V5.1, V5.2 en V6.1 tot en met V6.5; track `optionele-features-expliciet`, leveringen OF-2c, OF-2, OF-4, OF-3, OF-5, OF-9 en OF-8.

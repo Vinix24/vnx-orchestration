@@ -1,6 +1,6 @@
 # ADR-096 - Dependency per deliverable and file-level blast radius
 
-**Status:** Proposed 2026-11-19 (T0, track `blast-radius-en-afhankelijkheden`, deliverable B0). Builds on ADR-007, ADR-026, ADR-063, ADR-087 and ADR-095 by cross-reference; no existing ADR file is changed (ADR-079 section 83).
+**Status:** Accepted 2026-11-23 (implemented by #3086, #3087, #3091, #3107, #3121, #3123, #3128, #3143). Builds on ADR-007, ADR-026, ADR-063, ADR-087 and ADR-095 by cross-reference; no existing ADR file is changed (ADR-079 section 83).
 **Date:** 2026-11-19
 **Decided by:** the operator's request of 2026-11-19 (inbox point `0d361f391838b1ea`: pick up more work in parallel, for example by blast radius); plan v2 `claudedocs/specs/blast-radius-en-afhankelijkheden/plan.md` (not in the repo). v2 carries out the mandatory change of the plan-gate tiebreaker on v1 (`tiebreak:START`, 2026-11-19 13:38Z): one authoritative source for "predecessor merged", per deliverable, before B2 enforces it.
 **Cross-refs:** ADR-007 (composite key over `project_id`), ADR-026 (central receipt store), ADR-063 (unknown is never zero), ADR-087 (one configuration surface), ADR-095 (the morning round; same stop-condition seams in the door and `pr_merge.py`).

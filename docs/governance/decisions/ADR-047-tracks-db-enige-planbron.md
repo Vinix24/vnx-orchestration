@@ -1,6 +1,6 @@
 # ADR-047 - De tracks-DB is de enige planbron
 
-**Status:** Proposed (dispatch dlv-be010d69d2c2, track retire-feature-plan-second-planning-layer)
+**Status:** Accepted 2026-10-27 (implemented by #2217, #2220, #2239, #2240, #2242, #2256, #2257, #2263, #2267)
 **Datum:** 2026-10-24
 **Besloten door:** T0, onder het mandaat van de operator voor golf 1-3 van 24-10. De plan-gate van 24-10 gaf START met één vereiste wijziging: leg de autoriteitswijziging vast in een ADR die ook de vervangende semantiek benoemt, vóór de eerste implementatie. Dit is dat ADR. Alle metingen staan op main `a680d940`.
 **Cross-refs:** plan `claudedocs/2026-10-24-nachtrun-golf-1-3/plannen/retire-feature-plan-second-planning-layer.md` (revisie 1); inventaris `20261024-inv-feature-plan`; ADR-005 (eerst schrijven, dan de toestand wijzigen); ADR-007 (`project_id` op elke tabel); ADR-030 (de plan-first-gate leest de track, geen bestand); ADR-035 (receipt v2); ADR-046 (de vorm van dit besluit).

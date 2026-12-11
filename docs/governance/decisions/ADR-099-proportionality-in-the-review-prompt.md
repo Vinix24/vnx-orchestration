@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — 2026-11-25. Delivery R4c, dispatch `dlv-894036115804`.
+**Status:** Accepted 2026-11-25 (implemented by #3169). Delivery R4c, dispatch `dlv-894036115804`.
 ADR-098 already records the impact shadow workflow decision. ADR-099 was the
 next free number after checking main and the changed files of all open PRs.
 
