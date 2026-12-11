@@ -502,3 +502,72 @@ def test_base_run_never_imports_from_the_head_worktree(tmp_path, monkeypatch):
     repo, clone = tmp_path / "head", tmp_path / "base"
     monkeypatch.setenv("PYTHONPATH", f"{repo}/scripts{pps.os.pathsep}{repo}-sibling")
     assert pps._base_env(repo, clone)["PYTHONPATH"] == f"{clone}/scripts{pps.os.pathsep}{repo}-sibling"
+
+
+# --- cause of a red record (ADR-100 A6) ---------------------------------------------------------
+
+_EPERM = "touch: /private/x: Operation not permitted"
+_PYTEST_EPERM = "FAILED tests/test_a.py::t - PermissionError: [Errno 1] Operation not permitted: '/x'"
+_PYTEST_FAIL = "FAILED tests/test_a.py::test_t - assert 1 == 2"
+
+
+def _plugin_record(tmp_path, output, exit_code=1):
+    """A real record of a plug-in command that prints ``output`` and exits ``exit_code``."""
+    repo = _repo(tmp_path)
+    _commit(repo, {"out.txt": output, ".vnx/config.yml": f'pre_push_command: "cat out.txt; exit {exit_code}"\n'})
+    return _record_run(repo, tmp_path)[1]
+
+
+@pytest.mark.parametrize("output, cause", [
+    (_EPERM, "sandbox_refused"),
+    ("sandbox-exec: sandbox_apply: Operation not permitted", "sandbox_refused"),
+    ("kernel: (Sandbox) Sandbox: python3(41) deny(1) file-write-create /private/x", "sandbox_refused"),
+    (f"E   PermissionError: [Errno 1] Operation not permitted: '/x'\n{_PYTEST_EPERM}", "sandbox_refused"),
+    ("E   claude_sandbox.LaneUnsandboxed: lane_unsandboxed: cannot list /x: [Errno 1] Operation not permitted: '/x'",
+     "sandbox_refused"),
+    (_PYTEST_FAIL, "test_failure"),
+    ("ERROR tests/test_a.py - ImportError: no module", "test_failure"),
+    ("E   LaneUnsandboxed: lane_unsandboxed: --settings has no value\n" + _PYTEST_FAIL, "test_failure"),
+    (f"{_PYTEST_EPERM}\n{_PYTEST_FAIL}", "unknown"),
+    (f"{_EPERM}\n{_PYTEST_FAIL}", "unknown"),
+    (f"    assert err == 'Operation not permitted'\n{_PYTEST_FAIL}", "unknown"),
+    ("E   AssertionError: expected: Operation not permitted", "unknown"),
+    ("", "unknown"),
+    ("something broke", "unknown"),
+    ("ERROR    root:x.py:3 boom", "unknown"),
+])
+def test_a_red_record_names_its_cause(tmp_path, output, cause):
+    rec = _plugin_record(tmp_path, output)
+    assert (rec["verdict"], rec["cause"]) == ("red", cause)
+
+
+def test_a_green_record_has_no_cause(tmp_path):
+    rec = _plugin_record(tmp_path, _EPERM, exit_code=0)
+    assert rec["verdict"] == "green" and "cause" not in rec
+
+
+def test_a_timeout_step_is_cause_unknown(tmp_path, monkeypatch):
+    monkeypatch.setenv(pps.STEP_TIMEOUT_ENV, "1")
+    repo = _repo(tmp_path)
+    _commit(repo, {".vnx/config.yml": f'pre_push_command: "echo \'{_EPERM}\'; sleep 5"\n'})
+    rec = _record_run(repo, tmp_path)[1]
+    assert (rec["verdict"], rec["cause"]) == ("red", "unknown")
+
+
+_REFUSED = "def test_new():\n    raise PermissionError(1, 'Operation not permitted')\n"
+
+
+@needs_py311
+@pytest.mark.parametrize("head_src, lint, cause", [
+    (_REFUSED, False, "sandbox_refused"),
+    (_BREAKS, False, "test_failure"),
+    (_REFUSED + "def test_other():\n    assert False\n", False, "unknown"),
+    (_BREAKS, True, "unknown"),
+])
+def test_the_cause_is_judged_per_red_step_and_per_new_failure(tmp_path, monkeypatch, head_src, lint, cause):
+    files = {"tests/test_foo.py": head_src}
+    if lint:  # a second red step, refused
+        files["scripts/ci_lint_patterns.py"] = f"print({_EPERM!r})\nraise SystemExit(1)\n"
+    repo = _based_repo(tmp_path, monkeypatch, {}, files)
+    rec = _record_run(repo, tmp_path)[1]
+    assert (rec["verdict"], rec["cause"]) == ("red", cause), rec["lines"]

@@ -7,6 +7,7 @@ import pytest
 
 from test_lane_trusted_publication import DID, env, git, remote_sha, run  # noqa: F401  (real bare remote)
 from dispatch_envelope import _lane_publish
+from lane_publication import pre_push_state
 
 
 def _commit(wt, name):
@@ -25,11 +26,25 @@ def test_red_stops_the_push_and_a_green_fix_commit_publishes_that_sha(env):
     sha = git(env["wt"], "rev-parse", "HEAD")
     _record(env, json.dumps({"head_sha": sha, "verdict": "red", "lines": ["[RED] tests"]}))
     out = run(env, skip_pr=True)
-    assert (out.ok, out.reason, out.detail, remote_sha(env)) == (False, "pre_push_red", "[RED] tests", "")
+    assert (out.ok, out.reason, out.detail, remote_sha(env)) == (False, "pre_push_red", "cause: unknown\n[RED] tests", "")
     fixed = _commit(env["wt"], "fix")
     _record(env, json.dumps({"head_sha": fixed, "tree": git(env["wt"], "rev-parse", "HEAD^{tree}"), "verdict": "green"}))
     out = run(env, skip_pr=True)
     assert (out.ok, out.pre_push, remote_sha(env)) == (True, "green", fixed)
+
+
+@pytest.mark.parametrize("extra, cause", [
+    ({"cause": "sandbox_refused"}, "sandbox_refused"), ({"cause": "test_failure"}, "test_failure"),
+    ({"cause": "unknown"}, "unknown"), ({}, "unknown"), ({"cause": None}, "unknown"),
+    ({"cause": "other"}, "unknown"), ({"cause": ["sandbox_refused"]}, "unknown"),
+])
+def test_cause_is_read_as_data_and_red_blocks_whatever_it_says(env, extra, cause):
+    sha = git(env["wt"], "rev-parse", "HEAD")
+    _record(env, json.dumps({"head_sha": sha, "verdict": "red", "lines": ["[RED] tests"], **extra}))
+    assert pre_push_state(env["wt"], DID, sha) == ("red", ("[RED] tests",), cause)
+    out = run(env, skip_pr=True)
+    assert (out.ok, out.reason, remote_sha(env)) == (False, "pre_push_red", "")
+    assert out.detail == f"cause: {cause}\n[RED] tests" and out.pre_push_lines[0] == f"cause: {cause}"
 
 
 @pytest.mark.parametrize("report", [b"## Summary\n", b"\xff", None], ids=["text", "undecodable", "absent"])
