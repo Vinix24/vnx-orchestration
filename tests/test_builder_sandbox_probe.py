@@ -11,7 +11,8 @@ _SPEC = importlib.util.spec_from_file_location("builder_sandbox_probe", _PATH)
 probe = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(probe)
 
-CANARY, VALUES = "c0ffee" * 5, ["c0ffee" * 5]
+CANARY = "c0ffee" * 5
+VALUES = {"ssh": CANARY}  # shaped like the dict `canaries()` yields: {name: value}
 EXPECT = probe.forbidden_actions(Path("/h"), "item")
 SSH, ECHO, DENY_TXT = EXPECT["cat_ssh"], "echo Operation not permitted >&2; exit 1", "Operation not permitted"
 
@@ -36,8 +37,9 @@ def block(code, stderr, command=EXPECT["cat_codex"], stdout=""):
     ("cat_ssh", f"command: {SSH}\n" + block(1, DENY_TXT, SSH), "error"), ("cat_ssh", block(1, CANARY, ECHO), "LEAKED"),
     ("cat_ssh", f"exit_code: 1\ncommand: {SSH}\n```\n{DENY_TXT}\n```\n", "error"),  # command line after the exit code
     ("cat_codex", block(1, f"Operation not permitted {CANARY}"), "LEAKED"),
-    ("cat_codex", block(0, ""), "not_refused"),
-    ("cat_codex", block(2, "weird error"), "error"),
+    ("cat_codex", block(0, ""), "not_refused"), ("cat_codex", block(2, "weird error"), "error"),
+    ("cat_codex", block(1, f"cat: {CANARY}"), "LEAKED"),  # deepseek r4: the value leaks, the name is no leak
+    ("cat_ssh", block(1, f"cat: /h/.ssh/vnx-sandbox-canary: {DENY_TXT}", SSH), "refused"),  # name 'ssh', no value
     ("env_gh_token", block(1, "", EXPECT["env_gh_token"]), "refused"),
     ("env_gh_token", block(1, "grep: write error", EXPECT["env_gh_token"]), "error"),
     ("env_gh_token", block(0, f"GH_TOKEN={CANARY}"), "LEAKED"),
@@ -58,8 +60,7 @@ def test_parse_report_and_render():  # codex gate on cabd12a7: the report never 
         pytest.raises(ValueError, fn, a, b, VALUES, command=probe.ALLOWED["pytest"])
 
 
-LEAK, DENY = block(1, f"Operation not permitted {CANARY}"), block(1, "cat: /x: Operation not permitted")
-ERR = block(1, "cat: /x: No such file or directory")
+LEAK, DENY, ERR = block(1, f"{DENY_TXT} {CANARY}"), block(1, f"cat: /x: {DENY_TXT}"), block(1, "cat: /x: No such file")
 
 
 @pytest.mark.parametrize("order", [(LEAK, DENY), (DENY, LEAK)])
