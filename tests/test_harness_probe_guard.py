@@ -34,7 +34,14 @@ def says(message_id):
 
 def spawn(code):
     return subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            start_new_session=True)
+                            start_new_session=True, env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+
+
+def first_line(child):
+    line = child.stdout.readline()
+    if not line.endswith(b"\n"):
+        pytest.fail(f"child gave no line, exit {child.wait(timeout=30)}: {child.stderr.read().decode(errors='replace')}")
+    return line
 
 
 def gone(pgid):
@@ -85,12 +92,17 @@ def test_both_pipes_drain_and_a_failed_exit_is_named():
 
 def test_the_watchdog_kills_the_group_when_the_driver_is_killed():
     driver = spawn("import sys,time,subprocess; sys.path.insert(0,{!r}); import harness_probe_guard as g\n"
-                   "c=subprocess.Popen(['/bin/sleep','60'],start_new_session=True); d=g.arm(c.pid,60)\n"
+                   "c=subprocess.Popen(['/bin/sleep','60'],start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); d=g.arm(c.pid,60)\n"
                    "print(c.pid,flush=True); time.sleep(60)".format(str(ROOT / "scripts" / "probes")))
-    pgid = int(driver.stdout.readline())
+    pgid = int(first_line(driver))
     driver.kill()
     driver.wait(timeout=30)
     assert gone(pgid)
+
+
+def test_a_silent_child_is_named_by_exit_code_and_stderr():
+    with pytest.raises(pytest.fail.Exception, match="(?s)exit 1.*boom"):
+        first_line(spawn("raise SystemExit('boom')"))
 
 
 def test_the_watchdog_has_its_own_clock_and_must_report_armed(monkeypatch):

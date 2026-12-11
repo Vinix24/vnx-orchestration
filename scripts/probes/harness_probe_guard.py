@@ -16,6 +16,7 @@ import time
 from collections import namedtuple
 from typing import Optional
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "lib"))
 import provider_costs
 
 MAX_OUTPUT_TOKENS = 8192
