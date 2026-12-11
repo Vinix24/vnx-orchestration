@@ -103,3 +103,25 @@ def test_failing_git_worktree_list_refuses(env, monkeypatch, breakage):
 def test_create_root_for_makers_does_not_depend_on_old_roots(env):
     (env["claims"] / "a.json").write_text("not json")
     assert wl.create_root_for(env["repo"]) == env["default"]
+
+
+@pytest.mark.parametrize("source", ["git", "claim", "symlinked_claim", "from_linked_worktree"])
+def test_root_that_contains_the_checkout_refuses(env, source):
+    repo, root = env["repo"], env["tmp"]
+    sibling = root / "dispatch-x"
+    if source == "claim":
+        (env["claims"] / "a.json").write_text(json.dumps({"worktree_path": str(sibling)}))
+    elif source == "symlinked_claim":
+        link = root / "vol" / "link"
+        link.parent.mkdir()
+        link.symlink_to(root)
+        (env["claims"] / "a.json").write_text(json.dumps({"worktree_path": str(link / "dispatch-x")}))
+        root, sibling = link, link / "dispatch-x"
+    else:
+        _add(env, "dispatch-x")
+        if source == "from_linked_worktree":
+            repo = _add(env, "vol/feature")
+    with pytest.raises(wl.WorktreeLocationError) as ei:
+        wl.resolve_worktree_location("p", repo)
+    assert ei.value.reason == "worktree_root_contains_checkout"
+    assert f"worktree {sibling} " in str(ei.value) and f"root {root} " in str(ei.value)
