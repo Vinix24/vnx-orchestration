@@ -3228,6 +3228,48 @@
       "symbol": "_LaneExit"
     },
     {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 49,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 56,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 62,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 75,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 89,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_sv4d_claude_code_tmpdir.py",
+      "line": 98,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
       "file": "tests/test_verification_junit_counts.py",
       "line": 227,
       "mechanism": "direct-call",
@@ -3294,6 +3336,7 @@
     "envelope_adapters_claude.CodexAdapter::run",
     "envelope_adapters_claude::_builder_cli_args",
     "envelope_adapters_claude::_carried_user_settings",
+    "envelope_adapters_claude::_claude_tmp_env",
     "envelope_adapters_claude::_codex_skill_inputs",
     "envelope_adapters_claude::_materialize_shadow_skills",
     "envelope_adapters_claude::_memory_excludes",
