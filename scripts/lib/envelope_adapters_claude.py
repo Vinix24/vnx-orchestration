@@ -138,7 +138,25 @@ def _report_block(spec: EnvelopeSpec) -> str:
             "working directory. The sandbox refuses the unified_reports store. Leave both files uncommitted.\n")
 
 
-def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_in_worktree: bool = False) -> Dict[str, str]:
+CLAUDE_TMPDIR_ENV = "CLAUDE_CODE_TMPDIR"  # Claude Code's own temp dir; its sandboxed tool commands get TMPDIR from it
+
+
+def _claude_tmp_env(extra_env: Dict[str, str], *, seat: bool) -> Dict[str, str]:
+    """SV-4d (OI-3344): point Claude Code's temp dir at the dispatch TMPDIR; ``{}`` when the key is unset.
+
+    Claude Code ignores an inherited TMPDIR for its tool commands and uses its own temp dir
+    (default ``/tmp/claude-<uid>``), so a builder's pytest ``tmp_path`` left the dispatch dir.
+    A seat gets nothing: its write boundary is its scratch dir alone, and Claude Code adds its own
+    temp dir to the sandbox write list, which would widen that boundary to the dispatch TMPDIR.
+    """
+    import worktree_location
+
+    tmp = extra_env.get(worktree_location.TMPDIR_ENV)
+    return {CLAUDE_TMPDIR_ENV: tmp} if tmp and not seat else {}
+
+
+def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_in_worktree: bool = False,
+                      seat: bool = False) -> Dict[str, str]:
     """The env the claude worker gets on top of the scrubbed ambient one."""
     # A-bis-2: the headless lane never exported VNX_DATA_DIR into the
     # worker's own shell, so a worker guessing "$VNX_DATA_DIR/unified_reports/
@@ -175,6 +193,7 @@ def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_
         extra_env["VNX_DISPATCH_PATHS"] = _dp_env
     import worktree_location  # SV-4: the dispatch TMPDIR, made before the spawn; {} when the key is unset
     extra_env.update(worktree_location.dispatch_tmp_env(spec.dispatch_id, extra_env.get("VNX_PROJECT_ID")))
+    extra_env.update(_claude_tmp_env(extra_env, seat=seat))
     return extra_env
 
 
@@ -320,7 +339,7 @@ class ClaudeSubprocessAdapter:
         from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS  # noqa: PLC0415
         from provider_spawns.claude_spawn import spawn_claude  # noqa: PLC0415
 
-        extra_env = _worker_extra_env(spec, cwd, report_in_worktree=report_in_worktree)
+        extra_env = _worker_extra_env(spec, cwd, report_in_worktree=report_in_worktree, seat=bool(sandbox_allow_write))
         if sandbox_allow_write:  # the seat's report is written in its scratch dir; the lane collects it
             extra_env["VNX_REPORT_PATH"] = str(Path(sandbox_allow_write[0]) / f"{spec.dispatch_id}.md")
         extra_env[_NO_AUTO_MEMORY_ENV] = "1"  # a builder has no use for the T0's auto-memory index
