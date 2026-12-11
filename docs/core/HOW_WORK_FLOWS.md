@@ -17,7 +17,7 @@ Depth is by link. The lane, provider and gate rules are in `docs/core/DISPATCH_R
 
 ## Where a model judges
 
-A model judges in five places. In none of them does its output pass on its own word.
+A model judges in six places. In none of them does its output pass on its own word.
 
 | Model step | What a model does | The deterministic check after it |
 |---|---|---|
@@ -25,6 +25,7 @@ A model judges in five places. In none of them does its output pass on its own w
 | The review seat (step 11) | Reads the diff, gives PASS or FAIL with blockers | The verdict is booked only for the head it reviewed, in the round ledger, with the cap counted by code (`record_result`, `review_rounds`). The merge door reads the stored record, not the seat's text (`check_review_gate_for_merge`). |
 | The cap tiebreaker (step 12) | Chooses one outcome when a PR hits the review cap | Code allows only the outcomes the rule permits, one intervention for `verkleinen`, a strict fence parse (`parse_answer`), receipt before row (`record_verdict`), and one `verkleinen` per PR (`next_step`). |
 | The plan-gate panel seats (step 2) | Each seat reads the plan and answers PASS or REVISE in a fenced block | `parse_verdict` reads the fence, `apply_panel_rule` applies quorum and the no-verdict rule, a panel with nothing readable is `INFRA_FAIL`, and the plan text is cleaned before a seat sees it (`_sanitize_doc`). The door reads the stored evidence, not the panel (`track_rule_code`). |
+| The plan-gate tiebreaker (step 2) | When the panel did not pass after `max_rounds` read plan versions, one model answers START or STOP on the latest plan version, with at most one required change | Only a `vnx-plan-tiebreak` fence counts and a strict parse (`parse_tiebreaker`) raises `TiebreakerParseError` on no fence, an outcome other than START or STOP, a findings list or more than one change. A lane that gave no answer (raised, synthesized report, lane deadline, empty completion) raises `TiebreakerNoAnswerError` and is never a decision. A switched-off provider refuses before any call (`TiebreakerSwitchedOffError`). On STOP the seat's findings become open items with a `resolution_reason` that names the model, round and outcome (`remaining_findings_to_open_items`). The call is `scripts/lib/plan_gate_tiebreaker.py::run_tiebreaker`. |
 | `/build-log wrap` content (step 17) | Writes the handoff and the daily log for the next T0 | Only its shape, time and bucket are checked: `wrap:` block bound to this wrap, fresh time window, every nugget heading in the bucket (`verify_wrap_proof`). The content itself is not judged. |
 
 The model that routes (`auto` model and gate in the door) is not in this list: the smart router is a table lookup in `routing_recommendations.yaml`.
@@ -50,7 +51,7 @@ An operator intent becomes a track (an objective) under a horizon: `vnx objectiv
 - **Who decides**: mechanical for the record; human for the goal.
 - **What is checked**: phase, horizon, plan scope and lane hint come from closed sets; a goal that is too thin is refused.
 - **When it fails**: `InvalidPhaseError`, `InvalidHorizonError`, `GoalTooThinError`, `InvalidTransitionError`.
-- **Where**: `scripts/lib/tracks.py::create_track`, `scripts/lib/tracks.py::transition_phase`, `scripts/planning_cli.py::main`. States: `docs/core/HORIZON_LIFECYCLE.md`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator".
+- **Where**: `scripts/lib/tracks.py::create_track`, `scripts/lib/tracks.py::transition_phase`, `scripts/planning_cli.py::main`. States: `docs/core/HORIZON_LIFECYCLE.md`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator" (`docs/core/safeguards/planning-state-operator.md#p-01` to `#p-13`).
 
 ### 2. Plan-first and the plan gate
 
@@ -59,7 +60,7 @@ A track that needs a plan is planned and judged by a panel before any build of i
 - **Who decides**: LLM (the panel seats); mechanical (fence parse, quorum, `INFRA_FAIL`, text cleaning); human (signing the pass, step 3).
 - **What is checked**: at least the quorum of readable verdicts; no seat without a verdict may sit behind a PASS; a doc that tries to forge the verdict fence is cleaned first.
 - **When it fails**: the panel returns `REVISE` or `INFRA_FAIL`; no pass evidence is written.
-- **Where**: `scripts/lib/plan_gate_panel.py::run_panel`, `scripts/lib/plan_gate_panel.py::apply_panel_rule`, `scripts/lib/plan_gate_panel.py::parse_verdict`, `scripts/lib/plan_gate_panel.py::_sanitize_doc`, `scripts/lib/plan_gate_evidence.py::emit_plan_gate_pass`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator"; panel spend is D-71 in `docs/core/safeguards/dispatch.md#d-71`.
+- **Where**: `scripts/lib/plan_gate_panel.py::run_panel`, `scripts/lib/plan_gate_panel.py::apply_panel_rule`, `scripts/lib/plan_gate_panel.py::parse_verdict`, `scripts/lib/plan_gate_panel.py::_sanitize_doc`, `scripts/lib/plan_gate_evidence.py::emit_plan_gate_pass`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator" (`docs/core/safeguards/planning-state-operator.md#p-27` to `#p-45`); panel spend is D-71 in `docs/core/safeguards/dispatch.md#d-71`.
 
 ### 3. Deliverables, dependencies and paths
 
@@ -140,7 +141,7 @@ The worker's report becomes a receipt in the append-only ledger.
 - **Who decides**: mechanical (the worker wrote the report; code checks it).
 - **What is checked**: the four headings are present and non-empty; the identity block names a real model; a delivery that claims success with an empty diff is a phantom; the receipt append runs under a lock.
 - **When it fails**: `validate_body` fails the report; a dispatch-lane report without a real Model is refused at receipt-write time; `PHANTOM: status=... claims completion but the worktree diff is EMPTY`. The guard abstains when the diff cannot be resolved (`phantom-guard ABSTAINED`) and can be overridden with `VNX_OVERRIDE_PHANTOM_GUARD`; both are recorded in the receipt, not silent.
-- **Where**: `scripts/lib/report_body_contract.py::validate_body`, `scripts/lib/append_receipt_internals/validation.py::_validate_model_present`, `scripts/lib/phantom_guard.py::guard_at_govern`, `scripts/lib/append_receipt_internals/payload.py::append_receipt_payload`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator". Receipt format: `docs/core/11_RECEIPT_FORMAT.md`.
+- **Where**: `scripts/lib/report_body_contract.py::validate_body`, `scripts/lib/append_receipt_internals/validation.py::_validate_model_present`, `scripts/lib/phantom_guard.py::guard_at_govern`, `scripts/lib/append_receipt_internals/payload.py::append_receipt_payload`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator" (`docs/core/safeguards/planning-state-operator.md#p-70` to `#p-87`). Receipt format: `docs/core/11_RECEIPT_FORMAT.md`.
 
 ### 12. The review seats
 
@@ -185,7 +186,7 @@ A deliverable closes on its own merge receipt; a track closes only when its deli
 - **Who decides**: mechanical (reconciler, evidence); human (the close attestation).
 - **What is checked**: a `pr_merged` receipt for this deliverable; a failed base is accepted only on its own merge receipt; the track's declared status is compared with the status derived from its deliverables.
 - **When it fails**: the close is refused with the reconciler's reason and the track stays open.
-- **Where**: `scripts/planning_cli.py::cmd_deliverable_close`, `scripts/planning_cli.py::_close_on_own_merge`, `scripts/planning_cli.py::cmd_objective_close`, `scripts/planning_cli.py::cmd_objective_reconcile`, `scripts/lib/track_reconciler_closure.py`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator".
+- **Where**: `scripts/planning_cli.py::cmd_deliverable_close`, `scripts/planning_cli.py::_close_on_own_merge`, `scripts/planning_cli.py::cmd_objective_close`, `scripts/planning_cli.py::cmd_objective_reconcile`, `scripts/lib/track_reconciler_closure.py`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator" (`docs/core/safeguards/planning-state-operator.md#p-14` to `#p-26`).
 
 ## The two loops around the walk
 
@@ -205,4 +206,4 @@ Open points that need a person go into an inbox ledger. The person answers; a gr
 - **Who decides**: mechanical (ledger, state of a point); human (the answer and the grant).
 - **What is checked**: the point exists and is open and unanswered; the quote is present and bounded; `--grant` needs a `pr:<n>` point shown on a channel other than `cli`, with a ceiling and a reason; the actor class is `operator` or `t0`.
 - **When it fails**: `answer: the point does not exist`, `answer: the point is closed`, `answer: the point is already answered`, `answer: --grant needs a pr:<n> point`, `answer: --grant needs a ceiling and a reason on the point`; `answer --grant: actor class <class> may not grant; only operator or t0`.
-- **Where**: `scripts/lib/operator_queue_ask.py::answer`, `scripts/lib/operator_queue_ask.py::_answer_refusal`, `scripts/lib/operator_queue_grant.py::check_actor`, `scripts/lib/operator_queue_grant.py::measure_grant`, `scripts/lib/operator_queue.py::latest_grant`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator".
+- **Where**: `scripts/lib/operator_queue_ask.py::answer`, `scripts/lib/operator_queue_ask.py::_answer_refusal`, `scripts/lib/operator_queue_grant.py::check_actor`, `scripts/lib/operator_queue_grant.py::measure_grant`, `scripts/lib/operator_queue.py::latest_grant`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator" (`docs/core/safeguards/planning-state-operator.md#p-95` to `#p-112`).
