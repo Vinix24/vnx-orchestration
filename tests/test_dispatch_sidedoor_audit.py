@@ -32,10 +32,20 @@ def test_scan_still_detects_known_callers():
     found = audit_mod.scan_delivery_callers()
     for caller in (
         "scripts/lib/plan_gate_panel.py",
-        "scripts/commands/dispatch.sh",
+        "scripts/lib/dispatch_deliver.sh",
         "scripts/lib/pool_worker_runner.py",
     ):
         assert caller in found, f"scanner no longer detects {caller}"
+
+
+def test_door_only_commands_are_no_delivery_callers():
+    # ADR-106 point 5 (O4b): vnx dispatch and vnx dispatch-agent lost their lane-script
+    # branches, so they leave DOOR_ROUTED_CALLERS; a lane call added back would be a new
+    # side door, not an audited one.
+    found = audit_mod.scan_delivery_callers()
+    for path in ("scripts/commands/dispatch.sh", "scripts/commands/dispatch-agent.sh"):
+        assert path not in found
+        assert path not in audit_mod.DOOR_ROUTED_CALLERS
 
 
 def test_docstring_mention_is_not_a_caller():
@@ -195,10 +205,12 @@ def test_real_headless_adapter_is_audited():
 
 
 def test_real_mention_files_are_audited_not_hidden():
-    # codex G5-8: dispatch.sh (help text) + vnx_tag_vocabulary (keyword) trip the pattern; they are
-    # AUDITED in the allowlist (not line-suppressed), so a real spawn added there still matches.
-    for f in ("scripts/commands/dispatch.sh", "scripts/lib/vnx_tag_vocabulary.py"):
-        assert f in audit_mod.KNOWN_RAW_CLAUDE_CALLERS
+    # codex G5-8: vnx_tag_vocabulary (keyword) trips the pattern; it is AUDITED in the allowlist
+    # (not line-suppressed), so a real spawn added there still matches. dispatch.sh left the
+    # allowlist with the legacy help text that mentioned "(claude -p)" (ADR-106, O4b).
+    assert "scripts/lib/vnx_tag_vocabulary.py" in audit_mod.KNOWN_RAW_CLAUDE_CALLERS
+    assert "scripts/commands/dispatch.sh" not in audit_mod.KNOWN_RAW_CLAUDE_CALLERS
+    assert "scripts/commands/dispatch.sh" not in audit_mod.scan_raw_claude_spawns()
 
 
 def test_raw_scan_covers_extensionless_shebang_scripts(tmp_path):

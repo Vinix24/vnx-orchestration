@@ -154,7 +154,6 @@ KNOWN_RAW_CLAUDE_CALLERS = frozenset({
     "scripts/benchmark/field-tests/runners/harvest_t6_reviews.py",
     # audited MENTION-only (the pattern trips on prose/keyword text, not an executable spawn) — kept
     # in the allowlist rather than line-suppressed, so a REAL spawn added here still matches (codex G5-8):
-    "scripts/commands/dispatch.sh",                # burst-lane help text mentions "(claude -p)"; delivery already audited
     "scripts/lib/vnx_tag_vocabulary.py",           # "claude -p" appears as a keyword-taxonomy string literal
 })
 
@@ -207,8 +206,6 @@ DOOR_ROUTED_CALLERS = frozenset({
     "scripts/lib/pool_worker_runner.py",
     "scripts/lib/headless_dispatch_daemon.py",
     "scripts/lib/adapters/claude_adapter.py",
-    "scripts/commands/dispatch-agent.sh",     # caught by the scan (not in the docstring's "4")
-    "scripts/commands/dispatch.sh",           # caught by the scan (not in the docstring's "4")
     "vnx_cli/commands/dispatch_agent.py",     # packaged CLI; routes through deliver_via_door (flip-PR F3)
 })
 

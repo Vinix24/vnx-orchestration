@@ -28,9 +28,8 @@ import sys
 import time
 from pathlib import Path
 
-# The rollback route starts this file as `python -m scripts.lib.subprocess_dispatch`
-# (pool_manager._pool_worker_command), where the script's own directory is NOT on
-# sys.path. Put it there before the first sibling import, exactly like
+# Started as `python -m scripts.lib.subprocess_dispatch`, the script's own directory is NOT
+# on sys.path. Put it there before the first sibling import, exactly like
 # pool_worker_runner.py does for the same reason.
 _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:

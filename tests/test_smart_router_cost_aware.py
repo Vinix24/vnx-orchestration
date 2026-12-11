@@ -372,25 +372,19 @@ class TestVnxAutoRouteEnvWiring:
         assert self._grep_script(script, "VNX_AUTO_ROUTE")
         assert self._grep_script(script, "auto-route")
 
-    def test_dispatch_sh_has_auto_route_guard(self):
-        script = self.SCRIPTS_ROOT / "commands" / "dispatch.sh"
-        assert script.exists()
-        assert self._grep_script(script, "VNX_AUTO_ROUTE")
-        assert self._grep_script(script, "auto-route")
-
-    def test_dispatch_agent_sh_has_auto_route_guard(self):
-        script = self.SCRIPTS_ROOT / "commands" / "dispatch-agent.sh"
-        assert script.exists()
-        assert self._grep_script(script, "VNX_AUTO_ROUTE")
-        assert self._grep_script(script, "auto-route")
+    def test_door_entry_points_pass_no_auto_route(self):
+        """vnx dispatch and vnx dispatch-agent go through the door only (ADR-106), which owns
+        lane selection: their removed legacy branches were the only --auto-route callers."""
+        for script_rel in ("commands/dispatch.sh", "commands/dispatch-agent.sh"):
+            script = self.SCRIPTS_ROOT / script_rel
+            assert script.exists()
+            code = [ln for ln in script.read_text(encoding="utf-8").splitlines()
+                    if not ln.lstrip().startswith("#")]
+            assert not any("--auto-route" in ln for ln in code), script_rel
 
     def test_auto_route_requires_value_one(self):
         """Only VNX_AUTO_ROUTE=1 enables --auto-route; 0, empty, and unset do not."""
-        for script_rel in [
-            "lib/dispatch_deliver.sh",
-            "commands/dispatch.sh",
-            "commands/dispatch-agent.sh",
-        ]:
+        for script_rel in ["lib/dispatch_deliver.sh"]:
             script = self.SCRIPTS_ROOT / script_rel
             content = script.read_text(encoding="utf-8")
             # Guard must check for value "1", not just non-empty
