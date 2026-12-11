@@ -32,16 +32,30 @@ from pathlib import Path
 # Defaults derived from environment (mirrors VNX runtime conventions)
 # ---------------------------------------------------------------------------
 
+def _main_checkout_data_dir() -> Path | None:
+    """``<main checkout>/.vnx-data`` found through git, or None when git cannot place this file.
+
+    A linked worktree (also one on a scratch volume, ``VNX_WORKTREE_ROOT``) is not under the
+    main checkout, so an upward walk from ``__file__`` would miss the bundle; git's common dir
+    names the main checkout from any worktree.
+    """
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    from worktree_location import WorktreeLocationError, repo_root_from_worktree
+    try:
+        return repo_root_from_worktree(Path(__file__).resolve().parent) / ".vnx-data"
+    except WorktreeLocationError:
+        return None
+
+
 def _default_state_dir() -> str:
     vnx_data = os.environ.get("VNX_DATA_DIR") or os.environ.get("VNX_STATE_DIR")
     if vnx_data:
         return str(Path(vnx_data) / "state")
-    # Walk up from this file to find .vnx-data/state relative to VNX_HOME
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / ".vnx-data" / "state"
-        if candidate.exists():
-            return str(candidate)
+    data_dir = _main_checkout_data_dir()
+    if data_dir is not None and (data_dir / "state").exists():
+        return str(data_dir / "state")
     return ".vnx-data/state"
 
 
@@ -49,11 +63,9 @@ def _default_dispatch_dir() -> str:
     vnx_data = os.environ.get("VNX_DATA_DIR")
     if vnx_data:
         return str(Path(vnx_data) / "dispatches")
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / ".vnx-data" / "dispatches"
-        if candidate.exists():
-            return str(candidate)
+    data_dir = _main_checkout_data_dir()
+    if data_dir is not None and (data_dir / "dispatches").exists():
+        return str(data_dir / "dispatches")
     return ".vnx-data/dispatches"
 
 

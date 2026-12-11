@@ -9,7 +9,8 @@ from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
 VNX_ROOT = TESTS_DIR.parent
-PROJECT_ROOT = TESTS_DIR.parents[3]
+# The test's own checkout; a fixed depth above it leaves a worktree on a volume (SV-6).
+PROJECT_ROOT = VNX_ROOT
 SCRIPTS_DIR = VNX_ROOT / "scripts"
 
 

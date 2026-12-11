@@ -11,8 +11,9 @@ from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
 VNX_ROOT = TESTS_DIR.parent
+# The test's own checkout; a fixed depth above it leaves a worktree on a volume (SV-6).
+PROJECT_ROOT = VNX_ROOT
 SCRIPTS_DIR = VNX_ROOT / "scripts"
-PROJECT_ROOT = TESTS_DIR.parents[3]
 
 
 def _env(tmp_path: Path) -> dict:

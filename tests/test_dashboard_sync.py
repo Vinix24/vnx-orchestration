@@ -20,7 +20,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
+from worktree_location import repo_root_from_worktree  # noqa: E402
+
+# The runtime state lives in the main checkout; git names it from any worktree (SV-6).
+PROJECT_ROOT = repo_root_from_worktree(Path(__file__).resolve().parent)
 STATE_DIR = PROJECT_ROOT / ".vnx-data" / "state"
 DASHBOARD_FILE = PROJECT_ROOT / ".claude" / "vnx-system" / "state" / "dashboard_status.json"
 PROGRESS_FILE = STATE_DIR / "progress_state.yaml"

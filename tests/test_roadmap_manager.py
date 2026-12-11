@@ -515,6 +515,54 @@ def test_load_feature_no_worktree_flag_skips_provisioning(git_roadmap_env, monke
     assert len(start_calls) == 0, "worktree_start must not be called when no_worktree=True"
 
 
+def _provision_ready(git_roadmap_env, monkeypatch):
+    """Manager with feature/a present and worktree_start succeeding on the created path."""
+    from worktree_location import resolve_worktree_location
+    project_root = git_roadmap_env["project_root"]
+    _subprocess.run(["git", "-C", str(project_root), "branch", "feature/a"], capture_output=True, check=True)
+    monkeypatch.setattr(rm, "worktree_start", lambda **kw: type("R", (), {"success": True})())
+    return rm.RoadmapManager(), resolve_worktree_location
+
+
+def test_provision_feature_worktree_uses_the_configured_create_root(git_roadmap_env, monkeypatch, tmp_path):
+    """SV-6: with VNX_WORKTREE_ROOT set the feature worktree lands under the resolver's create_root."""
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", str(volume / "wt"))
+    manager, resolve = _provision_ready(git_roadmap_env, monkeypatch)
+    expected = resolve(manager.project_id, manager.project_root).create_root / "feature-a"
+
+    path = manager._provision_feature_worktree("feature/a")
+
+    assert path == str(expected)
+    assert expected.is_dir() and (expected / "README.md").exists()
+    assert not (git_roadmap_env["state_dir"].parent / "worktrees" / "feature-a").exists()
+
+
+def test_provision_feature_worktree_unset_key_keeps_todays_path(git_roadmap_env, monkeypatch):
+    monkeypatch.delenv("VNX_WORKTREE_ROOT", raising=False)
+    manager, _ = _provision_ready(git_roadmap_env, monkeypatch)
+
+    path = manager._provision_feature_worktree("feature/a")
+
+    assert path == str(git_roadmap_env["project_root"].resolve() / ".vnx-data" / "worktrees" / "feature-a")
+    assert Path(path).is_dir()
+
+
+def test_provision_feature_worktree_refused_location_returns_empty_and_logs(
+        git_roadmap_env, monkeypatch, tmp_path, caplog):
+    """A refused location (storage parent missing) creates nothing, returns "" and logs the reason."""
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", str(tmp_path / "not-mounted" / "wt"))
+    manager, _ = _provision_ready(git_roadmap_env, monkeypatch)
+
+    with caplog.at_level("WARNING", logger="roadmap_manager"):
+        path = manager._provision_feature_worktree("feature/a")
+
+    assert path == ""
+    assert "worktree_root_parent_missing" in caplog.text
+    assert not (tmp_path / "not-mounted").exists()
+
+
 # ---------------------------------------------------------------------------
 # RA-3: gate evidence enforcement
 # ---------------------------------------------------------------------------
