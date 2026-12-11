@@ -5,7 +5,8 @@ Two phases, "paths first, then policy" (ADR-093; config-een-oppervlak V3.2, V6.2
 Phase 1 (:func:`check_data_dir_project_id_guard`) runs inside path resolution: it
 warns when the resolved VNX_DATA_DIR does not belong to the project identified by
 ``.vnx-project-id`` / ``VNX_PROJECT_ID`` and records the finding, but never aborts,
-because the project row of ``VNX_ENFORCEMENT_PROFILE`` has not been read yet.
+because the project row of ``VNX_ENFORCEMENT_PROFILE`` has not been read yet; it
+reads no configuration at all (ADR-087 decision 5).
 Phase 2 (:func:`enforce_recorded`) runs once the profile is known
 (``config_runtime.autowire``) and aborts on a recorded finding when it is
 ``enforced``. This module never imports ``config_runtime``: the profile comes in
@@ -53,16 +54,6 @@ def enforce_recorded(profile_enforced: bool) -> None:
     """Phase 2: raise ``RuntimeError`` when the profile is enforced and a finding is recorded."""
     if profile_enforced and _recorded is not None:
         raise RuntimeError(_recorded.message)
-
-
-def _storeless_profile() -> str:
-    """``VNX_ENFORCEMENT_PROFILE`` without a store, as ``value from source``, for the warning only."""
-    try:
-        import enforcement_profile
-        value, source = enforcement_profile.enforced_storeless()
-    except Exception as exc:  # vnx-silent-except: phase 1 must never abort; the cause is named in the warning
-        return f"unreadable ({type(exc).__name__}: {exc})"
-    return f"{value!r} from {source}"
 
 
 def _expected_central_dir(project_id: str) -> Path:
@@ -126,8 +117,7 @@ def check_data_dir_project_id_guard(
         "config store is read; shadow only warns."
     )
     _recorded = Finding(resolved, expected, pid, msg)
-    warnings.warn(VNXDataDirMismatchWarning(
-        f"{msg} Storeless VNX_ENFORCEMENT_PROFILE: {_storeless_profile()}."), stacklevel=2)
+    warnings.warn(VNXDataDirMismatchWarning(msg), stacklevel=2)
 
 
 def _candidate_report_stores(data_dir: "str | Path") -> "list[Path]":

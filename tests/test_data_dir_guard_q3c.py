@@ -113,7 +113,7 @@ def test_profile_enforced_phase1_never_raises_autowire_aborts(tmp_path, monkeypa
     """PR-Q3c-2: no VNX_DATA_DIR_GUARD anywhere; the profile alone decides, and only in phase 2."""
     monkeypatch.setenv(KEY, "enforced")
     caught = _phase1(tmp_path)
-    assert len(caught) == 1 and "'enforced' from env" in str(caught[0].message)
+    assert len(caught) == 1
     assert data_dir_guard.recorded().project_id == PID
     empty = tmp_path / "no-store"
     empty.mkdir()
@@ -132,18 +132,26 @@ def test_old_guard_variable_is_ignored(tmp_path, monkeypatch, old):
     assert crt.autowire(state_dir=empty, project_id=PID) is False
 
 
-def test_unreadable_storeless_profile_still_warns_and_records(tmp_path, monkeypatch):
-    """Phase 1 never aborts: a profile read that raises is named in the warning, not swallowed."""
+@pytest.mark.parametrize("profile", [None, "enforced"])
+def test_phase1_reads_no_configuration(tmp_path, monkeypatch, profile):
+    """ADR-087 decision 5: phase 1 never calls into enforcement_profile or config_registry."""
     import enforcement_profile
 
-    def _boom(*_a, **_k):
-        raise ValueError("bad global config")
+    if profile:
+        monkeypatch.setenv(KEY, profile)
 
-    monkeypatch.setattr(enforcement_profile, "enforced_storeless", _boom)
+    def _boom(*_a, **_k):
+        raise AssertionError("phase 1 read configuration")
+
+    for name in ("enforced_storeless", "read"):
+        monkeypatch.setattr(enforcement_profile, name, _boom)
+    for name in ("resolve_with_source", "get"):
+        monkeypatch.setattr(cr, name, _boom)
     caught = _phase1(tmp_path)
     assert len(caught) == 1
-    assert "unreadable (ValueError: bad global config)" in str(caught[0].message)
-    assert data_dir_guard.recorded().project_id == PID
+    assert "VNX_ENFORCEMENT_PROFILE=enforced aborts" in str(caught[0].message)
+    found = data_dir_guard.recorded()
+    assert found.project_id == PID and str(caught[0].message) == found.message
 
 
 def test_no_finding_enforced_is_a_noop(tmp_path, monkeypatch):
