@@ -92,6 +92,12 @@ def test_confirmed_round_becomes_a_draft_and_publishes(repo, capsys):
     assert code == 1 and "no approved draft" in out
 
 
+def test_a_second_seat_blocker_is_a_group_b_draft(repo, capsys):
+    record(repo, gate="deepseek_gate")
+    assert propose(repo, capsys)[0] == 0
+    assert json.loads(drafts(repo)[0].read_text())["group"] == "B"
+
+
 @pytest.mark.parametrize("over", [
     {"commit_sha": "b" * 40}, {"commit_sha": None}, {"pr_number": 70}, {"status": None},
     {"status": "unavailable"}, {"status": "mystery"}, {"blocking_findings": []}, {"blocking_findings": None},

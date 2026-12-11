@@ -28,13 +28,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import secret_patterns  # noqa: E402
 from atomic_io import TEMP_PREFIX, TEMP_SUFFIX, atomic_write_json, atomic_write_text  # noqa: E402
 from failure_classification import VERDICT_ENTRY_PREFIX  # noqa: E402
+from gate_lane_rows import GATE_LANE_ROWS  # noqa: E402
 
 SET_DIR = "benchmarks/reviewer_calibration"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.M)
 VERSION = re.compile(r"v([1-9][0-9]*)")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CODEX_GATE = "codex_gate"
-REVIEWER_GATES = (CODEX_GATE, "deepseek_gate", "kimi_gate", "glm_gate", "claude_gate", "gemini_review")
+REVIEWER_GATES = (CODEX_GATE, *(row.gate for row in GATE_LANE_ROWS))
 VERDICT_STATUSES = ("completed", "fail", "failed")
 HOME_PATH = re.compile(r"(?<![\w.-])(?:/Users/|/home/|~/)")
 CASE_KEYS = {"id", "group", "pr", "sha", "fault_files", "fault_lines", "fault_mechanism",
