@@ -13,6 +13,11 @@ project, in order. `<project>` is the project id.
 - A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
   The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
   `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.
+- Claude Code ignores an inherited `TMPDIR` for its tool commands and writes to `/tmp/claude-<uid>`
+  instead, which neither of the two above removes. A claude builder (SV-4d) and a claude gate seat
+  (SV-4e) therefore also get `CLAUDE_CODE_TMPDIR` set to their dispatch TMPDIR; a panel seat with
+  an explicit write list does not. If `/tmp/claude-<uid>` still grows, look for a claude spawn
+  outside those two paths.
 
 ## 1. Preconditions
 

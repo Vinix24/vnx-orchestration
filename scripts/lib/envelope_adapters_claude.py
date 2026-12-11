@@ -146,8 +146,10 @@ def _claude_tmp_env(extra_env: Dict[str, str], *, seat: bool) -> Dict[str, str]:
 
     Claude Code ignores an inherited TMPDIR for its tool commands and uses its own temp dir
     (default ``/tmp/claude-<uid>``), so a builder's pytest ``tmp_path`` left the dispatch dir.
-    A seat gets nothing: its write boundary is its scratch dir alone, and Claude Code adds its own
-    temp dir to the sandbox write list, which would widen that boundary to the dispatch TMPDIR.
+    A panel seat (``seat=True``, an explicit write list) gets nothing: its write boundary is its
+    scratch dir alone, and Claude Code adds its own temp dir to the sandbox write list, which would
+    widen that boundary to the dispatch TMPDIR. A claude gate seat sandboxes with the builder
+    boundary, which holds its dispatch TMPDIR, so it calls this with ``seat=False`` (SV-4e).
     """
     import worktree_location
 
