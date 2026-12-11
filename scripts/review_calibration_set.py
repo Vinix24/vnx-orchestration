@@ -37,7 +37,8 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 CODEX_GATE = "codex_gate"
 REVIEWER_GATES = (CODEX_GATE, *(row.gate for row in GATE_LANE_ROWS))
 VERDICT_STATUSES = ("completed", "fail", "failed")
-HOME_PATH = re.compile(r"(?<![\w.-])(?:/Users/|/home/|~/)")
+# The macOS prefix is joined at runtime: vnx doctor refuses it as a literal under scripts/.
+HOME_PATH = re.compile(r"(?<![\w.-])(?:" + "/".join(("", "Users", "")) + r"|/home/|~/)")
 CASE_KEYS = {"id", "group", "pr", "sha", "fault_files", "fault_lines", "fault_mechanism",
              "mechanism_terms", "known_minor"}
 

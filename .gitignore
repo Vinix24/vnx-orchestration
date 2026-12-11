@@ -175,3 +175,8 @@ daily-log/
 # Schaduwkopie van de skills per rol (ADR-050): nooit in git
 .vnx-agent-skills/
 .vnx/report/
+
+# Calibration drafts and approvals are unreviewed until `publish` has checked them (ADR-103):
+# this repository is public, so they stay local.
+benchmarks/reviewer_calibration/drafts/
+benchmarks/reviewer_calibration/approvals/

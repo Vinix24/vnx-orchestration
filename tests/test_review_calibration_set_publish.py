@@ -201,3 +201,12 @@ def test_foreign_content_in_the_next_version_is_not_removed(repo, capsys):
     (repo / SET / "v2" / "notes.txt").write_text("keep")
     code, out = run(repo, capsys, "publish")
     assert code == 1 and "v2" in out and (repo / SET / "v2" / "notes.txt").read_text() == "keep"
+
+
+@pytest.mark.parametrize("folder", ["drafts", "approvals"])
+def test_unreviewed_calibration_files_are_ignored_by_git(folder):
+    path = f"{SET}/{folder}/{'a' * 64}.json"
+    proc = subprocess.run(["git", "-C", str(SCRIPT.parents[1]), "check-ignore", "-v", path],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, f"{path} is not ignored: {proc.stderr}"
+    assert proc.stdout.startswith(".gitignore:"), proc.stdout  # not a rule local to this machine
