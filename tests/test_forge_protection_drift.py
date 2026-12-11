@@ -91,8 +91,11 @@ class TestParseProtectionConfig:
         App ID the same file declares under ``app:``. Read, not repeated here:
         a second literal copy of that number in the test could drift from the
         one that signs, which is the very thing the YAML comment warns about.
-        ``vnx-gate/door`` made it sixteen; O1 (dlv-d2a2d8b97910) removed the
-        ``Dashboard TS Lint`` context with its job, back to fifteen.
+        ``vnx-gate/door`` made it sixteen; O1 removes the ``Dashboard TS Lint``
+        context, back to fifteen. The context leaves this declaration first
+        (O1c, dlv-9ddf1c0093c3) and its job leaves ``vnx-ci.yml`` after
+        (PR #3354), because a required context without a producer blocks every
+        merge.
         """
         path = VNX_ROOT / "scripts" / "forge" / "branch_protection.yaml"
         config = fpd.load_protection_config(path)

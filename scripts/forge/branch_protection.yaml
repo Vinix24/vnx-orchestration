@@ -14,6 +14,13 @@
 # protection silently diverge (see scripts/lib/ci_contexts.py's docstring
 # for what that divergence looks like in practice: PR #1691).
 #
+# To remove a context, keep this order: first take it out of checks[] here,
+# then apply live with `apply_branch_protection.py --allow-weaken "<reason>"`,
+# and only then remove its job from the workflow. In the other order the
+# required context loses its producer and blocks every merge, including the
+# one that would repair it. A job may run for a while without being required.
+# The reverse is never allowed: a required context must always have a producer.
+#
 # The one deliberate exception is vnx-gate/*: those contexts are produced by
 # the `vnx-gate` GitHub App, not by any workflow in this checkout. Do NOT add
 # a workflow for them. The cost of the exception is a readability one, and it
