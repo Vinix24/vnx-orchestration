@@ -24,7 +24,7 @@ _LIB_DIR = str(Path(__file__).resolve().parent)
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
-from dispatch_flags import single_entry_enabled  # noqa: E402
+from retired_dispatch_keys import find_retired_key, refusal_message  # noqa: E402
 from pool_decision_engine import (  # noqa: E402
     Membership,
     PoolConfig,
@@ -80,35 +80,19 @@ def _pool_worker_command(
     project_id: str,
     pool_id: str,
     terminal_id: str,
-    role: str,
 ) -> List[str]:
     """The command the pool starts for one worker (ADR-042 besluit 6, amended 2026-10-27).
 
-    Default: the single-claim runner ``scripts.lib.pool_worker_runner``, which delivers
-    through the single-entry door (``dispatch_bridge.deliver_via_door``) — the pool route
-    is the door. The legacy ``scripts.lib.subprocess_dispatch`` worker stays reachable and
-    working as the hard-parked rollback net: it is picked when the door predicate
-    ``dispatch_flags.single_entry_enabled()`` is False (``VNX_SINGLE_ENTRY_DISPATCH=0`` or
-    ``VNX_DISPATCH_LEGACY=1``).
-
-    The door predicate alone decides the route; the rollback is the single-entry flag.
+    The single-claim runner ``scripts.lib.pool_worker_runner``, which delivers through the
+    single-entry door (``dispatch_bridge.deliver_via_door``): the pool route is the door.
     """
-    if single_entry_enabled():
-        # Each worker claims one queued dispatch and exits; pool re-spawns on next tick
-        # (ADR-018 Rule 2 + FM-4).
-        return [
-            sys.executable, "-m", "scripts.lib.pool_worker_runner",
-            "--terminal-id", terminal_id,
-            "--project-id", project_id,
-            "--pool-id", pool_id,
-        ]
-    dispatch_id = f"pool-spawn-{terminal_id}-{int(time.time() * 1000) % 100000}"
+    # Each worker claims one queued dispatch and exits; pool re-spawns on next tick
+    # (ADR-018 Rule 2 + FM-4). The door is the only route (ADR-106).
     return [
-        sys.executable, "-m", "scripts.lib.subprocess_dispatch",
+        sys.executable, "-m", "scripts.lib.pool_worker_runner",
         "--terminal-id", terminal_id,
-        "--dispatch-id", dispatch_id,
-        "--instruction", f"Pool worker {terminal_id} for pool {pool_id}",
-        "--role", role,
+        "--project-id", project_id,
+        "--pool-id", pool_id,
     ]
 
 
@@ -123,7 +107,13 @@ def _spawn_via_provider_dispatch(
 
     Launches the pool worker from :func:`_pool_worker_command` as a detached child
     process in an isolated git worktree, and captures its PID for lifecycle management.
+    A set retired rollback key (ADR-106) refuses before the worktree and the worker.
     """
+    retired = find_retired_key()
+    if retired is not None:
+        log.error("spawn refused: %s", refusal_message(retired))
+        return SpawnResult(terminal_id=terminal_id, success=False,
+                           error=refusal_message(retired))
     log.info(
         "spawn: project=%s pool=%s terminal=%s provider=%s role=%s",
         project_id,
@@ -143,7 +133,7 @@ def _spawn_via_provider_dispatch(
             error=f"worktree creation failed: {exc}",
         )
 
-    cmd = _pool_worker_command(project_id, pool_id, terminal_id, role)
+    cmd = _pool_worker_command(project_id, pool_id, terminal_id)
 
     try:
         # OI-017: the pool never reads the child's stdout/stderr, so holding PIPE

@@ -207,6 +207,53 @@ def test_half_bundle_pair_is_refused(queued_pair_runner, caplog, profile, presen
     assert not [r for r in caplog.records if r.getMessage().startswith("Executing ")]
 
 
+_RETIRED = ("VNX_DISPATCH_LEGACY", "VNX_SINGLE_ENTRY_DISPATCH")
+
+
+class TestRetiredKeyRefusal(_Base):
+    """ADR-106: a set retired key refuses before the lease and the claim; the row stays queued."""
+
+    def _main(self):
+        return pool_worker_runner.main(["--terminal-id", "T1", "--project-id", "proj",
+                                        "--state-dir", self.sd, "--dispatch-dir", str(self.dd)])
+
+    def _state(self, did):
+        with get_connection(self.sd) as c:
+            return c.execute("SELECT state FROM dispatches WHERE dispatch_id=?", (did,)).fetchone()[0]
+
+    def test_a_set_key_refuses_before_the_claim(self):
+        for key, value in (("VNX_DISPATCH_LEGACY", "1"), ("VNX_SINGLE_ENTRY_DISPATCH", "1"),
+                           ("VNX_SINGLE_ENTRY_DISPATCH", "0")):
+            with self.subTest(key=key, value=value):
+                self._queue(f"d-retired-{key}-{value}")
+                env = {k: v for k, v in os.environ.items() if k not in _RETIRED}
+                env[key] = value
+                with patch.dict(os.environ, env, clear=True), \
+                     patch.object(pool_worker_runner, "_PoolLease") as lease, \
+                     patch.object(pool_worker_runner, "_deliver_claude") as deliver, \
+                     self.assertLogs("pool_worker_runner", level="ERROR") as logs:
+                    rc = self._main()
+                self.assertEqual(rc, getattr(pool_worker_runner, "EXIT_RETIRED_KEY", None))
+                self.assertNotEqual(rc, 0)
+                self.assertIn("retired_key", "\n".join(logs.output))
+                self.assertIn(key, "\n".join(logs.output))
+                lease.assert_not_called()
+                deliver.assert_not_called()
+                self.assertEqual(self._state(f"d-retired-{key}-{value}"), "queued")
+
+    def test_unset_keys_claim_as_before(self):
+        self._queue("d-door")
+        self._bundle("d-door")
+        env = {k: v for k, v in os.environ.items() if k not in _RETIRED}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(pool_worker_runner, "_PoolLease"), \
+             patch.object(pool_worker_runner, "_deliver_claude", return_value=EXIT_OK) as deliver:
+            rc = self._main()
+        self.assertEqual(rc, EXIT_OK)
+        self.assertTrue(deliver.called)
+        self.assertNotEqual(self._state("d-door"), "queued")
+
+
 class TestEmptyQueue(_Base):
 
     def test_empty_queue_returns_no_work_no_delivery(self):
@@ -453,8 +500,7 @@ class TestSpecSkillDelivery(_Base):
             seen.update(kwargs)
             return 0
 
-        with patch.dict(os.environ, {"VNX_SINGLE_ENTRY_DISPATCH": "1"}, clear=False), \
-             patch.object(dispatch_bridge, "bridge_dispatch", side_effect=_bridge):
+        with patch.object(dispatch_bridge, "bridge_dispatch", side_effect=_bridge):
             result = self._run()
         self.assertEqual(result, EXIT_OK)
         self.assertEqual(seen.get("skill"), SKILL,
@@ -492,7 +538,9 @@ def _pool_env(root, captured):
         return result
 
     patches = [
-        patch.dict(os.environ, {"VNX_DISPATCH_LEGACY": "1"}, clear=False),
+        # The door no longer calls the runner's legacy callable (ADR-106); run it here so the
+        # prompt subprocess_dispatch assembles from the runner's arguments stays covered.
+        patch.object(dispatch_bridge, "deliver_via_door", lambda legacy, **kw: bool(legacy())),
         patch.object(subprocess_dispatch, "__file__",
                      str(root / "scripts" / "lib" / "subprocess_dispatch.py")),
         patch.object(subprocess_dispatch, "_build_intelligence_section", lambda *a, **k: ""),

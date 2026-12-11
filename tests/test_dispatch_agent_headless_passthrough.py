@@ -15,9 +15,8 @@ Covers:
      deliver_via_door never called (headless-reason-required, fail fast).
   3. vnx_dispatch_agent: --allow-headless with a non-claude provider -> rc=1
      (headless is claude-only, fail fast).
-  4. vnx_dispatch_agent: --allow-headless with the door disabled -> rc=1
-     (the legacy lane cannot honor a headless request; a half-wired flag is
-     refused rather than silently dispatching a non-headless worker).
+  4. vnx_dispatch_agent: --allow-headless with a retired rollback key set -> rc=1
+     with retired_key (ADR-106), deliver_via_door never called.
   5. dispatch_bridge.deliver_via_door: threads allow_headless/headless_reason
      through to bridge_dispatch, defaulting False/None (byte-identical to
      pre-change behavior).
@@ -181,7 +180,7 @@ class TestHeadlessFailFast:
         assert "claude" in err
         assert "kimi" in err
 
-    def test_allow_headless_with_door_disabled_errors(self, tmp_path, monkeypatch, capsys):
+    def test_allow_headless_with_retired_key_refuses(self, tmp_path, monkeypatch, capsys):
         _make_agent(tmp_path)
         monkeypatch.setenv("VNX_DISPATCH_LEGACY", "1")
 
@@ -198,7 +197,7 @@ class TestHeadlessFailFast:
         assert rc == 1
         mock_door.assert_not_called()
         err = capsys.readouterr().err
-        assert "single-entry dispatch door" in err
+        assert "retired_key" in err
 
 
 # ---------------------------------------------------------------------------
@@ -214,7 +213,6 @@ class TestDeliverViaDoorHeadlessDefault:
             return 0
 
         monkeypatch.setattr(dispatch_bridge, "bridge_dispatch", fake_bridge_dispatch)
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
 
         ok = dispatch_bridge.deliver_via_door(
@@ -254,7 +252,6 @@ class TestHeadlessReachesStagedSpec:
     def _stage_via_door(self, tmp_path, monkeypatch, *, allow_headless, headless_reason):
         import dispatch_cli
         monkeypatch.setattr(dispatch_cli, "run_dispatch", lambda spec_file, dry_run=False: 0)
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "1")
         monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
         monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
         monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path))

@@ -3,8 +3,7 @@
 Covers the ADR-042 besluit 6 amendment of 2026-10-27:
   * a pool tick with the default environment starts ONE ``pool_worker_runner`` and ZERO
     ``subprocess_dispatch`` workers (the pool route is the single-entry door);
-  * ``VNX_SINGLE_ENTRY_DISPATCH=0`` keeps the legacy ``subprocess_dispatch`` route reachable
-    (the hard-parked rollback net);
+  * a set retired key (``VNX_SINGLE_ENTRY_DISPATCH=0``, ADR-106) starts no worker at all;
   * a running pool worker renews the ``terminal_leases`` row of the terminal it serves
     (``last_heartbeat_at`` advances) and releases it at its end.
 
@@ -115,20 +114,18 @@ def test_default_tick_starts_pool_worker_runner_once_and_never_subprocess_dispat
 
 
 # ---------------------------------------------------------------------------
-# 2. Rollback: VNX_SINGLE_ENTRY_DISPATCH=0 keeps the legacy worker
+# 2. A retired key (ADR-106) refuses: no worker at all, retired_key in the errors
 # ---------------------------------------------------------------------------
 
-def test_rollback_flag_restores_subprocess_dispatch_route(tmp_path):
-    """VNX_SINGLE_ENTRY_DISPATCH=0 → the legacy ``subprocess_dispatch`` worker, and only it."""
+def test_retired_key_starts_no_worker(tmp_path):
+    """VNX_SINGLE_ENTRY_DISPATCH=0 no longer restores the legacy worker: nothing starts."""
     env = _env_without(_LEGACY_FLAG)
     env[_DOOR_FLAG] = "0"
     result, popen = _tick(tmp_path, env)
 
-    assert result.spawned, f"expected one spawn, got errors={result.errors}"
-    assert popen.call_count == 1, _commands(popen)
-    cmds = _commands(popen)
-    assert "scripts.lib.subprocess_dispatch" in cmds[0]
-    assert not any("scripts.lib.pool_worker_runner" in c for c in cmds), cmds
+    assert result.spawned == []
+    assert popen.call_count == 0, _commands(popen)
+    assert result.errors and all("retired_key" in e for e in result.errors), result.errors
 
 
 # ---------------------------------------------------------------------------

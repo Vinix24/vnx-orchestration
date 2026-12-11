@@ -235,6 +235,10 @@ class BackfillTranscriptBooked(CostLedgerRefusal):
         ))
 
 
+class BudgetRefused(CostLedgerRefusal):
+    """A paid run may not start (:func:`reserve_run`); the message starts with the reason code."""
+
+
 class CostLedgerWriteError(OSError):
     """Neither the ledger nor the spool confirmed the line: the outcome is unknown (ADR-043 §6).
 
@@ -1629,6 +1633,90 @@ def record_once(
     except _BookedRun as booked:
         logger.debug("cost_ledger: run %s is booked already; nothing written", run_id)
         return booked.record
+
+
+_RESERVED = "unknown:budget_reservation"
+
+
+def reserve_run(run_id: str, *, provider: str, model: str, bound_usd: float, price_version: str,
+                ledger_path: Path) -> WrittenRecord:
+    """Reserve ``bound_usd`` against today's paid-lane ceiling under one hold of the locks, or raise.
+
+    Narrow guarantee: these are ledger lines only. ``enforce_daily_budget`` counts them while the
+    gate passes; once it closes it reads the receipts, which hold none of this spend. Spend past
+    midnight UTC counts on the starting day; ordinary lanes reserve nothing and can still overshoot.
+    """
+    import paid_lane_budget  # lazy: it imports this module
+
+    if paid_lane_budget.ENV_OVERRIDE in os.environ:
+        raise BudgetRefused(f"budget_override_refused: unset {paid_lane_budget.ENV_OVERRIDE}")
+    if _number(bound_usd) is None or bound_usd <= 0 or not paid_lane_budget.is_paid_lane(provider):
+        raise BudgetRefused(f"budget_bound_unknown: bound {bound_usd!r} for provider {provider!r}")
+    project_id, path = split_run_id(run_id)[0], Path(ledger_path)
+    if provider_costs.cost_project_id(project_id) is None:
+        raise BudgetRefused(f"budget_project_unknown: {project_id!r}")
+    if not path.exists():
+        raise BudgetRefused(f"budget_gate_closed:no cost ledger at {path}")
+    refuse_real_central_store_write_under_test_runner(path)
+    budget, now = paid_lane_budget.get_daily_budget_usd(), _now_iso()
+
+    def record_for(fh) -> Dict[str, Any]:
+        _check_the_ceiling(path, fh, run_id, bound_usd, budget)
+        return build_record(RunCost(
+            run_id=run_id, project_id=project_id, role="review", provider=provider, model=model,
+            occurred_from=now, occurred_to=now, tokens={}, usage_completeness=_RESERVED,
+            billing="metered", cost_usd=bound_usd, cost_source=_PRICE_TABLE + price_version,
+        ))
+
+    written = _write(path, record_for, f"the reservation {run_id}")
+    if written.landed != "ledger":
+        raise BudgetRefused(f"budget_reservation_not_in_ledger: it landed in {written.landed}")
+    return written
+
+
+def _check_the_ceiling(path: Path, fh, run_id: str, bound_usd: float, budget: float) -> None:
+    """Gate, ``spent_today`` and ceiling from one read. The caller holds both locks."""
+    import cost_ledger_meetpoort as meetpoort  # lazy: both import this module
+    import paid_lane_budget
+
+    if fh is None:
+        raise BudgetRefused("budget_gate_closed:the cost ledger could not be opened or locked")
+    today = datetime.now(timezone.utc).date()
+    try:  # not aggregate_runs: it would take the lock file again and deadlock
+        totals = _totals((_read_under_the_lock(fh), *_count_the_spool(spool_dir_for(path)), False), None)
+        gate = meetpoort.verdict(totals, today)
+    except Exception as exc:
+        raise BudgetRefused(f"budget_gate_closed:the cost ledger could not be read: {exc}") from exc
+    if not gate.passed:
+        raise BudgetRefused(f"budget_gate_closed:{gate.reason}")
+    if run_id in totals.runs:  # the last line of a run wins: a second one would replace the first
+        raise BudgetRefused(f"budget_run_id_taken: {run_id}")
+    spent = paid_lane_budget._spent_from_ledger(totals, today).total_usd
+    if not round(spent + bound_usd, 8) <= budget:
+        raise BudgetRefused(f"budget_exceeded: spent {spent} + bound {bound_usd} > daily budget {budget}")
+
+
+def settle_run(run_id: str, record_id: str, cost_usd: float, *, ledger_path: Path) -> WrittenRecord:
+    """Supersede the reservation ``record_id`` with the measured cost, once; on any raise it stands."""
+    if _number(cost_usd) is None or cost_usd < 0:
+        raise BudgetRefused(f"budget_cost_unusable: {cost_usd!r}")
+    path = Path(ledger_path)
+    refuse_real_central_store_write_under_test_runner(path)
+
+    def record_for(fh) -> Dict[str, Any]:
+        lines = _parse_lines(_read_under_the_lock(fh))[0] if fh is not None else []
+        line = next((entry for entry in reversed(lines) if entry["run_id"] == run_id), None)
+        if (line is None or line.get("record_id") != record_id or line.get("usage_completeness") != _RESERVED
+                or _exists(spool_file_for(spool_dir_for(path), run_id))):  # a settlement waits there
+            raise BudgetRefused(f"budget_no_open_reservation: {run_id} {record_id}")
+        kept = ("run_id", "project_id", "role", "provider", "model", "occurred_from", "cost_source", "billing")
+        return build_record(RunCost(
+            **{key: line[key] for key in kept}, occurred_to=_now_iso(), tokens={},
+            usage_completeness="unknown:budget_settlement", cost_usd=cost_usd,
+            kind="correction", supersedes=record_id, reason="budget_settlement",
+        ))
+
+    return _write(path, record_for, f"the settlement of {run_id}")
 
 
 # ---------------------------------------------------------------------------

@@ -15,9 +15,8 @@ These tests cover both halves of the fix:
      of the generic paragraph, end-to-end, keyed by the dispatch's own
      (deterministic, patched) dispatch_id.
 
-VNX_DISPATCH_LEGACY=1 forces deliver_via_door onto the legacy (mocked)
-`deliver_with_recovery` branch, matching the existing preflight test harness —
-no real dispatch is staged or spawned.
+deliver_via_door is patched to return the door result, matching the existing
+preflight test harness — no real dispatch is staged or spawned.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ import shutil
 import sys
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -74,7 +73,6 @@ def _run_dispatch_with_fixed_id(
     t0_receipts.ndjson contains. Returns (returncode, dispatch_id, data_dir).
     """
     _make_agent(tmp_path)
-    monkeypatch.setenv("VNX_DISPATCH_LEGACY", "1")
     data_dir = tmp_path / "data"
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
@@ -84,13 +82,11 @@ def _run_dispatch_with_fixed_id(
          patch("vnx_cli.commands.dispatch_agent._engine.ensure_engine_on_path"), \
          patch("shutil.which", return_value="/usr/local/bin/claude"), \
          patch("vnx_cli.commands.dispatch_agent.uuid.uuid4", return_value=_FakeUUID(uuid_hex)), \
-         patch.dict(
-             "sys.modules",
-             {"subprocess_dispatch": MagicMock(deliver_with_recovery=lambda **kw: door_success)},
-         ):
+         patch("dispatch_bridge.deliver_via_door", return_value=door_success) as door:
         from vnx_cli.commands.dispatch_agent import vnx_dispatch_agent
         args = Namespace(agent="hello-world", instruction=None, model="sonnet", project_dir=str(tmp_path))
         rc = vnx_dispatch_agent(args)
+    assert door.called
 
     dispatch_id = f"D-{uuid_hex[:8]}"
     return rc, dispatch_id, data_dir

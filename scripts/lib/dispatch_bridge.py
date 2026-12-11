@@ -47,7 +47,6 @@ if _LIB_DIR not in sys.path:
 
 from atomic_io import atomic_write_json, atomic_write_text  # noqa: E402
 from project_scope import TenantUnresolved
-from dispatch_flags import single_entry_enabled  # noqa: E402
 from permission_policy import PermissionPolicyRefused  # noqa: E402
 from worker_permissions import resolve_worker_profile  # noqa: E402
 from dispatch_spec import (  # noqa: E402
@@ -1002,10 +1001,9 @@ def deliver_via_door(
     headless_reason: Optional[str] = None,
 ) -> bool:
     """Gated delivery for the in-process python callers (pool_worker_runner, claude_adapter,
-    headless_dispatch_daemon). When ``VNX_SINGLE_ENTRY_DISPATCH=1`` route through the door
-    (``bridge_dispatch``); otherwise run ``legacy`` — the caller's existing lane delivery,
-    passed as a zero-arg callable. Returns True on success (normalizes the bridge's exit code
-    and the legacy bool). OFF (default) = the legacy path, byte-for-byte unchanged.
+    headless_dispatch_daemon). Always routes through the door (``bridge_dispatch``); the
+    ``legacy`` callable is accepted for the callers' signature but no longer called: its
+    rollback keys are retired (ADR-106). Returns True iff the bridge exits 0.
 
     ``project_id`` may be None: the door resolves + validates it fail-closed (ADR-007). Pass it
     explicitly when the caller already knows it (preferred).
@@ -1041,32 +1039,27 @@ def deliver_via_door(
     restaged spec carries the same skill the original staging carried and the
     lane's prompt seam injects it. Default None keeps every other caller's staged
     spec byte-identical (no skill key value), and staging re-validates the slug.
-
-    Routing uses the single-source predicate (dispatch_flags.single_entry_enabled) so the default
-    and the VNX_DISPATCH_LEGACY rollback are honored identically here and in the bash readers.
     """
-    if single_entry_enabled():
-        return bridge_dispatch(
-            instruction_text=instruction_text,
-            dispatch_id=dispatch_id,
-            # OI-921: pass the caller's role through unchanged — never inject the
-            # backend-developer sentinel here. stage_spec_bundle writes "" for an
-            # unset role so the door rejects it loud instead of silently defaulting.
-            role=role,
-            target_slot=target_slot,
-            provider=provider,
-            model=model,
-            gate=gate,
-            pr_id=pr_id,
-            work_ref=work_ref,
-            base_ref=base_ref if base_ref is not None else "origin/main",
-            project_id=project_id,
-            deadline_seconds=deadline_seconds if deadline_seconds is not None else 3600,
-            skill=skill,
-            allow_headless=allow_headless,
-            headless_reason=headless_reason,
-        ) == 0
-    return bool(legacy())
+    return bridge_dispatch(
+        instruction_text=instruction_text,
+        dispatch_id=dispatch_id,
+        # OI-921: pass the caller's role through unchanged — never inject the
+        # backend-developer sentinel here. stage_spec_bundle writes "" for an
+        # unset role so the door rejects it loud instead of silently defaulting.
+        role=role,
+        target_slot=target_slot,
+        provider=provider,
+        model=model,
+        gate=gate,
+        pr_id=pr_id,
+        work_ref=work_ref,
+        base_ref=base_ref if base_ref is not None else "origin/main",
+        project_id=project_id,
+        deadline_seconds=deadline_seconds if deadline_seconds is not None else 3600,
+        skill=skill,
+        allow_headless=allow_headless,
+        headless_reason=headless_reason,
+    ) == 0
 
 
 # ---------------------------------------------------------------------------

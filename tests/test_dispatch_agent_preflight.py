@@ -8,9 +8,8 @@ Covers:
   3. Failed door result -> actionable `vnx doctor` hint printed, exit code 1.
   4. Successful door result -> no failure hint, exit code 0.
 
-VNX_DISPATCH_LEGACY=1 is set so deliver_via_door takes the `legacy()` branch (the mocked
-deliver_with_recovery) instead of routing through the real single-entry door's bridge_dispatch,
-which would attempt to stage and spawn a real dispatch.
+deliver_via_door is patched to return the door result instead of routing through the real
+single-entry door's bridge_dispatch, which would attempt to stage and spawn a real dispatch.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import shutil
 import sys
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -39,9 +38,8 @@ def _make_agent(base: Path, name: str = "hello-world", default_instruction: str 
 
 
 def _run_dispatch(tmp_path: Path, monkeypatch, *, claude_present: bool, door_success: bool) -> int:
-    """Invoke vnx_dispatch_agent with the door forced to the legacy (mocked) lane."""
+    """Invoke vnx_dispatch_agent with the door patched to return door_success."""
     _make_agent(tmp_path)
-    monkeypatch.setenv("VNX_DISPATCH_LEGACY", "1")
 
     def fake_which(tool):
         if tool == "claude":
@@ -52,10 +50,7 @@ def _run_dispatch(tmp_path: Path, monkeypatch, *, claude_present: bool, door_suc
     with patch.object(_engine, "engine_root", return_value=tmp_path), \
          patch("vnx_cli.commands.dispatch_agent._engine.ensure_engine_on_path"), \
          patch("shutil.which", side_effect=fake_which), \
-         patch.dict(
-             "sys.modules",
-             {"subprocess_dispatch": MagicMock(deliver_with_recovery=lambda **kw: door_success)},
-         ):
+         patch("dispatch_bridge.deliver_via_door", return_value=door_success):
         from vnx_cli.commands.dispatch_agent import vnx_dispatch_agent
         args = Namespace(agent="hello-world", instruction=None, model="sonnet", project_dir=str(tmp_path))
         rc = vnx_dispatch_agent(args)

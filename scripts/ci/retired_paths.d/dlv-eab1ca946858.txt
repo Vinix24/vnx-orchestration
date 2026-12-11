@@ -1,0 +1,7 @@
+# Row O4 of track `opruimronde-voor-2-0` (dispatch dlv-eab1ca946858, ADR-106):
+# the door's rollback keys VNX_DISPATCH_LEGACY and VNX_SINGLE_ENTRY_DISPATCH are
+# retired and refuse with retired_key (scripts/lib/retired_dispatch_keys.py).
+# Their readers are gone. The key names stay readable by the refusal, so they
+# are not listed as retired env vars.
+scripts/lib/dispatch_flags.py
+scripts/lib/vnx_dispatch_flags.sh

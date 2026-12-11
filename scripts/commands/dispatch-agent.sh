@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# dispatch-agent — thin CLI wrapper for routing agent dispatches via SubprocessAdapter
+# dispatch-agent — thin CLI wrapper for routing agent dispatches through the single-entry door
 #
 # Usage:
 #   dispatch-agent --agent blog-writer --instruction "Write about AI governance"
 #   dispatch-agent --agent research-analyst --instruction "Summarize LLM safety papers" --model opus
 #
-# Validates agent dir, writes dispatch.json to pending/, then executes via
-# subprocess_dispatch.py.  Agent must have agents/<name>/CLAUDE.md present.
+# Validates agent dir, writes dispatch.json to pending/, then delivers through the door
+# (dispatch_bridge.py, ADR-106). Agent must have agents/<name>/CLAUDE.md present.
 
 set -euo pipefail
 
@@ -44,6 +44,11 @@ fi
 if [[ -z "$INSTRUCTION" ]]; then
   echo "[dispatch-agent] --instruction is required" >&2; exit 1
 fi
+
+# --- ADR-106: a set retired rollback key refuses before anything is written or claimed ---
+# shellcheck source=../lib/retired_dispatch_keys.sh
+source "$SCRIPTS_LIB/retired_dispatch_keys.sh"
+vnx_refuse_retired_dispatch_keys python3 || exit 1
 
 # --- validate agent directory ---
 if [[ ! -f "$PROJECT_ROOT/agents/$AGENT/CLAUDE.md" ]]; then
@@ -106,32 +111,17 @@ PYEOF
 
 echo "[dispatch-agent] Created dispatch: $DISPATCH_ID"
 
-# --- execute via the single-entry door (gated by VNX_SINGLE_ENTRY_DISPATCH) ---
-# When ON, route through dispatch_bridge -> run_dispatch so this agent delivery funnels through
-# the door. This is a claude-AGENT dispatcher by design (no provider variable), so the bridge's
-# claude default is correct here. Post-flip behavior is INTENTIONAL (door-flip / ADR-024): claude
-# routes via the door's headless lane, the only claude lane; --auto-route is moot
-# because run_dispatch owns deterministic lane selection, so _ar_flag stays on the legacy branch.
-_ar_flag=()
-[[ "${VNX_AUTO_ROUTE:-0}" == "1" ]] && _ar_flag=(--auto-route)
-
-# shellcheck source=/dev/null
-source "$SCRIPTS_LIB/vnx_dispatch_flags.sh"
-if vnx_single_entry_enabled; then
-  printf '%s' "$INSTRUCTION" | python3 "$SCRIPTS_LIB/dispatch_bridge.py" \
-    --dispatch-id "$DISPATCH_ID" \
-    --terminal "T1" \
-    --model "$MODEL" \
-    --role "$AGENT" \
-    --instruction-stdin
-else
-  python3 "$SCRIPTS_LIB/subprocess_dispatch.py" \
-    --terminal-id "T1" \
-    --dispatch-id "$DISPATCH_ID" \
-    --instruction "$INSTRUCTION" \
-    --model "$MODEL" \
-    --role "$AGENT" \
-    "${_ar_flag[@]}"
-fi
+# --- execute via the single-entry door ---
+# Route through dispatch_bridge -> run_dispatch so this agent delivery funnels through
+# the door, the only route (ADR-106). This is a claude-AGENT dispatcher by design (no provider
+# variable), so the bridge's claude default is correct here: claude routes via the door's
+# headless lane, the only claude lane (ADR-024). run_dispatch owns deterministic lane
+# selection, so VNX_AUTO_ROUTE has no effect on this entry point.
+printf '%s' "$INSTRUCTION" | python3 "$SCRIPTS_LIB/dispatch_bridge.py" \
+  --dispatch-id "$DISPATCH_ID" \
+  --terminal "T1" \
+  --model "$MODEL" \
+  --role "$AGENT" \
+  --instruction-stdin
 
 echo "[dispatch-agent] Agent dispatch complete: $DISPATCH_ID"

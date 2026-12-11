@@ -108,7 +108,9 @@ PATTERNS: List[SecretPattern] = [
     # So a fragment can never cut a value short. The name stays, only the value goes.
     _p(
         "secret_assignment",
-        r"([\w-]*(?:KEY|TOKEN|SECRET|PASSWORD)[\w-]*=)(?!<secret>)(?=\S)",
+        # Anchored at the start of a name, with the keyword test in a lookahead (never
+        # re-entered): otherwise a long word run backtracks quadratically and hangs callers.
+        r"(?<![\w-])((?=[\w-]*?(?:KEY|TOKEN|SECRET|PASSWORD))[\w-]*=)(?!<secret>)(?=\S)",
         r"\1" + SECRET,
         re.IGNORECASE,
     ),

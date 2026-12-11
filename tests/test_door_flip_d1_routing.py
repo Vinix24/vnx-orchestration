@@ -6,13 +6,11 @@ These exercise the REAL bash via subprocess (no reimplementation):
   * _d_is_staged_form      — staged (door) vs raw (legacy) classifier
   * cmd_dispatch routing   — door-ON staged -> dispatch_cli (door); door-ON raw -> REFUSED
                              per ADR-025 (neither the door, the bridge, nor legacy delivery is
-                             invoked); rollback/off -> legacy delivery, byte-identical, no
-                             refusal, staged-bundle hint on not-found
-  * dispatch_deliver.sh    — provider propagation to the door bridge (G1) + default-OFF regression
+                             invoked); a set retired key (ADR-106) -> refused with retired_key
+  * dispatch_deliver.sh    — provider propagation to the door bridge (G1)
   * dispatch_bridge.py     — claude_code domain string canonicalizes to the claude lane (O1)
 
-D1 keeps the default OFF (the flip is D2), so these drive the door via an explicit
-VNX_SINGLE_ENTRY_DISPATCH=1 opt-in.
+The door is the only route (ADR-106); the tests drive it with both retired keys unset.
 """
 from __future__ import annotations
 
@@ -224,7 +222,7 @@ def test_door_on_staged_pending_id_hits_door(tmp_path):
     _make_bundle_home = e["dispatch_dir"] / "pending" / "20260624-demo-A"
     _make_bundle_home.mkdir(parents=True)
     (_make_bundle_home / "dispatch-spec.json").write_text("{}", encoding="utf-8")
-    r = _run_cmd(e, "20260624-demo-A", flag="1")
+    r = _run_cmd(e, "20260624-demo-A", flag=None)
     assert r.returncode == 0, r.stderr
     assert e["door_marker"].exists(), "door (dispatch_cli.py) not invoked for a staged pending-id"
     assert "--spec-file" in e["door_marker"].read_text().split("\0")
@@ -238,7 +236,7 @@ def test_door_on_raw_md_refused(tmp_path):
     # delivery lane is invoked.
     e = _make_home(tmp_path)
     raw = _write_raw(e)
-    r = _run_cmd(e, str(raw), flag="1")
+    r = _run_cmd(e, str(raw), flag=None)
     assert r.returncode != 0, "raw .md must be refused under the door default"
     assert not e["door_marker"].exists(), "door wrongly invoked for raw .md"
     assert not e["bridge_marker"].exists(), "bridge wrongly invoked for raw .md (Option X1 violated)"
@@ -252,26 +250,25 @@ def test_door_on_raw_md_refused_even_with_adapter_flag(tmp_path):
     # happens before any adapter/lane resolution, regardless of --adapter.
     e = _make_home(tmp_path)
     raw = _write_raw(e)
-    r = _run_cmd(e, str(raw), "--adapter", "subprocess", flag="1")
+    r = _run_cmd(e, str(raw), "--adapter", "subprocess", flag=None)
     assert r.returncode != 0, "raw .md with --adapter must still be refused under the door default"
     assert not e["lane_marker"].exists()
     assert not e["door_marker"].exists()
     assert not e["bridge_marker"].exists()
 
 
-def test_rollback_raw_md_legacy_byte_identical(tmp_path):
-    # Door off via explicit rollback (post-flip the default is ON, so we opt out explicitly):
-    # raw .md still works, byte-identical, on the legacy lane — the rollback hatch for when
-    # the door itself is broken. No refusal message either (the raw form is sanctioned here).
+@pytest.mark.parametrize("flag,legacy", [(None, "1"), ("0", None), ("1", None)])
+def test_retired_key_raw_md_refused(tmp_path, flag, legacy):
+    # ADR-106: a set retired key no longer reaches the legacy lane; it refuses with retired_key
+    # before any lane, the door or the bridge.
     e = _make_home(tmp_path)
     raw = _write_raw(e)
-    r = _run_cmd(e, str(raw), flag=None, legacy="1")
-    assert r.returncode == 0, r.stderr
-    assert e["lane_marker"].exists()
-    assert json.loads(e["lane_marker"].read_text())["lane"] == "subprocess"
-    assert "DEPRECATED" not in r.stderr, "deprecation warning must not fire when the door is off"
-    assert "refused" not in r.stderr.lower(), "raw form must not be refused under rollback"
+    r = _run_cmd(e, str(raw), flag=flag, legacy=legacy)
+    assert r.returncode != 0
+    assert "retired_key" in r.stderr
+    assert not e["lane_marker"].exists()
     assert not e["door_marker"].exists()
+    assert not e["bridge_marker"].exists()
 
 
 def test_default_on_raw_md_refused(tmp_path):
@@ -288,25 +285,18 @@ def test_default_on_raw_md_refused(tmp_path):
     assert "ADR-025" in r.stderr
 
 
-def test_rollback_staged_pending_id_legacy_with_hint(tmp_path):
+@pytest.mark.parametrize("args", [("20260624-demo-A",), ("--spec-file", "/tmp/x.json")],
+                         ids=["pending-id", "spec-file"])
+def test_retired_key_staged_form_refused(tmp_path, args):
     e = _make_home(tmp_path)
     bundle = e["dispatch_dir"] / "pending" / "20260624-demo-A"
     bundle.mkdir(parents=True)
     (bundle / "dispatch-spec.json").write_text("{}", encoding="utf-8")
-    # Door enabled but rollback wins -> legacy parse; pending-id isn't a legacy file -> not found + hint.
-    r = _run_cmd(e, "20260624-demo-A", flag="1", legacy="1")
+    r = _run_cmd(e, *args, flag="1", legacy="1")
     assert r.returncode != 0
-    assert not e["door_marker"].exists(), "door invoked despite VNX_DISPATCH_LEGACY=1"
-    assert "staged dispatch bundle" in r.stderr, "staged-bundle hint missing on rollback + pending-id"
-    assert "DEPRECATED" not in r.stderr, "no deprecation warning under rollback"
-
-
-def test_rollback_spec_file_legacy_no_door(tmp_path):
-    e = _make_home(tmp_path)
-    # The second canonical staged form under rollback: --spec-file is a door concept; legacy can't
-    # serve it -> the door is not invoked and it errors on the legacy lane.
-    r = _run_cmd(e, "--spec-file", "/tmp/x.json", flag="1", legacy="1")
-    assert not e["door_marker"].exists(), "door invoked despite rollback for --spec-file"
+    assert "retired_key" in r.stderr
+    assert not e["door_marker"].exists(), "door invoked despite a retired key"
+    assert not e["lane_marker"].exists()
 
 
 def test_door_on_help_renders_without_command_substitution(tmp_path):
@@ -314,7 +304,7 @@ def test_door_on_help_renders_without_command_substitution(tmp_path):
     # backticks/$(...) — bash would command-substitute them when --help is shown, breaking the
     # help and opening an injection surface. Assert a clean render under door-ON.
     e = _make_home(tmp_path)
-    r = _run_cmd(e, "--help", flag="1")
+    r = _run_cmd(e, "--help", flag=None)
     assert r.returncode == 0, r.stderr
     out = r.stdout + r.stderr
     assert "Single-entry gate" in out
@@ -329,7 +319,7 @@ def test_door_on_pending_id_with_override_clear_error(tmp_path):
     bundle = e["dispatch_dir"] / "pending" / "20260624-demo-A"
     bundle.mkdir(parents=True)
     (bundle / "dispatch-spec.json").write_text("{}", encoding="utf-8")
-    r = _run_cmd(e, "20260624-demo-A", "--terminal", "T2", flag="1")
+    r = _run_cmd(e, "20260624-demo-A", "--terminal", "T2", flag=None)
     assert r.returncode != 0
     assert "legacy raw-file override" in r.stderr, "clear-error for staged-id + override missing"
     assert not e["door_marker"].exists()
@@ -339,15 +329,14 @@ def test_door_on_pending_id_with_override_clear_error(tmp_path):
 # dispatch_deliver.sh — provider propagation (G1) + default-OFF regression
 # --------------------------------------------------------------------------- #
 
-def _run_deliver(tmp_path: Path, *call_args: str, flag: str | None) -> subprocess.CompletedProcess:
+def _run_deliver(tmp_path: Path, *call_args: str) -> subprocess.CompletedProcess:
     """Stub python3 to capture argv; source dispatch_deliver.sh; call _ddt_subprocess_delivery."""
     capture = tmp_path / "argv.txt"
     stub_dir = tmp_path / "bin"
     stub_dir.mkdir()
     real_py = shutil.which("python3") or "/usr/bin/python3"
     py = stub_dir / "python3"
-    # Delegate the flag predicate's `python3 -c ...` to the REAL interpreter so
-    # vnx_single_entry_enabled resolves correctly; capture argv only for the delivery call.
+    # Delegate any `python3 -c ...` to the REAL interpreter; capture argv only for the delivery call.
     py.write_text(
         "#!/usr/bin/env bash\n"
         f'if [ "$1" = "-c" ]; then exec "{real_py}" "$@"; fi\n'
@@ -355,7 +344,6 @@ def _run_deliver(tmp_path: Path, *call_args: str, flag: str | None) -> subproces
     )
     py.chmod(0o755)
     (tmp_path / "dispatch.md").write_text("[[TARGET:T2]]\n", encoding="utf-8")
-    flag_line = f'export VNX_SINGLE_ENTRY_DISPATCH="{flag}"\n' if flag is not None else "unset VNX_SINGLE_ENTRY_DISPATCH\n"
     quoted = " ".join(f'"{a}"' for a in call_args)
     script = (
         f'export PATH="{stub_dir}:$PATH"\n'
@@ -364,11 +352,11 @@ def _run_deliver(tmp_path: Path, *call_args: str, flag: str | None) -> subproces
         "log_structured_failure() { :; }\n"
         "rc_release_on_failure() { :; }\n"
         "release_terminal_claim() { :; }\n"
-        f"{flag_line}"
         f'source "{DELIVER_SH}"\n'
         f"_ddt_subprocess_delivery {quoted}\n"
     )
-    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ})
+    env = {k: v for k, v in os.environ.items() if k not in ("VNX_DISPATCH_LEGACY", "VNX_SINGLE_ENTRY_DISPATCH")}
+    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
     proc_argv = capture.read_text().splitlines() if capture.exists() else []
     return proc, proc_argv
 
@@ -377,25 +365,11 @@ def _run_deliver(tmp_path: Path, *call_args: str, flag: str | None) -> subproces
 def test_deliver_door_on_forwards_provider_to_bridge(tmp_path):
     proc, argv = _run_deliver(
         tmp_path, "T2", "d-1", "PROMPT", "sonnet", f"{tmp_path}/dispatch.md", "test-engineer", "codex_cli",
-        flag="1",
     )
     assert proc.returncode == 0, proc.stderr
     assert any("dispatch_bridge.py" in a for a in argv), f"bridge not invoked under door-ON: {argv}"
     assert "--provider" in argv, f"--provider not forwarded to the bridge: {argv}"
     assert argv[argv.index("--provider") + 1] == "codex_cli"
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
-def test_deliver_optout_legacy_unbroken_by_7th_arg(tmp_path):
-    # Explicit opt-out (VNX_SINGLE_ENTRY_DISPATCH=0, post-flip the default is ON): the 7-arg call
-    # still routes to subprocess_dispatch.py (legacy), proving the signature change is backward-safe.
-    proc, argv = _run_deliver(
-        tmp_path, "T2", "d-2", "PROMPT", "sonnet", f"{tmp_path}/dispatch.md", "test-engineer", "claude_code",
-        flag="0",
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert any("subprocess_dispatch.py" in a for a in argv), f"legacy lane broken by 7th arg: {argv}"
-    assert not any("dispatch_bridge.py" in a for a in argv)
 
 
 # --------------------------------------------------------------------------- #
@@ -446,7 +420,7 @@ def test_deliver_via_door_routes_to_bridge_under_default_on(tmp_path, monkeypatc
     import sys
     sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
     import dispatch_bridge
-    monkeypatch.delenv("VNX_SINGLE_ENTRY_DISPATCH", raising=False)  # unset -> default ON
+    monkeypatch.delenv("VNX_SINGLE_ENTRY_DISPATCH", raising=False)
     monkeypatch.delenv("VNX_DISPATCH_LEGACY", raising=False)
     calls = {"bridge": 0, "legacy": 0}
     monkeypatch.setattr(dispatch_bridge, "bridge_dispatch", lambda **kw: calls.__setitem__("bridge", calls["bridge"] + 1) or 0)

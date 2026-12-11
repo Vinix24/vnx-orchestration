@@ -3,7 +3,7 @@
 Verifies:
 - Door default (T-D0, 2026-10-27) → _spawn_via_provider_dispatch uses pool_worker_runner
   (not subprocess_dispatch); the door predicate alone selects the worker
-- VNX_SINGLE_ENTRY_DISPATCH=0 → the legacy subprocess_dispatch worker (rollback net)
+- a set retired key (ADR-106) → refused, no worker started
 - PoolManager.tick() with 6 queued dispatches spawns the runner for each worker
 - pool_id passed through to runner args
 
@@ -135,24 +135,18 @@ class TestConsumerFlagOnSpawn:
     @patch("pool_worktree_manager.create_worker_worktree")
     @patch("pool_manager.subprocess.Popen")
     @patch("pool_manager.os.kill")
-    def test_door_rollback_keeps_legacy_path(self, mock_kill, mock_popen, mock_wt):
-        """The door rollback (VNX_SINGLE_ENTRY_DISPATCH=0) picks the legacy worker."""
-        mock_wt.return_value = Path("/tmp/fake-worktree")
-        mock_proc = MagicMock()
-        mock_proc.pid = 44444
-        mock_popen.return_value = mock_proc
-
+    def test_retired_key_refuses_without_a_worker(self, mock_kill, mock_popen, mock_wt):
+        """A set retired key (ADR-106) refuses: no worktree, no worker, retired_key named."""
         with patch.dict(os.environ, {"VNX_SINGLE_ENTRY_DISPATCH": "0",
                                      "VNX_DISPATCH_LEGACY": ""}):
             result = _spawn_via_provider_dispatch(
                 "vnx-dev", "default", "T4", "claude", "backend-developer"
             )
 
-        assert result.success is True
-        cmd = mock_popen.call_args[0][0]
-        assert "subprocess_dispatch" in " ".join(cmd)
-        assert "--instruction" in cmd
-        assert "Pool worker T4" in cmd[cmd.index("--instruction") + 1]
+        assert result.success is False
+        assert "retired_key" in result.error
+        assert not mock_wt.called
+        assert not mock_popen.called
 
     @patch("pool_worktree_manager.create_worker_worktree")
     @patch("pool_manager.subprocess.Popen")
@@ -273,15 +267,8 @@ class TestPoolManagerConsumerIntegration:
     @patch("pool_worktree_manager.create_worker_worktree")
     @patch("pool_manager.subprocess.Popen")
     @patch("pool_manager.os.kill")
-    def test_tick_rollback_restores_legacy_worker(self, mock_kill, mock_popen, mock_wt, tmp_path):
-        """VNX_SINGLE_ENTRY_DISPATCH=0 + 6 queued dispatches → the legacy worker again."""
-        wt = tmp_path / "worktrees" / "worker"
-        wt.mkdir(parents=True)
-        mock_wt.return_value = wt
-        mock_proc = MagicMock()
-        mock_proc.pid = 99999
-        mock_popen.return_value = mock_proc
-
+    def test_tick_with_retired_key_spawns_nothing(self, mock_kill, mock_popen, mock_wt, tmp_path):
+        """VNX_SINGLE_ENTRY_DISPATCH=0 + 6 queued dispatches → no worker, retired_key in errors."""
         db_path = _setup_db(tmp_path, min_workers=0, max_workers=6)
         _enqueue(db_path, 6)
 
@@ -293,14 +280,10 @@ class TestPoolManagerConsumerIntegration:
         with patch.dict(os.environ, env, clear=True):
             result = mgr.tick()
 
-        assert len(result.spawned) >= 1
-        for call in mock_popen.call_args_list:
-            cmd = call[0][0]
-            cmd_str = " ".join(cmd)
-            assert "subprocess_dispatch" in cmd_str
-            assert "--instruction" in cmd
-            instr_idx = cmd.index("--instruction") + 1
-            assert "Pool worker" in cmd[instr_idx]
+        assert result.spawned == []
+        assert result.errors and all("retired_key" in e for e in result.errors), result.errors
+        assert not mock_wt.called
+        assert not mock_popen.called
 
     @patch("pool_worktree_manager.create_worker_worktree")
     @patch("pool_manager.subprocess.Popen")

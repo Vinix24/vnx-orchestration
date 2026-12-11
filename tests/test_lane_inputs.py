@@ -28,6 +28,13 @@ def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _refuse_a_stand_in():
+    """S9i: this file runs the real step, so a ``lane_inputs`` without a file is dropped first."""
+    if not getattr(sys.modules.get("lane_inputs"), "__file__", None):
+        sys.modules.pop("lane_inputs", None)
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -338,3 +345,37 @@ def test_an_unrelated_module_needs_no_jsonschema(tmp_path):
          "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'inner'}"],
         cwd=tests.parent, capture_output=True, text=True, timeout=300)
     assert run.returncode == 0, run.stdout[-3000:]
+
+
+def test_a_stand_in_planted_before_this_file_is_removed_before_the_real_import(tmp_path):
+    code = ("import sys, types, pytest; sys.modules['lane_inputs'] = types.ModuleType('lane_inputs'); "
+            "sys.exit(pytest.main(sys.argv[1:]))")
+    run = subprocess.run(
+        [sys.executable, "-c", code, f"{Path(__file__).resolve()}::test_only_earlier_rounds_of_this_project_and_delivery_are_selected",
+         "-q", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'inner'}"],
+        cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout[-3000:]
+
+
+def test_the_stand_in_survives_a_monkeypatch_undo_and_ends_with_its_test(tmp_path):
+    """S9i: the two suite-wide fixtures alone, around a test that undoes its own ``monkeypatch``."""
+    (tmp_path / "conftest.py").write_text(
+        "import importlib.util\n"
+        f"spec = importlib.util.spec_from_file_location('suite_conftest', {str(Path(__file__).parent / 'conftest.py')!r})\n"
+        "suite = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(suite)\n"
+        "_lane_inputs_off = suite._lane_inputs_off\n"
+        "_restore_sys_modules = suite._restore_sys_modules\n")
+    (tmp_path / "test_undo.py").write_text(
+        "import sys\n\n"
+        "def test_undo(monkeypatch):\n"
+        "    stand_in = sys.modules['lane_inputs']\n"
+        "    monkeypatch.undo()\n"
+        "    assert sys.modules.get('lane_inputs') is stand_in and stand_in.bring_inputs() is None\n")
+    code = ("import sys, pytest; rc = pytest.main(sys.argv[1:]); "
+            "sys.exit(rc or (7 if 'lane_inputs' in sys.modules else 0))")
+    run = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path), "-q", "-p", "no:cacheprovider",
+         f"--rootdir={tmp_path}", f"--confcutdir={tmp_path}", f"--basetemp={tmp_path / 'inner'}"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, f"exit {run.returncode}\n{run.stdout[-3000:]}"

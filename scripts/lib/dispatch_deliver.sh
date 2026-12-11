@@ -323,7 +323,7 @@ _ddt_subprocess_delivery() {
     local _mcp_flag=()
     [[ "$_requires_mcp" == "true" ]] && _mcp_flag=(--requires-mcp)
 
-    # PR-12 single-entry door (gated by VNX_SINGLE_ENTRY_DISPATCH). When ON, this staged daemon
+    # PR-12 single-entry door (the only route since ADR-106). This staged daemon
     # delivery funnels through dispatch_bridge → run_dispatch (validate→snapshot→compile_plan→
     # permit→execute) like every other path. Post-flip behavior is INTENTIONAL (door-flip / ADR-024):
     #   * claude routes via the door's headless lane (claude_headless), the only claude lane;
@@ -332,9 +332,7 @@ _ddt_subprocess_delivery() {
     #   * --provider IS forwarded so a non-claude terminal-pinned worker keeps its provider lane
     #     (get_terminal_provider's domain string canonicalizes via _PROVIDER_ALIASES, incl. claude_code).
     local _deliver_rc=0
-    # shellcheck source=/dev/null
-    source "$VNX_DIR/scripts/lib/vnx_dispatch_flags.sh"
-    if vnx_single_entry_enabled; then
+    if true; then  # door only, the flag helper is removed (ADR-106); C7 deletes this file
         printf '%s' "$complete_prompt" | python3 "$VNX_DIR/scripts/lib/dispatch_bridge.py" \
             --dispatch-id "$dispatch_id" \
             --terminal "$terminal_id" \

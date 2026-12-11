@@ -696,7 +696,6 @@ class TestFlagGateClaude:
     ]
 
     def _assert_claude_rejected(self, monkeypatch, capsys):
-        monkeypatch.setenv("VNX_SINGLE_ENTRY_DISPATCH", "0")
         monkeypatch.delenv("VNX_BENCH_SEED_MATERIALIZE", raising=False)
         monkeypatch.delenv("VNX_BENCH_CLAUDE_HEADLESS", raising=False)
 
