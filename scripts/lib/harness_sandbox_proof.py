@@ -32,7 +32,7 @@ CHANGED = {"claude_cli_version": "cli_version_changed", "platform": "platform_ch
            "os_version": "os_version_changed", "boundary_digest": "boundary_digest_changed",
            "mechanism": "mechanism_changed"}
 BLOCKS = ("proof_revoked", "proof_failed", "record_unreadable")
-# A torn line that provably held no revoke and no fail. Any other torn line needs a reset.
+# How a cut line of a non-blocking event starts; the start alone proves nothing (_harmless_cut).
 HARMLESS = ('{"event":"started"', '{"event":"result","verdict":"pass"',
             '{"event":"result","verdict":"unknown"', '{"event":"reset"')
 
@@ -83,6 +83,21 @@ def _read(state_dir: Path) -> tuple[bytes, list[dict], list[str]]:
                                                    and all(map(_pgid_ok, row["open_pgids"])))))
         rows.append(row) if ok else bad.append(line)
     return raw, rows, bad
+
+
+def _harmless_cut(line: str) -> bool:
+    """True only for one non-blocking event, cut off. Any other torn line needs a reset."""
+    if not (line.startswith(HARMLESS) and line.isascii() and line.isprintable()):
+        return False  # a newline-terminated line was not cut off
+    if line.count('"event"') != 1 or re.search("revoked|recovered|fail", line):
+        return False
+    # A glued record, even one cut after its first byte, starts as every written line does.
+    if any('{"event"'.startswith(line[i:i + 8]) for i in range(1, len(line))):
+        return False
+    try:
+        return json.JSONDecoder().raw_decode(line)[1] == len(line)  # nothing after the object
+    except ValueError:  # vnx-silent-except: an unfinished object is the cut-off case
+        return True
 
 
 def _block(rows: list[dict]) -> Optional[str]:
@@ -215,7 +230,7 @@ class _Writer:
         kept = self.dir / f"sandbox_proof.{stamp}.quarantine.ndjson"
         os.link(self.dir / RECORD, kept)
         _fsync_dir(self.dir)
-        lost = any(not line.startswith(HARMLESS) for line in bad)
+        lost = not all(map(_harmless_cut, bad))
         atomic_write_text(self.dir / RECORD, _line(
             "recovered", self.project_id, quarantine_file=kept.name,
             sha256=hashlib.sha256(raw).hexdigest(), line_count=len(raw.splitlines()),

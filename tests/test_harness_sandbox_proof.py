@@ -158,6 +158,31 @@ def test_torn_line_is_quarantined(proof, tmp_path, torn, latched):
         assert cond(proof, tmp_path) == "valid"
 
 
+PASS = '{"event":"result","verdict":"pass","run_id":"r9","steps":{}}'
+STARTED = '{"event":"started","run_id":"r9"'
+
+
+@pytest.mark.parametrize("torn", [
+    PASS + '{"event":"revoked","project_id":"vnx-dev"}\n', PASS + '{"event":"revoked"', PASS + '{"ev',
+    PASS + 'x', STARTED + '{"event":"result","verdict":"fail"}', STARTED + '{"event":"recovered"',
+    STARTED + 'vent":"revoked"', STARTED + '{"event":"started"', STARTED + "{", STARTED + "}\n"])
+def test_ambiguous_torn_line_needs_a_reset(proof, tmp_path, torn):
+    (tmp_path / "sandbox_proof.ndjson").write_text(torn)
+    with pytest.raises(proof.ProofRefused, match="record_unreadable"):
+        run(proof, tmp_path)
+    assert cond(proof, tmp_path) == "record_unreadable"
+    assert cli(proof, tmp_path, "--reset") == 0
+    run(proof, tmp_path, "r2")
+    assert cond(proof, tmp_path) == "valid"
+
+
+@pytest.mark.parametrize("torn", [PASS, PASS[:-9], STARTED + ',"child_p', '{"event":"reset","reason":"o'])
+def test_single_cut_harmless_event_needs_no_reset(proof, tmp_path, torn):
+    (tmp_path / "sandbox_proof.ndjson").write_text(torn)
+    run(proof, tmp_path)
+    assert cond(proof, tmp_path) == "valid"
+
+
 def test_revoke_waits_for_the_running_result(proof, tmp_path):
     codes = []
     revoke = threading.Thread(target=lambda: codes.append(cli(proof, tmp_path, "--revoke")))
