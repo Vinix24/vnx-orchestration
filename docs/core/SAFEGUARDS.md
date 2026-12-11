@@ -10,7 +10,7 @@ Every area chapter has one table per sub-area, with these columns:
 
 | Column | Meaning |
 |---|---|
-| id | A stable anchor, `D-NN` for the dispatch chapter, `R-NN` for the review and merge chapter. Links and reviews cite it. |
+| id | A stable anchor, `D-NN` for the dispatch chapter, `R-NN` for the review and merge chapter, `P-NN` for the planning, state and operator chapter. Links and reviews cite it. |
 | failure prevented | The concrete thing that would go wrong without the safeguard. |
 | mechanism | What the code does, in one or two sentences. |
 | kind | Who decides: see below. |
@@ -30,6 +30,7 @@ Fail mode, per row:
 
 - **closed**: when the evidence is missing, unreadable or unknown, the result is a refusal that names why. This is the default and the aim.
 - **open**: the check warns or lets the work go on when it cannot decide. Each open row says where and why (an advisory mode, an unmeasurable state treated as "do not halt", a warning-only check).
+- **other**: the check is neither a refusal nor a pass on doubt: a blocking wait on a lock, an all-or-nothing write, an idempotent no-op, exactly one transition, a fail-safe to "not refused". The row names how the code behaves.
 
 A proof is a test that names the code. It was not run against a mutated source, so "fails without the mechanism" is read from the assertion, not measured. A row with proof `none` is also listed in the chapter's Known gaps.
 
@@ -39,6 +40,6 @@ A proof is a test that names the code. It was not run against a mutated source, 
 |---|---|---|
 | Dispatch: the door, lanes and publication, worktree and tmp dirs, sandbox, providers and routing, cost | `docs/core/safeguards/dispatch.md` | 122 |
 | Review and merge: pre-push and CI checks, review seats and verdicts, rounds and the cap, the merge door, rework metrics | `docs/core/safeguards/review-and-merge.md` | 134 |
-| Planning, state and operator | planning-state-operator, to come | - |
+| Planning, state and operator: tracks and plans, the plan gate, promote, deliverables and the fireable list, the phantom guard, report and receipt, ledgers and writes, track close, the operator inbox, T0 rotation, health and freshness | `docs/core/safeguards/planning-state-operator.md` | 136 |
 
-The dispatch chapter was read on `72d30c317`. The review and merge chapter was read on `72d30c317` and re-checked against `116696a11`. Its row count is the number of safeguards read, not a claim that the area has no others; the chapter lists what it did not read.
+The dispatch chapter was read on `72d30c317`. The review and merge chapter was read on `72d30c317` and re-checked against `116696a11`. The planning, state and operator chapter was read on `72d30c317` and re-checked against `93eae9075`. Its row count is the number of safeguards read, not a claim that the area has no others; the chapter lists what it did not read.
