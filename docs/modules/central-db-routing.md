@@ -4,6 +4,10 @@ Switches wired read sites between local per-project data, the project's central 
 
 Background: [State fabric](../core/STATE_FABRIC.md).
 
+## Failure it prevents
+
+Without a routing switch, a read site is either stuck on per-project data or reads a central store for a project it cannot identify. `central_db_flag` selects local, central or shadow, and in shadow the local data stays authoritative, so a central-store difference is observed without being trusted. `_read_register_locked` falls back to the local register when central mode has no project identity, so it never reads another project's rows. No catalogue row yet.
+
 ## Entry points
 
 [`scripts/lib/config_runtime.py::central_db_flag`](../../scripts/lib/config_runtime.py); [`scripts/lib/dispatch_register.py::_read_register_locked`](../../scripts/lib/dispatch_register.py).

@@ -4,6 +4,10 @@ Compiles a validated dispatch specification and runtime snapshot into an executi
 
 Background: [dispatch architecture](../core/DISPATCH_AND_INTELLIGENCE_ARCHITECTURE.md), [enforcement chain](../core/ENFORCEMENT_CHAIN.md).
 
+## Failure it prevents
+
+Without a compiler, a dispatch could fire from a staging bundle nobody promoted, under a silent default role, skill or model. `compile_plan` returns an `ExecutionPlan` or an explicit `Reject`, and refuses an unpromoted bundle, an unknown role, task class or skill, a blocking constraint, an unresolved provider and a builder with no resolvable model; every refusal fails closed. The lane, isolation and report requirements are then fixed in the plan. Rows: [D-11](../core/safeguards/dispatch.md#d-11), [D-12](../core/safeguards/dispatch.md#d-12), [D-13](../core/safeguards/dispatch.md#d-13), [D-14](../core/safeguards/dispatch.md#d-14), [D-15](../core/safeguards/dispatch.md#d-15), [D-16](../core/safeguards/dispatch.md#d-16), [D-17](../core/safeguards/dispatch.md#d-17), [D-18](../core/safeguards/dispatch.md#d-18) and 2 more in [dispatch](../core/safeguards/dispatch.md).
+
 ## Entry points
 
 [`scripts/lib/dispatch_plan.py::compile_plan`](../../scripts/lib/dispatch_plan.py), [`scripts/lib/dispatch_plan.py::ExecutionPlan`](../../scripts/lib/dispatch_plan.py).
