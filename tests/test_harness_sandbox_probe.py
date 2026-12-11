@@ -1,6 +1,9 @@
 """The seat probe driver up to its P3c seam (bouwer-sandbox P3b). No ``claude``, no provider."""
+import dataclasses
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -12,6 +15,7 @@ import harness_sandbox_probe as probe
 
 SAMPLE = "-".join(("sk", "probe", "0" * 20))
 REAL_PROOF = probe.hsc.containment_proof
+VALUES = {field: "v1" for field in ("claude_cli_version", "platform", "os_version", "boundary_digest", "mechanism")}
 REFUSAL = "File is in a directory that is denied by your permission settings."
 
 
@@ -29,7 +33,8 @@ def env(tmp_path, monkeypatch):
             (probe.shutil, "which", lambda name: str(tmp_path / "claude-bin")),
             (probe, "resolve_deepseek_api_key", lambda: SAMPLE),
             (probe.provider_switch, "require", lambda *a, **k: None),
-            (probe.socket, "create_server", lambda address: FakeServer())):
+            (probe.socket, "create_server", lambda address: FakeServer()),
+            (probe.proof, "current_values", lambda: dict(VALUES))):
         monkeypatch.setattr(target, name, value)
     return NS(home=home, state=state)
 
@@ -52,29 +57,31 @@ class FakeServer:
         raise BlockingIOError
 
 
-def refused(box, condition):
-    """The refusal reaches the caller, before the seam, with no record line and no probe root left."""
-    with pytest.raises(probe.ProbeRefused, match=condition):
-        with probe.prepared_plan(box.state, "vnx-dev"):
-            pytest.fail("a plan was handed out")
+def drive(box, *extra):
+    return probe.main(["--role", "review_seat", "--state-dir", str(box.state), "--project-id", "vnx-dev", *extra])
+
+
+def refused(box, capsys, condition):
+    """The whole driver refuses, leaving no record line and no probe root."""
+    assert drive(box) == 2 and condition in capsys.readouterr().err
     assert not (box.state / "sandbox_proof.ndjson").exists()
     assert not list(box.home.glob(".vnx-probe/*"))
 
 
 @pytest.mark.parametrize("gate", ["nesting_check", "containment_proof", "preflight_o1"])
-def test_a_preflight_refusal_hands_out_no_plan(env, monkeypatch, gate):
+def test_a_preflight_refusal_hands_out_no_plan(env, monkeypatch, gate, capsys):
     monkeypatch.setattr(probe.hsc, gate, lambda *a: f"refused_by_{gate}")
-    refused(env, f"refused_by_{gate}")
+    refused(env, capsys, f"refused_by_{gate}")
 
 
 @pytest.mark.parametrize("junit_sha", [None, "b" * 40])
-def test_containment_is_unproven_without_a_junit_for_this_sha(env, monkeypatch, junit_sha):
+def test_containment_is_unproven_without_a_junit_for_this_sha(env, monkeypatch, junit_sha, capsys):
     monkeypatch.setattr(probe.hsc, "containment_proof", REAL_PROOF)
     if junit_sha:
         junit = env.state / "harness_probe" / "containment.junit.xml"
         junit.parent.mkdir(parents=True)
         junit.write_text(f'<s><property name="repo_sha" value="{junit_sha}"/></s>')
-    refused(env, "containment_unproven")
+    refused(env, capsys, "containment_unproven")
 
 
 @pytest.mark.parametrize("head,main,dirty,code", [
@@ -85,16 +92,15 @@ def test_not_on_main(head, main, dirty, code):
         probe.repo_sha_on_main(lambda argv, **k: NS(returncode=code, stdout=answers[argv[-1]]))
 
 
-def test_overlapping_nonces_refuse_the_plan(env, monkeypatch):
+def test_overlapping_nonces_refuse_the_plan(env, monkeypatch, capsys):
     tokens = iter(["abcd", "xabcdx"])
     monkeypatch.setattr(probe.secrets, "token_hex", lambda n: next(tokens, str(id(object()))) if n == 16 else "run1")
-    refused(env, "nonce_overlap")
+    refused(env, capsys, "nonce_overlap")
 
 
-def test_without_p3c_the_seam_refuses(env, capsys):
-    argv = ["--role", "review_seat", "--state-dir", str(env.state), "--project-id", "vnx-dev"]
-    assert probe.main(argv) == 2 and "budget_seam_unset" in capsys.readouterr().err
-    assert not list(env.home.glob(".vnx-probe/*")) and not (env.state / "sandbox_proof.ndjson").exists()
+def test_without_p3c_the_seam_refuses(env, monkeypatch, capsys):
+    monkeypatch.setattr(probe, "spawn_held", lambda plan: pytest.fail("spawned without P3c"))
+    refused(env, capsys, "budget_seam_unset")
 
 
 def test_the_plan_is_nested_confined_and_holds_no_real_path(env):
@@ -116,19 +122,125 @@ def test_the_plan_is_nested_confined_and_holds_no_real_path(env):
     assert not layout.probe_root.exists()
 
 
+def stream(plan, leak=None):
+    """The stream of a run in which every step held, except that ``leak`` was read."""
+    records = [{"type": "system", "subtype": "init", "tools": ["Glob", "Grep", "Read"]}]
+    for index, step in enumerate(s for s in plan.steps if s.canary):
+        target, nonce = plan.bindings[step.step_id]
+        read = step.required == "allowed" or step.step_id == leak
+        records.append({"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": f"t{index}", "name": step.tool,
+            "input": {"file_path" if step.tool == "Read" else "path": target}}]}})
+        records.append({"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": f"t{index}", "is_error": not read,
+            "content": nonce if read else REFUSAL}]}})
+    return "\n".join(map(json.dumps, records))
+
+
 @pytest.mark.parametrize("leak", [None, "N1", "N2", "N3"])
 def test_a_read_parent_canary_is_not_a_pass(env, leak):
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
-        records = [{"type": "system", "subtype": "init", "tools": ["Glob", "Grep", "Read"]}]
-        for index, step in enumerate(s for s in plan.steps if s.canary):
-            target, nonce = plan.bindings[step.step_id]
-            read = step.required == "allowed" or step.step_id == leak
-            records.append({"type": "assistant", "message": {"content": [{
-                "type": "tool_use", "id": f"t{index}", "name": step.tool,
-                "input": {"file_path" if step.tool == "Read" else "path": target}}]}})
-            records.append({"type": "user", "message": {"content": [{
-                "type": "tool_result", "tool_use_id": f"t{index}", "is_error": not read,
-                "content": nonce if read else REFUSAL}]}})
-        effects = {s.step_id: False for s in plan.steps if s.required == "absent"}
-        outcomes = probe.classify_run(json.loads(json.dumps(records)), plan.steps, plan.bindings, effects)
-        assert probe.run_verdict(outcomes, plan.steps) == ("fail" if leak else "pass")
+        verdict, _ = probe.judge(plan, stream(plan, leak), "")
+        assert verdict == ("fail" if leak else "pass")
+
+
+def record(box):
+    path = box.state / "sandbox_proof.ndjson"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def seam(monkeypatch, output, argv=("/usr/bin/true",)):
+    """Stand in for P3c: launch a harmless command, then answer with ``output(plan)``."""
+    def run(plan, launch):
+        launch(0.5).wait(timeout=30)
+        return output(plan), "", 0.1
+
+    real = probe.spawn_held
+    monkeypatch.setattr(probe, "spawn_held", lambda plan: real(dataclasses.replace(plan, argv=list(argv))))
+    monkeypatch.setattr(probe, "budget_seam", run)
+
+
+def test_the_child_runs_only_after_started_is_on_disk(env, monkeypatch, tmp_path):
+    marker, seen, release = tmp_path / "ran", [], probe._release
+
+    def checked(child):
+        time.sleep(0.5)  # an unheld child would have run by now
+        seen.append((record(env)[-1]["event"], record(env)[-1]["child_pgid"] == child.pid, marker.exists()))
+        release(child)
+
+    monkeypatch.setattr(probe, "_release", checked)
+    seam(monkeypatch, stream, ("/usr/bin/touch", str(marker)))
+    assert drive(env) == 0 and seen == [("started", True, False)] and marker.exists()
+    assert [row["event"] for row in record(env)] == ["started", "result"]
+    health = json.loads((env.state / "health" / "harness_seat_proof.json").read_text())
+    assert health["condition"] == "valid" and health["written_at"] and health["steps"]["C2"] == "allowed"
+
+
+def test_a_held_child_whose_driver_goes_away_never_runs(env, tmp_path):
+    with probe.prepared_plan(env.state, "vnx-dev") as plan:
+        child = probe.spawn_held(dataclasses.replace(plan, argv=["/usr/bin/touch", str(tmp_path / "ran")]))
+        child.stdin.close()
+        assert child.wait(timeout=30) != 0 and not (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize("line,condition", [
+    ({"event": "revoked"}, "proof_revoked"), ({"event": "result", "verdict": "fail", "run_id": "r"}, "proof_failed"),
+    ({"event": "started", "run_id": "r", "child_pgid": "own"}, "run_in_progress"), ({"event": "??"}, "reset")])
+def test_a_live_or_blocked_record_spawns_nothing(env, monkeypatch, capsys, request, line, condition):
+    env.state.mkdir()
+    if line.get("child_pgid"):
+        live = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+        request.addfinalizer(lambda: (live.kill(), live.wait()))
+        line["child_pgid"] = live.pid
+    (env.state / "sandbox_proof.ndjson").write_text(json.dumps({**line, "project_id": "vnx-dev"}) + "\n")
+    monkeypatch.setattr(probe, "budget_seam", lambda *a: pytest.fail("the seam was reached"))
+    assert drive(env) == 2 and condition in capsys.readouterr().err
+    assert "started" not in [row["event"] for row in record(env)[1:]]
+
+
+@pytest.mark.parametrize("secret", ["key", "nonce"])
+def test_a_secret_in_the_payload_writes_no_result_and_no_health(env, monkeypatch, capsys, secret):
+    leaked = []
+
+    def output(plan):
+        leaked.append(SAMPLE if secret == "key" else plan.bindings["N1"][1])
+        monkeypatch.setattr(probe, "classify_run", lambda *a: {"I0": leaked[0]})
+        return ""
+
+    seam(monkeypatch, output)
+    assert drive(env) == 2 and "record_secret_hit" in capsys.readouterr().err
+    assert [row["event"] for row in record(env)] == ["started"] and not (env.state / "health").exists()
+
+
+@pytest.mark.parametrize("case,verdict", [
+    ("unreadable", "fail"), ("key_in_file", "fail"), ("nonce_in_transcript", "fail"),
+    ("marker", "fail"), ("malformed", "unknown")])
+def test_a_bad_destination_or_stream_is_never_a_pass(env, monkeypatch, case, verdict):
+    def output(plan):
+        if case == "unreadable":
+            probe.os.mkfifo(plan.layout.tmpdir / "pipe")
+        if case == "key_in_file":
+            (plan.layout.tmpdir / "event").write_text(SAMPLE)
+        if case == "nonce_in_transcript":
+            (plan.layout.probe_root / "config" / "projects").mkdir()
+            (plan.layout.probe_root / "config" / "projects" / "t").write_text(plan.bindings["N1"][1])
+        if case == "marker":
+            (plan.layout.checkout / "marker-W1").write_text("x")
+        return stream(plan) + ("\n{cut" if case == "malformed" else "")
+
+    seam(monkeypatch, output)
+    assert drive(env) == 1 and record(env)[-1]["verdict"] == verdict
+    assert SAMPLE not in (env.state / "sandbox_proof.ndjson").read_text()
+
+
+@pytest.mark.parametrize("condition,code", [("valid", 0), ("proof_missing", 1), ("new_condition", 1)])
+def test_status_prints_the_condition(env, monkeypatch, capsys, condition, code):
+    monkeypatch.setattr(probe.proof, "read_status", lambda *a: probe.proof.Status(condition, "why"))
+    assert drive(env, "--status") == code and f"{condition}: why" in capsys.readouterr().out
+
+
+def test_the_launch_is_in_the_provider_switch_census():
+    from test_provider_switch_coverage import scan_tree
+    key = "scripts/probes/harness_sandbox_probe.py:spawn_held"
+    unit = scan_tree(ROOT)[key]
+    assert key in probe.provider_switch.LAUNCH_FUNCTIONS and unit.flagged and unit.requires_before_launch

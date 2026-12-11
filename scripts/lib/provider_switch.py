@@ -1152,6 +1152,7 @@ ENFORCED: Tuple[str, ...] = (
     "scripts/lib/providers/local_gemma/spawn.py:_run_ollama_fallback",
     "scripts/llm_benchmark.py:_ollama_api",
     "scripts/llm_benchmark.py:_ollama_stream",
+    "scripts/probes/harness_sandbox_probe.py:spawn_held",
     *UNDETECTED_LAUNCH_FUNCTIONS,
 )
 
