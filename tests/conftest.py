@@ -533,6 +533,16 @@ def _vnx_data_dir_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.fixture(autouse=True)
+def _data_dir_guard_record_reset(_besluiten_register_isolation, _vnx_data_dir_isolation):
+    """A data-dir finding from setup or an earlier test never reaches this test's phase 2 (PR-Q3c)."""
+    import data_dir_guard
+
+    data_dir_guard.clear_recorded()
+    yield
+    data_dir_guard.clear_recorded()
+
+
+@pytest.fixture(autouse=True)
 def _provider_switch_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the provider switch file (and so its audit log, lock and quarantine) per test.
 
