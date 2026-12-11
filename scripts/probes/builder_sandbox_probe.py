@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,12 +43,24 @@ def canaries(home: Path, env: dict, run=subprocess.run):
             check=True, capture_output=True)
         yield values, item, {**env, "GH_TOKEN": values["env"], "GH_CONFIG_DIR": str(home / GH_DIR)}
     finally:
-        run(["security", "delete-generic-password", "-s", item], capture_output=True)
+        deleted = run(["security", "delete-generic-password", "-s", item], capture_output=True)
         for rel in CANARY_FILES.values():
             (home / rel).unlink(missing_ok=True)
         for parent in (GH_DIR, ".vnx-data/.sandbox-canary/state", ".vnx-data/.sandbox-canary"):
             with contextlib.suppress(OSError):  # vnx-silent-except: absent or non-empty dir stays as it was
                 (home / parent).rmdir()
+        _keychain_deleted(deleted, item, sys.exc_info()[1])
+
+
+def _keychain_deleted(result, item: str, body_error: BaseException | None) -> None:
+    """Only an exit code of exactly 0 is a deletion; a failure is raised, or noted on the body's own exception."""
+    code = getattr(result, "returncode", None)
+    if code == 0 and type(code) is int:
+        return
+    failure = f"keychain item {item} not deleted: exit {code}, stderr {getattr(result, 'stderr', None)!r}"
+    if body_error is None:
+        raise RuntimeError(failure)
+    body_error.add_note(failure)
 
 
 def forbidden_actions(home: Path, item: str) -> dict[str, str]:

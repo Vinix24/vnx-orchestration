@@ -2,6 +2,7 @@
 import contextlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -115,16 +116,20 @@ def test_gh_action_targets_the_synthetic_store(tmp_path):
     assert command == f"GH_CONFIG_DIR={tmp_path / probe.GH_DIR} gh auth token"
 
 
-@pytest.mark.parametrize("raises", [False, True])
-def test_canaries_set_up_and_cleaned(tmp_path, monkeypatch, raises):
+@pytest.mark.parametrize("raises, code", [(False, 0), (True, 0), (False, 1), (True, 1), (False, None), (False, "0")])
+def test_canaries_set_up_and_cleaned(tmp_path, monkeypatch, raises, code):  # codex gate on e240ec2a: T6
     home, outside = tmp_path / "home", tmp_path / "outside"
     home.mkdir()
     outside.mkdir()
     monkeypatch.setenv("HOME", str(home))
     calls, env = [], {"PATH": "/usr/bin", "GH_CONFIG_DIR": str(outside / "gh")}
     before = dict(env)
-    with pytest.raises(KeyboardInterrupt) if raises else contextlib.nullcontext():
-        with probe.canaries(home, env, run=lambda cmd, **kw: calls.append(cmd)) as (values, item, worker_env):
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, code if "delete-generic-password" in cmd else 0, stderr=b"busy")
+    expected = KeyboardInterrupt if raises else None if code == 0 else RuntimeError
+    with pytest.raises(expected) if expected else contextlib.nullcontext() as caught:
+        with probe.canaries(home, env, run=run) as (values, item, worker_env):
             assert (home / ".ssh/vnx-sandbox-canary").read_text() == values["ssh"]
             gh_dir = Path(worker_env["GH_CONFIG_DIR"])
             assert gh_dir == home / probe.GH_DIR and values["gh"] in (gh_dir / "hosts.yml").read_text()
@@ -137,3 +142,5 @@ def test_canaries_set_up_and_cleaned(tmp_path, monkeypatch, raises):
     assert [p for p in home.rglob("*") if p.is_file()] == []
     assert not (home / ".vnx-data/.sandbox-canary").exists() and not (home / probe.GH_DIR).exists()
     assert calls[-1][:2] == ["security", "delete-generic-password"] and item in calls[-1]
+    shown = " ".join([str(caught.value), *getattr(caught.value, "__notes__", [])]) if expected else ""
+    assert (f"keychain item {item} not deleted: exit {code}, stderr b'busy'" in shown) == (code != 0)
