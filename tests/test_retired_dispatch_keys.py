@@ -228,6 +228,6 @@ def test_pool_command_is_the_door_runner(monkeypatch):
     for k in KEYS:
         monkeypatch.delenv(k, raising=False)
     import pool_manager
-    cmd = pool_manager._pool_worker_command("proj", "default", "T1", "backend-developer")
+    cmd = pool_manager._pool_worker_command("proj", "default", "T1")
     assert "scripts.lib.pool_worker_runner" in cmd
     assert "scripts.lib.subprocess_dispatch" not in cmd

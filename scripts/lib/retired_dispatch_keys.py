@@ -8,7 +8,8 @@ claim. The rule (ADR-106 Decision point 2): the key is present with a non-empty 
 matched by exact name; the value is not interpreted, so ``=1`` refuses too.
 
 Python callers use :func:`refuse_if_set` (raises :class:`RetiredDispatchKey`) or
-:func:`find_retired_key`. Bash callers run this file: exit 0 when no key is set, exit 1
+:func:`find_retired_key`. Bash callers source ``retired_dispatch_keys.sh`` and call
+``vnx_refuse_retired_dispatch_keys``, which runs this file: exit 0 when no key is set, exit 1
 with a ``retired_key`` line on stderr when one is.
 """
 from __future__ import annotations
