@@ -1,9 +1,11 @@
 """SV-4b: the dispatch TMPDIR is removed after report and receipt, on a registry that survives teardown.
 
-One case per codex finding on SV-4 (#3305), plus the happy paths:
-  r1 — an unread receipt ledger (missing or OSError) never authorizes the crash cleanup;
-  r2 — the closing path keeps the dir while a recorded process group is alive or unknown;
-  r3 — teardown keeps the pgid registry entry of a group the kill skipped but that still runs.
+One case per codex finding, plus the happy paths:
+  SV-4 r2 — the closing path keeps the dir while a recorded process group is alive or unknown;
+  SV-4 r3 — teardown keeps the pgid registry entry of a group the kill skipped but that still runs;
+  #3401 r1 — in a shared root only the owner marker proves ownership before a deletion;
+  #3401 r3 — a spawn claims only a dir it created, never an existing unmarked one.
+The age-based crash sweep of leftover dirs is SV-4c.
 """
 import json
 import os
@@ -21,14 +23,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import claude_gate_lane  # noqa: E402
 import dispatch_envelope  # noqa: E402
-import dispatch_outcome_classifier  # noqa: E402
 import dispatch_process_registry as dpr  # noqa: E402
-import orphan_sweep as osweep  # noqa: E402
 import tmux_worktree  # noqa: E402
 import worktree_location as wl  # noqa: E402
 
 DID = "dlv-bbb222"
-DAY = 24 * 3600
 
 
 @pytest.fixture
@@ -233,155 +232,6 @@ def test_seat_closes_the_tmp_after_govern_and_teardown(tmp_path, monkeypatch):
     assert out == "text" and calls == ["teardown", "govern", ("tmp", DID)]
 
 
-# ── crash cleanup: orphan_sweep tmp kind ─────────────────────────────────────
-
-def _state(tmp_path, receipts: "list[dict] | None") -> Path:
-    state = tmp_path / "data" / "state"
-    state.mkdir(parents=True, exist_ok=True)
-    if receipts is not None:
-        (state / "t0_receipts.ndjson").write_text("".join(json.dumps(r) + "\n" for r in receipts))
-    return state
-
-
-def _sweep(tmp_path, *, dry_run=False, current=None):
-    return osweep.sweep(repo_root=tmp_path / "repo", data_dir=tmp_path / "data", project_id="proj",
-                        dry_run=dry_run, current_dispatch_id=current, pid_alive=lambda pid: False)
-
-
-END = {"dispatch_id": DID, "event_type": "task_complete", "status": "success"}
-
-
-def test_sweep_removes_a_dir_with_an_end_receipt(tmp_on, tmp_path):
-    _state(tmp_path, [END])
-    d = _mkdir(tmp_on)
-    res = _sweep(tmp_path)
-    assert not d.exists()
-    [ev] = res.tmp_removed
-    assert ev["end"] == "end_receipt" and ev["process_groups"] == "none_live"
-    assert ev["inside_tmp_root"] is True and ev["symlink"] is False
-    assert res.to_dict()["tmp_removed"] == [ev]
-
-
-def test_sweep_removes_a_dir_older_than_24h_without_receipt_when_every_recorded_group_is_dead(tmp_on, tmp_path):
-    _state(tmp_path, [])
-    d = _mkdir(tmp_on, age=DAY + 60)
-    pgid = subprocess.Popen(["sleep", "0"], start_new_session=True)
-    pgid.wait(timeout=10)
-    _registry((tmp_path / "repo").resolve(), DID, {pgid.pid: [pgid.pid]})
-    res = _sweep(tmp_path)
-    assert not d.exists() and res.tmp_removed[0]["end"] == "older_than_24h_no_receipt"
-
-
-def test_r2_sweep_keeps_an_old_no_receipt_dir_without_a_process_record(tmp_on, tmp_path):
-    _state(tmp_path, [])
-    d = _mkdir(tmp_on, age=DAY + 60)
-    child = subprocess.Popen(["sleep", "60"])
-    try:
-        res = _sweep(tmp_path)
-        assert child.poll() is None
-        assert d.exists() and res.tmp_removed == []
-        assert res.tmp_kept[0]["reason"] == wl.NO_PROCESS_RECORD_REFUSAL
-    finally:
-        child.kill()
-        child.wait(timeout=10)
-
-
-@pytest.mark.parametrize("groups", [{}, None])
-def test_r2_sweep_keeps_an_old_no_receipt_dir_whose_record_holds_no_group(tmp_on, tmp_path, groups):
-    _state(tmp_path, [])
-    d = _mkdir(tmp_on, age=DAY + 60)
-    path = _registry((tmp_path / "repo").resolve(), DID, {})
-    if groups is None:
-        path.write_text(json.dumps({"dispatch_id": DID}))
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_kept[0]["reason"] == wl.NO_PROCESS_RECORD_REFUSAL
-
-
-def test_r2_an_end_receipt_dir_still_goes_without_a_process_record(tmp_on, tmp_path):
-    _state(tmp_path, [END])
-    d = _mkdir(tmp_on)
-    _sweep(tmp_path)
-    assert not d.exists()
-
-
-def test_sweep_keeps_a_young_dir_without_receipt(tmp_on, tmp_path):
-    _state(tmp_path, [{"dispatch_id": DID, "event_type": "task_started", "status": "running"}])
-    d = _mkdir(tmp_on, age=60)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == [] and res.tmp_kept[0]["path"] == str(d)
-
-
-def test_r1_a_missing_receipt_ledger_is_unread_never_no_receipt(tmp_on, tmp_path):
-    _state(tmp_path, None)
-    d = _mkdir(tmp_on, age=3 * DAY)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == []
-    assert "unread" in res.tmp_kept[0]["reason"]
-    assert any(e.get("kind") == "tmp" for e in res.errors)
-
-
-def test_r1_an_unreadable_receipt_ledger_is_unread(tmp_on, tmp_path, monkeypatch):
-    _state(tmp_path, [])
-    d = _mkdir(tmp_on, age=3 * DAY)
-    real = Path.read_text
-
-    def denied(self, *a, **k):
-        if self.name == "t0_receipts.ndjson":
-            raise PermissionError(13, "denied", str(self))
-        return real(self, *a, **k)
-
-    monkeypatch.setattr(Path, "read_text", denied)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == [] and "unread" in res.tmp_kept[0]["reason"]
-
-
-def test_sweep_keeps_a_dir_whose_group_lives(tmp_on, tmp_path, surviving_group):
-    _state(tmp_path, [END])
-    d = _mkdir(tmp_on)
-    pgid, members = surviving_group
-    _registry((tmp_path / "repo").resolve(), DID, {pgid: members})
-    res = _sweep(tmp_path)
-    assert d.exists() and "process group" in res.tmp_kept[0]["reason"]
-
-
-def test_sweep_never_follows_a_symlink(tmp_on, tmp_path):
-    _state(tmp_path, [END])
-    target = tmp_path / "elsewhere"
-    target.mkdir()
-    (tmp_on / DID).symlink_to(target)
-    res = _sweep(tmp_path)
-    assert target.exists() and (tmp_on / DID).is_symlink() and "symlink" in res.tmp_kept[0]["reason"]
-
-
-def test_sweep_fences_the_current_dispatch_and_honours_dry_run(tmp_on, tmp_path):
-    _state(tmp_path, [END])
-    d = _mkdir(tmp_on)
-    assert _sweep(tmp_path, current=DID).tmp_removed == [] and d.exists()
-    res = _sweep(tmp_path, dry_run=True)
-    assert len(res.tmp_removed) == 1 and d.exists()
-
-
-def test_sweep_keeps_the_shared_review_scratch(tmp_on, tmp_path):
-    _state(tmp_path, [])
-    d = _mkdir(tmp_on, did=wl.REVIEW_SCRATCH_ID, age=3 * DAY)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == [] and "scratch" in res.tmp_kept[0]["reason"]
-
-
-def test_sweep_with_the_key_unset_has_no_tmp_kind(tmp_on, tmp_path, monkeypatch):
-    _state(tmp_path, [END])
-    d = _mkdir(tmp_on)
-    _key_unset(monkeypatch)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == [] and res.tmp_kept == []
-
-
-def test_load_receipts_index_keeps_its_default_for_other_callers(tmp_path):
-    assert dispatch_outcome_classifier.load_receipts_index(tmp_path) == {}
-    with pytest.raises(OSError):
-        dispatch_outcome_classifier.load_receipts_index(tmp_path, strict=True)
-
-
 # ── r1 on #3401: ownership before deletion in a root several projects share ──
 
 @pytest.fixture
@@ -414,39 +264,26 @@ def _owned(root: Path, owner: "str | None", did: str = DID, age: float = 0.0) ->
     return d
 
 
-def test_sweep_keeps_another_projects_live_dir_in_a_shared_root(shared_on, tmp_path, surviving_group):
-    """Codex repro: B's dir is older than 24 h, B's registry (not A's) holds a live group; A sweeps."""
-    _state(tmp_path, [])
-    d = _owned(shared_on, "projb", age=DAY + 60)
-    pgid, members = surviving_group
-    _registry(tmp_path / "repo-b", DID, {pgid: members})
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == []
-    assert res.tmp_kept[0]["reason"] == "owned by 'projb'"
-
-
 @pytest.mark.parametrize("marker,reason", [
     (None, "owner unproven: no owner marker"),
     ("", "owner unproven: empty owner marker"),
+    ("projb", "owned by 'projb'"),
 ])
-def test_sweep_keeps_a_shared_root_dir_without_a_provable_owner(shared_on, tmp_path, marker, reason):
-    _state(tmp_path, [END])
+def test_close_keeps_a_shared_root_dir_without_a_provable_owner(shared_on, tmp_path, marker, reason):
     d = _owned(shared_on, marker)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_removed == [] and res.tmp_kept[0]["reason"] == reason
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason == reason and d.exists()
 
 
-def test_sweep_keeps_a_dir_whose_owner_marker_is_a_symlink(shared_on, tmp_path):
-    _state(tmp_path, [END])
+def test_close_keeps_a_dir_whose_owner_marker_is_a_symlink(shared_on, tmp_path):
     d = _mkdir(shared_on)
     (tmp_path / "owner").write_text("proj\n")
     (d / OWNER_FILE).symlink_to(tmp_path / "owner")
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_kept[0]["reason"] == "owner unproven: owner marker is a symlink"
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason == "owner unproven: owner marker is a symlink" and d.exists()
 
 
-def test_sweep_keeps_a_dir_whose_owner_marker_is_unreadable(shared_on, tmp_path, monkeypatch):
-    _state(tmp_path, [END])
+def test_close_keeps_a_dir_whose_owner_marker_is_unreadable(shared_on, tmp_path, monkeypatch):
     d = _owned(shared_on, "proj")
     real = Path.read_text
 
@@ -456,15 +293,8 @@ def test_sweep_keeps_a_dir_whose_owner_marker_is_unreadable(shared_on, tmp_path,
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "read_text", denied)
-    res = _sweep(tmp_path)
-    assert d.exists() and res.tmp_kept[0]["reason"].startswith("owner unproven: owner marker unread")
-
-
-def test_sweep_removes_its_own_marked_dir_in_a_shared_root(shared_on, tmp_path):
-    _state(tmp_path, [END])
-    d = _owned(shared_on, "proj")
-    res = _sweep(tmp_path)
-    assert not d.exists() and res.tmp_removed[0]["owner"] == "proj"
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason.startswith("owner unproven: owner marker unread") and d.exists()
 
 
 def test_close_keeps_a_dir_another_project_owns(shared_on, tmp_path):
@@ -491,3 +321,50 @@ def test_spawn_refuses_a_dir_another_project_owns(shared_on, tmp_path):
     with pytest.raises(wl.WorktreeLocationError, match="owned by 'projb'"):
         wl.dispatch_tmp_env(DID, "proj")
     assert (d / OWNER_FILE).read_text().strip() == "projb"
+
+
+# ── r3 on #3401: a spawn claims only a dir it created ────────────────────────
+
+def test_r3_spawn_never_adopts_an_unmarked_dir_in_a_shared_root(shared_on, tmp_path):
+    """Codex repro: B's dir for D exists without a marker; A spawns D and must not claim it."""
+    d = _owned(shared_on, None)
+    with pytest.raises(wl.WorktreeLocationError, match="exists without an owner marker; owner unproven"):
+        wl.dispatch_tmp_env(DID, "proj")
+    assert not (d / OWNER_FILE).exists() and (d / "scratch.txt").exists()
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason.startswith("owner unproven") and d.exists()
+
+
+def test_r3_a_retry_in_the_same_project_reuses_its_own_dir(shared_on, tmp_path):
+    first = wl.dispatch_tmp_env(DID, "proj")
+    (Path(first["TMPDIR"]) / "scratch.txt").write_text("x")
+    assert wl.dispatch_tmp_env(DID, "proj") == first
+    assert wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo").removed
+
+
+@pytest.mark.parametrize("marker", ["", None])
+def test_r3_spawn_refuses_an_existing_dir_with_an_empty_or_unreadable_marker(shared_on, monkeypatch, marker):
+    d = _owned(shared_on, "proj" if marker is None else marker)
+    if marker is None:
+        real = Path.read_text
+        monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(
+            PermissionError(13, "denied")) if self.name == OWNER_FILE else real(self, *a, **k))
+    with pytest.raises(wl.WorktreeLocationError, match="owner unproven"):
+        wl.dispatch_tmp_env(DID, "proj")
+    assert d.exists()
+
+
+def test_r3_the_project_keyed_root_also_never_adopts_an_unmarked_dir(tmp_on):
+    d = _mkdir(tmp_on)
+    with pytest.raises(wl.WorktreeLocationError, match="exists without an owner marker"):
+        wl.dispatch_tmp_env(DID, "proj")
+    assert not (d / OWNER_FILE).exists()
+
+
+def test_r3_a_failed_marker_write_leaves_no_unclaimed_dir(shared_on, monkeypatch):
+    import atomic_io
+    monkeypatch.setattr(atomic_io, "atomic_write_text",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError(28, "no space")))
+    with pytest.raises(OSError, match="no space"):
+        wl.dispatch_tmp_env(DID, "proj")
+    assert not (shared_on / DID).exists()

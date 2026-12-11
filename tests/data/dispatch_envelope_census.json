@@ -3222,7 +3222,7 @@
     },
     {
       "file": "tests/test_sv4b_dispatch_tmp_cleanup.py",
-      "line": 194,
+      "line": 193,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_LaneExit"
