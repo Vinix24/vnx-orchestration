@@ -8,6 +8,10 @@ For GitHub pull requests, CI validates the exact head SHA in the event payload. 
 
 Background: [attestation pipeline](../governance/ATTESTATION_ENFORCEMENT.md), [enforcement chain](../core/ENFORCEMENT_CHAIN.md).
 
+## Failure it prevents
+
+Without it a commit or PR could reach the base branch with no traceable origin, a forged or self-signed attestation, or a rewritten receipt chain. `verify_pr` checks attribution and signatures against the signer list read from the base branch, so a PR cannot edit its own verifier ([R-134](../core/safeguards/review-and-merge.md#r-134)); trace-token CI and the commit hook keep enforcement when configuration is unreadable or malformed, and a missing or unavailable head SHA blocks validation. Docs and tests-only changes are exempt, and the evidence check is advisory by default, so the stack is partly open by design (the attestation job itself is advisory until its trial count is met).
+
 ## Entry points
 
 [`scripts/lib/verify_pr.py::verify_pr`](../../scripts/lib/verify_pr.py), [`scripts/lib/attestation.py::emit_governed_attestation`](../../scripts/lib/attestation.py).

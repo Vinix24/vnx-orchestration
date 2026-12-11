@@ -4,6 +4,10 @@ Verifies signed evidence matching the PR diff's content key: test and tier-1 gat
 
 Background: [attestation pipeline](../governance/ATTESTATION_ENFORCEMENT.md).
 
+## Failure it prevents
+
+Without this check a PR could carry test or gate evidence that was produced for a different diff, or no evidence at all, and still be merged on the strength of a valid signature. `verify_evidence_bound` computes the content key of the current diff and accepts only signed evidence bound to it; missing, invalid or stale evidence is returned as a failed check with details. The default `advisory` mode reports the gap and does not block; only `VNX_EVIDENCE_BOUND_GATE=required` blocks, so by default this is open by design. No catalogue row yet.
+
 ## Entry points
 
 [`scripts/lib/evidence_bound_gate.py::verify_evidence_bound`](../../scripts/lib/evidence_bound_gate.py), [`scripts/lib/verify_pr.py::_evidence_bound_failure`](../../scripts/lib/verify_pr.py).

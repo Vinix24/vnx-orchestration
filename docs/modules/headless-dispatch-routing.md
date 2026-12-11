@@ -4,6 +4,10 @@ Selects execution targets by task class and registry eligibility. With headless 
 
 Background: [Headless run contract](../contracts/HEADLESS_RUN_CONTRACT.md).
 
+## Failure it prevents
+
+Without routing by task class, a coding task could land on a headless target that cannot hold a session, or research work could wait for a busy interactive terminal. `DispatchRouter.route` selects a target from the registry by task class, keeps `coding_interactive` on interactive targets, and returns a `RoutingDecision` that records every choice as a coordination event. When no eligible target exists the decision is unrouted (`selected_target` is None), not a guess. No catalogue row yet.
+
 ## Entry points
 
 [`scripts/lib/dispatch_router.py::DispatchRouter.route`](../../scripts/lib/dispatch_router.py).
