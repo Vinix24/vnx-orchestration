@@ -227,3 +227,13 @@ def test_a_new_tuple_opens_a_new_item(env, monkeypatch):
     monkeypatch.setattr(proof, "current_values", lambda: {**NOW, "claude_cli_version": "3.0.0"})
     hsa.admit(sdir, PID, "deepseek_gate")
     assert len(points(env)) == 2
+
+
+def test_a_valid_deepseek_proof_leaves_the_glm_item_open(env):
+    sdir = env["state_dir"]
+    record(sdir, NOW)
+    hsa.admit(sdir, PID, "glm_gate")
+    assert hsa.admit(sdir, PID, "deepseek_gate").condition == "valid"
+    still_open = points(env)
+    assert len(still_open) == 1 and f":{hsa.GLM_REFUSED}:" in still_open[0]["ref"]
+    assert points(env, "beantwoord") == []

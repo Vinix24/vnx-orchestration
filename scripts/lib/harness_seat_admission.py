@@ -124,7 +124,8 @@ def _sync_inbox(state_dir: Path, project_id: str, gate: str, status: proof.Statu
     if status.condition == "valid":
         if _family(gate) == "deepseek":
             evidence = "valid proof for " + json.dumps(current)
-            for point in (p for p in mine if p["state"] == "open"):
+            glm_prefix = f"{REF_PREFIX}{GLM_REFUSED}:"  # GLM stays unsandboxed: its item is not a deepseek proof condition
+            for point in (p for p in mine if p["state"] == "open" and not str(p["ref"]).startswith(glm_prefix)):
                 operator_queue.close_point(project_id, point["point_id"], uitkomst="beantwoord",
                                            bewijs=evidence, beantwoord_door=OPENED_BY, state_dir=state_dir)
         return
