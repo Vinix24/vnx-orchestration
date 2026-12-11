@@ -97,7 +97,6 @@ def _run_reconcile_cli(tmp_path: Path, *extra: str) -> subprocess.CompletedProce
         "VNX_HOME": str(_VNX_ROOT),
         "VNX_PROJECT_ROOT": str(tmp_path),
         "PROJECT_ROOT": str(tmp_path),
-        "VNX_DATA_DIR_GUARD": "off",
         "VNX_DATA_DIR": str(tmp_path / ".vnx-data"),
         "VNX_DATA_DIR_EXPLICIT": "1",
         "VNX_STATE_DIR": str(state_dir),
