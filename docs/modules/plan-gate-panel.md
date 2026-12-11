@@ -4,6 +4,10 @@ Composes a configurable plan-review panel and records its seat verdicts and over
 The default composition starts with one seat and escalates on BLOCK; sensitive paths or the gate profile can require two seats from the start.
 Background: [dispatch rules](../core/DISPATCH_RULES.md) and [enforcement chain](../core/ENFORCEMENT_CHAIN.md).
 
+## Failure it prevents
+
+Without the panel a plan could be certified by an empty panel, by one seat when several were required, or by a verdict the plan text spoofed. `run_panel` and `compose_panel` collect seat verdicts and `apply_panel_rule` decides: no results, a missing verdict or a tie never pass (closed). Catalogue rows: [P-35](../core/safeguards/planning-state-operator.md#p-35), [P-36](../core/safeguards/planning-state-operator.md#p-36), [P-37](../core/safeguards/planning-state-operator.md#p-37), [P-38](../core/safeguards/planning-state-operator.md#p-38), [P-39](../core/safeguards/planning-state-operator.md#p-39), [P-40](../core/safeguards/planning-state-operator.md#p-40), [P-42](../core/safeguards/planning-state-operator.md#p-42), [P-43](../core/safeguards/planning-state-operator.md#p-43), and 1 more in [planning-state-operator](../core/safeguards/planning-state-operator.md).
+
 ## Entry points
 
 - [`scripts/lib/plan_gate_panel.py::compose_panel`](../../scripts/lib/plan_gate_panel.py)

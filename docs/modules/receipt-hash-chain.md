@@ -4,6 +4,10 @@ Appends NDJSON entries with a previous-entry hash under the ledger lock and veri
 
 Background: [epoch rotation](../governance/decisions/ADR-029-hashchain-epoch-rotation.md), [external origin anchor](../governance/decisions/ADR-034-external-chain-origin-anchor.md).
 
+## Failure it prevents
+
+Without the chain, tampering with or reordering a receipt ledger would go unseen, and two appenders could interleave and break it. `append_chained_entry` writes the previous-entry hash under one ledger lock and refuses to append to a chained, sealed or ambiguous ledger unchained; `verify_chain` checks continuity per epoch. Catalogue rows: [P-88](../core/safeguards/planning-state-operator.md#p-88), [P-89](../core/safeguards/planning-state-operator.md#p-89), [P-90](../core/safeguards/planning-state-operator.md#p-90), [P-91](../core/safeguards/planning-state-operator.md#p-91), [P-92](../core/safeguards/planning-state-operator.md#p-92), [P-93](../core/safeguards/planning-state-operator.md#p-93).
+
 ## Entry points
 
 [`scripts/lib/ndjson_hash_chain.py::append_chained_entry`](../../scripts/lib/ndjson_hash_chain.py), [`scripts/lib/ndjson_hash_chain.py::verify_chain`](../../scripts/lib/ndjson_hash_chain.py), [`scripts/lib/ndjson_hash_chain.py::append_chains`](../../scripts/lib/ndjson_hash_chain.py).

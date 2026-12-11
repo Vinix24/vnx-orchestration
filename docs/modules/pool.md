@@ -42,6 +42,10 @@ Missing, corrupt or unsafe bundles are reported as `error` and cause exit 1;
 unreadable stores or unknown broker states also fail. It never rewrites bundles
 or broker state. Null and empty pair fields count as absent, matching AG-2p.
 
+## Failure it prevents
+
+Without the pool manager, dead workers would stay counted as members and scaling would act on a stale size. Each `PoolManager.tick` reaps dead workers first, then decides and executes the scaling action, records the decision and updates the pool size. A dispatch bundle with only half a provider/model pair is refused (`bundle_pair_incomplete`) instead of being filled from the registry. No catalogue row yet.
+
 ## Entry points
 
 - [`scripts/lib/pool_manager.py::PoolManager.tick`](../../scripts/lib/pool_manager.py)
