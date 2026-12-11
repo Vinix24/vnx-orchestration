@@ -138,21 +138,25 @@ def _report_block(spec: EnvelopeSpec) -> str:
             "working directory. The sandbox refuses the unified_reports store. Leave both files uncommitted.\n")
 
 
-CLAUDE_TMPDIR_ENV = "CLAUDE_CODE_TMPDIR"  # Claude Code's own temp dir; its sandboxed tool commands get TMPDIR from it
+CLAUDE_TMPDIR_ENV = "CLAUDE_CODE_TMPDIR"  # Claude Code's own temp dir
+PYTEST_TEMPROOT_ENV = "PYTEST_DEBUG_TEMPROOT"  # pytest reads it before tempfile.gettempdir() for tmp_path
 
 
 def _claude_tmp_env(extra_env: Dict[str, str], *, seat: bool) -> Dict[str, str]:
-    """SV-4d (OI-3344): point Claude Code's temp dir at the dispatch TMPDIR; ``{}`` when the key is unset.
+    """SV-4d (OI-3344): point Claude Code's and pytest's temp dirs at the dispatch TMPDIR; ``{}`` when unset.
 
-    Claude Code ignores an inherited TMPDIR for its tool commands and uses its own temp dir
-    (default ``/tmp/claude-<uid>``), so a builder's pytest ``tmp_path`` left the dispatch dir.
-    A seat gets nothing: its write boundary is its scratch dir alone, and Claude Code adds its own
-    temp dir to the sandbox write list, which would widen that boundary to the dispatch TMPDIR.
+    The sandbox gives a claude spawn's tool commands ``TMPDIR=/tmp/claude-<uid>`` whatever the lane
+    passes (measured 2026-12-11). ``CLAUDE_CODE_TMPDIR`` moves Claude Code's own temp dir; it does not
+    move that TMPDIR, so ``PYTEST_DEBUG_TEMPROOT`` moves pytest's ``tmp_path`` trees (SV-4e r1).
+    A panel seat (``seat=True``, an explicit write list) gets nothing: its write boundary is its
+    scratch dir alone, and Claude Code adds its own temp dir to the sandbox write list, which would
+    widen that boundary to the dispatch TMPDIR. A claude gate seat sandboxes with the builder
+    boundary, which holds its dispatch TMPDIR, so it calls this with ``seat=False`` (SV-4e).
     """
     import worktree_location
 
     tmp = extra_env.get(worktree_location.TMPDIR_ENV)
-    return {CLAUDE_TMPDIR_ENV: tmp} if tmp and not seat else {}
+    return {CLAUDE_TMPDIR_ENV: tmp, PYTEST_TEMPROOT_ENV: tmp} if tmp and not seat else {}
 
 
 def _worker_extra_env(spec: EnvelopeSpec, cwd: Optional[Path] = None, *, report_in_worktree: bool = False,

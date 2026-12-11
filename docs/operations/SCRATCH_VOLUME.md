@@ -13,6 +13,12 @@ project, in order. `<project>` is the project id.
 - A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
   The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
   `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.
+- The sandbox gives a claude spawn's tool commands `TMPDIR=/tmp/claude-<uid>`, whatever the lane
+  passes (measured 2026-12-11); neither of the two above removes that dir. `CLAUDE_CODE_TMPDIR`
+  moves Claude Code's own temp dir into the dispatch TMPDIR, and `PYTEST_DEBUG_TEMPROOT` moves
+  pytest's `tmp_path` trees there, which were the bulk of `/tmp/claude-<uid>` (18 GB on 2026-12-11).
+  Other temp files of tool commands still land in `/tmp/claude-<uid>`. A claude builder (SV-4d) and
+  a claude gate seat (SV-4e) get both keys; a panel seat with an explicit write list gets neither.
 
 ## 1. Preconditions
 
