@@ -74,11 +74,12 @@ def test_claim_alone_keeps_a_root(env):
 @pytest.mark.parametrize("body", [
     "", "not json", "[]", "{}", '{"worktree_path": null}', '{"worktree_path": ""}',
     '{"worktree_path": 7}', '{"worktree_path": "rel/dispatch-a"}'])
-def test_unusable_claim_refuses(env, body):
+def test_unusable_claim_is_reported_not_refused(env, body):
+    """SV-3d: it no longer refuses discovery; it is named, and the other roots stay."""
     (env["claims"] / "a.json").write_text(body)
-    with pytest.raises(wl.WorktreeLocationError) as ei:
-        _roots(env)
-    assert ei.value.reason == "worktree_root_unreadable"
+    location = wl.resolve_worktree_location("p", env["repo"])
+    assert [c.file.name for c in location.unusable_claims] == ["a.json"]
+    assert location.create_root in location.discovery_roots
 
 
 def test_unlistable_claims_dir_refuses(env):

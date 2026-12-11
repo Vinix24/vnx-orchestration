@@ -1008,6 +1008,23 @@ def check_project_id_refusals(paths: Dict[str, str]) -> List[CheckResult]:
     return [CheckResult("project_id_refusals", WARN if status == "warn" else PASS, detail)]
 
 
+def check_unusable_claims(paths: Dict[str, str]) -> List[CheckResult]:
+    """Claim files that name no worktree: discovery goes on, their worktrees are kept (SV-3d)."""
+    from worktree_discovery import WorktreeLocationError, unusable_claims
+
+    root = Path(paths["PROJECT_ROOT"])
+    try:
+        found = unusable_claims(root)
+    except (WorktreeLocationError, OSError) as exc:
+        return [CheckResult("worktree_claims", WARN, f"worktree location unresolved: {exc}")]
+    if not found:
+        return [CheckResult("worktree_claims", PASS, "every worktree claim names a worktree")]
+    return [CheckResult(
+        "worktree_claims", WARN, f"{len(found)} unusable claim file(s); their worktrees are never removed",
+        details=[f"{c.file}: {c.reason}" for c in found],
+        remediation="inspect each file; remove it once its dispatch is closed")]
+
+
 # ---------------------------------------------------------------------------
 # Check: t0_state.json freshness + SessionStart refresh hook (OI-1058)
 # ---------------------------------------------------------------------------
@@ -1215,6 +1232,7 @@ def run_doctor(paths: Dict[str, str], *,
     results.extend(check_learning_loop_beacon(paths))
     results.extend(check_cost_ledger_files(paths))
     results.extend(check_project_id_refusals(paths))
+    results.extend(check_unusable_claims(paths))
     results.extend(check_t0_state_freshness(paths))
     results.extend(check_branch_protection_drift(paths))
 

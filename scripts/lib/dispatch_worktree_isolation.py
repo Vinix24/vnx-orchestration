@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
@@ -46,6 +47,7 @@ log = logging.getLogger(__name__)
 # Collapse any char that is not alphanumeric, hyphen, or underscore.
 _UNSAFE_RE = re.compile(r"[^A-Za-z0-9_-]")
 _MAX_SAFE_ID_LEN = 60
+_CLAIM_JSON_FORMAT = {"indent": 2, "sort_keys": True}
 
 # A full commit object id (SHA-1 40 hex, SHA-256 64 hex), never a ref name.
 _FULL_COMMIT_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -224,6 +226,29 @@ def _read_claim(
     return _read_claim_entry(_sanitize_dispatch_id(dispatch_id), project_root, data_dir)
 
 
+def _publish_claim_exclusive(path: Path, claim: dict, dispatch_id: str) -> None:
+    """Make *claim* appear at *path* complete and only if *path* does not exist (SV-3d, OI-3335).
+
+    A temp file in the same directory is written in full, then ``os.link`` publishes it under the
+    claim name (fails when the name exists, like ``O_EXCL``), then the temp file goes. A reader
+    therefore never sees an empty or partial claim.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(tmp, "x", encoding="utf-8") as fh:
+            json.dump(claim, fh, **_CLAIM_JSON_FORMAT)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.link(tmp, path)
+    except FileExistsError:
+        raise WorktreeClaimError(
+            f"claim already exists for dispatch {dispatch_id!r} ({path})"
+        ) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _write_claim_atomic(
     dispatch_id: str,
     *,
@@ -275,14 +300,7 @@ def _write_claim_atomic(
         "fabric_version": fabric_version,
         "unpushed_local_commits": unpushed_local_commits,
     }
-    try:
-        with open(path, "x", encoding="utf-8") as fh:
-            json.dump(claim, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-    except FileExistsError:
-        raise WorktreeClaimError(
-            f"claim already exists for dispatch {dispatch_id!r} ({path})"
-        ) from None
+    _publish_claim_exclusive(path, claim, dispatch_id)
     log.info(
         "dispatch worktree claimed: %s -> dispatch %s",
         claim["worktree_path"],
