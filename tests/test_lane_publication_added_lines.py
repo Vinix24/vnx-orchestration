@@ -133,3 +133,39 @@ def test_an_unusable_line_diff_is_a_failed_scan(env, code, out):
         result = publish(env)
     assert (result.ok, result.reason, result.detail) == (False, "secret_scan_failed", "line_diff")
     assert push.call_count == 0
+
+
+def test_a_new_value_on_a_continuation_line_refuses(env):
+    on_base(env, "f.sh", f'{NAME}="\nold\n"\n')
+    commit_files(env, {"f.sh": f'{NAME}="\n{LITERAL}\n"\n'})
+    assert refused(env).detail == "f.sh: secret_assignment"
+
+
+@pytest.mark.parametrize("value", [
+    f'str(\n    "{LITERAL}"\n)', f'str(  # don\'t )\n    "{LITERAL}")', f'str("""\n{LITERAL}\n""")',
+    f"lambda: \\\n    '{LITERAL}'", f'$NAME"\n{LITERAL}\n"',
+])
+def test_a_literal_on_a_later_line_of_the_value_refuses(value):
+    assert "secret_assignment" in lp._hit_names(f"{NAME}={value}\n", None)
+
+
+@pytest.mark.parametrize("value", [
+    "str(\n", "str(]\n", 'str("open\nmore\n', "str(\n" + "a,\n" * 60 + ")\n",
+    "str(" + "a, " * 2000 + ")\n",
+], ids=["open_call", "mismatched", "open_string", "too_many_lines", "too_long"])
+def test_a_value_without_a_found_end_counts(value):
+    text = f"{NAME}={value}"
+    assert "secret_assignment" in lp._hit_names(text, None)
+    assert "secret_assignment" in lp._hit_names(text + "x\n", {text.count("\n")})
+
+
+@pytest.mark.parametrize("text", [
+    f"{NAME}=str(\n    name,\n)\n", f'x(f"{NAME}={{canary}}\\n")\ny = "{LITERAL}"\n',
+    f"{NAME}=sorted(values)  # don't\ny = '{LITERAL}'\n",
+], ids=["multiline_call", "inside_a_string", "comment_quote"])
+def test_a_code_value_stops_at_its_own_end(text):
+    assert lp._hit_names(text, None) == []
+
+
+def test_a_new_continuation_of_a_long_value_refuses():
+    assert lp._hit_names(f"v={LITERAL * 2}\\\n{LITERAL}\n", {1}) == ["long_value"]

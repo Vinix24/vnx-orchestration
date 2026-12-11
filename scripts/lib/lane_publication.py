@@ -57,17 +57,23 @@ PR_TITLE_MAX_CHARS = 256
 PR_BODY_MAX_BYTES = 64 * 1024
 SCAN_MAX_OBJECT_BYTES = 5 * 1024 * 1024  # a larger blob or commit is refused, never skipped
 
-# A secret_assignment value that is code, not a literal (OI-3322). Judged on the value, never on a
-# file name. A placeholder must be the whole value and names only: no shell default, no glued tail.
-# A lambda or a call is not excused with a long letters-and-digits string on the same line.
+# A secret_assignment value that is code, not a literal (OI-3322). Judged on the whole value, never on
+# a file name. A placeholder must be a one-line value and names only: no shell default, no glued tail.
+# No code value is excused with a secret-shaped quoted literal in it.
 # "<secret>" needs no branch: the pattern itself never matches it.
 _NAME = r"[A-Za-z_]\w*"
 _CODE_VALUE_RE = re.compile(
-    rf"(?:lambda(?=[ \t:*])|{_NAME}(?:\.{_NAME})*\()"
-    r"""(?![^\n]{0,500}?["'](?=[^"'\n]*\d)(?=[^"'\n]*[A-Za-z])[A-Za-z0-9+/=_.-]{16,}["'])"""
+    rf"(?P<call>lambda(?=[ \t:*])|{_NAME}(?:\.{_NAME})*\()"
     rf"|(?:\$?\{{{_NAME}(?:\.{_NAME})*(?:![rsa])?\}}|\${_NAME})"
     r"""(?=(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
 )
+_QUOTED_SECRET_RE = re.compile(
+    r"""["'`]\s*(?=[^"'`\n]*\d)(?=[^"'`\n]*[A-Za-z])[A-Za-z0-9+/=_.-]{16,}\s*["'`]""")
+# A value whose end is not found within these bounds counts as a hit and is never excused.
+VALUE_MAX_LINES = 50
+VALUE_MAX_CHARS = 4000
+_OUTER_CLOSE_RE = re.compile(r"[,;:.)\]}|+]*(?:\s|$)")
+_BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 logger = logging.getLogger(__name__)
@@ -357,21 +363,88 @@ def _pushed_texts(env: dict, tmp: str, base_sha: str, sha: str):
                 raise _ScanRefused("unknown_entry_mode")
 
 
+def _open_quote(prefix: str) -> str:
+    """The quote still open at the end of *prefix*, or an empty string."""
+    quote = ""
+    for token in re.findall(r"""\\.|["'`]""", prefix):
+        if len(token) == 1 and quote in ("", token):
+            quote = "" if quote else token
+    return quote
+
+
+def _value_end(text: str, start: int) -> "Optional[int]":
+    """End of the value at *start*, over open brackets, open strings and backslash continuations.
+
+    ``None`` means no end was found: unbalanced, or past ``VALUE_MAX_LINES`` / ``VALUE_MAX_CHARS``.
+    """
+    outer = _open_quote(text[max(text.rfind("\n", 0, start) + 1, start - VALUE_MAX_CHARS):start])
+    stack: "list[str]" = []  # expected closers; a quote on top means inside a string
+    limit = min(len(text), start + VALUE_MAX_CHARS)
+    i, lines, opened = start, 0, start
+    while i < limit and lines <= VALUE_MAX_LINES:
+        char, top, step = text[i], stack[-1] if stack else "", 1
+        if char == "\\":
+            step = 3 if text.startswith("\r\n", i + 1) else 2
+            lines += "\n" in text[i:i + step]
+        elif char == "\n":
+            if not stack:
+                return i
+            lines += 1
+        elif top[:1] in ('"', "'", "`"):
+            if text.startswith(top, i):
+                step = len(stack.pop())
+        elif char == outer and not stack and i > start and _OUTER_CLOSE_RE.match(text, i + 1):
+            return i  # closes the string the whole assignment sits in
+        elif char in "\"'`":
+            stack.append(char * 3 if text.startswith(char * 3, i) else char)
+            step, opened = len(stack[-1]), i
+        elif char == "#" and text[i - 1].isspace():
+            if not stack:
+                return i
+            step = (text.find("\n", i) % (len(text) + 1)) - i  # no newline: to the end
+        elif char in _BRACKETS:
+            stack.append(_BRACKETS[char])
+        elif char in _BRACKETS.values():
+            if not stack:
+                return i
+            if stack.pop() != char:
+                return None
+        i += step
+    if i < len(text):
+        return None
+    # A last quote with nothing but blanks and closers behind it hides nothing.
+    dangling = len(stack) == 1 and stack[0] in ('"', "'", "`") and not text[opened + 1:].strip(" \t\r\n,;:.)]}|")
+    return len(text) if dangling or not stack else None
+
+
+def _is_code_value(text: str, start: int, end: int) -> bool:
+    code = _CODE_VALUE_RE.match(text, start)
+    if not code or _QUOTED_SECRET_RE.search(text, start, end):
+        return False
+    return bool(code["call"]) or "\n" not in text[start:end].rstrip()
+
+
 def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
     """Pattern names with a match that touches an added line (``None``: any match counts).
 
-    The whole text is matched, so a block that spans old and new lines is still seen.
+    The whole text is matched, so a block that spans old and new lines is still seen. A match that
+    is only the prefix of an assignment runs to the end of its value.
     """
     if added is not None and not added:
         return []
     breaks = [m.start() for m in re.finditer("\n", text)]
 
     def counts(name: str, match: "re.Match[str]") -> bool:
-        if name == "secret_assignment" and _CODE_VALUE_RE.match(text, match.end()):
-            return False
+        end = match.end()
+        if name in ("secret_assignment", "long_value") and match.lastindex == 1:
+            end = _value_end(text, match.end())
+            if end is None:
+                return True
+            if name == "secret_assignment" and _is_code_value(text, match.end(), end):
+                return False
         if added is None:
             return True
-        first, last = (bisect_left(breaks, at) for at in (match.start(), max(match.start(), match.end() - 1)))
+        first, last = (bisect_left(breaks, at) for at in (match.start(), max(match.start(), end - 1)))
         return any(n in added for n in range(first, last + 1))
 
     return [p.name for p in secret_patterns.PATTERNS if any(counts(p.name, m) for m in p.regex.finditer(text))]
