@@ -6,6 +6,10 @@ Cost writers use caller identity (argument, store layout or marker), never an am
 
 Background: [cost tracking](../intelligence/COST_TRACKING_GUIDE.md).
 
+## Failure it prevents
+
+Without a ledger, spend is guessed from memory and a budget can be exceeded by concurrent runs. `record_run` validates and prices each run and refuses a line that claims what it cannot know (an amount without a source, a correction without `supersedes`); `aggregate_runs` totals the last record per run and exposes pending spool data as incomplete accounting rather than a clean total. A write that cannot reach the ledger goes to a spool (open for the write, closed for the replay), and an unattributable run goes to the unattributed file and enters no project total. Rows: [D-111](../core/safeguards/dispatch.md#d-111), [D-112](../core/safeguards/dispatch.md#d-112), [D-113](../core/safeguards/dispatch.md#d-113), [D-114](../core/safeguards/dispatch.md#d-114), [D-115](../core/safeguards/dispatch.md#d-115), [D-116](../core/safeguards/dispatch.md#d-116), [D-117](../core/safeguards/dispatch.md#d-117).
+
 ## Entry points
 
 [`scripts/lib/cost_ledger.py::record_run`](../../scripts/lib/cost_ledger.py), [`scripts/lib/cost_ledger.py::aggregate_runs`](../../scripts/lib/cost_ledger.py).

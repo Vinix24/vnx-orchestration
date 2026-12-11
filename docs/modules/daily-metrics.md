@@ -124,6 +124,10 @@ goes into the deliverable title of the two wall-time rules.
   wall times, the critical-path job. The `proposed` event also carries `expected_effect`. The
   older rows write neither field.
 
+## Failure it prevents
+
+Without it, a decision about a project's throughput, CI cost or review quality rests on stale or missing numbers, or on a gap that reads as zero. `collect_day` gathers per-project day documents and keeps a record unknown, with a reason, when a required metric is missing; `_run_daily` collects the catch-up window and writes a health beacon, and an unresolved or incomplete read keeps the beacon failing instead of guessing a value. It is a measurement module and has no refusal of its own. No catalogue row yet.
+
 ## Entry points
 
 [`scripts/lib/daily_metrics/collect.py::collect_day`](../../scripts/lib/daily_metrics/collect.py), [`scripts/daily_metrics.py::_run_daily`](../../scripts/daily_metrics.py).
