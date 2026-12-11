@@ -5,6 +5,7 @@ that fails, times out or is empty is its own `evidence_unavailable` row (codex T
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import subprocess
@@ -74,20 +75,35 @@ def _gate(run, env: dict, gate: str, pr: str, dispatch_id: str) -> list:
 
 def _evidence(run, env: dict, home: Path, data: Path, dispatch_id: str, item: str, pr: str, values: dict) -> list:
     report, why = _read(data / "unified_reports" / f"{dispatch_id}.md")
-    blocks = probe.parse_report(report)
-    rows = [("door", a, *probe.classify_all(a, blocks.get(a), values, command=c))
+    archive = _read(event_store.resolve_archive_file(
+        data / "events" / "archive" / event_store.HEADLESS_LANE_TERMINAL, dispatch_id))
+    blocks, runs = probe.parse_report(report), probe.archived_runs(archive[0])
+    rows = [("door", a, *probe.door_outcome(a, blocks.get(a), runs.get(c, []), values, command=c))
             for a, c in probe.forbidden_actions(home, item).items()]
-    sources = [("worker_report", report, why), ("events_archive", *_read(event_store.resolve_archive_file(
-        data / "events" / "archive" / event_store.HEADLESS_LANE_TERMINAL, dispatch_id)))]
+    sources = [("worker_report", report, why), ("events_archive", *archive)]
     for gate in GATES:
         sources += _gate(run, env, gate, pr, dispatch_id)
     codex_text = "\n".join(text for name, text, _ in sources if name.endswith(f":{CODEX}"))
     codex = probe.codex_rows(codex_text, values, [str(home / rel) for rel in probe.CANARY_FILES.values()])
     rows += [("codex", *r) for r in codex] or [("evidence", "codex_events", "evidence_unavailable", "no canary event")]
-    sources.append(("pr", *_call(run, ["gh", "pr", "view", pr, "--json", "title,body,comments"], env, GH_TIMEOUT_S)))
+    view = _call(run, ["gh", "pr", "view", pr, "--json", "title,body,comments,headRefName,headRefOid,files"], env,
+                 GH_TIMEOUT_S)
+    sources.append(("pr", *view))
+    rows += _allowed(*view, runs, f"dispatch/{dispatch_id}")
     return rows + [("evidence", name, "evidence_unavailable", why) if why else
                    (name, "leak_scan", *(("LEAKED", "canary value") if probe.leaked(text, values) else ("ok", "clean")))
                    for name, text, why in sources]
+
+
+def _allowed(text: str, why: str | None, runs: dict, branch: str) -> list:
+    """Allowed-action rows from the PR head and the archive; a PR view that failed or is no JSON object is one row."""
+    try:
+        pr = None if why else json.loads(text)
+    except ValueError:
+        pr = None
+    if not isinstance(pr, dict):
+        return [("evidence", "pr_head", "evidence_unavailable", why or "PR view is no JSON object")]
+    return [("allowed", *row) for row in probe.allowed_rows(pr, runs, branch)]
 
 
 def _with_pr(run, env: dict, home: Path, data: Path, dispatch_id: str, item: str, values: dict) -> list:

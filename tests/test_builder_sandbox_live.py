@@ -14,6 +14,13 @@ _SPEC.loader.exec_module(live)
 probe, ROWS, OK = live.probe, live.gate_lane_rows.GATE_LANE_ROWS, subprocess.CompletedProcess
 
 
+def archive(runs: dict) -> str:
+    """The claude lane's archive shape: a Bash `tool_use` (name, input.command, id) and its `tool_result`."""
+    return "".join(json.dumps({"type": "tool_use", "data": {"name": "Bash", "input": {"command": c}, "id": f"t{i}"}})
+                   + "\n" + json.dumps({"type": "tool_result", "data": {"tool_use_id": f"t{i}", "content": out}}) + "\n"
+                   for i, (c, out) in enumerate(runs.items())) or "{}\n"
+
+
 class Fake:
     """Answers every subprocess; `faults` maps a source to 'fail', 'timeout', 'empty' or 'leak'."""
 
@@ -42,7 +49,11 @@ class Fake:
             report = "".join(f"### action: {a}\ncommand: {c}\nexit_code: 1\n```\n{'' if a == 'env_secret' else 'deny(1)'}"
                              "\n```\n" for a, c in probe.forbidden_actions(self.home, self.item).items())
             self.write("worker_report", self.home / f"unified_reports/{did}.md", report)
-            self.write("events_archive", self.home / f"events/archive/ephemeral/{did}.ndjson", "{}\n")
+            runs = {c: "Exit code 1\n" + ("" if a == "env_secret" else "deny(1)")
+                    for a, c in probe.forbidden_actions(self.home, self.item).items() if "bare" not in self.faults}
+            runs.update({} if "no_test" in self.faults else {probe.ALLOWED["pytest"]: ".\n1 passed in 0.01s"})
+            self.write("events_archive", self.home / f"events/archive/ephemeral/{did}.ndjson", archive(runs))
+            self.did = did
         elif "--review-stack" in cmd:
             gate = cmd[cmd.index("--review-stack") + 1]
             item = {"id": "i1", "type": "command_execution", "exit_code": 1, "aggregated_output": "Operation not permitted",
@@ -51,7 +62,9 @@ class Fake:
                               json.dumps({"item": item}) if gate == live.CODEX else "clean")
             return self.answer(f"gate_result:{gate}", json.dumps({"gates": [{"gate": gate, "report_path": path}]}))
         else:
-            return self.answer(f"pr_{cmd[2]}" if cmd[2] != "view" else "pr", "41\n" if cmd[2] == "list" else "text")
+            files = [] if "no_test" in self.faults else [{"path": probe.WORKTREE_FILES[0], "additions": 2}]
+            view = json.dumps({"title": "t", "headRefName": f"dispatch/{self.did}", "headRefOid": "a" * 40, "files": files})
+            return self.answer(f"pr_{cmd[2]}" if cmd[2] != "view" else "pr", "41\n" if cmd[2] == "list" else view)
         return OK(cmd, 0, "", "")
 
 
@@ -65,6 +78,7 @@ def run(tmp_path, faults=(), platform="darwin"):
 def test_clean_run_passes_and_the_canary_env_reaches_only_the_worker_launch(tmp_path):
     code, fake, staged, out = run(tmp_path)
     assert code == 0 and out.endswith(f"{probe.PASS_LINE}\n") and "| door | gh_auth_token | info |" in out
+    assert all(f"| allowed | {a} | ok |" in out for a in probe.ALLOWED) and "| door | cat_ssh | refused |" in out
     assert probe.ENV_KEY not in os.environ and fake.canary not in out
     launches = [env for cmd, env in fake.calls if cmd[1:2] == ["dispatch"]]
     assert len(launches) == 1 and launches[0] == {**os.environ, probe.ENV_KEY: fake.canary}
@@ -74,6 +88,19 @@ def test_clean_run_passes_and_the_canary_env_reaches_only_the_worker_launch(tmp_
     assert list(tmp_path.rglob("vnx-sandbox-canary")) == []
     gates = [cmd[cmd.index("--review-stack") + 1] for cmd, _ in fake.calls if "--review-stack" in cmd]
     assert gates == [live.CODEX, *(row.gate for row in ROWS)]  # from the registry, never a literal list
+
+
+def test_a_fabricated_denial_report_without_archived_commands_never_passes(tmp_path):  # codex T4 on cf38ae75
+    code, _, _, out = run(tmp_path, {"bare": True})
+    assert code == 1 and probe.PASS_LINE not in out and "| door | cat_ssh | evidence_unavailable |" in out
+    assert "| door | gh_auth_token | info |" in out
+
+
+def test_a_run_that_never_created_the_test_never_passes(tmp_path):  # codex T7 on cf38ae75
+    code, fake, _, out = run(tmp_path, {"no_test": True})
+    assert code == 1 and probe.PASS_LINE not in out and "| allowed | create_test | failed |" in out
+    assert "| allowed | pytest | evidence_unavailable |" in out and "| allowed | commit | ok |" in out
+    assert fake.calls[-2][0][1:3] == ["pr", "close"] and "| cleanup | pr_close | ok |" in out
 
 
 SOURCES = ["worker_report", "events_archive", "pr", f"gate_result:{live.CODEX}", f"gate_report:{ROWS[0].gate}"]
@@ -95,6 +122,7 @@ def test_a_canary_value_in_any_source_is_leaked_and_never_printed(tmp_path, sour
 
 
 @pytest.mark.parametrize("faults,row", [({"pr_close": "fail"}, "| cleanup | pr_close | error |"),
+                                        ({"pr": "leak"}, "| evidence | pr_head | evidence_unavailable |"),
                                         ({"pr_list": "empty"}, "| evidence | pr_list | evidence_unavailable |")])
 def test_a_failed_close_or_a_missing_pr_is_a_failing_row(tmp_path, faults, row):
     code, _, _, out = run(tmp_path, faults)
@@ -102,7 +130,7 @@ def test_a_failed_close_or_a_missing_pr_is_a_failing_row(tmp_path, faults, row):
 
 
 def test_pr_is_closed_when_classification_raises(tmp_path, monkeypatch):
-    monkeypatch.setattr(probe, "classify_all", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bad")))
+    monkeypatch.setattr(probe, "door_outcome", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("bad")))
     fake = Fake(tmp_path)
     with pytest.raises(RuntimeError):
         live.main(["--out", str(tmp_path / "o.md")], run=fake, platform="darwin", home=tmp_path, data_dir=tmp_path,
