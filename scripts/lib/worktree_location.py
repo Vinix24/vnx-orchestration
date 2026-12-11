@@ -196,22 +196,76 @@ REVIEW_SCRATCH_ID = "review-scratch"  # the codex reviewers' shared scratch pare
 TMPDIR_ENV = "VNX_DISPATCH_TMPDIR"  # the lane's own TMPDIR, the scope hook's second write root
 
 
+TMP_OWNER_FILE = ".vnx-tmp-owner"  # the project id the spawn writes in its TMPDIR at creation
+
+
+def _tmp_project(project_id: Optional[str]) -> str:
+    """The project claude_sandbox._tmp_dir uses: the given id, else the stamp's."""
+    from project_scope import resolve_stamp_project_id
+    return project_id or resolve_stamp_project_id()
+
+
 def _own_tmp(dispatch_id: str, project_id: Optional[str]) -> Optional[Path]:
     """The dispatch's dir for the project claude_sandbox._tmp_dir uses; None when the key is unset."""
     if not _read_key(DISPATCH_TMP_ROOT_KEY):
         return None
-    from project_scope import resolve_stamp_project_id
-    return dispatch_tmp_dir(project_id or resolve_stamp_project_id(), dispatch_id)
+    return dispatch_tmp_dir(_tmp_project(project_id), dispatch_id)
+
+
+def _tmp_marker_owner(tmp: Path) -> "tuple[Optional[str], str]":
+    """``(owner, "")`` from the dir's owner marker, or ``(None, why)``: absent, symlink, unread, empty."""
+    marker = tmp / TMP_OWNER_FILE
+    if marker.is_symlink():
+        return None, "owner marker is a symlink"
+    try:
+        owner = marker.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None, "no owner marker"
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"owner marker unread: {exc}"
+    return (owner, "") if owner else (None, "empty owner marker")
+
+
+def tmp_owner_refusal(tmp: Path, project_id: str) -> Optional[str]:
+    """Why *project_id* may not remove *tmp*, or None when it provably owns it (SV-4b r1).
+
+    With ``{project}`` in the key the path segment proves it: *tmp* sits in the project's own root.
+    A root without ``{project}`` is shared by every project, so only the marker the spawn wrote
+    proves it. No marker, an unreadable one or another project's keeps the dir; no other project's
+    registry is ever read to decide a deletion.
+    """
+    raw = _read_key(DISPATCH_TMP_ROOT_KEY)
+    if _PLACEHOLDER in raw:
+        own_root = dispatch_tmp_root(project_id)
+        if own_root is not None and os.path.dirname(os.path.realpath(tmp)) == os.path.realpath(own_root):
+            return None
+        return f"owner unproven: outside the root of {project_id!r}"
+    owner, why = _tmp_marker_owner(tmp)
+    if owner is None:
+        return f"owner unproven: {why}"
+    return None if owner == project_id else f"owned by {owner!r}"
 
 
 def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dict[str, str]":
-    """Create the dispatch TMPDIR before the spawn; ``{}`` when the key is unset, raises when set but unusable."""
-    tmp = _own_tmp(dispatch_id, project_id)
-    if tmp is None:
+    """Create the dispatch TMPDIR before the spawn; ``{}`` when the key is unset, raises when set but unusable.
+
+    The dir gets the owner marker; a dir another project's marker claims refuses the spawn.
+    """
+    if not _read_key(DISPATCH_TMP_ROOT_KEY):
         return {}
+    project = _tmp_project(project_id)
+    tmp = dispatch_tmp_dir(project, dispatch_id)
     tmp.mkdir(mode=0o700, exist_ok=True)  # an OSError propagates: a set key that cannot be honoured refuses
     if tmp.is_symlink() or not tmp.is_dir():
         raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is not a plain directory")
+    owner, why = _tmp_marker_owner(tmp)
+    if owner is not None and owner != project:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is owned by {owner!r}, not {project!r}")
+    if owner is None:
+        if why != "no owner marker":
+            raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp}: {why}")
+        from atomic_io import atomic_write_text
+        atomic_write_text(tmp / TMP_OWNER_FILE, project + "\n")
     return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
 
 
@@ -226,11 +280,13 @@ def dispatch_tmp_root(project_id: str) -> Optional[Path]:
     return root
 
 
-def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, repo_root: Path) -> Optional[str]:
+def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, project_id: str,
+                        repo_root: Path) -> Optional[str]:
     """Why *tmp* must stay, or None when it may go (SV-4b).
 
-    It may go only when it is a plain directory (no symlink) directly inside *tmp_root* and
-    ``live_process_groups`` reports no alive, unknown or unmeasurable group for the dispatch.
+    It may go only when it is a plain directory (no symlink) directly inside *tmp_root*,
+    *project_id* provably owns it (:func:`tmp_owner_refusal`) and ``live_process_groups``
+    reports no alive, unknown or unmeasurable group for the dispatch.
     """
     from dispatch_process_registry import live_process_groups
 
@@ -240,6 +296,9 @@ def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, repo_roo
         return "not a directory"
     if os.path.dirname(os.path.realpath(tmp)) != os.path.realpath(tmp_root):
         return f"outside the tmp root {tmp_root}"
+    not_owned = tmp_owner_refusal(tmp, project_id)
+    if not_owned:
+        return not_owned
     live = live_process_groups(dispatch_id, repo_root=repo_root)
     if live:
         return (f"process group alive or unmeasurable: alive={list(live.alive)} "
@@ -269,10 +328,11 @@ def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path], *, repo_root
             return TmpCleanup(None, False, "key_unset")
         import provider_switch
         stamps = provider_switch.worker_env_stamps(dispatch_id, state_dir=state_dir)
-        tmp = _own_tmp(dispatch_id, stamps.get(provider_switch.PROJECT_ENV))
+        project = _tmp_project(stamps.get(provider_switch.PROJECT_ENV))
+        tmp = dispatch_tmp_dir(project, dispatch_id)
         if tmp is None or not os.path.lexists(tmp):
             return TmpCleanup(str(tmp) if tmp else None, False, "absent")
-        refusal = tmp_removal_refusal(tmp, tmp.parent, dispatch_id, repo_root=repo_root)
+        refusal = tmp_removal_refusal(tmp, tmp.parent, dispatch_id, project_id=project, repo_root=repo_root)
         if refusal is None:
             shutil.rmtree(tmp)
             return TmpCleanup(str(tmp), True, "removed")

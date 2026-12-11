@@ -39,7 +39,10 @@ references stay stable.)
 4. **dispatch TMPDIRs** ``<VNX_DISPATCH_TMP_ROOT>/{project}/<dispatch_id>`` (SV-4b), only when
    the key is set: the crash cleanup of :func:`_sweep_dispatch_tmp`. The normal cleanup runs at
    the lane's close (``worktree_location.close_dispatch_tmp``); this kind catches what a crashed
-   close left behind. Every removal and every keep lands in ``tmp_removed`` / ``tmp_kept``
+   close left behind. A dir goes only when the sweeping project provably owns it: the
+   ``{project}`` path segment, or in a shared root the owner marker the spawn wrote
+   (``worktree_location.tmp_owner_refusal``); otherwise it is kept as ``owner unproven`` or
+   ``owned by <project>``. Every removal and every keep lands in ``tmp_removed`` / ``tmp_kept``
    with its evidence.
 
 **``v3`` dispatches (ADR-045 §7).** One ledger read per run decides every v3
@@ -601,11 +604,11 @@ def _sweep_dispatch_tmp(root: Path, project_id: str, state_dir: Optional[Path], 
         result.errors.append({"kind": "tmp", "error": f"{unread}; every tmp dir kept"})
     for entry in entries:
         _sweep_tmp_entry(entry, tmp_root, root, receipts, unread, result=result,
-                         protected=protected, dry_run=dry_run)
+                         project_id=project_id, protected=protected, dry_run=dry_run)
 
 
 def _sweep_tmp_entry(entry: Path, tmp_root: Path, root: Path, receipts: "Optional[dict]",
-                     unread: "Optional[str]", *, result: "OrphanSweepResult",
+                     unread: "Optional[str]", *, result: "OrphanSweepResult", project_id: str,
                      protected: "set[str]", dry_run: bool) -> None:
     """Decide one kind-4 dir; the evidence dict lands in ``tmp_removed`` or ``tmp_kept``."""
     import shutil
@@ -621,10 +624,11 @@ def _sweep_tmp_entry(entry: Path, tmp_root: Path, root: Path, receipts: "Optiona
         ev["end"], why = _tmp_end_evidence(did, receipts, unread, time.time() - entry.lstat().st_mtime)
         if ev["end"] is None:
             raise _TmpKept(why)
-        refusal = worktree_location.tmp_removal_refusal(entry, tmp_root, did, repo_root=root)
+        refusal = worktree_location.tmp_removal_refusal(entry, tmp_root, did, project_id=project_id,
+                                                        repo_root=root)
         if refusal:
             raise _TmpKept(refusal)
-        ev.update(inside_tmp_root=True, process_groups="none_live", dry_run=dry_run)
+        ev.update(inside_tmp_root=True, owner=project_id, process_groups="none_live", dry_run=dry_run)
         if not dry_run:
             shutil.rmtree(entry)
     except _TmpKept as kept:

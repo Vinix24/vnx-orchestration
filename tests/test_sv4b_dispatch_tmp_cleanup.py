@@ -345,3 +345,114 @@ def test_load_receipts_index_keeps_its_default_for_other_callers(tmp_path):
     assert dispatch_outcome_classifier.load_receipts_index(tmp_path) == {}
     with pytest.raises(OSError):
         dispatch_outcome_classifier.load_receipts_index(tmp_path, strict=True)
+
+
+# ── r1 on #3401: ownership before deletion in a root several projects share ──
+
+@pytest.fixture
+def shared_on(tmp_path, monkeypatch):
+    """VNX_DISPATCH_TMP_ROOT set to ``<tmp>/shared`` with no ``{project}``: every project's dirs sit side by side."""
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj")
+    monkeypatch.delenv("VNX_CURRENT_DISPATCH_ID", raising=False)
+    raw = str(tmp_path / "shared")
+    monkeypatch.setattr(wl.config_runtime, "get",
+                        lambda key, strict=False: raw if key == wl.DISPATCH_TMP_ROOT_KEY else None)
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "repo").mkdir()
+    return (tmp_path / "shared").resolve()
+
+
+OWNER_FILE = ".vnx-tmp-owner"  # the marker name is a contract: dirs written before an upgrade keep it
+
+
+def test_the_owner_marker_name_is_pinned():
+    assert wl.TMP_OWNER_FILE == OWNER_FILE
+
+
+def _owned(root: Path, owner: "str | None", did: str = DID, age: float = 0.0) -> Path:
+    d = _mkdir(root, did=did)
+    if owner is not None:
+        (d / OWNER_FILE).write_text(owner + "\n")
+    if age:
+        t = time.time() - age
+        os.utime(d, (t, t))
+    return d
+
+
+def test_sweep_keeps_another_projects_live_dir_in_a_shared_root(shared_on, tmp_path, surviving_group):
+    """Codex repro: B's dir is older than 24 h, B's registry (not A's) holds a live group; A sweeps."""
+    _state(tmp_path, [])
+    d = _owned(shared_on, "projb", age=DAY + 60)
+    pgid, members = surviving_group
+    _registry(tmp_path / "repo-b", DID, {pgid: members})
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == []
+    assert res.tmp_kept[0]["reason"] == "owned by 'projb'"
+
+
+@pytest.mark.parametrize("marker,reason", [
+    (None, "owner unproven: no owner marker"),
+    ("", "owner unproven: empty owner marker"),
+])
+def test_sweep_keeps_a_shared_root_dir_without_a_provable_owner(shared_on, tmp_path, marker, reason):
+    _state(tmp_path, [END])
+    d = _owned(shared_on, marker)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == [] and res.tmp_kept[0]["reason"] == reason
+
+
+def test_sweep_keeps_a_dir_whose_owner_marker_is_a_symlink(shared_on, tmp_path):
+    _state(tmp_path, [END])
+    d = _mkdir(shared_on)
+    (tmp_path / "owner").write_text("proj\n")
+    (d / OWNER_FILE).symlink_to(tmp_path / "owner")
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_kept[0]["reason"] == "owner unproven: owner marker is a symlink"
+
+
+def test_sweep_keeps_a_dir_whose_owner_marker_is_unreadable(shared_on, tmp_path, monkeypatch):
+    _state(tmp_path, [END])
+    d = _owned(shared_on, "proj")
+    real = Path.read_text
+
+    def denied(self, *a, **k):
+        if self.name == OWNER_FILE:
+            raise PermissionError(13, "denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_kept[0]["reason"].startswith("owner unproven: owner marker unread")
+
+
+def test_sweep_removes_its_own_marked_dir_in_a_shared_root(shared_on, tmp_path):
+    _state(tmp_path, [END])
+    d = _owned(shared_on, "proj")
+    res = _sweep(tmp_path)
+    assert not d.exists() and res.tmp_removed[0]["owner"] == "proj"
+
+
+def test_close_keeps_a_dir_another_project_owns(shared_on, tmp_path):
+    d = _owned(shared_on, "projb")
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason == "owned by 'projb'" and d.exists()
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")  # idempotent keep
+    assert d.exists()
+    (d / OWNER_FILE).unlink()
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason.startswith("owner unproven") and d.exists()
+
+
+def test_spawn_writes_the_owner_marker_and_the_close_removes_its_own_dir(shared_on, tmp_path):
+    env = wl.dispatch_tmp_env(DID, "proj")
+    d = Path(env["TMPDIR"])
+    assert (d / OWNER_FILE).read_text().strip() == "proj"
+    assert wl.dispatch_tmp_env(DID, "proj") == env  # a respawn of the same project keeps its dir
+    assert wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo").removed and not d.exists()
+
+
+def test_spawn_refuses_a_dir_another_project_owns(shared_on, tmp_path):
+    d = _owned(shared_on, "projb")
+    with pytest.raises(wl.WorktreeLocationError, match="owned by 'projb'"):
+        wl.dispatch_tmp_env(DID, "proj")
+    assert (d / OWNER_FILE).read_text().strip() == "projb"
