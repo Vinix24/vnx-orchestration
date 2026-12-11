@@ -232,7 +232,10 @@ def run_claude_seat(
             result=result, started=started, ended=datetime.now(timezone.utc),
             events_path=str(archived) if archived is not None else None, data_dir=base,
         )
-        return _govern(run)
+        text = _govern(run)  # raises when the receipt or the report could not be written
+        import worktree_location  # SV-4b: the seat's TMPDIR goes after report, receipt and teardown
+        worktree_location.close_dispatch_tmp(dispatch_id, base / "state", repo_root=root)
+        return text
 
 
 def _remove_seat_worktree(remove: Callable[..., None], dispatch_id: str, project_root: Path) -> None:

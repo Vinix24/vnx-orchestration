@@ -1,0 +1,347 @@
+"""SV-4b: the dispatch TMPDIR is removed after report and receipt, on a registry that survives teardown.
+
+One case per codex finding on SV-4 (#3305), plus the happy paths:
+  r1 — an unread receipt ledger (missing or OSError) never authorizes the crash cleanup;
+  r2 — the closing path keeps the dir while a recorded process group is alive or unknown;
+  r3 — teardown keeps the pgid registry entry of a group the kill skipped but that still runs.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+
+import claude_gate_lane  # noqa: E402
+import dispatch_envelope  # noqa: E402
+import dispatch_outcome_classifier  # noqa: E402
+import dispatch_process_registry as dpr  # noqa: E402
+import orphan_sweep as osweep  # noqa: E402
+import tmux_worktree  # noqa: E402
+import worktree_location as wl  # noqa: E402
+
+DID = "dlv-bbb222"
+DAY = 24 * 3600
+
+
+@pytest.fixture
+def tmp_on(tmp_path, monkeypatch):
+    """VNX_DISPATCH_TMP_ROOT set to ``<tmp>/vol/{project}``; returns the project's tmp root."""
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj")
+    monkeypatch.delenv("VNX_CURRENT_DISPATCH_ID", raising=False)
+    raw = f"{tmp_path}/vol/{{project}}"
+    monkeypatch.setattr(wl.config_runtime, "get",
+                        lambda key, strict=False: raw if key == wl.DISPATCH_TMP_ROOT_KEY else None)
+    (tmp_path / "vol" / "proj").mkdir(parents=True)
+    (tmp_path / "repo").mkdir()
+    return (tmp_path / "vol" / "proj").resolve()
+
+
+def _registry(repo: Path, did: str, groups: "dict[int, list[int]]") -> Path:
+    path = repo / ".vnx-data" / "state" / "dispatch_pgids" / f"{did}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"dispatch_id": did, "groups": {str(k): v for k, v in groups.items()}}))
+    return path
+
+
+def _reaped_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(timeout=10)
+    return proc.pid
+
+
+@pytest.fixture
+def surviving_group():
+    """A live process group whose recorded member has exited: the kill skips it, it still runs."""
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    yield proc.pid, [_reaped_pid()]
+    proc.kill()
+    proc.wait(timeout=10)
+
+
+def _mkdir(root: Path, did: str = DID, age: float = 0.0) -> Path:
+    d = root / did
+    d.mkdir()
+    (d / "scratch.txt").write_text("x")
+    if age:
+        t = time.time() - age
+        os.utime(d, (t, t))
+    return d
+
+
+# ── r3: the registry survives teardown ────────────────────────────────────────
+
+def test_r3_cleanup_keeps_the_entry_of_a_group_the_kill_skipped(tmp_path, surviving_group):
+    pgid, members = surviving_group
+    entry = _registry(tmp_path, DID, {pgid: members})
+    assert dpr.cleanup_dispatch_processes(DID, tmp_path / "wt", repo_root=tmp_path) == 0
+    assert entry.exists()
+    assert pgid in dpr.live_process_groups(DID, repo_root=tmp_path).alive
+
+
+def test_r3_reap_keeps_the_entry_of_a_group_the_kill_skipped(tmp_path, surviving_group):
+    repo = tmp_path / "local"
+    subprocess.run(["git", "init", "-q", "--initial-branch=main", str(repo)], check=True)
+    for args in (["config", "user.email", "t@t.local"], ["config", "user.name", "T"],
+                 ["commit", "-q", "--allow-empty", "-m", "init"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+    handle = tmux_worktree.allocate(DID, repo_root=repo)
+    pgid, members = surviving_group
+    entry = _registry(repo.resolve(), DID, {pgid: members})
+    tmux_worktree.reap(handle, "clean")
+    assert entry.exists(), "a still-running group must keep its registry entry"
+
+
+def test_release_clears_only_when_every_group_is_proven_dead(tmp_path, monkeypatch):
+    dead = _reaped_pid()
+    entry = _registry(tmp_path, DID, {dead: [dead]})
+    assert not dpr.release_dispatch_pgids(DID, repo_root=tmp_path)
+    assert not entry.exists()
+
+    own = os.getpgid(0)
+    entry = _registry(tmp_path, DID, {own: [os.getpid()]})
+    monkeypatch.setattr(os, "getpgid", lambda pid: (_ for _ in ()).throw(PermissionError(pid)))
+    assert dpr.release_dispatch_pgids(DID, repo_root=tmp_path).unknown == (own,)
+    assert entry.exists()
+
+
+def test_release_keeps_an_unreadable_entry(tmp_path):
+    entry = _registry(tmp_path, DID, {})
+    entry.write_text("{not json")
+    assert dpr.release_dispatch_pgids(DID, repo_root=tmp_path).unmeasurable
+    assert entry.exists()
+
+
+def test_only_the_release_rule_clears_the_registry():
+    """The three teardowns go through ``release_dispatch_pgids``; no caller clears on its own."""
+    counts = {name: (ROOT / "scripts" / "lib" / name).read_text().count("clear_dispatch_pgids(")
+              for name in ("dispatch_process_registry.py", "dispatch_worktree_isolation.py", "tmux_worktree.py")}
+    assert counts == {"dispatch_process_registry.py": 2,  # its def and the one call in release
+                      "dispatch_worktree_isolation.py": 0, "tmux_worktree.py": 0}
+
+
+# ── normal cleanup: close_dispatch_tmp ────────────────────────────────────────
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_close_removes_the_dir_when_no_group_lives(tmp_on, tmp_path, recorded):
+    d = _mkdir(tmp_on)
+    if recorded:  # the normal path: the worker's own group is recorded and has exited
+        dead = _reaped_pid()
+        _registry(tmp_path / "repo", DID, {dead: [dead]})
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert out.removed and not d.exists()
+
+
+def _key_unset(monkeypatch):
+    monkeypatch.setattr(wl.config_runtime, "get", lambda key, strict=False: None)
+
+
+def test_close_with_the_key_unset_touches_nothing(tmp_on, tmp_path, monkeypatch):
+    d = _mkdir(tmp_on)
+    _key_unset(monkeypatch)
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and out.reason == "key_unset" and d.exists()
+
+
+def test_r2_close_keeps_the_dir_while_a_group_lives(tmp_on, tmp_path, surviving_group):
+    d = _mkdir(tmp_on)
+    pgid, members = surviving_group
+    _registry(tmp_path / "repo", DID, {pgid: members})
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and "process group" in out.reason and d.exists()
+
+
+def test_r2_close_keeps_the_dir_when_liveness_is_unmeasurable(tmp_on, tmp_path):
+    d = _mkdir(tmp_on)
+    _registry(tmp_path / "repo", DID, {}).write_text("{corrupt")
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and "unmeasurable" in out.reason and d.exists()
+
+
+def test_close_never_follows_a_symlink(tmp_on, tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "keep.txt").write_text("k")
+    (tmp_on / DID).symlink_to(target)
+    out = wl.close_dispatch_tmp(DID, None, repo_root=tmp_path / "repo")
+    assert not out.removed and "symlink" in out.reason
+    assert (target / "keep.txt").exists() and (tmp_on / DID).is_symlink()
+
+
+@pytest.mark.parametrize("bad", ["..", "a/../../b", ""])
+def test_close_refuses_an_invalid_dispatch_id(tmp_on, tmp_path, bad):
+    _mkdir(tmp_on)
+    out = wl.close_dispatch_tmp(bad, None, repo_root=tmp_path / "repo")
+    assert not out.removed and (tmp_on / DID).exists() and tmp_on.exists()
+
+
+def _lane_exit(tmp_path, calls, monkeypatch, receipt="r.ndjson"):
+    import dispatch_worktree_isolation
+    monkeypatch.setattr(dispatch_envelope, "finalize_lane_exit", lambda *a, **k: calls.append("finalize"))
+    monkeypatch.setattr(dispatch_envelope, "_archive_late_dispatch_events", lambda *a: calls.append("archive"))
+    monkeypatch.setattr(dispatch_worktree_isolation, "remove_dispatch_worktree",
+                        lambda *a, **k: calls.append("teardown"))
+    monkeypatch.setattr(dispatch_envelope, "_govern",
+                        lambda *a, **k: (calls.append("govern") or "report.md", receipt))
+    monkeypatch.setattr(wl, "close_dispatch_tmp", lambda did, sd, *, repo_root: calls.append(("tmp", did)))
+    return dispatch_envelope._LaneExit(SimpleNamespace(is_v3=False), state_dir=tmp_path, wt_path=tmp_path,
+                                       dispatch_id=DID, project_root=tmp_path, terminal_id="T1")
+
+
+def test_envelope_closes_the_tmp_after_report_receipt_and_teardown(tmp_path, monkeypatch):
+    calls: list = []
+    lane = _lane_exit(tmp_path, calls, monkeypatch)
+    result = SimpleNamespace(status="success", error=None, completion_text="", governed_status=None)
+    lane.govern(SimpleNamespace(), result, None, None)
+    assert calls == ["govern", "finalize", "teardown", "archive", ("tmp", DID)]
+
+
+@pytest.mark.parametrize("receipt", [None])
+def test_envelope_keeps_the_tmp_without_a_receipt(tmp_path, monkeypatch, receipt):
+    calls: list = []
+    lane = _lane_exit(tmp_path, calls, monkeypatch, receipt=receipt)
+    lane.govern(SimpleNamespace(), SimpleNamespace(status="success", error=None, completion_text="",
+                                                   governed_status=None), None, None)
+    assert ("tmp", DID) not in calls
+
+
+def test_envelope_keeps_the_tmp_when_closed_without_governance(tmp_path, monkeypatch):
+    calls: list = []
+    _lane_exit(tmp_path, calls, monkeypatch).close()
+    assert "teardown" in calls and ("tmp", DID) not in calls
+
+
+def test_seat_closes_the_tmp_after_govern_and_teardown(tmp_path, monkeypatch):
+    import dispatch_worktree_isolation
+    from provider_spawns import claude_spawn
+    calls: list = []
+    monkeypatch.setattr(dispatch_worktree_isolation, "create_dispatch_worktree", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(claude_spawn, "spawn_claude", lambda **k: SimpleNamespace(model_resolved="opus"))
+    monkeypatch.setattr(claude_gate_lane, "seat_env_overlay", lambda *a: {})
+    monkeypatch.setattr(claude_gate_lane, "_remove_seat_worktree", lambda *a: calls.append("teardown"))
+    monkeypatch.setattr(claude_gate_lane, "_govern", lambda run: calls.append("govern") or "text")
+    monkeypatch.setattr(wl, "close_dispatch_tmp", lambda did, sd, *, repo_root: calls.append(("tmp", did)))
+    out = claude_gate_lane.run_claude_seat(dispatch_id=DID, model="opus", prompt="p", data_dir=tmp_path,
+                                           base_ref="origin/main", deadline_seconds=60, project_root=tmp_path)
+    assert out == "text" and calls == ["teardown", "govern", ("tmp", DID)]
+
+
+# ── crash cleanup: orphan_sweep tmp kind ─────────────────────────────────────
+
+def _state(tmp_path, receipts: "list[dict] | None") -> Path:
+    state = tmp_path / "data" / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    if receipts is not None:
+        (state / "t0_receipts.ndjson").write_text("".join(json.dumps(r) + "\n" for r in receipts))
+    return state
+
+
+def _sweep(tmp_path, *, dry_run=False, current=None):
+    return osweep.sweep(repo_root=tmp_path / "repo", data_dir=tmp_path / "data", project_id="proj",
+                        dry_run=dry_run, current_dispatch_id=current, pid_alive=lambda pid: False)
+
+
+END = {"dispatch_id": DID, "event_type": "task_complete", "status": "success"}
+
+
+def test_sweep_removes_a_dir_with_an_end_receipt(tmp_on, tmp_path):
+    _state(tmp_path, [END])
+    d = _mkdir(tmp_on)
+    res = _sweep(tmp_path)
+    assert not d.exists()
+    [ev] = res.tmp_removed
+    assert ev["end"] == "end_receipt" and ev["process_groups"] == "none_live"
+    assert ev["inside_tmp_root"] is True and ev["symlink"] is False
+    assert res.to_dict()["tmp_removed"] == [ev]
+
+
+def test_sweep_removes_a_dir_older_than_24h_without_receipt(tmp_on, tmp_path):
+    _state(tmp_path, [])
+    d = _mkdir(tmp_on, age=DAY + 60)
+    res = _sweep(tmp_path)
+    assert not d.exists() and res.tmp_removed[0]["end"] == "older_than_24h_no_receipt"
+
+
+def test_sweep_keeps_a_young_dir_without_receipt(tmp_on, tmp_path):
+    _state(tmp_path, [{"dispatch_id": DID, "event_type": "task_started", "status": "running"}])
+    d = _mkdir(tmp_on, age=60)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == [] and res.tmp_kept[0]["path"] == str(d)
+
+
+def test_r1_a_missing_receipt_ledger_is_unread_never_no_receipt(tmp_on, tmp_path):
+    _state(tmp_path, None)
+    d = _mkdir(tmp_on, age=3 * DAY)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == []
+    assert "unread" in res.tmp_kept[0]["reason"]
+    assert any(e.get("kind") == "tmp" for e in res.errors)
+
+
+def test_r1_an_unreadable_receipt_ledger_is_unread(tmp_on, tmp_path, monkeypatch):
+    _state(tmp_path, [])
+    d = _mkdir(tmp_on, age=3 * DAY)
+    real = Path.read_text
+
+    def denied(self, *a, **k):
+        if self.name == "t0_receipts.ndjson":
+            raise PermissionError(13, "denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == [] and "unread" in res.tmp_kept[0]["reason"]
+
+
+def test_sweep_keeps_a_dir_whose_group_lives(tmp_on, tmp_path, surviving_group):
+    _state(tmp_path, [END])
+    d = _mkdir(tmp_on)
+    pgid, members = surviving_group
+    _registry((tmp_path / "repo").resolve(), DID, {pgid: members})
+    res = _sweep(tmp_path)
+    assert d.exists() and "process group" in res.tmp_kept[0]["reason"]
+
+
+def test_sweep_never_follows_a_symlink(tmp_on, tmp_path):
+    _state(tmp_path, [END])
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_on / DID).symlink_to(target)
+    res = _sweep(tmp_path)
+    assert target.exists() and (tmp_on / DID).is_symlink() and "symlink" in res.tmp_kept[0]["reason"]
+
+
+def test_sweep_fences_the_current_dispatch_and_honours_dry_run(tmp_on, tmp_path):
+    _state(tmp_path, [END])
+    d = _mkdir(tmp_on)
+    assert _sweep(tmp_path, current=DID).tmp_removed == [] and d.exists()
+    res = _sweep(tmp_path, dry_run=True)
+    assert len(res.tmp_removed) == 1 and d.exists()
+
+
+def test_sweep_keeps_the_shared_review_scratch(tmp_on, tmp_path):
+    _state(tmp_path, [])
+    d = _mkdir(tmp_on, did=wl.REVIEW_SCRATCH_ID, age=3 * DAY)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == [] and "scratch" in res.tmp_kept[0]["reason"]
+
+
+def test_sweep_with_the_key_unset_has_no_tmp_kind(tmp_on, tmp_path, monkeypatch):
+    _state(tmp_path, [END])
+    d = _mkdir(tmp_on)
+    _key_unset(monkeypatch)
+    res = _sweep(tmp_path)
+    assert d.exists() and res.tmp_removed == [] and res.tmp_kept == []
+
+
+def test_load_receipts_index_keeps_its_default_for_other_callers(tmp_path):
+    assert dispatch_outcome_classifier.load_receipts_index(tmp_path) == {}
+    with pytest.raises(OSError):
+        dispatch_outcome_classifier.load_receipts_index(tmp_path, strict=True)

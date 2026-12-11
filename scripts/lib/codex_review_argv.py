@@ -46,8 +46,8 @@ def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
 
 def default_scratch_parent(project_id: Optional[str]) -> Path:
     """The ADR-101 ``VNX_DISPATCH_TMP_ROOT`` when set, else ``~/.vnx-review-scratch``; never ``$TMPDIR``."""
-    from worktree_location import dispatch_tmp_dir  # noqa: PLC0415
-    return dispatch_tmp_dir(project_id or "default", "review-scratch") or Path.home() / ".vnx-review-scratch"
+    from worktree_location import REVIEW_SCRATCH_ID, dispatch_tmp_dir  # noqa: PLC0415
+    return dispatch_tmp_dir(project_id or "default", REVIEW_SCRATCH_ID) or Path.home() / ".vnx-review-scratch"
 
 
 def make_review_scratch(parent: Path, forbidden: Sequence[Path] = ()) -> Path:

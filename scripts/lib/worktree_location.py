@@ -192,6 +192,7 @@ def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
     return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) / dispatch_id
 
 
+REVIEW_SCRATCH_ID = "review-scratch"  # the codex reviewers' shared scratch parent, not a dispatch
 TMPDIR_ENV = "VNX_DISPATCH_TMPDIR"  # the lane's own TMPDIR, the scope hook's second write root
 
 
@@ -212,6 +213,73 @@ def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dic
     if tmp.is_symlink() or not tmp.is_dir():
         raise WorktreeLocationError(REASON_UNREADABLE, f"{tmp} is not a plain directory")
     return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
+
+
+def dispatch_tmp_root(project_id: str) -> Optional[Path]:
+    """The project's dir under VNX_DISPATCH_TMP_ROOT, without creating it; None when the key is unset."""
+    raw = _read_key(DISPATCH_TMP_ROOT_KEY)
+    if not raw:
+        return None
+    root, _, _ = _expand(DISPATCH_TMP_ROOT_KEY, raw, project_id)
+    if not root.is_absolute():
+        raise WorktreeLocationError(REASON_UNREADABLE, f"{DISPATCH_TMP_ROOT_KEY}={raw!r} is not an absolute path")
+    return root
+
+
+def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, repo_root: Path) -> Optional[str]:
+    """Why *tmp* must stay, or None when it may go (SV-4b).
+
+    It may go only when it is a plain directory (no symlink) directly inside *tmp_root* and
+    ``live_process_groups`` reports no alive, unknown or unmeasurable group for the dispatch.
+    """
+    from dispatch_process_registry import live_process_groups
+
+    if tmp.is_symlink():
+        return "symlink, never followed"
+    if not tmp.is_dir():
+        return "not a directory"
+    if os.path.dirname(os.path.realpath(tmp)) != os.path.realpath(tmp_root):
+        return f"outside the tmp root {tmp_root}"
+    live = live_process_groups(dispatch_id, repo_root=repo_root)
+    if live:
+        return (f"process group alive or unmeasurable: alive={list(live.alive)} "
+                f"unknown={list(live.unknown)} unmeasurable={live.unmeasurable!r}")
+    return None
+
+
+@dataclass(frozen=True)
+class TmpCleanup:
+    path: Optional[str]
+    removed: bool
+    reason: str
+
+
+def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path], *, repo_root: Path) -> TmpCleanup:
+    """Remove the dispatch TMPDIR at the close, after report, receipt and teardown (SV-4b).
+
+    The project is stamped from ``state_dir`` as the spawn did. The dir stays, with a WARNING
+    naming why, when :func:`tmp_removal_refusal` refuses or anything fails; orphan_sweep retries.
+    """
+    import logging
+    import shutil
+
+    tmp: Optional[Path] = None
+    try:
+        if not _read_key(DISPATCH_TMP_ROOT_KEY):
+            return TmpCleanup(None, False, "key_unset")
+        import provider_switch
+        stamps = provider_switch.worker_env_stamps(dispatch_id, state_dir=state_dir)
+        tmp = _own_tmp(dispatch_id, stamps.get(provider_switch.PROJECT_ENV))
+        if tmp is None or not os.path.lexists(tmp):
+            return TmpCleanup(str(tmp) if tmp else None, False, "absent")
+        refusal = tmp_removal_refusal(tmp, tmp.parent, dispatch_id, repo_root=repo_root)
+        if refusal is None:
+            shutil.rmtree(tmp)
+            return TmpCleanup(str(tmp), True, "removed")
+    except Exception as exc:  # vnx-silent-except: the close must not fail a governed dispatch; kept, reason logged
+        refusal = f"error: {exc}"
+    logging.getLogger(__name__).warning("dispatch tmp dir %s of %s kept: %s", tmp, dispatch_id, refusal)
+    return TmpCleanup(str(tmp) if tmp else None, False, refusal)
 
 
 def worktree_dir_for_override(override_root: str, dirname: str) -> Path:

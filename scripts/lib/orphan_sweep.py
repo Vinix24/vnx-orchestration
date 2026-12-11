@@ -36,6 +36,12 @@ references stay stable.)
    dead-orchestrator orphans (dead_letter promotion + failed receipt) with a
    flood cap, idempotency, and PID liveness.
 
+4. **dispatch TMPDIRs** ``<VNX_DISPATCH_TMP_ROOT>/{project}/<dispatch_id>`` (SV-4b), only when
+   the key is set: the crash cleanup of :func:`_sweep_dispatch_tmp`. The normal cleanup runs at
+   the lane's close (``worktree_location.close_dispatch_tmp``); this kind catches what a crashed
+   close left behind. Every removal and every keep lands in ``tmp_removed`` / ``tmp_kept``
+   with its evidence.
+
 **``v3`` dispatches (ADR-045 §7).** One ledger read per run decides every v3
 dispatch (kind 2 and, via ``crash_recovery_sweep``, kind 3); a dispatch with no
 start line is ``legacy`` and keeps every path below unchanged.
@@ -114,6 +120,8 @@ class OrphanSweepResult:
     active_skipped_protected: list = field(default_factory=list)
     active_capped: bool = False
     active_v3: dict = field(default_factory=dict)  # kind 3's v3 counts (ADR-045 §7)
+    tmp_removed: list = field(default_factory=list)  # kind 4, one evidence dict per dir
+    tmp_kept: list = field(default_factory=list)
     errors: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -130,6 +138,8 @@ class OrphanSweepResult:
             "active_skipped_protected": list(self.active_skipped_protected),
             "active_v3": {k: list(v) for k, v in self.active_v3.items()},
             "active_capped": self.active_capped,
+            "tmp_removed": list(self.tmp_removed),
+            "tmp_kept": list(self.tmp_kept),
             "errors": list(self.errors),
         }
 
@@ -363,6 +373,7 @@ def sweep(
         ledger=ledger.records,
     )
     _absorb_active(result, active)
+    _sweep_dispatch_tmp(root, project_id, state_dir, result=result, protected=protected, dry_run=dry_run)
     _log_sweep_summary(result)
     return result
 
@@ -540,6 +551,96 @@ def _sweep_worktree_entry(
         logger.info("orphan_sweep: preserved (marked) dirty worktree %s", entry.name)
     for e in rr.errors:
         result.errors.append({"kind": "worktree", "path": str(entry), "error": e})
+
+
+TMP_NO_RECEIPT_AGE_SECONDS = 24 * 3600
+
+
+def _tmp_receipts(state_dir: Optional[Path]) -> "tuple[Optional[dict], Optional[str]]":
+    """The receipt index for kind 4, or ``(None, why)``: a missing or unreadable ledger is unread.
+
+    Read strictly and apart from kinds 2 and 3, which keep their own best-effort index.
+    """
+    if state_dir is None:
+        return None, "no state dir resolved"
+    import dispatch_outcome_classifier
+    try:
+        return dispatch_outcome_classifier.load_receipts_index(state_dir, strict=True), None
+    except OSError as exc:
+        return None, f"t0_receipts.ndjson unread ({state_dir}): {exc}"
+
+
+def _tmp_end_evidence(dispatch_id: str, receipts: "Optional[dict]", unread: "Optional[str]",
+                      age: float) -> "tuple[Optional[str], str]":
+    """Condition 1: ``(evidence, "")`` on an end receipt or 24 h without one; ``(None, why)`` otherwise."""
+    if receipts is None:
+        return None, f"receipt ledger unread: {unread}"
+    if any(classify_event_outcome(r.get("event_type"), r.get("status")) is not None
+           for r in receipts.get(dispatch_id) or []):
+        return "end_receipt", ""
+    if age > TMP_NO_RECEIPT_AGE_SECONDS:
+        return "older_than_24h_no_receipt", ""
+    return None, "no end receipt and younger than 24 h"
+
+
+def _sweep_dispatch_tmp(root: Path, project_id: str, state_dir: Optional[Path], *,
+                        result: "OrphanSweepResult", protected: "set[str]", dry_run: bool) -> None:
+    """Kind 4: remove a dispatch TMPDIR only when all four conditions of the module docstring hold."""
+    import worktree_location
+    try:
+        tmp_root = worktree_location.dispatch_tmp_root(project_id)
+        entries = sorted(tmp_root.iterdir()) if tmp_root is not None and tmp_root.is_dir() else []
+    except (WorktreeLocationError, OSError) as exc:
+        result.errors.append({"kind": "tmp", "error": f"tmp root unresolved: {exc}"})
+        return
+    entries = [e for e in entries if re.fullmatch(_DISPATCH_ID, e.name)]
+    if not entries:
+        return
+    receipts, unread = _tmp_receipts(state_dir)
+    if unread:
+        result.errors.append({"kind": "tmp", "error": f"{unread}; every tmp dir kept"})
+    for entry in entries:
+        _sweep_tmp_entry(entry, tmp_root, root, receipts, unread, result=result,
+                         protected=protected, dry_run=dry_run)
+
+
+def _sweep_tmp_entry(entry: Path, tmp_root: Path, root: Path, receipts: "Optional[dict]",
+                     unread: "Optional[str]", *, result: "OrphanSweepResult",
+                     protected: "set[str]", dry_run: bool) -> None:
+    """Decide one kind-4 dir; the evidence dict lands in ``tmp_removed`` or ``tmp_kept``."""
+    import shutil
+    import time
+    import worktree_location
+    did = entry.name
+    ev = {"path": str(entry), "dispatch_id": did, "symlink": entry.is_symlink()}
+    try:
+        if did in protected:
+            raise _TmpKept("current dispatch, fenced off")
+        if did == worktree_location.REVIEW_SCRATCH_ID:
+            raise _TmpKept("the reviewers' shared scratch, not a dispatch")
+        ev["end"], why = _tmp_end_evidence(did, receipts, unread, time.time() - entry.lstat().st_mtime)
+        if ev["end"] is None:
+            raise _TmpKept(why)
+        refusal = worktree_location.tmp_removal_refusal(entry, tmp_root, did, repo_root=root)
+        if refusal:
+            raise _TmpKept(refusal)
+        ev.update(inside_tmp_root=True, process_groups="none_live", dry_run=dry_run)
+        if not dry_run:
+            shutil.rmtree(entry)
+    except _TmpKept as kept:
+        result.tmp_kept.append({**ev, "reason": str(kept)})
+        return
+    except OSError as exc:
+        result.tmp_kept.append({**ev, "reason": f"error: {exc}"})
+        result.errors.append({"kind": "tmp", "path": str(entry), "error": str(exc)})
+        return
+    result.tmp_removed.append(ev)
+    logger.info("orphan_sweep: %s dispatch tmp dir %s (%s)",
+                "DRY-RUN would remove" if dry_run else "removed", entry, ev["end"])
+
+
+class _TmpKept(Exception):
+    """Internal: one kind-4 condition does not hold; the message is the keep reason."""
 
 
 def _absorb_active(result: "OrphanSweepResult", active) -> None:
