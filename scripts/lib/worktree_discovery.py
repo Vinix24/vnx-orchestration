@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
-from worktree_location import WorktreeLocationError, resolve_worktree_location
+from worktree_location import UnusableClaim, WorktreeLocation, WorktreeLocationError, resolve_worktree_location
 
 
 def project_id_of(repo_root: Path) -> str:
@@ -30,6 +30,17 @@ def _resolved(path: Path) -> Path:
         return Path(path).absolute()
 
 
+def _location(repo_root: Path, project_id: Optional[str]) -> WorktreeLocation:
+    root = main_checkout_of_worktree(repo_root) or Path(repo_root)
+    pid = project_id_of(root) if project_id is None else project_id
+    return resolve_worktree_location(pid, root)
+
+
+def unusable_claims(repo_root: Path, project_id: Optional[str] = None) -> Tuple[UnusableClaim, ...]:
+    """The claim files of the project that name no worktree, each with its reason (SV-3d)."""
+    return _location(repo_root, project_id).unusable_claims
+
+
 def discovery_roots(repo_root: Path, project_id: Optional[str] = None) -> Tuple[Path, ...]:
     """Resolved discovery roots for *repo_root*, create root first, without duplicates.
 
@@ -37,9 +48,7 @@ def discovery_roots(repo_root: Path, project_id: Optional[str] = None) -> Tuple[
     default root and the project marker are the project's, not the worktree's.
     Raises ``WorktreeLocationError`` when the location cannot be resolved.
     """
-    root = main_checkout_of_worktree(repo_root) or Path(repo_root)
-    pid = project_id_of(root) if project_id is None else project_id
-    location = resolve_worktree_location(pid, root)
+    location = _location(repo_root, project_id)
     seen: List[Path] = []
     for candidate in location.discovery_roots:
         resolved = _resolved(candidate)
@@ -62,6 +71,7 @@ REASON_OUTSIDE_ROOTS = "worktree_outside_discovery_roots"
 REASON_NOT_LISTED = "worktree_not_in_git_list"
 REASON_LIST_UNREADABLE = "git_worktree_list_unreadable"
 REASON_ROOTS_UNRESOLVED = "worktree_roots_unresolved"
+REASON_UNUSABLE_CLAIM = "worktree_claim_unusable"
 
 
 def git_listed_worktrees(repo_root: Path) -> Tuple[Path, ...]:
@@ -79,15 +89,21 @@ def delete_refusal(path: "Path | str", repo_root: Path, extra_roots: Iterable[Pa
 
     *path* is no symlink, its real path lies strictly below a resolved discovery root of
     *repo_root* (or one of *extra_roots*), and ``git worktree list`` of *repo_root* names it.
-    A check that cannot be made (roots unresolved, git failing) refuses.
+    A check that cannot be made (roots unresolved, git failing) refuses, and so does a worktree
+    named ``dispatch-<id>`` of a dispatch whose claim file is unusable (SV-3d).
     """
     target = Path(path)
     if target.is_symlink():
         return f"{REASON_SYMLINK}: {target} is a symlink"
     try:
-        roots = discovery_roots(repo_root) + tuple(_resolved(Path(r)) for r in extra_roots)
+        location = _location(repo_root, None)
     except (WorktreeLocationError, OSError) as exc:
         return f"{REASON_ROOTS_UNRESOLVED}: {exc}"
+    roots = tuple(dict.fromkeys(_resolved(r) for r in location.discovery_roots)) + tuple(
+        _resolved(Path(r)) for r in extra_roots)
+    for claim in location.unusable_claims:  # its worktree is unknown; the file name carries the dispatch id
+        if target.name == f"dispatch-{claim.safe_id}" or _resolved(target).name == f"dispatch-{claim.safe_id}":
+            return f"{REASON_UNUSABLE_CLAIM}: claim {claim.file} is unusable ({claim.reason}); worktree kept"
     real = _resolved(target)
     if not any(root in real.parents for root in roots):
         return f"{REASON_OUTSIDE_ROOTS}: {real} is not below {', '.join(map(str, roots))}"

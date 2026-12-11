@@ -33,9 +33,22 @@ class WorktreeLocationError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class UnusableClaim:
+    """A claim file that names no worktree: its file stem is the dispatch id it protects (SV-3d)."""
+
+    file: Path
+    reason: str
+
+    @property
+    def safe_id(self) -> str:
+        return self.file.name[: -len(".json")]
+
+
+@dataclass(frozen=True)
 class WorktreeLocation:
     create_root: Path
     discovery_roots: Tuple[Path, ...]
+    unusable_claims: Tuple[UnusableClaim, ...] = ()
 
 
 def default_worktree_root(repo_root: Path) -> Path:
@@ -119,33 +132,45 @@ def _exists(path: Path) -> bool:
     return True
 
 
-def _claimed_worktrees(repo_root: Path) -> "list[Path]":
-    """The worktrees named by the project's claim registry.
+def _read_claim_worktree(path: Path) -> "Path | str | None":
+    """The worktree a claim file names; a ``str`` is why the file is unusable; None when released."""
+    try:
+        claim = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None  # released between the listing and the read
+    except (OSError, ValueError) as exc:  # ValueError covers bad JSON and undecodable bytes
+        return f"unreadable: {exc}"
+    recorded = claim.get("worktree_path") if isinstance(claim, dict) else None
+    if not isinstance(recorded, str) or not os.path.isabs(recorded):
+        return "names no absolute worktree_path"
+    return Path(recorded)
 
-    A missing registry holds no claim; an unlistable registry or an unusable claim raises.
+
+def _claimed_worktrees(repo_root: Path) -> "tuple[list[Path], list[UnusableClaim]]":
+    """The worktrees named by the project's claim registry, and the claim files that name none.
+
+    A missing registry holds no claim; an unlistable registry raises. One unusable claim file
+    (empty, truncated, not an object, no absolute path) is returned, never raised: it must not
+    stop discovery for the project (SV-3d, OI-3335).
     """
     from dispatch_worktree_isolation import _claim_dir  # deferred: it imports this module
 
-    claimed = []
+    claimed: "list[Path]" = []
+    unusable: "list[UnusableClaim]" = []
     try:
         registry = _claim_dir(Path(repo_root))
         names = sorted(os.listdir(registry)) if _exists(registry) else []
-        for name in names:
-            if not name.endswith(".json"):
-                continue
-            try:
-                claim = json.loads((registry / name).read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                continue  # released between the listing and the read
-            except ValueError as exc:
-                raise ValueError(f"claim {registry / name}: {exc}") from exc
-            recorded = claim.get("worktree_path") if isinstance(claim, dict) else None
-            if not isinstance(recorded, str) or not os.path.isabs(recorded):
-                raise ValueError(f"claim {registry / name} names no absolute worktree_path")
-            claimed.append(Path(recorded))
     except (OSError, ValueError, RuntimeError) as exc:
         raise WorktreeLocationError(REASON_UNREADABLE, f"worktree claims of {repo_root}: {exc}") from exc
-    return claimed
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        outcome = _read_claim_worktree(registry / name)
+        if isinstance(outcome, str):
+            unusable.append(UnusableClaim(registry / name, outcome))
+        elif outcome is not None:
+            claimed.append(outcome)
+    return claimed, unusable
 
 
 def _refuse_root_over_checkout(worktree: Path, main_checkout: Path) -> None:
@@ -162,7 +187,8 @@ def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocat
     """Resolve create_root and discovery_roots; raises WorktreeLocationError on refusal.
 
     discovery_roots is the create root, the repo default when it exists, and every other root that
-    still holds a registered worktree or a claim (ADR-101 decision 3). Such an other root that is or
+    still holds a registered worktree or a claim (ADR-101 decision 3). An unusable claim file does not
+    stop this; it is listed in ``unusable_claims``. Such an other root that is or
     contains the main checkout refuses: everything beside the repo would count as a worktree.
     """
     create = _configured_create_root(project_id, repo_root)
@@ -173,13 +199,14 @@ def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocat
         seen.add(default.resolve())
         roots.append(default)
     main_checkout, registered = _registered_worktrees(repo_root)
-    for worktree in registered + _claimed_worktrees(repo_root):
+    claimed, unusable = _claimed_worktrees(repo_root)
+    for worktree in registered + claimed:
         candidate = worktree.parent
         if candidate.resolve() not in seen:
             _refuse_root_over_checkout(worktree, main_checkout)
             seen.add(candidate.resolve())
             roots.append(candidate)
-    return WorktreeLocation(create_root=create, discovery_roots=tuple(roots))
+    return WorktreeLocation(create_root=create, discovery_roots=tuple(roots), unusable_claims=tuple(unusable))
 
 
 def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
