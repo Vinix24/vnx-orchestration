@@ -51,7 +51,6 @@ FILE_SIZE_ALLOWLIST: Dict[str, str] = {
     "scripts/commands/start": "grandfathered shell monolith; start command",
     "scripts/dispatcher_minimal": "grandfathered shell monolith; dispatcher",
     "scripts/generate_t0_brief": "grandfathered shell monolith; T0 brief generator",
-    "scripts/smart_tap_json_translator": "grandfathered shell monolith; smart-tap translator",
     "dashboard/api_intelligence": "grandfathered monolith; dashboard intelligence API",
     "dashboard/api_operator": "grandfathered monolith; dashboard operator API",
 }

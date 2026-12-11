@@ -1008,7 +1008,7 @@ cmd_init_db() {
 
 # ── Comprehensive orchestration process cleanup ───────────────────────
 # Kills ALL VNX orchestration processes for this project. Previous
-# versions only killed smart_tap and dispatcher, causing duplicate
+# versions only killed the manager-block translator and dispatcher, causing duplicate
 # receipt_processors, supervisors, and orphan fswatches that steal
 # filesystem events from each other → receipts never delivered to T0.
 vnx_kill_all_orchestration() {
@@ -1031,7 +1031,6 @@ vnx_kill_all_orchestration() {
     # Kill each known orchestration process by its script name
     local fp
     for fp in \
-      "smart_tap_json_translator.sh" \
       "dispatcher_minimal.sh" \
       "receipt_processor.sh" \
       "vnx_supervisor_simple.sh" \

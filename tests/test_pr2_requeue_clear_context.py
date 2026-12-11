@@ -2,7 +2,6 @@
 """
 Tests for PR-2 scope items:
   1. ClearContext default → false
-  2. Smart-tap reject heuristic hardening (Shell cwd was reset not blocking)
   3. Blocked-dispatch structured NDJSON audit
   4. Requeueable vs non-requeueable classification
   5. Duplicate delivery audit event
@@ -61,63 +60,6 @@ class TestClearContextDefault(unittest.TestCase):
         """Explicit ClearContext: false must return 'false'."""
         value = self._run_metadata_helper("ClearContext: FALSE\n")
         self.assertEqual(value, "false")
-
-
-# ---------------------------------------------------------------------------
-# 2. Smart-tap reject heuristic: 'Shell cwd was reset' must NOT reject real blocks
-# ---------------------------------------------------------------------------
-
-class TestSmartTapShellCwdNoise(unittest.TestCase):
-    """'Shell cwd was reset' in block content must not trigger reject."""
-
-    SMART_TAP = SCRIPTS_DIR / "smart_tap_json_translator.sh"
-
-    def _run_reject_check(self, block_content: str) -> tuple[int, str, str]:
-        """Run the validation logic inline using bash sourcing."""
-        cmd = [
-            "bash", "-c",
-            f'source "{self.SMART_TAP}" && '
-            f'if _vnx_validate_manager_block "$BLOCK"; then echo VALID; else echo REJECTED; fi',
-        ]
-        env = {**os.environ, "BLOCK": block_content}
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=10)
-        return result.returncode, result.stdout.strip(), result.stderr.strip()
-
-    def test_shell_cwd_reset_noise_does_not_reject_valid_block(self):
-        """'Shell cwd was reset' must not match the reject pattern (benign tool noise)."""
-        valid_block = (
-            "[[TARGET:B]]\n"
-            "Role: backend-developer\n"
-            "Dispatch-ID: 20260401-070200-test\n"
-            "Track: B\n"
-            "Shell cwd was reset to /tmp/some/path\n"
-            "Gate: gate_test\n"
-        )
-        # Test the actual pattern used in smart_tap after the fix (no Shell cwd was reset)
-        cmd = [
-            "bash", "-c",
-            r"""echo "$BLOCK" | grep -qE '(Cogitated for|^❯ |^> ja )' && echo REJECTED || echo VALID""",
-        ]
-        env = {**os.environ, "BLOCK": valid_block}
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=10)
-        self.assertEqual(result.stdout.strip(), "VALID",
-            "Shell cwd was reset must not match the reject pattern")
-
-    def test_t0_conversation_output_still_rejected(self):
-        """Blocks with 'Cogitated for' or '❯ ' prompt still trigger reject."""
-        noisy_block = (
-            "[[TARGET:B]]\n"
-            "Cogitated for 3.5 seconds\n"
-            "Role: backend-developer\n"
-        )
-        cmd = [
-            "bash", "-c",
-            f'echo "$BLOCK" | grep -qE \'(Cogitated for|^❯ |^> ja )\' && echo REJECTED || echo VALID',
-        ]
-        env = {**os.environ, "BLOCK": noisy_block}
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=10)
-        self.assertEqual(result.stdout.strip(), "REJECTED",
-            "'Cogitated for' must still trigger reject pattern")
 
 
 # ---------------------------------------------------------------------------

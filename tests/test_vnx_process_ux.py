@@ -393,7 +393,7 @@ class TestManagedProcesses:
     def test_known_processes(self):
         assert "dispatcher" in MANAGED_PROCESSES
         assert "receipt_processor" in MANAGED_PROCESSES
-        assert "smart_tap" in MANAGED_PROCESSES
+        assert "smart_tap" not in MANAGED_PROCESSES
 
     def test_all_scripts_have_extension(self):
         for name, script in MANAGED_PROCESSES.items():

@@ -28,7 +28,6 @@ cat > "$DASHBOARD_FILE" << EOF
 {
     "timestamp": "$TIMESTAMP",
     "processes": {
-        "smart_tap": $(check_process "smart_tap_json_translator"),
         "dispatcher": $(check_process "dispatcher_minimal"),
         "queue_watcher": $(check_process "queue_popup_watcher"),
         "receipt_processor": $(check_process "receipt_processor"),

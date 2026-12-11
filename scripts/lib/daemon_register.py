@@ -111,7 +111,6 @@ def _row(
 # documents what the supervisor starts); only the liveness expectation drops them.
 _REGISTER: Tuple[DaemonSpec, ...] = (
     _row("dispatcher", "dispatcher_minimal.sh", expected=False),
-    _row("smart_tap", "smart_tap_json_translator.sh", expected=False),
     _row("receipt_processor", "receipt_processor.sh"),
     _row("heartbeat_ack_monitor", "heartbeat_ack_monitor.py", expected=False),
     _row("queue_watcher", "queue_popup_watcher.sh", "queue_auto_accept.sh", conditional=True, expected=False),

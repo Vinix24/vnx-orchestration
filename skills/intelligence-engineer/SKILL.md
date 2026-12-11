@@ -236,7 +236,7 @@ More queries in `references/intelligence-injection.md`.
 ## Companion Skills
 
 - For SQLite mechanics, multi-tenant patterns, migration safety: `database-engineer` covers the generic side. This skill is the VNX-specific layer on top.
-- For dispatcher / receipt processor / smart-tap operational work: `vnx-manager` is the right specialist.
+- For dispatcher / receipt processor operational work: `vnx-manager` is the right specialist.
 - For T0 orchestration and dispatch routing decisions: `t0-orchestrator` (this skill is consulted by T0 when the work is intelligence/state DB heavy).
 
 ## Inheritance from backend-developer
