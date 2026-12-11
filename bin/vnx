@@ -592,7 +592,6 @@ VNX_T0_SKIP_PERMISSIONS=0
 VNX_T1_SKIP_PERMISSIONS=1
 VNX_T2_SKIP_PERMISSIONS=1
 VNX_T3_SKIP_PERMISSIONS=1
-VNX_QUEUE_POPUP_ENABLED=0
 ENV
   fi
 
@@ -608,7 +607,6 @@ VNX_T0_SKIP_PERMISSIONS=0
 VNX_T1_SKIP_PERMISSIONS=0
 VNX_T2_SKIP_PERMISSIONS=0
 VNX_T3_SKIP_PERMISSIONS=0
-VNX_QUEUE_POPUP_ENABLED=0
 ENV
   fi
 
@@ -624,14 +622,13 @@ VNX_T0_SKIP_PERMISSIONS=0
 VNX_T1_SKIP_PERMISSIONS=1
 VNX_T2_SKIP_PERMISSIONS=1
 VNX_T3_SKIP_PERMISSIONS=0
-VNX_QUEUE_POPUP_ENABLED=0
 ENV
   fi
 }
 
 # ── Interactive Startup Menu ─────────────────────────────────────────────────
 # Presents saved presets and custom per-terminal configuration.
-# Sets VNX_T{0..3}_PROVIDER, VNX_T{0..3}_SKIP_PERMISSIONS, VNX_QUEUE_POPUP_ENABLED.
+# Sets VNX_T{0..3}_PROVIDER and VNX_T{0..3}_SKIP_PERMISSIONS.
 # Returns 0 on success, 1 on abort.
 _interactive_startup_menu() {
   local presets_dir="$1"
@@ -784,12 +781,6 @@ _custom_terminal_config() {
   local sp3; read -r sp3
   [ "$sp3" = "y" ] || [ "$sp3" = "Y" ] && export VNX_T3_SKIP_PERMISSIONS=1 || export VNX_T3_SKIP_PERMISSIONS=0
 
-  echo ""
-  echo "  Queue Popup"
-  echo "  ───────────"
-  printf "  Enable queue popup watcher? [Y/n] → "
-  local qp; read -r qp
-  [ "$qp" = "n" ] || [ "$qp" = "N" ] && export VNX_QUEUE_POPUP_ENABLED=0 || export VNX_QUEUE_POPUP_ENABLED=1
 
   echo ""
   printf "  Save as preset? [name/N] → "
@@ -809,7 +800,6 @@ VNX_T0_SKIP_PERMISSIONS=${VNX_T0_SKIP_PERMISSIONS}
 VNX_T1_SKIP_PERMISSIONS=${VNX_T1_SKIP_PERMISSIONS}
 VNX_T2_SKIP_PERMISSIONS=${VNX_T2_SKIP_PERMISSIONS}
 VNX_T3_SKIP_PERMISSIONS=${VNX_T3_SKIP_PERMISSIONS}
-VNX_QUEUE_POPUP_ENABLED=${VNX_QUEUE_POPUP_ENABLED}
 ENV
     log "Preset saved: $preset_file"
     _update_last_used "$presets_dir" "$preset_file"
@@ -827,7 +817,6 @@ VNX_T0_SKIP_PERMISSIONS=${VNX_T0_SKIP_PERMISSIONS}
 VNX_T1_SKIP_PERMISSIONS=${VNX_T1_SKIP_PERMISSIONS}
 VNX_T2_SKIP_PERMISSIONS=${VNX_T2_SKIP_PERMISSIONS}
 VNX_T3_SKIP_PERMISSIONS=${VNX_T3_SKIP_PERMISSIONS}
-VNX_QUEUE_POPUP_ENABLED=${VNX_QUEUE_POPUP_ENABLED}
 ENV
     _update_last_used "$presets_dir" "$tmp_file"
   fi
@@ -1040,7 +1029,6 @@ vnx_kill_all_orchestration() {
       "heartbeat_ack_monitor.py" \
       "dispatch_ack_watcher.sh" \
       "generate_t0_brief.sh" \
-      "queue_popup_watcher.sh" \
       "receipt_notifier.sh" \
       "recommendations_engine_daemon.sh" \
       "gather_intelligence.py" \

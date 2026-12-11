@@ -43,7 +43,6 @@ MANAGED_PROCESSES = {
     "dispatcher": "dispatcher_minimal.sh",
     "receipt_processor": "receipt_processor.sh",
     "heartbeat_ack_monitor": "heartbeat_ack_monitor.py",
-    "queue_watcher": "queue_popup_watcher.sh",
     "dashboard": "generate_valid_dashboard.sh",
     "state_manager": "unified_state_manager.py",
     "intelligence_daemon": "intelligence_daemon.py",

@@ -1,12 +1,11 @@
 """Terminal start configuration (config-een-oppervlak PR-3): registry keys and the delete defaults.
 
-Stored provider/model pairs win through the worker registry. Queue popup keeps
-its config reader; non-worker deleted names keep their old constant defaults.
+Stored provider/model pairs win through the worker registry; non-worker deleted
+names keep their old constant defaults.
 """
 from __future__ import annotations
 
 import os
-import re
 import sqlite3
 import subprocess
 import sys
@@ -24,7 +23,7 @@ import vnx_paths  # noqa: E402
 from vnx_start_runtime import PROVIDER_CLAUDE, StartConfig
 
 PID = "vnx-dev"
-KEYS = ("VNX_T1_PROVIDER", "VNX_T2_PROVIDER", "VNX_T3_PROVIDER", "VNX_QUEUE_POPUP_ENABLED")
+KEYS = ("VNX_T1_PROVIDER", "VNX_T2_PROVIDER", "VNX_T3_PROVIDER", "VNX_AUTO_REPORT")
 
 
 @pytest.fixture(autouse=True)
@@ -67,21 +66,11 @@ def test_stored_provider_beats_env(tmp_path, monkeypatch):
 
 
 def test_unset_providers_keep_the_start_defaults(tmp_path, monkeypatch):
-    _store(tmp_path, monkeypatch, VNX_QUEUE_POPUP_ENABLED="1")
+    _store(tmp_path, monkeypatch, VNX_AUTO_REPORT="1")
     terminals = StartConfig.from_env().terminals
     assert terminals["T1"].provider == PROVIDER_CLAUDE
     assert terminals["T2"].provider == PROVIDER_CLAUDE
     assert terminals["T3"].provider == PROVIDER_CLAUDE
-
-
-def test_stored_queue_popup_wins_without_env(tmp_path, monkeypatch):
-    _store(tmp_path, monkeypatch, VNX_QUEUE_POPUP_ENABLED="0")
-    assert StartConfig.from_env().queue_popup_enabled is False
-
-
-def test_queue_popup_defaults_on(tmp_path, monkeypatch):
-    _store(tmp_path, monkeypatch, VNX_T1_PROVIDER="codex_cli")
-    assert StartConfig.from_env().queue_popup_enabled is True
 
 
 def test_worker_model_env_is_restored_by_registry(monkeypatch):
@@ -93,50 +82,6 @@ def test_worker_model_env_is_restored_by_registry(monkeypatch):
     assert cfg.terminals["T0"].model == "default" and cfg.terminals["T0"].extra_flags == ""
     assert cfg.terminals["T1"].model == "opus"
     assert cfg.gemini_model == "gemini-2.5-pro"
-
-
-# ── bash: the supervisor reads through `vnx config get --raw` and stops loudly ──────────────
-
-def _supervisor_fn() -> str:
-    text = (REPO / "scripts" / "vnx_supervisor_simple.sh").read_text()
-    m = re.search(r"^load_queue_popup_enabled\(\) \{\n.*?^\}\n", text, re.S | re.M)
-    assert m, "load_queue_popup_enabled not found"
-    return m.group(0)
-
-
-def _run_fn(tmp_path, stub_body: str):
-    home = tmp_path / "home"
-    (home / "bin").mkdir(parents=True)
-    stub = home / "bin" / "vnx"
-    stub.write_text("#!/bin/bash\n" + stub_body + "\n")
-    stub.chmod(0o755)
-    script = (
-        'SUPERVISOR_QUEUE_POPUP=""\nlog() { echo "$*" >&2; }\n' + _supervisor_fn()
-        + 'load_queue_popup_enabled\necho "value=$SUPERVISOR_QUEUE_POPUP"\n'
-    )
-    env = {**os.environ, "VNX_HOME": str(home), "PATH": "/usr/bin:/bin"}
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
-
-
-def test_supervisor_reads_the_value_through_the_cli(tmp_path):
-    r = _run_fn(tmp_path, 'echo "$@" >&2; echo 0')
-    assert r.returncode == 0 and "value=0" in r.stdout
-    assert "config get --raw VNX_QUEUE_POPUP_ENABLED" in r.stderr
-
-
-@pytest.mark.parametrize("body", ["exit 3", "exit 2", "echo boom >&2; exit 127", "echo ''"])
-def test_supervisor_stops_naming_the_key_on_a_failed_or_empty_read(tmp_path, body):
-    r = _run_fn(tmp_path, body)
-    assert r.returncode == 1
-    assert "VNX_QUEUE_POPUP_ENABLED" in r.stderr
-    assert "value=" not in r.stdout
-
-
-@pytest.mark.parametrize("rel", ["scripts/commands/start.sh", "scripts/vnx_supervisor_simple.sh"])
-def test_bash_readers_use_the_fabric_binary_never_path(rel):
-    text = (REPO / rel).read_text()
-    assert '"$VNX_HOME/bin/vnx" config get --raw VNX_QUEUE_POPUP_ENABLED' in text
-    assert "${VNX_QUEUE_POPUP_ENABLED" not in text
 
 
 # ── T0 auto-compact window (dispatch fix-20261202-t0-autocompact-window) ───────────────────────

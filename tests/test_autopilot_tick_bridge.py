@@ -169,7 +169,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DB_DIR", str(data_dir / "database"))
     monkeypatch.setenv("VNX_PROJECT_ID", PROJECT_ID)
     monkeypatch.setenv("VNX_ROADMAP_AUTOPILOT", "1")
-    monkeypatch.setenv("VNX_QUEUE_POPUP_ENABLED", "0")
     monkeypatch.setattr(rm, "emit_governance_receipt", lambda *a, **k: None)
 
     plan_dir = project_root / "roadmap" / "features" / "feature-a"

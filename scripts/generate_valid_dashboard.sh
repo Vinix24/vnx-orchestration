@@ -359,7 +359,6 @@ SQL
 
 while true; do
     DISPATCHER=$(pgrep -f "dispatcher_minimal|dispatcher_v7_compilation" | head -1 || echo "")
-    QUEUE_WATCHER=$(pgrep -f queue_popup_watcher | head -1 || echo "")
     REPORT_WATCHER=$(pgrep -f report_watcher.sh | head -1 || echo "")
     RECEIPT_PROCESSOR=$(pgrep -f receipt_processor | head -1 || echo "")
     SUPERVISOR=$(pgrep -f "vnx_supervisor_simple" | head -1 || echo "")
@@ -398,7 +397,6 @@ while true; do
     "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
     "processes": {
         "dispatcher": {"pid": "${DISPATCHER:-0}", "running": $([ -n "$DISPATCHER" ] && echo "true" || echo "false")},
-        "queue_watcher": {"pid": "${QUEUE_WATCHER:-0}", "running": $([ -n "$QUEUE_WATCHER" ] && echo "true" || echo "false")},
         "report_watcher": {"pid": "${REPORT_WATCHER:-0}", "running": $([ -n "$REPORT_WATCHER" ] && echo "true" || echo "false")},
         "receipt_processor": {"pid": "${RECEIPT_PROCESSOR:-0}", "running": $([ -n "$RECEIPT_PROCESSOR" ] && echo "true" || echo "false")},
         "supervisor": {"pid": "${SUPERVISOR:-0}", "running": $([ -n "$SUPERVISOR" ] && echo "true" || echo "false")},

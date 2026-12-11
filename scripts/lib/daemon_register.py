@@ -68,11 +68,8 @@ class DaemonSpec:
     """One daemon row of the register.
 
     ``scripts`` carries every candidate script name for this daemon name —
-    normally one, but ``queue_watcher`` has two (the
-    ``VNX_QUEUE_POPUP_ENABLED`` branch selects between
-    ``queue_popup_watcher.sh`` and ``queue_auto_accept.sh``). Liveness
-    matching treats these as alternatives: the daemon is "running" if a
-    process matching ANY of its scripts is found.
+    normally one. Liveness matching treats several as alternatives: the
+    daemon is "running" if a process matching ANY of its scripts is found.
 
     ``expected`` is False for a daemon the supervisor still starts but whose
     absence is the normal state (see ``NOT_EXPECTED_DAEMONS``). ``line`` is the
@@ -113,7 +110,7 @@ _REGISTER: Tuple[DaemonSpec, ...] = (
     _row("dispatcher", "dispatcher_minimal.sh", expected=False),
     _row("receipt_processor", "receipt_processor.sh"),
     _row("heartbeat_ack_monitor", "heartbeat_ack_monitor.py", expected=False),
-    _row("queue_watcher", "queue_popup_watcher.sh", "queue_auto_accept.sh", conditional=True, expected=False),
+    _row("queue_watcher", "queue_auto_accept.sh", state=STATE_PARKED, expected=False),
     _row("dashboard", "generate_valid_dashboard.sh", expected=False),
     _row("state_manager", "unified_state_manager.py", expected=False),
     _row("intelligence_daemon", "intelligence_daemon.py", expected=False),

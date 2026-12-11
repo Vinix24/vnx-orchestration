@@ -43,7 +43,7 @@ def test_daemon_rows_cover_every_active_register_daemon():
     names = {row["name"] for row in rows}
     assert names == {
         "dispatcher", "receipt_processor", "heartbeat_ack_monitor",
-        "queue_watcher", "dashboard", "state_manager", "intelligence_daemon",
+        "dashboard", "state_manager", "intelligence_daemon",
         "recommendations_engine",
     }
 

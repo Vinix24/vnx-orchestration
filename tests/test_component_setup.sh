@@ -68,7 +68,6 @@ test_component "Smart tap script" "[ -f '$SCRIPTS_DIR/smart_tap_v2.sh' ]"
 test_component "Dispatcher script" "[ -f '$SCRIPTS_DIR/dispatcher_v4_clean.sh' ]"
 test_component "Gates controller" "[ -f '$SCRIPTS_DIR/gates_controller.sh' ]"
 test_component "Queue popup UI" "[ -f '$SCRIPTS_DIR/queue_ui_popup_fixed.py' ]"
-test_component "Queue watcher" "[ -f '$SCRIPTS_DIR/queue_popup_watcher.sh' ]"
 test_component "VNX launcher" "[ -f '$PROJECT_ROOT/VNX_HYBRID_FINAL.sh' ]"
 
 echo ""
@@ -152,14 +151,6 @@ if pgrep -f dispatcher_v4_clean.sh > /dev/null; then
     ((TESTS_PASSED++))
 else
     echo -e "${YELLOW}⚠ Dispatcher not running (start with VNX launcher)${NC}"
-    ((TESTS_FAILED++))
-fi
-
-if pgrep -f queue_popup_watcher.sh > /dev/null; then
-    echo -e "${GREEN}✓ Queue watcher is running${NC}"
-    ((TESTS_PASSED++))
-else
-    echo -e "${YELLOW}⚠ Queue watcher not running (start with VNX launcher)${NC}"
     ((TESTS_FAILED++))
 fi
 

@@ -193,20 +193,6 @@ cmd_start() {
   # Skip-permissions flags (from preset/custom config)
   local t0_skip="${VNX_T0_SKIP_PERMISSIONS:-0}"
 
-  # Queue popup toggle (from preset/custom config)
-  # Read through the one config surface (stored value > env > registry default), by this
-  # fabric's own binary and never PATH. A failed read stops the start naming the key.
-  local queue_popup_enabled
-  queue_popup_enabled="$("$VNX_HOME/bin/vnx" config get --raw VNX_QUEUE_POPUP_ENABLED)" || {
-    err "vnx config get --raw VNX_QUEUE_POPUP_ENABLED failed; start stopped"
-    return 1
-  }
-  if [ -z "$queue_popup_enabled" ]; then
-    err "VNX_QUEUE_POPUP_ENABLED has no value; start stopped"
-    return 1
-  fi
-  export VNX_QUEUE_POPUP_ENABLED="$queue_popup_enabled"
-
   local t0_model="default"
   local t0_cmd=""
   local t0_provider_for_state="claude_code"
@@ -280,9 +266,8 @@ cmd_start() {
       # fix), a cwd-based filter matches nothing, the cd+relaunch below is
       # silently skipped, and the drift becomes permanent — every future
       # `vnx start` reports "re-heal complete" without ever sending a single
-      # keystroke. Exclude only the transient queue-popup window
-      # (queue_popup_watcher.sh: "VNX-Queue"), which self-destructs after use
-      # and can briefly coexist as a second window in this session.
+      # keystroke. Exclude only a "VNX-Queue" window: the retired queue popup
+      # opened it, and a session started before its removal can still hold one.
       local T0
       T0="$(tmux list-panes -t "$session_name" -F '#{window_name} #{pane_id}' 2>/dev/null \
         | awk '$1!="VNX-Queue" {print $2; exit}' || true)"
@@ -468,7 +453,6 @@ TSJSON
   if [ -n "$skip_summary" ]; then
     echo "Skip-permissions: ${skip_summary}"
   fi
-  [ "$queue_popup_enabled" = "0" ] && echo "Queue popup: disabled"
 
   echo ""
   echo "Controls:"
