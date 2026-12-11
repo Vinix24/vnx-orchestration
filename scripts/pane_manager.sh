@@ -22,7 +22,7 @@ unset _CACHE_SEED _CACHE_SUFFIX
 CACHE_TTL=300  # 5 minutes
 
 # Logging — namespaced to avoid collision with parent scripts that source this file.
-# Smart_tap, receipt_processor etc. define their own `log()` which writes to stdout;
+# receipt_processor etc. define their own `log()` which writes to stdout;
 # if we used a bare `log()` here, command substitution like $(get_pane_id_smart ...)
 # would capture our debug output together with the pane ID, corrupting it.
 _pm_log() {

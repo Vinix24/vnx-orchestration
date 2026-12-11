@@ -63,7 +63,6 @@ CLAUDE.local.md
 
 # Local runtime logs
 scripts/*.log
-scripts/smart_tap.log
 
 # Python runtime artifacts
 __pycache__/

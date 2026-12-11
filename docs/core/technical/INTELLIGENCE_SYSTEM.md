@@ -53,7 +53,7 @@ The VNX Intelligence System provides automated intelligence gathering for the VN
                      ▼
 ┌─────────────────────────────────────────────────────────┐
 │              Dispatcher V7 Compilation                  │
-│   • Receives manager blocks from smart_tap              │
+│   • Receives dispatches from the vnx dispatch door      │
 │   • Calls gather_intelligence.py for validation         │
 │   • Injects intelligence into dispatches                │
 └────────────────────┬────────────────────────────────────┘

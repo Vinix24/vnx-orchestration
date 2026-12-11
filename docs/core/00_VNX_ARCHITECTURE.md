@@ -124,8 +124,8 @@ T1-T3 are role labels, not persistent panes: each build-worker dispatch is an
 ephemeral CLI run in its own isolated worktree (see *Terminal
 Architecture* below; `scripts/lib/dispatch_envelope.py`, `_isolated_worktree`),
 routed through the single-entry dispatch door. The
-legacy Dispatcher/Smart Tap process pair still exists for markdown dispatches
-placed by hand (Core Components §1) but is not the primary route.
+legacy dispatcher process still exists for markdown dispatches placed by
+hand (Core Components §1) but is not the primary route.
 
 ---
 
@@ -652,14 +652,13 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 
 <!-- BEGIN GENERATED: supervised-components -->
 - Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:113`
-- Smart Tap (JSON/Markdown auto-translation). — `smart_tap_json_translator.sh` — `scripts/lib/daemon_register.py:114`
-- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:115`
-- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/lib/daemon_register.py:116`
-- Queue Watcher (dispatch review popup; falls back to auto-accept when VNX_QUEUE_POPUP_ENABLED=0). — `queue_popup_watcher.sh` or `queue_auto_accept.sh` (conditional) — `scripts/lib/daemon_register.py:117`
-- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:118`
-- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:119`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:120`
-- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:121`
+- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:114`
+- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/lib/daemon_register.py:115`
+- Queue Watcher (dispatch review popup; falls back to auto-accept when VNX_QUEUE_POPUP_ENABLED=0). — `queue_popup_watcher.sh` or `queue_auto_accept.sh` (conditional) — `scripts/lib/daemon_register.py:116`
+- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:117`
+- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:118`
+- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:119`
+- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:120`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)

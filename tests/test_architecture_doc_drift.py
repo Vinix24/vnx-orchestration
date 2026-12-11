@@ -5,8 +5,8 @@ scripts/generate_architecture_doc.py (D6a).
 docs/core/00_VNX_ARCHITECTURE.md used to hand-list 15 "Active Components".
 Two measured drift examples this dispatch fixes: "Smart Tap V7" / "Unified
 State Manager V2" named launcher-era aliases start_all() no longer runs
-(smart_tap_json_translator.sh / unified_state_manager.py -- no v7/v2 in
-either filename), and "Worker Intelligence Injection" claimed a hook that
+(unified_state_manager.py carries no v2 in its filename), and "Worker
+Intelligence Injection" claimed a hook that
 .claude/settings.json never wires. These tests pin: the generated daemon
 table is sourced from the explicit daemon register (daemon_register.read_daemon_register) with no stale aliases; the generated hooks table is sourced from
 .claude/settings.json and correctly excludes the unwired script; a daemon
@@ -42,7 +42,7 @@ def test_daemon_rows_cover_every_active_register_daemon():
     rows = ac.build_daemon_rows()
     names = {row["name"] for row in rows}
     assert names == {
-        "dispatcher", "smart_tap", "receipt_processor", "heartbeat_ack_monitor",
+        "dispatcher", "receipt_processor", "heartbeat_ack_monitor",
         "queue_watcher", "dashboard", "state_manager", "intelligence_daemon",
         "recommendations_engine",
     }
@@ -57,11 +57,10 @@ def test_daemon_rows_carry_a_register_citation_line():
 def test_rendered_daemon_md_has_no_stale_v7_v2_aliases():
     """Regression: the old doc's "Smart Tap V7" / "Unified State Manager V2"
     named scripts the register does not list. The real scripts carry no
-    version suffix (smart_tap_json_translator.sh, unified_state_manager.py)."""
+    version suffix (unified_state_manager.py)."""
     rendered = ac.render_daemon_md(ac.build_daemon_rows())
     assert "V7" not in rendered
     assert "V2" not in rendered
-    assert "smart_tap_json_translator.sh" in rendered
     assert "unified_state_manager.py" in rendered
 
 

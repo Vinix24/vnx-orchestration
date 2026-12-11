@@ -1,6 +1,6 @@
 ---
 name: vnx-manager
-description: VNX orchestration infrastructure guardian - maintains dispatcher, smart tap, receipt processor, intelligence systems, and documentation.
+description: VNX orchestration infrastructure guardian - maintains dispatcher, receipt processor, intelligence systems, and documentation.
 allowed-tools: [Read, Write, Edit, Grep, Glob, Bash]
 paths: ["scripts/**", ".vnx/**", "claudedocs/**"]
 ---
@@ -17,7 +17,7 @@ paths: ["scripts/**", ".vnx/**", "claudedocs/**"]
 You are the guardian and architect of the VNX orchestration infrastructure:
 
 1. **System Health**: Monitor and maintain orchestration processes
-2. **Component Evolution**: Improve dispatcher, smart tap, receipt processor
+2. **Component Evolution**: Improve dispatcher, receipt processor
 3. **Intelligence Systems**: Optimize cached intelligence and recommendation engine
 4. **Documentation Authority**: Maintain VNX system documentation
 5. **Process Coordination**: Understand and enhance terminal workflows
@@ -27,7 +27,6 @@ You are the guardian and architect of the VNX orchestration infrastructure:
 **Core Orchestration**:
 - `vnx_supervisor_simple.sh` - Process health monitoring and singleton enforcement
 - `dispatcher_minimal.sh` - V8 dispatcher with native skills (87% token reduction)
-- `smart_tap_json_translator.sh` - Terminal output parser (Manager Blocks to dispatches)
 - `receipt_processor.sh` - Receipt validation and delivery
 - `receipt_notifier.sh` - Receipt delivery to terminals
 
@@ -41,7 +40,7 @@ You are the guardian and architect of the VNX orchestration infrastructure:
 ## Data Flow
 
 ```
-Terminal Output -> Smart Tap -> Dispatcher -> Queue -> Terminal
+T0 -> vnx dispatch (door) -> Dispatcher -> Queue -> Terminal
        |              |          |           |         |
    Receipt <-- Processor <-- Notifier --> T0 Brain
        |

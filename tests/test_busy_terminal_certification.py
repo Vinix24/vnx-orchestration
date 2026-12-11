@@ -689,46 +689,6 @@ _classify_blocked_dispatch "{reason}"
 
 
 # ===========================================================================
-# C-8: Smart-tap hardening — benign noise does not block real dispatches
-# ===========================================================================
-
-class TestC8SmartTapHardening(unittest.TestCase):
-    """Smart-tap reject heuristics must not block valid manager blocks
-    due to benign tool noise like 'Shell cwd was reset'."""
-
-    def test_shell_cwd_reset_does_not_reject(self):
-        """'Shell cwd was reset' is benign tool noise, not a reject pattern."""
-        valid_block = (
-            "[[TARGET:C]]\n"
-            "Role: quality-engineer\n"
-            "Track: C\n"
-            "Shell cwd was reset to /tmp/path\n"
-            "Gate: gate_test\n"
-            "Instructions:\n"
-            "Do the thing.\n"
-        )
-        cmd = [
-            "bash", "-c",
-            r'echo "$BLOCK" | grep -qE "(Cogitated for|^❯ |^> ja )" && echo REJECTED || echo VALID',
-        ]
-        env = {**os.environ, "BLOCK": valid_block}
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=10)
-        self.assertEqual(result.stdout.strip(), "VALID",
-            "'Shell cwd was reset' must NOT trigger reject")
-
-    def test_cogitated_for_still_rejects(self):
-        """T0 conversation markers like 'Cogitated for' still reject."""
-        noisy_block = "[[TARGET:B]]\nCogitated for 3.5 seconds\nRole: dev\n"
-        cmd = [
-            "bash", "-c",
-            r'echo "$BLOCK" | grep -qE "(Cogitated for|^❯ |^> ja )" && echo REJECTED || echo VALID',
-        ]
-        env = {**os.environ, "BLOCK": noisy_block}
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=10)
-        self.assertEqual(result.stdout.strip(), "REJECTED")
-
-
-# ===========================================================================
 # C-9: Fail-closed on all error paths
 # ===========================================================================
 

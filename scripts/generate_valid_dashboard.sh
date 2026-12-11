@@ -358,7 +358,6 @@ SQL
 }
 
 while true; do
-    SMART_TAP=$(pgrep -f smart_tap_json_translator | head -1 || echo "")
     DISPATCHER=$(pgrep -f "dispatcher_minimal|dispatcher_v7_compilation" | head -1 || echo "")
     QUEUE_WATCHER=$(pgrep -f queue_popup_watcher | head -1 || echo "")
     REPORT_WATCHER=$(pgrep -f report_watcher.sh | head -1 || echo "")
@@ -398,7 +397,6 @@ while true; do
 {
     "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
     "processes": {
-        "smart_tap": {"pid": "${SMART_TAP:-0}", "running": $([ -n "$SMART_TAP" ] && echo "true" || echo "false")},
         "dispatcher": {"pid": "${DISPATCHER:-0}", "running": $([ -n "$DISPATCHER" ] && echo "true" || echo "false")},
         "queue_watcher": {"pid": "${QUEUE_WATCHER:-0}", "running": $([ -n "$QUEUE_WATCHER" ] && echo "true" || echo "false")},
         "report_watcher": {"pid": "${REPORT_WATCHER:-0}", "running": $([ -n "$REPORT_WATCHER" ] && echo "true" || echo "false")},

@@ -17,7 +17,7 @@ Brief overview of VNX system work completed (2-3 sentences)
 - [tag1, tag2, tag3]  # Use specific, compound tags (e.g., dispatch-routing, receipt-processing, quality-gate). Avoid general-only tags.
 
 ### Implementation
-- Components modified (dispatcher, smart tap, receipt processor, intelligence)
+- Components modified (dispatcher, receipt processor, intelligence)
 - Configuration changes
 - Script updates
 

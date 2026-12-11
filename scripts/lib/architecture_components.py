@@ -7,8 +7,7 @@ The old doc hand-listed 15 "Active Components", carrying a stale
 ``Last Updated`` stamp. Two measured examples of the drift this caused:
 ``Smart Tap V7`` / ``Unified State Manager V2`` named launcher-era aliases
 that no longer match the scripts ``start_all()`` actually runs
-(``smart_tap_json_translator.sh`` / ``unified_state_manager.py`` -- no "v7"
-or "v2" in either filename), and "Worker Intelligence Injection" claimed a
+(``unified_state_manager.py`` carries no "v2" in its filename), and "Worker Intelligence Injection" claimed a
 hook (``userpromptsubmit_worker_intelligence_inject.sh``) that
 ``.claude/settings.json`` never wires -- its only other reference in the
 tree is its own test.
@@ -52,7 +51,6 @@ SETTINGS_RELATIVE_PATH = ".claude/settings.json"
 # candidate scripts (VNX_QUEUE_POPUP_ENABLED branch) share one description.
 DAEMON_DESCRIPTIONS: Dict[str, str] = {
     "dispatcher": "Dispatcher (native skills, multi-provider dispatch).",
-    "smart_tap": "Smart Tap (JSON/Markdown auto-translation).",
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
     "heartbeat_ack_monitor": "Heartbeat ACK Monitor (ACK processing + timeout tracking).",
     "queue_watcher": (

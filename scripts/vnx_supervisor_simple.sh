@@ -217,9 +217,7 @@ start_all() {
     # Note: Deprecated scripts moved to archive/legacy_scripts_2026-02-11/scripts/archived_phase1b/
     # - dispatcher_v7_compilation.sh (Phase 1B: replaced by V8 native skills)
     # - dispatcher_v6_ack_timeout.sh replaced by v7
-    # - smart_tap_with_editor_multi.sh replaced by v7
     # - unified_state_manager.py replaced by v2
-    start_process "smart_tap" "smart_tap_json_translator.sh"
     start_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
     # ack_dispatcher_v2 is deprecated - dispatcher_minimal handles all dispatching
@@ -247,7 +245,6 @@ stop_all() {
 
     stop_process "dispatcher" "dispatcher_minimal.sh"
     # Using V8 - native skills with instruction-only dispatch (Phase 1B)
-    stop_process "smart_tap" "smart_tap_json_translator.sh"
     stop_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
     # ack_dispatcher_v2 is deprecated
@@ -268,7 +265,7 @@ status() {
     echo -e "${BLUE}            VNX Process Status Report                   ${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════════${NC}\n"
 
-    for name in dispatcher smart_tap "$RECEIPT_SERVICE_NAME" heartbeat_ack_monitor queue_watcher dashboard state_manager intelligence_daemon recommendations_engine; do
+    for name in dispatcher "$RECEIPT_SERVICE_NAME" heartbeat_ack_monitor queue_watcher dashboard state_manager intelligence_daemon recommendations_engine; do
         printf "%-25s: " "$name"
         if is_process_running "$name"; then
             local pid=$(cat "$PID_DIR/${name}.pid")
@@ -283,7 +280,7 @@ status() {
     # Check for duplicates
     echo "Checking for duplicate processes..."
     local has_duplicates=false
-    for script in dispatcher_minimal smart_tap receipt_processor queue_popup generate_valid_dashboard unified_state_manager report_watcher recommendations_engine_daemon; do
+    for script in dispatcher_minimal receipt_processor queue_popup generate_valid_dashboard unified_state_manager report_watcher recommendations_engine_daemon; do
         local count=$(pgrep -fc "$script" 2>/dev/null || echo "0")
         if [ "$count" -gt 1 ]; then
             echo -e "${RED}⚠️  WARNING: $script has $count instances running!${NC}"
@@ -360,7 +357,7 @@ monitor() {
         fi
         receipt_item="${RECEIPT_SERVICE_NAME}:${RECEIPT_SCRIPT}"
         # Build process list (conditionally include queue_watcher)
-        local _monitor_items="dispatcher:dispatcher_minimal.sh smart_tap:smart_tap_json_translator.sh $receipt_item heartbeat_ack_monitor:heartbeat_ack_monitor.py"
+        local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item heartbeat_ack_monitor:heartbeat_ack_monitor.py"
         if [ "$SUPERVISOR_QUEUE_POPUP" != "0" ]; then
             _monitor_items="$_monitor_items queue_watcher:queue_popup_watcher.sh"
         fi
