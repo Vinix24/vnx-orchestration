@@ -1,5 +1,7 @@
 """secret_patterns: one fixture per ADR-075 decision-3 pattern (all values invented)."""
 
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -114,3 +116,39 @@ def test_every_token_in_every_value_context(tok, ctx):
     out = sp.mask(CONTEXTS[ctx].format(v=token + "/private-suffix"))
     assert "private-suffix" not in out and out.endswith(" run"), out
     assert all(token[i:i + 8] not in out for i in range(len(token) - 7)), out
+
+
+# A scan that backtracks quadratically needs far longer than the bound on these.
+LONG_RUNS = {
+    "word_run": '"a" * 200_000',
+    "keyword_run_without_value": '"KEY" * 70_000 + "= "',
+    "keyword_run_already_masked": '"KEY" * 70_000 + "=<secret>"',
+}
+
+
+@pytest.mark.parametrize("expr", list(LONG_RUNS.values()), ids=list(LONG_RUNS))
+def test_find_stays_fast_on_a_200kb_word_run(expr):
+    # A child process: the timeout can kill a regex that is still matching.
+    lib = Path(sp.__file__).parent
+    code = f"import sys; sys.path.insert(0, {str(lib)!r}); import secret_patterns as sp; sp.find({expr})"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=5)
+
+
+# secret_assignment before it was anchored: the reference for what it has to keep matching.
+UNANCHORED = re.compile(r"([\w-]*(?:KEY|TOKEN|SECRET|PASSWORD)[\w-]*=)(?!<secret>)(?=\S)", re.IGNORECASE)
+CORPUS = [
+    "API_KEY=value1", "export db-password=value2 go", "a=1 TOKEN=value3;SECRET=value4",
+    "API_KEY = value5", "TOKEN =value6", "TOKEN= value7",
+    'PASSWORD="two words"', "PASSWORD='two words'", 'x "MY_SECRET=value8" y',
+    "xxMYTOKENyy=value9", "monkeys=value10", "--api-key=value11", "$TOKEN=value12", "éKEY=value13",
+    "KEY.name=value14", "TOKEN==value15", "KEY=TOKEN=value16", "KEYKEY=<secret> TOKEN=value17",
+    "API_KEY=<secret>", "API_KEY=", "the password is value18", "SECRET", "name=value19", "",
+]
+
+
+@pytest.mark.parametrize("text", CORPUS + ["\n".join(CORPUS)])
+def test_anchored_secret_assignment_matches_what_the_unanchored_one_did(text):
+    new = next(p for p in sp.PATTERNS if p.name == "secret_assignment").regex
+    assert [(m.span(), m.group(1)) for m in new.finditer(text)] == [
+        (m.span(), m.group(1)) for m in UNANCHORED.finditer(text)
+    ]

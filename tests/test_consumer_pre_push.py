@@ -64,7 +64,7 @@ def test_consumer_red_stops_the_push_masked_everywhere_and_the_fix_publishes(env
         "tests/test_answer.py": (
             "from consumerpkg import answer\n\n\n"
             "def test_consumer_answer_is_42():\n"
-            f"    print('token', '{CANARY}')\n"
+            f"    print('token', 'ghp_' + '{CANARY[4:]}')\n"  # no literal: the lane refuses it
             "    assert answer() == 42\n"
         ),
     }, "consumer work")
