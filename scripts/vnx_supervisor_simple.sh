@@ -57,25 +57,8 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-SUPERVISOR_QUEUE_POPUP=""
-
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$SUPERVISOR_LOG" >&2
-}
-
-# VNX_QUEUE_POPUP_ENABLED through the one config surface (stored value > env > registry default),
-# by this fabric's own binary and never PATH; one process for the whole script. A failed read
-# stops the supervisor naming the key.
-load_queue_popup_enabled() {
-    [ -n "$SUPERVISOR_QUEUE_POPUP" ] && return 0
-    SUPERVISOR_QUEUE_POPUP="$("$VNX_HOME/bin/vnx" config get --raw VNX_QUEUE_POPUP_ENABLED)" || {
-        log "ERROR: vnx config get --raw VNX_QUEUE_POPUP_ENABLED failed; supervisor stopped"
-        exit 1
-    }
-    if [ -z "$SUPERVISOR_QUEUE_POPUP" ]; then
-        log "ERROR: VNX_QUEUE_POPUP_ENABLED has no value; supervisor stopped"
-        exit 1
-    fi
 }
 
 is_process_running() {
@@ -211,7 +194,6 @@ stop_process() {
 
 start_all() {
     log "Starting all VNX processes..."
-    load_queue_popup_enabled
 
     start_process "dispatcher" "dispatcher_minimal.sh"
     # Note: Deprecated scripts moved to archive/legacy_scripts_2026-02-11/scripts/archived_phase1b/
@@ -224,12 +206,6 @@ start_all() {
     # dispatch_ack_watcher is also deprecated - heartbeat_ack_monitor socket path is canonical ACK flow
     # start_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     start_process "heartbeat_ack_monitor" "heartbeat_ack_monitor.py"
-    if [ "$SUPERVISOR_QUEUE_POPUP" != "0" ]; then
-      start_process "queue_watcher" "queue_popup_watcher.sh"
-    else
-      log "Queue popup disabled — starting auto-accept watcher instead"
-      start_process "queue_watcher" "queue_auto_accept.sh"
-    fi
     start_process "dashboard" "generate_valid_dashboard.sh"
     start_process "state_manager" "unified_state_manager.py"
     start_process "intelligence_daemon" "intelligence_daemon.py"
@@ -250,7 +226,6 @@ stop_all() {
     # ack_dispatcher_v2 is deprecated
     # stop_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     stop_process "heartbeat_ack_monitor" "heartbeat_ack_monitor.py"
-    stop_process "queue_watcher" "queue_popup_watcher.sh"
     stop_process "dashboard" "generate_valid_dashboard.sh"
     stop_process "state_manager" "unified_state_manager.py"
     stop_process "intelligence_daemon" "intelligence_daemon.py"
@@ -265,7 +240,7 @@ status() {
     echo -e "${BLUE}            VNX Process Status Report                   ${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════════${NC}\n"
 
-    for name in dispatcher "$RECEIPT_SERVICE_NAME" heartbeat_ack_monitor queue_watcher dashboard state_manager intelligence_daemon recommendations_engine; do
+    for name in dispatcher "$RECEIPT_SERVICE_NAME" heartbeat_ack_monitor dashboard state_manager intelligence_daemon recommendations_engine; do
         printf "%-25s: " "$name"
         if is_process_running "$name"; then
             local pid=$(cat "$PID_DIR/${name}.pid")
@@ -280,7 +255,7 @@ status() {
     # Check for duplicates
     echo "Checking for duplicate processes..."
     local has_duplicates=false
-    for script in dispatcher_minimal receipt_processor queue_popup generate_valid_dashboard unified_state_manager report_watcher recommendations_engine_daemon; do
+    for script in dispatcher_minimal receipt_processor generate_valid_dashboard unified_state_manager report_watcher recommendations_engine_daemon; do
         local count=$(pgrep -fc "$script" 2>/dev/null || echo "0")
         if [ "$count" -gt 1 ]; then
             echo -e "${RED}⚠️  WARNING: $script has $count instances running!${NC}"
@@ -296,12 +271,9 @@ status() {
     
     # Dashboard info
     echo -e "${CYAN}Dashboard URL:${NC} http://localhost:8080"
-    echo -e "${CYAN}Queue UI:${NC} Press Ctrl+G in tmux or run:"
-    echo "  tmux display-popup -E '$SCRIPTS_DIR/queue_ui_enhanced.sh'"
 }
 
 monitor() {
-    load_queue_popup_enabled
     # Ensure singleton using mkdir (atomic on all UNIX systems, works on macOS)
     LOCK_DIR="$STATE_DIR/supervisor.lock"
 
@@ -356,11 +328,7 @@ monitor() {
                 log "WARNING: Log rotation check failed"
         fi
         receipt_item="${RECEIPT_SERVICE_NAME}:${RECEIPT_SCRIPT}"
-        # Build process list (conditionally include queue_watcher)
         local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item heartbeat_ack_monitor:heartbeat_ack_monitor.py"
-        if [ "$SUPERVISOR_QUEUE_POPUP" != "0" ]; then
-            _monitor_items="$_monitor_items queue_watcher:queue_popup_watcher.sh"
-        fi
         _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh state_manager:unified_state_manager.py intelligence_daemon:intelligence_daemon.py recommendations_engine:recommendations_engine_daemon.sh"
         # Check each process
         for item in $_monitor_items; do

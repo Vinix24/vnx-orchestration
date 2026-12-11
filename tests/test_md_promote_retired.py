@@ -186,8 +186,6 @@ def _promote_env(tmp_path: Path) -> dict:
             "VNX_STATE_DIR": str(data_dir / "state"),
             "VNX_DISPATCH_DIR": str(data_dir / "dispatches"),
             "VNX_HOME": str(PROJECT_ROOT),
-            # The auto-accept mode is what used to write straight into pending/.
-            "VNX_QUEUE_POPUP_ENABLED": "0",
         }
     )
     return env

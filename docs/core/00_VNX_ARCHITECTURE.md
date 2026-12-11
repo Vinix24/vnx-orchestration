@@ -651,14 +651,13 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 `python3 -c "import sys; sys.path.insert(0,'scripts/lib'); import daemon_register as d; print(d.measure_daemon_liveness())"`.
 
 <!-- BEGIN GENERATED: supervised-components -->
-- Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:113`
-- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:114`
-- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/lib/daemon_register.py:115`
-- Queue Watcher (dispatch review popup; falls back to auto-accept when VNX_QUEUE_POPUP_ENABLED=0). — `queue_popup_watcher.sh` or `queue_auto_accept.sh` (conditional) — `scripts/lib/daemon_register.py:116`
-- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:117`
-- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:118`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:119`
-- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:120`
+- Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:110`
+- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:111`
+- Heartbeat ACK Monitor (ACK processing + timeout tracking). — `heartbeat_ack_monitor.py` — `scripts/lib/daemon_register.py:112`
+- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:114`
+- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:115`
+- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:116`
+- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:117`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)

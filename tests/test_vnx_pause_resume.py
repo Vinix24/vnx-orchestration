@@ -396,7 +396,7 @@ touch "$(dirname "$0")/$(basename "$0" .sh).ran"
 exec sleep 30
 """
 _LEFT_ALONE = ("dispatcher_supervisor.sh", "dispatcher_minimal.sh",
-               "queue_popup_watcher.sh", "queue_auto_accept.sh")
+               "queue_auto_accept.sh")
 
 
 def _stub_home(tmp_path: Path) -> Path:

@@ -115,7 +115,6 @@ class StartConfig:
     terminals: Dict[str, TerminalConfig] = field(default_factory=dict)
     gemini_model: str = "gemini-2.5-pro"
     codex_model: str = "gpt-5.1-codex-mini"
-    queue_popup_enabled: bool = True
     preset_name: str = ""
     profile_name: str = ""
 
@@ -129,7 +128,6 @@ class StartConfig:
         gemini_model = "gemini-2.5-pro"
         codex_model = os.environ.get("VNX_CODEX_MODEL", "gpt-5.1-codex-mini")
         t0_flags = ""
-        queue_popup = config_runtime.get_bool("VNX_QUEUE_POPUP_ENABLED")
 
         terminals = {}
         for tid, role, track in [
@@ -164,7 +162,6 @@ class StartConfig:
             terminals=terminals,
             gemini_model=gemini_model,
             codex_model=codex_model,
-            queue_popup_enabled=queue_popup,
         )
 
 

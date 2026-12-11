@@ -11,7 +11,6 @@ Overall: **fail**
 | `dispatcher` | `dispatcher_minimal.sh` | no | absent | — |
 | `receipt_processor` | `receipt_processor.sh` | no | running | 2026-08-29T13:41:39.269185Z |
 | `heartbeat_ack_monitor` | `heartbeat_ack_monitor.py` | no | absent | — |
-| `queue_watcher` | `queue_popup_watcher.sh`, `queue_auto_accept.sh` | yes | absent | — |
 | `dashboard` | `generate_valid_dashboard.sh` | no | absent | — |
 | `state_manager` | `unified_state_manager.py` | no | absent | — |
 | `intelligence_daemon` | `intelligence_daemon.py` | no | absent | — |

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Queue Auto-Accept Watcher
-# Replaces queue_popup_watcher when VNX_QUEUE_POPUP_ENABLED=0
+# Started by hand only: no supervisor, start or resume path launches it.
 # Moves dispatches from queue/ → pending/ without user interaction
 
 set -euo pipefail

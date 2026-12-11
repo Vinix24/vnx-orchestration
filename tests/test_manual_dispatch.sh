@@ -112,15 +112,6 @@ check_extraction() {
 test_popup_ui() {
     echo -e "${BLUE}Testing Popup UI...${NC}"
     
-    # Check if popup watcher is running
-    if pgrep -f queue_popup_watcher.sh > /dev/null; then
-        echo -e "${GREEN}✓ Queue watcher is running${NC}"
-    else
-        echo -e "${YELLOW}⚠ Starting queue watcher...${NC}"
-        nohup "$SCRIPTS_DIR/queue_popup_watcher.sh" > /dev/null 2>&1 &
-        sleep 2
-    fi
-    
     # Check if popup should have opened
     if [ "$(count_files "$PENDING_DIR")" -gt 0 ]; then
         echo -e "${YELLOW}Popup should be visible now${NC}"

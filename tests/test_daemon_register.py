@@ -38,7 +38,7 @@ import project_root  # noqa: E402
 
 _EXPECTED_NAMES = {
     "dispatcher", "receipt_processor", "heartbeat_ack_monitor",
-    "queue_watcher", "dashboard", "state_manager", "intelligence_daemon",
+    "dashboard", "state_manager", "intelligence_daemon",
     "recommendations_engine",
 }
 
@@ -75,7 +75,7 @@ def project_with_supervisor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 class TestReadDaemonRegisterIsATable:
-    def test_default_register_is_the_eight_active_daemons(self) -> None:
+    def test_default_register_is_the_seven_active_daemons(self) -> None:
         reg = dr.read_daemon_register()
         assert {spec.name for spec in reg} == _EXPECTED_NAMES
         assert all(spec.state == "active" for spec in reg)
@@ -86,11 +86,11 @@ class TestReadDaemonRegisterIsATable:
 
     def test_register_survives_a_quote_style_change_in_the_supervisor(self, project_with_supervisor) -> None:
         project_with_supervisor(_BROKEN_QUOTES_SUPERVISOR)
-        assert len(dr.read_daemon_register()) == 8
+        assert len(dr.read_daemon_register()) == 7
 
     def test_register_survives_a_missing_supervisor(self, project_with_supervisor) -> None:
         project_with_supervisor()
-        assert len(dr.read_daemon_register()) == 8
+        assert len(dr.read_daemon_register()) == 7
 
     def test_liveness_does_not_depend_on_the_supervisor_script(self, project_with_supervisor) -> None:
         project_with_supervisor()
@@ -102,11 +102,13 @@ class TestReadDaemonRegisterIsATable:
         by_name = {spec.name: spec for spec in dr.read_daemon_register()}
         assert by_name["receipt_processor"].scripts == ("receipt_processor.sh",)
 
-    def test_conditional_row_carries_both_scripts(self) -> None:
+    def test_queue_watcher_row_is_parked_with_only_auto_accept(self) -> None:
+        parked = {spec.name: spec for spec in dr.read_daemon_register(("parked",))}
+        qw = parked["queue_watcher"]
+        assert qw.scripts == ("queue_auto_accept.sh",)
+        assert qw.conditional is False
+        assert qw.expected is False
         by_name = {spec.name: spec for spec in dr.read_daemon_register()}
-        qw = by_name["queue_watcher"]
-        assert set(qw.scripts) == {"queue_popup_watcher.sh", "queue_auto_accept.sh"}
-        assert qw.conditional is True
         assert by_name["dispatcher"].conditional is False
 
     def test_every_row_cites_its_own_line_in_the_table(self) -> None:
@@ -116,7 +118,7 @@ class TestReadDaemonRegisterIsATable:
             assert f'_row("{spec.name}"' in source[spec.line - 1], spec.name
 
     def test_not_expected_daemons_follow_the_table(self) -> None:
-        reg = dr.read_daemon_register()
+        reg = dr.read_daemon_register(("active", "parked"))
         assert dr.NOT_EXPECTED_DAEMONS == {s.name for s in reg if not s.expected}
         assert "receipt_processor" not in dr.NOT_EXPECTED_DAEMONS
 

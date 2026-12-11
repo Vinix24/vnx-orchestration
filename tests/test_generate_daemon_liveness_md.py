@@ -28,11 +28,11 @@ import generate_daemon_liveness_md as gen  # noqa: E402
 
 
 class TestRenderTable:
-    def test_render_includes_all_eight_daemons(self) -> None:
+    def test_render_includes_all_seven_active_daemons(self) -> None:
         table = gen.render_table()
         for name in (
             "dispatcher", "receipt_processor",
-            "heartbeat_ack_monitor", "queue_watcher", "dashboard",
+            "heartbeat_ack_monitor", "dashboard",
             "state_manager", "intelligence_daemon", "recommendations_engine",
         ):
             assert f"`{name}`" in table

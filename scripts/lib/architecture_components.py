@@ -47,16 +47,12 @@ SETTINGS_RELATIVE_PATH = ".claude/settings.json"
 
 # name (daemon_register.DaemonSpec.name) -> doc prose. Every active register daemon
 # must have exactly one entry; every entry must name a real daemon (see
-# build_daemon_rows). Names, not scripts, are the key: queue_watcher's two
-# candidate scripts (VNX_QUEUE_POPUP_ENABLED branch) share one description.
+# build_daemon_rows). Names, not scripts, are the key: a row with several
+# candidate scripts shares one description.
 DAEMON_DESCRIPTIONS: Dict[str, str] = {
     "dispatcher": "Dispatcher (native skills, multi-provider dispatch).",
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
     "heartbeat_ack_monitor": "Heartbeat ACK Monitor (ACK processing + timeout tracking).",
-    "queue_watcher": (
-        "Queue Watcher (dispatch review popup; falls back to auto-accept when "
-        "VNX_QUEUE_POPUP_ENABLED=0)."
-    ),
     "dashboard": "Dashboard Generator (real-time metrics -> dashboard_status.json).",
     "state_manager": "Unified State Manager (state consolidation, 5s cycle).",
     "intelligence_daemon": "Intelligence Daemon (real-time intelligence updates).",

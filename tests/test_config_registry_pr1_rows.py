@@ -32,7 +32,6 @@ ROWS = {
     "VNX_PROVENANCE_ENFORCEMENT": ("bool", "0", "project", None),
     "VNX_PROVENANCE_LEGACY_ACCEPTED": ("bool", "1", "project", None),
     "VNX_SLUG_ENFORCEMENT": ("bool", "0", "project", None),
-    "VNX_QUEUE_POPUP_ENABLED": ("bool", "1", "project", None),
     "VNX_T1_PROVIDER": ("string", "", "project", None),
     "VNX_T2_PROVIDER": ("string", "", "project", None),
     "VNX_T3_PROVIDER": ("string", "", "project", None),

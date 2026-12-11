@@ -197,9 +197,6 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_SLUG_ENFORCEMENT": _e(
         "VNX_SLUG_ENFORCEMENT", "bool", "0", "gate",
         "CI slug match: 0 warns, 1 blocks.", subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=False),
-    "VNX_QUEUE_POPUP_ENABLED": _e(
-        "VNX_QUEUE_POPUP_ENABLED", "bool", "1", "dispatch",
-        "Queue popup of the start and resume commands; 0 turns it off.", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
     "VNX_T1_PROVIDER": _e(
         "VNX_T1_PROVIDER", "string", "", "dispatch",
         "Provider of terminal T1 (layer 2 of the worker pair, ADR-091). Empty: this layer delivers "
