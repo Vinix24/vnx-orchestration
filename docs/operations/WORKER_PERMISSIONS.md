@@ -181,9 +181,9 @@ target). The deterministic rule:
 
 - a path that already carries a glob metacharacter (`*`, `?`, `[`) is a glob —
   returned verbatim;
-- a path whose final component has a file extension (`scripts/lib/foo.py`)
+- a path whose final component has a file extension (`scripts/lib/project_root.py`)
   names a FILE — returned verbatim, so it never opens up its neighbours
-  (`foo.py.bak` or the whole directory);
+  (`project_root.py.bak` or the whole directory);
 - a path without an extension (`tests`, `tests/`, `scripts/commands`) is
   directory-like: the path form alone cannot tell a directory from an
   extension-less file (e.g. `VERSION`), so BOTH readings are granted — the
@@ -192,7 +192,7 @@ target). The deterministic rule:
   blocking an extension-less file that shares the name.
 
 This repairs the pre-fix behaviour where declaring `tests` could not match
-`tests/test_x.py`.
+`tests/test_docs_index.py`.
 
 The typed `DispatchSpec.dispatch_paths` surface (`scripts/lib/dispatch_spec.py`,
 part of the single-entry dispatch door) has its own, independent `access`
