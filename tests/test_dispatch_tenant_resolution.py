@@ -1,8 +1,6 @@
 """AG-1f2: daemon and shell attribution requires an authoritative source."""
 import json
-import os
 from pathlib import Path
-import subprocess
 import sys
 
 import pytest
@@ -74,23 +72,3 @@ def test_python_resolution(site, source, tmp_path, monkeypatch, caplog):
     if site == "inbound_inbox":
         with get_connection(state) as conn:
             assert conn.execute("SELECT project_id FROM dispatches WHERE dispatch_id = ?", (result.dispatch_id,)).fetchone()[0] == "other"
-
-
-@pytest.mark.parametrize("source", ["missing", "empty", "env", "marker", "store", "explicit", "conflict", "invalid"])
-def test_shell_resolution(source, tmp_path):
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
-    if source in {"env", "conflict", "invalid", "empty", "explicit"}:
-        env["VNX_PROJECT_ID"] = {"env": "other", "conflict": "another", "invalid": "../other", "empty": "", "explicit": "another"}[source]
-    if source == "store":
-        env["VNX_DATA_DIR"] = str(tmp_path / ".vnx-data/other")
-    if source in {"marker", "conflict"}:
-        (tmp_path / ".vnx-project-id").write_text("other\n")
-    command = 'source "$1"; vnx_dispatch_resolve_project_id "$2"'
-    result = subprocess.run(["bash", "-c", command, "bash", str(ROOT / "scripts/lib/dispatch_project_guard.sh"), "other" if source == "explicit" else ""], cwd=tmp_path, env=env, capture_output=True, text=True)
-    if source in {"missing", "empty", "conflict", "invalid"}:
-        assert result.returncode != 0 and not result.stdout
-        assert "project_id_unresolved" in result.stderr
-        if source == "missing":
-            assert "vnx init" in result.stderr and "VNX_PROJECT_ID" in result.stderr
-    else:
-        assert result.returncode == 0 and result.stdout.strip() == "other"

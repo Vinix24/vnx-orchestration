@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
 """Regression tests for OI-1107 — --role passthrough on subprocess dispatch.
 
-Bug: subprocess dispatch dropped the agent role between bash caller
-(dispatch_deliver.sh) and the python helper (subprocess_dispatch.py),
+Bug: subprocess dispatch dropped the agent role between its bash caller
+(since removed) and the python helper (subprocess_dispatch.py),
 so the worker never received the role-scoped permission preamble.
 
-These tests pin three points along the chain:
+These tests pin two points along the chain:
   1. argparse on subprocess_dispatch.py exposes --role and forwards it
      to deliver_with_recovery().
   2. deliver_via_subprocess(..., role=<role>) injects the matching
      PermissionProfile preamble into the instruction handed to the
      SubprocessAdapter.
-  3. dispatch_deliver.sh::_ddt_subprocess_delivery passes --role through
-     to subprocess_dispatch.py when an agent_role is provided.
 """
 
-import os
-import shutil
-import subprocess as _subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -110,80 +105,3 @@ class TestArgparseRolePassthrough:
             parser.add_argument("--role", default=None)
             args = parser.parse_args(argv[1:])
             assert args.role == "quality-engineer"
-
-
-class TestBashSubprocessDeliveryRoleArg:
-    def test_ddt_subprocess_delivery_passes_role_flag(self, tmp_path):
-        """Sourcing _ddt_subprocess_delivery and stubbing python3 must show
-        --role <agent_role> in the captured argv."""
-        if shutil.which("bash") is None:
-            pytest.skip("bash not available")
-
-        capture = tmp_path / "argv.txt"
-        stub_dir = tmp_path / "bin"
-        stub_dir.mkdir()
-        python3_stub = stub_dir / "python3"
-        python3_stub.write_text(
-            "#!/usr/bin/env bash\n"
-            f'printf "%s\\n" "$@" > "{capture}"\n'
-            "exit 0\n"
-        )
-        python3_stub.chmod(0o755)
-
-        deliver_sh = REPO_ROOT / "scripts" / "lib" / "dispatch_deliver.sh"
-        script = (
-            f'export PATH="{stub_dir}:$PATH"\n'
-            f'export VNX_DIR="{REPO_ROOT}"\n'
-            'log() { :; }\n'
-            'log_structured_failure() { :; }\n'
-            'rc_release_on_failure() { :; }\n'
-            'release_terminal_claim() { :; }\n'
-            f'source "{deliver_sh}"\n'
-            '_ddt_subprocess_delivery T2 d-bash-1 "PROMPT" sonnet '
-            f'"{tmp_path}/dispatch.md" quality-engineer\n'
-        )
-        proc = _subprocess.run(
-            ["bash", "-c", script],
-            capture_output=True, text=True, env={**os.environ},
-        )
-        assert proc.returncode == 0, f"stderr: {proc.stderr}"
-        argv = capture.read_text().splitlines()
-        assert "--role" in argv, f"--role missing from argv: {argv}"
-        assert argv[argv.index("--role") + 1] == "quality-engineer"
-
-    def test_ddt_subprocess_delivery_omits_role_flag_when_unset(self, tmp_path):
-        if shutil.which("bash") is None:
-            pytest.skip("bash not available")
-
-        capture = tmp_path / "argv.txt"
-        stub_dir = tmp_path / "bin"
-        stub_dir.mkdir()
-        python3_stub = stub_dir / "python3"
-        python3_stub.write_text(
-            "#!/usr/bin/env bash\n"
-            f'printf "%s\\n" "$@" > "{capture}"\n'
-            "exit 0\n"
-        )
-        python3_stub.chmod(0o755)
-
-        deliver_sh = REPO_ROOT / "scripts" / "lib" / "dispatch_deliver.sh"
-        script = (
-            f'export PATH="{stub_dir}:$PATH"\n'
-            f'export VNX_DIR="{REPO_ROOT}"\n'
-            'log() { :; }\n'
-            'log_structured_failure() { :; }\n'
-            'rc_release_on_failure() { :; }\n'
-            'release_terminal_claim() { :; }\n'
-            f'source "{deliver_sh}"\n'
-            '_ddt_subprocess_delivery T2 d-bash-2 "PROMPT" sonnet '
-            f'"{tmp_path}/dispatch.md"\n'
-        )
-        proc = _subprocess.run(
-            ["bash", "-c", script],
-            capture_output=True, text=True, env={**os.environ},
-        )
-        assert proc.returncode == 0, f"stderr: {proc.stderr}"
-        argv = capture.read_text().splitlines()
-        assert "--role" not in argv, (
-            f"--role unexpectedly present in argv when agent_role unset: {argv}"
-        )

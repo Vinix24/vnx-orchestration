@@ -202,7 +202,6 @@ _RAW_SCAN_EXCLUDE_SUBSTR = (
 # scan flags here is a sanctioned deliver_via_door path (the door bridge wraps a
 # legacy deliver_with_recovery lambda as the fallback), so no finding.
 DOOR_ROUTED_CALLERS = frozenset({
-    "scripts/lib/dispatch_deliver.sh",
     "scripts/lib/pool_worker_runner.py",
     "scripts/lib/headless_dispatch_daemon.py",
     "scripts/lib/adapters/claude_adapter.py",

@@ -7,7 +7,7 @@ that survive into operator-visible artifacts and enable deterministic T0 routing
 Goes beyond PR-1 unit tests by:
   - Simulating realistic dispatch file annotation and verifying artifact content
   - Testing the full T0 reasoning chain: failure_code → failure_class → retry_decision → action
-  - Verifying all 24 codes are self-consistent across registry, classifier, and bash classification
+  - Verifying all 24 codes are self-consistent across registry and classifier
   - Testing dispatch annotation format matches contract (code= not substep=)
   - Verifying the delivery_failed:{code} reason format round-trips through classify_failure_with_code
   - Testing that operator summaries are actionable (contain fix guidance)
@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -41,47 +40,6 @@ from failure_classifier import (
     get_retry_decision,
     is_retryable,
 )
-
-
-# =============================================================================
-# Helper: extract _classify_blocked_dispatch from dispatcher for bash tests
-# =============================================================================
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT_DIR = PROJECT_ROOT / "scripts"
-DISPATCH_LOGGING = SCRIPT_DIR / "lib" / "dispatch_logging.sh"
-
-
-def _extract_classify_function() -> str:
-    """Extract _classify_blocked_dispatch() from dispatch_logging.sh (moved from dispatcher)."""
-    content = DISPATCH_LOGGING.read_text(encoding="utf-8")
-    start = content.index("_classify_blocked_dispatch() {")
-    brace_depth = 0
-    end = start
-    for i, ch in enumerate(content[start:], start=start):
-        if ch == "{":
-            brace_depth += 1
-        elif ch == "}":
-            brace_depth -= 1
-            if brace_depth == 0:
-                end = i + 1
-                break
-    return content[start:end]
-
-
-_CLASSIFY_FUNC = _extract_classify_function()
-
-
-def _bash_classify(reason: str) -> str:
-    """Run _classify_blocked_dispatch in a subprocess."""
-    script = f"""{_CLASSIFY_FUNC}
-_classify_blocked_dispatch "{reason}"
-"""
-    result = subprocess.run(
-        ["bash", "-c", script],
-        capture_output=True, text=True, timeout=5,
-    )
-    return result.stdout.strip()
 
 
 # =============================================================================
@@ -220,79 +178,18 @@ class TestT0ReasoningChain:
 
 
 # =============================================================================
-# 3. Cross-Layer Consistency (Registry ↔ Classifier ↔ Bash)
+# 3. Cross-Layer Consistency (Registry ↔ Classifier)
 # =============================================================================
 
 
 class TestCrossLayerConsistency:
-    """Verify all 24 codes are consistent across Python registry, classifier, and bash."""
+    """Verify all 24 codes are consistent across Python registry and classifier."""
 
     def test_every_code_classifies_via_direct_lookup(self):
         """classify_failure_code returns non-None for every registry code."""
         for code in FAILURE_CODE_REGISTRY:
             result = classify_failure_code(code)
             assert result is not None, f"classify_failure_code({code}) returned None"
-
-    def test_every_code_has_bash_classification(self):
-        """Every delivery_failed:{code} is handled by _classify_blocked_dispatch."""
-        for code in FAILURE_CODE_REGISTRY:
-            reason = f"delivery_failed:{code}"
-            bash_result = _bash_classify(reason)
-            assert bash_result != "", f"bash classify returned empty for {reason}"
-            parts = bash_result.split()
-            assert len(parts) == 2, f"bash classify returned unexpected format for {reason}: {bash_result}"
-            category, requeueable = parts
-            assert category in ("busy", "ambiguous", "invalid"), \
-                f"{reason}: unexpected category {category}"
-
-    def test_bash_and_python_agree_on_retryable(self):
-        """Bash requeueable=true/false agrees with Python retryable for all codes."""
-        for code, (fc, retryable, decision, _) in FAILURE_CODE_REGISTRY.items():
-            reason = f"delivery_failed:{code}"
-            bash_result = _bash_classify(reason)
-            _, bash_requeueable = bash_result.split()
-
-            if decision == "manual_fix":
-                assert bash_requeueable == "false", \
-                    f"{code}: manual_fix should be bash false, got {bash_requeueable}"
-            elif decision in ("auto_retry", "defer"):
-                assert bash_requeueable == "true", \
-                    f"{code}: {decision} should be bash true, got {bash_requeueable}"
-
-    def test_manual_fix_codes_are_invalid_in_bash(self):
-        """manual_fix codes must be 'invalid false' in bash (not ambiguous)."""
-        manual_fix_codes = [
-            c for c, (_, _, d, _) in FAILURE_CODE_REGISTRY.items()
-            if d == "manual_fix"
-        ]
-        assert len(manual_fix_codes) == 4  # pre_skill_empty, pre_skill_registry, pre_instruction_empty, pre_validation_empty_role
-        for code in manual_fix_codes:
-            result = _bash_classify(f"delivery_failed:{code}")
-            assert result == "invalid false", \
-                f"{code}: expected 'invalid false', got '{result}'"
-
-    def test_defer_codes_are_busy_in_bash(self):
-        """defer codes must be 'busy true' in bash."""
-        defer_codes = [
-            c for c, (_, _, d, _) in FAILURE_CODE_REGISTRY.items()
-            if d == "defer"
-        ]
-        assert len(defer_codes) == 3  # pre_canonical_lease_busy, pre_legacy_lock_busy, pre_duplicate_delivery
-        for code in defer_codes:
-            result = _bash_classify(f"delivery_failed:{code}")
-            assert result == "busy true", \
-                f"{code}: expected 'busy true', got '{result}'"
-
-    def test_auto_retry_codes_are_ambiguous_in_bash(self):
-        """auto_retry codes must be 'ambiguous true' in bash."""
-        auto_retry_codes = [
-            c for c, (_, _, d, _) in FAILURE_CODE_REGISTRY.items()
-            if d == "auto_retry"
-        ]
-        for code in auto_retry_codes:
-            result = _bash_classify(f"delivery_failed:{code}")
-            assert result == "ambiguous true", \
-                f"{code}: expected 'ambiguous true', got '{result}'"
 
 
 # =============================================================================

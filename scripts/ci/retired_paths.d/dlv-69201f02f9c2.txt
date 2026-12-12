@@ -1,0 +1,20 @@
+# C7a-C7d and D4 (dlv-69201f02f9c2, with dlv-92c3c8dae121, dlv-04bef3648430,
+# dlv-a376dc8b231f and dlv-e62232acd74b).
+# The libraries only the markdown dispatcher sourced, the two Python scripts
+# only its lifecycle library ran, and the pane discovery script. Source: the
+# tmux-laag-opruimen plan, rows C7 and D4. C6 removed the dispatcher itself.
+scripts/lib/dispatch_deliver.sh
+scripts/lib/pane_injection.sh
+scripts/lib/dispatch_create.sh
+scripts/lib/dispatch_lifecycle.sh
+scripts/lib/terminal_state_check.py
+scripts/lib/dispatch_logging.sh
+scripts/lib/dispatch_project_guard.sh
+scripts/lib/provider_routing.sh
+scripts/lib/model_routing.sh
+scripts/lib/input_mode_guard.sh
+scripts/pane_manager.sh
+scripts/log_dispatch_metadata.py
+env:VNX_DISPATCH_MAX_INLINE
+env:VNX_DISPATCH_PAYLOAD_DIR
+env:VNX_INPUT_MODE_COOLDOWN

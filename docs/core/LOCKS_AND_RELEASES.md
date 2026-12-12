@@ -290,7 +290,7 @@ has its release in a row above and says so here.
 - `VNX_SMART_ROUTER_DISABLE`: `scripts/lib/providers/smart_router/__init__.py` `route_dispatch`; `scripts/lib/providers/smart_router/door_routing.py` `_decide`. Withdraws a cost-routing shortcut. An AUTO provider then falls back to claude and passes the same locks.
 - `VNX_ROUTER_DECISION_LOG_DISABLE`: `scripts/lib/providers/smart_router/decision_log.py` `recording_enabled`. Switches off an observation ledger (`router_decisions.ndjson`). It releases no work.
 - `VNX_T0_SKIP_PERMISSIONS` through `VNX_T3_SKIP_PERMISSIONS`: the Python `StartConfig.from_env` reader uses `config_runtime`; stored rows beat preset env, default `0`. The shared config writer requires an approval id and records an audit row. Tests and `build-commands` consume these Python settings. The separate `vnx start` shell launch still reads only T0 directly from env (stage 1); `bin/vnx` keeps exporting presets. See `tests/test_terminal_start_n9.py` for precedence, approval refusal and unreadable-store fallback.
-- `VNX_ADAPTER_T<n>`: `scripts/lib/dispatch_deliver.sh` `deliver_dispatch_to_terminal`, `scripts/lib/headless_dispatch_daemon.py`. Picks the transport (subprocess or tmux). No door check is passed or skipped by it.
+- `VNX_ADAPTER_T<n>`: `scripts/lib/terminal_lane.py` `is_headless_terminal`, read by `scripts/lib/headless_dispatch_daemon.py`. Picks the transport (subprocess or tmux). No door check is passed or skipped by it.
 
 ### Flags of inventory C
 

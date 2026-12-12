@@ -1,6 +1,6 @@
 # terminal-binding-afbouwen: Live work replaces terminal state
 
-The state view fills its terminals block from lease rows instead of tmux, and the receipt no longer carries `terminal_snapshot`. The worker terminals lose their adapter selector, the legacy `.md` promote flow is retired, and the pool worker starts through the dispatch door. Provider-aware pane injection moved into `scripts/lib/pane_injection.sh`.
+The state view fills its terminals block from lease rows instead of tmux, and the receipt no longer carries `terminal_snapshot`. The worker terminals lose their adapter selector, the legacy `.md` promote flow is retired, and the pool worker starts through the dispatch door. Provider-aware pane injection moved into a library of its own, which tmux-laag-opruimen C7 removed with the dispatcher.
 
 ## How
 

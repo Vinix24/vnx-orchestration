@@ -1,6 +1,6 @@
 """dispatch_bridge.py — legacy-caller → single-entry door bridge (PR-12).
 
-Four legacy callers (dispatch_deliver.sh, pool_worker_runner.py,
+Three legacy callers (pool_worker_runner.py,
 headless_dispatch_daemon.py, claude_adapter.py) historically delivered work
 WITHOUT going through the door (dispatch_cli.run_dispatch). This module is the
 ONE shared bridge that turns each caller's legacy inputs into a genuinely-staged
@@ -63,8 +63,8 @@ from skill_prefix import resolve_skill_dir, skill_search_paths  # noqa: E402
 from stage_origin import record_declared_edge  # noqa: E402
 from rework_attribution import ROUND_CAUSES  # noqa: E402
 
-# Legacy provider/mode strings → the closed Provider enum value. dispatch_deliver.sh
-# emits tmux-mode strings (e.g. "codex_cli"); normalize them here so the door's
+# Legacy provider/mode strings → the closed Provider enum value. Legacy callers
+# emit tmux-mode strings (e.g. "codex_cli"); normalize them here so the door's
 # Provider() construction never rejects a legitimate dispatch.
 _PROVIDER_ALIASES = {
     "claude": "claude",
@@ -669,7 +669,7 @@ def stage_spec_bundle(
     tier_to: Optional[str] = None,
     # OI-1632: the structural link to a tracks-table row (TL-D1, dispatch_spec.py's
     # DispatchSpec.track_id). Was silently absent from every bridge-staged spec —
-    # this bridge is the ONLY writer for the four legacy callers (dispatch_deliver.sh,
+    # this bridge is the ONLY writer for the three legacy callers (
     # pool_worker_runner.py, headless_dispatch_daemon.py, claude_adapter.py), so a
     # missing param here meant zero of those dispatches could ever carry a track,
     # regardless of what the door itself already supports. Carrying it through here
@@ -1062,8 +1062,8 @@ def deliver_via_door(
 
 
 # ---------------------------------------------------------------------------
-# Thin CLI — for the bash caller (dispatch_deliver.sh) which shells in like it
-# already shells into dispatch_cli.py. Instruction text arrives on stdin to avoid
+# Thin CLI — for the bash callers (commands/dispatch.sh `stage`,
+# commands/dispatch-agent.sh). Instruction text arrives on stdin to avoid
 # argv length/escaping limits.
 # ---------------------------------------------------------------------------
 

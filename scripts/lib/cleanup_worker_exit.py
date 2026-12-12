@@ -2,7 +2,7 @@
 """cleanup_worker_exit.py — Single-owner post-worker-exit cleanup helper.
 
 Foundation refactor for the unified supervisor pack (SUP-PR1).  Both the
-interactive (tmux/dispatch_lifecycle.sh) and headless (subprocess_dispatch.py)
+crash-recovery (crash_recovery_sweep.py) and headless (subprocess_dispatch.py)
 worker exit paths converge on `cleanup_worker_exit()` so the lease release,
 worker state transition, dispatch file disposition, and audit event are
 performed exactly once and in the same order.

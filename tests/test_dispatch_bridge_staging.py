@@ -108,10 +108,8 @@ def test_stage_accepts_empty_gate_as_unset(tmp_path):
 
 
 def test_stage_normalizes_planning_sentinel_to_empty_gate(tmp_path):
-    # "planning" is the literal string dispatch_create.sh:365-367 stamps as its
-    # no-gate default ("V8: No gate specified, defaulting to 'planning'") — that
-    # value flows dispatch_lifecycle.sh -> runtime_core_cli.py -> dispatch_broker.py
-    # (persisted into bundle.json) -> pool_worker_runner.py -> the door. No gate
+    # "planning" is the literal string the removed markdown dispatcher stamped as its
+    # no-gate default; bundles that carry it flow dispatch_broker.py (persisted into bundle.json) -> pool_worker_runner.py -> the door. No gate
     # runner has ever matched "planning"; it must stage as an empty (unset) gate,
     # not raise, or every dispatch created without an explicit --gate would REJECT
     # at the door.

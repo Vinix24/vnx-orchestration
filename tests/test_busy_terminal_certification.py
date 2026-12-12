@@ -436,26 +436,6 @@ class TestC4ClearContextExplicitOnly(unittest.TestCase):
             self.assertIn(value, ("true", "false"),
                 f"ClearContext '{variant}' must normalize to 'true' or 'false'")
 
-    def test_dispatcher_verifies_ready_state_after_clear(self):
-        """Dispatcher checks terminal ready state after explicit clear-context."""
-        dispatcher = SCRIPT_DIR / "lib" / "pane_injection.sh"
-        content = dispatcher.read_text(encoding="utf-8")
-
-        # Verify: after clear context, the pane helper checks for prompt readiness
-        self.assertIn("Was this conversation helpful", content,
-            "Dispatcher must handle feedback modal after clear-context")
-        self.assertIn("terminal may not be ready after clear", content,
-            "Dispatcher must warn when terminal is not ready after clear")
-
-    def test_dispatcher_does_not_clear_by_default(self):
-        """Clear-context code path is conditional on explicit 'true' value."""
-        dispatcher = SCRIPT_DIR / "lib" / "dispatch_deliver.sh"
-        content = dispatcher.read_text(encoding="utf-8")
-
-        # The clear-context block must be guarded by explicit check
-        self.assertIn('clear_context" == "true"', content,
-            "Clear-context execution must require explicit 'true' check")
-
 
 # ===========================================================================
 # C-5: Full lifecycle — acquire, block, release, re-acquire
@@ -513,46 +493,6 @@ class TestC5FullLifecycle(unittest.TestCase):
         check = self.core.check_terminal("T2", "d-any")
         self.assertTrue(check["available"])
         self.assertEqual(check["reason"], "idle")
-
-
-# ===========================================================================
-# C-6: Conjunction rule — canonical + legacy both required
-# ===========================================================================
-
-class TestC6ConjunctionRule(unittest.TestCase):
-    """FC-6: both canonical and legacy checks must independently pass.
-    Either blocking means dispatch is blocked."""
-
-    def _lifecycle(self) -> str:
-        return (SCRIPT_DIR / "lib" / "dispatch_lifecycle.sh").read_text(encoding="utf-8")
-
-    def test_dispatcher_checks_both_layers(self):
-        """Dispatch path calls rc_check_terminal AND terminal_lock_allows_dispatch."""
-        content = self._lifecycle()
-        rc_check = content.find('_rc_canonical_check=$(rc_check_terminal')
-        self.assertGreater(rc_check, 0, "rc_check_terminal call not found")
-        legacy_check = content.find('terminal_lock_allows_dispatch "$terminal_id"', rc_check)
-        self.assertGreater(legacy_check, rc_check,
-            "Legacy check must follow canonical check in dispatch path")
-
-    def test_canonical_block_returns_before_legacy_check(self):
-        """When canonical check blocks, the helper returns 1 before the legacy check."""
-        content = self._lifecycle()
-        block_start = content.find('_rc_canonical_check=$(rc_check_terminal')
-        self.assertGreater(block_start, 0)
-        ret_pos = content.find("return 1", block_start)
-        legacy_pos = content.find('terminal_lock_allows_dispatch "$terminal_id"', block_start)
-        self.assertGreater(ret_pos, 0, "Canonical block must trigger return 1")
-        self.assertGreater(legacy_pos, 0)
-        self.assertLess(ret_pos, legacy_pos,
-            "return 1 must come before legacy check in the dispatch path")
-        self.assertIn('_adl_check_canonical_lease "$terminal_id" "$dispatch_id" || return 1',
-            content, "caller must propagate the canonical block")
-
-    def test_legacy_block_also_returns_failure(self):
-        """Legacy lock check failure blocks dispatch with return 1."""
-        self.assertIn('terminal_lock_allows_dispatch "$terminal_id" "$dispatch_id" || return 1',
-            self._lifecycle(), "Legacy lock failure must also trigger return 1")
 
 
 # ===========================================================================

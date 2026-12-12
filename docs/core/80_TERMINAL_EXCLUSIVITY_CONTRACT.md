@@ -9,7 +9,7 @@
 
 This document is the single source of truth for terminal dispatch exclusivity. All downstream PRs (PR-1 through PR-3) implement against this contract. Any component that checks terminal availability, acquires a lease, or delivers a dispatch must conform to the rules defined here.
 
-> The markdown dispatcher this contract names was removed in tmux-laag-opruimen C6. "The dispatcher" below means that removed script; the line numbers are from 2026-04-01.
+> The markdown dispatcher this contract names was removed in tmux-laag-opruimen C6, and its shell libraries (`rc_check_terminal`, `terminal_lock_allows_dispatch`) in C7. "The dispatcher" below means that removed script; the line numbers are from 2026-04-01.
 
 ---
 
@@ -387,7 +387,7 @@ These are the specific code locations that PR-1 must fix.
 | File | Line | Violation | Required Fix |
 |------|------|-----------|-------------|
 | the dispatcher (removed) | 180-181 | `terminal_lock_allows_dispatch()` returns 0 (allow) when state file missing | Return 0 only when no lease row exists in canonical source (FC-5). Block on unreadable file. |
-| the dispatcher (removed) | 338 | `rc_check_terminal()` in `scripts/lib/dispatch_lifecycle.sh` has no disabled bypass | Absence of runtime core is a hard block (FC-3). |
+| the dispatcher (removed) | 338 | `rc_check_terminal()` in its lifecycle library (removed) has no disabled bypass | Absence of runtime core is a hard block (FC-3). |
 | the dispatcher (removed) | 342-343 | `rc_check_terminal()` returns `ALLOW` on Python execution failure | Return `BLOCK:canonical_check_failed` (FC-1). |
 | the dispatcher (removed) | 347 | JSON parse of canonical check result defaults to `"yes"` on error | Default to `"no"` (blocked) on parse error (FC-1). |
 | the dispatcher (removed) | 210 | `terminal_lock_allows_dispatch()` returns allow when no record exists for terminal | Acceptable only after canonical check has passed (FC-5 + FC-6 conjunction). |

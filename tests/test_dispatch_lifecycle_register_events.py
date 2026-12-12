@@ -3,8 +3,8 @@
 Verifies that:
   A. dispatch_created is appended when a dispatch markdown lands in pending/
      (emitted by queue_auto_accept.sh via subprocess call to dispatch_register.py)
-  B. dispatch_promoted is appended when finalize_dispatch_delivery moves pending → active/
-     (emitted by dispatch_lifecycle.sh via subprocess call to dispatch_register.py)
+  B. dispatch_promoted is still a valid register event: old registers carry it, but
+     its emitter left with the markdown dispatcher
   C. A failing register call does not block the main flow (best-effort contract)
   D. Idempotency: calling append_event twice writes two records (expected append-only
      behavior; caller-side dedup via the mv operations prevents double-emission naturally)
@@ -118,7 +118,7 @@ class TestDispatchCreated:
 # ---------------------------------------------------------------------------
 
 class TestDispatchPromoted:
-    """dispatch_promoted is emitted when finalize_dispatch_delivery moves pending → active."""
+    """dispatch_promoted stays a valid event for registers written before its emitter left."""
 
     def test_append_event_returns_true(self, isolated_state_dir):
         result = append_event("dispatch_promoted", dispatch_id="promoted-001", terminal="T1")
@@ -214,7 +214,7 @@ class TestIdempotency:
     def test_double_emit_produces_two_records(self, isolated_state_dir):
         """Calling append_event twice writes two records (append-only log — expected).
 
-        Callers (queue_auto_accept mv, finalize_dispatch_delivery mv) prevent
+        Callers (queue_auto_accept mv) prevent
         double-emission naturally via file-system mv semantics: a file can only
         be moved once from queue/ → pending/ and once from pending/ → active/.
         """

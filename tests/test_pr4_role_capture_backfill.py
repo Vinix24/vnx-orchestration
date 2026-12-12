@@ -8,9 +8,7 @@ Covers:
   2. provider_dispatch._record_provider_metadata — derives a genuine role from
      the instruction's "Role:" header when args.role is absent/fake; leaves
      NULL when nothing genuine is derivable.
-  3. log_dispatch_metadata.py — re-call without --role does not null an
-     existing real role; fake --role is normalized to NULL.
-  4. intelligence_backfill.backfill_dispatch_metadata_roles — fills role from
+  3. intelligence_backfill.backfill_dispatch_metadata_roles — fills role from
      receipt-carried roles; leaves NULL when no genuine role is derivable;
      dry-run writes nothing.
 
@@ -21,9 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -266,110 +262,7 @@ class TestRecordProviderMetadataRoleDerivation:
 
 
 # ---------------------------------------------------------------------------
-# 3. log_dispatch_metadata.py — no nulling on re-call, fake normalized
-# ---------------------------------------------------------------------------
-
-class TestLogDispatchMetadataRole:
-    def _make_log_db(self, db_path: Path) -> None:
-        """Full column set log_dispatch_metadata.py writes to."""
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(db_path))
-        conn.executescript("""
-            CREATE TABLE dispatch_metadata (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                dispatch_id TEXT NOT NULL,
-                project_id TEXT NOT NULL DEFAULT 'vnx-dev',
-                terminal TEXT NOT NULL,
-                track TEXT NOT NULL,
-                provider TEXT,
-                model TEXT,
-                role TEXT,
-                skill_name TEXT,
-                gate TEXT,
-                pr_id TEXT,
-                dispatched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                target_open_items TEXT,
-                pattern_count INTEGER DEFAULT 0,
-                prevention_rule_count INTEGER DEFAULT 0,
-                intelligence_json TEXT,
-                instruction_char_count INTEGER DEFAULT 0,
-                context_file_count INTEGER DEFAULT 0,
-                cognition TEXT DEFAULT 'normal',
-                priority TEXT DEFAULT 'P1',
-                UNIQUE (project_id, dispatch_id)
-            );
-        """)
-        conn.commit()
-        conn.close()
-
-    def _run_script(self, db_path: Path, *extra_args: str) -> subprocess.CompletedProcess:
-        env = os.environ.copy()
-        env["VNX_STATE_DIR"] = str(db_path.parent)
-        env["VNX_DATA_DIR"] = str(db_path.parent.parent)
-        env["VNX_PROJECT_ID"] = "vnx-dev"
-        return subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "log_dispatch_metadata.py"), *extra_args],
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-
-    def test_recall_without_role_does_not_null_existing_real_role(self, tmp_path):
-        db = tmp_path / "state" / "quality_intelligence.db"
-        self._make_log_db(db)
-        r1 = self._run_script(
-            db,
-            "--dispatch-id", "pr4-log-keep",
-            "--terminal", "T1",
-            "--track", "A",
-            "--role", "quality-engineer",
-        )
-        assert r1.returncode == 0, f"first call failed: {r1.stderr}"
-        assert _read_role(db, "pr4-log-keep") == "quality-engineer"
-
-        # Re-call without --role (the old contract nulled the role here).
-        r2 = self._run_script(
-            db,
-            "--dispatch-id", "pr4-log-keep",
-            "--terminal", "T1",
-            "--track", "A",
-        )
-        assert r2.returncode == 0, f"second call failed: {r2.stderr}"
-        assert _read_role(db, "pr4-log-keep") == "quality-engineer"
-
-    def test_sentinel_role_normalized_to_null(self, tmp_path):
-        """OI-981: the sentinel "" must be normalized to NULL by
-        log_dispatch_metadata. Backend-developer is now a real role."""
-        db = tmp_path / "state" / "quality_intelligence.db"
-        self._make_log_db(db)
-        r = self._run_script(
-            db,
-            "--dispatch-id", "pr4-log-sentinel",
-            "--terminal", "T1",
-            "--track", "A",
-            "--role", "",
-        )
-        assert r.returncode == 0, f"script failed: {r.stderr}"
-        assert _read_role(db, "pr4-log-sentinel") is None
-
-    def test_backend_developer_role_preserved(self, tmp_path):
-        """OI-981: backend-developer is a real role and must be preserved
-        by log_dispatch_metadata."""
-        db = tmp_path / "state" / "quality_intelligence.db"
-        self._make_log_db(db)
-        r = self._run_script(
-            db,
-            "--dispatch-id", "pr4-log-bd",
-            "--terminal", "T1",
-            "--track", "A",
-            "--role", "backend-developer",
-        )
-        assert r.returncode == 0, f"script failed: {r.stderr}"
-        assert _read_role(db, "pr4-log-bd") == "backend-developer"
-
-
-# ---------------------------------------------------------------------------
-# 4. intelligence_backfill — dispatch_metadata role backfill from receipts
+# 3. intelligence_backfill — dispatch_metadata role backfill from receipts
 # ---------------------------------------------------------------------------
 
 class TestIntelligenceBackfillRoles:

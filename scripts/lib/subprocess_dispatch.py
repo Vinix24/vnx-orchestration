@@ -3,7 +3,7 @@
 
 This module is intentionally thin. The implementation lives under
 ``subprocess_dispatch_internals/`` and is re-exported here so external
-callers (dispatch_deliver.sh, headless_dispatch_daemon, claude_adapter,
+callers (headless_dispatch_daemon, claude_adapter,
 the ``test_subprocess_*`` test suite, etc.) can keep importing from
 ``subprocess_dispatch`` unchanged.
 

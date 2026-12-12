@@ -145,8 +145,8 @@ class ReviewGateConfigError(RuntimeError):
 
 
 # Legacy lifecycle PHASE names that leak into the spec ``gate`` field but are not
-# review gates. "planning" (dispatch_create.sh) and "implementation"
-# (pr_queue_manager.py) are produced by real legacy code as no-gate markers; no
+# review gates. "planning" (the removed markdown dispatcher) and "implementation"
+# (pr_queue_manager.py) come from legacy code as no-gate markers; no
 # gate runner has ever matched on either string. They are admitted as the same
 # "no gate assigned" sentinel that an empty value carries, NOT as enum members —
 # adding them to the closed ``Gate`` enum would legitimise gates no runner

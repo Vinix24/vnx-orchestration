@@ -18,8 +18,7 @@ FILES = (
     "lib/runtime_core.py", "lib/tmux_adapter.py", "lib/terminal_state_core.py",
     "lib/lease_manager.py", "runtime_core_cli.py", "runtime_cutover_check.py",
     "commands/recover.sh", "lib/vnx_recovery_phases.py",
-    "lib/mixed_execution_router.py", "lib/dispatch_lifecycle.sh",
-    "lib/dispatch_broker.py",
+    "lib/mixed_execution_router.py", "lib/dispatch_broker.py",
 )
 
 
@@ -63,13 +62,6 @@ def test_runtime_factory_ignores_rollback_zero(tmp_path, monkeypatch):
     from runtime_core import load_runtime_core
     monkeypatch.setenv("VNX_RUNTIME_PRIMARY", "0")
     assert load_runtime_core(tmp_path / "state", tmp_path / "dispatches") is not None
-
-
-def test_lifecycle_ignores_rollback_zero():
-    result = subprocess.run(["bash", "-c", 'source "$1"; _rc_enabled', "q1ba",
-                             str(ROOT / "scripts/lib/dispatch_lifecycle.sh")],
-                            env={**os.environ, "VNX_RUNTIME_PRIMARY": "0"}, capture_output=True)
-    assert result.returncode == 0
 
 
 @pytest.mark.parametrize("command", [

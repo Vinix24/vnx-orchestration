@@ -3,8 +3,7 @@
 when --role is not passed on the CLI.
 
 Regression: dispatch.json carries 'role' in the dispatch markdown header but
-dispatch_deliver.sh only passes --role when agent_role is non-empty. If the
-caller omits --role, the worker received generic skill context instead of the
+a caller may omit --role; the worker then received generic skill context instead of the
 role-specific permission profile.
 
 Fix: _extract_role_from_instruction() parses 'Role: <name>' from the

@@ -706,7 +706,7 @@ class TestRule16GateName:
         assert isinstance(result, ValidatedSpec)
 
     @pytest.mark.parametrize("sentinel_gate", [
-        "planning",         # dispatch_create.sh legacy no-gate marker
+        "planning",         # legacy no-gate marker
         "implementation",   # pr_queue_manager.py legacy no-gate marker
     ])
     def test_accepts_legacy_sentinel_gate(self, tmp_path, monkeypatch, sentinel_gate):

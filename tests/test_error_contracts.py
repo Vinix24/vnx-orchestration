@@ -96,7 +96,3 @@ def test_shell_critical_paths_no_true_suppression_and_structured_failures_presen
     assert "log_structured_failure" in receipt_processor
     assert "log_critical_failure" in t0_brief
     assert "log_non_critical_warning" in t0_brief
-
-    dispatch_create = (SCRIPTS_DIR / "lib" / "dispatch_create.sh").read_text(encoding="utf-8")
-    assert 'local dispatch_id="$7"' in dispatch_create
-    assert 'generate_receipt_footer "$dispatch_file" "$track" "$phase" "$gate" "$task_id" "$cmd_id" "$dispatch_id"' in dispatch_create
