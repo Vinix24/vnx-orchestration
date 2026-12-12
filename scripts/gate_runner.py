@@ -1312,12 +1312,27 @@ class GateRunner:
         """
         refusal = _rec.gate_switch_refusal(gate, consumer=_SWITCH_CONSUMER, state_dir=self._state_dir)
         if refusal is None:
-            return None
+            return self._refuse_unadmitted_seat(
+                gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload)
         return self._record_switched_off(
             gate=gate, pr_number=pr_number, pr_id=pr_id,
             detail=refusal.detail(), request_payload=request_payload,
             reason=refusal.refusal_reason,
         )
+
+    def _refuse_unadmitted_seat(
+        self, gate: str, *, pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Seat admission (bouwer-sandbox P5a): ``observe`` signals and lets the seat run, ``enforce`` books the refusal."""
+        import harness_seat_admission
+
+        admission = harness_seat_admission.admit(
+            self._state_dir, _rec.switch_project_id(self._state_dir) or "", gate)
+        if admission.admitted or admission.mode != harness_seat_admission.ENFORCE:
+            return None
+        return self._record_switched_off(
+            gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+            detail=f"{admission.refusal}: {admission.detail}", reason="lane_unsandboxed")
 
     def _record_switched_off(
         self, *, gate: str, pr_number: Optional[int], pr_id: str, detail: str,

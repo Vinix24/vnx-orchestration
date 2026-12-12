@@ -495,6 +495,14 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "PG-1d). The reader validates the value until the registry carries allowed values: any "
         "other value reads as refuse and is named.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    # bouwer-sandbox P5a (plan-harness §6): admission of a deepseek or glm review seat on its sandbox proof.
+    "VNX_HARNESS_SEAT_ADMISSION": _e(
+        "VNX_HARNESS_SEAT_ADMISSION", "string", "observe", "gate",
+        "Admission of a harness review seat on its sandbox proof. observe (default): the check is computed "
+        "and signalled (health file, inbox) and the seat runs. enforce: a seat without a valid proof is "
+        "refused as lane_unsandboxed. enforce without the takeover hop of P5b drops the second review seat "
+        "on security PRs. An unknown value reads as observe, with a warning.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "enforce")),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "
