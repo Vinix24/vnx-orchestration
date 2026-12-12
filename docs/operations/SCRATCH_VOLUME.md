@@ -108,10 +108,14 @@ honoured:
 3. While the dispatch runs, `/Volumes/Werkruimte/tmp/<project>/<dispatch-id>` exists.
 4. After its report and receipt, the lane's close has removed the directory. After a crash,
    `orphan_sweep` removes it (see "What removes a per-dispatch TMPDIR").
-5. After the next nightly run, the line `cleanup_reviewed_worktrees: N worktree(s) uit de inventaris
-   gevonden (M eigen worktree overgeslagen)` in `/tmp/vnx-cleanup-reviewed-worktrees-<project>.log`
-   has the same N as a dry run of `python3 scripts/cleanup_reviewed_worktrees.py --repo-root <repo>`
-   on main. A lower N means the job's engine does not see the volume.
+5. Before the nightly run, list the dispatch worktrees on the volume:
+   `git -C <repo> worktree list | grep <volume worktree root>`. After the run, every one of them is
+   named in the last run of `/tmp/vnx-cleanup-reviewed-worktrees-<project>.log` (launchd appends each
+   run), on a line `[SAFE_TO_RELEASE] <dispatch-id> (...)` or `[BLIJFT_STAAN] <dispatch-id> (...)`.
+   A worktree on the volume that the last run does not name means the job's engine does not see the
+   volume. With no worktree on the volume at run time, the check says nothing: repeat it after the
+   next build. Do not compare the `N worktree(s) uit de inventaris gevonden` count with a dry run:
+   the job runs with `--apply` and logs N before it removes anything.
 
 ## 5. Before and after measurement
 
