@@ -47,41 +47,14 @@ version: 1
 default_seat: codex
 escalation_seat: opus
 
-# Stop-rule (operator ladder 2026-08-15, per plan version since P2 2026-10-17).
-# Rounds count per plan VERSION: every seat round's record carries the sha256 of
-# the plan it read. A version without a read seat round always gets its seat
-# round first, so a revised plan is never handed to the tiebreaker unread. Once
-# ``max_rounds`` versions were read without a PASS, the tiebreaker decides, in
-# the same run as the seat round that reached the threshold, on that latest
-# version and the seat's verdict on it. A version already read below the
-# threshold must change before the next run; nothing runs on it.
-#
-# max_rounds: the plan-version threshold. 1 is the operator decision of 17-10:
-#   one seat, one round, then the tiebreaker. A malformed value fails loud.
-#
-# The tiebreaker model comes from the registry (ADR-036), never a Python
-# literal. ``provider`` + ``model`` below name a wave7_models.yaml entry; the
-# tiebreaker resolver validates the pair against the registry and fails LOUD on
-# an unknown provider/model (the same fail-loud contract the static router
-# uses). ``provider`` is the registry SECTION key (deepseek_harness), which the
-# resolver maps to its dispatch enum (deepseek-harness) for the lane.
-#
-# OI-1219 (2026-08-15): the default used to be fable-5 via the anthropic
-# section, which routes to the claude/tmux lane. That lane was caught three
-# times on the same day delivering-without-content: a 741-token empty run
-# (OI-1211), a placeholder receipt that stayed failed (OI-1202), and a
-# tiebreaker timeout that governance synthesized into a body the parser then
-# reported as "parse failure". deepseek-harness / deepseek-v4-pro delivered
-# 100% of its dispatches that same day, so the tiebreaker now runs there.
-tiebreaker:
-  max_rounds: 1
-  provider: deepseek_harness
-  model: deepseek-v4-pro
-# The tiebreaker at the B3 review cap (R2a, ADR-041,
-# scripts/lib/review_cap_tiebreaker.py). The same model as the plan-gate
-# tiebreaker, under its own key so the two can move apart (plan
-# review-stopregel-en-lichte-stoelen, open question 3). Resolved against the
-# registry the same way; without this block it follows ``tiebreaker`` above.
+# One read round (operator decision 2026-12-12, P9): a readable PASS or REVISE
+# clears the gate, a BLOCK holds it until the plan changes. No second model decides.
+
+# The tiebreaker at the B3 review cap (ADR-041, scripts/lib/review_cap_tiebreaker.py).
+# ``provider`` (a registry SECTION key) + ``model`` name a wave7_models.yaml entry
+# (ADR-036); an unknown pair fails LOUD. This block is the only source: without it
+# the tiebreaker refuses. deepseek_harness since OI-1219 (2026-08-15): the claude
+# lane delivered no answer three times that day.
 review_cap_tiebreaker:
   provider: deepseek_harness
   model: deepseek-v4-pro

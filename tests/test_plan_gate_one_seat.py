@@ -2,9 +2,11 @@
 
 Operator decision 17-10: the plan-gate runs ONE seat (codex). When that seat
 returns BLOCK, the escalation seat (opus) reads the same plan in the same run
-and the rule decides over both verdicts. Rounds count per plan version (the
-plan's sha256 on the round record), so a revised plan always gets its own seat
-round before the tiebreaker sees it.
+and the rule decides over both verdicts.
+
+P9 (operator decision 2026-12-12, B-20261212-b0205cce): that one read round
+clears the gate on PASS or REVISE and holds it on BLOCK. No second model decides
+and no path writes an open item.
 
 The gate-level tests drive the REAL ``run_plan_gate_for_track`` and the REAL
 ``run_panel``; only the lane is a fake (one scripted answer per provider,
@@ -29,12 +31,12 @@ import schema_migration
 import tracks
 import track_reconciler
 import planning_cli
+import plan_gate_enforcement as pge
 import plan_gate_panel as pgp
 import plan_gate_tiebreaker as pgt
 from ndjson_hash_chain import walk_chain
 
 _MIGRATIONS = _REPO / "schemas" / "migrations"
-_TIEBREAK_PREFIX = "plan-tiebreak-"
 
 
 @pytest.fixture(autouse=True)
@@ -102,44 +104,29 @@ def _seat_report(verdict: str, findings=(), rationale: str = "seat rationale") -
     return f"The review.\n```{pgp.VERDICT_FENCE}\n{body}\n```\n"
 
 
-def _tiebreak_report(outcome: str) -> str:
-    body = json.dumps({"outcome": outcome, "required_change": "", "rationale": "decided"})
-    return f"Decision.\n```{pgt.TIEBREAKER_FENCE}\n{body}\n```\n"
-
-
 class _Lanes:
-    """One scripted answer per seat provider, plus one for the tiebreaker; every call recorded."""
+    """One scripted answer per seat provider; every model call is recorded in order."""
 
-    def __init__(self, seats: dict, tiebreak: str = ""):
+    def __init__(self, seats: dict):
         self.seats = seats
-        self.tiebreak = tiebreak
         self.calls: list = []
 
     def __call__(self, provider, model_arg, instruction, dispatch_id):
-        is_tiebreak = dispatch_id.startswith(_TIEBREAK_PREFIX)
-        self.calls.append({
-            "provider": provider, "instruction": instruction, "tiebreak": is_tiebreak,
-        })
-        if is_tiebreak:
-            if not self.tiebreak:
-                raise RuntimeError("no report for the tiebreaker")
-            return self.tiebreak
+        self.calls.append({"provider": provider, "instruction": instruction})
+        if provider not in self.seats:
+            raise RuntimeError(f"no report from {provider}")
         return self.seats[provider]
 
     def seat_providers(self) -> list:
-        return [c["provider"] for c in self.calls if not c["tiebreak"]]
+        return [c["provider"] for c in self.calls]
 
 
-def _write_config(tmp_path: Path, *, max_rounds: int) -> Path:
+def _write_config(tmp_path: Path) -> Path:
     cfg = tmp_path / "plan_gate_panel.yaml"
     cfg.write_text(
         "version: 1\n"
         "default_seat: codex\n"
         "escalation_seat: opus\n"
-        "tiebreaker:\n"
-        f"  max_rounds: {max_rounds}\n"
-        "  provider: deepseek_harness\n"
-        "  model: deepseek-v4-pro\n"
         "seats:\n"
         "  - {label: opus, provider: claude, model_arg: opus}\n"
         "  - {label: kimi, provider: kimi, model_arg: kimi-k3}\n"
@@ -151,7 +138,7 @@ def _write_config(tmp_path: Path, *, max_rounds: int) -> Path:
 
 @pytest.fixture
 def gate(tmp_path, monkeypatch):
-    """A seeded track, an isolated seat ledger and a config with ``max_rounds`` set per test."""
+    """A seeded track, an isolated seat ledger and the panel config."""
     monkeypatch.delenv("VNX_DATA_DIR", raising=False)
     state_dir = _bootstrap(tmp_path)
     tracks.create_track(state_dir, "feat-p2", "p1", "t", "shipped", phase="queued")
@@ -166,8 +153,8 @@ def gate(tmp_path, monkeypatch):
             self.ledger = ledger
             self.lanes = None
 
-        def configure(self, *, max_rounds: int, lanes: _Lanes) -> None:
-            cfg = _write_config(tmp_path, max_rounds=max_rounds)
+        def configure(self, *, lanes: _Lanes) -> None:
+            cfg = _write_config(tmp_path)
             monkeypatch.setattr(pgp, "_default_panel_config_path", lambda: cfg)
             monkeypatch.setattr(pgp, "_make_default_dispatcher", lambda *a, **k: lanes)
             self.lanes = lanes
@@ -188,6 +175,12 @@ def gate(tmp_path, monkeypatch):
                 if rec.get("type") == pgt.ROUND_RECORD_TYPE
             ]
 
+        def facts(self):
+            return pge.track_plan_facts(state_dir / "runtime_coordination.db", "feat-p2", "p1")
+
+        def decision_ref(self) -> dict:
+            return json.loads(tracks.get_track(state_dir, "feat-p2", "p1")["decision_ref"])
+
     return _Gate()
 
 
@@ -199,7 +192,7 @@ def test_a_single_default_seat_pass_certifies_the_gate(gate):
     """Without --panel-seats the run dispatches ONE seat, codex, and its one PASS clears the gate."""
     lanes = _Lanes({"codex": _seat_report("pass"), "claude": _seat_report("pass"),
                     "kimi": _seat_report("pass")})
-    gate.configure(max_rounds=1, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nplan version one\n")
 
@@ -207,12 +200,14 @@ def test_a_single_default_seat_pass_certifies_the_gate(gate):
     assert outcome.exit_code == 0
     assert outcome.decision == "PASS"
     assert "1 pass / 0 revise / 0 block" in _resolution_reason(gate.state_dir, "feat-p2")
+    (record,) = gate.rounds()
+    assert record["seat_verdicts"][0]["verdict"] == "pass", "a PASS round is on record too"
 
 
 def test_a_minimal_variant_still_runs_the_default_seat(gate):
     """The governance variant no longer sizes the panel: a docs-only plan still gets its seat."""
     lanes = _Lanes({"codex": _seat_report("pass")})
-    gate.configure(max_rounds=1, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nREADME update\n", dispatch_paths="docs/operations/x.md")
     assert lanes.seat_providers() == ["codex"]
@@ -224,7 +219,7 @@ def test_a_heavy_profile_runs_both_seats_from_the_start_on_a_docs_path(gate, mon
     """Gate profile P4: heavy on a docs path runs codex AND opus in the first round, quorum 2."""
     monkeypatch.setenv("VNX_GOVERNANCE_PROFILE", "heavy")
     lanes = _Lanes({"codex": _seat_report("pass"), "claude": _seat_report("pass")})
-    gate.configure(max_rounds=1, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nREADME update\n", dispatch_paths="docs/operations/x.md")
 
@@ -237,7 +232,7 @@ def test_a_malformed_profile_refuses_the_plan_gate_before_any_seat_runs(gate, mo
     """A profile that is not light/standard/heavy refuses the run: no seat is dispatched."""
     monkeypatch.setenv("VNX_GOVERNANCE_PROFILE", "zwaar")
     lanes = _Lanes({"codex": _seat_report("pass")})
-    gate.configure(max_rounds=1, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nREADME update\n", dispatch_paths="docs/operations/x.md")
 
@@ -253,12 +248,13 @@ def test_an_operator_override_with_several_seats_keeps_the_quorum_of_two(gate):
         "kimi": f"```{pgp.VERDICT_FENCE}\nnot json at all\n```\n",
         "claude": _seat_report("pass"),
     })
-    gate.configure(max_rounds=2, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nplan version one\n", panel_seats="codex,kimi")
 
     assert set(lanes.seat_providers()) == {"codex", "kimi"}
-    assert outcome.decision == "REVISE"
+    assert (outcome.decision, outcome.exit_code) == ("INCOMPLETE", 1)
+    assert gate.facts().blocker == pge.BLOCKER_OPEN
     assert "below quorum (2)" in outcome.result["summary"]["rationale"]
     assert outcome.chosen_by == "operator"
     assert "OVERRIDES the default seat codex" in outcome.gov_trace
@@ -274,22 +270,21 @@ def test_a_block_from_the_default_seat_runs_the_escalation_seat(gate):
         "codex": _seat_report("block", ["the migration cannot be rolled back"]),
         "claude": _seat_report("revise", ["name the rollback"]),
     })
-    gate.configure(max_rounds=2, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nplan version one\n")
 
     assert lanes.seat_providers() == ["codex", "claude"]
-    seat_calls = [c for c in lanes.calls if not c["tiebreak"]]
-    assert "plan version one" in seat_calls[1]["instruction"]
+    assert "plan version one" in lanes.calls[1]["instruction"]
     assert [p["label"] for p in outcome.result["panelists"]] == ["codex", "opus"]
-    assert outcome.decision == "REVISE"
+    assert outcome.decision == "BLOCK"
     assert "BLOCK" in outcome.result["summary"]["rationale"]
 
 
 def test_a_revise_from_the_default_seat_does_not_escalate(gate):
     lanes = _Lanes({"codex": _seat_report("revise", ["split the PR"]),
                     "claude": _seat_report("pass")})
-    gate.configure(max_rounds=2, lanes=lanes)
+    gate.configure(lanes=lanes)
 
     outcome = gate.run("## Problem\nplan version one\n")
 
@@ -320,73 +315,132 @@ def test_one_readable_pass_certifies_under_quorum_one_and_a_no_verdict_seat_stil
 
 
 # --------------------------------------------------------------------------
-# Every plan version is read
+# P9: one read round clears on PASS or REVISE, BLOCK holds
 # --------------------------------------------------------------------------
 
-def test_a_revised_plan_after_two_non_passing_versions_gets_its_seat_round_first(gate):
-    """Two older versions without a hash, both read: the third version is read by its seat
-    BEFORE the tiebreaker, and the tiebreaker sees that version and the seat's verdict on it."""
-    for number in (1, 2):
-        pgt.record_round(gate.ledger, track_id="feat-p2", project_id="p1",
-                         round_number=number, outcome="panel", scored_seats=1)
-    lanes = _Lanes({"codex": _seat_report("revise", ["add a rollback step"])},
-                   tiebreak=_tiebreak_report("START"))
-    gate.configure(max_rounds=2, lanes=lanes)
-
-    outcome = gate.run("## Problem\nplan version three\n")
-
-    assert [c["tiebreak"] for c in lanes.calls] == [False, True]
-    seat, tiebreak = lanes.calls
-    assert seat["provider"] == "codex"
-    assert "plan version three" in seat["instruction"]
-    assert "plan version three" in tiebreak["instruction"]
-    assert "add a rollback step" in tiebreak["instruction"]
-    assert outcome.exit_code == 0
-    assert outcome.decision == "START"
-    assert outcome.result["decision"] == "REVISE"
+PLAN = "## Problem\nplan version one\n"
 
 
-def test_the_same_plan_below_the_threshold_must_change_first_and_runs_nothing(gate):
-    lanes = _Lanes({"codex": _seat_report("revise", ["split the PR"])},
-                   tiebreak=_tiebreak_report("START"))
-    gate.configure(max_rounds=2, lanes=lanes)
+def test_a_revise_clears_the_gate_with_one_seat_and_no_open_item(gate):
+    findings = ["split the PR", "name the rollback"]
+    lanes = _Lanes({"codex": _seat_report("revise", findings)})
+    gate.configure(lanes=lanes)
 
-    first = gate.run("## Problem\nplan version one\n")
-    assert first.decision == "REVISE"
-    assert len(lanes.calls) == 1
+    outcome = gate.run(PLAN)
 
-    again = gate.run("## Problem\nplan version one\n")
-    assert len(lanes.calls) == 1, "an unchanged plan below the threshold runs no seat"
-    assert again.exit_code == 2
-    assert again.decision == "PLAN_UNCHANGED"
-    assert "change the plan" in again.error
+    assert lanes.seat_providers() == ["codex"], "one seat, no other model"
+    assert (outcome.exit_code, outcome.outcome, outcome.decision) == (0, "REVISE", "REVISE")
+    assert gate.facts().blocker == pge.BLOCKER_RESOLVED
+    reason = _resolution_reason(gate.state_dir, "feat-p2")
+    assert "REVISE" in reason and "2 finding(s)" in reason
+    (rejected,) = gate.decision_ref()["rejected_alternatives"]
+    assert rejected["findings"] == findings
+    assert gate.rounds()[0]["seat_verdicts"][0]["findings"] == findings
+    shown = json.loads(outcome.stdout_json)
+    assert (shown["decision"], shown["resolved"]) == ("REVISE", True)
+    text = "\n".join(outcome.stdout_text)
+    assert all(f in text for f in findings) and "dispatch brief before building" in text
+    assert not list(gate.state_dir.glob("open_items*")), "the plan gate writes no open item"
 
-    revised = gate.run("## Problem\nplan version two\n")
-    assert [c["tiebreak"] for c in lanes.calls] == [False, False, True]
-    assert revised.decision == "START"
+
+def test_a_block_holds_the_gate_until_the_plan_changes(gate):
+    lanes = _Lanes({"codex": _seat_report("block", ["no rollback"]), "claude": _seat_report("pass")})
+    gate.configure(lanes=lanes)
+
+    first = gate.run(PLAN)
+    assert (first.exit_code, first.outcome, first.decision) == (2, "BLOCK", "BLOCK")
+    assert gate.facts().blocker == pge.BLOCKER_OPEN
+    assert gate.decision_ref()["decision"] == "BLOCK"
+    assert json.loads(first.stdout_json)["resolved"] is False
+    assert "Change the plan, then run again" in first.stderr_lines[-1]
+
+    again = gate.run(PLAN)
+    assert lanes.seat_providers() == ["codex", "claude"], "the same plan calls no seat"
+    assert (again.exit_code, again.decision) == (2, "PLAN_UNCHANGED")
+
+    lanes.seats["codex"] = _seat_report("pass")
+    changed = gate.run("## Problem\nplan version two\n")
+    assert lanes.seat_providers() == ["codex", "claude", "codex"]
+    assert (changed.exit_code, gate.facts().blocker) == (0, pge.BLOCKER_RESOLVED)
 
 
-def test_a_read_plan_at_the_threshold_goes_straight_to_the_tiebreaker_with_the_recorded_verdict(gate):
-    """max_rounds 1: the first run reads the plan and the tiebreaker delivers nothing; the
-    second run on the SAME plan runs no seat and hands the tiebreaker the verdict from disk."""
-    lanes = _Lanes({"codex": _seat_report("revise", ["the PR split is too coarse"])})
-    gate.configure(max_rounds=1, lanes=lanes)
+def test_no_readable_verdict_holds_the_gate_and_leaves_the_version_unread(gate):
+    lanes = _Lanes({})
+    gate.configure(lanes=lanes)
 
-    first = gate.run("## Problem\nplan version one\n")
-    assert [c["tiebreak"] for c in lanes.calls] == [False, True]
-    assert first.exit_code == 1
+    outcome = gate.run(PLAN)
 
-    lanes.tiebreak = _tiebreak_report("START")
-    second = gate.run("## Problem\nplan version one\n")
-    assert [c["tiebreak"] for c in lanes.calls] == [False, True, True]
-    assert "the PR split is too coarse" in lanes.calls[-1]["instruction"]
-    assert second.exit_code == 0
-    assert second.decision == "START"
+    assert (outcome.exit_code, outcome.decision) == (1, "INFRA_FAIL")
+    assert gate.facts().blocker == pge.BLOCKER_OPEN
+    assert set(lanes.seat_providers()) == {"codex"}
+    lanes.seats["codex"] = _seat_report("revise", ["x"])
+    assert gate.run(PLAN).exit_code == 0, "an unread version gets its seat round again"
+
+
+@pytest.mark.parametrize("silent", [None, "a prose review without a verdict"])
+def test_a_revise_next_to_an_unread_required_seat_does_not_clear(gate, silent):
+    """A security path needs both seats: one REVISE and one seat without a verdict is no read round."""
+    seats = {"codex": _seat_report("revise", ["x"])}
+    if silent:
+        seats["claude"] = silent
+    gate.configure(lanes=_Lanes(seats))
+
+    outcome = gate.run(PLAN, dispatch_paths=".github/workflows/vnx-ci.yml")
+
+    assert (outcome.exit_code, outcome.decision) == (1, "INCOMPLETE")
+    assert gate.facts().blocker == pge.BLOCKER_OPEN
+
+
+def test_a_version_read_with_revise_before_p9_is_read_once_more_and_clears(gate):
+    pgt.record_round(gate.ledger, track_id="feat-p2", project_id="p1", round_number=1,
+                     outcome="panel", scored_seats=1, plan_sha256=pgt.plan_sha256(PLAN),
+                     seat_verdicts=[{"seat": "codex", "verdict": "revise", "findings": ["x"]}])
+    lanes = _Lanes({"codex": _seat_report("revise", ["x"])})
+    gate.configure(lanes=lanes)
+
+    assert gate.run(PLAN).exit_code == 0
+    assert lanes.seat_providers() == ["codex"]
+    assert gate.facts().blocker == pge.BLOCKER_RESOLVED
+
+
+@pytest.mark.parametrize("verdict, code", [("revise", None), ("block", "plan-gate-unresolved")])
+def test_the_required_door_follows_the_read_round(gate, monkeypatch, verdict, code):
+    from pathlib import PurePosixPath
+
+    import dispatch_cli as door
+    from dispatch_spec import DispatchPath, DispatchSpec
+
+    for key in ("VNX_OVERRIDE_PLAN_GATE", "VNX_OVERRIDE_PLAN_GATE_ENFORCE", "VNX_STATE_DIR"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", "required")
+    with sqlite3.connect(gate.state_dir / "runtime_coordination.db") as conn:
+        conn.execute("UPDATE tracks SET metadata_json = '{\"plan_scope\": \"architecture\"}'")
+    gate.configure(lanes=_Lanes({"codex": _seat_report(verdict, ["x"]), "claude": _seat_report(verdict, ["x"])}))
+    gate.run(PLAN)
+
+    refusal = door._check_track_link_verdict(DispatchSpec(
+        schema_version=1, project_id="p1", dispatch_id="d-p9", staging_id="s1",
+        instruction_file=Path("/fake"), role="backend-developer", target_slot="T1", gate="codex_gate",
+        dispatch_paths=(DispatchPath(PurePosixPath("scripts/lib/x.py")),), track_id="feat-p2",
+    ), state_dir=gate.state_dir)
+
+    assert (refusal and (refusal.code, refusal.severity)) == (code and (code, "blocking"))
+
+
+@pytest.mark.parametrize("outcome", ["START", "STOP"])
+def test_objective_show_still_renders_a_track_a_tiebreaker_cleared(gate, capsys, outcome):
+    ref = json.dumps({"decision": f"tiebreak:{outcome}", "reports": ["unified_reports/a.md"],
+                      "rejected_alternatives": [], "source": "plan-gate-tiebreak"})
+    tracks.set_decision_ref(gate.state_dir, "feat-p2", "p1", ref, actor="system")
+
+    assert planning_cli.main(["objective", "show", "feat-p2", "--project-id", "p1",
+                              "--state-dir", str(gate.state_dir)]) == 0
+    assert f"tiebreak:{outcome} (1 report(s), 0 rejected alternative(s))" in capsys.readouterr().out
 
 
 def test_the_round_record_carries_the_plan_hash_and_the_seat_verdicts(gate):
     lanes = _Lanes({"codex": _seat_report("revise", ["split the PR"], "too big")})
-    gate.configure(max_rounds=2, lanes=lanes)
+    gate.configure(lanes=lanes)
     plan = "## Problem\nplan version one\n"
 
     gate.run(plan)
@@ -401,19 +455,6 @@ def test_the_round_record_carries_the_plan_hash_and_the_seat_verdicts(gate):
     assert record["governance_variant"] == "default"
 
 
-def test_stop_records_the_seats_findings_on_the_latest_plan_as_open_items(gate):
-    lanes = _Lanes({"codex": _seat_report("revise", ["plan lacks a rollback section"])},
-                   tiebreak=_tiebreak_report("STOP"))
-    gate.configure(max_rounds=1, lanes=lanes)
-
-    outcome = gate.run("## Problem\nplan version one\n")
-
-    assert outcome.decision == "STOP"
-    items_file = Path(pgt.open_items_state_dir_from(gate.state_dir)) / "open_items.json"
-    titles = [i["title"] for i in json.loads(items_file.read_text())["items"]]
-    assert "plan lacks a rollback section" in titles
-
-
 # --------------------------------------------------------------------------
 # The routing rule over plan versions
 # --------------------------------------------------------------------------
@@ -425,29 +466,35 @@ def _version(key, *, read=True, verdicts=()):
     )
 
 
-def test_route_runs_the_seat_first_on_a_plan_without_a_read_seat_round():
-    versions = [_version("legacy:0"), _version("legacy:1"), _version("abc", read=False)]
-    route = pgt.route_plan_gate(versions, "abc", max_rounds=1)
-    assert route.action == pgt.ROUTE_SEAT_ROUND
-    assert route.versions_read == 2
+@pytest.mark.parametrize("version, action", [
+    (_version("abc", verdicts=[{"verdict": "block"}]), "plan_unchanged"),
+    (_version("abc", verdicts=[{"verdict": "revise"}]), "seat_round"),
+    (_version("other", verdicts=[{"verdict": "block"}]), "seat_round"),
+    (_version("abc", read=False, verdicts=[{"verdict": "block"}]), "seat_round"),
+    (_version("abc", verdicts=["not a mapping", {}, {"verdict": None}]), "seat_round"),
+])
+def test_only_a_read_block_on_this_version_stops_the_seat_round(version, action):
+    assert pgt.route_plan_gate([version], "abc").action == action
 
 
-def test_route_counts_distinct_read_versions_and_ignores_unread_ones():
-    """OI-1280 carried over: a version nobody read is no version for the threshold."""
-    unread = [_version("aaa", read=False), _version("bbb", read=False)]
-    assert pgt.route_plan_gate(unread, "bbb", max_rounds=2).action == pgt.ROUTE_SEAT_ROUND
-    read_twice = [_version("aaa"), _version("aaa"), _version("bbb", read=False)]
-    route = pgt.route_plan_gate(read_twice, "aaa", max_rounds=2)
-    assert route.action == pgt.ROUTE_PLAN_UNCHANGED
-    assert route.versions_read == 1
-
-
-def test_route_hands_the_tiebreaker_the_verdicts_of_the_current_version():
-    verdict = {"seat": "codex", "verdict": "revise", "findings": ["x"], "rationale": "r"}
-    versions = [_version("legacy:0"), _version("ccc", verdicts=[verdict])]
-    route = pgt.route_plan_gate(versions, "ccc", max_rounds=2)
-    assert route.action == pgt.ROUTE_TIEBREAKER
-    assert route.seat_verdicts == [verdict]
+@pytest.mark.parametrize("decision, verdicts, expected", [
+    ("PASS", ["pass"], "PASS"),
+    ("REVISE", ["revise"], "REVISE"),
+    ("REVISE", ["pass", "revise"], "REVISE"),
+    ("PASS", ["pass", "block"], "BLOCK"),
+    ("REVISE", ["block", "no-verdict"], "BLOCK"),
+    ("REVISE", ["pass", "no-verdict"], "INCOMPLETE"),
+    ("REVISE", ["revise", "no-verdict"], "INCOMPLETE"),
+    ("REVISE", [], "INCOMPLETE"),
+    ("REVISE", [None], "INCOMPLETE"),
+    ("REVISE", ["REVISE?"], "INCOMPLETE"),
+    ("INFRA_FAIL", ["abstain"], "INFRA_FAIL"),
+    (None, ["revise"], "INCOMPLETE"),
+    ("SOMETHING", ["revise"], "INCOMPLETE"),
+])
+def test_round_result_clears_on_positive_evidence_only(decision, verdicts, expected):
+    said = [{"seat": "s", "verdict": v} for v in verdicts]
+    assert pgt.round_result(decision, said, quorum=1) == expected
 
 
 def test_plan_versions_reads_legacy_records_as_one_version_each(tmp_path):
@@ -475,8 +522,6 @@ def test_plan_versions_reads_legacy_records_as_one_version_each(tmp_path):
         ("legacy:0", False), ("legacy:1", True), ("h1", False), ("h1", True),
     ]
     assert versions[-1].seat_verdicts == [{"seat": "codex", "verdict": "revise"}]
-    route = pgt.route_plan_gate(versions, "h1", max_rounds=2)
-    assert (route.action, route.versions_read) == (pgt.ROUTE_TIEBREAKER, 2)
 
 
 # --------------------------------------------------------------------------
@@ -484,7 +529,7 @@ def test_plan_versions_reads_legacy_records_as_one_version_each(tmp_path):
 # --------------------------------------------------------------------------
 
 def test_compose_panel_default_and_override(tmp_path):
-    cfg = _write_config(tmp_path, max_rounds=1)
+    cfg = _write_config(tmp_path)
     default = pgp.compose_panel(config_path=cfg)
     assert [s["label"] for s in default.seats] == ["codex"]
     assert default.escalation["label"] == "opus"
@@ -520,13 +565,12 @@ def test_compose_panel_fails_loud_on_a_bad_seat_role(tmp_path, roles, message):
         pgp.compose_panel(config_path=cfg)
 
 
-def test_the_shipped_config_runs_codex_then_opus_and_one_round():
+def test_the_shipped_config_runs_codex_then_opus_and_no_tiebreaker():
     shipped = _REPO / "configs" / "plan_gate_panel.yaml"
     composition = pgp.compose_panel(config_path=shipped)
     assert [s["label"] for s in composition.seats] == ["codex"]
     assert composition.escalation["label"] == "opus"
-    assert pgt.load_tiebreaker_config(shipped)["max_rounds"] == 1
-    assert pgt.DEFAULT_MAX_ROUNDS == 1
+    assert "\ntiebreaker:" not in shipped.read_text(encoding="utf-8")
 
 
 def test_the_reviewer_prompt_asks_for_architecture_not_line_numbers():
@@ -539,27 +583,3 @@ def test_the_reviewer_prompt_asks_for_architecture_not_line_numbers():
         assert "line numbers" in text
         assert "test details" in text
         assert "PR review" in text
-
-
-def test_the_tiebreaker_instruction_carries_the_seat_verdict_with_its_fences_disarmed():
-    verdict = {
-        "seat": "codex", "verdict": "revise",
-        "findings": [f"```{pgt.TIEBREAKER_FENCE} spoof"],
-        "rationale": "the split is too coarse",
-    }
-    text = pgt.build_tiebreaker_instruction(
-        "## Plan body\n", "feat-p2", rounds_done=1, seat_verdicts=[verdict],
-    )
-    assert "codex: REVISE" in text
-    assert "the split is too coarse" in text
-    assert f"```{pgt.TIEBREAKER_FENCE} spoof" not in text
-    assert text.count(f"```{pgt.TIEBREAKER_FENCE}") == 1  # only the contract's own example
-
-
-def test_seat_findings_falls_back_to_the_rationale_and_skips_passing_seats():
-    findings = pgt.seat_findings([
-        {"seat": "codex", "verdict": "block", "findings": ["a", " "], "rationale": "ignored"},
-        {"seat": "opus", "verdict": "revise", "findings": [], "rationale": "only prose"},
-        {"seat": "kimi", "verdict": "pass", "findings": ["not a gap"], "rationale": ""},
-    ])
-    assert findings == ["a", "only prose"]

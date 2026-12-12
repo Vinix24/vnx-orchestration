@@ -234,14 +234,6 @@ def _review_chain_consequence(project: Optional[str], config: Any) -> Optional[s
     return None
 
 
-def _tiebreaker_consequence(project: Optional[str], config: Any) -> Optional[str]:
-    from plan_gate_tiebreaker import load_tiebreaker_config  # noqa: PLC0415
-    provider = load_tiebreaker_config()["provider"]
-    if not _allowed(provider, project):
-        return f"the plan-gate tiebreaker provider {provider} is switched off: the tiebreaker will refuse"
-    return None
-
-
 def _panel_consequence(project: Optional[str], config: Any) -> Optional[str]:
     from plan_gate_panel import load_panel_seats  # noqa: PLC0415
     seats = load_panel_seats()
@@ -274,7 +266,6 @@ def consequences(project: Optional[str]) -> List[str]:
         return [f"could not read the fabric config: {exc}"]
     lines: List[str] = []
     for name, compute in (("review takeover chain", _review_chain_consequence),
-                          ("plan-gate tiebreaker", _tiebreaker_consequence),
                           ("plan-gate panel", _panel_consequence),
                           ("tagger/scout providers", _intelligence_consequence)):
         try:

@@ -844,7 +844,7 @@ def _govern_impl(spec: GovernSpec, raw: GovernRaw, lane: str) -> GovernedOutcome
         # first place (see _synthesize's docstring) — relabeling it
         # "violated" here would erase the "no report at all" signal the
         # frontmatter/marker-based consumers (plan_gate_panel.py,
-        # plan_gate_tiebreaker.py) rely on. Only authored bodies downgrade.
+        # review_cap_tiebreaker.py) rely on. Only authored bodies downgrade.
         if contract_status == "authored":
             contract_status = "violated"
 

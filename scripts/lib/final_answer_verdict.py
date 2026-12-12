@@ -19,8 +19,7 @@ change is read exactly as one written after it.
 This module reads that event. It decides nothing about the verdict: each
 surface hands in its own parser (PR-review seats
 ``codex_parser.extract_verdict_block``, plan-gate seats
-``plan_gate_panel.parse_verdict``, the tiebreaker
-``plan_gate_tiebreaker.parse_tiebreaker``), so a PR-review reader never reads a
+``plan_gate_panel.parse_verdict``), so a PR-review reader never reads a
 plan verdict and the reverse. There is no free-text extraction.
 
 What it checks, in this order:

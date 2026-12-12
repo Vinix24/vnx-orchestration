@@ -7,12 +7,10 @@ at the cap (``review_rounds.cap_state``), ``vnx review cap-verdict --pr N
 ``terug-naar-plan`` and ``mergen-met-OI`` are stored as that outcome and
 carried out by ``review_cap_aftermath``.
 
-- **The model** comes from the registry (ADR-036), through the mechanism the
-  plan-gate tiebreaker uses (``plan_gate_tiebreaker.resolve_tiebreaker_model``
-  and the panel's governed dispatcher). Its own config key,
-  ``review_cap_tiebreaker`` in ``configs/plan_gate_panel.yaml`` (plan, open
-  question 3): the same model as the plan-gate tiebreaker today, free to move
-  on its own. Without the key it follows the plan-gate tiebreaker.
+- **The model** comes from the registry (ADR-036), through
+  ``plan_gate_tiebreaker.resolve_tiebreaker_model`` and the panel's governed
+  dispatcher. ``review_cap_tiebreaker`` in ``configs/plan_gate_panel.yaml`` is
+  the only source: without that block the tiebreaker refuses, it has no default.
 - **The input** is the cap rule, the codex-seat blockers per head from the
   round ledger and the PR's diff stat. Never the findings: the cap exists
   because the findings did not converge.
@@ -38,7 +36,6 @@ import json
 import re
 import subprocess
 import uuid
-import warnings
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,7 +67,7 @@ DiffStatFn = Callable[[int], str]
 
 
 class CapTiebreakerError(RuntimeError):
-    """The tiebreaker cannot be asked: no cap, no dispatch to bind, no diff stat, an unreadable ledger."""
+    """The tiebreaker cannot be asked: no cap, no dispatch to bind, no diff stat, an unreadable ledger, no config."""
 
 
 @dataclass(frozen=True)
@@ -97,31 +94,26 @@ class CapDecision:
 
 
 def load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
-    """``provider`` and ``model`` from ``review_cap_tiebreaker``; the plan-gate tiebreaker's without the key.
+    """``provider`` and ``model`` from the ``review_cap_tiebreaker`` block, the only source.
 
-    A present key that is no mapping, or that leaves provider or model empty,
-    fails loud: a misconfigured tiebreaker never degrades silently.
+    A missing or unreadable file, a missing block, one that is no mapping and an
+    empty or non-text provider or model raise :class:`CapTiebreakerError` naming the
+    key: a tiebreaker that cannot be configured refuses, it never picks a default.
     """
-    path = Path(config_path) if config_path is not None else pgt._tiebreaker_config_path()
-    fallback = pgt.load_tiebreaker_config(path)
-    block: Any = None
-    if path.is_file():
-        try:
-            import yaml
+    import yaml
 
-            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            warnings.warn(f"review_cap_tiebreaker: failed to load {path}: {exc}", RuntimeWarning, stacklevel=2)
-            loaded = None
-        block = loaded.get(CONFIG_KEY) if isinstance(loaded, dict) else None
-    if block is None:
-        return {"provider": fallback["provider"], "model": fallback["model"]}
+    path = Path(config_path) if config_path is not None else pgt._tiebreaker_config_path()
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise CapTiebreakerError(f"{CONFIG_KEY}: {path} is unreadable: {exc}") from exc
+    block = loaded.get(CONFIG_KEY) if isinstance(loaded, dict) else None
     if not isinstance(block, dict):
-        raise ValueError(f"review_cap_tiebreaker: {path} {CONFIG_KEY!r} must be a mapping")
-    provider, model = str(block.get("provider") or "").strip(), str(block.get("model") or "").strip()
-    if not provider or not model:
-        raise ValueError(f"review_cap_tiebreaker: {path} {CONFIG_KEY}.provider and .model must both be set")
-    return {"provider": provider, "model": model}
+        raise CapTiebreakerError(f"{CONFIG_KEY}: {path} has no {CONFIG_KEY!r} mapping with a provider and a model")
+    config = {key: block.get(key) for key in ("provider", "model")}
+    if not all(isinstance(value, str) and value.strip() for value in config.values()):
+        raise CapTiebreakerError(f"{CONFIG_KEY}: {path} {CONFIG_KEY}.provider and .model must both be set")
+    return {key: value.strip() for key, value in config.items()}
 
 
 def resolve_model(config: Optional[Dict[str, Any]] = None) -> Tuple[str, str, str]:

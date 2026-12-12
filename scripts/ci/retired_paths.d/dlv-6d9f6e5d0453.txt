@@ -1,0 +1,13 @@
+# Plan-gate tiebreaker (dlv-6d9f6e5d0453)
+# Source: operator decision B-20261212-b0205cce; ADR-030 amendment 2026-12-12.
+scripts/backfill_track_decision_ref.py
+tests/test_backfill_track_decision_ref.py
+scripts/planning_cli.py::_run_tiebreaker_for_track
+scripts/planning_cli.py::_call_tiebreaker
+scripts/planning_cli.py::_record_stop_open_items
+scripts/lib/plan_gate_tiebreaker.py::run_tiebreaker
+scripts/lib/plan_gate_tiebreaker.py::parse_tiebreaker
+scripts/lib/plan_gate_tiebreaker.py::load_tiebreaker_config
+scripts/lib/plan_gate_tiebreaker.py::remaining_findings_to_open_items
+scripts/lib/plan_gate_panel.py::build_tiebreak_decision_ref
+docs/features/plan-gate-tiebreaker.md

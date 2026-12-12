@@ -672,6 +672,21 @@ class TestTheCapVerdictCli:
         assert config == {"provider": "deepseek_harness", "model": "deepseek-v4-pro"}
         assert (provider, model_key) == ("deepseek-harness", "deepseek-v4-pro")
 
+    @pytest.mark.parametrize("body", [
+        None, "", "version: [unclosed", "version: 1\ntiebreaker: {provider: deepseek_harness, model: deepseek-v4-pro}\n",
+        "review_cap_tiebreaker: null\n", "review_cap_tiebreaker: deepseek\n", "review_cap_tiebreaker: {provider: x}\n",
+        "review_cap_tiebreaker: {provider: [x], model: y}\n",
+    ])
+    def test_a_config_without_its_own_block_refuses_and_names_the_key(self, tmp_path, body):
+        """P9: no fallback to the removed plan-gate ``tiebreaker`` block and no silent default."""
+        import review_cap_tiebreaker
+
+        path = tmp_path / "plan_gate_panel.yaml"
+        if body is not None:
+            path.write_text(body, encoding="utf-8")
+        with pytest.raises(review_cap_tiebreaker.CapTiebreakerError, match="review_cap_tiebreaker"):
+            review_cap_tiebreaker.load_config(path)
+
 
 # ---------------------------------------------------------------------------
 # R2a follow-up (dispatch 20261020-rs-r2a-fix): OI-2201, OI-2202, OI-2203

@@ -23,7 +23,7 @@ for p in (str(_LIB), str(_SCRIPTS)):
 
 import cost_ledger  # noqa: E402
 import plan_gate_panel as pgp  # noqa: E402
-import plan_gate_tiebreaker as pgt  # noqa: E402
+import review_cap_tiebreaker as cap  # noqa: E402
 
 LEDGER_RELPATH = Path("events") / "provider_costs.ndjson"
 TWO_SEATS = [
@@ -67,8 +67,8 @@ def _panel_dispatcher(verdict="pass", seen_texts=None):
 def _tiebreaker_dispatcher():
     report = (
         "prose\n"
-        f"```{pgt.TIEBREAKER_FENCE}\n"
-        '{"outcome": "START", "required_change": "", "rationale": "ok"}\n'
+        f"```{cap.FENCE}\n"
+        '{"outcome": "a", "rationale": "ok"}\n'
         "```\n"
     )
 
@@ -86,11 +86,15 @@ def _run_panel(tmp_path, *, dispatcher, project_id="proj-a", panel=None, data_di
     )
 
 
-def _run_tiebreaker(tmp_path, *, dispatcher, project_id="proj-a", data_dir=None):
-    return pgt.run_tiebreaker(
-        doc_text="## Problem\n", track_id="trk", project_id=project_id, round_number=1,
-        dispatcher=dispatcher, data_dir=str(data_dir or tmp_path),
-    )
+def _run_tiebreaker(data_dir, *, dispatcher):
+    return cap.ask("q", ["a"], dispatcher=dispatcher, data_dir=str(data_dir))[0]
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    """A tenant store for the review-cap tiebreaker, the one tiebreaker left (P9)."""
+    monkeypatch.setattr(cap, "resolve_model", lambda config=None: DEEPSEEK_TIEBREAKER)
+    return tmp_path / ".vnx-data" / "tenant-b"
 
 
 def _producer_and_execution(line):
@@ -140,14 +144,12 @@ def test_reading_the_same_report_twice_books_nothing_new(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_each_tiebreaker_attempt_is_its_own_line(tmp_path, monkeypatch):
-    monkeypatch.setattr(pgt, "resolve_tiebreaker_model", lambda config=None: DEEPSEEK_TIEBREAKER)
+def test_each_tiebreaker_attempt_is_its_own_line(store):
+    first = _run_tiebreaker(store, dispatcher=_tiebreaker_dispatcher())
+    second = _run_tiebreaker(store, dispatcher=_tiebreaker_dispatcher())
 
-    first = _run_tiebreaker(tmp_path, dispatcher=_tiebreaker_dispatcher())
-    second = _run_tiebreaker(tmp_path, dispatcher=_tiebreaker_dispatcher())
-
-    assert first.outcome == second.outcome == pgt.START
-    lines = _ledger_lines(tmp_path)
+    assert first.outcome == second.outcome == "a"
+    lines = _ledger_lines(store)
     assert len(lines) == 2, "a second attempt is a new run, not a re-book"
     assert len({line["run_id"] for line in lines}) == 2
     assert all(line["role"] == "tiebreaker" for line in lines)
@@ -155,16 +157,14 @@ def test_each_tiebreaker_attempt_is_its_own_line(tmp_path, monkeypatch):
     assert all(line["model"] == "deepseek-v4-pro" for line in lines)
 
 
-def test_a_door_refusal_books_a_zero_line(tmp_path, monkeypatch):
-    monkeypatch.setattr(pgt, "resolve_tiebreaker_model", lambda config=None: DEEPSEEK_TIEBREAKER)
-
+def test_a_door_refusal_books_a_zero_line(store):
     def _refused(provider, model_arg, instruction, dispatch_id):
         raise RuntimeError("REJECT [paid_lane_daily_budget_exceeded] daily budget exhausted")
 
-    with pytest.raises(pgt.TiebreakerNoAnswerError):
-        _run_tiebreaker(tmp_path, dispatcher=_refused)
+    with pytest.raises(cap.TiebreakerNoAnswerError):
+        _run_tiebreaker(store, dispatcher=_refused)
 
-    lines = _ledger_lines(tmp_path)
+    lines = _ledger_lines(store)
     assert len(lines) == 1
     line = lines[0]
     assert line["cost_usd"] == 0.0
@@ -178,17 +178,12 @@ def test_a_door_refusal_books_a_zero_line(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_every_line_belongs_to_the_store_tenant_not_the_ambient_env(tmp_path, monkeypatch):
-    tenant_store = tmp_path / ".vnx-data" / "tenant-b"
+def test_every_line_belongs_to_the_store_tenant_not_the_ambient_env(tmp_path, store, monkeypatch):
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
-    monkeypatch.setattr(pgt, "resolve_tiebreaker_model", lambda config=None: DEEPSEEK_TIEBREAKER)
+    _run_panel(tmp_path, dispatcher=_panel_dispatcher(), project_id=None, data_dir=store)
+    _run_tiebreaker(store, dispatcher=_tiebreaker_dispatcher())
 
-    _run_panel(tmp_path, dispatcher=_panel_dispatcher(), project_id=None, data_dir=tenant_store)
-    _run_tiebreaker(
-        tmp_path, dispatcher=_tiebreaker_dispatcher(), project_id=None, data_dir=tenant_store,
-    )
-
-    lines = _ledger_lines(tenant_store)
+    lines = _ledger_lines(store)
     assert len(lines) == 3, "two seats and one tiebreaker, all in tenant-b's ledger"
     assert {line["project_id"] for line in lines} == {"tenant-b"}
 
@@ -257,18 +252,7 @@ def test_a_plan_gate_seat_books_the_usage_of_its_report(tmp_path):
     _assert_priced(line)
 
 
-def test_a_tiebreaker_books_the_usage_of_its_report(tmp_path, monkeypatch):
-    monkeypatch.setattr(pgt, "resolve_tiebreaker_model", lambda config=None: DEEPSEEK_TIEBREAKER)
-
-    _run_tiebreaker(tmp_path, dispatcher=_usage_dispatcher(_tiebreaker_dispatcher()))
-
-    [line] = _ledger_lines(tmp_path)
-    _assert_priced(line)
-
-
 def test_the_review_cap_tiebreaker_books_the_usage_of_its_report(tmp_path, monkeypatch):
-    import review_cap_tiebreaker as cap
-
     monkeypatch.setattr(cap, "resolve_model", lambda config=None: DEEPSEEK_TIEBREAKER)
     monkeypatch.setattr(cap, "parse_answer", lambda report, allowed: None)
 

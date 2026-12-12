@@ -38,7 +38,7 @@ import glm_gate
 import governed_lane
 import kimi_gate
 import plan_gate_panel as pgp
-import plan_gate_tiebreaker as pgt
+import review_cap_tiebreaker as cap
 from review_seat_support import open_pr_in_ledger
 
 _PR = "2060"
@@ -377,14 +377,8 @@ def test_a_cut_off_reextraction_answer_leaves_the_seat_unchanged():
 
 
 def test_a_cut_off_tiebreaker_report_is_a_timeout_not_a_decision():
-    fence = (
-        f"```{pgt.TIEBREAKER_FENCE}\n"
-        '{"outcome": "START", "required_change": "", "rationale": "so far fine"}\n```\n'
-    )
-    report = _cut_off_report("glm_gate", "plan-tiebreak-t-1", "Deciding.\n\n" + fence)
-    with pytest.raises(pgt.TiebreakerNoAnswerError) as excinfo:
-        pgt.run_tiebreaker(
-            doc_text="## Problem\n## Approach\n", track_id="t", project_id="p1",
-            round_number=3, model_arg="glm-5.2", dispatcher=lambda *_a: report,
-        )
+    fence = f"```{cap.FENCE}\n" + '{"outcome": "terug-naar-plan", "rationale": "so far fine"}\n```\n'
+    report = _cut_off_report("glm_gate", "review-cap-tiebreak-1", "Deciding.\n\n" + fence)
+    with pytest.raises(cap.TiebreakerNoAnswerError) as excinfo:
+        cap.ask("q", ["terug-naar-plan"], dispatcher=lambda *_a: report)
     assert excinfo.value.status == "timeout"
