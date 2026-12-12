@@ -277,7 +277,7 @@ Read it, not the gate name. A result whose last report line says `kimi_gate: PAS
 
 ## Fields kept, unchanged
 
-`dispatch_id`, `terminal_id`, `provider`, `model`, `status`, `duration_seconds`, `token_usage`, `cost_usd`, `pr_id`, `report_path`, `events_path`, `timestamp`, `operator_id`, `project_id`, `prev_hash` (opt-in, ADR-023 — see below), `recommendations`, `quality_context`, `pattern_count` (Path 2 only — live consumers in `generate_t0_recommendations.py` / `check_intelligence_health.py`). `provenance{git_ref, branch, is_dirty, diff_summary, in_worktree, worktree_path}` keeps its name (a live consumer, `receipt_provenance.py::find_receipt_by_commit`, reads `provenance.git_ref`).
+`dispatch_id`, `terminal_id`, `provider`, `model`, `status`, `duration_seconds`, `token_usage`, `cost_usd`, `pr_id`, `report_path`, `events_path`, `timestamp`, `operator_id`, `project_id`, `prev_hash` (opt-in, ADR-023 — see below), `recommendations`, `quality_context`, `pattern_count` (Path 2 only — `check_intelligence_health.py` reads `quality_context` and `pattern_count`; `recommendations` lost its reader when the T0 recommendations producer was removed). `provenance{git_ref, branch, is_dirty, diff_summary, in_worktree, worktree_path}` keeps its name (a live consumer, `receipt_provenance.py::find_receipt_by_commit`, reads `provenance.git_ref`).
 
 `open_items_created` is now **derived**, not a separate dry-run count: it is the number of `warnings[]` entries on the same receipt that resolved to `destination: "oi"` (`oi_pending` entries are not counted — no open item exists yet for them).
 

@@ -205,7 +205,6 @@ start_all() {
     # start_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     start_process "dashboard" "generate_valid_dashboard.sh"
     start_process "intelligence_daemon" "intelligence_daemon.py"
-    start_process "recommendations_engine" "recommendations_engine_daemon.sh"
     # report_watcher and receipt_notifier removed - receipt_processor.sh handles
     # watch + parse + append + T0 notification as single process (dedup fix)
 
@@ -223,7 +222,6 @@ stop_all() {
     # stop_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     stop_process "dashboard" "generate_valid_dashboard.sh"
     stop_process "intelligence_daemon" "intelligence_daemon.py"
-    stop_process "recommendations_engine" "recommendations_engine_daemon.sh"
     # report_watcher and receipt_notifier removed (handled by receipt_processor)
 
     log "All processes stopped"
@@ -234,7 +232,7 @@ status() {
     echo -e "${BLUE}            VNX Process Status Report                   ${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════════${NC}\n"
 
-    for name in dispatcher "$RECEIPT_SERVICE_NAME" dashboard intelligence_daemon recommendations_engine; do
+    for name in dispatcher "$RECEIPT_SERVICE_NAME" dashboard intelligence_daemon; do
         printf "%-25s: " "$name"
         if is_process_running "$name"; then
             local pid=$(cat "$PID_DIR/${name}.pid")
@@ -249,7 +247,7 @@ status() {
     # Check for duplicates
     echo "Checking for duplicate processes..."
     local has_duplicates=false
-    for script in dispatcher_minimal receipt_processor generate_valid_dashboard report_watcher recommendations_engine_daemon; do
+    for script in dispatcher_minimal receipt_processor generate_valid_dashboard report_watcher; do
         local count=$(pgrep -fc "$script" 2>/dev/null || echo "0")
         if [ "$count" -gt 1 ]; then
             echo -e "${RED}⚠️  WARNING: $script has $count instances running!${NC}"
@@ -323,7 +321,7 @@ monitor() {
         fi
         receipt_item="${RECEIPT_SERVICE_NAME}:${RECEIPT_SCRIPT}"
         local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item"
-        _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh intelligence_daemon:intelligence_daemon.py recommendations_engine:recommendations_engine_daemon.sh"
+        _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh intelligence_daemon:intelligence_daemon.py"
         # Check each process
         for item in $_monitor_items; do
 

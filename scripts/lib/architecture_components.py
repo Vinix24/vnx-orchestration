@@ -54,7 +54,6 @@ DAEMON_DESCRIPTIONS: Dict[str, str] = {
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
     "dashboard": "Dashboard Generator (real-time metrics -> dashboard_status.json).",
     "intelligence_daemon": "Intelligence Daemon (real-time intelligence updates).",
-    "recommendations_engine": "Recommendations Engine (T0 dispatch suggestions, max 5 pending).",
 }
 
 

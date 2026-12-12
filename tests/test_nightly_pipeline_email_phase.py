@@ -171,7 +171,7 @@ esac
         "2-conversation-analyze", "3-session-dispatch-link", "2b-event-analyze",
         "2c-pattern-extract", "4-learning-cycle", "4a-memory-consolidation",
         "4b-dream-consolidation", "4c-weekly-digest", "5-stale-edits", "6-session-brief",
-        "7-governance", "8-suggested-edits", "8b-edit-remeasure", "9-quality-digest", "10-recommendations",
+        "7-governance", "8-suggested-edits", "8b-edit-remeasure", "9-quality-digest",
     ]
     assert all(p["status"] == "ok" for p in phases[:-1])
     failed = cli_status != 0

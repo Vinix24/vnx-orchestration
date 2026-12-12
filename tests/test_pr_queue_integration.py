@@ -6,27 +6,15 @@ Tests PR 2.1 through PR 2.5 integration
 
 import os
 import pytest
-import json
 import yaml
 import sys
 from pathlib import Path
-from datetime import datetime
 
 # Add scripts directory to path
 SCRIPTS_DIR = Path(__file__).parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from pr_queue_manager import PRQueueManager
-from generate_t0_recommendations import RecommendationEngine
-
-# Capture the pristine module-global paths at import time, before any clean_state
-# fixture can reassign them. RecommendationEngine reads these globals at call
-# time, so a leak would make it read a foreign pr_queue_state.yaml for the rest
-# of the session. test_clean_state_does_not_leak_recs_module_globals asserts the
-# fixture restores them (OI-953).
-import generate_t0_recommendations as _recs
-_RECS_STATE_DIR_AT_IMPORT = _recs.STATE_DIR
-_RECS_PR_QUEUE_STATE_FILE_AT_IMPORT = _recs.PR_QUEUE_STATE_FILE
 
 
 def _real_project_root() -> Path:
@@ -91,33 +79,6 @@ def clean_state(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DISPATCH_DIR", str(tmp_path / "data" / "dispatches"))
     monkeypatch.setenv("VNX_HOME", str(vnx_home))
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
-
-    import generate_t0_recommendations as recs
-    # OI-953: scope the module-global reassignments to this test via monkeypatch.
-    # A bare assignment persists on generate_t0_recommendations for the rest of
-    # the session, so any later module (test_pr_recommendation_integration.py)
-    # that instantiates RecommendationEngine reads the LAST clean_state tmp dir's
-    # pr_queue_state.yaml instead of its own — the OI-953 "assert 'E2E Test
-    # Feature' == 'Test Feature'" red when test_pr_queue runs first in the CI
-    # sweep. monkeypatch restores each global after the test.
-    monkeypatch.setattr(recs, "VNX_ROOT", Path(os.environ.get("VNX_HOME", tmp_path)))
-    monkeypatch.setattr(recs, "STATE_DIR", state_dir)
-    monkeypatch.setattr(recs, "DISPATCHES_DIR", tmp_path / "dispatches")
-    monkeypatch.setattr(recs, "RECEIPTS_FILE", state_dir / "t0_receipts.ndjson")
-    monkeypatch.setattr(recs, "RECOMMENDATIONS_FILE", state_dir / "t0_recommendations.json")
-    monkeypatch.setattr(recs, "ACTIVE_CONFLICTS_FILE", state_dir / "active_conflicts.json")
-    monkeypatch.setattr(recs, "PR_QUEUE_STATE_FILE", state_dir / "pr_queue_state.yaml")
-    monkeypatch.setattr(recs, "OPEN_ITEMS_DIGEST_FILE", state_dir / "open_items_digest.json")
-    monkeypatch.setattr(recs, "STAGING_SEEN_FILE", state_dir / "staging_seen.json")
-
-    # Clean up test files
-    test_files = [
-        state_dir / "pr_queue_state.yaml",
-        state_dir / "t0_recommendations.json",
-    ]
-    for f in test_files:
-        if f.exists():
-            f.unlink()
 
     yield state_dir
 
@@ -235,252 +196,34 @@ class TestPRQueueStateCreation:
         assert not legacy_state_file.exists()
 
 
-class TestRecommendationEngineIntegration:
-    """Test recommendation engine PR queue integration (PR 2.3)"""
-
-    def test_recommendation_engine_loads_pr_state(self, clean_state):
-        """Test recommendation engine reads PR queue state"""
-        # Create PR queue state
-        pr_state_file = clean_state / "pr_queue_state.yaml"
-        pr_state_content = {
-            'active_feature': {
-                'name': 'Test Feature',
-                'plan_file': 'FEATURE_PLAN.md'
-            },
-            'completed_prs': ['PR-1', 'PR-2'],
-            'in_progress': None,
-            'blocked': [],
-            'next_available': ['PR-3'],
-            'execution_order': ['PR-1', 'PR-2', 'PR-3'],
-            'updated_at': datetime.now().isoformat()
-        }
-
-        with open(pr_state_file, 'w') as f:
-            yaml.dump(pr_state_content, f)
-
-        # Load recommendation engine
-        engine = RecommendationEngine(lookback_minutes=5)
-        engine.load_pr_queue_state()
-
-        # Check PR queue loaded
-        assert engine.pr_queue is not None, "PR queue should be loaded"
-        assert engine.pr_queue['completed_prs'] == ['PR-1', 'PR-2']
-        assert engine.pr_queue['next_available'] == ['PR-3']
-
-    def test_pr_ready_recommendation_generation(self, clean_state):
-        """Test PR_READY recommendation is generated"""
-        # Create PR queue state with ready PR
-        pr_state_file = clean_state / "pr_queue_state.yaml"
-        pr_state_content = {
-            'active_feature': {
-                'name': 'Test Feature',
-                'plan_file': 'FEATURE_PLAN.md'
-            },
-            'completed_prs': [],
-            'in_progress': None,
-            'blocked': [],
-            'next_available': ['PR-1'],
-            'execution_order': ['PR-1', 'PR-2'],
-            'updated_at': datetime.now().isoformat()
-        }
-
-        with open(pr_state_file, 'w') as f:
-            yaml.dump(pr_state_content, f)
-
-        # Load recommendation engine and generate recommendations
-        engine = RecommendationEngine(lookback_minutes=5)
-        engine.load_pr_queue_state()
-        engine.add_pr_dependency_recommendation()
-
-        # Verify PR_READY recommendation exists
-        pr_ready = [r for r in engine.recommendations if r['trigger'] == 'pr_ready']
-        assert len(pr_ready) > 0, "Should generate PR_READY recommendation"
-        assert pr_ready[0]['pr_id'] == 'PR-1'
-        # A6 round 4 (OI-2373): the `pr_queue_manager.py dispatch` verb is
-        # retired (ADR-047), so the pr_ready recommendation must not hand the
-        # operator a dead command. It names the surviving route instead.
-        assert 'command' not in pr_ready[0], "Retired dispatch verb: no command field"
-        assert 'vnx dispatch' in pr_ready[0]['suggested_instruction']
-
-    def test_no_recommendation_points_at_removed_dispatch_verb(self, clean_state):
-        """A6 round 4 (OI-2373): nothing turns a PR id into a dispatch any more.
-
-        `scripts/pr_queue_manager.py` no longer parses a `dispatch` verb (it
-        exits `Unknown command: dispatch`), so no recommendation may carry that
-        dead command — whether it hides in a bare `command` key or inside a
-        string field such as `suggested_instruction`. The check walks every
-        string reachable from every recommendation, so a nested message cannot
-        reintroduce it either.
-        """
-        pr_state_file = clean_state / "pr_queue_state.yaml"
-        pr_state_content = {
-            'active_feature': {
-                'name': 'Legacy Feature',
-                'plan_file': 'FEATURE_PLAN.md'
-            },
-            'completed_prs': [],
-            'in_progress': None,
-            'blocked': [],
-            'next_available': ['PR-1', 'PR-2'],
-            'execution_order': ['PR-1', 'PR-2'],
-            'updated_at': datetime.now().isoformat()
-        }
-
-        with open(pr_state_file, 'w') as f:
-            yaml.dump(pr_state_content, f)
-
-        engine = RecommendationEngine(lookback_minutes=5)
-        engine.load_pr_queue_state()
-        engine.add_pr_dependency_recommendation()
-
-        assert engine.recommendations, "Should generate the pr_ready recommendation"
-        assert any(r.get('trigger') == 'pr_ready' for r in engine.recommendations)
-
-        dead_command = "pr_queue_manager.py dispatch "
-
-        def _string_fields(value):
-            """Every string reachable from a recommendation, at any depth."""
-            if isinstance(value, str):
-                yield value
-            elif isinstance(value, dict):
-                for nested in value.values():
-                    yield from _string_fields(nested)
-            elif isinstance(value, (list, tuple, set)):
-                for nested in value:
-                    yield from _string_fields(nested)
-
-        for rec in engine.recommendations:
-            for text in _string_fields(rec):
-                assert dead_command not in text, (
-                    f"recommendation {rec.get('trigger')!r} still points at the "
-                    f"removed `pr_queue_manager.py dispatch` verb: {text!r}"
-                )
-
-    def test_recommendation_inputs_do_not_read_legacy_by_default(self, clean_state, monkeypatch):
-        """Canonical cutover: legacy-only sources should be ignored unless rollback is enabled."""
-        import generate_t0_recommendations as recs
-
-        legacy_state = Path(recs.VNX_ROOT) / "state"
-        legacy_state.mkdir(parents=True, exist_ok=True)
-        dispatches_dir = Path(recs.DISPATCHES_DIR)
-        (dispatches_dir / "completed").mkdir(parents=True, exist_ok=True)
-
-        # Keep canonical missing on purpose, place source files in legacy.
-        dispatch_id = "DISP-PR-123"
-        (dispatches_dir / "completed" / f"{dispatch_id}.md").write_text(
-            "Gate: implementation\nOn-Success: review\nProgram: system\n",
-            encoding="utf-8",
-        )
-        (legacy_state / "t0_receipts.ndjson").write_text(
-            json.dumps(
-                {
-                    "event_type": "task_complete",
-                    "status": "success",
-                    "dispatch_id": dispatch_id,
-                    "timestamp": datetime.now().isoformat(),
-                    "gate": "implementation",
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        (legacy_state / "pr_queue_state.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "active_feature": {"name": "Fallback Feature"},
-                    "completed_prs": [],
-                    "in_progress": None,
-                    "blocked": [],
-                    "next_available": ["PR-7"],
-                    "execution_order": ["PR-7"],
-                    "updated_at": datetime.now().isoformat(),
-                }
-            ),
-            encoding="utf-8",
-        )
-        (legacy_state / "open_items_digest.json").write_text(
-            json.dumps(
-                {
-                    "summary": {"open_count": 1, "blocker_count": 1, "warn_count": 0, "info_count": 0},
-                    "top_blockers": [{"id": "OI-001", "title": "Critical blocker", "pr_id": "PR-7"}],
-                }
-            ),
-            encoding="utf-8",
-        )
-
-        engine = RecommendationEngine(lookback_minutes=60)
-        engine.run()
-
-        triggers = {rec.get("trigger") for rec in engine.recommendations}
-        assert "task_success" not in triggers
-        assert "pr_ready" not in triggers
-        assert "open_item_blocker" not in triggers
-
 class TestWorkflowIntegration:
     """Test complete workflow integration"""
 
     def test_end_to_end_workflow(self, clean_state):
-        """Test complete workflow: queue → recommendation → dispatch"""
-        # Step 1: Create PR queue
+        """The state file follows a PR from ready to completed and then offers the next one."""
         manager = PRQueueManager()
         manager.clear_queue()
         manager.set_feature("E2E Test Feature")
+        for pr_id, dependencies in (("PR-1", []), ("PR-2", ["PR-1"])):
+            manager.add_pr({
+                'id': pr_id, 'title': pr_id, 'dependencies': dependencies,
+                'skill': '@developer', 'track': 'A', 'size': 100,
+            })
 
-        manager.add_pr({
-            'id': 'PR-E2E',
-            'title': 'End-to-end test',
-            'description': 'Complete workflow test',
-            'dependencies': [],
-            'skill': '@developer',
-            'track': 'A',
-            'size': 100,
-        })
+        def state():
+            return yaml.safe_load((clean_state / "pr_queue_state.yaml").read_text(encoding="utf-8"))
 
-        # Verify VNX state created
-        vnx_state_file = clean_state / "pr_queue_state.yaml"
-        assert vnx_state_file.exists()
+        assert state()['execution_order'] == ['PR-1', 'PR-2']
+        assert state()['next_available'] == ['PR-1']
 
-        # Step 2: Load recommendation engine
-        engine = RecommendationEngine(lookback_minutes=5)
-        engine.load_pr_queue_state()
-        assert engine.pr_queue is not None
+        manager.update_pr_status('PR-1', 'in_progress')
+        assert state()['next_available'] == []
 
-        # Step 3: Generate recommendations
-        engine.add_pr_dependency_recommendation()
-        pr_ready = [r for r in engine.recommendations if r['trigger'] == 'pr_ready']
-        assert len(pr_ready) > 0
-        # A6 round 4 (OI-2373): the retired `pr_queue_manager.py dispatch` verb
-        # must not reappear as a recommendation command; the instruction names
-        # the surviving `vnx dispatch` route instead.
-        assert 'command' not in pr_ready[0]
-        assert 'vnx dispatch' in pr_ready[0]['suggested_instruction']
-
-
-def test_clean_state_does_not_leak_recs_module_globals():
-    """OI-953 regression: clean_state's generate_t0_recommendations module-global
-    reassignments must be scoped to the fixture.
-
-    Before the monkeypatch fix, the last clean_state test left STATE_DIR and
-    PR_QUEUE_STATE_FILE pointing at its tmp dir for the rest of the session.
-    test_pr_recommendation_integration.py (which runs after this file in the CI
-    sweep, and whose RecommendationEngine reads those globals at call time) then
-    read the stale 'E2E Test Feature' queue left here — the OI-953
-    "assert 'E2E Test Feature' == 'Test Feature'" red. This test runs last in
-    this file (definition order), so every clean_state test has executed and any
-    leak would already have happened.
-    """
-    import generate_t0_recommendations as recs
-
-    assert recs.STATE_DIR == _RECS_STATE_DIR_AT_IMPORT, (
-        f"recs.STATE_DIR leaked to {recs.STATE_DIR!s}; "
-        f"expected it restored to the import-time value {_RECS_STATE_DIR_AT_IMPORT!s}"
-    )
-    assert recs.PR_QUEUE_STATE_FILE == _RECS_PR_QUEUE_STATE_FILE_AT_IMPORT, (
-        "recs.PR_QUEUE_STATE_FILE leaked out of the import-time isolation tree; "
-        "a later RecommendationEngine() would read a foreign, stale queue state"
-    )
+        manager.update_pr_status('PR-1', 'completed')
+        assert state()['completed_prs'] == ['PR-1']
+        assert state()['next_available'] == ['PR-2']
 
 
 if __name__ == "__main__":
     # Run tests with pytest
-    pytest.main([__file__, "-v", "--tb=short"])
+    sys.exit(pytest.main([__file__, "-v", "--tb=short"]))

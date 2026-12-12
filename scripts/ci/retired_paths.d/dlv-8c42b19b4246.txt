@@ -1,0 +1,11 @@
+# O2 (dlv-8c42b19b4246) of track `opruimronde-voor-2-0`: the T0 recommendations
+# producer, the daemon that wrapped it, nightly phase 10, and the tests that only
+# tested them. `scripts/lib/recommendation_aggregator.py` and the readers of
+# t0_recommendations.json are O2b (dlv-b460cab05d7b).
+scripts/generate_t0_recommendations.py
+scripts/recommendations_engine_daemon.sh
+tests/test_pr_recommendation_integration.py
+tests/test_recommendation_flow.sh
+tests/test_v2_metadata_flow.sh
+tests/test_complete_v2_flow.sh
+tests/test_pr_dispatch_integration.py

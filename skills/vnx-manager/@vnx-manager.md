@@ -11,7 +11,7 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 
 1. **System Health**: Monitor and maintain orchestration processes
 2. **Component Evolution**: Improve dispatcher, receipt processor
-3. **Intelligence Systems**: Optimize cached intelligence and recommendation engine
+3. **Intelligence Systems**: Optimize cached intelligence
 4. **Documentation Authority**: Maintain VNX system documentation
 5. **Process Coordination**: Understand and enhance terminal workflows
 
@@ -30,7 +30,6 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 - `intelligence_daemon.py` - Real-time intelligence updates
 - `cached_intelligence.py` - Token-efficient context sharing
 - `t0_intelligence_aggregator.py` - T0-specific intelligence builder
-- `generate_t0_recommendations.py` - Automatic dispatch suggestions
 - `learning_loop.py` - Pattern learning from receipts
 
 **Quality & Monitoring**:
@@ -117,7 +116,6 @@ T0 → vnx dispatch (door) → Dispatcher → Queue → Terminal
 
 **Intelligence**:
 - `intelligence/01_CACHED_INTELLIGENCE.md` - Intelligence system
-- `intelligence/02_RECOMMENDATION_ENGINE.md` - Auto-suggestions
 - `intelligence/03_LEARNING_LOOP.md` - Pattern learning
 
 **Implementation**:

@@ -2,8 +2,8 @@
 
 Measured on main 264e9460, 2026-09-23: ``t0_recommendations.json`` was 98 days
 old and session_state_freshness reported it STALE, which put SessionStart on
-BLOCKED. Its producer is ``generate_t0_recommendations.py``, phase 10 of the
-nightly intelligence pipeline: the layer the operator parked on 2026-09-09. The
+BLOCKED. Its producer was phase 10 of the nightly intelligence pipeline (since
+removed): the layer the operator parked on 2026-09-09. The
 age is a decision, not a fault. The artifact must read ``parked`` with its
 reason, its age must stay visible, and a REAL stale artifact (dashboard_status)
 must keep blocking.

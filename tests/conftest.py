@@ -24,11 +24,10 @@ import pytest
 # (~/.vnx-data/<project>/state, .../dispatches, ...), so pinning VNX_DATA_DIR
 # alone leaves isolation half-done: resolve_paths() still resolves these
 # straight back to production regardless of what VNX_DATA_DIR is set to
-# (w22/PR#1333 — this bit test_pr_dispatch_integration.py and
-# test_pr_recommendation_integration.py, whose own fixtures had the same gap,
-# and it bit the module-level pin below too: scripts/generate_t0_recommendations.py
-# resolves and caches VNX_STATE_DIR/VNX_DISPATCH_DIR at import time, so an
-# ambient-polluted env leaks into its cached paths for the rest of the
+# (w22/PR#1333 — this bit two since-removed PRQueueManager test files, whose own
+# fixtures had the same gap, and it bit the module-level pin below too: a module
+# that resolves and caches VNX_STATE_DIR/VNX_DISPATCH_DIR at import time leaks an
+# ambient-polluted env into its cached paths for the rest of the
 # session unless this pin closes the gap before any test module is collected).
 _VNX_SUBSYSTEM_DIRS = {
     "VNX_STATE_DIR": "state",
@@ -50,9 +49,8 @@ _VNX_SUBSYSTEM_DIRS = {
 # VNX_DATA_DIR_EXPLICIT=1 and a temp VNX_DATA_DIR (+ every subsystem dir
 # resolve_paths() honors directly) are in place from the moment conftest
 # loads, so any module-level run() call during collection — or any
-# module-level path caching, like generate_t0_recommendations.py's
-# STATE_DIR/DISPATCHES_DIR constants — hits the isolated tmp tree instead of
-# ~/.vnx-data, regardless of what the ambient shell environment set before
+# module-level path caching (a STATE_DIR/DISPATCHES_DIR constant) — hits the
+# isolated tmp tree instead of ~/.vnx-data, regardless of what the ambient shell environment set before
 # pytest started.
 # Per-module (_fsr_migration_module_isolation) and per-test (_vnx_data_dir_isolation)
 # fixtures re-pin to tighter tmp dirs; this is the fallback floor.
@@ -401,9 +399,7 @@ def pin_vnx_data_dir(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> None:
     same isolated tree. Without the subsystem pins, an ambient
     VNX_STATE_DIR/VNX_DISPATCH_DIR inherited from a real worker/T0 shell
     environment wins outright in resolve_paths() — VNX_DATA_DIR alone does
-    not shadow it. Shared by the module-level isolation fixture below and by
-    tests/test_pr_dispatch_integration.py + tests/test_pr_recommendation_integration.py,
-    which need the same full pin for their own PRQueueManager() writes.
+    not shadow it. Shared by the isolation fixtures below.
     """
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")

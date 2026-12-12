@@ -12,6 +12,5 @@ Overall: **unknown**
 | `receipt_processor` | `receipt_processor.sh` | no | unknown | — |
 | `dashboard` | `generate_valid_dashboard.sh` | no | unknown | — |
 | `intelligence_daemon` | `intelligence_daemon.py` | no | unknown | — |
-| `recommendations_engine` | `recommendations_engine_daemon.sh` | no | unknown | — |
 
 <!-- END generated: scripts/generate_daemon_liveness_md.py -->

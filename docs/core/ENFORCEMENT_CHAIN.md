@@ -150,7 +150,7 @@ Since row O1 of track `opruimronde-voor-2-0` (dispatch `dlv-d2a2d8b97910`) the C
 | Required check | Produced by | What it enforces | Document |
 |---|---|---|---|
 | Profile A (doctor + core tests) | `.github/workflows/vnx-ci.yml` job `profile-a` | `vnx doctor` and the test suite, in a serial and a parallel (xdist) phase with a completeness step | `docs/core/CI_PROFILE_A.md` |
-| Profile B (snapshot integration) | `vnx-ci.yml` job `profile-b`, which needs `profile-a` | `scripts/` and `tests/` copied into a snapshot laid out as an installed `.claude/vnx-system`, which then runs `tests/test_pr_recommendation_integration.py`. Before that the job fails on a legacy `state/` path literal in `scripts/` | this page |
+| Profile B (snapshot integration) | `vnx-ci.yml` job `profile-b`, which needs `profile-a` | `scripts/` and `tests/` copied into a snapshot laid out as an installed `.claude/vnx-system`, which then runs `tests/test_pr_queue_integration.py`. Before that the job fails on a legacy `state/` path literal in `scripts/` | this page |
 | Profile C (adoption smoke tests) | `vnx-ci.yml` | The path-resolution regression tests, the docs-command validation tests and the quickstart validation tests | `docs/core/LOCKS_AND_RELEASES.md` (stage 5) |
 | Profile D (pip install smoke) | `vnx-ci.yml` | `scripts/ci/pip_install_smoke.sh`: the package builds and installs | `docs/operations/PACKAGE_BUILD.md` |
 | ADR-003: No Anthropic SDK Imports | `.github/workflows/anthropic-sdk-block.yml` | No `import anthropic` in repo code | `CONTRIBUTING.md`, `docs/core/LOCKS_AND_RELEASES.md` |

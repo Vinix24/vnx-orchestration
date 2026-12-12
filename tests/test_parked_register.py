@@ -59,10 +59,10 @@ class TestParkedComponents:
 
 
 class TestParkedArtifacts:
-    def test_t0_recommendations_is_parked_with_the_producer_named(self):
+    def test_t0_recommendations_is_parked_with_its_removed_producer_named(self):
         reason = beacon_register.parked_artifact_reason("t0_recommendations")
         assert reason is not None
-        assert "generate_t0_recommendations.py" in reason
+        assert "phase 10" in reason and "removed" in reason
         assert "nightly intelligence pipeline" in reason
         assert "2026-09-09" in reason
 

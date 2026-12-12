@@ -264,10 +264,6 @@ run_phase "8b-edit-remeasure" python3 "$SCRIPT_DIR/apply_suggested_edits.py" rem
 # ── Phase 9: Quality digest — 3-section NDJSON format ────────────────────────
 run_phase "9-quality-digest" python3 "$SCRIPT_DIR/build_t0_quality_digest.py"
 
-# ── Phase 10: Recommendations engine — 24h lookback ─────────────────────────
-run_phase "10-recommendations" python3 "$SCRIPT_DIR/generate_t0_recommendations.py" \
-    --lookback 1440
-
 # ── Phase 11: Email digest (optional) ────────────────────────────────────────
 # The sender resolves its own credential (VNX_SMTP_PASS, else the macOS
 # keychain item "vnx-smtp-pass") and fails loudly if both are empty — that

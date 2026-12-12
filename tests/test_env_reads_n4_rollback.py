@@ -1,4 +1,4 @@
-"""The rollback cluster and script names are gone from the six non-security files (config-een-oppervlak N4)."""
+"""The rollback cluster and script names are gone from the five remaining non-security files (config-een-oppervlak N4)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ DELETED = (
 )
 FILES = (
     "scripts/gather_intelligence.py",
-    "scripts/generate_t0_recommendations.py",
     "scripts/intelligence_daemon.py",
     "scripts/open_items_manager.py",
     "scripts/t0_rotate_spawn.sh",

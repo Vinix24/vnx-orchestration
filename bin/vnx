@@ -1028,7 +1028,6 @@ vnx_kill_all_orchestration() {
       "dispatch_ack_watcher.sh" \
       "generate_t0_brief.sh" \
       "receipt_notifier.sh" \
-      "recommendations_engine_daemon.sh" \
       "gather_intelligence.py" \
       "cached_intelligence.py" \
       "learning_loop.py" \

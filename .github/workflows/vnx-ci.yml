@@ -750,7 +750,7 @@ jobs:
           cd "$SNAPSHOT_REPO"
           export VNX_HOME="$SNAPSHOT_REPO/.claude/vnx-system"
           export VNX_DATA_DIR="$SNAPSHOT_REPO/.claude/vnx-system"
-          python3 .claude/vnx-system/tests/test_pr_recommendation_integration.py
+          python3 -m pytest --noconftest -q .claude/vnx-system/tests/test_pr_queue_integration.py
 
   lint-patterns:
     name: Lint Patterns (silent-except + atomic-write)

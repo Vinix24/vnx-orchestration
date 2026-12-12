@@ -1386,7 +1386,7 @@ tests/
 ├── test_cli_json_output.py           # CLI JSON contract stability
 ├── test_validate_template_tokens.py  # Template validation
 ├── test_receipt_ci_guard.py          # Receipt format compliance
-└── test_pr_recommendation_integration.py  # PR queue integration
+└── test_pr_queue_integration.py      # PR queue integration
 ```
 
 ### Running Tests
