@@ -1172,10 +1172,9 @@ python3 scripts/cached_intelligence.py clear
 
 ## Integration
 
-### Dispatcher Integration (V7.4)
+### Dispatch Integration
 
-The dispatcher calls `gather_intelligence.py` for **every dispatch**. The current callers are
-`scripts/dispatcher_minimal.sh`, `scripts/receipt_processor.sh`, and
+The callers of `gather_intelligence.py` are `scripts/receipt_processor.sh` and
 `scripts/userpromptsubmit_worker_intelligence_inject.sh`; the read-path injection itself goes
 through `scripts/lib/intelligence_selector.py`'s `IntelligenceSelector.select()`
 (see `docs/core/DISPATCH_AND_INTELLIGENCE_ARCHITECTURE.md` §7). The shape below is illustrative

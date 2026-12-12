@@ -102,11 +102,9 @@ def test_report_directive_is_always_appended(monkeypatch):
 
 def test_incident_shadow_mode_has_no_switch(monkeypatch):
     import incident_log
-    import supervisor_shadow
 
     monkeypatch.setenv("VNX_INCIDENT_SHADOW", "0")
     assert not hasattr(incident_log, "is_shadow_mode")
-    assert not hasattr(supervisor_shadow, "is_shadow_mode")
 
 
 def test_learning_ledger_activation_comes_from_the_argument_only(monkeypatch, tmp_path):

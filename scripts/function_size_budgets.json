@@ -19,12 +19,6 @@
       "max_lines": 160
     },
     {
-      "file": "dispatcher_minimal.sh",
-      "language": "shell",
-      "function": "dispatch_with_skill_activation",
-      "max_lines": 280
-    },
-    {
       "file": "generate_t0_brief.sh",
       "language": "shell",
       "function": "main",

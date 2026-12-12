@@ -66,7 +66,7 @@ class TestDaemonExpectation:
 
     def test_receipt_processor_absent_is_still_a_fail(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import psutil
-        monkeypatch.setattr(psutil, "process_iter", lambda *_a, **_k: _fake_procs("dispatcher_minimal.sh"))
+        monkeypatch.setattr(psutil, "process_iter", lambda *_a, **_k: _fake_procs("generate_valid_dashboard.sh"))
 
         result = dr.measure_daemon_liveness()
 
@@ -74,7 +74,7 @@ class TestDaemonExpectation:
         assert result["daemons"]["receipt_processor"]["state"] == "absent"
 
     def test_register_still_lists_every_supervised_daemon(self) -> None:
-        assert len(dr.read_daemon_register()) == 4
+        assert len(dr.read_daemon_register()) == 3
 
 
 def _health_with_giant_beacon(tmp_path: Path, name: str = "report_to_receipt_converter") -> Dict[str, Any]:

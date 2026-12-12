@@ -267,9 +267,10 @@ record of live, persist-time tagging once `VNX_TAGGER_ENABLED=1`.
 
 All intelligence flags default OFF (feature-dark until explicitly enabled). Precedence: `VNX_OVERRIDE_<BARE>` env → `project_config` DB → global file `~/.vnx/config.json` (ADR-087) → `VNX_<BARE>` env → registry default. Registry source: `scripts/lib/config_registry.py`.
 
+No daemon runs the learning cycle: it runs only on an explicit `vnx learning run`.
+
 | Flag | Default | What it controls | Code location |
 |------|---------|-----------------|---------------|
-| `VNX_LEARNING_ENABLED` | `0` (off) | Supervisor tick that invokes the daily learning cycle automatically. Requires `VNX_SUPERVISOR_MODE=unified`. When unset, the cycle only runs when explicitly invoked via `vnx learning run`. | `scripts/lib/dispatcher_supervisor_ticks.sh:100` |
 | `VNX_SCOUT_PREPASS` | `0` (off) | Cheap-model scout recon pre-pass in the door, before the permit (see [`SCOUT_PREPASS.md`](SCOUT_PREPASS.md)). Fail-open. | `scripts/lib/scout_prepass.py:268-272`, `config_registry.py:51` |
 | `VNX_INTEL_RANK_THEN_BUDGET` | `0` (off) | Replaces class-priority intelligence eviction with a composite-score knapsack (confidence × tag-overlap × recency × class-weight). | `scripts/lib/intelligence_selector.py:109-146`, `config_registry.py:60` |
 | `VNX_TAGGER_ENABLED` | `0` (off) | LLM tagger enrichment at persist-time. When on, enriches `success_patterns.tags` and `antipatterns.tags` with closed-vocabulary tags via the configured provider (default: DeepSeek-Flash), and writes a `tagging_events` audit row per enrichment. The selector works without it via deterministic `derive_tags()`. | `scripts/lib/vnx_tagger.py:43`, `config_registry.py:54` |
@@ -424,7 +425,6 @@ Value grows as governed builds resume. The proposal tier is not a no-op even aga
 | Haiku classify guard | `scripts/lib/report_classifier.py:244` |
 | `VNX_OUTCOME_GROUNDING_V2` default "0" | `scripts/lib/config_registry.py:63–65` |
 | V2 grounding enabled check | `scripts/lib/intelligence_persist.py:56–66` |
-| `VNX_LEARNING_ENABLED` supervisor gate | `scripts/lib/dispatcher_supervisor_ticks.sh:100` |
 | Tagger A/B read-only guard | `vnx_cli/commands/learning.py:303` |
 | Grounding shadow read-only | `vnx_cli/commands/learning.py:531–615` |
 | Skill refinement targets .claude/skills/ only | `scripts/lib/skill_refinement.py:82–89` |

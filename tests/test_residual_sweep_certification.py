@@ -36,7 +36,6 @@ from failure_classifier import (
     get_retry_decision,
 )
 
-DISPATCHER = SCRIPT_DIR / "dispatcher_minimal.sh"
 DISPATCH_LOGGING = SCRIPT_DIR / "lib" / "dispatch_logging.sh"
 DISPATCH_CREATE = SCRIPT_DIR / "lib" / "dispatch_create.sh"
 DISPATCH_LIFECYCLE = SCRIPT_DIR / "lib" / "dispatch_lifecycle.sh"
@@ -104,15 +103,6 @@ class TestClusterASemantics:
         result = _bash_classify("delivery_failed:pre_duplicate_delivery")
         assert result == "busy true"
         assert get_retry_decision("pre_duplicate_delivery") == "defer"
-
-    def test_res_a3_intelligence_blocking_semantics_documented(self):
-        """RES-A3: Intelligence gathering blocking semantics are clarified in code."""
-        content = DISPATCHER.read_text(encoding="utf-8")
-        # Verify the docstring/comment clarification exists
-        assert "command failure blocks" in content.lower() or \
-               "command.*fail.*block" in content.lower() or \
-               "RES-A3" in content, \
-            "Intelligence gathering blocking semantics should be clarified per RES-A3"
 
     def test_res_a4_recovery_cooldown_deferred_not_invalid(self):
         """RES-A4: recovery_cooldown_deferred classifies as ambiguous true (not wildcard)."""

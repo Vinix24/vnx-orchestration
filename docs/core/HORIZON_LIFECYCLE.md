@@ -206,7 +206,7 @@ closes**, even when its PR is verified merged — check (2) blocks it.
 
 ### 8. Auto-close — keep the horizon in sync without a human sweep
 
-Two ticks run `reconcile --apply` so merged tracks close on their own:
+One tick runs `reconcile --apply` so merged tracks close on their own:
 
 - **SessionStart hook** (`scripts/hooks/session_reconcile_autoclose.sh`) — fires on the
   interactive operator session (it has keychain `gh` auth that a headless launchd
@@ -221,8 +221,6 @@ it records its pid in a per-session marker under `$VNX_STATE_DIR/session_reconci
 the session ends. A reconcile can therefore never outlive its session and hold the
 coordination DB write lock fleet-wide. The 900s runtime bound and the flock
 singleton stay as further backstops, not replacements.
-- **Supervisor tick** (`dispatcher_supervisor_ticks.sh`, `VNX_SUPERVISOR_MODE=unified`)
-  — same policy, throttled by `VNX_OBJECTIVE_RECONCILE_INTERVAL`.
 
 The `reconcile-streak` (7 clean runs + a reviewed candidate) is **no longer a gate**
 on the flip — it is computed for observability only (operator directive 2026-07-10).

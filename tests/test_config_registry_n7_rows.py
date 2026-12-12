@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""config-een-oppervlak N7: registry rows for the 12 register keys of INV-2.
+"""config-een-oppervlak N7: registry rows for the register keys of INV-2.
 
 Dispatch-ID: dlv-ae424bc6f8b7
 """
@@ -23,7 +23,6 @@ ROWS = {
     "VNX_RECEIPT_CLASSIFIER_PROVIDER": ("string", "haiku", False, None, False),
     "VNX_REQUIRE_DISPATCH_TRACK": ("bool", "0", False, None, True),
     "VNX_SCOUT_PROVIDER": ("string", "deepseek", False, SCOUT, True),
-    "VNX_SUPERVISOR_MODE": ("string", "legacy", False, ("legacy", "unified"), False),
     "VNX_T0_PROVIDER": ("string", "claude_code", False, None, True),
     "VNX_T0_SKIP_PERMISSIONS": ("bool", "0", True, None, True),
     "VNX_T1_SKIP_PERMISSIONS": ("bool", "0", True, None, True),

@@ -269,6 +269,5 @@ The `intel` command uses the global facet populated by `aggregate`. Patterns fro
 - `ADR-017` — Control Centre as agent role
 - `scripts/control_centre_projects.yaml.example` — registry template
 - `vnx.env.example` — provider key configuration
-- `docs/operations/UNIFIED_SUPERVISOR.md` — supervisor mode guide
 - `scripts/control_centre/dispatch_lifecycle_tracker.py` — dispatch status state machine
 - `scripts/control_centre/receipt_tail.py` — receipt stream watcher

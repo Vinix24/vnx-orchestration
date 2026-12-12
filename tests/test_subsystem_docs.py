@@ -18,7 +18,7 @@ REASONS = {
 }
 CANDIDATES = (
     "pool merge-door provider-switch cost-ledger daily-metrics worker-permissions "
-    "receipt-pipeline event-streams control-centre unified-supervisor state-aggregator "
+    "receipt-pipeline event-streams control-centre state-aggregator "
     "producer-freshness-monitor wiring-gate"
 ).split()
 

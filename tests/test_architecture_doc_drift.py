@@ -42,7 +42,7 @@ def test_daemon_rows_cover_every_active_register_daemon():
     rows = ac.build_daemon_rows()
     names = {row["name"] for row in rows}
     assert names == {
-        "dispatcher", "receipt_processor",
+        "receipt_processor",
         "dashboard", "intelligence_daemon",
     }
 
@@ -81,7 +81,7 @@ def test_undescribed_live_daemon_fails_generation():
     fail generation, not render with a missing description."""
     original = dict(ac.DAEMON_DESCRIPTIONS)
     try:
-        del ac.DAEMON_DESCRIPTIONS["dispatcher"]
+        del ac.DAEMON_DESCRIPTIONS["dashboard"]
         with pytest.raises(ValueError, match="no description"):
             ac.build_daemon_rows()
     finally:

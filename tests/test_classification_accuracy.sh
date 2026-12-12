@@ -37,8 +37,8 @@ assert_eq() {
 }
 
 # ---------------------------------------------------------------------------
-# Mirror of _classify_blocked_dispatch() from dispatcher_minimal.sh
-# Must stay in sync. Changes to the dispatcher must be reflected here.
+# Mirror of _classify_blocked_dispatch() from scripts/lib/dispatch_logging.sh
+# Must stay in sync. Changes to that function must be reflected here.
 # ---------------------------------------------------------------------------
 _classify_blocked_dispatch() {
     local reason="$1"

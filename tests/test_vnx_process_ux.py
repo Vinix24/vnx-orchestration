@@ -354,7 +354,7 @@ class TestCmdRestart:
         assert "Unknown process" in captured.out
 
     def test_restart_missing_script(self, vnx_paths, capsys):
-        result = cmd_restart(vnx_paths, "dispatcher")
+        result = cmd_restart(vnx_paths, "dashboard")
         assert result == 1
         captured = capsys.readouterr()
         assert "Script not found" in captured.out
@@ -364,13 +364,13 @@ class TestCmdRestart:
         scripts_dir = Path(vnx_paths["VNX_HOME"]) / "scripts"
         scripts_dir.mkdir(exist_ok=True)
         # Create a simple script that sleeps
-        script = scripts_dir / "dispatcher_minimal.sh"
+        script = scripts_dir / "generate_valid_dashboard.sh"
         script.write_text("#!/bin/bash\nsleep 60\n")
         script.chmod(0o755)
 
-        result = cmd_restart(vnx_paths, "dispatcher")
+        result = cmd_restart(vnx_paths, "dashboard")
         pids_dir = Path(vnx_paths["VNX_PIDS_DIR"])
-        pid_file = pids_dir / "dispatcher.pid"
+        pid_file = pids_dir / "dashboard.pid"
 
         if pid_file.exists():
             pid = int(pid_file.read_text().strip())
@@ -381,7 +381,7 @@ class TestCmdRestart:
                 pass
 
         captured = capsys.readouterr()
-        assert "Starting dispatcher" in captured.out
+        assert "Starting dashboard" in captured.out
 
 
 # ---------------------------------------------------------------------------
@@ -391,7 +391,7 @@ class TestCmdRestart:
 class TestManagedProcesses:
 
     def test_known_processes(self):
-        assert "dispatcher" in MANAGED_PROCESSES
+        assert "dispatcher" not in MANAGED_PROCESSES
         assert "receipt_processor" in MANAGED_PROCESSES
         assert "smart_tap" not in MANAGED_PROCESSES
 

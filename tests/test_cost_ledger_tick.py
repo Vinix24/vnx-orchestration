@@ -1,22 +1,18 @@
-"""tests/test_cost_ledger_tick.py — the spool replay in the dispatcher prelude, the beacon and the known files (K2a-3c).
+"""tests/test_cost_ledger_tick.py — the beacon after a spool replay and the known files (K2a-3c).
 
 Track ``kosten-per-model-in-het-grootboek``, plan ``k2a3-spool-een-lock.md``
-§ Acceptatie items 12 and 13, ADR-043 §6:
+§ Acceptatie item 13, ADR-043 §6:
 
-12. a threshold file that cannot be written, or a replay that hangs: the tick
-    returns 0 after at most its hard timeout and the dispatcher goes on;
 13. the ``cost-ledger`` beacon is degraded while the spool is not empty or not
     readable, ok after.
 
-Plus the rest of the tick's contract (it runs in legacy mode too, logs every
-failure, and with an empty spool its subprocess writes nothing), and the
-cost ledger's own files as known files in both ``vnx doctor`` entrances and
-the footprint probe.
+Plus the cost ledger's own files as known files in both ``vnx doctor``
+entrances and the footprint probe. The dispatcher tick this file is named after
+is gone; item 12 (timeout, failure, empty spool) is tested on the replay's host
+in ``tests/test_cost_ledger_replay_launchd.py``.
 
-The tick is the real ``dispatcher_supervisor_ticks.sh`` sourced in bash under
-``set -euo pipefail``, and the replay it starts is the real
-``scripts/cost_ledger_replay.py``. A hang is a real child process holding the
-real lock file; nothing mocks the timeout.
+The replay is the real ``scripts/cost_ledger_replay.py``, and a held lock is a
+real child process holding the real lock file.
 """
 
 from __future__ import annotations
@@ -34,8 +30,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB = REPO_ROOT / "scripts" / "lib"
-TICKS_SH = _LIB / "dispatcher_supervisor_ticks.sh"
-DISPATCHER_SH = REPO_ROOT / "scripts" / "dispatcher_minimal.sh"
 _SCRIPT = REPO_ROOT / "scripts" / "cost_ledger_replay.py"
 for _path in (str(REPO_ROOT), str(_LIB), str(REPO_ROOT / "scripts")):
     if _path not in sys.path:
@@ -46,9 +40,7 @@ import cost_ledger
 PROJECT = "vnx-dev"
 RUN_A1 = f"{PROJECT}:dispatch:20261021-kp-tick:1"
 _ZERO = {"input_uncached": 0, "cache_hit": 0, "cache_write_5m": 0, "cache_write_1h": 0, "output": 0}
-# A replay that hangs is killed after this many seconds in the tests (the tick allows 1 to 20).
-TEST_TIMEOUT_SECONDS = 2
-# What the tick may take beyond the replay's timeout: starting bash, python and the kill.
+# What a replay may take beyond the wait it is given: starting python and reading the spool.
 TICK_MARGIN_SECONDS = 3.0
 
 
@@ -103,34 +95,6 @@ def _tree(root: Path) -> dict:
             for path in sorted(root.rglob("*"))}
 
 
-def _env(store: Path, tmp_path: Path, **extra: str) -> dict:
-    env = {key: value for key, value in os.environ.items() if key != "VNX_SUPERVISOR_MODE"}
-    env.update(
-        STATE_DIR=str(store / "state"), VNX_STATE_DIR=str(store / "state"), VNX_DATA_DIR=str(store),
-        VNX_DATA_DIR_EXPLICIT="1", VNX_LOGS_DIR=str(tmp_path / "logs"), VNX_DIR=str(REPO_ROOT),
-        VNX_LOG_CAPTURE=str(tmp_path / "dispatcher.log"), VNX_COST_LEDGER_REPLAY_INTERVAL_SEC="0",
-    )
-    env.update(extra)
-    return env
-
-
-def _run_bash(body: str, env: dict, timeout: float = 60) -> subprocess.CompletedProcess:
-    """Source the real ticks file and run ``body`` under ``set -euo pipefail``; SURVIVED proves the caller goes on."""
-    script = textwrap.dedent(f"""\
-        set -euo pipefail
-        log() {{ printf '[log] %s\\n' "$*" >> "$VNX_LOG_CAPTURE"; }}
-        source "{TICKS_SH}"
-        {body}
-        echo "SURVIVED:$?"
-        """)
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=timeout)
-
-
-def _dispatcher_log(tmp_path: Path) -> str:
-    path = tmp_path / "dispatcher.log"
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
-
-
 # Holds the lock file exclusively until killed; argv: the lock path, the marker to write once held.
 _LOCK_HOLDER = textwrap.dedent("""
     import fcntl, os, sys, time
@@ -165,141 +129,6 @@ def hold_the_lock_file(tmp_path):
         if child.poll() is None:
             child.kill()
         child.wait(timeout=30)
-
-
-# ---------------------------------------------------------------------------
-# Item 12: the tick
-# ---------------------------------------------------------------------------
-
-
-class TestTheTick:
-    def test_a_spooled_run_is_replayed_by_the_tick_in_legacy_mode(self, store, tmp_path):
-        """ADR-043 §6: the spool is the ledger's recovery path, not supervision; no VNX_SUPERVISOR_MODE needed."""
-        record = _record()
-        spooled = _spool(store, record)
-
-        done = _run_bash("_maybe_cost_ledger_replay", _env(store, tmp_path, VNX_COST_LEDGER_TICK_TIMEOUT_SEC="17"))
-
-        assert done.returncode == 0 and "SURVIVED:0" in done.stdout, done.stderr
-        left = subprocess.run(["pgrep", "-fx", "sleep 17"], capture_output=True, text=True).stdout.split()
-        assert left == [], "the watchdog's timer is stopped once the replay ends"
-        assert _lines(store) == [record] and not spooled.exists()
-        assert (store / "state" / ".last_cost_ledger_replay_ts").read_text(encoding="utf-8").isdigit()
-        assert "1 spool files replayed" in (tmp_path / "logs" / "cost_ledger_replay.log").read_text(encoding="utf-8")
-
-    def test_with_an_empty_spool_the_replay_writes_nothing(self, store, tmp_path):
-        """The tick's subprocess creates no lock file, no ledger, no beacon: only the tick's own threshold file."""
-        (store / "events").mkdir()
-        before = _tree(store)
-
-        done = _run_bash("_maybe_cost_ledger_replay", _env(store, tmp_path))
-
-        assert "SURVIVED:0" in done.stdout, done.stderr
-        after = _tree(store)
-        after.pop("state/.last_cost_ledger_replay_ts")
-        assert after == before
-
-    def test_a_hanging_replay_is_killed_after_the_timeout_and_the_tick_returns_0(
-        self, store, tmp_path, hold_the_lock_file,
-    ):
-        """Acceptance 12: the real replay waits on a real held lock; the tick kills it and the dispatcher goes on."""
-        spooled = _spool(store, _record())
-        holder = hold_the_lock_file(store)
-        env = _env(store, tmp_path, VNX_COST_LEDGER_TICK_TIMEOUT_SEC=str(TEST_TIMEOUT_SECONDS),
-                   VNX_COST_LEDGER_LOCK_WAIT_SEC="60", VNX_COST_LEDGER_REPLAY_BUDGET_SEC="60")
-
-        started = time.monotonic()
-        done = _run_bash("_maybe_cost_ledger_replay", env)
-        waited = time.monotonic() - started
-
-        assert done.returncode == 0 and "SURVIVED:0" in done.stdout, done.stderr
-        assert waited < TEST_TIMEOUT_SECONDS + TICK_MARGIN_SECONDS, f"the tick took {waited:.1f}s"
-        assert f"killed after its hard timeout of {TEST_TIMEOUT_SECONDS}s" in _dispatcher_log(tmp_path)
-        holder.kill()
-        holder.wait(timeout=30)
-        time.sleep(1.0)
-        assert spooled.exists() and _lines(store) == [], "the replay is gone: it did not go on once the lock was free"
-
-    @pytest.mark.parametrize("value, limit", [
-        (None, "20"), ("20", "20"), ("5", "5"), ("1", "1"), ("60", "20"), ("0", "20"), ("-3", "20"), ("abc", "20"),
-    ])
-    def test_the_hard_timeout_is_20_seconds_and_can_only_be_lowered(self, store, tmp_path, value, limit):
-        env = _env(store, tmp_path)
-        env.pop("VNX_COST_LEDGER_TICK_TIMEOUT_SEC", None)
-        if value is not None:
-            env["VNX_COST_LEDGER_TICK_TIMEOUT_SEC"] = value
-
-        done = _run_bash('printf "LIMIT:%s\\n" "$(_cost_ledger_tick_timeout)"', env)
-
-        assert f"LIMIT:{limit}" in done.stdout, done.stderr
-
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
-    def test_a_threshold_file_that_cannot_be_written_is_logged_and_the_tick_returns_0(self, store, tmp_path):
-        """Acceptance 12: the replay still runs, and the dispatcher process throttles the tick in memory."""
-        first = _spool(store, _record())
-        later = _record(run_id=f"{PROJECT}:dispatch:20261021-kp-tick:2")
-        staged = tmp_path / "later.json"
-        staged.write_text(json.dumps([later], separators=(",", ":")), encoding="utf-8")
-        later_file = cost_ledger.spool_file_for(_spool_dir(store), later["run_id"])
-        (store / "state").chmod(0o555)
-        try:
-            done = _run_bash(
-                f'_maybe_cost_ledger_replay\ncp "{staged}" "{later_file}"\n_maybe_cost_ledger_replay',
-                _env(store, tmp_path, VNX_COST_LEDGER_REPLAY_INTERVAL_SEC="3600"),
-            )
-        finally:
-            (store / "state").chmod(0o755)
-
-        assert done.returncode == 0 and "SURVIVED:0" in done.stdout, done.stderr
-        assert "threshold file" in _dispatcher_log(tmp_path) and "cannot be written" in _dispatcher_log(tmp_path)
-        assert not first.exists() and [line["run_id"] for line in _lines(store)] == [RUN_A1]
-        assert later_file.exists(), "the second call was throttled in memory"
-        assert not (store / "state" / ".last_cost_ledger_replay_ts").exists()
-
-    def test_a_log_file_that_cannot_be_written_is_logged_and_the_replay_still_runs(self, store, tmp_path):
-        spooled = _spool(store, _record())
-        not_a_directory = tmp_path / "logs-is-a-file"
-        not_a_directory.write_text("", encoding="utf-8")
-
-        done = _run_bash("_maybe_cost_ledger_replay", _env(store, tmp_path, VNX_LOGS_DIR=str(not_a_directory)))
-
-        assert done.returncode == 0 and "SURVIVED:0" in done.stdout, done.stderr
-        assert "cannot be written; the replay runs without it" in _dispatcher_log(tmp_path)
-        assert not spooled.exists() and len(_lines(store)) == 1
-
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root lists a directory without read permission")
-    def test_a_replay_that_fails_is_logged_with_its_exit_code(self, store, tmp_path):
-        _spool_dir(store).mkdir(parents=True)
-        _spool_dir(store).chmod(0)
-        try:
-            done = _run_bash("_maybe_cost_ledger_replay", _env(store, tmp_path))
-        finally:
-            _spool_dir(store).chmod(0o755)
-
-        assert done.returncode == 0 and "SURVIVED:0" in done.stdout, done.stderr
-        assert "the spool replay exited 1" in _dispatcher_log(tmp_path)
-
-    def test_the_interval_throttles_the_tick(self, store, tmp_path):
-        (store / "state" / ".last_cost_ledger_replay_ts").write_text(str(int(time.time())), encoding="utf-8")
-        spooled = _spool(store, _record())
-
-        done = _run_bash("_maybe_cost_ledger_replay", _env(store, tmp_path, VNX_COST_LEDGER_REPLAY_INTERVAL_SEC="3600"))
-
-        assert "SURVIVED:0" in done.stdout, done.stderr
-        assert spooled.exists() and _lines(store) == []
-
-    def test_process_dispatches_runs_the_tick_outside_the_supervisor_mode_gate(self):
-        """The prelude calls it; its body never reads VNX_SUPERVISOR_MODE (the legacy test above runs it)."""
-        dispatcher = DISPATCHER_SH.read_text(encoding="utf-8")
-        start = dispatcher.index("process_dispatches() {")
-        prelude = dispatcher[start:dispatcher.index('for dispatch in "$PENDING_DIR"/*.md', start)]
-        assert "_maybe_cost_ledger_replay" in prelude
-        ticks = TICKS_SH.read_text(encoding="utf-8")
-        body = ticks[ticks.index("_maybe_cost_ledger_replay() {"):]
-        assert "VNX_SUPERVISOR_MODE" not in body
-
-    def test_the_ticks_file_passes_bash_syntax_check(self):
-        assert subprocess.run(["bash", "-n", str(TICKS_SH)], capture_output=True).returncode == 0
 
 
 # ---------------------------------------------------------------------------
@@ -573,7 +402,7 @@ class TestTheBeaconStaysFresh:
     ``health_beacon.all_beacons`` calls an event-driven beacon older than 7
     days ``unknown``, ``hooks/sessionstart.sh`` lists it under NOT ok and
     ``health_check.py`` exits 1. An ok beacon older than a day is written
-    again on an empty spool, so only a tick that stopped running ages it out.
+    again on an empty spool, so only a replay that stopped running ages it out.
     """
 
     def test_an_ok_beacon_of_8_days_is_written_again_on_an_empty_spool_and_reads_healthy(self, store):
@@ -586,14 +415,14 @@ class TestTheBeaconStaysFresh:
         assert time.time() - beacon["last_run_ts"] < 60 and beacon["details"]["state"] == "ok"
         assert _health(store) == "ok"
 
-    def test_the_tick_keeps_an_ok_beacon_of_25_hours_fresh(self, store, tmp_path):
-        """The tick on an empty spool writes the ok beacon again once it is past a day, and nothing else."""
+    def test_a_replay_keeps_an_ok_beacon_of_25_hours_fresh(self, store):
+        """A replay on an empty spool writes the ok beacon again once it is past a day."""
         (store / "events").mkdir()
         _an_ok_beacon(store, age_seconds=25 * 3600)
 
-        done = _run_bash("_maybe_cost_ledger_replay", _env(store, tmp_path))
+        done = _replay_cli(store)
 
-        assert "SURVIVED:0" in done.stdout, done.stderr
+        assert done.returncode == 0, done.stderr
         assert time.time() - _beacon(store)["last_run_ts"] < 60
         assert _health(store) == "ok"
 
@@ -614,7 +443,7 @@ class TestTheBeaconStaysFresh:
         assert refresh == 24 * 3600 and refresh < health_beacon._EVENT_DRIVEN_MAX_AGE_SECONDS
 
     def test_the_readers_7_day_rule_is_unchanged(self, store):
-        """A tick that stopped running for a week still shows as unknown: that is true."""
+        """A replay that stopped running for a week still shows as unknown: that is true."""
         import health_beacon
 
         assert health_beacon._EVENT_DRIVEN_MAX_AGE_SECONDS == 7 * 86400

@@ -209,7 +209,7 @@ _ROW_ORDER: List[str] = [
     # M3/M4 module candidates: implemented, with no measured health claimed.
     "pool", "merge-door", "provider-switch", "cost-ledger", "daily-metrics",
     "worker-permissions", "receipt-pipeline", "event-streams", "control-centre",
-    "unified-supervisor", "state-aggregator", "producer-freshness-monitor", "wiring-gate",
+    "state-aggregator", "producer-freshness-monitor", "wiring-gate",
     # SCOPE
     "plan-gate-panel",
     "agent-layout",

@@ -49,12 +49,6 @@ d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 touch "$d/receipt_processor_supervisor.ran"
 """
 
-_DISPATCHER_MINIMAL_STUB = """#!/usr/bin/env bash
-d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-touch "$d/dispatcher.ran"
-sleep 5
-"""
-
 
 def _run(script: str, timeout: int = 20, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """Run `script` as a fresh bash subprocess with an explicit environment.
@@ -342,7 +336,6 @@ class TestResumeShSkipsWhenLaunchdManaged:
         proj_dir.mkdir()
         (proj_dir / ".vnx-project-id").write_text("testproj\n", encoding="utf-8")
 
-        _write_stub(scripts_dir / "dispatcher_minimal.sh", _DISPATCHER_MINIMAL_STUB)
         if with_supervisor:
             _write_stub(
                 scripts_dir / "receipt_processor_supervisor.sh",

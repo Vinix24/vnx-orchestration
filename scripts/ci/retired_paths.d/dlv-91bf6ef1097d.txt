@@ -1,0 +1,21 @@
+# C6 (dlv-91bf6ef1097d)
+# The markdown dispatcher, its restart supervisor, the tick host and the tick
+# modules only that host ran. Source: the tmux-laag-opruimen plan,
+# row C6, and operator decision B-20261203-b5723064. The loop has not run
+# since 2026-06-27 and no project set VNX_SUPERVISOR_MODE.
+scripts/dispatcher_minimal.sh
+scripts/dispatcher_supervisor.sh
+scripts/lib/dispatcher_supervisor_ticks.sh
+scripts/lib/runtime_supervise.py
+scripts/lib/lease_sweep.py
+scripts/lib/supervisor_shadow.py
+env:VNX_SUPERVISOR_MODE
+env:VNX_RUNTIME_SUPERVISE_INTERVAL
+env:VNX_LEASE_SWEEP_INTERVAL_SEC
+env:VNX_LEARNING_CYCLE_INTERVAL
+env:VNX_LEARNING_ENABLED
+env:VNX_OI_BRIDGE_INTERVAL
+env:VNX_OBJECTIVE_RECONCILE_INTERVAL
+env:VNX_COST_LEDGER_REPLAY_INTERVAL_SEC
+env:VNX_DISPATCHER_SCRIPT
+env:VNX_INVALID_SKILL_COOLDOWN

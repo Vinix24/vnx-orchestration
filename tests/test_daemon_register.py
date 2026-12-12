@@ -37,7 +37,7 @@ import daemon_register as dr  # noqa: E402
 import project_root  # noqa: E402
 
 _EXPECTED_NAMES = {
-    "dispatcher", "receipt_processor",
+    "receipt_processor",
     "dashboard", "intelligence_daemon",
 }
 
@@ -74,7 +74,7 @@ def project_with_supervisor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 class TestReadDaemonRegisterIsATable:
-    def test_default_register_is_the_five_register_daemons(self) -> None:
+    def test_default_register_is_the_expected_daemons(self) -> None:
         reg = dr.read_daemon_register()
         assert {spec.name for spec in reg} == _EXPECTED_NAMES
         assert all(spec.state == "active" for spec in reg)
@@ -107,8 +107,6 @@ class TestReadDaemonRegisterIsATable:
         assert qw.scripts == ("queue_auto_accept.sh",)
         assert qw.conditional is False
         assert qw.expected is False
-        by_name = {spec.name: spec for spec in dr.read_daemon_register()}
-        assert by_name["dispatcher"].conditional is False
 
     def test_every_row_cites_its_own_line_in_the_table(self) -> None:
         source = (_LIB / "daemon_register.py").read_text(encoding="utf-8").splitlines()

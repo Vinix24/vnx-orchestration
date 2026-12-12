@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Receipt-driven reconciliation of dispatcher's active/ directory.
+"""Receipt-driven reconciliation of the dispatches/active/ directory.
 
-Replaces the mtime-only "stuck file" heuristic in dispatcher_minimal.sh.
-That heuristic moved any *.md older than 60 minutes from active/ to
+Replaces the mtime-only "stuck file" heuristic of the removed markdown
+dispatcher. That heuristic moved any *.md older than 60 minutes from active/ to
 completed/, which silently misclassified legitimate long-running tasks
 (file mtime is set at delivery time and never refreshed) as completed and
 hid live work from T0 state.

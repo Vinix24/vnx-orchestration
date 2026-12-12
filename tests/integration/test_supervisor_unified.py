@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""End-to-end integration tests for VNX supervisors (SUP-PR4).
+"""End-to-end integration tests for the receipt processor supervisor (SUP-PR4).
 
-Covers both `dispatcher_supervisor.sh` and `receipt_processor_supervisor.sh`
-end-to-end by launching the real wrapper script with a fake child target,
+Covers `receipt_processor_supervisor.sh` end-to-end by launching the real wrapper script with a fake child target,
 sending real SIGKILL signals, and asserting respawn within bounded time.
 
 Run: python3 -m pytest tests/integration/test_supervisor_unified.py -xvs -m integration
@@ -21,7 +20,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
-DISPATCHER_SUPERVISOR = SCRIPTS_DIR / "dispatcher_supervisor.sh"
 RECEIPT_SUPERVISOR = SCRIPTS_DIR / "receipt_processor_supervisor.sh"
 
 pytestmark = pytest.mark.integration
@@ -180,50 +178,6 @@ def _launch_supervisor_with_fake_child(
 
 
 # ---------------------------------------------------------------------------
-# Test A — dispatcher SIGKILL respawn
-# ---------------------------------------------------------------------------
-
-def test_a_dispatcher_sigkill_respawn(tmp_path: Path):
-    _make_dirs(tmp_path)
-    fake_child = tmp_path / "fake_dispatcher_child.sh"
-    _write_fake_child(fake_child, exit_code=None, sleep_secs=120)
-    pid_record = Path(str(fake_child) + ".pid")
-    runs_record = Path(str(fake_child) + ".runs")
-
-    sup, _env = _launch_supervisor_with_fake_child(
-        tmp_path, DISPATCHER_SUPERVISOR, fake_child, "dispatcher_minimal"
-    )
-    try:
-        first_pid = _read_pid(pid_record, timeout=10)
-        # SIGKILL the child
-        os.kill(first_pid, signal.SIGKILL)
-        assert _wait_pid_dead(first_pid, timeout=5)
-
-        # Within BACKOFF_INIT*2 = 2s, plus loop overhead, supervisor must respawn.
-        deadline = time.time() + 8
-        second_pid = first_pid
-        while time.time() < deadline:
-            try:
-                txt = pid_record.read_text().strip()
-                if txt:
-                    candidate = int(txt.splitlines()[-1])
-                    if candidate != first_pid:
-                        second_pid = candidate
-                        break
-            except (FileNotFoundError, ValueError):
-                pass
-            time.sleep(0.2)
-        assert second_pid != first_pid, "Dispatcher supervisor did not respawn child after SIGKILL"
-        # And the second child is alive
-        os.kill(second_pid, 0)
-
-        runs = runs_record.read_text().strip().splitlines()
-        assert len(runs) >= 2, f"Expected >=2 runs after respawn, got {runs}"
-    finally:
-        _stop_supervisor(sup)
-
-
-# ---------------------------------------------------------------------------
 # Test B — receipt processor SIGKILL respawn
 # ---------------------------------------------------------------------------
 
@@ -265,27 +219,28 @@ def test_b_receipt_processor_sigkill_respawn(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
-# Test C — clean exit-0 in --once mode
+# Test C — a child exit in --once mode
 #
 # The supervisor *always* respawns by design. Only --once mode treats a clean
 # exit as terminal — the dispatch's "no respawn" requirement maps to that path.
 # ---------------------------------------------------------------------------
 
-def test_c_supervisor_handles_exit_0_gracefully(tmp_path: Path):
+@pytest.mark.parametrize("exit_code", [0, 42])
+def test_c_once_mode_ends_with_the_exit_code_of_its_child(tmp_path: Path, exit_code: int):
     _make_dirs(tmp_path)
-    fake_child = tmp_path / "fake_dispatcher_child.sh"
-    _write_fake_child(fake_child, exit_code=0)
+    fake_child = tmp_path / "fake_receipt_child.sh"
+    _write_fake_child(fake_child, exit_code=exit_code)
     runs_record = Path(str(fake_child) + ".runs")
 
     sup, _env = _launch_supervisor_with_fake_child(
-        tmp_path, DISPATCHER_SUPERVISOR, fake_child, "dispatcher_minimal", once=True
+        tmp_path, RECEIPT_SUPERVISOR, fake_child, "receipt_processor", once=True
     )
     try:
         rc = sup.wait(timeout=15)
     finally:
         _stop_supervisor(sup)
 
-    assert rc == 0, f"Expected supervisor to exit 0 on clean child exit, got {rc}"
+    assert rc == exit_code, f"Expected the child exit code {exit_code}, got {rc}"
     runs = runs_record.read_text().strip().splitlines()
     assert len(runs) == 1, f"Expected exactly 1 run in --once mode, got {len(runs)}: {runs}"
 

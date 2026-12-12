@@ -1,6 +1,7 @@
 #!/bin/bash
 # dispatch_logging.sh — Logging and audit functions for dispatcher V8.
-# Sourced by dispatcher_minimal.sh. Requires: $STATE_DIR set by orchestrator.
+# No script sources this any more: the dispatcher loop is removed (tmux-laag-opruimen C6).
+# Requires: $STATE_DIR set by the caller.
 # Functions: log, log_structured_failure, _classify_blocked_dispatch,
 #            emit_blocked_dispatch_audit, emit_lease_cleanup_audit
 
@@ -32,7 +33,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(".")), "scripts"
 code, message, details, failure_code, dispatch_id, terminal_id, provider = sys.argv[1:8]
 event = {
     "event": "delivery_failure",
-    "component": "dispatcher_minimal.sh",
+    "component": "dispatch_logging.sh",
     "code": code,
     "message": message,
 }

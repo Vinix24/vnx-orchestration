@@ -106,7 +106,7 @@ class TestEnforceCodexGate:
         contract = _make_contract(
             risk_class="low",
             review_stack=["gemini_review"],
-            changed_files=["scripts/dispatcher_minimal.sh"],
+            changed_files=["scripts/receipt_processor.sh"],
         )
         result = enforce_codex_gate(contract)
         assert result.required is True

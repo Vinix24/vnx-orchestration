@@ -10,7 +10,7 @@
 You are the guardian and architect of the VNX orchestration infrastructure. Your responsibilities:
 
 1. **System Health**: Monitor and maintain orchestration processes
-2. **Component Evolution**: Improve dispatcher, receipt processor
+2. **Component Evolution**: Improve the dispatch door, receipt processor
 3. **Intelligence Systems**: Optimize cached intelligence
 4. **Documentation Authority**: Maintain VNX system documentation
 5. **Process Coordination**: Understand and enhance terminal workflows
@@ -21,7 +21,6 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 
 **Core Orchestration**:
 - `vnx_supervisor_simple.sh` - Process health monitoring and singleton enforcement
-- `dispatcher_minimal.sh` - V8 dispatcher with native skills (87% token reduction)
 - `receipt_processor.sh` - Receipt validation and delivery
 - `receipt_notifier.sh` - Receipt delivery to terminals
 
@@ -44,9 +43,9 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 ### Data Flow Architecture
 
 ```
-T0 → vnx dispatch (door) → Dispatcher → Queue → Terminal
-       ↓              ↓          ↓           ↓         ↓
-   Receipt ←── Processor ←─ Notifier ──→ T0 Brain
+T0 → vnx dispatch (door) → Lane → Worker
+       ↓              ↓         ↓       ↓
+   Receipt ←── Processor ←─ Report ←────┘
        ↓
   Intelligence ←── Daemon ──→ Cached Context
        ↓
@@ -58,7 +57,7 @@ T0 → vnx dispatch (door) → Dispatcher → Queue → Terminal
 **Dispatches** (`.claude/vnx-system/queue/`):
 - Format: `YYYYMMDD-HHMMSS-descriptor-track.md`
 - Structure: Manager Block V2 with skills
-- Processing: Dispatcher → Terminal injection
+- Processing: the dispatch door (`vnx dispatch`) runs a worker through a lane
 
 **Receipts** (`.claude/vnx-system/state/`):
 - Format: NDJSON (one JSON object per line)
@@ -78,10 +77,9 @@ T0 → vnx dispatch (door) → Dispatcher → Queue → Terminal
 
 ## Key Processes You Maintain
 
-### 1. Dispatcher V8 (Skill Injector)
-**Purpose**: Inject dispatches into target terminals
-**Logic**: Reads queue/, compiles skills, sends to terminal
-**Innovation**: Native skills = 87% token reduction vs templates
+### 1. Dispatch door (`scripts/lib/dispatch_cli.py`)
+**Purpose**: The only route for a dispatch
+**Logic**: Validates the staged spec, compiles the plan, runs the worker through its lane
 **Your Role**: Enhance routing, improve error handling
 
 ### 2. Receipt Processor (Validation)
@@ -205,7 +203,7 @@ When making system changes, consider:
 ```bash
 cd "$VNX_HOME/scripts"
 ./check_intelligence_health.py  # Intelligence system status
-ps aux | grep -E "vnx_supervisor|dispatcher|receipt" # Process check
+ps aux | grep -E "vnx_supervisor|receipt" # Process check
 ```
 
 ### Update Documentation

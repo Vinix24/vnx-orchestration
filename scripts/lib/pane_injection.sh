@@ -13,7 +13,7 @@
 # P06 added the model switch and the context clear; see the section below.
 #
 # Requires at call time: log() (dispatch_logging.sh) and, for a payload larger
-# than VNX_DISPATCH_MAX_INLINE, VNX_DISPATCH_PAYLOAD_DIR (dispatcher_minimal.sh).
+# than VNX_DISPATCH_MAX_INLINE, VNX_DISPATCH_PAYLOAD_DIR (set by the caller).
 
 # Sourced twice (dispatch_deliver.sh sources it; a caller may source it
 # directly). A second source must not redefine the functions below.

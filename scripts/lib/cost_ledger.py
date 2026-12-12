@@ -69,7 +69,7 @@ A spool file that cannot be read as one run's goes to
 ``provider_costs.spool/quarantine/``, its receipt booked before the move, and
 so does one the plan refuses.
 
-The dispatcher prelude runs the replay every minute (K2a-3c), and after each
+The per-project launchd job runs the replay (amendment C1), and after each
 replay :func:`report_spool_health` writes the ``cost-ledger`` beacon: degraded
 while the spool holds anything, ok once it holds nothing, and an ok one again
 once it is a day old. :func:`ledger_files`

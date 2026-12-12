@@ -40,7 +40,6 @@ from vnx_paths import ensure_env
 
 # Known managed processes: name -> script filename
 MANAGED_PROCESSES = {
-    "dispatcher": "dispatcher_minimal.sh",
     "receipt_processor": "receipt_processor.sh",
     "dashboard": "generate_valid_dashboard.sh",
     "intelligence_daemon": "intelligence_daemon.py",

@@ -9,6 +9,8 @@
 
 This document is the single source of truth for terminal dispatch exclusivity. All downstream PRs (PR-1 through PR-3) implement against this contract. Any component that checks terminal availability, acquires a lease, or delivers a dispatch must conform to the rules defined here.
 
+> The markdown dispatcher this contract names was removed in tmux-laag-opruimen C6. "The dispatcher" below means that removed script; the line numbers are from 2026-04-01.
+
 ---
 
 ## 1. Why This Exists
@@ -108,7 +110,7 @@ These rules define the contract that PR-1 must enforce in code. Each rule is lab
 
 **Rule**: If the canonical lease check fails for any reason — Python crash, SQLite error, missing database file, timeout, unexpected output format — the terminal is classified as **ambiguous** and dispatch is **blocked**.
 
-**Current violation**: `rc_check_terminal()` returns `ALLOW` on any failure (line 342-343 of `dispatcher_minimal.sh`). The JSON parse fallback also defaults to `"yes"` (available) on parse failure (line 347).
+**Current violation**: `rc_check_terminal()` returns `ALLOW` on any failure (line 342-343 of the dispatcher). The JSON parse fallback also defaults to `"yes"` (available) on parse failure (line 347).
 
 **Required behavior**: On canonical check failure, emit `BLOCK:canonical_check_failed:<error_class>` and return non-zero. The dispatcher must not fall through to delivery.
 
@@ -187,8 +189,8 @@ Future PRs may introduce a formal requeue with backoff, but this contract does n
 
 ### 4.4 Escalation
 
-The dispatcher logs terminal-lock deferrals in `scripts/dispatcher_minimal.sh`
-(`_validate_dispatch_fields`). No code reads `VNX_DISPATCH_BLOCK_TIMEOUT` or emits
+Nothing logs terminal-lock deferrals any more: that code went with the
+dispatcher. No code reads `VNX_DISPATCH_BLOCK_TIMEOUT` or emits
 `dispatch_blocked_escalation`; the previously described 900-second escalation is
 not implemented. Operators must inspect the block reason and lease state rather
 than wait for that event. The operator or T0 decides whether to:
@@ -198,7 +200,7 @@ than wait for that event. The operator or T0 decides whether to:
 
 ### 4.5 No Automatic Lease Theft
 
-The dispatcher never automatically expires a lease to unblock a pending dispatch. Lease expiry is driven by the reconciler (`expire_stale()`) or explicit operator action. The dispatcher only reads lease state; it does not write it (except for acquiring a new lease on an idle terminal).
+The dispatcher never automatically expires a lease to unblock a pending dispatch. Lease expiry is driven by `expire_stale()`, which only `vnx recover` calls, or by other explicit operator action. The dispatcher only reads lease state; it does not write it (except for acquiring a new lease on an idle terminal).
 
 ---
 
@@ -384,11 +386,11 @@ These are the specific code locations that PR-1 must fix.
 
 | File | Line | Violation | Required Fix |
 |------|------|-----------|-------------|
-| `dispatcher_minimal.sh` | 180-181 | `terminal_lock_allows_dispatch()` returns 0 (allow) when state file missing | Return 0 only when no lease row exists in canonical source (FC-5). Block on unreadable file. |
-| `dispatcher_minimal.sh` | 338 | `rc_check_terminal()` in `scripts/lib/dispatch_lifecycle.sh` has no disabled bypass | Absence of runtime core is a hard block (FC-3). |
-| `dispatcher_minimal.sh` | 342-343 | `rc_check_terminal()` returns `ALLOW` on Python execution failure | Return `BLOCK:canonical_check_failed` (FC-1). |
-| `dispatcher_minimal.sh` | 347 | JSON parse of canonical check result defaults to `"yes"` on error | Default to `"no"` (blocked) on parse error (FC-1). |
-| `dispatcher_minimal.sh` | 210 | `terminal_lock_allows_dispatch()` returns allow when no record exists for terminal | Acceptable only after canonical check has passed (FC-5 + FC-6 conjunction). |
+| the dispatcher (removed) | 180-181 | `terminal_lock_allows_dispatch()` returns 0 (allow) when state file missing | Return 0 only when no lease row exists in canonical source (FC-5). Block on unreadable file. |
+| the dispatcher (removed) | 338 | `rc_check_terminal()` in `scripts/lib/dispatch_lifecycle.sh` has no disabled bypass | Absence of runtime core is a hard block (FC-3). |
+| the dispatcher (removed) | 342-343 | `rc_check_terminal()` returns `ALLOW` on Python execution failure | Return `BLOCK:canonical_check_failed` (FC-1). |
+| the dispatcher (removed) | 347 | JSON parse of canonical check result defaults to `"yes"` on error | Default to `"no"` (blocked) on parse error (FC-1). |
+| the dispatcher (removed) | 210 | `terminal_lock_allows_dispatch()` returns allow when no record exists for terminal | Acceptable only after canonical check has passed (FC-5 + FC-6 conjunction). |
 
 ## Appendix C: Relationship To Other Contracts
 

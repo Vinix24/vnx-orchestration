@@ -208,39 +208,5 @@ class TestGetTerminalClaimedByCLI:
         assert result.returncode == 0, f"py_compile failed:\n{result.stderr}"
 
 
-# ---------------------------------------------------------------------------
-# Bash syntax check for dispatcher_supervisor_ticks.sh
-# ---------------------------------------------------------------------------
-
-class TestDispatcherSupervisorTicksSyntax:
-    """bash -n must pass on the new lib file (OI-1523 extraction guard)."""
-
-    def test_bash_n_passes(self):
-        ticks_sh = REPO_ROOT / "scripts" / "lib" / "dispatcher_supervisor_ticks.sh"
-        result = subprocess.run(
-            ["bash", "-n", str(ticks_sh)],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, f"bash -n failed:\n{result.stderr}"
-
-
-# ---------------------------------------------------------------------------
-# Dispatcher syntax guard after extraction
-# ---------------------------------------------------------------------------
-
-class TestDispatcherSyntaxAfterExtraction:
-    """bash -n must still pass on the main dispatcher after the refactor."""
-
-    def test_dispatcher_bash_n_passes(self):
-        dispatcher = REPO_ROOT / "scripts" / "dispatcher_minimal.sh"
-        result = subprocess.run(
-            ["bash", "-n", str(dispatcher)],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, f"bash -n failed:\n{result.stderr}"
-
-
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-xvs"]))

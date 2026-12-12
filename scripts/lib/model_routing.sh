@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 
 # Model routing verification — pure logic, no tmux or dispatcher dependencies.
-# Sourced by dispatcher_minimal.sh and directly testable in isolation.
+# No script sources this any more: the dispatcher loop is removed (tmux-laag-opruimen C6).
+# Directly testable in isolation.
 #
 # Implements the model switch result states defined in:
 #   docs/core/100_VERIFIED_PROVIDER_MODEL_ROUTING_CONTRACT.md §5

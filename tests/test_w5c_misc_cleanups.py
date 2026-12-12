@@ -2,7 +2,6 @@
 """Regression tests for W5C misc-cleanups bundle.
 
 OI-1101 — T2 doesn't write a formal receipt file to unified_reports/
-OI-1109 — TestOnceMode tests inline snippet instead of supervisor --once mode
 OI-1131 — slug-check run_gate stricter than docs (gate rejects valid slugs)
 OI-1152 — event-timeline phase filter with zero events allows invalid cursor state
 OI-1161 — headless_dispatch_writer.py documented consumers
@@ -11,9 +10,7 @@ OI-1161 — headless_dispatch_writer.py documented consumers
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -23,33 +20,6 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
-SUPERVISOR_SH = REPO_ROOT / "scripts" / "dispatcher_supervisor.sh"
-
-
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
-
-def _vnx_env(tmp_dir: str) -> dict:
-    env = dict(os.environ)
-    env["VNX_DATA_DIR"] = tmp_dir
-    env["VNX_DATA_DIR_EXPLICIT"] = "1"
-    env["VNX_STATE_DIR"] = os.path.join(tmp_dir, "state")
-    env["VNX_DISPATCH_DIR"] = os.path.join(tmp_dir, "dispatches")
-    env["VNX_LOGS_DIR"] = os.path.join(tmp_dir, "logs")
-    env["VNX_PIDS_DIR"] = os.path.join(tmp_dir, "pids")
-    env["VNX_LOCKS_DIR"] = os.path.join(tmp_dir, "locks")
-    env["VNX_REPORTS_DIR"] = os.path.join(tmp_dir, "unified_reports")
-    env["VNX_DB_DIR"] = os.path.join(tmp_dir, "database")
-    env["VNX_SUPERVISOR_BACKOFF_INIT"] = "1"
-    env["VNX_SUPERVISOR_BACKOFF_MAX"] = "4"
-    env["VNX_SUPERVISOR_BACKOFF_STABLE"] = "999"
-    return env
-
-
-def _make_dirs(tmp_dir: str) -> None:
-    for sub in ("state", "dispatches", "logs", "pids", "locks", "unified_reports", "database"):
-        os.makedirs(os.path.join(tmp_dir, sub), exist_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -123,61 +93,6 @@ class TestEnsureUnifiedReport:
         result = fn("20260501-120000-fix-t3-C", "T3", "done")
         assert result is not None
         assert (reports_dir / "20260501-120000-fix-t3-C.md").exists()
-
-
-# ---------------------------------------------------------------------------
-# OI-1109 — TestOnceMode using real supervisor --once
-# ---------------------------------------------------------------------------
-
-class TestOnceModeWithRealSupervisor:
-    def _make_fake_dispatcher(self, tmp_dir: str, exit_code: int = 0) -> str:
-        path = os.path.join(tmp_dir, "fake_dispatcher_minimal.sh")
-        with open(path, "w") as f:
-            f.write(f"#!/bin/bash\nexit {exit_code}\n")
-        os.chmod(path, 0o755)
-        return path
-
-    def test_once_mode_exits_after_dispatcher_exits(self):
-        """--once flag: supervisor exits with dispatcher's exit code (0)."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            _make_dirs(tmp_dir)
-            env = _vnx_env(tmp_dir)
-            fake = self._make_fake_dispatcher(tmp_dir, exit_code=0)
-            env["VNX_DISPATCHER_SCRIPT"] = fake
-
-            result = subprocess.run(
-                ["bash", str(SUPERVISOR_SH), "--once"],
-                capture_output=True,
-                text=True,
-                env=env,
-                cwd=str(REPO_ROOT / "scripts"),
-                timeout=20,
-            )
-        assert result.returncode == 0, (
-            f"Expected exit 0, got {result.returncode}\n"
-            f"stderr={result.stderr!r}"
-        )
-
-    def test_once_mode_propagates_nonzero_exit_code(self):
-        """--once flag: supervisor propagates dispatcher's non-zero exit code."""
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            _make_dirs(tmp_dir)
-            env = _vnx_env(tmp_dir)
-            fake = self._make_fake_dispatcher(tmp_dir, exit_code=42)
-            env["VNX_DISPATCHER_SCRIPT"] = fake
-
-            result = subprocess.run(
-                ["bash", str(SUPERVISOR_SH), "--once"],
-                capture_output=True,
-                text=True,
-                env=env,
-                cwd=str(REPO_ROOT / "scripts"),
-                timeout=20,
-            )
-        assert result.returncode == 42, (
-            f"Expected exit 42, got {result.returncode}\n"
-            f"stderr={result.stderr!r}"
-        )
 
 
 # ---------------------------------------------------------------------------
