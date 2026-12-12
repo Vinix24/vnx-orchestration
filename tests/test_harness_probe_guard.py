@@ -58,7 +58,8 @@ def gone(pgid):
 
 def open_gate(monkeypatch, state):
     _open_gate(state)
-    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, "100")  # R=3 reserves about $5.41
+    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, "100")
+    monkeypatch.setenv("VNX_HARNESS_PROBE_CAP_USD", "10")  # room for R=3 records that carry no usage
 
 
 def run_seam(state, code):
@@ -82,6 +83,48 @@ def test_the_cap_and_the_clock_kill_the_whole_group(limit, records, reason):
     child = spawn(HANG.format(printing(*records)))
     run = guard.supervise(child, 3, limit)
     assert run.stopped == reason and gone(child.pid)
+
+
+def used(message_id, count=None):  # an input count of 100_000 costs $0.132
+    record = says(message_id)
+    if count is not None:
+        record["message"]["usage"] = {**dict.fromkeys(USAGE, 0), "input_tokens": count}
+    return record
+
+
+def spend(records, cap_usd, request_usd=0.5, priced_as=("deepseek-harness", "deepseek-v4-pro")):
+    """Supervise a child that prints ``records`` and then hangs: ``stopped``."""
+    child = spawn(HANG.format(printing(*records)))
+    run = guard.supervise(child, 9, 2, cap_usd=cap_usd, request_usd=request_usd, priced_as=priced_as)
+    assert gone(child.pid)
+    return run.stopped
+
+
+@pytest.mark.parametrize("records,stopped", [
+    ([used("a", 100_000), used("b", 100_000)], "wall_clock"),  # 0.264 + 0.5 stays under 0.8
+    ([used("a", 100_000), used("b", 100_000), used("c", 100_000)], "spend_cap"),
+    ([used("a", 100_000)] * 5, "wall_clock"),  # one id is counted once
+    ([used("a", 1), used("a", 300_000), used("a", 1)], "spend_cap"),  # at its highest usage
+    ([used("a")], "spend_cap"),  # no usage: one full request's bound, 0.5 + 0.5
+    ([used("a", 0)], "spend_cap"), ([used("a", -1)], "spend_cap"), ([used("a", "1")], "spend_cap"),
+    (["noise"], "spend_cap")])
+def test_the_spend_on_the_stream_stops_the_run_before_the_next_request(records, stopped):
+    assert spend(records, 0.8) == stopped
+
+
+@pytest.mark.parametrize("cap_usd,request_usd,priced_as", [
+    (math.nan, 0.5, ("deepseek-harness", "deepseek-v4-pro")),
+    (0.8, math.nan, ("deepseek-harness", "deepseek-v4-pro")),
+    (0.8, 0.5, None), (0.8, 0.5, ("deepseek-harness", "deepseek-v9"))])
+def test_a_spend_that_cannot_be_judged_stops_the_run(cap_usd, request_usd, priced_as):
+    assert spend([used("a", 1)], cap_usd, request_usd, priced_as) == "spend_cap"
+
+
+def test_the_seam_holds_the_run_to_the_reserved_cap(state_dir, monkeypatch):  # noqa: F811
+    open_gate(monkeypatch, state_dir)
+    monkeypatch.setenv("VNX_HARNESS_PROBE_CAP_USD", "2")  # one request's bound is about $1.35
+    (out, _, cost), bound = run_seam(state_dir, HANG.format(printing(used("a", 600_000))))
+    assert "probe_stopped: spend_cap" in out and cost is None and bound == 2.0 == plb.spent_today_usd(state_dir)
 
 
 def test_both_pipes_drain_and_a_failed_exit_is_named():

@@ -237,6 +237,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_PAID_LANE_DAILY_BUDGET_USD", "float", "5.00", "dispatch",
         "Daily USD cap of the paid provider lanes. Raising it waives the 5 USD/day paid-lane cost cap.",
         approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    # bouwer-sandbox P3d (operator decision c64df14c): read by harness_probe_budget.probe_cap_usd.
+    "VNX_HARNESS_PROBE_CAP_USD": _e(
+        "VNX_HARNESS_PROBE_CAP_USD", "float", "2.0", "dispatch",
+        "USD the sandbox seat probe reserves and may spend per run, on the usage its stream reports. "
+        "Keep it under VNX_PAID_LANE_DAILY_BUDGET_USD, or every probe is refused. A value that is not "
+        "a positive finite number, or below one request's worst case, refuses the probe.",
+        approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_REQUIRE_DISPATCH_TRACK": _e(
         "VNX_REQUIRE_DISPATCH_TRACK", "bool", "0", "dispatch",
         "Require a track_id on a dispatch. Off (default): the door only warns; on: a dispatch without a track is refused.",
