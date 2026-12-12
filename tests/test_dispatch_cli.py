@@ -2385,7 +2385,7 @@ class TestCheckTrackLinkVerdict:
         spec = DispatchSpec(
             schema_version=1, project_id="vnx-dev", dispatch_id="d1", staging_id="s1",
             instruction_file=Path("/fake"), role="backend-developer", target_slot="T1",
-            gate="codex_gate", dispatch_paths=(), track_id=None,
+            gate="codex_gate", dispatch_paths=(), track_id=None, task_class="05_debugging",
         )
         verdict = _check_track_link_verdict(spec, state_dir=tmp_path / "state")
         assert verdict is not None
@@ -2643,7 +2643,7 @@ class TestTrackIdEndToEnd:
 
         assert rc == 0
         out = capsys.readouterr().out
-        assert "track_unlinked" in out
+        assert "plan_gate_track_unlinked" in out  # no class declared, read as 01_code_generation
 
     def test_absent_track_id_flag_on_rejects(self, tmp_path, monkeypatch, capsys):
         data_dir = tmp_path / "vnx-data"

@@ -322,17 +322,17 @@ def _door_store(tmp_path: Path, monkeypatch) -> Path:
 
 
 def _fire_at(sd: Path, paths: list[str], dispatch_id: str, track_id: str = "feat-door",
-             task_class: str | None = None) -> tuple[int, object]:
+             task_class: str | None = None, *, text: str = "Change the code.", tags=()) -> tuple[int, object]:
     """One real run_dispatch on a promoted bundle; the worker itself is a mock."""
     import dispatch_cli
 
     bundle = sd.parent / "dispatches" / "pending" / f"stage-{dispatch_id}"
     bundle.mkdir(parents=True)
     instruction = bundle / "instruction.md"
-    instruction.write_text("# Dispatch\n\nChange the code.\n", encoding="utf-8")
+    instruction.write_text(f"# Dispatch\n\n{text}\n", encoding="utf-8")
     spec_file = bundle / "dispatch-spec.json"
     spec_file.write_text(json.dumps({
-        "schema_version": 1, "project_id": PID, "dispatch_id": dispatch_id,
+        "schema_version": 1, "project_id": PID, "dispatch_id": dispatch_id, "tags": list(tags),
         "staging_id": f"stage-{dispatch_id}", "instruction_file": str(instruction),
         "role": "backend-developer", "target_slot": "T0", "gate": "codex_gate",
         "dispatch_paths": [{"path": p, "access": "read_write"} for p in paths],

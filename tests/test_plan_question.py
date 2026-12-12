@@ -127,7 +127,7 @@ def test_new_functionality_without_a_track_is_refused(check, mode):
 
 @pytest.mark.parametrize("mode, task_class, tags", [
     ("off", "01_code_generation", ()), ("required", "01_code_generation", ("no-track:spike",)),
-    ("required", "05_debugging", ()), ("required", "03_refactoring", ()), ("required", None, ()),
+    ("required", "05_debugging", ()), ("required", "03_refactoring", ()),
 ])
 def test_every_other_unlinked_dispatch_passes_as_today(check, caplog, mode, task_class, tags):
     waived = []
@@ -136,3 +136,80 @@ def test_every_other_unlinked_dispatch_passes_as_today(check, caplog, mode, task
     _assert(verdict, "track_unlinked", "warn")
     assert any("no-track escape" in r.getMessage() for r in caplog.records) == bool(tags)
     assert any(w["source"] == (tags[0] if tags else "track_unlinked") for w in waived)
+
+
+_BUILD = "Implement a new endpoint for the export."
+
+
+@pytest.fixture
+def fire(tmp_path, monkeypatch):
+    """One real door fire without a track: (rc, worker, track verdict, booked task class)."""
+    store = _door_store(tmp_path, monkeypatch)
+    build, taken = door.build_runtime_snapshot, []
+
+    def recorded(*args, **kwargs):
+        taken.append(build(*args, **kwargs))
+        return taken[-1]
+
+    monkeypatch.setattr(door, "build_runtime_snapshot", recorded)
+
+    def run(mode, instruction, **spec):
+        monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", mode)
+        rc, worker = _fire_at(store, ["docs/x.md"], "20261212-unlinked", None, text=instruction, **spec)
+        verdict = next(v for v in taken[-1].constraint_verdicts if "unlinked" in v.code)
+        return rc, worker, verdict, taken[-1].task_class
+    return run
+
+
+@pytest.mark.parametrize("mode", ["required", "advisory"])
+def test_an_undeclared_build_without_a_track_is_refused(fire, mode):
+    rc, worker, verdict, _ = fire(mode, _BUILD)
+    _assert(verdict, "plan_gate_track_unlinked", SEVERITY[mode])
+    for part in ("declares no task_class", "01_code_generation", "link it to a track", "no-track:<reason>"):
+        assert part in verdict.message
+    assert (rc == 0, worker.called) == ((mode == "advisory"),) * 2
+
+
+def test_an_undeclared_build_with_a_no_track_tag_passes(fire):
+    rc, worker, verdict, _ = fire("required", _BUILD, tags=("no-track:spike",))
+    _assert(verdict, "track_unlinked", "warn")
+    assert rc == 0 and worker.called
+
+
+@pytest.mark.parametrize("instruction, booked", [
+    (_BUILD, "01_code_generation"), ("Change the code.", "01_code_generation"),
+    ("Fix bug in the export.", "05_debugging"), ("Update the docs for the export.", "04_documentation"),
+])
+def test_rule5_judges_the_class_the_door_books(fire, instruction, booked):
+    rc, _, verdict, task_class = fire("required", instruction)
+    assert task_class == booked
+    refused = booked == "01_code_generation"
+    _assert(verdict, *(("plan_gate_track_unlinked", "blocking") if refused else ("track_unlinked", "warn")))
+    assert (rc != 0) == refused
+
+
+def test_a_classifier_that_raises_is_refused(fire, monkeypatch, caplog):
+    import smart_router
+
+    def broken(*_args):
+        raise RuntimeError("classifier down")
+
+    monkeypatch.setattr(smart_router, "classify_task", broken)
+    rc, worker, verdict, task_class = fire("required", "Fix bug in the export.")
+    _assert(verdict, "plan_gate_track_unlinked", "blocking")
+    assert task_class == "01_code_generation" and rc != 0 and not worker.called
+    assert any("classifier down" in r.getMessage() for r in caplog.records)
+
+
+def test_an_instruction_that_cannot_be_read_is_refused(check):
+    _assert(check(None, "required"), "plan_gate_track_unlinked", "blocking")
+
+
+def test_the_class_is_resolved_only_when_rule_5_needs_it(sd, check, monkeypatch):
+    import smart_router
+
+    _make_track(sd, "t", {"plan_scope": "light"})
+    monkeypatch.setattr(smart_router, "classify_task", lambda *_a: pytest.fail("classified without need"))
+    assert check("t", "required") is None
+    _assert(check(None, "off"), "track_unlinked", "warn")
+    _assert(check(None, "required", task_class="05_debugging"), "track_unlinked", "warn")

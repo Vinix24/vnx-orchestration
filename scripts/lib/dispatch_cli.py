@@ -1238,6 +1238,7 @@ def _check_staging_binding_verdict(
 _TRACKS_DB_FILENAME = "runtime_coordination.db"
 
 _NO_TRACK_ESCAPE_RE = _re.compile(r"^no-track:.+$")
+_CODE_GENERATION = "01_code_generation"
 
 
 def _tracks_db_path(state_dir: Path) -> Path:
@@ -1329,18 +1330,40 @@ def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, wai
     return _plan_gate_verdict(code, message, mode, waived, light=facts.scope != "architecture")
 
 
-def _unlinked_plan_gate_verdict(spec, mode: str, waived: list):
-    """P3 rule 5 (P10): a writing 01_code_generation dispatch without track_id is refused.
+def _effective_task_class(spec, instruction_text: Optional[str]) -> str:
+    """The task class of a dispatch, for rule 5 and for the booked row: the declared one, else the
+    classifier's. No text or a classifier error reads as 01_code_generation, the class rule 5 refuses."""
+    declared = (spec.task_class or "").strip()
+    if declared:
+        return declared
+    if instruction_text is None:
+        return _CODE_GENERATION
+    try:
+        from smart_router import classify_task
+        return classify_task(instruction_text, spec.role)
+    except Exception as exc:  # broad on purpose: closed on doubt, and the cause is logged
+        logger.warning("[dispatch_cli] dispatch=%s: task classifier failed (%s: %s); read as %s",
+                       spec.dispatch_id, type(exc).__name__, exc, _CODE_GENERATION)
+        return _CODE_GENERATION
+
+
+def _unlinked_plan_gate_verdict(spec, mode: str, waived: list, instruction_text: Optional[str]):
+    """P3 rule 5 (P10): a writing dispatch without track_id whose effective task class, declared or
+    derived from the instruction, is 01_code_generation is refused.
     A 'no-track:<reason>' tag lets it through: logged here, and recorded in the waived entry by the caller."""
     import plan_gate_enforcement as pge
-    if mode == "off" or not _spec_is_writing(spec) or (spec.task_class or "").strip() != "01_code_generation":
+    if (mode == "off" or not _spec_is_writing(spec)
+            or _effective_task_class(spec, instruction_text) != _CODE_GENERATION):
         return None
     if _has_no_track_escape(spec.tags):
         logger.info("[dispatch_cli] dispatch=%s: no-track escape applied to new functionality (tags=%r)",
                     spec.dispatch_id, spec.tags)
         return None
-    return _plan_gate_verdict(pge.TRACK_UNLINKED, "new functionality needs a track: link this "
-                              "01_code_generation dispatch to one, or tag it 'no-track:<reason>'", mode, waived)
+    fix = f"link this {_CODE_GENERATION} dispatch to one, or tag it 'no-track:<reason>'"
+    if not (spec.task_class or "").strip():
+        fix = (f"this dispatch declares no task_class and the door reads it as {_CODE_GENERATION}; "
+               "link it to a track, declare the right task_class, or tag it 'no-track:<reason>'")
+    return _plan_gate_verdict(pge.TRACK_UNLINKED, f"new functionality needs a track: {fix}", mode, waived)
 
 
 def _enforce_unknown_verdict(verdict, why: Optional[str]):
@@ -1357,13 +1380,17 @@ def _enforce_unknown_verdict(verdict, why: Optional[str]):
                                message=f"VNX_PLAN_GATE_ENFORCE: {why}. {verdict.code}: {verdict.message}")
 
 
-def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_guarantees=None) -> Optional[ConstraintVerdict]:
+def _check_track_link_verdict(
+    spec: DispatchSpec, *, state_dir: Path, waived_guarantees=None, instruction_text: Optional[str] = None,
+) -> Optional[ConstraintVerdict]:
     """Validate spec.track_id at the door.
 
     - track_id present, references a nonexistent or already-done track -> blocking Reject
       (the tag-vs-link mistake becomes impossible).
     - live track, tracks DB unavailable, or new functionality without a track -> the P3
       plan-gate rules: blocking under required, WARN with the same code under advisory.
+      instruction_text (the validated text) gives the class when the spec declares none;
+      without it an undeclared class reads as new functionality.
     - track_id absent -> staged advisory (VNX_REQUIRE_DISPATCH_TRACK OFF, default) WARN,
       or required (ON) blocking Reject unless tags carries a 'no-track:<reason>' escape.
     """
@@ -1382,7 +1409,7 @@ def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_gua
     staged = _staged_track_requirement(spec)
     if staged is not None and staged.severity == "blocking":
         return staged
-    return _enforce_unknown_verdict(_unlinked_plan_gate_verdict(spec, mode, waived) or staged, why)
+    return _enforce_unknown_verdict(_unlinked_plan_gate_verdict(spec, mode, waived, instruction_text) or staged, why)
 
 
 def _linked_track_verdict(spec, track_id: str, mode: str, waived: list, *, state_dir: Path):
@@ -2709,11 +2736,13 @@ def _check_b3_cap_verdict(spec: DispatchSpec, *, state_dir: Path) -> Optional[Co
 
 def _project_state_verdicts(
     spec: DispatchSpec, *, state_dir: Path, predecessor_override_reason: Optional[str] = None, dry_run: bool = False, waived_guarantees=None,
+    instruction_text: Optional[str] = None,
 ) -> "tuple[ConstraintVerdict, ...]":
     """The door's checks against this project's own state: the track link (TL-D1), the B3 cap (R1) and the
     hard predecessors of the fire's deliverable (ADR-096 B2, per candidate: not a stop condition)."""
     verdicts = (
-        _check_track_link_verdict(spec, state_dir=state_dir, waived_guarantees=waived_guarantees),
+        _check_track_link_verdict(spec, state_dir=state_dir, waived_guarantees=waived_guarantees,
+                                  instruction_text=instruction_text),
         _check_b3_cap_verdict(spec, state_dir=state_dir),
         _check_predecessor_verdict(dispatch_id=spec.dispatch_id, project_id=spec.project_id, state_dir=state_dir,
                                    override_reason=predecessor_override_reason, dry_run=dry_run),
@@ -3234,7 +3263,7 @@ def build_runtime_snapshot(
     # B3 override DECISION rides the ``b3-cap-override-applied`` verdict and is
     # booked only at the commit-to-fire point (R1d), never here.
     waived_guarantees = []
-    constraint_verdicts += _project_state_verdicts(spec, state_dir=data_dir / "state", predecessor_override_reason=predecessor_override_reason, dry_run=dry_run, waived_guarantees=waived_guarantees)
+    constraint_verdicts += _project_state_verdicts(spec, state_dir=data_dir / "state", predecessor_override_reason=predecessor_override_reason, dry_run=dry_run, waived_guarantees=waived_guarantees, instruction_text=vspec.instruction_text)
 
     # golf 2A: T0 autonomous-chain stop-conditions, measured live on every fire.
     # OI-1694: scoped to THIS dispatch's own provider/gate — see
@@ -3452,13 +3481,7 @@ def _chain_link_fields(
 ) -> "tuple[str, Optional[str], Optional[str], Optional[str]]":
     """build_runtime_snapshot's chain-link fields: task_class, parent, tier_from, tier_to."""
     spec = vspec.spec
-    chain_task_class = (spec.task_class or "").strip() or None
-    if chain_task_class is None:
-        try:
-            from smart_router import classify_task  # noqa: PLC0415
-            chain_task_class = classify_task(vspec.instruction_text, spec.role)
-        except Exception:  # noqa: BLE001 — classifier is best-effort; default class is the safe fallback
-            chain_task_class = "01_code_generation"
+    chain_task_class = _effective_task_class(spec, vspec.instruction_text)
     chain_parent = (spec.parent_dispatch or "").strip() or None
     chain_tier_from = (spec.tier_from or "").strip() or None
     chain_tier_to = (spec.tier_to or "").strip() or None

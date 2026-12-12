@@ -78,8 +78,9 @@ def _make_bundle_spec(
         "role": "backend-developer",
         "target_slot": target_slot,
         "gate": "codex_gate",
-        # Empty paths classify as architecture (plan-gate rule 5, closed on doubt);
-        # a test path keeps that rule out so only the raw-model guard adds verdicts.
+        # A declared debugging class keeps plan-gate rule 5 (new functionality needs a track)
+        # out, so only the raw-model guard adds verdicts.
+        "task_class": "05_debugging",
         "dispatch_paths": [{"path": "tests/test_raw_model_guard_probe.py", "access": "read_write"}],
         "provider": "claude",
         "model": model,
