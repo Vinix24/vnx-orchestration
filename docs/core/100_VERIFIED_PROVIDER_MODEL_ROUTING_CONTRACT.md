@@ -11,8 +11,8 @@ This document is the single source of truth for provider and model routing in VN
 
 **Scope note**: this contract governs the `Requires-Provider` / `Requires-Model` text-header path.
 That path is still read by `scripts/pr_queue_manager.py`, `scripts/roadmap_manager.py`,
-`scripts/lib/review_contract.py`, `scripts/generate_t0_recommendations.py`, and the tmux-path
-scripts (`dispatch_metadata.sh`, `provider_routing.sh`). It is not consulted by the current
+`scripts/lib/review_contract.py`, and the tmux-path scripts
+(`dispatch_metadata.sh`, `provider_routing.sh`). It is not consulted by the current
 single-entry dispatch door (`vnx dispatch` / `dispatch_cli.py` / `dispatch_plan.py`), which routes
 on provider strings (`claude`, `codex`, `kimi`, `glm-harness`, `deepseek-harness`, `litellm:*`) —
 see `docs/core/DISPATCH_RULES.md`. The `claude_code`/`codex_cli`/`gemini_cli` provider vocabulary

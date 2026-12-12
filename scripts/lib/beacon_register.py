@@ -138,8 +138,8 @@ _INTELLIGENCE_LAYER_PARKED = (
 # state artifact name (session_state_freshness.ARTIFACTS key) -> reason
 PARKED_ARTIFACTS: Mapping[str, str] = MappingProxyType({
     "t0_recommendations": (
-        "producer is generate_t0_recommendations.py, phase 10 of the nightly "
-        "intelligence pipeline; " + _INTELLIGENCE_LAYER_PARKED
+        "producer, phase 10 of the nightly intelligence pipeline, is removed; "
+        + _INTELLIGENCE_LAYER_PARKED
     ),
 })
 

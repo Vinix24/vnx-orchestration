@@ -39,7 +39,6 @@ import project_root  # noqa: E402
 _EXPECTED_NAMES = {
     "dispatcher", "receipt_processor",
     "dashboard", "intelligence_daemon",
-    "recommendations_engine",
 }
 
 
@@ -86,11 +85,11 @@ class TestReadDaemonRegisterIsATable:
 
     def test_register_survives_a_quote_style_change_in_the_supervisor(self, project_with_supervisor) -> None:
         project_with_supervisor(_BROKEN_QUOTES_SUPERVISOR)
-        assert len(dr.read_daemon_register()) == 5
+        assert len(dr.read_daemon_register()) == len(_EXPECTED_NAMES)
 
     def test_register_survives_a_missing_supervisor(self, project_with_supervisor) -> None:
         project_with_supervisor()
-        assert len(dr.read_daemon_register()) == 5
+        assert len(dr.read_daemon_register()) == len(_EXPECTED_NAMES)
 
     def test_liveness_does_not_depend_on_the_supervisor_script(self, project_with_supervisor) -> None:
         project_with_supervisor()

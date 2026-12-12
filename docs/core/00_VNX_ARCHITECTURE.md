@@ -465,7 +465,7 @@ what ships and where the evidence for "it actually runs" lives.
   session-dispatch linking, event analysis and pattern extraction, the learning cycle
   (`learning_loop.py run`), memory and dream consolidation, weekly digest, stale-edit
   scan, session brief, governance aggregation, suggested edits, the quality digest
-  (`build_t0_quality_digest.py`) and `generate_t0_recommendations.py`. A failing phase is
+  (`build_t0_quality_digest.py`) and an optional email digest. A failing phase is
   logged and does not block the next. The authoritative order is the `run_phase` list in
   the script.
 - **T0 Intelligence Aggregator**: receipt correlation, warning detection, terminal
@@ -539,7 +539,6 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   ├── receipt_processor.sh         # Receipt processing, evidence-only
 │   ├── report_parser.py
 │   ├── append_receipt.py            # Receipt + quality sidecar writer
-│   ├── generate_t0_recommendations.py
 │   ├── vnx_supervisor_simple.sh
 │   ├── pr_queue_manager.py          # PR queue state + staging listing (promote is retired)
 │   ├── gather_intelligence.py       # Intelligence aggregation
@@ -636,7 +635,6 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 - Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:111`
 - Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:113`
 - Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:114`
-- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:115`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)
@@ -701,10 +699,9 @@ Provides T0 with deterministic, token-light tracking of blockers, warnings, and 
 
 ### Integration Points
 1. **T0 Brief**: Includes `open_items_summary` with counts and top blockers
-2. **Recommendations Engine**: Adds `BLOCKER_OPEN_ITEM` and `OPEN_ITEMS_SUMMARY` types
-3. **Unified Reports**: Workers add unfinished items in `## Open Items` section
-4. **PR Workflow**: T0 must resolve all blockers before completing PRs
-5. **Evidence Pipeline**: Receipt processor attaches evidence; T0 reviews and closes
+2. **Unified Reports**: Workers add unfinished items in `## Open Items` section
+3. **PR Workflow**: T0 must resolve all blockers before completing PRs
+4. **Evidence Pipeline**: Receipt processor attaches evidence; T0 reviews and closes
 
 ### Decision Flow
 ```

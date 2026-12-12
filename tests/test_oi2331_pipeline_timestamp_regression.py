@@ -1,7 +1,6 @@
 """Regression tests for OI-2331: integer epoch timestamps in receipts crashing pipeline phases.
 
 Covers:
-- generate_t0_recommendations.py: TypeError from `if 'T' in ts` when ts is int/float
 - build_t0_quality_digest.py: AttributeError from ts_raw.replace() when ts_raw is int
 - weekly_digest.py: TypeError from ts[:10] when ts is int
 - quality_db_init.py: CREATE INDEX idempotency (IF NOT EXISTS guard)
@@ -176,51 +175,6 @@ def test_weekly_digest_int_timestamp_no_typeerror(tmp_path):
     # The int timestamps don't have a date prefix to compare against `since`,
     # so they're included in the total count (not filtered out).
     assert metrics["dispatch_outcomes"]["total"] >= 0  # no crash
-
-
-# ---------------------------------------------------------------------------
-# generate_t0_recommendations.RecommendationEngine.load_recent_receipts
-# ---------------------------------------------------------------------------
-
-def test_recommendations_int_epoch_no_typeerror(tmp_path):
-    """load_recent_receipts must not raise TypeError for int/float epoch timestamps."""
-    from generate_t0_recommendations import RecommendationEngine
-    import generate_t0_recommendations as rec_mod
-
-    receipts_path = tmp_path / "t0_receipts.ndjson"
-    _write_receipts(receipts_path, [_INT_SECONDS, _INT_MILLIS, _FLOAT_SECONDS])
-
-    orig = rec_mod.RECEIPTS_FILE
-    rec_mod.RECEIPTS_FILE = receipts_path
-    try:
-        engine = RecommendationEngine(lookback_minutes=100_000)
-        result = engine.load_recent_receipts()
-    finally:
-        rec_mod.RECEIPTS_FILE = orig
-
-    assert len(result) == 3, f"Expected 3, got {len(result)}"
-
-
-def test_recommendations_int_epoch_mixed_types(tmp_path):
-    """load_recent_receipts handles a mix of int, float, and ISO string timestamps."""
-    from generate_t0_recommendations import RecommendationEngine
-    import generate_t0_recommendations as rec_mod
-
-    receipts_path = tmp_path / "t0_receipts.ndjson"
-    _write_receipts(receipts_path, [
-        _INT_SECONDS,
-        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-    ])
-
-    orig = rec_mod.RECEIPTS_FILE
-    rec_mod.RECEIPTS_FILE = receipts_path
-    try:
-        engine = RecommendationEngine(lookback_minutes=100_000)
-        result = engine.load_recent_receipts()
-    finally:
-        rec_mod.RECEIPTS_FILE = orig
-
-    assert len(result) == 2
 
 
 # ---------------------------------------------------------------------------

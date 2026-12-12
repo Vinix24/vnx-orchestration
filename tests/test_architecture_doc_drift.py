@@ -44,7 +44,6 @@ def test_daemon_rows_cover_every_active_register_daemon():
     assert names == {
         "dispatcher", "receipt_processor",
         "dashboard", "intelligence_daemon",
-        "recommendations_engine",
     }
 
 

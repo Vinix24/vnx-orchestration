@@ -44,7 +44,6 @@ MANAGED_PROCESSES = {
     "receipt_processor": "receipt_processor.sh",
     "dashboard": "generate_valid_dashboard.sh",
     "intelligence_daemon": "intelligence_daemon.py",
-    "recommendations_engine": "recommendations_engine_daemon.sh",
     "vnx_supervisor": "vnx_supervisor_simple.sh",
 }
 

@@ -58,8 +58,7 @@ def vnx_env(tmp_path, monkeypatch):
     # so teardown restores whatever conftest's autouse isolation had pinned
     # instead of deleting it outright — a raw os.environ.pop() here used to
     # strip VNX_STATE_DIR for the rest of the session, causing later tests
-    # (e.g. tests/test_pr_recommendation_integration.py) to resolve a
-    # different state dir than their module-level frozen path expected.
+    # to resolve a different state dir than their module-level frozen path expected.
     for k, v in paths.items():
         monkeypatch.setenv(k, v)
 
