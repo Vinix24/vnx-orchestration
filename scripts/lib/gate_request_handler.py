@@ -31,6 +31,7 @@ from gate_recorder import (
     get_pr_head_sha,
     resolve_gate_provider,
     result_is_for_head,
+    switch_project_id,
     write_result_guarded,
 )
 from gate_executor import _classify_sha_binding
@@ -44,7 +45,8 @@ from gate_obligations import (
 from gate_result_parser import evidence_error
 from gate_status import REQUEST_ORIGIN_DOOR, decided_verdict, has_complete_evidence
 from governance_emit import _classify_lane_log_text
-from provider_switch import SwitchDecision
+import harness_seat_admission
+from provider_switch import SCOPE_GLOBAL, SOURCE_LANE_UNSANDBOXED, SwitchDecision, family_of
 from review_vendor import (
     MODEL_MATCH_STATUS,
     BuilderVendor,
@@ -820,8 +822,26 @@ class GateRequestHandlerMixin:
         """
         if gate in RETIRED_GATE_NAMES:
             return None
-        return gate_switch_refusal(
-            gate, consumer=_SEAT_SWITCH_CONSUMER, state_dir=getattr(self, "state_dir", None),
+        state_dir = getattr(self, "state_dir", None)
+        refusal = gate_switch_refusal(gate, consumer=_SEAT_SWITCH_CONSUMER, state_dir=state_dir)
+        return refusal or self._seat_admission_refusal(gate)
+
+    def _seat_admission_refusal(self, gate: str) -> Optional[SwitchDecision]:
+        """An unadmitted harness seat as a refusal, under ``enforce`` only (bouwer-sandbox P5b).
+
+        Under ``observe`` nothing is asked here: the run-time call in ``gate_runner``
+        writes the health file and the inbox item, once per seat.
+        """
+        state_dir = getattr(self, "state_dir", None) or Path(self.results_dir).parent.parent
+        project_id = switch_project_id(state_dir) or ""
+        if harness_seat_admission.read_mode(state_dir, project_id) != harness_seat_admission.ENFORCE:
+            return None
+        admission = harness_seat_admission.admit(state_dir, project_id, gate)
+        if admission.admitted:
+            return None
+        return SwitchDecision(
+            identifier=gate, allowed=False, family=family_of(gate), source=SOURCE_LANE_UNSANDBOXED,
+            scope=project_id or SCOPE_GLOBAL, consumer=_SEAT_SWITCH_CONSUMER, reason=admission.refusal,
         )
 
     def _dispatch_one_review(
