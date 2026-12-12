@@ -329,7 +329,7 @@ WRITE_COMMAND_LINES: Dict[str, tuple] = {
         {
             "action": "add", "domain": "objective", "func": "cmd_objective_add",
             "goal_state": "Done looks like this", "horizon": "now", "json": True,
-            "lane_hint": "governed", "plan_scope": "light", "priority": "high",
+            "lane_hint": "governed", "plan_question": None, "plan_scope": "light", "priority": "high",
             "project_id": "proj", "state_dir": "/state", "title": "Title",
             "track_id": "t-1",
         },

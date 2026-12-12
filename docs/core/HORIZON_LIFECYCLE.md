@@ -22,7 +22,7 @@ resolved. Evidence of completion, not a hand-edited list, is what closes a track
         ▼
   [ queued + plan-gated ]   ← OI-PLAN-<track> blocker seeded (_seed_plan_blocker)
         │
-        │  plan-gate run  (panel PASS)   OR   plan-gate attest (operator, approval-id)
+        │  plan-gate run  (PASS or REVISE)   OR   plan-gate attest (operator, approval-id)
         ▼
   [ queued, gate passed ]   ← OI-PLAN blocker resolved_at stamped (_resolve_plan_blocker)
         │
@@ -46,29 +46,31 @@ resolved. Evidence of completion, not a hand-edited list, is what closes a track
 `_seed_plan_blocker`: a synthetic `OI-PLAN-<track>` open-item with `link_type='blocks'`
 and `resolved_at IS NULL`. `reconcile_track` derives `derived_status='blocked'` from
 that unresolved blocker. The track is now **plan-gated**: nothing should proceed until
-the plan passes.
+one read round ends in PASS or REVISE.
 
 **Plan scope (since P1 of `plan-gate-alleen-voor-architectuur`).** Only an
 `architecture` track is born plan-gated. A track created since P1 carries
 `plan_scope` in `tracks.metadata_json`, next to `lane_hint`: `architecture` (it gets
 `OI-PLAN-<track>`) or `light` (no plan-gate). `vnx horizon add` requires `--plan-scope architecture|light`
-and refuses without it. The scope moves **up by itself, never down**: the fourth
-deliverable on a light track (`deliverable add`), or a build dispatch at the door whose
-paths fall in the schema, security, gate/merge, store-resolution or `outside-repo` class (a path that leaves the repository), whose
-variant is `coding-strict`, or that names no paths at all (`plan_scope.dispatch_rule`,
-path classes in `smart_router.plan_scope_path_category`). An upward move seeds
-`OI-PLAN-<track>` unless the track already has a plan-gate record; a resolved one is
-never reopened. The scope and the seed commit in one transaction, so a failed seed
-leaves the track `light` and the next attempt tries again. A stored `architecture`
+and refuses without it. A track is `architecture` when it brings new functionality or a
+large change **and** how to do it is still open; `--plan-question "<one sentence>"` names
+that question and is required with `architecture` (refused with `light`). A repair, docs, a
+removal already decided or a small addition on an existing pattern is `light`. The question
+is stored as `plan_question` next to `plan_scope`, shown by `vnx horizon show`, and stands at
+the top of the plan text the seat reads. A track from before 2026-12-12 has none: `show` says
+"no design question recorded" and nothing refuses it.
+
+The scope moves **only by hand**: no path, task class or deliverable count changes it.
+`vnx horizon set-plan-scope <track> architecture --reason "..." --plan-question "..."` seeds
+`OI-PLAN-<track>` unless the track already has a plan-gate record; a resolved one is never
+reopened, and the scope and the seed commit in one transaction. A stored `architecture`
 track with no `OI-PLAN` row of any status (a `horizon add` whose seed failed) gets one
-on the next build dispatch at the door or `set-plan-scope ... architecture`. The door
-refuses nothing for this in P1: it writes the scope, seeds the blocker, prints one
-line, and the dispatch goes on. Down only by hand:
-`vnx horizon set-plan-scope <track> light --reason "..."`, which leaves `OI-PLAN` as it
-is. Every change writes one `track_plan_scope_set` line (old, new, reason, rule) to
+on the next build dispatch at the door or by the same command. Down is
+`vnx horizon set-plan-scope <track> light --reason "..."`, which leaves `OI-PLAN` and the question as they
+are. Every change writes one `track_plan_scope_set` line (old, new, reason, rule) to
 `track_events.ndjson`, the scope chosen at `horizon add` included (old `none`, rule
 `horizon add`), and `vnx horizon show` names the scope and the rule that set it.
-`objective sync` never touches `plan_scope` or `lane_hint`: the ROADMAP seeder's write
+`objective sync` never touches `plan_scope`, `plan_question` or `lane_hint`: the ROADMAP seeder's write
 keeps them as stored at write time. A track from before P1 has no `plan_scope`: it
 reads as `architecture` with an open `OI-PLAN` and as `light` without one, and reading
 writes nothing.
@@ -114,8 +116,9 @@ advisory-first via `VNX_PLAN_GATE_ENFORCE` (`off | advisory | required`, default
   unresolved). In progress; see ADR-030.
 
 **Evidence file.** Every plan-gate pass leaves one `plan_gate_pass` record in
-`.vnx-attest/plan-gates.ndjson` under the repo root: a panel PASS, a derived zero-seat
-pass, a tiebreaker START or STOP, and an operator `attest`. The record holds the track
+`.vnx-attest/plan-gates.ndjson` under the repo root: a read round that ended in
+PASS or REVISE, a derived zero-seat pass and an operator `attest` (records before 2026-12-12
+also name a tiebreaker START or STOP). The record holds the track
 id, the project id, the resolver (`run` or `attest`), the time, and when known the seats,
 the scope, the approval id, the reason and the governance variant. Each line is
 hash-chained to the one before it (`prev_hash`, appended under the ADR-034 flock), whatever

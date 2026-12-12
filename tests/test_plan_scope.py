@@ -1,9 +1,8 @@
-"""P1 of track plan-gate-alleen-voor-architectuur: one plan scope per track, only upward by itself.
+"""P1 of track plan-gate-alleen-voor-architectuur: one plan scope per track, moved only by hand (P10).
 
 A track carries ``plan_scope`` (architecture | light) in tracks.metadata_json,
-next to ``lane_hint``. ``horizon add`` requires it; a ``03_refactoring`` deliverable and
-an architecture-class build dispatch at the door move a light track up and
-seed ``OI-PLAN-<track>``; only ``set-plan-scope ... --reason`` moves it down.
+next to ``lane_hint``. ``horizon add`` requires it and only ``set-plan-scope ... --reason``
+moves it; architecture needs a design question (``test_plan_question.py``).
 Old tracks without the key read from their open OI-PLAN. A plan-gate run whose
 paths fall in the schema or security class gets both seats from the start.
 
@@ -40,6 +39,7 @@ from fixtures.dispatches_schema_fixture import ensure_dispatches_columns
 
 _MIGRATIONS = _REPO / "schemas" / "migrations"
 PID = "vnx-dev"
+ASK = ("--plan-question", "How is it stored?")
 
 
 def _missing(*_args, **_kwargs):
@@ -164,6 +164,13 @@ def _resolve_plan_blocker(state_dir: Path, track_id: str) -> None:
     conn.close()
 
 
+def _raise(state_dir: Path, track_id: str) -> None:
+    """A light track set architecture by hand."""
+    import plan_scope
+
+    plan_scope.set_by_hand(state_dir, track_id, PID, "architecture", reason="a large change", question=ASK[1])
+
+
 def _scope_events(state_dir: Path, track_id: str) -> list[dict]:
     path = state_dir.parent / "events" / "track_events.ndjson"
     if not path.exists():
@@ -229,7 +236,7 @@ def test_horizon_add_light_seeds_no_plan_gate(state_dir):
 
 def test_horizon_add_architecture_seeds_the_plan_gate(state_dir):
     rc, _, err = _cli(state_dir, "horizon", "add", "feat-arch", "Arch", "shipped",
-                      "--plan-scope", "architecture")
+                      "--plan-scope", "architecture", *ASK)
     assert rc == 0, err
     assert _meta(state_dir, "feat-arch").get("plan_scope") == "architecture"
     assert _open_plan_blocker(state_dir, "feat-arch")
@@ -242,11 +249,10 @@ def test_horizon_add_rejects_an_unknown_plan_scope(state_dir):
 
 
 # --------------------------------------------------------------------------
-# Upward by itself: a refactor deliverable, never the deliverable count (P6)
+# A deliverable never moves the scope, whatever its task_class or the count (P6, P10)
 # --------------------------------------------------------------------------
 
 REFACTOR = "03_refactoring"
-REFACTOR_RULE = "task_class 03_refactoring"
 
 
 @pytest.mark.parametrize("count", [4, 8])
@@ -270,20 +276,6 @@ def test_a_deliverable_without_a_task_class_raises_nothing(state_dir):
     assert _plan_rows(state_dir, "feat-bare") == []
 
 
-def test_a_refactor_deliverable_moves_a_light_track_up_and_seeds_oi_plan(state_dir):
-    _make_track(state_dir, "feat-ref", {"plan_scope": "light"})
-    rc, out, err = _add_deliverable(state_dir, "feat-ref", "Refactor", "--task-class", REFACTOR)
-    assert rc == 0, err
-    scope_lines = [line for line in out.splitlines() if line.startswith("plan-scope:")]
-    assert len(scope_lines) == 1, out
-    assert "light -> architecture" in scope_lines[0]
-    assert "OI-PLAN-feat-ref seeded" in scope_lines[0]
-    meta = _meta(state_dir, "feat-ref")
-    assert meta["plan_scope"] == "architecture"
-    assert meta["plan_scope_rule"] == f"deliverable add: {REFACTOR_RULE}"
-    assert _open_plan_blocker(state_dir, "feat-ref")
-
-
 def test_a_refactor_deliverable_leaves_an_architecture_track_alone(state_dir):
     _make_track(state_dir, "feat-a", {"plan_scope": "architecture"}, seed=True)
     rc, out, err = _add_deliverable(state_dir, "feat-a", "Refactor", "--task-class", REFACTOR)
@@ -292,35 +284,10 @@ def test_a_refactor_deliverable_leaves_an_architecture_track_alone(state_dir):
     assert _scope_changes(state_dir, "feat-a") == []
 
 
-def test_deliverable_task_class_rule_names_only_the_refactor_class():
-    rule = _new("plan_scope", "deliverable_task_class_rule")
-    assert rule(REFACTOR) == REFACTOR_RULE
-    for other in (None, "", "01_code_generation", "04_documentation", "03_refactoring ", "03_REFACTORING"):
-        assert rule(other) is None, other
-
-
 def test_the_count_rule_is_gone():
     import plan_scope
     assert not hasattr(plan_scope, "DELIVERABLE_LIMIT")
     assert not hasattr(plan_scope, "deliverable_rule")
-
-
-def test_retarget_of_a_refactor_deliverable_moves_the_light_target_up(state_dir, tmp_path, monkeypatch):
-    from conftest import pin_vnx_data_dir
-    pin_vnx_data_dir(monkeypatch, tmp_path / "data")
-    _make_track(state_dir, "feat-src", {"plan_scope": "architecture"}, seed=True)
-    _make_track(state_dir, "feat-dst", {"plan_scope": "light"})
-    rc, out, err = _add_deliverable(state_dir, "feat-src", "Refactor", "--task-class", REFACTOR)
-    assert rc == 0, err
-    dlv = out.splitlines()[0].split(": ", 1)[1]
-    rc, out, err = _cli(state_dir, "deliverable", "retarget", dlv, "--objective", "feat-dst",
-                        "--reason", "belongs there")
-    assert rc == 0, err
-    assert "plan-scope: feat-dst light -> architecture" in out
-    meta = _meta(state_dir, "feat-dst")
-    assert meta["plan_scope"] == "architecture"
-    assert meta["plan_scope_rule"] == f"deliverable retarget: {REFACTOR_RULE}"
-    assert _open_plan_blocker(state_dir, "feat-dst")
 
 
 def test_retarget_of_a_plain_deliverable_leaves_the_light_target_light(state_dir, tmp_path, monkeypatch):
@@ -340,21 +307,8 @@ def test_retarget_of_a_plain_deliverable_leaves_the_light_target_light(state_dir
     assert _plan_rows(state_dir, "feat-dst") == []
 
 
-def test_deliverable_add_returns_0_when_the_scope_rule_cannot_run(state_dir):
-    """The deliverable row is committed before the scope rule runs, so a failed
-    scope-raise is a warning, not a failed add: the exit code must stay 0."""
-    _make_track(state_dir, "feat-ref", {"plan_scope": "light"})
-    _fail_plan_seeds(state_dir)
-    rc, out, err = _add_deliverable(state_dir, "feat-ref", "Refactor", "--task-class", REFACTOR)
-    assert rc == 0, err
-    assert "the deliverable was created, but the plan-scope rule" in err
-    assert "set-plan-scope feat-ref architecture" in err
-    assert len(planning_cli._fetch_deliverable_records(state_dir, PID, "feat-ref")) == 1
-    assert _meta(state_dir, "feat-ref").get("plan_scope") == "light", "the failed raise wrote nothing"
-
-
 # --------------------------------------------------------------------------
-# Upward by itself: the dispatch door, through a real fire
+# The dispatch door leaves the scope alone, through a real fire
 # --------------------------------------------------------------------------
 
 def _door_store(tmp_path: Path, monkeypatch) -> Path:
@@ -367,22 +321,23 @@ def _door_store(tmp_path: Path, monkeypatch) -> Path:
     return sd
 
 
-def _fire_at(sd: Path, paths: list[str], dispatch_id: str, track_id: str = "feat-door") -> tuple[int, object]:
+def _fire_at(sd: Path, paths: list[str], dispatch_id: str, track_id: str = "feat-door",
+             task_class: str | None = None, *, text: str = "Change the code.", tags=()) -> tuple[int, object]:
     """One real run_dispatch on a promoted bundle; the worker itself is a mock."""
     import dispatch_cli
 
     bundle = sd.parent / "dispatches" / "pending" / f"stage-{dispatch_id}"
     bundle.mkdir(parents=True)
     instruction = bundle / "instruction.md"
-    instruction.write_text("# Dispatch\n\nChange the code.\n", encoding="utf-8")
+    instruction.write_text(f"# Dispatch\n\n{text}\n", encoding="utf-8")
     spec_file = bundle / "dispatch-spec.json"
     spec_file.write_text(json.dumps({
-        "schema_version": 1, "project_id": PID, "dispatch_id": dispatch_id,
+        "schema_version": 1, "project_id": PID, "dispatch_id": dispatch_id, "tags": list(tags),
         "staging_id": f"stage-{dispatch_id}", "instruction_file": str(instruction),
         "role": "backend-developer", "target_slot": "T0", "gate": "codex_gate",
         "dispatch_paths": [{"path": p, "access": "read_write"} for p in paths],
         "provider": "claude", "model": None, "deadline_seconds": 3600,
-        "isolation": "worktree", "track_id": track_id,
+        "isolation": "worktree", "track_id": track_id, "task_class": task_class,
     }), encoding="utf-8")
 
     with patch("dispatch_cli._execute_claude_headless", return_value=0) as worker:
@@ -401,29 +356,6 @@ def _fire(tmp_path: Path, monkeypatch, paths: list[str], *, meta: dict | None, s
     return rc, sd, worker
 
 
-@pytest.mark.parametrize("paths, rule_part", [
-    (["scripts/lib/provider_spawns/kimi_spawn.py"], "security path"),
-    (["schemas/migrations/0099_new_table.sql"], "schema path"),
-    (["scripts/lib/dispatch_cli.py"], "variant coding-strict"),
-    ([], "without dispatch_paths"),
-    (["scripts/ci/xdist_parity_history.py"], "gate-merge path"),
-], ids=["security", "schema", "coding-strict", "no-paths", "gate-merge-added-r3a"])
-def test_door_moves_a_light_track_up_and_still_dispatches(tmp_path, monkeypatch, capsys, paths, rule_part):
-    rc, sd, worker = _fire(tmp_path, monkeypatch, paths, meta={"plan_scope": "light"})
-
-    assert rc == 0, "the door refuses nothing in P1"
-    worker.assert_called_once()
-    meta = _meta(sd, "feat-door")
-    assert meta["plan_scope"] == "architecture"
-    assert rule_part in meta.get("plan_scope_rule", "")
-    assert "dispatch 20261018-fire" in meta.get("plan_scope_rule", "")
-    assert _open_plan_blocker(sd, "feat-door")
-    lines = [ln for ln in capsys.readouterr().err.splitlines() if "plan-scope:" in ln]
-    assert len(lines) == 1
-    assert "feat-door light -> architecture" in lines[0]
-    assert "The dispatch continues" in lines[0]
-
-
 def test_door_leaves_a_light_track_light_on_a_light_change(tmp_path, monkeypatch, capsys):
     rc, sd, worker = _fire(
         tmp_path, monkeypatch, ["docs/core/HORIZON_LIFECYCLE.md", "scripts/lib/report_writer.py"],
@@ -434,28 +366,6 @@ def test_door_leaves_a_light_track_light_on_a_light_change(tmp_path, monkeypatch
     assert _meta(sd, "feat-door")["plan_scope"] == "light"
     assert _plan_rows(sd, "feat-door") == []
     assert "plan-scope" not in capsys.readouterr().err
-
-
-def test_door_moves_an_old_track_up_without_reopening_its_passed_gate(tmp_path, monkeypatch):
-    """An old track whose gate passed reads light (no OPEN OI-PLAN). Moving it up
-    must not clear resolved_at: that would reopen a passed gate."""
-    rc, sd, _ = _fire(tmp_path, monkeypatch, ["scripts/lib/dispatch_cli.py"],
-                      meta=None, seed=True, resolve=True)
-    assert rc == 0
-    assert _meta(sd, "feat-door").get("plan_scope") == "architecture"
-    assert _plan_rows(sd, "feat-door"), "the resolved row is still there"
-    assert not _open_plan_blocker(sd, "feat-door")
-
-
-def test_door_upward_move_writes_one_event_with_old_new_and_reason(tmp_path, monkeypatch):
-    rc, sd, _ = _fire(tmp_path, monkeypatch, [".github/workflows/vnx-ci.yml"], meta={"plan_scope": "light"})
-    assert rc == 0
-    events = _scope_changes(sd, "feat-door")
-    assert len(events) == 1
-    details = events[0]["details"]
-    assert (details["old"], details["new"]) == ("light", "architecture")
-    assert "security path .github/workflows/vnx-ci.yml" in details["reason"]
-    assert details["rule"] == details["reason"]
 
 
 def test_door_leaves_an_architecture_track_alone(tmp_path, monkeypatch):
@@ -549,16 +459,22 @@ def test_an_unknown_stored_scope_reads_architecture(state_dir):
 # --------------------------------------------------------------------------
 
 def test_show_names_the_scope_and_the_rule_that_set_it(state_dir):
-    _make_track(state_dir, "feat-show", {"plan_scope": "light"})
-    _add_deliverable(state_dir, "feat-show", "Refactor", "--task-class", REFACTOR)
+    """A rule stored before P10 is still named."""
+    rule = "deliverable add: task_class 03_refactoring"
+    _make_track(state_dir, "feat-show", None)
+    conn = sqlite3.connect(str(state_dir / "runtime_coordination.db"))
+    conn.execute("UPDATE tracks SET metadata_json = ?",
+                 (json.dumps({"plan_scope": "architecture", "plan_scope_rule": rule}),))
+    conn.commit()
+    conn.close()
     shown = _show(state_dir, "feat-show")
     assert shown.get("plan_scope") == "architecture"
-    assert shown.get("plan_scope_rule") == f"deliverable add: {REFACTOR_RULE}"
+    assert shown.get("plan_scope_rule") == rule
     rc, out, _ = _cli(state_dir, "horizon", "show", "feat-show")
     assert rc == 0
     lines = [ln for ln in out.splitlines() if "plan_scope:" in ln]
     assert len(lines) == 1
-    assert f"architecture (rule: deliverable add: {REFACTOR_RULE})" in lines[0]
+    assert f"architecture (rule: {rule})" in lines[0]
 
 
 def test_show_says_set_at_creation_for_a_track_born_with_a_scope(state_dir):
@@ -601,9 +517,9 @@ def test_plan_scope_and_lane_hint_survive_each_others_writes(state_dir):
     }
 
     rc, _, err = _cli(state_dir, "horizon", "set-plan-scope", "feat-both", "architecture",
-                      "--reason", "touches the merge gate")
+                      "--reason", "touches the merge gate", *ASK)
     assert rc == 0, err
-    assert _meta(state_dir, "feat-both") == {"lane_hint": "direct", "plan_scope": "architecture"}
+    assert _meta(state_dir, "feat-both") == {"lane_hint": "direct", "plan_scope": "architecture", "plan_question": ASK[1]}
 
 
 def test_add_with_both_flags_stores_both(state_dir):
@@ -630,15 +546,13 @@ features:
 
 def test_objective_sync_keeps_plan_scope_when_the_seeder_rewrites_metadata(state_dir, tmp_path):
     """The ROADMAP seeder rebuilds metadata_json wholesale on an authored change
-    (risk_class here); plan_scope, its rule and lane_hint stay as they are."""
-    import plan_scope
-
+    (risk_class here); plan_scope, plan_question and lane_hint stay as they are."""
     roadmap = tmp_path / "ROADMAP.yaml"
     roadmap.write_text(_ROADMAP.format(risk="high"), encoding="utf-8")
     rc, _, err = _cli(state_dir, "horizon", "sync", "--apply", "--roadmap", str(roadmap))
     assert rc == 0, err
     assert _cli(state_dir, "horizon", "set-lane-hint", "feat-sync", "governed")[0] == 0
-    plan_scope.raise_to_architecture(state_dir, "feat-sync", PID, rule="door, dispatch d1: schema path x")
+    _raise(state_dir, "feat-sync")
 
     roadmap.write_text(_ROADMAP.format(risk="low"), encoding="utf-8")
     rc, _, err = _cli(state_dir, "horizon", "sync", "--apply", "--roadmap", str(roadmap))
@@ -646,7 +560,7 @@ def test_objective_sync_keeps_plan_scope_when_the_seeder_rewrites_metadata(state
     after = _meta(state_dir, "feat-sync")
     assert after["risk_class"] == "low", "the seeder did rewrite metadata_json"
     assert after.get("plan_scope") == "architecture"
-    assert after.get("plan_scope_rule") == "door, dispatch d1: schema path x"
+    assert after.get("plan_question") == ASK[1]
     assert after.get("lane_hint") == "governed"
 
 
@@ -724,26 +638,6 @@ def test_the_files_that_set_the_review_weight_are_gate_merge_and_the_rule_versio
         assert category_of(path) is None, path
     assert version() != "67591075cb2c59b7", "the table changed, so the version moved"
     assert version() == version(), "the version is stable across two calls"
-
-
-def test_dispatch_rule_is_none_for_a_light_change_and_names_the_rule_otherwise():
-    dispatch_rule = _new("plan_scope", "dispatch_rule")
-    assert dispatch_rule(["docs/core/HORIZON_PLANNING.md"]) is None
-    assert dispatch_rule(["scripts/lib/report_writer.py", "tests/test_x.py"]) is None
-    assert dispatch_rule([]) == "build dispatch without dispatch_paths (closed on doubt)"
-    assert dispatch_rule(["scripts/lib/gate_executor.py"]) == "gate-merge path scripts/lib/gate_executor.py"
-    assert dispatch_rule(["scripts/lib/dispatch_cli.py"]).startswith("variant coding-strict")
-    assert dispatch_rule(["vnx_cli/_engine.py"]) == "store-resolution path vnx_cli/_engine.py"
-
-
-def test_dispatch_rule_names_a_refactor_on_a_light_path():
-    dispatch_rule = _new("plan_scope", "dispatch_rule")
-    light = ["docs/core/HORIZON_PLANNING.md"]
-    assert dispatch_rule(light, task_class="03_refactoring") == "task_class 03_refactoring"
-    assert dispatch_rule(light, task_class="01_code_generation") is None
-    # A path category still wins: its text names the path.
-    assert dispatch_rule(["vnx_cli/_engine.py"], task_class="03_refactoring") == \
-        "store-resolution path vnx_cli/_engine.py"
 
 
 # --------------------------------------------------------------------------
@@ -896,30 +790,25 @@ def test_the_second_scope_classifier_is_gone():
 
 
 # --------------------------------------------------------------------------
-# Raising the scope and seeding OI-PLAN are one step
+# Setting the scope and seeding OI-PLAN are one step
 # --------------------------------------------------------------------------
 
 _ARCH_PATH = ["scripts/lib/provider_spawns/kimi_spawn.py"]
 
 
-def test_a_failed_seed_never_leaves_architecture_by_rule_without_oi_plan(tmp_path, monkeypatch):
-    sd = _door_store(tmp_path, monkeypatch)
-    _make_track(sd, "feat-door", {"plan_scope": "light"})
-    _fail_plan_seeds(sd)
-
-    rc, worker = _fire_at(sd, _ARCH_PATH, "20261018-fail")
-
-    assert rc == 0, "the door refuses nothing in P1, a failed seed included"
-    worker.assert_called_once()
-    meta = _meta(sd, "feat-door")
-    assert _plan_rows(sd, "feat-door") == []
-    assert meta.get("plan_scope") == "light", "the raise rolled back with the seed"
-    assert meta.get("plan_scope_rule") == tracks.CREATED_SCOPE_RULE, "the failed raise did not change the creation rule"
-    assert _scope_changes(sd, "feat-door") == [], "no ledger line for a raise that did not happen"
+def test_a_failed_seed_never_leaves_architecture_by_hand_without_oi_plan(state_dir):
+    _make_track(state_dir, "feat-hand", {"plan_scope": "light"})
+    _fail_plan_seeds(state_dir)
+    with pytest.raises(sqlite3.IntegrityError, match="injected"):
+        _raise(state_dir, "feat-hand")
+    assert _plan_rows(state_dir, "feat-hand") == []
+    assert _meta(state_dir, "feat-hand") == {
+        "plan_scope": "light", "plan_scope_rule": tracks.CREATED_SCOPE_RULE,
+    }, "the scope and the question rolled back with the seed"
+    assert _scope_changes(state_dir, "feat-hand") == [], "no ledger line for a move that did not happen"
 
 
 def test_a_failed_ledger_write_leaves_neither_the_scope_nor_the_blocker(state_dir, monkeypatch):
-    import plan_scope
     import state_writer
 
     _make_track(state_dir, "feat-ledger", {"plan_scope": "light"})
@@ -929,7 +818,7 @@ def test_a_failed_ledger_write_leaves_neither_the_scope_nor_the_blocker(state_di
 
     monkeypatch.setattr(state_writer, "append_locked", refuse)
     with pytest.raises(OSError, match="injected"):
-        plan_scope.raise_to_architecture(state_dir, "feat-ledger", PID, rule="deliverable add: task_class 03_refactoring")
+        _raise(state_dir, "feat-ledger")
     monkeypatch.undo()
 
     assert _meta(state_dir, "feat-ledger") == {
@@ -938,39 +827,24 @@ def test_a_failed_ledger_write_leaves_neither_the_scope_nor_the_blocker(state_di
     assert _plan_rows(state_dir, "feat-ledger") == []
 
 
-def test_door_retry_after_a_failed_seed_ends_with_an_open_oi_plan(tmp_path, monkeypatch):
+def test_door_retry_after_a_failed_seed_ends_with_an_open_oi_plan(tmp_path, monkeypatch, capsys):
     sd = _door_store(tmp_path, monkeypatch)
-    _make_track(sd, "feat-door", {"plan_scope": "light"})
+    _make_track(sd, "feat-door", {"plan_scope": "architecture"})
     _fail_plan_seeds(sd)
     assert _fire_at(sd, _ARCH_PATH, "20261018-fail")[0] == 0
+    assert "site=_seed_missing_plan_blocker" in capsys.readouterr().err, "the failed seed is recorded"
+    assert _plan_rows(sd, "feat-door") == []
     _heal_plan_seeds(sd)
 
-    rc, _ = _fire_at(sd, _ARCH_PATH, "20261018-retry")
-
-    assert rc == 0
-    assert _meta(sd, "feat-door")["plan_scope"] == "architecture"
-    assert _open_plan_blocker(sd, "feat-door")
-
-
-def test_set_plan_scope_retry_after_a_failed_seed_ends_with_an_open_oi_plan(tmp_path, monkeypatch):
-    sd = _door_store(tmp_path, monkeypatch)
-    _make_track(sd, "feat-door", {"plan_scope": "light"})
-    _fail_plan_seeds(sd)
-    assert _fire_at(sd, _ARCH_PATH, "20261018-fail")[0] == 0
-    _heal_plan_seeds(sd)
-
-    rc, out, err = _cli(sd, "horizon", "set-plan-scope", "feat-door", "architecture",
-                        "--reason", "spawn code changes")
-
-    assert rc == 0, err
-    assert _meta(sd, "feat-door")["plan_scope"] == "architecture"
+    assert _fire_at(sd, _ARCH_PATH, "20261018-retry")[0] == 0
     assert _open_plan_blocker(sd, "feat-door")
 
 
 def _born_architecture_without_oi_plan(sd: Path, track_id: str) -> None:
     """``horizon add --plan-scope architecture`` whose seed write failed."""
     _fail_plan_seeds(sd)
-    rc, _, err = _cli(sd, "horizon", "add", track_id, "Born", "shipped", "--plan-scope", "architecture")
+    rc, _, err = _cli(sd, "horizon", "add", track_id, "Born", "shipped", "--plan-scope", "architecture",
+                      *ASK)
     assert rc == 0, err
     _heal_plan_seeds(sd)
     assert _meta(sd, track_id)["plan_scope"] == "architecture"
@@ -1005,7 +879,7 @@ def test_set_plan_scope_seeds_oi_plan_on_an_architecture_track_that_has_none(sta
     _born_architecture_without_oi_plan(state_dir, "feat-born")
 
     rc, out, err = _cli(state_dir, "horizon", "set-plan-scope", "feat-born", "architecture",
-                        "--reason", "confirm the scope")
+                        "--reason", "confirm the scope", *ASK)
 
     assert rc == 0, err
     assert _open_plan_blocker(state_dir, "feat-born")
@@ -1019,7 +893,7 @@ def test_a_resolved_oi_plan_on_an_architecture_track_stays_resolved(tmp_path, mo
 
     assert _fire_at(sd, _ARCH_PATH, "20261018-pass")[0] == 0
     rc, _, err = _cli(sd, "horizon", "set-plan-scope", "feat-door", "architecture",
-                      "--reason", "still architecture")
+                      "--reason", "still architecture", *ASK)
     assert rc == 0, err
 
     rows = _plan_rows(sd, "feat-door")
@@ -1030,9 +904,6 @@ def test_a_resolved_oi_plan_on_an_architecture_track_stays_resolved(tmp_path, mo
 # --------------------------------------------------------------------------
 # objective sync and set-lane-hint never put back a stale scope or lane_hint
 # --------------------------------------------------------------------------
-
-_RAISE_RULE = "door, dispatch d-concurrent: schema path schemas/migrations/0099_x.sql"
-
 
 def _synced_track(state_dir: Path, roadmap: Path) -> None:
     """feat-sync from the ROADMAP, then a stored light scope and lane_hint governed."""
@@ -1045,10 +916,8 @@ def _synced_track(state_dir: Path, roadmap: Path) -> None:
 
 
 def _concurrent(state_dir: Path, write: str):
-    import plan_scope
-
     def raise_scope():
-        plan_scope.raise_to_architecture(state_dir, "feat-sync", PID, rule=_RAISE_RULE)
+        _raise(state_dir, "feat-sync")
 
     def set_lane():
         assert _cli(state_dir, "horizon", "set-lane-hint", "feat-sync", "direct")[0] == 0
@@ -1091,7 +960,7 @@ def test_objective_sync_keeps_a_planning_key_written_while_it_runs(
     latest = _scope_events(state_dir, "feat-sync")[-1]["details"]["new"]
     if write == "scope":
         assert meta.get("plan_scope") == "architecture"
-        assert meta.get("plan_scope_rule") == _RAISE_RULE
+        assert meta.get("plan_question") == ASK[1]
         assert latest == "architecture", "store and ledger agree"
     else:
         assert meta.get("lane_hint") == "direct"
@@ -1099,8 +968,6 @@ def test_objective_sync_keeps_a_planning_key_written_while_it_runs(
 
 
 def test_set_lane_hint_keeps_a_scope_raised_after_it_read_the_track(state_dir, monkeypatch):
-    import plan_scope
-
     _make_track(state_dir, "feat-race", {"plan_scope": "light", "lane_hint": "governed"})
     real_get = tracks.get_track
     fired: list[bool] = []
@@ -1109,7 +976,7 @@ def test_set_lane_hint_keeps_a_scope_raised_after_it_read_the_track(state_dir, m
         row = real_get(*args, **kwargs)
         if not fired:
             fired.append(True)
-            plan_scope.raise_to_architecture(state_dir, "feat-race", PID, rule=_RAISE_RULE)
+            _raise(state_dir, "feat-race")
         return row
 
     monkeypatch.setattr(tracks, "get_track", read_then_raise)
@@ -1141,7 +1008,8 @@ def test_update_authored_fields_never_writes_the_planning_keys(state_dir):
 
 @pytest.mark.parametrize("scope", ["light", "architecture"])
 def test_horizon_add_records_the_initial_scope_as_one_event(state_dir, scope):
-    rc, _, err = _cli(state_dir, "horizon", "add", "feat-born", "Born", "shipped", "--plan-scope", scope)
+    rc, _, err = _cli(state_dir, "horizon", "add", "feat-born", "Born", "shipped", "--plan-scope", scope,
+                      *(ASK if scope == "architecture" else ()))
 
     assert rc == 0, err
     events = _scope_events(state_dir, "feat-born")
@@ -1186,14 +1054,11 @@ _OUTSIDE_PATHS = ["../outside/x.py", "scripts/../../outside/x.py", "..", "/tmp/o
 def test_an_unclean_path_classifies_as_its_clean_path(tmp_path, unclean, clean):
     import plan_gate_panel as pgp
 
-    dispatch_rule = _new("plan_scope", "dispatch_rule")
     category_of = _new("smart_router", "plan_scope_path_category")
     kind_of = _new("smart_router", "security_path_kind")
     cfg = tmp_path / "plan_gate_panel.yaml"
     cfg.write_text(_PANEL_CFG, encoding="utf-8")
 
-    assert dispatch_rule([clean]) is not None, "the clean path is an architecture path"
-    assert dispatch_rule([unclean]) == dispatch_rule([clean])
     assert category_of(unclean) == category_of(clean)
     assert kind_of(unclean) == kind_of(clean)
     assert pgp.compose_panel(dispatch_paths=[unclean], config_path=cfg) == (
@@ -1216,31 +1081,15 @@ def test_plan_gate_on_an_unclean_path_runs_both_seats_and_one_voice_clears_nothi
     assert f" path {clean})" in result.gov_trace
 
 
-@pytest.mark.parametrize("unclean, clean", _UNCLEAN_SECOND_SEAT_PATHS[:3] + _UNCLEAN_SECOND_SEAT_PATHS[4:5],
-                         ids=["internal-dot", "double-slash", "leading-dot", "claude-settings"])
-def test_door_reads_an_unclean_path_as_its_clean_path(tmp_path, monkeypatch, unclean, clean):
-    rc, sd, worker = _fire(tmp_path, monkeypatch, [unclean], meta={"plan_scope": "light"})
-
-    assert rc == 0
-    worker.assert_called_once()
-    meta = _meta(sd, "feat-door")
-    assert meta["plan_scope"] == "architecture"
-    assert f"security path {clean}" in meta["plan_scope_rule"]
-    assert _open_plan_blocker(sd, "feat-door")
-
-
 @pytest.mark.parametrize("outside", _OUTSIDE_PATHS)
-def test_a_path_that_leaves_the_repository_classifies_as_architecture(tmp_path, outside):
+def test_a_path_that_leaves_the_repository_brings_the_second_seat(tmp_path, outside):
     import plan_gate_panel as pgp
 
-    dispatch_rule = _new("plan_scope", "dispatch_rule")
     category_of = _new("smart_router", "plan_scope_path_category")
     cfg = tmp_path / "plan_gate_panel.yaml"
     cfg.write_text(_PANEL_CFG, encoding="utf-8")
 
     assert category_of(outside) == "outside-repo"
-    assert (dispatch_rule([outside]) or "").startswith("outside-repo path ")
-    assert dispatch_rule(["docs/core/HORIZON_PLANNING.md", outside]) is not None
     composition = pgp.compose_panel(dispatch_paths=[outside], config_path=cfg)
     assert [s["label"] for s in composition.seats] == ["codex", "opus"]
     assert composition.quorum == 2
@@ -1260,13 +1109,13 @@ def test_plan_gate_on_a_path_outside_the_repository_runs_both_seats(gate, state_
 # P1e: a repeated scope change reconciles too (OI-2178)
 # --------------------------------------------------------------------------
 
-def test_a_repeat_scope_change_reconciles_after_the_first_reconcile_failed(state_dir, monkeypatch):
-    """If the reconcile after the scope/blocker commit fails once, the rows are
-    committed but derived_status is not. A repeat of the scope change (a retry
+def test_a_repeat_door_pass_reconciles_after_the_first_reconcile_failed(state_dir, monkeypatch):
+    """If the reconcile after the blocker commit fails once, the rows are
+    committed but derived_status is not. A repeat of the door's pass (a retry
     that changed nothing) must reconcile again and repair the projection."""
     import plan_scope
 
-    _make_track(state_dir, "feat-retry", {"plan_scope": "light"})
+    _make_track(state_dir, "feat-retry", {"plan_scope": "architecture"})
     real = plan_scope.track_reconciler.reconcile_track
     calls: list[tuple] = []
 
@@ -1279,13 +1128,13 @@ def test_a_repeat_scope_change_reconciles_after_the_first_reconcile_failed(state
     monkeypatch.setattr(plan_scope.track_reconciler, "reconcile_track", fail_first)
 
     with pytest.raises(RuntimeError, match="injected"):
-        plan_scope.raise_to_architecture(state_dir, "feat-retry", PID, rule="deliverable add: task_class 03_refactoring")
+        plan_scope.ensure_plan_blocker(state_dir, "feat-retry", PID)
 
     assert _meta(state_dir, "feat-retry")["plan_scope"] == "architecture"
     assert _open_plan_blocker(state_dir, "feat-retry")
     assert tracks.get_track(state_dir, "feat-retry", PID)["derived_status"] != "blocked"
 
-    change = plan_scope.raise_to_architecture(state_dir, "feat-retry", PID, rule="deliverable add: task_class 03_refactoring")
+    change = plan_scope.ensure_plan_blocker(state_dir, "feat-retry", PID)
     assert change is None
     assert tracks.get_track(state_dir, "feat-retry", PID)["derived_status"] == "blocked"
 
@@ -1308,11 +1157,11 @@ def test_set_plan_scope_retry_reconciles_after_the_first_reconcile_failed(state_
     monkeypatch.setattr(plan_scope.track_reconciler, "reconcile_track", fail_first)
 
     with pytest.raises(RuntimeError, match="injected"):
-        plan_scope.raise_to_architecture(state_dir, "feat-op", PID, rule="deliverable add: task_class 03_refactoring")
+        _raise(state_dir, "feat-op")
     assert tracks.get_track(state_dir, "feat-op", PID)["derived_status"] != "blocked"
 
     rc, out, err = _cli(state_dir, "horizon", "set-plan-scope", "feat-op", "architecture",
-                        "--reason", "confirm the architecture scope")
+                        "--reason", "confirm the architecture scope", *ASK)
     assert rc == 0, err
     assert tracks.get_track(state_dir, "feat-op", PID)["derived_status"] == "blocked"
 

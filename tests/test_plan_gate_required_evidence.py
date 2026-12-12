@@ -86,11 +86,11 @@ def test_unlinked_plan_and_receipt(tmp_path, monkeypatch, mode, escape):
     monkeypatch.setenv("VNX_PLAN_GATE_ENFORCE", mode)
     monkeypatch.setenv("VNX_REQUIRE_DISPATCH_TRACK", "1" if escape else "0")
     waived = []
-    spec = replace(_spec(None), tags=("no-track:research",) if escape else ())
+    spec = replace(_spec(None), task_class="01_code_generation", tags=("no-track:research",) if escape else ())
     verdict = door._check_track_link_verdict(spec, state_dir=tmp_path, waived_guarantees=waived)
-    if mode == "off":
+    if mode == "off" or escape:
         assert (verdict.code if verdict else None) == (None if escape else "track_unlinked")
-    else:  # P3 rule 5: a build without paths reads as architecture
+    else:  # P3 rule 5: new functionality needs a track
         severity = "blocking" if mode == "required" else "warn"
         assert (verdict.code, verdict.severity) == ("plan_gate_track_unlinked", severity)
     assert dict(feature="plan_gate", key="track_id", value="none", source="no-track:research" if escape else "track_unlinked",

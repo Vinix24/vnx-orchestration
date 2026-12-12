@@ -26,12 +26,10 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 
 | Verb | Purpose |
 |---|---|
-| `add` | Register a new objective (track). `--plan-scope architecture\|light` is required: `architecture` seeds `OI-PLAN-<track>` (born plan-gated), `light` seeds nothing. Without the flag the command refuses and creates nothing. The scope moves up by itself, never down (see "Plan scope" below). |
+| `add` | Register a new objective (track). `--plan-scope architecture\|light` is required: `architecture` also requires `--plan-question "<one sentence>"` and seeds `OI-PLAN-<track>` (born plan-gated), `light` seeds nothing. Without them the command refuses and creates nothing. Only `set-plan-scope` moves the scope later (see "Plan scope" below). |
 | `list` | List objectives with phase/horizon/blocked state, plus a short `scope:` tag (`arch`/`light`) at the end of each line. |
-| `show` | Show one objective in detail, including `plan_scope` and the rule that set it. |
-| `set-plan-scope` | Set a track's `plan_scope` by hand; `--reason` is required. The only way down to `light`, and it never closes or attests `OI-PLAN` (see `docs/core/HORIZON_LIFECYCLE.md` stage 1). |
-| `plan-scope review [--json]` | Read-only. Lists every track with an open `OI-PLAN-<track>`: horizon, the current `plan_scope` and its source (`stored`, `transition`, `unreadable`), the proposal (`architecture` or `light`) and the reason, which names the deciding deliverable and path. Rules, in order: a `03_refactoring` deliverable, a deliverable in a schema or security path, a deliverable without readable `dispatch_paths` (or a track without deliverables): `architecture`; otherwise `light`. |
-| `plan-scope review --confirm <track>[,...]` or `--confirm-all` | Needs `--approval-id <id>`; without it the command refuses and writes nothing. A `light` proposal stores `plan_scope=light` (reason `operator-decision: <id>`) and resolves the open `OI-PLAN-<track>`; an `architecture` proposal stores `architecture` and leaves the OI open. `--confirm-all` confirms the tracks the review printed and skips any whose proposal changed on the re-read. No other command calls this path. |
+| `show` | Show one objective in detail, including `plan_scope`, what set it and the design question. |
+| `set-plan-scope` | Set a track's `plan_scope` by hand; `--reason` is required, and `--plan-question` for `architecture`. The only command that moves a scope; it never closes or attests `OI-PLAN` (see `docs/core/HORIZON_LIFECYCLE.md` stage 1). |
 | `sync` | Reconcile track rows against their declared source. |
 | `drift` | Advisory drift report; the reconciler persists `tracks.derived_status` + a `planning_drift.json` summary (never `tracks.phase`). |
 | `reconcile` | Close/advance tracks against merged-PR evidence (`--apply` to write). |
@@ -63,8 +61,9 @@ A deliverable has more than one way to `completed`. `deliverable close` is the h
 Since #2110 a new track carries one `plan_scope` in `tracks.metadata_json` (`scripts/lib/plan_scope.py`): `architecture` (the track has a plan-gate, `OI-PLAN-<track>`) or `light` (it has none). A track created before P1 carries no `plan_scope` key; it reads as `architecture` with an open `OI-PLAN` and as `light` without one, and reading writes nothing.
 
 - **One scope per track.** `vnx horizon add` requires `--plan-scope`; `bin/vnx horizon add --help` lists it as REQUIRED for a new track.
-- **Up by itself, down only by hand.** A `03_refactoring` deliverable added to or retargeted onto a light track (a pure deletion included), or a build dispatch at the door whose paths fall in a plan-scope class or whose task_class is `03_refactoring`, makes the track `architecture` and seeds `OI-PLAN-<track>`. Only `vnx horizon set-plan-scope <track> light --reason "..."` goes down, and it does not close `OI-PLAN`.
-- **The path classes** are one table, `smart_router.plan_scope_path_category`: `schema`, `security`, `gate-merge`, `store-resolution` and `outside-repo`. `outside-repo` (`smart_router.PLAN_SCOPE_OUTSIDE_REPO`) is a path that leaves the repository: it is classified upward, never as plain code. A dispatch that names no path at all counts as architecture too.
+- **Architecture needs an open design question.** New functionality or a large change whose "how" is still open is `architecture`, and `--plan-question "<one sentence>"` is required with it. A repair, docs, a removal already decided or a small addition on an existing pattern is `light`.
+- **Only a person moves it.** `vnx horizon set-plan-scope` needs `--reason`, and `--plan-question` on the way up; going down does not close `OI-PLAN`. No path, task class or deliverable count changes a scope.
+- **New functionality needs a track.** A writing `01_code_generation` dispatch without a `track_id` gets `plan_gate_track_unlinked` at the door (`docs/modules/plan-gate-panel.md`).
 
 Birth, the transaction and the event line: `docs/core/HORIZON_LIFECYCLE.md` stage 1.
 

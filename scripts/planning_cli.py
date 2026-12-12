@@ -7,8 +7,8 @@ Delegated from `bin/vnx`:
   vnx objective queue [--objective <track_id>] [--all] [--json]
   vnx objective sync [--apply] [--roadmap PATH] [--json]
   vnx objective drift [--json]
-  vnx objective add <track_id> <title> <goal> --plan-scope architecture|light
-  vnx objective set-plan-scope <track_id> architecture|light --reason "..."
+  vnx objective add <track_id> <title> <goal> --plan-scope architecture|light [--plan-question "..."]
+  vnx objective set-plan-scope <track_id> architecture|light --reason "..." [--plan-question "..."]
   vnx deliverable add --objective <track_id> --output-kind <kind> --title "..."
                        [--task-class <class>] [--routing-floor <floor>]
                        [--dispatch-paths <p1,p2>]
@@ -58,7 +58,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional, TextIO
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -520,6 +520,7 @@ def cmd_objective_show(args: argparse.Namespace) -> int:
         out["plan_scope"] = scope.scope
         out["plan_scope_rule"] = scope.rule
         out["plan_scope_source"] = scope.source
+        out["plan_question"] = scope.question
         out["pr_delivery"] = delivery_entries
         print(json.dumps(out, indent=2, default=str))
         return 0
@@ -535,7 +536,7 @@ def cmd_objective_show(args: argparse.Namespace) -> int:
     print(f"  delivery : {_format_pr_delivery(delivery_entries)}")
     print(f"  decision_ref: {_format_decision_ref(track.get('decision_ref'))}")
     print(f"  plan-gate: {review}")
-    print(f"  plan_scope: {scope.describe()}")
+    print(f"  plan_scope: {scope.describe()}{scope.question_line()}")
     print(f"  goal     : {track.get('goal_state') or '-'}")
     print(f"  depends  : {_format_dependency_edges(dep_edges) if dep_edges else '(none)'}")
     if open_items:
@@ -2580,10 +2581,9 @@ def cmd_objective_add(args: argparse.Namespace) -> int:
     ROADMAP-authored tracks; this is for ad-hoc PM-driven features. New tracks
     start ``queued``.
 
-    ``--plan-scope`` is required (P1): ``architecture`` seeds ``OI-PLAN-<track>``,
-    so the plan-first gate must pass before any deliverable promotes (see
-    cmd_deliverable_promote); ``light`` seeds nothing. Without it nothing is
-    created.
+    ``--plan-scope`` is required (P1): ``architecture`` needs ``--plan-question`` and
+    seeds ``OI-PLAN-<track>``, so one read round must clear the plan before a
+    deliverable promotes; ``light`` seeds nothing. Without it nothing is created.
     """
     scope = getattr(args, "plan_scope", None)
     if scope not in plan_scope.PLAN_SCOPES:
@@ -2595,9 +2595,15 @@ def cmd_objective_add(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    question = getattr(args, "plan_question", None)
+    refusal = plan_scope.question_refusal(scope, question)
+    if refusal:
+        print(f"objective add: {refusal}\nNo track created.", file=sys.stderr)
+        return 2
     state_dir = _resolve_state_dir(args.state_dir)
     metadata_json = tracks_lib.metadata_json_with(
-        None, {"lane_hint": getattr(args, "lane_hint", None), plan_scope.SCOPE_KEY: scope},
+        None, {"lane_hint": getattr(args, "lane_hint", None), plan_scope.SCOPE_KEY: scope,
+               plan_scope.QUESTION_KEY: plan_scope.clean_question(question)},
     )
     try:
         track = tracks_lib.create_track(
@@ -2618,12 +2624,8 @@ def cmd_objective_add(args: argparse.Namespace) -> int:
 
     tid = track.get("track_id", args.track_id) if isinstance(track, dict) else args.track_id
 
-    # Plan-first for an architecture track: seed the synthetic OI-PLAN blocker so
-    # the track is born blocked. Nothing promotes until the plan gate passes
-    # (PM-SKILL). Graceful no-op on DBs that predate the plan-gate schema. A light
-    # track gets no plan-gate. A failed seed leaves a stored architecture track
-    # without OI-PLAN; the next door pass or set-plan-scope seeds it
-    # (plan_scope._recover_in).
+    # An architecture track is born blocked by OI-PLAN (a no-op on a DB without the
+    # plan-gate schema). A failed seed is repaired by the next door pass (_recover_in).
     plan_gated = False
     if scope == plan_scope.ARCHITECTURE:
         try:
@@ -2633,11 +2635,11 @@ def cmd_objective_add(args: argparse.Namespace) -> int:
                 f"warning: could not seed plan-first blocker for {tid}: {exc}. Without "
                 f"{_plan_blocker_oi(tid)} this architecture track gets it on the next build "
                 f"dispatch at the door, or now with `vnx horizon set-plan-scope {tid} "
-                "architecture --reason \"...\"`.",
+                "architecture --reason \"...\" --plan-question \"...\"`.",
                 file=sys.stderr,
             )
 
-    gate_note = " — plan-gated (blocked until the plan panel passes)" if plan_gated else ""
+    gate_note = " — plan-gated (blocked until one read round ends in PASS or REVISE)" if plan_gated else ""
     print(
         f"Added objective {tid} (phase=queued, horizon={args.horizon or 'unset'}, "
         f"plan_scope={scope}){gate_note}"
@@ -2734,11 +2736,10 @@ def cmd_objective_set_autonomous_promotion(args: argparse.Namespace) -> int:
 def cmd_objective_set_plan_scope(args: argparse.Namespace) -> int:
     """Set a track's plan_scope by hand (architecture|light), always with ``--reason``.
 
-    The only way DOWN to light (P1): the automatic rules only move a track up.
-    Writes one ``track_plan_scope_set`` event with the old value, the new value
-    and the reason. Going down never closes or attests ``OI-PLAN-<track>``: that
-    stays with the plan-gate or the operator. Going up seeds it, as the
-    automatic rules do.
+    The only thing that moves a scope (P10). Writes one ``track_plan_scope_set``
+    event with the old value, the new value and the reason. Going down never
+    closes or attests ``OI-PLAN-<track>``: that stays with the plan-gate or the
+    operator. Going up requires ``--plan-question`` and seeds it.
     """
     state_dir = _resolve_state_dir(args.state_dir)
     reason = (getattr(args, "reason", None) or "").strip()
@@ -2749,9 +2750,14 @@ def cmd_objective_set_plan_scope(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    question = getattr(args, "plan_question", None)
+    refusal = plan_scope.question_refusal(args.plan_scope, question)
+    if refusal:
+        print(f"objective set-plan-scope: {refusal}\nNo change made.", file=sys.stderr)
+        return 2
     try:
         change = plan_scope.set_by_hand(
-            state_dir, args.track_id, args.project_id, args.plan_scope, reason=reason,
+            state_dir, args.track_id, args.project_id, args.plan_scope, reason=reason, question=question,
         )
     except tracks_lib.TrackNotFoundError:
         print(
@@ -2762,76 +2768,6 @@ def cmd_objective_set_plan_scope(args: argparse.Namespace) -> int:
         return 2
     print(change.line())
     return 0
-
-
-def _plan_scope_deliverables(
-    state_dir: Path, project_id: str, track_id: str, conn: Optional[sqlite3.Connection] = None,
-) -> list[dict]:
-    """The track's deliverables as ``plan_scope.propose`` reads them (on ``conn`` when given)."""
-    recs = _fetch_deliverable_records(state_dir, project_id, track_id, include_metadata=True, conn=conn)
-    return [{**(r["metadata"] if isinstance(r.get("metadata"), dict) else {}), "ref": r.get("deliverable_ref")}
-            for r in recs]
-
-
-def _confirm_plan_scope(
-    state_dir: Path, project_id: str, printed: "plan_scope.ReviewRow", approval_id: str,
-) -> dict:
-    """Store the proposal of one printed row; a light one also resolves its OI-PLAN.
-
-    The proposal is re-read and both writes happen in one transaction
-    (``plan_scope.confirm_proposal``): a deliverable added after the review
-    makes the row skip, never close the gate of a track that is architecture again.
-    """
-    reason = f"operator-decision: {approval_id}"
-    result = plan_scope.confirm_proposal(
-        state_dir, printed.track_id, project_id, printed.proposal, reason=reason,
-        resolution_reason=_compose_plan_resolution_reason("attest", reason, approval_id),
-        deliverables_in=lambda conn, t: _plan_scope_deliverables(state_dir, project_id, t, conn=conn),
-    )
-    if result.change is None:
-        return {"track_id": printed.track_id, "outcome": "skipped", "detail": result.skipped}
-    return {"track_id": printed.track_id, "outcome": "confirmed", "detail": result.change.line()}
-
-
-def cmd_objective_plan_scope_review(args: argparse.Namespace) -> int:
-    """``plan-scope review``: read-only; ``--confirm``/``--confirm-all`` write, only with ``--approval-id``."""
-    state_dir = _resolve_state_dir(args.state_dir)
-    names = [n.strip() for n in (args.confirm or "").split(",") if n.strip()]
-    approval_id = (args.approval_id or "").strip()
-    confirming = bool(names) or args.confirm_all
-    refusal = None
-    if names and args.confirm_all:
-        refusal = "use --confirm or --confirm-all, not both"
-    elif confirming and not approval_id:
-        refusal = "--confirm and --confirm-all require --approval-id (the operator's gate token)"
-    elif approval_id and not confirming:
-        refusal = "--approval-id belongs to --confirm or --confirm-all"
-    rows = plan_scope.review(
-        state_dir, args.project_id, lambda t: _plan_scope_deliverables(state_dir, args.project_id, t))
-    unknown = [n for n in names if n not in {r.track_id for r in rows}]
-    if refusal is None and unknown:
-        refusal = f"no open OI-PLAN for: {', '.join(unknown)}"
-    if refusal:
-        print(f"objective plan-scope review: {refusal}. No change made.", file=sys.stderr)
-        return 2
-    targets = [r for r in rows if args.confirm_all or r.track_id in names]
-    results, failed = [], False
-    for row in targets if confirming else []:
-        try:
-            results.append(_confirm_plan_scope(state_dir, args.project_id, row, approval_id))
-        except Exception as exc:
-            failed = True
-            results.append({"track_id": row.track_id, "outcome": "failed", "detail": str(exc)})
-    if args.json:
-        print(json.dumps({"project_id": args.project_id, "tracks": [r.as_dict() for r in rows],
-                          "confirm": results}, indent=2))
-    else:
-        for r in rows:
-            print(f"{r.track_id}  horizon={r.horizon or '-'}  plan_scope={r.reading.scope} "
-                  f"({r.reading.source})  proposal={r.proposal.scope}  reason: {r.proposal.reason}")
-        for res in results:
-            print(f"{res['outcome']}: {res['track_id']}: {res['detail']}")
-    return 1 if failed else 0
 
 
 def cmd_objective_set_goal(args: argparse.Namespace) -> int:
@@ -2947,41 +2883,6 @@ def _print_deliverable_created(
     print(f"  next         : vnx deliverable promote {dispatch_id}")
 
 
-def _apply_deliverable_scope_rule(
-    state_dir: Path, project_id: str, track_id: str, *,
-    task_class: Optional[str], verb: str = "add", done: str = "created",
-    stream: Optional[TextIO] = None,
-) -> bool:
-    """A deliverable with task_class 03_refactoring makes a light track architecture
-    (P6; the deliverable count no longer counts); one line says so.
-
-    The deliverable row is already committed when this runs, so a rule that
-    cannot be applied is printed as a warning naming ``vnx horizon
-    set-plan-scope`` as the way out — it is NOT a failed add. The bool return is
-    informational only (True when the rule was applied or none was due);
-    ``cmd_deliverable_add`` always returns 0 after this, because the store does
-    hold the deliverable. ``retarget`` runs it on its target (``stream``: off a JSON stdout).
-    """
-    rule = plan_scope.deliverable_task_class_rule(task_class)
-    if rule is None:
-        return True
-    try:
-        change = plan_scope.raise_to_architecture(
-            state_dir, track_id, project_id, rule=f"deliverable {verb}: {rule}",
-        )
-    except Exception as exc:  # the deliverable is already committed: say what is missing
-        print(
-            f"deliverable {verb}: the deliverable was {done}, but the plan-scope rule "
-            f"({rule}) could not be applied to {track_id}: {exc}. Set it by hand with "
-            f"`vnx horizon set-plan-scope {track_id} architecture --reason \"...\"`.",
-            file=sys.stderr,
-        )
-        return False
-    if change is not None:
-        print(change.line(), file=stream)
-    return True
-
-
 def _existing_proposal_deliverable(conn, dispatch_id, project_id, track_id, output_kind, metadata) -> bool:
     """Internal proposal retries match the exact tenant/id and original specification under the DB lock."""
     if "proposal_id" not in metadata:
@@ -3074,12 +2975,6 @@ def cmd_deliverable_add(args: argparse.Namespace) -> int:
         conn.close()
 
     _print_deliverable_created(dispatch_id, track_id, output_kind, output_ref, metadata_dict)
-    # The deliverable is committed, so the add succeeded whatever the scope rule
-    # did: a scope-raise that could not run is a warning (the way out is named),
-    # never a non-zero exit that misstates the store. No caller relies on a
-    # distinct code here, so the add returns 0.
-    _apply_deliverable_scope_rule(state_dir, project_id, track_id,
-                                  task_class=metadata_dict.get("task_class"))
     return 0
 
 
@@ -3185,8 +3080,7 @@ def cmd_deliverable_fireable(args: argparse.Namespace) -> int:
 
 
 def _fetch_deliverable_records(state_dir, project_id: str, objective: Optional[str] = None, *,
-                               include_metadata: bool = False, include_withdrawn: bool = False,
-                               conn: Optional[sqlite3.Connection] = None) -> list[dict]:
+                               include_metadata: bool = False, include_withdrawn: bool = False) -> list[dict]:
     """The single read path over the deliverable plane — the view rollup when
     migration 0027 has been applied, the raw-dispatches fallback otherwise.
 
@@ -3204,14 +3098,7 @@ def _fetch_deliverable_records(state_dir, project_id: str, objective: Optional[s
     ``task_class``/``routing_floor`` that are not modeled as their own view
     columns yet). A ``withdrawn`` deliverable is no open or planned work (ADR-049):
     it is left out unless ``include_withdrawn``.
-
-    ``conn`` reads on the caller's connection (a row-factory ``sqlite3.Row``
-    connection to the same store), so a caller inside a write transaction sees
-    the deliverables as that transaction does; the caller keeps ownership and
-    this function does not close it.
     """
-    if conn is not None:
-        return _deliverable_records_on(conn, project_id, objective, include_metadata, include_withdrawn)
     conn = _db_conn(state_dir)
     try:
         return _deliverable_records_on(conn, project_id, objective, include_metadata, include_withdrawn)
@@ -4798,17 +4685,6 @@ def _retarget_write(
     return False
 
 
-def _deliverable_task_class(metadata_json: Optional[str]) -> Optional[str]:
-    """The task_class a deliverable row carries, or None. Unparseable metadata
-    yields None: ``_retarget_check`` has already read it as a deliverable row."""
-    try:
-        meta = json.loads(metadata_json or "{}")
-    except (TypeError, ValueError):
-        return None
-    value = meta.get("task_class") if isinstance(meta, dict) else None
-    return value if isinstance(value, str) else None
-
-
 def cmd_deliverable_retarget(args: argparse.Namespace) -> int:
     """Move a proposed/ready deliverable to another track with one event (``close`` would attest a PR).
 
@@ -4863,10 +4739,6 @@ def cmd_deliverable_retarget(args: argparse.Namespace) -> int:
             print(f"  ready -> proposed: the promote approval was for {from_track}; promote again "
                   f"with `vnx deliverable promote {args.dispatch_id}`.")
         print()
-    _apply_deliverable_scope_rule(state_dir, project_id, args.objective,
-                                  task_class=_deliverable_task_class(row["metadata_json"]),
-                                  verb="retarget", done="moved",
-                                  stream=sys.stderr if args.json else None)
     return 0
 
 
@@ -5445,7 +5317,7 @@ def _resolve_gate_plan_source(
     else:
         plan_source_info["goal_chars"] = len((track.get("goal_state") or "").strip())
         plan_source_info["deliverable_count"] = len(deliverables)
-    return plan_text, source, ignored_goal, deliverables, plan_source_info
+    return plan_scope.with_question(plan_text, track.get("metadata_json")), source, ignored_goal, deliverables, plan_source_info
 
 
 def _append_verdict_text(stdout_text: list, result: dict) -> None:
@@ -7244,6 +7116,9 @@ def _add_objective_reopen_parser(obj_sub: Any, common: Callable[[Any], None]) ->
     p_reopen.set_defaults(func=cmd_objective_reopen)
 
 
+_PLAN_QUESTION_HELP = "REQUIRED with architecture: the open design question, in one sentence"
+
+
 def _add_objective_add_parser(obj_sub: Any, common: Callable[[Any], None]) -> None:
     """`objective add`: create one ad-hoc track."""
     p_add = obj_sub.add_parser(
@@ -7265,6 +7140,7 @@ def _add_objective_add_parser(obj_sub: Any, common: Callable[[Any], None]) -> No
         help="REQUIRED for a new track: architecture (OI-PLAN-<track> is seeded, the "
              "plan-gate runs) or light (no plan-gate)",
     )
+    p_add.add_argument("--plan-question", default=None, dest="plan_question", help=_PLAN_QUESTION_HELP)
     p_add.set_defaults(func=cmd_objective_add)
 
 
@@ -7422,24 +7298,14 @@ def _add_objective_hint_and_review_parsers(obj_sub, _common) -> None:
 
     p_plan_scope = obj_sub.add_parser(
         "set-plan-scope",
-        help="set a track's plan_scope by hand (the only way down to light); --reason required",
+        help="set a track's plan_scope by hand; --reason required, and --plan-question for architecture",
     )
     _common(p_plan_scope)
     p_plan_scope.add_argument("track_id")
     p_plan_scope.add_argument("plan_scope", choices=plan_scope.PLAN_SCOPES)
     p_plan_scope.add_argument("--reason", default="", help="REQUIRED: why the scope changes")
+    p_plan_scope.add_argument("--plan-question", default=None, dest="plan_question", help=_PLAN_QUESTION_HELP)
     p_plan_scope.set_defaults(func=cmd_objective_set_plan_scope)
-
-    p_ps_review = obj_sub.add_parser(
-        "plan-scope", help="clean up open OI-PLAN: review proposes a scope per track, confirm needs --approval-id",
-    ).add_subparsers(dest="scope_action", required=True).add_parser(
-        "review", help="list tracks with an open OI-PLAN and the proposed scope (read-only)",
-    )
-    _common(p_ps_review)
-    p_ps_review.add_argument("--confirm", default="", help="comma-separated tracks whose proposal to store")
-    p_ps_review.add_argument("--confirm-all", action="store_true", help="confirm every track the review prints")
-    p_ps_review.add_argument("--approval-id", default="", help="REQUIRED with --confirm/--confirm-all")
-    p_ps_review.set_defaults(func=cmd_objective_plan_scope_review)
 
     p_rec_review = obj_sub.add_parser(
         "reconcile-review",

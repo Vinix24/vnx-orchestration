@@ -51,7 +51,7 @@ BLOCKER_MISSING = "plan_gate_blocker_missing"             # rule 2: architecture
 EVIDENCE_UNREADABLE = "plan_gate_evidence_unreadable"     # rule 3: the tracks DB read failed
 EVIDENCE_UNSUPPORTED = "plan_gate_evidence_unsupported"   # rule 3: a table or column is missing
 ENFORCE_UNKNOWN = "plan_gate_enforce_unknown"             # rule 4: unknown/unreadable mode, read as required
-TRACK_UNLINKED = "plan_gate_track_unlinked"               # rule 5: heavy build dispatch without a track
+TRACK_UNLINKED = "plan_gate_track_unlinked"               # rule 5: new functionality without a track
 OVERRIDE_NO_REASON = "plan_gate_override_no_reason"       # rule 6: override set without a reason
 
 # The OI-PLAN state of one track, as the P3 rules read it.
@@ -177,16 +177,6 @@ def track_rule_code(facts: TrackPlanFacts) -> "str | None":
     if facts.scope_unreadable:
         return SCOPE_UNKNOWN
     return UNRESOLVED_CODE if facts.blocker == BLOCKER_OPEN else BLOCKER_MISSING
-
-
-def unlinked_dispatch_rule(dispatch_paths, *, task_class=None, irreversible=False) -> "str | None":
-    """P3 rule 5: the ``plan_scope.dispatch_rule`` an unlinked build triggers, or None; a raise is architecture."""
-    import plan_scope
-
-    try:
-        return plan_scope.dispatch_rule(dispatch_paths, task_class=task_class, irreversible=irreversible)
-    except Exception as exc:  # broad on purpose: a failed classification refuses, it never passes; named in the rule
-        return f"classification failed ({type(exc).__name__}: {exc}; closed on doubt)"
 
 
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
