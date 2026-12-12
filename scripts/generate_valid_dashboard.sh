@@ -369,7 +369,6 @@ while true; do
         fi
     fi
     ACK_DISPATCHER=$(pgrep -f "ack_dispatcher_v2|dispatch_ack_watcher" | head -1 || echo "")
-    STATE_MANAGER=$(pgrep -f "state_manager" | head -1 || echo "")
 
     QUEUE_COUNT=$(count_md "$DISPATCH_DIR/queue")
     PENDING_COUNT=$(count_md "$DISPATCH_DIR/pending")
@@ -400,8 +399,7 @@ while true; do
         "report_watcher": {"pid": "${REPORT_WATCHER:-0}", "running": $([ -n "$REPORT_WATCHER" ] && echo "true" || echo "false")},
         "receipt_processor": {"pid": "${RECEIPT_PROCESSOR:-0}", "running": $([ -n "$RECEIPT_PROCESSOR" ] && echo "true" || echo "false")},
         "supervisor": {"pid": "${SUPERVISOR:-0}", "running": $([ -n "$SUPERVISOR" ] && echo "true" || echo "false")},
-        "ack_dispatcher": {"pid": "${ACK_DISPATCHER:-0}", "running": $([ -n "$ACK_DISPATCHER" ] && echo "true" || echo "false")},
-        "state_manager": {"pid": "${STATE_MANAGER:-0}", "running": $([ -n "$STATE_MANAGER" ] && echo "true" || echo "false")}
+        "ack_dispatcher": {"pid": "${ACK_DISPATCHER:-0}", "running": $([ -n "$ACK_DISPATCHER" ] && echo "true" || echo "false")}
     },
     "intelligence_daemon": $INTELLIGENCE_HEALTH_JSON,
     "open_items": $OPEN_ITEMS_JSON,

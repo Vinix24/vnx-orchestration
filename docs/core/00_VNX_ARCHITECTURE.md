@@ -274,7 +274,7 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 **Purpose**: Context aggregation for T0 orchestration
 
 **Functionality**:
-- Imported by `unified_state_manager.py` (a supervised daemon), not a process of its own
+- Runs on demand through its own `main()`; no supervised daemon imports it
 - Receipt correlation and warnings
 - Terminal insights and patterns
 - Tag-based report lookup
@@ -472,9 +472,6 @@ what ships and where the evidence for "it actually runs" lives.
   the script.
 - **T0 Intelligence Aggregator**: receipt correlation, warning detection, terminal
   insights and tag-based report lookup; rolling window archived after 1000 events.
-- **State Manager Integration**: `state/unified_state.ndjson`, 5-second
-  cycle in `unified_state_manager.py` over dispatches + receipts + terminal status, feeding the
-  aggregator above.
 - **Governance Measurement System**: SPC-based quality scoring
   (`scripts/lib/cqs_calculator.py` per-dispatch CQS; `scripts/governance_aggregator.py`
   nightly FPY/rework/SPC), tables `governance_metrics` / `spc_control_limits` /
@@ -644,9 +641,8 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 - Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:110`
 - Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:111`
 - Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:113`
-- Unified State Manager (state consolidation, 5s cycle). — `unified_state_manager.py` — `scripts/lib/daemon_register.py:114`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:115`
-- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:116`
+- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:114`
+- Recommendations Engine (T0 dispatch suggestions, max 5 pending). — `recommendations_engine_daemon.sh` — `scripts/lib/daemon_register.py:115`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)

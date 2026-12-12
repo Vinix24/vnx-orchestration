@@ -1,0 +1,7 @@
+# C5 (dlv-88ef0bd0a39a)
+# The unified state manager and the T0 query tool. Source:
+# claudedocs/specs/tmux-laag-opruimen/plan.md (row C5). The manager was the
+# only writer of state/unified_state.ndjson; nothing wrote unified_state.db,
+# the database t0_query.py opened.
+scripts/unified_state_manager.py
+scripts/t0_query.py

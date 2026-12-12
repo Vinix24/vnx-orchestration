@@ -666,16 +666,9 @@ def main():
     state_dir = Path(paths["VNX_STATE_DIR"])
     production_receipts = str(state_dir / "t0_receipts.ndjson")
 
-    # Also process unified state for complete picture
-    unified_state = str(state_dir / "unified_state.ndjson")
-
     print("Building T0 Intelligence Core Hub...")
     print("Processing production receipts...")
     aggregator.process_receipt(production_receipts)
-
-    print("Processing unified state...")
-    if Path(unified_state).exists():
-        aggregator.process_receipt(unified_state)
 
     # Get and display snapshot
     snapshot = aggregator.get_snapshot()

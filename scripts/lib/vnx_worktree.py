@@ -95,7 +95,6 @@ def detect_worktree_context(project_root: str = "") -> WorktreeContext:
 DB_NAMES = (
     "intelligence.db",
     "quality_intelligence.db",
-    "unified_state.db",
     "vnx_intelligence.db",
 )
 

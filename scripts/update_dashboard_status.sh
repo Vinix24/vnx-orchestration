@@ -35,7 +35,6 @@ cat > "$DASHBOARD_FILE" << EOF
         "intelligence_daemon": $(check_process "intelligence_daemon.py"),
         "report_watcher": $(check_process "report_watcher"),
         "receipt_notifier": $(check_process "receipt_notifier"),
-        "unified_state_manager": $(check_process "unified_state_manager"),
         "recommendations_engine": $(check_process "recommendations_engine_daemon")
     },
     "terminals": $(python3 "$SCRIPT_DIR/lib/canonical_state_views.py" --state-dir "$STATE_DIR" dashboard-terminals),

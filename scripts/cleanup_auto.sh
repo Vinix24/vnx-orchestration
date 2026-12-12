@@ -25,7 +25,6 @@ echo "1. Creating backups..."
 mkdir -p "$STATE_DIR/backup_before_cleanup_$(date +%Y%m%d_%H%M%S)"
 BACKUP_DIR="$STATE_DIR/backup_before_cleanup_$(date +%Y%m%d_%H%M%S)"
 cp "$STATE_DIR/t0_receipts.ndjson" "$BACKUP_DIR/" 2>/dev/null || true
-cp "$STATE_DIR/unified_state.ndjson" "$BACKUP_DIR/" 2>/dev/null || true
 echo "✓ Backups created in $BACKUP_DIR"
 echo ""
 

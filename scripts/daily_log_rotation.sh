@@ -18,7 +18,7 @@ MAX_LOG_SIZE_MB=20         # Rotate logs bigger than 20MB
 MAX_STATE_SIZE_MB=100      # Rotate state NDJSON files bigger than 100MB
 MAX_STATE_LOG_LINES=20000  # Keep last 20k lines for state logs
 MAX_LOG_ARCHIVE_LINES=50000 # Keep last 50k lines for large logs
-MAX_UNIFIED_STATE_LINES=10000  # Keep last 10k unified_state lines
+MAX_UNIFIED_STATE_LINES=10000  # Keep last 10k lines of a large state NDJSON file
 DISPATCH_ARCHIVE_DAYS=7        # Archive dispatch JSONs older than N days
 ARCHIVE_DIR="$STATE_DIR/archive"
 LOG_ARCHIVE_DIR="$LOGS_DIR/archive"
@@ -97,7 +97,6 @@ fi
 
 # 2b. Rotate large state NDJSON files that can grow without bound
 echo "Rotating large state files..."
-archive_and_trim_file "$STATE_DIR/unified_state.ndjson" "$MAX_STATE_SIZE_MB" "$MAX_UNIFIED_STATE_LINES" "$ARCHIVE_DIR"
 archive_and_trim_file "$STATE_DIR/t0_intelligence_full.ndjson" "$MAX_STATE_SIZE_MB" "$MAX_UNIFIED_STATE_LINES" "$ARCHIVE_DIR"
 archive_and_trim_file "$STATE_DIR/terminal_status.ndjson" "$MAX_STATE_SIZE_MB" "$MAX_UNIFIED_STATE_LINES" "$ARCHIVE_DIR"
 
