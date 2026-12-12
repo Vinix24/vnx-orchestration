@@ -317,9 +317,16 @@ jobs:
       - name: Docs stale path and link guard
         run: |
           set -euo pipefail
-          # Fail CI when a living doc names a repo path or a link target that
-          # does not exist. No `if:`: a docs-only PR must run it too.
-          python3 "$GITHUB_WORKSPACE/scripts/ci/check_docs_stale_refs.py" --rule paths --rule links
+          # Fail CI when a living doc names a repo path, link target or Python
+          # symbol that does not exist, or claims a stale version. No `if:`: a docs-only PR must run it too.
+          python3 "$GITHUB_WORKSPACE/scripts/ci/check_docs_stale_refs.py" --rule paths --rule links --rule versions --rule symbols
+
+      - name: Docs layer guard
+        run: |
+          set -euo pipefail
+          # Fail CI when a living doc belongs to no ADR-079 layer. Reads git
+          # blobs at HEAD. No `if:`: a docs-only PR must run it too.
+          python3 "$GITHUB_WORKSPACE/scripts/ci/check_docs_layers.py" --root "$GITHUB_WORKSPACE"
 
       - name: Retired paths guard
         run: |
