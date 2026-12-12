@@ -361,7 +361,7 @@ Moved from the T0 role (context diet, 2026-12-03).
 - **P0**: critical fix unblocking the chain (≤200 LOC each, ≤3 PRs at a time)
 - **P1**: mid-priority improvement
 - **CFX-N**: cross-cutting refactor PRs (one theme each)
-- **OBS-N**: observability gap fixes (per `.../headless-feature-parity-mapping.md`)
+- **OBS-N**: observability gap fixes
 - **SUP-N**: supervisor pack PRs (per the supervisor research doc)
 - **PR-T-N**: test infrastructure
 

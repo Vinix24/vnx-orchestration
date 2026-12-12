@@ -108,7 +108,7 @@ A session is guarded only when all three rules hold (`t0_context_guard.guarded_r
    `~/Desktop/BUSINESS/clients`, is not guarded.
 2. **The T0 by convention.** `t0_context_guard._is_t0_session` says T0: an explicit
    `VNX_TERMINAL` (or `VNX_TERMINAL_ID`) wins, else no `VNX_DISPATCH_ID`/`VNX_TMUX_SIGNAL_DIR`,
-   else a cwd outside `.claude/terminals/T1-T3`. So an attended session at the project root or
+   else a cwd outside the `T1`, `T2` and `T3` directories under `.claude/terminals`. So an attended session at the project root or
    in the T0 folder is the orchestrator. **Opt-out:** start a side session there with
    `VNX_TERMINAL=<name>` (anything but `T0`) and the guard leaves it alone.
 3. **Attended.** Not `CLAUDE_CODE_ENTRYPOINT=sdk-*` and not `VNX_WORKER_SCOPED=1`.

@@ -28,7 +28,7 @@ CI still runs on every PR. This check only saves a red round that you could have
 pre_push_command: "<shell command>"
 ```
 
-- **The file must be committed.** A builder works in a fresh git worktree, which holds only tracked files. An ignored or untracked `config.yml` gives `no_command`. If `.gitignore` ignores `.vnx/`, replace that line with `.vnx/*` followed by `!.vnx/config.yml`, and commit the file.
+- **The file must be committed.** A builder works in a fresh git worktree, which holds only tracked files. An ignored or untracked `config.yml` gives `no_command`. If `.gitignore` ignores `.vnx/`, replace that line with `.vnx/*` followed by a negation line for `.vnx/config.yml` (the same name with a leading `!`), and commit the file.
 - One line, no trailing comment. One pair of surrounding quotes is removed.
 - The command runs with `/bin/sh` from the repository root.
 

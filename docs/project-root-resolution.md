@@ -119,7 +119,7 @@ The nightly conversation analyzer, nightly intelligence pipeline and classifier
 reload use `VNX_HOME_DEFAULT/bin/vnx`, derived by `scripts/lib/vnx_paths.sh`
 from the engine's own location. `VNX_PROJECT_ROOT` and the project id still
 identify the consumer. This also works when the engine is installed at
-`consumer/.claude/vnx-system` or `consumer/.vnx`; the consumer needs no `bin/vnx`.
+`consumer/.claude/vnx-system` or a `.vnx` directory in the consumer; the consumer needs no `bin/vnx`.
 The pipeline preserves an inherited `VNX_PROJECT_ROOT` throughout its phases.
 Classifier reload preserves explicit `VNX_HOME` (including a `current` symlink)
 for its target script and generated plist.

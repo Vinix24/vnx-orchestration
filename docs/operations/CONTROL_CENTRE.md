@@ -41,7 +41,7 @@ python3 scripts/control_centre_cli.py track \
 
 ## Registry format
 
-The registry is a YAML file at `scripts/control_centre_projects.yaml` (gitignored; tracked example at `.yaml.example`):
+The registry is a YAML file at `scripts/` (file name `control_centre_projects.yaml`, gitignored and created locally from the example; tracked example at `.yaml.example`):
 
 ```yaml
 projects:
@@ -252,7 +252,7 @@ The `intel` command uses the global facet populated by `aggregate`. Patterns fro
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `status` shows no projects listed | Registry file missing or empty | Check `scripts/control_centre_projects.yaml` exists and has `projects:` key |
+| `status` shows no projects listed | Registry file missing or empty | Check the local `control_centre_projects.yaml` in `scripts/` exists and has `projects:` key |
 | `status` shows `not_spawned` for all | No active T0 leases | Normal state if no T0 is running. Spawn a T0 in the project's own session first |
 | `dispatch` returns `Project not found` | Project ID not in registry | Verify `id:` field in YAML matches `--project` argument exactly |
 | `track` exits with code 2 | No receipt within timeout | The T0 may not have picked up the dispatch yet. Check `<project-root>/.vnx-data/dispatches/pending/` and the project's `dispatcher.log` |
