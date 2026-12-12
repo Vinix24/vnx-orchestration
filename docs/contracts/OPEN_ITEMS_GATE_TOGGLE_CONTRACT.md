@@ -2,10 +2,16 @@
 
 **Feature**: Feature 24 — Open Items Page And Gate Toggle
 **Contract-ID**: open-items-gate-toggle-v1
-**Status**: Canonical
-**Last Updated**: 2026-04-03
+**Status**: No implementation (the dashboard server that served it was removed in opruimronde O1b, dispatch dlv-67c83d4cb2dd)
+**Last Updated**: 2026-12-11
 
 ---
+
+> **No implementation.** The open items page, `GET /api/operator/gate/config` and
+> `POST /api/operator/gate/toggle` lived in the dashboard web server, which was removed
+> in opruimronde O1b. No code in the repository reads or writes
+> `.vnx/configs/governance_gates.yaml` any more. The contract below records the shape the
+> server had; it describes no running behaviour.
 
 ## 1. Purpose
 
@@ -66,7 +72,7 @@ GET /api/operator/gate/config?project=<path>
 }
 ```
 
-Gate entries carry only `enabled`; there is no per-gate env-var toggle (`_operator_get_gate_config`, `dashboard/api_operator.py`).
+Gate entries carried only `enabled`; there was no per-gate env-var toggle.
 
 ### 3.2 POST /api/operator/gate/toggle
 
@@ -118,7 +124,7 @@ Gate state is per-project, per-gate:
 }
 ```
 
-**Storage**: `.vnx/configs/governance_gates.yaml` (repo-relative, keyed per project path; `GATE_CONFIG_PATH` in `dashboard/api_operator.py`). Missing or invalid file reads back as an empty gates dict rather than raising.
+**Storage**: `.vnx/configs/governance_gates.yaml` (repo-relative, keyed per project path). Missing or invalid file reads back as an empty gates dict rather than raising.
 
 **Defaults**: The standard review stack is `codex_gate,deepseek_gate` (operator decision 2026-11-11, `scripts/lib/config_registry.py`); `claude_github_optional` is off unless a project's config explicitly enables it.
 

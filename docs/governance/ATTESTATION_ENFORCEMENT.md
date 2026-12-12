@@ -217,7 +217,7 @@ like "codex gate must have run" or "no blocking open items." Four enforcement le
 | 3 | `hard_mandatory` | always blocks; cannot be overridden |
 
 Eleven checks are defined today, e.g. `ci_green_required` (level 3), `codex_gate_required` and its
-peer `kimi_gate_required` (level 2 each, scoped to `scripts/`, `dashboard/`, `.github/`), `max_pr_lines`
+peer `kimi_gate_required` (level 2 each, scoped to `scripts/` and `.github/`; their `dashboard/` scope entry names a directory removed in opruimronde O1b), `max_pr_lines`
 (level 1, threshold 300) (`.vnx/governance_enforcement.yaml:11-58`). `kimi_gate_required` is a per-project
 dial, same mechanism as `codex_gate_required`: set its level to 0 to turn the kimi seat off entirely, or
 to 1 to make it advisory-only. A kimi seat read by a successor in the takeover chain

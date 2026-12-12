@@ -1,6 +1,6 @@
 """config-een-oppervlak N1c: VNX_WORKER_HEARTBEAT_SILENCE_SECONDS is deleted.
 
-The name has zero string-literal reads left in scripts/, vnx_cli/ and dashboard/.
+The name has zero string-literal reads left in scripts/ and vnx_cli/.
 The silence threshold is the module constant; an exported value is ignored.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ NAME = "VNX_WORKER_HEARTBEAT_SILENCE_SECONDS"
 
 def _literal_reads():
     hits = []
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in sorted((ROOT / top).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):

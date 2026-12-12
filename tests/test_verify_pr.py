@@ -99,7 +99,7 @@ class TestClassifyPR:
         assert classify_pr(["vnx_cli/main.py", "vnx_cli/commands/attest.py"]) == "feature"
 
     def test_feature_dashboard(self):
-        assert classify_pr(["dashboard/api_config.py"]) == "feature"
+        assert classify_pr(["dashboard/app.py"]) == "feature"
 
     def test_feature_schemas(self):
         assert classify_pr(["schemas/quality_intelligence.sql"]) == "feature"

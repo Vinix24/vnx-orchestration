@@ -4,7 +4,6 @@ Tests for F50-PR3: feedback loop wiring.
 
 Covers:
 - update_confidence_from_outcome: success boosts / failure decays pattern confidence
-- GET /api/intelligence/learning-summary: endpoint returns valid metrics shape
 """
 
 import json
@@ -12,21 +11,17 @@ import os
 import sqlite3
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch, MagicMock
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
-DASHBOARD_DIR = REPO_ROOT / "dashboard"
 sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 from intelligence_persist import update_confidence_from_outcome
 
-_UTC = timezone.utc
 
 # ---------------------------------------------------------------------------
 # DB fixture helpers
@@ -112,21 +107,6 @@ def _insert_pattern(db: Path, dispatch_id: str, confidence: float = 0.6) -> int:
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         ("approach", "governance", "Test pattern", "desc",
          "{}", confidence, 1, source_ids),
-    )
-    row_id = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return row_id
-
-
-def _insert_antipattern(db: Path, title: str, count: int) -> int:
-    conn = sqlite3.connect(str(db))
-    cur = conn.execute(
-        "INSERT INTO antipatterns "
-        "(pattern_type, category, title, description, pattern_data, "
-        " why_problematic, severity, occurrence_count) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        ("approach", "governance", title, "desc", "{}", "problematic", "medium", count),
     )
     row_id = cur.lastrowid
     conn.commit()
@@ -251,86 +231,6 @@ def test_confidence_event_written(tmp_path):
     assert row[1] == 1
     assert float(row[2]) > 0
 
-
-# ---------------------------------------------------------------------------
-# 4. test_learning_summary_endpoint
-# ---------------------------------------------------------------------------
-
-def test_learning_summary_endpoint_returns_valid_metrics(tmp_path):
-    """The /api/intelligence/learning-summary handler returns the expected keys."""
-    db = _make_db(tmp_path)
-
-    # Insert confidence events
-    now = datetime.now(_UTC).isoformat()
-    conn = sqlite3.connect(str(db))
-    conn.execute(
-        "INSERT INTO confidence_events (dispatch_id, terminal, outcome, patterns_boosted, "
-        "patterns_decayed, confidence_change, occurred_at) VALUES (?,?,?,?,?,?,?)",
-        ("d1", "T1", "success", 2, 0, 0.10, now),
-    )
-    conn.execute(
-        "INSERT INTO confidence_events (dispatch_id, terminal, outcome, patterns_boosted, "
-        "patterns_decayed, confidence_change, occurred_at) VALUES (?,?,?,?,?,?,?)",
-        ("d2", "T1", "failure", 0, 1, -0.10, now),
-    )
-    conn.commit()
-    conn.close()
-    # Insert qualifying antipattern (after closing the previous connection)
-    _insert_antipattern(db, "Bad practice", 4)
-
-    sys.path.insert(0, str(DASHBOARD_DIR))
-    import api_intelligence
-
-    mock_sd = MagicMock()
-    mock_sd.DB_PATH = db
-
-    with patch.object(api_intelligence, "_sd", return_value=mock_sd):
-        payload, status = api_intelligence._intelligence_get_learning_summary()
-
-    assert status == 200
-    assert "boosts" in payload
-    assert "decays" in payload
-    assert "net_confidence_drift" in payload
-    assert "prevention_suggestions" in payload
-    assert payload["boosts"] == 1
-    assert payload["decays"] == 1
-    assert abs(payload["net_confidence_drift"] - 0.0) < 1e-4
-    assert payload["prevention_suggestions"] == 1
-
-
-def test_learning_summary_empty_db(tmp_path):
-    """Returns zeros when confidence_events is empty."""
-    db = _make_db(tmp_path)
-
-    sys.path.insert(0, str(DASHBOARD_DIR))
-    import api_intelligence
-
-    mock_sd = MagicMock()
-    mock_sd.DB_PATH = db
-
-    with patch.object(api_intelligence, "_sd", return_value=mock_sd):
-        payload, status = api_intelligence._intelligence_get_learning_summary()
-
-    assert status == 200
-    assert payload["boosts"] == 0
-    assert payload["decays"] == 0
-    assert payload["net_confidence_drift"] == 0.0
-    assert payload["prevention_suggestions"] == 0
-
-
-def test_learning_summary_missing_db(tmp_path):
-    """Returns zeros gracefully when DB does not exist."""
-    sys.path.insert(0, str(DASHBOARD_DIR))
-    import api_intelligence
-
-    mock_sd = MagicMock()
-    mock_sd.DB_PATH = tmp_path / "nonexistent.db"
-
-    with patch.object(api_intelligence, "_sd", return_value=mock_sd):
-        payload, status = api_intelligence._intelligence_get_learning_summary()
-
-    assert status == 200
-    assert payload["boosts"] == 0
 
 @pytest.fixture(autouse=True)
 def _explicit_project_source(monkeypatch):

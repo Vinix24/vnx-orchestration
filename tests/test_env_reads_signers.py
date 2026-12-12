@@ -51,7 +51,7 @@ def _python_reads(tree: ast.AST, name: str) -> int:
 
 def _read_sites() -> dict[str, int]:
     counts = dict.fromkeys(DELETED, 0)
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in sorted((_ROOT / top).rglob("*.py")):
             source = path.read_text(encoding="utf-8")
             if not any(n in source for n in DELETED):

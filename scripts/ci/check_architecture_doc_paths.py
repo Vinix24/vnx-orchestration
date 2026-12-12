@@ -38,7 +38,7 @@ and skipped when it:
   existence check so this script does not re-flag it under a different rule;
 * has no extension on its final ``/``-separated segment and does not start
   with a recognized top-level repo root (``bin/``, ``scripts/``, ``docs/``,
-  ``tests/``, ``dashboard/``, ``schemas/``, ``templates/``, ``.claude/``,
+  ``tests/``, ``schemas/``, ``templates/``, ``.claude/``,
   ``.github/``, ``.gemini/``) -- catches settings-key shorthand like
   ``permissions.allow/deny`` or ``allow/deny`` (a slash meaning "either", not
   a path separator: the final segment ``deny`` has no extension) without a
@@ -71,7 +71,7 @@ _DISALLOWED_CHARS = set("<>{}$()*|&;")
 _LINE_SUFFIX_RE = re.compile(r":\d+(?:-\d+)?$")
 _RUNTIME_SHORTHAND_PREFIXES = ("state/", "logs/")
 _KNOWN_ROOT_PREFIXES = (
-    "bin/", "scripts/", "docs/", "tests/", "dashboard/", "schemas/",
+    "bin/", "scripts/", "docs/", "tests/", "schemas/",
     "templates/", ".claude/", ".github/", ".gemini/",
 )
 

@@ -17,7 +17,7 @@ READERS = ['conversation_analyzer/models.py', 'lib/append_receipt_internals/payl
 
 
 def test_no_deleted_reads():
-    paths = subprocess.check_output(['git', 'ls-files', 'scripts', 'vnx_cli', 'dashboard'],
+    paths = subprocess.check_output(['git', 'ls-files', 'scripts', 'vnx_cli'],
                                     cwd=ROOT, text=True).splitlines()
     hits = []
     for name in paths:

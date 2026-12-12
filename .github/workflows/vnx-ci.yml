@@ -791,9 +791,9 @@ jobs:
             diff_range="HEAD^...HEAD"
           fi
           mapfile -t changed < <(git diff --name-only "${diff_range}" \
-            | grep -E '^(scripts|dashboard)/.*\.py$' || true)
+            | grep -E '^scripts/.*\.py$' || true)
           if [ "${#changed[@]}" -eq 0 ]; then
-            echo "[skip] No Python files changed in scripts/ or dashboard/"
+            echo "[skip] No Python files changed in scripts/"
             exit 0
           fi
           added=$(git diff --unified=0 "${diff_range}" -- "${changed[@]}" \

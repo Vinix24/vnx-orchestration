@@ -387,8 +387,8 @@ def test_canonical_flags_result_is_independent_of_dict_insertion_order():
 
 def test_real_registry_canonical_flags_does_not_raise():
     """The real CONFIG_REGISTRY must satisfy canonical_flags()'s invariant
-    (every subsystem has exactly one eligible winner) -- this is what keeps
-    dashboard/api_subsystems.py's build_rows() from 500ing in production."""
+    (every subsystem has exactly one eligible winner); a caller that picks
+    a subsystem's displayed flag through it never raises on the real registry."""
     result = cr.canonical_flags()
     assert result, "canonical_flags() returned nothing for the real registry"
 

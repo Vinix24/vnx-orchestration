@@ -34,8 +34,7 @@ rules remain in [Dispatch Rules](DISPATCH_RULES.md), lane configuration in
 14. [Learning Loop](#learning-loop)
 15. [Dreaming](#dreaming)
 16. [Harness Portability](#harness-portability)
-17. [Unified Dashboard](#unified-dashboard)
-18. [CLI and Configuration](#cli-and-configuration)
+17. [CLI and Configuration](#cli-and-configuration)
 
 ---
 
@@ -113,7 +112,6 @@ tracks DB is the plan source (ADR-047) (`scripts/commands/new_worktree.sh`).
 │  │  • Quality Advisory (File analysis)  │                       │
 │  │  • Supervisor (Health monitoring)    │                       │
 │  │  • Queue Popup Watcher (Dispatch UI) │                       │
-│  │  • Dashboard Server (serve_dashboard)│                       │
 │  │  • Nightly Intel Pipeline (04:00)    │                       │
 │  └──────────────────────────────────────┘                       │
 │                                                                  │
@@ -187,7 +185,7 @@ terminal, in priority order):
   (`STALE_WORKING_SECONDS`)
 - `context-pressure`: `context_usage_pct` is above 80 (`CONTEXT_PRESSURE_THRESHOLD`)
 
-The dashboard "Jump" action calls `POST /api/jump/{terminal}`: `_jump_terminal` in `dashboard/api_operator.py` runs `tmux select-window` and `tmux select-pane` on the terminal's pane. There is no `vnx jump` command any more (removed in tmux-laag-opruimen C8b).
+`jump_target` names the terminal; nothing in the repository acts on it any more. The `vnx jump` command went in tmux-laag-opruimen C8b and the dashboard server's `POST /api/jump/{terminal}` route went with the server in opruimronde O1b.
 
 ---
 
@@ -604,10 +602,6 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   ├── pids/                        # Process PID files
 │   └── locks/                       # Singleton locks
 │
-├── dashboard/                       # Operator dashboard (git-tracked)
-│   ├── index.html                   # Vanilla HTML/JS UI (no build toolchain)
-│   └── serve_dashboard.py           # Python stdlib HTTP server (port 4173)
-│
 ├── .vnx/                            # VNX config (gitignored)
 │   └── config.yml                   # Project-level VNX config
 │
@@ -676,8 +670,6 @@ disappear from this document:
   receipt write. A feature of Receipt Processor, not an independent process.
 - **PR Queue Manager**: `scripts/pr_queue_manager.py`, invoked on demand
   via `bin/vnx`; not a persistent daemon.
-- **Operator Dashboard**: `dashboard/serve_dashboard.py`, launched via
-  `dashboard/launch-dashboard.sh`; not part of `start_all()` or `start.sh`.
 - **Nightly Intelligence Pipeline**: `scripts/nightly_intelligence_pipeline.sh`,
   cron-scheduled (`scripts/install_nightly_crons.sh:28`, `0 4 * * *`), not
   supervisor-managed.
@@ -1116,48 +1108,6 @@ That is how far it goes today. A live T0 session on another harness has not been
 this project, so I do not claim that VNX works with any harness. The role sync, the
 lanes and the measured coupling points are in `docs/core/PROVIDER_LANES.md`
 ("The orchestrator role on other harnesses") and ADR-042.
-
----
-
-## Unified Dashboard
-
-### Architecture
-
-The VNX operator dashboard is a projection over `.vnx-data/state/`.
-
-**Stack**:
-- Server: `dashboard/serve_dashboard.py`, a Python stdlib HTTP server with API modules
-  under `dashboard/api_*.py`. It reads `PORT` from the environment and falls back to
-  4173. `dashboard/launch-dashboard.sh` sets `PORT` to 4174 by default.
-- Frontend: `dashboard/index.html` (vanilla HTML/JS, no build step).
-- State source: `.vnx-data/state/` files, polled from the page (a 7-second refresh in
-  `index.html`).
-
-### Write actions
-
-Reads are `GET`. The mutating `POST` routes are guarded against cross-site requests
-(a token is required on a non-loopback bind). The routes of `do_POST` in `dashboard/serve_dashboard.py` are:
-
-| Route | Effect |
-|-------|--------|
-| `/api/jump/{terminal}` | tmux focus switch (`tmux select-window`/`select-pane`) |
-| `/api/restart-process`, `/api/unlock-terminal` | restart a supervised process, clear a terminal lock |
-| `/api/conversations/resume` | validate a session and return its resume command |
-| `/api/operator/*` actions (session start/stop, terminal attach, projections refresh, reconcile, open-item inspect, gate toggle, config set) | operator controls |
-| `/api/intelligence/proposals/apply`, `/api/intelligence/proposals/{id}/accept`, `/api/intelligence/proposals/{id}/reject` | apply, accept or reject an intelligence proposal |
-| `/api/intelligence/weekly-digest/generate` | generate the weekly intelligence digest |
-
-No route creates or promotes a dispatch. The route table is the `do_GET`/`do_POST`
-handlers in `dashboard/serve_dashboard.py`; the `GET` side is read-only, including
-the `GET /api/operator/*` views. Only the `POST` actions in the table above under
-`/api/operator/` mutate.
-
-### Startup
-
-```bash
-# Start the dashboard server (PORT overrides the default)
-bash dashboard/launch-dashboard.sh
-```
 
 ---
 

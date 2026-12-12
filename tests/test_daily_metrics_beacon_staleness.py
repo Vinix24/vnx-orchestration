@@ -80,7 +80,6 @@ def test_beacon_alone_establishes_participation(tmp_path, monkeypatch, location)
 @pytest.mark.parametrize("age,expected", [(35, "ok"), (36, "ok"), (37, "fail")])
 def test_shared_readers_and_t0_agree(tmp_path, monkeypatch, capsys, age, expected):
     import health_check
-    from dashboard import api_health
 
     state = measurement_store(tmp_path, monkeypatch, age)
     summary = health_beacon.beacon_summary(tmp_path, expected=["daily_metrics"])
@@ -89,8 +88,6 @@ def test_shared_readers_and_t0_agree(tmp_path, monkeypatch, capsys, age, expecte
     assert t0_health(state)["beacon_health"]["beacons"]["daily_metrics"]["health"] == expected
     assert health_check.main(["--state-dir", str(tmp_path), "--components", "daily_metrics", "--json"]) == (expected == "fail")
     assert json.loads(capsys.readouterr().out)["beacons"]["daily_metrics"]["health"] == expected
-    monkeypatch.setenv("VNX_STATE_DIR", str(state))
-    assert api_health._operator_get_health()["beacons"]["daily_metrics"]["health"] == expected
 
 
 @pytest.mark.parametrize("case,reason", [("absent", "never_measured"), ("old", "no_measurement_36h"),

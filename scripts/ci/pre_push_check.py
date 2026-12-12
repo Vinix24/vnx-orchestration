@@ -8,7 +8,7 @@ Touched files are `git diff --name-only --diff-filter=d <base>...HEAD`
 one-line result:
 
   compile        python3.11 -m py_compile on every touched .py (CI compiles on 3.11)
-  lint patterns  the added lines of touched scripts/ and dashboard/ .py files, piped
+  lint patterns  the added lines of touched scripts/ .py files, piped
                  to scripts/ci_lint_patterns.py --scan-stdin (the CI Lint Patterns job)
   ratchet        scripts/ci/check_function_size_ratchet.py --base <base> --head HEAD
   tests          pytest on the selected test files (xdist -n 4 when importable).
@@ -69,7 +69,7 @@ NO_COMMAND = "pre-push check: no command configured (.vnx/config.yml pre_push_co
 NO_PY311 = "python3.11 not found: CI compiles on 3.11"
 LINT_SCRIPT = "scripts/ci_lint_patterns.py"
 RATCHET_SCRIPT = "scripts/ci/check_function_size_ratchet.py"
-CODE_DIRS = ("scripts/", "dashboard/", "bin/", "hooks/", "vnx_cli/")
+CODE_DIRS = ("scripts/", "bin/", "hooks/", "vnx_cli/")
 GENERIC_NAMES = {"__init__.py", "conftest.py"}
 STEP_TIMEOUT_ENV = "VNX_PRE_PUSH_STEP_TIMEOUT"
 DEFAULT_STEP_TIMEOUT = 1800.0  # serial selections took up to 1170 s on a Mac without xdist
@@ -370,9 +370,9 @@ def step_lint(repo: Path, base: str, touched: list[str]) -> bool:
     if not (repo / LINT_SCRIPT).is_file():
         print(f"skipped: lint patterns ({LINT_SCRIPT} not in this repo)")
         return True
-    files = [f for f in touched if re.match(r"^(scripts|dashboard)/.*\.py$", f)]
+    files = [f for f in touched if re.match(r"^scripts/.*\.py$", f)]
     if not files:
-        print("[ok] lint patterns: no scripts/ or dashboard/ .py touched")
+        print("[ok] lint patterns: no scripts/ .py touched")
         return True
     diff = _run(["git", "diff", "--unified=0", f"{base}...HEAD", "--", *files], repo)
     if diff.returncode != 0:

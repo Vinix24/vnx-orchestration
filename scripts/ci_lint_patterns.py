@@ -23,7 +23,7 @@ responsible for computing the diff and feeding either the added-line text
 (`--scan-stdin`) or a list of file paths (`--files-from-stdin`).
 
 Usage:
-  # Local dev — full scan of scripts/ and dashboard/
+  # Local dev — full scan of scripts/
   python3 scripts/ci_lint_patterns.py
 
   # CI — scan only added lines of a diff (recommended)
@@ -33,7 +33,7 @@ Usage:
 
   # CI — scan full content of changed files (pre-existing violations block)
   git diff --name-only origin/main...HEAD \
-    | grep -E '^(scripts|dashboard)/.*\\.py$' \
+    | grep -E '^scripts/.*\\.py$' \
     | python3 scripts/ci_lint_patterns.py --files-from-stdin
 """
 
@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-_SCAN_DIRS = ("scripts", "dashboard")
+_SCAN_DIRS = ("scripts",)
 
 _STATE_FILE_RE = re.compile(
     r"state/[^\"']*\.json"

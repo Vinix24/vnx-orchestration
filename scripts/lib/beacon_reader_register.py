@@ -14,11 +14,10 @@ that mechanism, derived from the code the same way the writer register is:
     surface as ``health="absent"`` (see ``health_beacon.py``'s D3a gap 2) —
     a generic reader-with-expected therefore covers every CURRENT and
     FUTURE registered component automatically, the same self-updating
-    property ``beacon_register.py`` already has on the writer side. Measured
-    live in this repo (2026-09-09): ``dashboard/api_health.py`` and
-    ``scripts/build_t0_state.py`` both already pass ``expected=
+    property ``beacon_register.py`` already has on the writer side.
+    ``scripts/build_t0_state.py`` passes ``expected=
     expected_component_names()`` — this register makes that fact
-    inspectable and testable instead of living only in two docstrings.
+    inspectable and testable instead of living only in a docstring.
   - a SPECIFIC reader is a source location, outside the component's own
     writer file and outside this module's own infra siblings, that
     references the component's exact name as a non-docstring string literal
@@ -31,9 +30,8 @@ module answers the reader side for the SAME namespace ``beacon_register.py``
 covers (the AST-resolvable ``HealthBeacon(...)`` call sites). Cockpit
 subsystems (``subsystem_health.known_subsystems()``, e.g.
 ``governance-enforcement-stack`` / ``plan-gate-panel``) are a different
-namespace with their own already-documented readers
-(``dashboard/api_health.py``'s ``_subsystem_effectiveness_summary``,
-``dashboard/api_subsystems.py``, ``vnx_cli/commands/subsystems.py``) and are
+namespace with their own already-documented reader
+(``vnx_cli/commands/subsystems.py``) and are
 out of scope here for the same reason ``beacon_register.py`` excludes their
 writer call site (a loop variable, not a fixed name).
 """
@@ -70,7 +68,7 @@ _INFRA_RELATIVE_PATHS = frozenset({
 # list (which would be hand-maintained, the exact thing this module exists
 # to avoid) -- every .py file under these roots is scanned; only the
 # component-name MATCH is code-derived, not the surface.
-_READER_PY_DIRS: Tuple[str, ...] = ("scripts", "dashboard", "vnx_cli")
+_READER_PY_DIRS: Tuple[str, ...] = ("scripts", "vnx_cli")
 _READER_SH_DIRS: Tuple[str, ...] = ("hooks",)
 
 _QUOTED_RE = re.compile(r'"([^"]*)"|\'([^\']*)\'')

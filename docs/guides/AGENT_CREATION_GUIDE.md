@@ -35,7 +35,6 @@ isolation:
     - ".vnx-data/unified_reports/"
   denied_paths:
     - "scripts/"
-    - "dashboard/"
     - ".claude/"
 EOF
 ```
@@ -168,7 +167,7 @@ enforces these at scope-resolution time via `scripts/lib/governance_profiles.py`
 - `allowed_paths` — the only directories the agent may read from or write to.
 - `denied_paths` — directories explicitly blocked even if they would otherwise match.
 
-An agent scoped to `agents/blog-writer/` cannot read `scripts/`, `dashboard/`, or `.claude/`.
+An agent scoped to `agents/blog-writer/` cannot read `scripts/` or `.claude/`.
 This prevents a content agent from accidentally modifying infrastructure or leaking credentials.
 
 ---

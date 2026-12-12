@@ -6,8 +6,8 @@ opening anything.
 Defect this closes: `scripts/lib/health_beacon.all_beacons()` /
 `beacon_summary()` already aggregate every component's heartbeat correctly,
 but none of the five pre-existing readers
-(scripts/build_t0_state.py, dashboard/api_health.py,
-dashboard/api_subsystems.py, vnx_cli/commands/subsystems.py,
+(scripts/build_t0_state.py, the dashboard server's health and subsystems
+API modules (removed in O1b), vnx_cli/commands/subsystems.py,
 vnx_cli/commands/doctor.py — plus scripts/health_check.py, a sixth this test
 file's own measurement found the plan's table had missed) sit in a human's
 path at the moment it matters. Two live behind a dashboard nobody has open,
@@ -447,12 +447,14 @@ class TestCallSiteCountDoesNotGrow:
     scripts/lib/report_to_receipt_converter.py, and
     scripts/ledger_health.py all mention `all_beacons`/`beacon_summary` in
     a docstring or comment with zero real calls, and drop out. The
-    remaining 7 (dashboard/api_health.py, dashboard/api_subsystems.py,
+    remaining 7 (the dashboard server's health and subsystems API modules,
     scripts/build_t0_state.py, scripts/health_check.py,
     scripts/lib/health_beacon.py — its own `beacon_summary()` calls
     `all_beacons()` internally — vnx_cli/commands/doctor.py,
     vnx_cli/commands/subsystems.py) each contain a genuine
-    `all_beacons(...)`/`beacon_summary(...)` call.
+    `all_beacons(...)`/`beacon_summary(...)` call. O1b (dlv-67c83d4cb2dd)
+    removed the dashboard server and with it the first two: the baseline is
+    5.
 
     Second defect fixed at the time: the exclusion set gained `.vnx-data`,
     alongside `tests` and `.claude`. A worktree nested under
@@ -477,8 +479,6 @@ class TestCallSiteCountDoesNotGrow:
     """
 
     _BASELINE = {
-        "./dashboard/api_health.py",
-        "./dashboard/api_subsystems.py",
         "./scripts/build_t0_state.py",
         "./scripts/health_check.py",
         "./scripts/lib/health_beacon.py",

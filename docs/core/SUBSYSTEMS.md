@@ -59,7 +59,7 @@ Each registry row carries a `doc` path under `docs/modules/`, or `geschrapt`, `g
 | wiring-gate | Diff and committed-tree caller analysis with advisory or required findings. | — | ACTIVATE-and-measure | unknown — no probe yet | [docs/modules/wiring-gate.md](../modules/wiring-gate.md) |
 | plan-gate-panel | Configurable plan-review panel: one default seat, BLOCK escalation, path/profile floors. | `VNX_PLAN_GATE_ENFORCE` | SCOPE | works — panel runs, verdicts recorded | [docs/modules/plan-gate-panel.md](../modules/plan-gate-panel.md) |
 | agent-layout | Agent-skill materialisation: off, shadow copy or on at the provider's native discovery location. | `VNX_AGENT_LAYOUT` | SCOPE | unknown — no probe yet | [docs/modules/agent-layout.md](../modules/agent-layout.md) |
-| subsystem-cockpit | SUBSYSTEMS.md + config_registry + vnx subsystems + dashboard tile. | — | COCKPIT | degraded — SSOT exists, probes partial | [docs/modules/subsystem-cockpit.md](../modules/subsystem-cockpit.md) |
+| subsystem-cockpit | SUBSYSTEMS.md + config_registry + vnx subsystems. | — | COCKPIT | degraded — SSOT exists, probes partial | [docs/modules/subsystem-cockpit.md](../modules/subsystem-cockpit.md) |
 | effectiveness-probe-framework | Generic "does it produce crap?" probes per subsystem. | — | COCKPIT | unknown — framework not built yet | niet-gebouwd |
 <!-- END generated: vnx subsystems --md -->
 
@@ -91,6 +91,6 @@ without changing the selection. The full description is `docs/core/CI_PROFILE_A.
 **Function-size ratchet.** `scripts/ci/check_function_size_ratchet.py` (the
 `Function size ratchet` step of the `Lint Patterns` job) fails a pull request that
 makes a function cross or grow past `function_size_gate.FUNCTION_SIZE_LIMIT`
-executable lines. It looks at `scripts/`, `vnx_cli/` and `dashboard/`, compares the
+executable lines. It looks at `scripts/` and `vnx_cli/`, compares the
 head with the merge base, and exits 0 clean, 1 on violations, 2 on a usage or git
 error. The size rule is no longer in the reviewer prompt: CI carries it.

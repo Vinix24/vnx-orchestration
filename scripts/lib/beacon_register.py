@@ -11,9 +11,8 @@ D3a measured three candidate registers before picking one:
     ``ledger_health``, ``producer_freshness_monitor``, ``cleanup_worker_exit``,
     ``conversation_analyzer``, ``intelligence_daemon``) are not cockpit
     subsystems at all. ``known_subsystems()`` already has its own correct
-    "loop over the register, default the absent ones to unknown" consumers
-    (``dashboard/api_health.py``, ``dashboard/api_subsystems.py``,
-    ``vnx_cli/commands/subsystems.py``) — this module does not duplicate
+    "loop over the register, default the absent ones to unknown" consumer
+    (``vnx_cli/commands/subsystems.py``) — this module does not duplicate
     that; it answers a different question.
   - D2's ``daemon_register.read_daemon_register()`` — 9 supervised OS
     processes parsed from ``vnx_supervisor_simple.sh``'s ``start_all()``.
@@ -50,7 +49,7 @@ something happens (``cleanup_worker_exit`` on a worker exit), not on a clock.
 Such a component owes no beacon between two events, so its silence is not a
 finding. ``expected_component_names()`` is the one place that decides this: it
 leaves event-driven components out, and every reader that feeds it to
-``all_beacons(expected=...)`` (t0_state, the dashboard, the SessionStart digest)
+``all_beacons(expected=...)`` (t0_state, the SessionStart digest)
 stops turning their silence into ``absent`` without having to know about it.
 A beacon that IS on disk is still read by the plain glob in ``all_beacons``, so
 an event-driven component that wrote ``status: fail`` stays ``fail``. Only what
@@ -63,7 +62,7 @@ Performance: a full ``ast.parse`` over every ``.py`` file under ``scripts/``
 (``"HealthBeacon(" in text``) before parsing drops that to ~0.15s (I/O-bound
 text reads dominate; only the ~10 files that actually match get parsed).
 ``read_beacon_register()`` is additionally wrapped in ``functools.lru_cache``
-so a long-lived process (the dashboard server) pays this once, not per
+so a long-lived process pays this once, not per
 request — a source change is picked up on the next process restart, the
 same way any other Python code change already requires one.
 """

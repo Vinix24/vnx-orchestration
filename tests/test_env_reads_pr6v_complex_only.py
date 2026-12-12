@@ -1,7 +1,7 @@
 """config-een-oppervlak PR-6v part b2: VNX_PLAN_GATE_COMPLEX_ONLY is deleted and read nowhere.
 
-The name has zero string-literal reads (or bash ``$NAME``) left in scripts/, vnx_cli/
-and dashboard/, and ``plan_gate_enforcement.complex_only_active`` no longer exists.
+The name has zero string-literal reads (or bash ``$NAME``) left in scripts/ and
+vnx_cli/, and ``plan_gate_enforcement.complex_only_active`` no longer exists.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ NAME = "VNX_PLAN_GATE_COMPLEX_ONLY"
 
 def _literal_reads() -> list:
     hits = []
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in sorted((ROOT / top).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for n in ast.walk(tree):

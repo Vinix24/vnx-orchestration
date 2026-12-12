@@ -2,7 +2,7 @@
 
 A stored project_config row beats an exported env value for VNX_TMUX_MAX_CONCURRENT;
 VNX_OVERRIDE_<NAME> still beats the row. The three deleted lock names have zero
-string-literal reads left in scripts/, vnx_cli/ and dashboard/.
+string-literal reads left in scripts/ and vnx_cli/.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def test_claude_slot_override_beats_stored_row(store, monkeypatch):
 def _literal_reads():
     """{name: [file:line]} for every string literal (or bash $NAME) of a DELETED name."""
     hits = {name: [] for name in DELETED}
-    for top in ("scripts", "vnx_cli", "dashboard"):
+    for top in ("scripts", "vnx_cli"):
         for path in sorted((ROOT / top).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for n in ast.walk(tree):

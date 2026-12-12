@@ -1,6 +1,6 @@
 """PR-7b part b3 (config-een-oppervlak): the t0-state and reconcile-git names are deleted.
 
-A text scan over ``scripts/``, ``vnx_cli/``, ``dashboard/`` and ``bin/`` finds zero occurrences of each name.
+A text scan over ``scripts/``, ``vnx_cli/`` and ``bin/`` finds zero occurrences of each name.
 One file per PR-7b part, so the five parts merge in any order without a conflict.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 VNX_ROOT = Path(__file__).resolve().parent.parent
-SCAN_DIRS = ("scripts", "vnx_cli", "dashboard", "bin")
+SCAN_DIRS = ("scripts", "vnx_cli", "bin")
 SUFFIXES = {".py", ".sh", ""}
 
 DELETED_NAMES = (

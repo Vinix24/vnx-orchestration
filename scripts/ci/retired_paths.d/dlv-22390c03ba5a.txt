@@ -1,0 +1,4 @@
+# tmux-laag-opruimen C2 (dlv-22390c03ba5a): the smart_tap pane daemon that
+# turned T0 manager blocks into dispatches. Dispatches go through the door
+# since ADR-024. The plan row is C2 in claudedocs/specs/tmux-laag-opruimen/plan.md.
+scripts/smart_tap_json_translator.sh

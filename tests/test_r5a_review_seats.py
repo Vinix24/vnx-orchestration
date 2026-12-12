@@ -219,7 +219,7 @@ class TestNoGlobProfileDecidesTheSeats:
         assert [g for g in _gates(result) if g != "ci_gate"] == configured == ["glm_gate"]
 
     @pytest.mark.parametrize("changed", [
-        ["agents/blog-writer/prompt.md"], ["scripts/lib/example.py"], ["dashboard/index.html"], [],
+        ["agents/blog-writer/prompt.md"], ["scripts/lib/example.py"], ["dashboard/page.html"], [],
     ])
     def test_the_default_stack_gives_the_same_seats_whatever_the_files(self, env, changed):
         """Pinned against the base, where the selector was unset: the default stack, no profile stack."""

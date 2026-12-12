@@ -1212,9 +1212,8 @@ def test_cli_job_exits_error_keeps_sweep_findings(
 
 
 def test_real_cli_run_against_the_real_registry_carries_zero_no_reader_findings(fake_state: Path, capsys) -> None:
-    """Sanity check against the LIVE register (not a mock): measured
-    2026-09-09, dashboard/api_health.py + scripts/build_t0_state.py already
-    give every beacon_register.py-derived component a generic reader, so a
+    """Sanity check against the LIVE register (not a mock):
+    scripts/build_t0_state.py gives every beacon_register.py-derived component a generic reader, so a
     real (unmocked) run must report zero no_reader findings even though the
     registry itself finds other, unrelated stale keys."""
     import producer_freshness_monitor as cli  # noqa: PLC0415

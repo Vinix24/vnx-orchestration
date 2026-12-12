@@ -9,12 +9,55 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-for directory in ("scripts", "scripts/lib", "scripts/f39", "dashboard"):
+for directory in ("scripts", "scripts/lib", "scripts/f39"):
     sys.path.insert(0, str(ROOT / directory))
 
 from project_scope import TenantUnresolved
 from test_backfill_dispatch_metadata import _mk_db
-from test_planning_api import _seed_db
+
+
+_TRACKS_SCHEMA = """
+CREATE TABLE runtime_schema_version (
+    version     INTEGER PRIMARY KEY,
+    applied_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    description TEXT NOT NULL
+);
+CREATE TABLE tracks (
+    track_id    TEXT    NOT NULL,
+    project_id  TEXT    NOT NULL DEFAULT 'vnx-dev',
+    title       TEXT    NOT NULL,
+    goal_state  TEXT,
+    phase       TEXT    NOT NULL DEFAULT 'queued',
+    next_up     INTEGER NOT NULL DEFAULT 0,
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    priority    TEXT    DEFAULT 'medium',
+    requires_operator_promotion INTEGER NOT NULL DEFAULT 1,
+    instruction_template TEXT,
+    context_composer_rules TEXT DEFAULT '{}',
+    pr_ref      TEXT,
+    trigger_condition TEXT,
+    created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    phase_changed_at TEXT,
+    completed_at TEXT,
+    metadata_json TEXT DEFAULT '{}',
+    PRIMARY KEY (track_id, project_id)
+);
+PRAGMA user_version = 26;
+"""
+
+
+def _seed_db(db_path: Path) -> None:
+    """One track T-NOW in a tracks DB, for the replay assembler's goal section."""
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.executescript(_TRACKS_SCHEMA)
+        conn.execute(
+            "INSERT INTO tracks (track_id, project_id, title, phase, sort_order) VALUES (?,?,?,?,?)",
+            ("T-NOW", "test-proj", "Ship feature X", "active", 0),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 @pytest.fixture(params=[("missing", None), ("empty", ""), ("env", "other"), ("invalid", "../bad"),
@@ -78,45 +121,31 @@ def test_backfill_cli(store, name, explicit, monkeypatch, capsys):
         assert seen == ["other"] if seen else "project_id    : other" in output.out
 
 
-@pytest.mark.parametrize("site", ["replay_context_assembler", "fpc_certification", "api_observability", "api_planning"])
-def test_library_and_dashboard(store, site, monkeypatch):
+@pytest.mark.parametrize("site", ["replay_context_assembler", "fpc_certification"])
+def test_library_sites(store, site):
     state, refuses = store
     mod = importlib.import_module(site)
-    if site != "fpc_certification":
+    if site == "replay_context_assembler":
         _seed_db(state / "runtime_coordination.db")
         with sqlite3.connect(state / "runtime_coordination.db") as conn:
             conn.execute("UPDATE tracks SET project_id='other', goal_state='OTHER-GOAL'")
     if site == "replay_context_assembler":
         call = lambda: mod._track_goal_section({"track": "T-NOW"}, state)
-    elif site == "fpc_certification":
+    else:
         mod.init_schema(state)
         with sqlite3.connect(state / "runtime_coordination.db") as conn:
             conn.execute("ALTER TABLE dispatches ADD COLUMN project_id TEXT")
         call = lambda: mod.FPCCertificationRunner(state)._register_test_dispatch("dlv-tenant-check")
-    elif site == "api_observability":
-        monkeypatch.setattr(mod, "CANONICAL_STATE_DIR", state)
-        monkeypatch.setattr(mod, "_op_dashboard_project_id", lambda: "")
-        monkeypatch.setattr(mod, "_runtime", lambda: {})
-        call = lambda: mod.operator_get_observability({})
-    else:
-        call = lambda: mod._operator_get_planning(state)
-    if refuses and site in {"replay_context_assembler", "fpc_certification"}:
+    if refuses:
         with pytest.raises(TenantUnresolved, match="vnx init"):
             call()
     else:
         result = call()
-        if site == "api_observability":
-            result, status = result
-            assert status == (500 if refuses else 200)
-        if refuses:
-            assert "vnx init" in str(result) and "VNX_PROJECT_ID" in str(result)
-        elif site == "replay_context_assembler":
+        if site == "replay_context_assembler":
             assert "OTHER-GOAL" in result
-        elif site == "fpc_certification":
+        else:
             with sqlite3.connect(state / "runtime_coordination.db") as conn:
                 assert conn.execute("SELECT project_id FROM dispatches WHERE dispatch_id='dlv-tenant-check'").fetchone() == ("other",)
-        else:
-            assert result["project_id"] == "other"
     if refuses:
         rows = [json.loads(line) for line in (state / "skip_metrics.ndjson").read_text().splitlines()]
         assert any(row["context"] == site and row["reason"] == "project_id_unresolved" for row in rows)

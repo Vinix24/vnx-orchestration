@@ -5,9 +5,7 @@ Covers:
   - Nightly pipeline runs behavioral analysis phases (shell script phase injection)
   - Dispatch enricher adds file affinities from behavioral patterns
   - Dispatch enricher adds duration baseline from behavioral patterns
-  - Behavioral API endpoint returns valid structure
-  - Dispatch list API returns valid structure
-  - SSE endpoint headers are correct
+  - Behavioral summary reader returns valid structure
 """
 
 from __future__ import annotations
@@ -16,17 +14,13 @@ import json
 import sqlite3
 import sys
 import tempfile
-import time
-import threading
 import unittest
-from io import BytesIO
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 # Make scripts/lib importable
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_REPO_ROOT / "scripts" / "lib"))
-sys.path.insert(0, str(_REPO_ROOT / "dashboard"))
 
 
 # ---------------------------------------------------------------------------
@@ -262,152 +256,6 @@ class TestBehavioralAPI(unittest.TestCase):
                            "Expected file affinity records from test DB")
         self.assertGreater(len(result["duration_baselines"]), 0,
                            "Expected duration baseline records from test DB")
-
-
-# ---------------------------------------------------------------------------
-# 5. test_dispatch_list_api
-# ---------------------------------------------------------------------------
-
-class TestDispatchListAPI(unittest.TestCase):
-
-    def test_dispatch_list_api(self):
-        """_scan_dispatches returns dict with 'stages' key and string dispatch IDs."""
-        # Import api_operator via serve_dashboard path
-        sys.path.insert(0, str(_REPO_ROOT / "dashboard"))
-        try:
-            from api_operator import _scan_dispatches
-        except ImportError as exc:
-            self.skipTest(f"api_operator not importable: {exc}")
-
-        # Minimal mock for DISPATCHES_DIR in api_operator
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dispatches_dir = Path(tmpdir) / "dispatches"
-            for stage in ("pending", "active", "completed", "staging", "rejected"):
-                (dispatches_dir / stage).mkdir(parents=True)
-
-            import api_operator
-            original = api_operator.DISPATCHES_DIR
-            try:
-                api_operator.DISPATCHES_DIR = dispatches_dir
-                result = _scan_dispatches()
-            finally:
-                api_operator.DISPATCHES_DIR = original
-
-        self.assertIn("stages", result, "dispatch list must have 'stages' key")
-        self.assertIn("total", result, "dispatch list must have 'total' key")
-        self.assertIsInstance(result["total"], int)
-
-
-# ---------------------------------------------------------------------------
-# 6. test_sse_endpoint_streams_events
-# ---------------------------------------------------------------------------
-
-class TestSSEEndpoint(unittest.TestCase):
-
-    def test_sse_endpoint_streams_events(self):
-        """handle_events_stream sends SSE headers and data lines from NDJSON file."""
-        sys.path.insert(0, str(_REPO_ROOT / "dashboard"))
-        try:
-            from api_intelligence import handle_events_stream
-        except ImportError as exc:
-            self.skipTest(f"api_intelligence not importable: {exc}")
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            events_dir = Path(tmpdir) / "events"
-            events_dir.mkdir()
-            events_file = events_dir / "T1.ndjson"
-            # Write a test event that will appear after the stream starts
-            test_event = json.dumps({
-                "type": "tool_use",
-                "timestamp": "2026-04-14T12:00:00Z",
-                "terminal": "T1",
-            })
-
-            # Mock serve_dashboard constants so VNX_DATA_DIR points to tmpdir
-            mock_sd = MagicMock()
-            mock_sd.VNX_DATA_DIR = Path(tmpdir)
-            mock_sd.REPORTS_DIR = Path(tmpdir) / "unified_reports"
-            mock_sd.RECEIPTS_PATH = Path(tmpdir) / "t0_receipts.ndjson"
-
-            # Build a fake handler that records writes
-            written_chunks = []
-
-            class FakeWfile:
-                def write(self, data):
-                    written_chunks.append(data)
-                def flush(self):
-                    pass
-
-            mock_handler = MagicMock()
-            mock_handler.wfile = FakeWfile()
-
-            # Create the events file empty, then write an event after the stream
-            # has actually started tailing.
-            events_file.write_text("")
-
-            import api_intelligence
-            original_sd_fn = api_intelligence._sd
-
-            def mock_sd_fn():
-                return mock_sd
-
-            api_intelligence._sd = mock_sd_fn
-
-            # OI-1181: coordinate on the stream's first poll instead of a fixed
-            # sleep. handle_events_stream reaches time.sleep() only after it has
-            # opened the events file and seeked to end, so the injector waits for
-            # that signal before appending the event — eliminating the race where
-            # a slow CI image seeks past an already-written line and the stream
-            # emits only keepalives. The injector then waits (own 5s timeout) for
-            # the first data frame before breaking the connection, so the
-            # assertion below is deterministic.
-            stream_polling = threading.Event()
-            real_sleep = api_intelligence.time.sleep
-
-            def signaling_sleep(secs):
-                stream_polling.set()
-                return real_sleep(secs)
-
-            def write_event_and_break():
-                if not stream_polling.wait(timeout=5.0):
-                    return
-                with open(events_file, "a") as fh:
-                    fh.write(test_event + "\n")
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline:
-                    if any(b"data:" in c for c in written_chunks if isinstance(c, bytes)):
-                        break
-                    time.sleep(0.01)
-                # Simulate disconnect
-                mock_handler.wfile.write = lambda d: (_ for _ in ()).throw(BrokenPipeError())
-
-            thread = threading.Thread(target=write_event_and_break, daemon=True)
-            thread.start()
-
-            try:
-                with patch("api_intelligence._SSE_POLL_INTERVAL", 0.05):
-                    with patch("api_intelligence._SSE_KEEPALIVE_INTERVAL", 0.05):
-                        with patch.object(
-                            api_intelligence.time, "sleep", side_effect=signaling_sleep
-                        ):
-                            handle_events_stream(mock_handler, "T1")
-            finally:
-                api_intelligence._sd = original_sd_fn
-                thread.join(timeout=2.0)
-
-            # Verify SSE response headers were sent
-            mock_handler.send_response.assert_called_once_with(200)
-            header_calls = [str(call) for call in mock_handler.send_header.call_args_list]
-            content_type_sent = any("text/event-stream" in c for c in header_calls)
-            self.assertTrue(content_type_sent,
-                            "SSE endpoint must send Content-Type: text/event-stream")
-
-            # Verify at least one data line was written
-            all_written = b"".join(
-                chunk for chunk in written_chunks if isinstance(chunk, bytes)
-            )
-            self.assertIn(b"data:", all_written,
-                          "SSE endpoint must write 'data:' lines")
 
 
 if __name__ == "__main__":

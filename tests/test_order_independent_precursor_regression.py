@@ -1,7 +1,6 @@
 """Two tests that failed only after a new test file reshuffled the Profile A shards.
 
-Both are order dependence, reproduced here as the smallest pair in a subprocess
-(like tests/test_sys_path_pollution_regression.py):
+Both are order dependence, reproduced here as the smallest pair in a subprocess:
 
 1. ``test_ndjson_hash_chain.py::test_tail_window_is_the_closer_window`` inserted
    ``scripts/`` into ``sys.path`` and never removed it, so a later

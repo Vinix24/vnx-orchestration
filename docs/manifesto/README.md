@@ -103,7 +103,6 @@ For implementation detail, see the main repository scripts and docs outside this
 - Main CLI entrypoint: `bin/vnx`
 - Terminal role files and skills: `.claude/terminals/` and `.claude/skills/`
 - Local runtime state (queues, receipts, snapshots, logs): `.vnx-data/`
-- Dashboard assets and serving logic: `dashboard/`
 
 ## Contributing / Collaboration
 

@@ -185,33 +185,6 @@ class TestGateResultLoading:
         assert results[3]["status"] == "fail"
 
 
-# ��─ Fix 5: system health endpoint ──────────────────────────────────────────
-
-class TestSystemHealthEndpoint:
-    """Verify the system health endpoint returns valid JSON structure."""
-
-    def test_health_endpoint_returns_valid_structure(self):
-        sys.path.insert(0, str(REPO_ROOT / "dashboard"))
-        from api_operator import _operator_get_system_health
-        result = _operator_get_system_health()
-
-        assert "status" in result
-        assert result["status"] in ("healthy", "degraded", "dead")
-        assert "queried_at" in result
-        assert "components" in result
-        assert "health_score" in result
-        assert isinstance(result["health_score"], float)
-        assert 0.0 <= result["health_score"] <= 1.0
-
-        expected_components = [
-            "intelligence_db", "governance_digest", "dispatcher",
-            "receipt_processor", "lease_health", "report_index",
-        ]
-        for comp in expected_components:
-            assert comp in result["components"], f"Missing component: {comp}"
-            assert "status" in result["components"][comp]
-            assert result["components"][comp]["status"] in ("healthy", "degraded", "dead")
-
 @pytest.fixture(autouse=True)
 def _explicit_project_source(monkeypatch):
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")

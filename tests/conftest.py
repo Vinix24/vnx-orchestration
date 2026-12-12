@@ -82,7 +82,7 @@ os.environ["VNX_STATE_REBUILD_TRIGGER"] = "0"
 # VNX_PROJECT_ID is the operator's own project (every operator shell and worker here
 # exports vnx-dev). Left in the environment it outranks the project a test's fixture
 # derives: init/migrate backfills refuse with an ADR-007 project_id conflict, and
-# dashboard/api_planning.py queries the operator's project instead of the seeded one
+# tenant-scoped readers query the operator's project instead of the seeded one
 # (58 failures in eleven files, OI-2589 D2). Removed once at import time, before any
 # test module loads; a test that needs a project id sets it with monkeypatch.setenv
 # and keeps winning.
