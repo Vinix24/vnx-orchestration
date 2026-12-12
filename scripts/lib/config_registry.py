@@ -240,9 +240,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     # bouwer-sandbox P3d (operator decision c64df14c): read by harness_probe_budget.probe_cap_usd.
     "VNX_HARNESS_PROBE_CAP_USD": _e(
         "VNX_HARNESS_PROBE_CAP_USD", "float", "2.0", "dispatch",
-        "USD the sandbox seat probe reserves and may spend per run, on the usage its stream reports. "
-        "Keep it under VNX_PAID_LANE_DAILY_BUDGET_USD, or every probe is refused. A value that is not "
-        "a positive finite number, or below one request's worst case, refuses the probe.",
+        "USD on which the sandbox seat probe stops a run, judged on the usage its stream reports. The "
+        "ledger holds this cap plus one request's worst case; a reader that lags more than one request "
+        "is corrected at settlement, not prevented. Keep that sum under VNX_PAID_LANE_DAILY_BUDGET_USD, "
+        "or every probe is refused. A value that is not a positive finite number, or below one "
+        "request's worst case, refuses the probe.",
         approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_REQUIRE_DISPATCH_TRACK": _e(
         "VNX_REQUIRE_DISPATCH_TRACK", "bool", "0", "dispatch",

@@ -23,7 +23,8 @@ import provider_costs
 MAX_OUTPUT_TOKENS = 8192
 DRAIN_S = 5  # after a kill: how long what is left in the pipes is still read
 USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
-Supervised = namedtuple("Supervised", "stdout stderr stopped")  # stopped is None for a clean exit 0
+# stopped is None for a clean exit 0; spent_usd is the priced sum of the requests on the stream
+Supervised = namedtuple("Supervised", "stdout stderr stopped spent_usd")
 WATCHDOG = """import os,select,signal,sys
 print("armed",flush=True)
 select.select([sys.stdin],[],[],float(sys.argv[2]))
@@ -143,7 +144,9 @@ def supervise(child: subprocess.Popen, max_requests: int, limit_s: float, cap_us
     child.wait(timeout=30)
     if not stopped and code != 0:
         stopped = f"exit:{code}"
-    return Supervised(b"".join(chunks[child.stdout]), b"".join(chunks[child.stderr]), stopped)
+    _count([tail], seen, request_usd, priced_as)  # a last record without its newline was spent too
+    return Supervised(b"".join(chunks[child.stdout]), b"".join(chunks[child.stderr]), stopped,
+                      sum(seen.values(), 0.0))
 
 
 def measured_cost(stdout: str, provider: str, model: str) -> Optional[float]:

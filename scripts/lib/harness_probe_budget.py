@@ -1,7 +1,8 @@
 """The seat probe's side of its budget reservation (bouwer-sandbox P3a).
 
-It reserves the spend cap ``VNX_HARNESS_PROBE_CAP_USD``; the supervisor holds the run to it on the
-usage the stream reports. ``request_bound`` is one request's worst case, which the cap must cover.
+The run stops on the cap ``VNX_HARNESS_PROBE_CAP_USD``, judged on the usage the stream reports. The
+ledger holds the cap plus one request (``request_bound``), for the one that can start before the kill.
+A reader that lags more than one request is corrected at settlement, not prevented.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from providers import provider_registry
 
 PROVIDER = "deepseek-harness"
 CAP_KEY = "VNX_HARNESS_PROBE_CAP_USD"
-Reservation = namedtuple("Reservation", "run_id record_id bound_usd ledger_path request_usd")
+Reservation = namedtuple("Reservation", "run_id record_id bound_usd ledger_path request_usd cap_usd")
 
 
 def request_bound(model: str, max_output_tokens: int) -> Tuple[float, str]:
@@ -66,13 +67,24 @@ def reserve_probe_budget(state_dir: Path, project_id: str, probe_run_id: str, mo
     ledger = paid_lane_budget.cost_ledger_path(state_dir)
     line = cost_ledger.reserve_run(
         cost_ledger.run_id_for(project_id, "harness_probe", probe_run_id, 1), provider=PROVIDER,
-        model=model, bound_usd=cap, price_version=version, ledger_path=ledger,
+        model=model, bound_usd=cap + request_usd, price_version=version, ledger_path=ledger,
     )
-    return Reservation(line["run_id"], line["record_id"], cap, ledger, request_usd)
+    return Reservation(line["run_id"], line["record_id"], cap + request_usd, ledger, request_usd, cap)
 
 
-def settle_probe_budget(held: Reservation, cost_usd: Optional[float] = None) -> str:
-    """``settled``, ``settlement_spooled`` (booked at the next replay) or ``kept_at_bound:<why>``."""
+def settle_probe_budget(held: Reservation, cost_usd: Optional[float] = None,
+                        seen_usd: Optional[float] = None) -> str:
+    """``settled``, ``settlement_spooled`` (booked at the next replay) or ``kept_at_bound:<why>``.
+
+    Without a ``cost_usd``, ``seen_usd`` (the stream's priced sum) is booked if it exceeds the bound.
+    """
+    if cost_usd is None and seen_usd is not None:
+        if type(seen_usd) not in (int, float) or not math.isfinite(seen_usd):
+            why = f"budget_stream_sum_unusable: {seen_usd!r}"
+            logging.getLogger(__name__).warning("probe budget %s stays at the bound: %s", held.run_id, why)
+            return f"kept_at_bound:{why}"
+        if seen_usd > held.bound_usd:
+            cost_usd = seen_usd
     try:
         written = cost_ledger.settle_run(held.run_id, held.record_id, cost_usd, ledger_path=held.ledger_path)
     except (cost_ledger.CostLedgerRefusal, OSError) as exc:

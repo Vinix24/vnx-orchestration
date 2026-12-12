@@ -124,7 +124,33 @@ def test_the_seam_holds_the_run_to_the_reserved_cap(state_dir, monkeypatch):  # 
     open_gate(monkeypatch, state_dir)
     monkeypatch.setenv("VNX_HARNESS_PROBE_CAP_USD", "2")  # one request's bound is about $1.35
     (out, _, cost), bound = run_seam(state_dir, HANG.format(printing(used("a", 600_000))))
-    assert "probe_stopped: spend_cap" in out and cost is None and bound == 2.0 == plb.spent_today_usd(state_dir)
+    assert "probe_stopped: spend_cap" in out and cost is None
+    assert bound == pytest.approx(2.0 + REQUEST_USD) and plb.spent_today_usd(state_dir) == bound
+
+
+REQUEST_USD = (1_000_000 * 1.32 + 8192 * 3.96) / 1e6  # one request's bound
+
+
+@pytest.mark.parametrize("ids", [("a", "b"), ("a", "b", "c")])
+def test_requests_already_running_at_the_kill_are_never_booked_short(state_dir, monkeypatch, ids):  # noqa: F811
+    open_gate(monkeypatch, state_dir)
+    monkeypatch.setenv("VNX_HARNESS_PROBE_CAP_USD", "2")
+    monkeypatch.setattr(guard, "request_cap", lambda steps: 9)  # the spend, not the request cap, stops it
+    burst = "".join(json.dumps(used(i, 1_000_000)) + "\n" for i in ids)  # one write
+    (out, _, cost), bound = run_seam(state_dir, HANG.format(f"import sys; sys.stdout.write({burst!r}); sys.stdout.flush();"))
+    seen = len(ids) * 1.32
+    assert "probe_stopped: spend_cap" in out and cost is None
+    assert plb.spent_today_usd(state_dir) == pytest.approx(max(bound, seen))
+    assert (seen > bound) == (len(ids) == 3)
+
+
+def test_a_ceiling_below_cap_plus_one_request_refuses_before_the_spawn(state_dir, monkeypatch):  # noqa: F811
+    open_gate(monkeypatch, state_dir)
+    monkeypatch.setenv("VNX_HARNESS_PROBE_CAP_USD", "2")
+    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, "3")
+    plan = NS(state_dir=state_dir, project_id="vnx-dev", layout=NS(run_id="seat-1"), steps=STEPS)
+    with pytest.raises(cost_ledger.BudgetRefused, match="^budget_exceeded"):
+        probe.budget_seam(plan, lambda bound: pytest.fail("launched"))
 
 
 def test_both_pipes_drain_and_a_failed_exit_is_named():

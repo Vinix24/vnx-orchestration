@@ -73,13 +73,14 @@ def test_a_closed_gate_or_override_refuses_and_appends_nothing(state_dir, monkey
     assert (ledger.read_text() if ledger.exists() else None) == before
 
 
-def test_the_reservation_is_the_cap_and_a_filled_ceiling_refuses_other_lanes(state_dir, monkeypatch):
+def test_the_reservation_is_the_cap_plus_one_request_and_a_filled_ceiling_refuses_other_lanes(state_dir, monkeypatch):
     _open_gate(state_dir)
-    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, "2.0")
+    request = (1_000_000 * 1.32 + 4096 * 3.96) / 1_000_000
+    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, str(round(2.0 + request, 8)))
     plb.enforce_daily_budget(LANE, state_dir)
     held = _reserve(state_dir)
-    assert held.bound_usd == 2.0 == plb.spent_today_usd(state_dir)
-    assert held.request_usd == pytest.approx((1_000_000 * 1.32 + 4096 * 3.96) / 1_000_000)
+    assert held.cap_usd == 2.0 and held.request_usd == pytest.approx(request)
+    assert held.bound_usd == pytest.approx(2.0 + request) and plb.spent_today_usd(state_dir) == held.bound_usd
     with pytest.raises(plb.PaidLaneBudgetExceededError):
         plb.enforce_daily_budget(LANE, state_dir)
 
@@ -92,7 +93,7 @@ def test_two_concurrent_reservations_never_both_fit(state_dir, monkeypatch):
     def attempt(run):
         start.wait()
         try:
-            return _reserve(state_dir, run).run_id  # $3 of $5
+            return _reserve(state_dir, run).run_id  # about $4.3 of $5
         except cost_ledger.BudgetRefused as exc:
             return str(exc).split(":")[0]
 
@@ -137,6 +138,16 @@ def test_a_bad_cost_or_supersede_leaves_the_bound_and_a_settlement_is_final(stat
     _book(state_dir, "late-gap", days_ago=1, cost=None, source=GAP)
     plb.enforce_daily_budget(LANE, state_dir)
     assert plb.spent_today_usd(state_dir) == 0.0
+
+
+@pytest.mark.parametrize("seen, reason", [
+    (None, "budget_cost_unusable"), (0.5, "budget_cost_unusable"),
+    *[(bad, "budget_stream_sum_unusable") for bad in (float("nan"), float("inf"), "9", True)]])
+def test_a_stream_sum_that_is_unusable_or_under_the_bound_keeps_it(state_dir, seen, reason):
+    _open_gate(state_dir)
+    held = _reserve(state_dir)
+    assert probe.settle_probe_budget(held, None, seen).startswith(f"kept_at_bound:{reason}")
+    assert plb.spent_today_usd(state_dir) == held.bound_usd
 
 
 @pytest.mark.parametrize("model, output, window, versions", [
