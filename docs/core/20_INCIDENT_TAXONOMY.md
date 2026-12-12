@@ -33,6 +33,8 @@ This document defines the canonical incident language for FP-B. All supervision,
 
 ## Incident Classes
 
+The tmux and pane wording below mirrors `scripts/lib/incident_taxonomy.py`. The markdown dispatcher that delivered by send-keys was removed in tmux-laag-opruimen C6 and C7; `vnx dispatch` starts headless workers, which have no pane.
+
 ### Process-Level Incidents
 
 #### `process_crash`

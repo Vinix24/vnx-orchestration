@@ -69,7 +69,7 @@ Schema source files: `schemas/quality_intelligence.sql` (base) + imperative addi
 
 ### `~/.vnx-data/state/runtime_coordination.db` (RC)
 
-Holds dispatch lifecycle state. Read by dispatcher, T0 status, terminal coordination.
+Holds dispatch lifecycle state. Read by the dispatch door, T0 status, terminal coordination.
 
 Key tables (full reference: `references/runtime-coordination-schema.md`):
 - **`dispatches`** — every dispatch ever created. `dispatch_id` is the primary identifier across VNX.
@@ -101,12 +101,12 @@ con.execute("ATTACH DATABASE ? AS rc", (f"file:{rc_path}?mode=ro",))
 The canonical flow that VNX governance is built on:
 
 ```
-1. CREATE   T0 writes a dispatch file → .vnx-data/dispatches/pending/<id>/dispatch.json
-2. PROMOTE  operator approval → moves to active/  → row in rc.dispatches (state='queued')
-3. DELIVER  dispatcher delivers to terminal pane → state='claimed' then 'delivering', terminal_leases row leased
+1. CREATE   `vnx dispatch stage` writes .vnx-data/dispatches/pending/<id>/ (instruction.md, dispatch-spec.json)
+2. APPROVE  the staged bundle is the human gate (ADR-006); staging never fires
+3. DELIVER  `vnx dispatch <id>` registers and claims the row, then starts a headless worker in its own worktree
 4. EXECUTE  worker runs; events streamed to .vnx-data/events/T<n>.ndjson
-5. RECEIPT  worker writes receipt → t0_receipts.ndjson (with append_receipt() helper)
-6. ARCHIVE  T0 reviews receipt → moves dispatch to archive/, terminal_leases released
+5. RECEIPT  worker writes a report; the lane collects it, the receipt lands in t0_receipts.ndjson
+6. DECIDE   T0 reads open outcomes and records accept or reject (receipt_query.py decide)
 7. INJECT   subsequent SessionStart pulls intelligence from rc.dispatches + qi.success_patterns into t0_state.json
 ```
 

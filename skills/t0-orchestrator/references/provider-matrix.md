@@ -3,12 +3,14 @@
 ## Policy First
 
 - T0 runtime policy is currently **Claude Opus only**.
-- Provider comparison below is for worker-terminal dispatch planning (mainly T1).
+- Provider comparison below is for headless worker dispatch planning.
 
-## How to Check Active Provider
+## How to Check the Provider of a Dispatch
+
+Workers have no pane and no standing provider: the dispatch spec names it, and the door compiles the lane from it.
 
 ```bash
-jq -r '.T1.provider' .vnx-data/state/panes.json
+vnx dispatch <dispatch-id> --dry-run
 ```
 
 ## Capability Matrix

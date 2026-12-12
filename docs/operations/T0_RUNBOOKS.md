@@ -150,41 +150,17 @@ bash skills/t0-orchestrator/scripts/dispatch_guard.sh
 Liveness and known worktree-topology caveats of `dispatch_guard.sh`:
 `docs/_archive/operations/RUNTIME_LIVENESS.md` §5 (archived 2026-09-27 — the worktree-path defect it recorded was fixed by OI-859, per that section's own update).
 
-### 4.1 Pre-Dispatch Pane Verification
+### 4.1 T0 pane id
 
-Before the first dispatch of any session or after a tmux restart, verify pane IDs match live
-tmux state.
-
-**Pane discovery tiers (in fallback order):**
-
-| Tier | Method | Survives tmux restart |
-|------|--------|-----------------------|
-| 1. Cache | TTL-based fast lookup (5 min) | NO |
-| 2. panes.json | Static file with pane_id field | NO (pane IDs change) |
-| 3. Path-based | `pane_current_path` match | YES — always works |
-| 4. Interactive | Operator manual resolution | NO |
-
-Path-based discovery is the most reliable tier after a crash because `pane_current_path` is
-preserved by tmux when the session is recreated, even though pane IDs change.
-
-**Verification commands:**
+A dispatch needs no pane: `vnx dispatch` starts a headless worker in its own worktree. The one
+job that still needs a pane id is the T0 context rotation, which reads `TMUX_PANE` of the running
+T0 and refuses outside tmux (`scripts/t0_rotate_spawn.sh`). Check it from the T0 session:
 
 ```bash
-# List all panes with their paths to verify terminal presence
-tmux list-panes -a -F "#{pane_id} #{pane_current_path}"
-
-# Check which panes match expected terminal paths
-for T in T0 T1 T2 T3; do
-  tmux list-panes -a -F "#{pane_id} #{pane_current_path}" | \
-    grep "$(pwd)/.claude/terminals/$T" && echo "$T: OK" || echo "$T: MISSING"
-done
+echo "$TMUX_PANE"
 ```
 
-If any terminal pane is missing, escalate before dispatching — do not send a dispatch to a
-stale or unknown pane ID.
-
-If panes.json contains stale IDs, update it manually or delete it and let path-based discovery
-take over on next delivery.
+See [T0 context rotation](T0_CONTEXT_ROTATION.md).
 
 ### 4.2 Dispatch routing
 

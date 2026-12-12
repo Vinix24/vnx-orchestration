@@ -83,3 +83,8 @@ PR references are the recorded associations, not a claim that every linked PR im
 | `impactselectie-in-schaduw` | 2026-11-15 | #2751, #2753, #2760, #2767, #2763, #2773, #2771 | yes — Impact report and backtest expose selection misses while full CI remains authoritative (#2767, #2771, #2773). | F52: `impactselectie-in-schaduw.md` |
 | `kimi-weekmarker-breedte` | 2026-11-15 | #2480 | yes — Wrapped Kimi weekly-limit errors trigger the next review provider instead of stalling (#2480). | F53: `kimi-weekmarker-breedte.md` |
 | `operator-bijsturing-leert` | 2026-11-15 | #2687, #2689, #2697, #2719, #2724, #2731, #2732, #2736, #2739, #2740 | yes — Repeated operator corrections become reviewable proposals; application still needs a decision (goal). | F54: `operator-bijsturing-leert.md` |
+
+
+## Closed after the inventory
+
+- `tmux-laag-opruimen` (2026-12-12): the markdown dispatcher, its daemons and the worker panes are removed. [tmux-laag-opruimen.md](tmux-laag-opruimen.md)

@@ -89,3 +89,5 @@ A note on the F28 gate-enforcement failure (memory `feedback_gate_enforcement_fa
 - Memory: `feedback_never_raw_tmux.md` — no raw tmux send-keys
 - Memory: `feedback_gate_enforcement_failure_f28.md` — gate skipping is unacceptable
 - `.vnx-data/dispatches/pending/`, `.vnx-data/dispatches/active/` — gate's filesystem surfaces
+
+**Amendment (2026-12-12):** the dispatcher daemon and `dispatcher_supervisor.sh` named above were removed in #3430; the human gate is unchanged and `vnx dispatch` starts the worker.

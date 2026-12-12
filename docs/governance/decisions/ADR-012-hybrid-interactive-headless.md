@@ -89,3 +89,5 @@ The tmux-spawn lane that existed between these two states was removed on 2026-09
 - ADR-011 — Manager+worker hierarchy with depth>1 (every worker, in either mode, is a separate-agent-per-task primitive)
 - `CLAUDE.md` (project root) — "Subprocess Adapter Feature Flag" and "Event Streams" sections
 - F32 PR — defaulted T1/T2/T3 to subprocess routing
+
+**Amendment (2026-12-12):** #3393 removed `queue_popup_watcher.sh`, so the popup path is no longer maintained code, and #3430 and #3432 removed the dispatcher and pane delivery that fed `panes.json` for workers.
