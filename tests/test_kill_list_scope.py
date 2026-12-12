@@ -7,6 +7,7 @@ library folder, so no real store, lock or pid directory can be resolved from her
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
+_GUARD = "launchd_receipt_processor_guard.sh"
 
 
 @pytest.fixture()
@@ -38,15 +40,21 @@ def launch():
             proc.kill()
 
 
-def _kill_all(scripts_dir: Path, tmp_path: Path) -> None:
+def _kill_all(scripts_dir: Path, tmp_path: Path, *, loaded_for: str, guard: bool = True) -> None:
+    """Run the kill function for project ``demo``; launchd holds the job of ``loaded_for``."""
     (scripts_dir / "lib").mkdir()
-    for name in ("ops_process_control.sh", "process_lifecycle.sh"):
+    for name in ("ops_process_control.sh", "process_lifecycle.sh", *([_GUARD] if guard else [])):
         shutil.copy(_ROOT / "scripts" / "lib" / name, scripts_dir / "lib" / name)
     (scripts_dir / "lib" / "vnx_paths.sh").write_text("", encoding="utf-8")
     data = tmp_path / "data"
     (data / "logs").mkdir(parents=True)
+    # A fixed snapshot: the launchd state of this machine is never read.
+    snapshot = tmp_path / "launchctl_list.txt"
+    snapshot.write_text(f"PID\tStatus\tLabel\n123\t0\tcom.vnx.receipt-processor.{loaded_for}\n", encoding="utf-8")
     env = {"PATH": os.environ["PATH"], "VNX_DATA_DIR": str(data), "VNX_LOCKS_DIR": str(data / "locks"),
-           "VNX_PIDS_DIR": str(data / "pids"), "SCOPE": str(scripts_dir)}
+           "VNX_PIDS_DIR": str(data / "pids"), "SCOPE": str(scripts_dir),
+           "VNX_PROJECT_ID": "demo", "VNX_LAUNCHD_GUARD_PLATFORM": "Darwin",
+           "VNX_LAUNCHCTL_LIST_CMD": f"cat {snapshot}"}
     ps = subprocess.run(["ps", "-p", str(os.getpid()), "-o", "command="], capture_output=True, text=True)
     assert ps.stdout.strip(), "this test needs a working ps"
     source = (_ROOT / "bin" / "vnx").read_text(encoding="utf-8")
@@ -59,7 +67,12 @@ def _kill_all(scripts_dir: Path, tmp_path: Path) -> None:
     subprocess.run(["bash", str(program)], env=env, check=True, timeout=60)
 
 
-def test_stops_only_what_start_and_resume_start_in_this_scope(launch, tmp_path) -> None:
+@pytest.mark.parametrize(("loaded_for", "guard", "expected"), [
+    pytest.param("demo", True, {"processor"}, id="launchd-holds-it"),
+    pytest.param("demo-2", True, {"processor", "wrapper"}, id="launchd-holds-another-project"),
+    pytest.param("demo-2", False, {"processor"}, id="no-guard-file"),
+])
+def test_stops_only_what_start_and_resume_start_in_this_scope(launch, tmp_path, loaded_for, guard, expected) -> None:
     scope = tmp_path / "project" / "scripts"
     procs = {
         "processor": launch(scope / "receipt_processor.sh"),
@@ -69,8 +82,21 @@ def test_stops_only_what_start_and_resume_start_in_this_scope(launch, tmp_path) 
     }
     time.sleep(0.3)
 
-    _kill_all(scope, tmp_path)
+    _kill_all(scope, tmp_path, loaded_for=loaded_for, guard=guard)
     time.sleep(1)
 
     stopped = {name for name, proc in procs.items() if proc.poll() is not None}
-    assert stopped == {"processor", "wrapper"}
+    assert stopped == expected
+
+
+def test_launchd_does_not_restart_a_wrapper_that_was_stopped() -> None:
+    """Why the wrapper is conditional. When this fails, look at that condition again."""
+    wrapper = (_ROOT / "scripts" / "receipt_processor_supervisor.sh").read_text(encoding="utf-8")
+    trap = re.search(r"^trap '(\w+)' .*\bTERM\b", wrapper, re.M)
+    assert trap, "the wrapper no longer traps TERM"
+    handler = re.search(rf"^{trap.group(1)}\(\) \{{\n(.*?)^\}}\n", wrapper, re.M | re.S)
+    assert handler, f"{trap.group(1)} not found in the wrapper"
+    assert handler.group(1).rstrip().splitlines()[-1].strip() == "exit 0"
+
+    plist = plistlib.loads((_ROOT / "scripts" / "launchd" / "com.vnx.receipt-processor.plist").read_bytes())
+    assert plist["KeepAlive"] == {"SuccessfulExit": False}

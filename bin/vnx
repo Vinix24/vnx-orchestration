@@ -1017,15 +1017,20 @@ vnx_kill_all_orchestration() {
   export VNX_KILL_SCOPE="$scripts_dir"
 
   if declare -F vnx_stop_by_fingerprints >/dev/null 2>&1; then
-    # Only what `vnx start` and `vnx resume` start. A one-shot job is not a session
-    # stop's to kill, and launchd restarts its own jobs. The wrapper has its own
-    # line (the match is a plain substring and "receipt_processor.sh" is not in its
-    # name) and goes first, so it cannot restart the processor.
-    local fp
-    for fp in \
-      "receipt_processor_supervisor.sh" \
-      "receipt_processor.sh" \
-    ; do
+    # Only what `vnx start` and `vnx resume` start; a one-shot job is not a session
+    # stop's to kill. The wrapper goes first, so it cannot restart the processor, but
+    # only when launchd does not hold it: it exits 0 on TERM, launchd restarts it only
+    # after a non-zero exit, and `vnx start` skips its own start while the label is
+    # loaded. No usable guard reads as "launchd may hold it": leave the wrapper alone.
+    local fp guard="$scripts_dir/lib/launchd_receipt_processor_guard.sh"
+    local fingerprints=("receipt_processor.sh")
+    # shellcheck disable=SC1090
+    if [ -f "$guard" ] && source "$guard" \
+      && declare -F _vnx_receipt_processor_launchd_loaded >/dev/null 2>&1 \
+      && ! _vnx_receipt_processor_launchd_loaded; then
+      fingerprints=("receipt_processor_supervisor.sh" "${fingerprints[@]}")
+    fi
+    for fp in "${fingerprints[@]}"; do
       vnx_stop_by_fingerprints "$fp" "$lifecycle_log" "$reason" "$timeout" "$fp" || true
     done
   fi
