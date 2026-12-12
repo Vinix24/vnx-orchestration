@@ -156,6 +156,8 @@ Een saldometing of een lijst generations van een provider is geen uitgave. Die k
 
 Twee gevolgen voor de lezer. De poort leest het grootboek van de winkel van de meegegeven `state_dir` (`<data dir>/events/provider_costs.ndjson`, naast `state/`), niet via de omgevingsresolver: een `VNX_STATE_DIR` die van `<data dir>/state` afwijkt levert dan geen grootboek en dus de receipts — geen gok en geen lager getal. En een `tiebreaker`-regel staat wel in het grootboek maar telt niet mee voor de poort.
 
+**Amendment 2026-12-12 (P3e, OI-3350).** Gate, plan-gate and tiebreaker seats on the claude-harness lanes book the usage their own report's frontmatter carries, so an answered seat no longer leaves an `unavailable` line. A run the door refused before it started counts as a measured zero by its zeros (usage `complete`, five token counts 0, `cost_usd` 0), not by one reason code.
+
 ### 9. Geen centrale DB-tabel
 
 Het grootboek is een NDJSON-bestand per project-store. Komt er ooit een projectie in een database, dan krijgt die `project_id` in de natuurlijke sleutel (ADR-007).

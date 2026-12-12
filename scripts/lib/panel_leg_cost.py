@@ -49,6 +49,7 @@ _FLAT_LOGIN_BILLING: Mapping[str, str] = {"codex": "subscription", "kimi": "subs
 _INPUT_INCLUDES_CACHE = frozenset({"codex"})
 # producer is "<panel>-<stage>-<seat>", and a producer may not contain ':' (split_run_id).
 _UNSAFE_ID_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+_REPORT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,55 @@ def leg_usage_from_report(report_text: object, *, provider: str) -> LegUsage:
     if tokens is None:
         return LegUsage(dict.fromkeys(cost_ledger.TOKEN_FIELDS), reported, NO_USAGE_REASON)
     return LegUsage(tokens, reported, "")
+
+
+def harness_report_token_usage(report_text: object, *, provider: str,
+                               dispatch_id: str) -> Optional[Dict[str, Optional[int]]]:
+    """A claude-harness run's usage from its report's frontmatter, as ``AttemptRun.token_usage``.
+
+    ``None`` — the run books the honest unknown — for any other lane, a report without a
+    readable frontmatter, one whose ``dispatch_id`` is not exactly this run's, and one that
+    counts nothing (the governed report stamps zeros when it measured nothing). Never raises:
+    a booking is not allowed to touch a verdict.
+    """
+    if provider not in harness_run_cost.BILLING_BY_PROVIDER:
+        return None
+    try:
+        frontmatter = _frontmatter(report_text)
+        if frontmatter is None or frontmatter.get("dispatch_id") != dispatch_id:
+            return None
+        tokens = _reported_tokens(frontmatter, provider)
+    except Exception as exc:  # vnx-silent-except: an unreadable report books unknown, never fails the run
+        logger.warning("panel_leg_cost: usage of report %s unreadable (%s): %s",
+                       dispatch_id, type(exc).__name__, exc)
+        return None
+    if tokens is None or not any(tokens.values()):
+        return None
+    return {
+        "input_tokens": tokens["input_uncached"], "output_tokens": tokens["output"],
+        "cache_read_tokens": tokens["cache_hit"], "cache_creation_tokens": tokens["cache_write_5m"],
+    }
+
+
+def stored_report_token_usage(data_dir: Path, *, provider: str,
+                              dispatch_id: object) -> Optional[Dict[str, Optional[int]]]:
+    """:func:`harness_report_token_usage` of ``<data_dir>/unified_reports/<dispatch_id>.md``.
+
+    ``dispatch_id`` must be a bare file name, and the resolved report must still lie in that
+    directory. A missing or unreadable report is ``None``.
+    """
+    if not isinstance(dispatch_id, str) or not _REPORT_ID.fullmatch(dispatch_id):
+        return None
+    try:
+        reports = (Path(data_dir) / "unified_reports").resolve()
+        path = (reports / f"{dispatch_id}.md").resolve()
+        if path.parent != reports or not path.is_file():
+            return None
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, RuntimeError) as exc:
+        logger.warning("panel_leg_cost: report %s unreadable (%s): %s", dispatch_id, type(exc).__name__, exc)
+        return None
+    return harness_report_token_usage(text, provider=provider, dispatch_id=dispatch_id)
 
 
 def already_booked_run_ids(receipts: Optional[Sequence[Mapping[str, Any]]]) -> List[str]:

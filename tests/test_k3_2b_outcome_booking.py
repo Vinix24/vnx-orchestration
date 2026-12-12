@@ -383,3 +383,101 @@ def test_cost_ledger_and_gate_status_give_the_same_answer_on_every_id(value):
         return
     assert accepted is True
     assert run_id == f"vnx-dev:{GATE}:{value}:1"
+
+
+# ---------------------------------------------------------------------------
+# P3e: the usage the run's own report carries (OI-3350)
+# ---------------------------------------------------------------------------
+
+USAGE_YAML = "token_usage:\n  input: 5737\n  output: 2077\n  cache_read: 16256\n"
+HARNESS_GATES = [(GATE, PROVIDER, MODEL), ("glm_gate", "glm-harness", "glm-5.2")]
+
+
+def _write_report(store, dispatch_id: str, text: str) -> None:
+    reports = store["data_dir"] / "unified_reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / f"{dispatch_id}.md").write_text(text, encoding="utf-8")
+
+
+def _report(dispatch_id: str, usage: str = USAGE_YAML) -> str:
+    return f"---\ndispatch_id: {dispatch_id}\n{usage}---\n\nbody\n"
+
+
+@pytest.mark.parametrize("gate,provider,model", HARNESS_GATES)
+def test_a_gate_run_books_the_usage_its_report_carries(store, gate, provider, model):
+    dispatch = f"{gate}-pr{PR}-1"
+    _write_report(store, dispatch, _report(dispatch))
+
+    _commit(store, _timeout(gate=gate, provider=provider, model=model, dispatch=dispatch))
+
+    [line] = _lines(store)
+    assert line["tokens"]["input_uncached"] == 5737
+    assert line["tokens"]["cache_hit"] == 16256
+    assert line["tokens"]["output"] == 2077
+    assert not line["cost_source"].startswith("unavailable:"), line["cost_source"]
+    assert line["cost_usd"] > 0
+
+
+@pytest.mark.parametrize("text", [
+    _report("some-other-dispatch"),
+    f"---\n{USAGE_YAML}---\n",
+    "no frontmatter\n" + USAGE_YAML,
+    "---\ndispatch_id: deepseek-gate-pr4242-1\n---\n\n" + USAGE_YAML,
+    _report("deepseek-gate-pr4242-1", "token_usage:\n  input: 0\n  output: 0\n  cache_read: 0\n"),
+    _report("deepseek-gate-pr4242-1", USAGE_YAML + "token_usage_measured: false\n"),
+    _report("deepseek-gate-pr4242-1", "token_usage: nonsense\n"),
+    _report("deepseek-gate-pr4242-1", "at: 2026-13-45\n" + USAGE_YAML),
+    "---\n: [unbalanced\n---\n",
+    b"\xff\xfe not utf-8",
+    None,
+], ids=["foreign-id", "no-id", "no-frontmatter", "body-only", "all-zero", "unmeasured",
+        "malformed-usage", "bad-date", "bad-yaml", "undecodable", "no-report"])
+def test_a_report_without_usable_usage_books_the_unknown_line(store, text):
+    record = _timeout()
+    if isinstance(text, bytes):
+        _write_report(store, record["dispatch_id"], "")
+        (store["data_dir"] / "unified_reports" / f"{record['dispatch_id']}.md").write_bytes(text)
+    elif text is not None:
+        _write_report(store, record["dispatch_id"], text)
+
+    stored, written = _commit(store, record)
+
+    assert written is True and stored["status"] == "unavailable"
+    [line] = _lines(store)
+    assert set(line["tokens"].values()) == {None}
+    assert line["cost_source"].startswith("unavailable:")
+
+
+@pytest.mark.parametrize("dispatch", ["../outside", "", "link"])
+def test_a_dispatch_id_never_reaches_outside_the_reports_dir(store, dispatch):
+    _write_report(store, "placeholder", "")
+    outside = store["data_dir"] / "outside.md"
+    outside.write_text(_report(dispatch or "x"), encoding="utf-8")
+    if dispatch == "link":
+        (store["data_dir"] / "unified_reports" / "link.md").symlink_to(outside)
+
+    _commit(store, _timeout(dispatch=dispatch))
+
+    [line] = _lines(store)
+    assert set(line["tokens"].values()) == {None}
+
+
+def test_one_gate_seat_run_counts_once_beside_its_old_cost_event(store):
+    record = _timeout()
+    _write_report(store, record["dispatch_id"], _report(record["dispatch_id"]))
+    provider_costs.emit_provider_cost(
+        PROVIDER, MODEL, 5737, 2077, 0.01, dispatch_id=record["dispatch_id"],
+        project_id=store["project"],
+    )
+    store["ledger"].parent.mkdir(parents=True, exist_ok=True)
+    legacy = provider_costs.caller_costs_path(store["project"])
+    if legacy != store["ledger"]:
+        with store["ledger"].open("a", encoding="utf-8") as handle:
+            handle.write(legacy.read_text(encoding="utf-8"))
+
+    _commit(store, record)
+    _commit(store, record)
+
+    totals = cost_ledger.aggregate_runs(store["ledger"])
+    assert len(totals.runs) == 1
+    assert totals.legacy_lines == 1

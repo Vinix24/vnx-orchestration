@@ -200,11 +200,39 @@ class TestTheWindow:
         assert gate.passed is False
         assert gate.offenders == (meetpoort.Offender("kimi", "unavailable:no_transcript", 1),)
 
-    def test_a_refused_spawn_is_a_measured_zero_and_not_an_offender(self, ledger):
+    @pytest.mark.parametrize("reason", ["spawn_refused", "paid_lane_daily_budget_exceeded", "delivery_refused"])
+    def test_a_refused_run_is_a_measured_zero_and_not_an_offender(self, ledger, reason):
         _rolled_out(ledger)
-        _book(ledger, _run(f"{PROJECT}:dispatch:refused:1", TODAY - timedelta(days=4),
-                           cost_usd=None, cost_source="unavailable:spawn_refused"))
+        _book(ledger, _run(f"{PROJECT}:dispatch:priced:1", TODAY - timedelta(days=1), role="plan_gate"))
+        _book(ledger, _run(f"{PROJECT}:dispatch:x:1", TODAY - timedelta(days=1), **{"tokens": _tokens()},
+                           cost_usd=0.0, cost_source=f"unavailable:{reason}"))
         assert meetpoort.evaluate(ledger, TODAY).passed is True
+
+    @pytest.mark.parametrize("overrides", [
+        {"tokens": dict.fromkeys(_ZERO), "usage_completeness": "unknown:no_usage_fields", "cost_usd": None},
+        {"tokens": _tokens(), "cost_usd": None},
+        {"tokens": _tokens(output=1), "cost_usd": 0.0},
+        {"tokens": {**_tokens(), "output": None}, "usage_completeness": "partial:output", "cost_usd": 0.0},
+    ], ids=["null-tokens", "no-cost", "one-token", "one-unknown"])
+    def test_a_line_that_is_not_all_measured_zeros_keeps_offending(self, ledger, overrides):
+        _rolled_out(ledger)
+        fields = {"cost_source": "unavailable:no_usage_fields", **overrides}
+        _book(ledger, _run(f"{PROJECT}:dispatch:x:1", TODAY - timedelta(days=1), **fields))
+        assert meetpoort.evaluate(ledger, TODAY).passed is False
+
+    @pytest.mark.parametrize("field,value", [
+        ("tokens", None), ("tokens", {}), ("tokens", "0"), ("cost_usd", None), ("cost_usd", "0"),
+        ("cost_usd", False), ("usage_completeness", None), ("usage_completeness", "full"),
+    ])
+    def test_a_missing_or_malformed_field_keeps_offending(self, field, value):
+        record = {
+            "billing": "metered", "cost_source": "unavailable:x", "occurred_from": f"{LONG_AGO}T07:00:00Z",
+            "usage_completeness": "complete", "tokens": _tokens(), "cost_usd": 0.0,
+        }
+        window = (LONG_AGO.isoformat(), LONG_AGO.isoformat())
+        assert meetpoort._offends(record, window) is False
+        assert meetpoort._offends({**record, field: value}, window) is True
+        assert meetpoort._offends({k: v for k, v in record.items() if k != field}, window) is True
 
     def test_a_subscription_line_without_a_price_is_no_offender(self, ledger):
         """The window is about metered money; a subscription run books 0 at the margin."""

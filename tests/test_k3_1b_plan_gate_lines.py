@@ -220,3 +220,70 @@ def test_a_refused_booking_leaves_the_verdict_unchanged_and_warns(
         if record.levelno >= logging.WARNING and "ledger says no" in record.getMessage()
     ]
     assert len(warnings) == 1, [record.getMessage() for record in caplog.records]
+
+
+# ---------------------------------------------------------------------------
+# P3e: the usage the report carries (OI-3350)
+# ---------------------------------------------------------------------------
+
+ONE_SEAT = TWO_SEATS[:1]
+
+
+def _with_usage(body: str, report_id: str) -> str:
+    return (
+        f"---\ndispatch_id: {report_id}\ntoken_usage:\n  input: 5737\n  output: 2077\n"
+        f"  cache_read: 16256\n---\n\n{body}"
+    )
+
+
+def _usage_dispatcher(inner, report_id=None):
+    def _dispatch(provider, model_arg, instruction, dispatch_id):
+        return _with_usage(inner(provider, model_arg, instruction, dispatch_id), report_id or dispatch_id)
+
+    return _dispatch
+
+
+def _assert_priced(line):
+    assert line["tokens"]["input_uncached"] == 5737
+    assert line["tokens"]["cache_hit"] == 16256
+    assert line["tokens"]["output"] == 2077
+    assert not line["cost_source"].startswith("unavailable:"), line["cost_source"]
+
+
+def test_a_plan_gate_seat_books_the_usage_of_its_report(tmp_path):
+    _run_panel(tmp_path, dispatcher=_usage_dispatcher(_panel_dispatcher()), panel=ONE_SEAT)
+
+    [line] = _ledger_lines(tmp_path)
+    _assert_priced(line)
+
+
+def test_a_tiebreaker_books_the_usage_of_its_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(pgt, "resolve_tiebreaker_model", lambda config=None: DEEPSEEK_TIEBREAKER)
+
+    _run_tiebreaker(tmp_path, dispatcher=_usage_dispatcher(_tiebreaker_dispatcher()))
+
+    [line] = _ledger_lines(tmp_path)
+    _assert_priced(line)
+
+
+def test_the_review_cap_tiebreaker_books_the_usage_of_its_report(tmp_path, monkeypatch):
+    import review_cap_tiebreaker as cap
+
+    monkeypatch.setattr(cap, "resolve_model", lambda config=None: DEEPSEEK_TIEBREAKER)
+    monkeypatch.setattr(cap, "parse_answer", lambda report, allowed: None)
+
+    data_dir = tmp_path / ".vnx-data" / "tenant-b"
+    cap.ask("q", ["a"], dispatcher=_usage_dispatcher(_panel_dispatcher()), data_dir=str(data_dir))
+
+    [line] = _ledger_lines(data_dir)
+    _assert_priced(line)
+
+
+def test_a_seat_report_of_another_dispatch_books_the_unknown_line(tmp_path):
+    _run_panel(
+        tmp_path, dispatcher=_usage_dispatcher(_panel_dispatcher(), report_id="other"), panel=ONE_SEAT,
+    )
+
+    [line] = _ledger_lines(tmp_path)
+    assert set(line["tokens"].values()) == {None}
+    assert line["cost_source"].startswith("unavailable:")

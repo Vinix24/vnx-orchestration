@@ -574,6 +574,7 @@ def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Pat
         return
     import provider_costs  # noqa: PLC0415 — sibling module
     import harness_run_cost  # noqa: PLC0415 — sibling module
+    import panel_leg_cost  # noqa: PLC0415 — sibling module
 
     provider, model = identity
     started, ended = _attempt_window(record)
@@ -581,6 +582,9 @@ def _book_gate_attempt(*, gate: str, record: Mapping[str, Any], result_path: Pat
         harness_run_cost.AttemptRun(
             provider=provider, model=model, execution_id=execution_id,
             started=started, ended=ended,
+            **{"token_usage": panel_leg_cost.stored_report_token_usage(
+                state_dir.parent, provider=provider, dispatch_id=record.get("dispatch_id"),
+            )},
         ),
         project_id=harness_run_cost.ledger_project_id(state_dir),
         producer=gate, ref=_attempt_ref(record, pr_ref), role=harness_run_cost.GATE_ROLE,

@@ -257,7 +257,7 @@ def ask(
     pgt._book_tiebreaker_attempt(
         provider, model_key, execution_id=execution_id, dispatch_id=did, started=started,
         ended=datetime.now(timezone.utc), error=dispatch_exc,
-        data_dir=data_dir, producer="review_cap_tiebreaker",
+        data_dir=data_dir, producer="review_cap_tiebreaker", report_text=report,
     )
     if dispatch_exc is not None:
         raise TiebreakerNoAnswerError(
