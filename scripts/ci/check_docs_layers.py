@@ -28,6 +28,8 @@ LAYER_RULES = (
     ("Verhaal", (
         "docs/manifesto/*.md",  # Regel 4 row 3: narrative.
         "docs/applications/coding-agents.md", "docs/applications/finance.md",  # Regel 4 row 3.
+        # Maturity status per feature, moved out of the README on 2026-11-22.
+        "docs/MATURITY.md",
     )),
     ("A", ("docs/core/00_VNX_ARCHITECTURE.md",)),  # Regel 4 row 4: architecture.
     ("C", ("docs/EXIT_CODES.md", "docs/SCRIPTS_INDEX.md")),  # Regel 4 row 5: commands.

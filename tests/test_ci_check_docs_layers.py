@@ -188,3 +188,9 @@ def test_root_resolution_failure_is_visible(tmp_path, monkeypatch):
     monkeypatch.delenv("VNX_CANONICAL_ROOT", raising=False)
     result = _run(tmp_path, "--report")
     assert result.returncode == 2 and "Cannot resolve project root" in result.stderr
+
+
+def test_maturity_is_narrative_and_its_neighbours_stay_unassigned():
+    assert mod.classify_document("docs/MATURITY.md", "# Maturity\n") == "Verhaal"
+    for path in ("docs/unknown.md", "docs/MATURITY_OLD.md", "docs/nested/MATURITY.md"):
+        assert mod.classify_document(path, "# Title\n") == "no category", path
