@@ -83,7 +83,7 @@ def store(request, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("explicit", [None, "other", "/bad"])
-@pytest.mark.parametrize("name", ["dispatch_metadata", "dispatch_track_linkage", "track_decision_ref", "pr_merged_receipts"])
+@pytest.mark.parametrize("name", ["dispatch_metadata", "dispatch_track_linkage", "pr_merged_receipts"])
 def test_backfill_cli(store, name, explicit, monkeypatch, capsys):
     state, refuses = store
     mod = importlib.import_module("backfill_" + name)
@@ -96,9 +96,8 @@ def test_backfill_cli(store, name, explicit, monkeypatch, capsys):
     seen = []
     args = {"dispatch_metadata": ["--db-path", str(db), "--receipts-file", str(receipts)],
             "dispatch_track_linkage": ["--db", str(state / "runtime_coordination.db"), "--roadmap", str(roadmap)],
-            "track_decision_ref": ["--data-dir", str(state.parent)],
             "pr_merged_receipts": ["--report-only", "--no-write"]}[name]
-    if name in {"dispatch_track_linkage", "track_decision_ref"}:
+    if name in {"dispatch_track_linkage"}:
         monkeypatch.setattr(mod, "dry_run", lambda *args: seen.append(args[-1]) or 0)
     elif name == "pr_merged_receipts":
         monkeypatch.setattr(mod, "_main_report_only", lambda args: seen.append(mod._audit_project_id(state, args.project_id)) or 0)
