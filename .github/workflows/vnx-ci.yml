@@ -314,7 +314,7 @@ jobs:
             -p no:cacheprovider \
             --basetemp=/tmp/vnx_pytest_safe
 
-      - name: Docs stale reference guard
+      - name: Docs stale path and link guard
         run: |
           set -euo pipefail
           # Fail CI when a living doc names a repo path, link target or Python
