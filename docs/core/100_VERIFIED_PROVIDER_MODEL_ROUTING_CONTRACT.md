@@ -18,6 +18,12 @@ on provider strings (`claude`, `codex`, `kimi`, `glm-harness`, `deepseek-harness
 see `docs/core/DISPATCH_RULES.md`. The `claude_code`/`codex_cli`/`gemini_cli` provider vocabulary
 below belongs to the legacy header path, not the door.
 
+**Old design**: the delivery steps below (the interactive tmux row in 4.3, the `panes.json` provider
+fallback in 6.1, the pane capture in 5.2 and every "dispatcher" action) ran in the markdown dispatcher
+and its shell libraries, removed in tmux-laag-opruimen C6 and C7. Today `vnx dispatch` starts a
+headless worker in its own worktree, with the provider and model taken from the dispatch spec
+(`scripts/lib/dispatch_plan.py`, `compile_plan`).
+
 ---
 
 ## 1. Why This Exists

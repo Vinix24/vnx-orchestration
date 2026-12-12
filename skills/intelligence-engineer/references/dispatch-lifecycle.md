@@ -6,84 +6,61 @@ How a dispatch flows through VNX from creation to intelligence injection back in
 
 ```
 ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐
-│ 1.CREATE │ → │ 2.PROMOTE│ → │ 3.DELIVER│ → │ 4.EXECUTE│
+│ 1.CREATE │ → │ 2.APPROVE│ → │ 3.DELIVER│ → │ 4.EXECUTE│
 └──────────┘   └──────────┘   └──────────┘   └─────┬────┘
                                                     │
                                                     ▼
    ┌──────────┐   ┌──────────┐   ┌──────────┐
-   │ 7.INJECT │ ← │ 6.ARCHIVE│ ← │ 5.RECEIPT│
+   │ 7.INJECT │ ← │ 6.DECIDE │ ← │ 5.RECEIPT│
    └──────────┘   └──────────┘   └──────────┘
 ```
 
 ## Stage details
 
-### 1. CREATE (T0 writes dispatch file)
+### 1. CREATE (T0 stages a bundle)
 
-T0 writes a JSON dispatch to `.vnx-data/dispatches/pending/<dispatch-id>/dispatch.json`. Contains: target terminal, role, priority, instructions, deps.
-
-**Persists to:**
-- `.vnx-data/dispatches/pending/<id>/dispatch.json` (filesystem)
-- Nothing in RC yet
-
-**Code:** T0 manager-block dispatch via `subprocess_dispatch.py` or staging promote.
-
-### 2. PROMOTE (operator approval gate)
-
-Operator (or autonomous T0 in approved mode) moves the dispatch from `pending/` to `active/`. Before this, the dispatch is just a draft.
+`vnx dispatch stage ...` writes the bundle and never fires.
 
 **Persists to:**
-- File moved to `.vnx-data/dispatches/active/<id>/`
-- Row inserted into `rc.dispatches` (state='queued')
-- `coordination_event` row: `event_type='dispatch_created'`
+- `.vnx-data/dispatches/pending/<dispatch-id>/instruction.md` and `dispatch-spec.json`
 
-**Code:** `pr_queue_manager.py promote <id>` or auto-promote via dispatch_register.
+**Code:** `scripts/lib/dispatch_bridge.py` (`stage_spec_bundle`).
 
-### 3. DELIVER (dispatcher → terminal pane)
+### 2. APPROVE (human gate)
 
-Dispatcher daemon picks up active dispatches, finds an idle terminal lease, delivers via subprocess (T1/T2/T3) or tmux send-keys (legacy).
+The staged bundle is the gate (ADR-006). `vnx dispatch <dispatch-id> --dry-run` prints the compiled plan and permit and spawns nothing.
+
+### 3. DELIVER (the door starts a worker)
+
+`vnx dispatch <dispatch-id>` compiles the lane, registers and claims the dispatch row, and starts a headless worker in its own worktree. No daemon scans `pending/` and no pane receives anything.
 
 **Persists to:**
-- `terminal_leases` row updated: `state='leased', dispatch_id=<id>, leased_at=<now>`
-- `dispatch_attempts` row inserted: `attempt_number=1, started_at=<now>`
-- `rc.dispatches.state` → 'claimed' then 'delivering'
-- `coordination_event`: `event_type='lease_acquired'`
+- `rc.dispatches` row (registered, then `claimed`) and a `dispatch_attempts` row
 
-**Code:** `scripts/lib/dispatcher.py`, `scripts/lib/subprocess_adapter.py`.
+**Code:** `scripts/lib/dispatch_cli.py` (`run_dispatch`), `scripts/lib/dispatch_plan.py` (`compile_plan`).
 
 ### 4. EXECUTE (worker runs)
 
-Worker (Claude in subprocess pane or interactive tmux) executes the dispatch instructions. Streams events to `.vnx-data/events/T<n>.ndjson` (live ring buffer).
+The headless worker executes the instruction in its worktree. The event stream is written under `.vnx-data/events/` and archived per dispatch.
 
-**Persists to:**
-- `events/T<n>.ndjson` (live; truncated post-dispatch, archived to `events/archive/<terminal>/<dispatch_id>.ndjson`)
-- `rc.dispatches.state` → 'running'
+**Code:** `scripts/lib/dispatch_envelope.py`.
 
-**Code:** worker process (Claude); `subprocess_dispatch.py` shepherds.
+### 5. RECEIPT (report, then receipt)
 
-### 5. RECEIPT (worker writes outcome)
-
-Worker writes a structured receipt indicating: status (success/failure), what was done, evidence, follow-ups.
+The worker writes a report. The lane collects it, and the receipt processor, kept alive by launchd, turns reports into receipts.
 
 **Persists to:**
 - `.vnx-data/state/t0_receipts.ndjson` (atomic append via `fcntl.flock`)
-- `coordination_event`: `event_type='receipt_received'`
 
 Receipt format spec: `docs/core/40_RECEIPT_CONTRACT.md`.
 
-**Code:** `scripts/append_receipt.py`, called by worker.
+**Code:** `scripts/receipt_processor.sh`, `scripts/append_receipt.py`.
 
-### 6. ARCHIVE (T0 reviews receipt, releases lease)
+### 6. DECIDE (T0 closes the outcome)
 
-T0 reads receipt, verifies, decides next action (close/retry/escalate). Lease released, dispatch moved to archive/.
+T0 reads the dispatches it still has to decide on and records a decision for each (`docs/core/DISPATCH_RULES.md` §13).
 
-**Persists to:**
-- File moved to `.vnx-data/dispatches/archive/<id>/`
-- `terminal_leases` row updated: `state='idle', dispatch_id=NULL, released_at=<now>`
-- `rc.dispatches.state` → 'archived' (or 'failed', 'escalated')
-- `dispatch_attempts.ended_at = <now>, outcome=...`
-- `coordination_event`: `event_type='dispatch_closed'`
-
-**Code:** T0 orchestration (this skill), `pr_queue_manager.py complete <id>`.
+**Code:** `scripts/receipt_query.py` (`open-outcomes`, `decide`); `scripts/check_active_drain.py` drains decided dispatches out of `active/`.
 
 ### 7. INJECT (intelligence flows back)
 
@@ -106,7 +83,7 @@ T0 then reads `t0_state.json` automatically as the SessionStart context.
 
 | Artifact | Retention |
 |---|---|
-| `dispatches/pending/` | until promoted or operator-pruned |
+| `dispatches/pending/` | until fired or operator-pruned |
 | `dispatches/active/` | until completed |
 | `dispatches/archive/` | 90 days, then operator decision |
 | `rc.dispatches` rows | indefinite (operator may prune for disk) |

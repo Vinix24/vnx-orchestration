@@ -21,8 +21,7 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 
 **Core Orchestration**:
 - `launchd/*.plist` - launchd jobs; the `KeepAlive` ones keep the daemons running
-- `receipt_processor.sh` - Receipt validation and delivery
-- `receipt_notifier.sh` - Receipt delivery to terminals
+- `receipt_processor.sh` - Turns worker reports into receipts
 
 **Intelligence Layer**:
 - `gather_intelligence.py` - Main intelligence aggregation (50K token cache)
@@ -34,7 +33,6 @@ You are the guardian and architect of the VNX orchestration infrastructure. Your
 **Quality & Monitoring**:
 - `code_quality_scanner.py` - Quality pattern detection
 - `quality_dashboard_integration.py` - Dashboard data provider
-- `heartbeat_ack_monitor.py` - Terminal heartbeat monitoring
 - `verify_completion.py` - Task completion validation
 
 **State Management**:
@@ -54,9 +52,8 @@ T0 → vnx dispatch (door) → Lane → Worker
 
 ### File Formats & Locations
 
-**Dispatches** (`.claude/vnx-system/queue/`):
-- Format: `YYYYMMDD-HHMMSS-descriptor-track.md`
-- Structure: Manager Block V2 with skills
+**Dispatches** (`$VNX_DATA_DIR/dispatches/pending/<dispatch-id>/`):
+- Format: `instruction.md` plus `dispatch-spec.json`
 - Processing: the dispatch door (`vnx dispatch`) runs a worker through a lane
 
 **Receipts** (`.claude/vnx-system/state/`):
@@ -93,10 +90,10 @@ T0 → vnx dispatch (door) → Lane → Worker
 **Token Budget**: 50K max for cached intelligence
 **Your Role**: Optimize queries, add pattern detection
 
-### 4. VNX Supervisor (Health Monitor)
-**Purpose**: Singleton enforcement and process health
-**Logic**: Check running processes, prevent duplicates, restart failures
-**Your Role**: Improve health checks, add auto-recovery
+### 4. launchd jobs (Health)
+**Purpose**: Keep the daemons running (`scripts/launchd/*.plist`, register in `scripts/lib/daemon_register.py`)
+**Logic**: launchd restarts a `KeepAlive` job after a non-zero exit; the process supervisor is removed
+**Your Role**: Keep the plists and the register in step
 
 ## Documentation Responsibilities
 
@@ -109,7 +106,7 @@ T0 → vnx dispatch (door) → Lane → Worker
 
 **Operations**:
 - `operations/01_PROCESS_MANAGEMENT.md` - Start/stop procedures
-- `operations/02_HEALTH_MONITORING.md` - Supervisor and heartbeat
+- `operations/02_HEALTH_MONITORING.md` - launchd jobs and liveness
 - `operations/03_TROUBLESHOOTING.md` - Common issues and fixes
 
 **Intelligence**:
@@ -225,9 +222,9 @@ ps aux | grep receipt_processor # Process check
 
 Monitor these metrics:
 - **Token Usage**: Intelligence cache should stay <50K
-- **Dispatch Latency**: Queue → terminal <5 seconds
+- **Dispatch Latency**: `vnx dispatch` → worker start
 - **Receipt Processing**: <1 second validation
-- **Process Uptime**: Supervisor should prevent failures
+- **Process Uptime**: launchd restarts a failed daemon
 - **Documentation Coverage**: All processes documented
 
 ## Remember

@@ -46,13 +46,13 @@ VNX runtime state is the source of truth for:
 
 | Data | File | Notes |
 |---|---|---|
-| Terminal-to-pane mapping | `panes.json` | Which tmux pane runs which terminal. |
+| Terminal-to-pane mapping | `panes.json` | The tmux pane of T0, written by `scripts/commands/start.sh`. No worker panes exist. |
 | Session profile | `session_profile.json` | Full T0/T1/T2/T3 layout declaration. |
 | Context pressure | `context_window_T{n}.json` | Per-terminal context usage tracking. |
 | Rotation latch | `rotation_latch_T{n}` | Prevents double-rotation. |
 | Dispatch state | `dispatches/` | Active dispatch lifecycle. |
 
-**Invariant SOT-4**: VNX runtime state describes the current operational environment (which pane is which terminal, what dispatch is active). It does not describe conversation history. Conversation history lives in the Claude Code index.
+**Invariant SOT-4**: VNX runtime state describes the current operational environment (which pane T0 runs in, what dispatch is active). It does not describe conversation history. Conversation history lives in the Claude Code index.
 
 **Invariant SOT-5**: The session profile declares terminal identity (T0/T1/T2/T3), not conversation identity. A terminal may host many conversations over its lifetime.
 
@@ -201,7 +201,7 @@ The following are explicitly out of scope for this feature. Any PR that drifts i
 | **Conversation editing** | VNX does not modify, delete, or annotate conversations in the Claude Code index. Read-only access only (SOT-invariant). |
 | **Automatic resume on crash** | VNX may detect that a session ended unexpectedly but must not auto-resume without operator confirmation. The operator decides when to resume. |
 | **tmux session management** | tmux attach/detach and terminal navigation are an orthogonal concern. Conversation resume handles conversation selection. They compose but do not merge. |
-| **Real-time conversation monitoring** | Watching live message streams is an observability feature (smart tap), not a resume feature. |
+| **Real-time conversation monitoring** | Watching live message streams is an observability feature, not a resume feature (the smart tap pane daemon that did it was removed in tmux-laag-opruimen C2). |
 
 ---
 
@@ -223,7 +223,7 @@ The following are explicitly out of scope for this feature. Any PR that drifts i
 | Context rotation (hooks) | Produces rotation chain data consumed by §5 |
 | Dispatch broker | Dispatch-ID is the chain key per §5.1 |
 | Session profile | Terminal identity per LINK-2, but not conversation identity per SOT-5 |
-| Smart tap | Orthogonal — monitors live sessions, not historical resume |
+| Smart tap (removed in tmux-laag-opruimen C2) | Not applicable |
 
 ---
 

@@ -500,3 +500,5 @@ Readers of `verification{}` ignore keys they do not know, the same additive rule
 - Branch `feat/receipt-mailbox-delivery` (commits `54089155`, `24f71d22`, parked 2026-06-21) — the pull-model prototype this ADR absorbs (§5.1), not resurrects
 - PR #1178 (`fix(oi654)`, merged 2026-07-16) — the push-delivery hardening this ADR's pull model supersedes as the end state (§5.3)
 - Memory `report-contract-invalid-is-dead-benchmark-noise`, `roadmap-1.0.1-governance-delivery` — the two prior findings this ADR is grounded in and explicitly does not re-litigate
+
+**Amendment (2026-12-12):** #3112 removed the pane-paste path and the `VNX_RECEIPT_T0_PUSH` transition hatch; T0 only pulls.

@@ -9,7 +9,7 @@
 
 This document is the single source of truth for terminal dispatch exclusivity. All downstream PRs (PR-1 through PR-3) implement against this contract. Any component that checks terminal availability, acquires a lease, or delivers a dispatch must conform to the rules defined here.
 
-> The markdown dispatcher this contract names was removed in tmux-laag-opruimen C6, and its shell libraries (`rc_check_terminal`, `terminal_lock_allows_dispatch`) in C7. "The dispatcher" below means that removed script; the line numbers are from 2026-04-01.
+> The markdown dispatcher this contract names was removed in tmux-laag-opruimen C6, and its shell libraries (`rc_check_terminal`, `terminal_lock_allows_dispatch`) in C7. "The dispatcher" below means that removed script; the line numbers are from 2026-04-01. No loop re-reads `pending/` today: `vnx dispatch` runs one staged bundle at a time and starts a headless worker in its own worktree (`scripts/lib/dispatch_cli.py`, `run_dispatch`), so the defer and requeue behaviour below is the old design.
 
 ---
 

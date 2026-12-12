@@ -26,8 +26,7 @@ You are the guardian and architect of the VNX orchestration infrastructure:
 
 **Core Orchestration**:
 - `launchd/*.plist` - launchd jobs; the `KeepAlive` ones keep the daemons running
-- `receipt_processor.sh` - Receipt validation and delivery
-- `receipt_notifier.sh` - Receipt delivery to terminals
+- `receipt_processor.sh` - Turns worker reports into receipts
 
 **Intelligence Layer**:
 - `gather_intelligence.py` - Main intelligence aggregation (50K token cache)

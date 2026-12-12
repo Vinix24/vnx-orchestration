@@ -46,7 +46,7 @@ their evidence. The door compiles the provider into a lane
 (`scripts/lib/dispatch_cli.py` (`_run_lane`)).
 
 ### Core Principles
-- **File-Based Communication**: NDJSON receipts + Markdown dispatches
+- **File-Based Communication**: NDJSON receipts + staged dispatch bundles
 - **Deliverable-Based Governance**: T0 is sole authority for declaring work done; workers attach evidence, receipt processor tracks but does not close
 - **Native Skill Architecture**: skills invoke natively (`/skill-name` in Claude Code, `$skill-name` in Codex, `@skill-name` in Gemini) instead of a compiled prompt template
 - **Multi-Provider Dispatch**: every provider runs as a CLI subprocess, never an imported SDK (`no-anthropic-sdk` in `scripts/lib/providers/provider_constraints.yaml`); full lane map, takeover chain and the `vnx providers` switch in `docs/core/PROVIDER_LANES.md` (the operator's switch per provider family is enforced in every launch function; reference `docs/core/PROVIDER_SWITCH.md`, decision ADR-044)
@@ -97,7 +97,7 @@ tracks DB is the plan source (ADR-047) (`scripts/commands/new_worktree.sh`).
 │         ▼   ▼                  ▼                                 │
 │  ┌──────────────────────────────────────┐                       │
 │  │        FILE-BASED MESSAGE BUS        │                       │
-│  │  • Dispatches: .md (.vnx-data/)      │                       │
+│  │  • Dispatch bundles (.vnx-data/)     │                       │
 │  │  • Receipts: .ndjson (state/)        │                       │
 │  │  • Reports: .md (unified_reports/)   │                       │
 │  │  • Quality: sidecar + advisory       │                       │
@@ -107,11 +107,9 @@ tracks DB is the plan source (ADR-047) (`scripts/commands/new_worktree.sh`).
 │  ┌──────────────────────────────────────┐                       │
 │  │     ORCHESTRATION PROCESSES          │                       │
 │  │  • Single-entry dispatch door        │                       │
-│  │  • Receipt Processor (delivery)      │                       │
+│  │  • Receipt Processor (launchd)       │                       │
 │  │  • T0 Brief Generator (Snapshot)     │                       │
 │  │  • Quality Advisory (File analysis)  │                       │
-│  │  • Supervisor (Health monitoring)    │                       │
-│  │  • Queue Popup Watcher (Dispatch UI) │                       │
 │  │  • Nightly Intel Pipeline (04:00)    │                       │
 │  └──────────────────────────────────────┘                       │
 │                                                                  │
@@ -192,8 +190,11 @@ terminal, in priority order):
 ### 1. Dispatch door (`scripts/lib/dispatch_cli.py`)
 
 Every dispatch goes through the single-entry door, see *Staging Workflow* below.
-The markdown dispatcher that scanned `dispatches/pending/*.md` was removed in
-tmux-laag-opruimen C6: a markdown file placed there by hand is picked up by nothing.
+`vnx dispatch <id>` starts a headless worker in its own worktree; the lane collects
+the report, and the receipt processor under launchd writes the receipt. The markdown
+dispatcher that scanned `dispatches/pending/*.md` was removed in
+tmux-laag-opruimen C6: a markdown file placed there by hand is picked up by nothing
+([closeout page](../features/tmux-laag-opruimen.md)).
 
 ### 2. Receipt Processor (`receipt_processor.sh`): Primary
 
@@ -563,9 +564,9 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   │   └── dashboard_status.json    # Real-time metrics
 │   │
 │   ├── dispatches/                  # Task dispatches
-│   │   ├── pending/                 # Door bundles (<id>/dispatch-spec.json) and promoted *.md dispatches
+│   │   ├── pending/                 # Door bundles (<id>/dispatch-spec.json)
 │   │   ├── staging/                 # markdown staging proposals (nothing in the plan flow writes here any more)
-│   │   ├── queue/                   # legacy: markdown dispatches awaiting the popup watcher
+│   │   ├── queue/                   # legacy: read only by queue_auto_accept.sh (started by hand)
 │   │   ├── active/                  # In progress
 │   │   └── completed/              # Finished
 │   │

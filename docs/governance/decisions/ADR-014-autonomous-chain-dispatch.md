@@ -99,3 +99,5 @@ Chains are recorded in `.vnx-data/chains/` with three states (`approved/`, `runn
 - `CLAUDE.md` (project root) "Auto Mode Active" pattern — the operator's expressed preference for continuous execution that this ADR makes governable
 - Memory: `feedback_dispatch_via_pending.md` — pending/ remains the only correct dispatch landing zone, even under chain-dispatch
 - Memory: `feedback_gate_enforcement_failure_f28.md` — gate skipping is unacceptable; chain-dispatch is gate refinement, not gate removal
+
+**Amendment (2026-12-12):** #3430 removed the dispatcher and `dispatcher_supervisor.sh` that this design extends, so a chain runner would have to start its dispatches through `vnx dispatch`.

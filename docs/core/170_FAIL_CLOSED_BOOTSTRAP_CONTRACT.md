@@ -10,6 +10,8 @@
 This document defines the contract for fail-closed runtime bootstrap: explicit startup preconditions, fail-closed dispatch registration before lease acquisition, deterministic lease cleanup at chain boundaries, and the rationale for preserving the FK constraint on `terminal_leases.dispatch_id`. All downstream PRs implement against this contract.
 
 > The markdown dispatcher this contract names was removed in tmux-laag-opruimen C6, so BOOT-3 and BOOT-4 bind no running script. "Dispatcher" below means that removed script; the line numbers are from 2026-04-01.
+>
+> The `rc_*` shell functions, `dispatch_with_skill_activation()` and the delivery order in sections 3.2 to 3.4 lived in shell libraries removed in tmux-laag-opruimen C7. Today `vnx dispatch` registers and claims the dispatch row itself (`scripts/lib/dispatch_cli.py`, `_rc_register_dispatch`) and records a bookkeeping failure without blocking the run, so BOOT-6 to BOOT-8 as written here describe the old design. `runtime_core_cli.py` `_get_dirs()` no longer has the `/tmp` fallback of section 1.1.
 
 ---
 

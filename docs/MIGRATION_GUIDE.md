@@ -172,6 +172,10 @@ No hardcoded `/Users/...` paths remain in active VNX runtime code.
 | Restart | Stop + start via supervisor | `./bin/vnx restart <process>` |
 | Recovery | Manual intervention | `./bin/vnx recover` |
 
+The process supervisor and the markdown dispatcher are removed (tmux-laag-opruimen C9 and C6).
+launchd keeps the receipt processor alive, and `vnx dispatch` starts each worker
+([closeout page](features/tmux-laag-opruimen.md)).
+
 ### Quick Reference
 
 ```bash

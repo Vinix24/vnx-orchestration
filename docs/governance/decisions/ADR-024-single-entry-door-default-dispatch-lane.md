@@ -114,3 +114,5 @@ The "Reconciliation with ADR-010" section claims the tmux-spawn lane is canonica
 - `scripts/commands/dispatch.sh` — `cmd_dispatch`, `_d_is_staged_form`, `_d_valid_dispatch_id`
 - Memory: `plan-gate-glm-parse-flake-blocks-pass` (the gate-tooling note from this flip's plan-gate)
 - Memory: `dispatch-structure-not-consolidated-friction` (the daemon tmux-path follow-up)
+
+**Amendment (2026-12-12):** #3432 removed `dispatch_deliver.sh`, so the daemon send-keys path named above no longer exists.
