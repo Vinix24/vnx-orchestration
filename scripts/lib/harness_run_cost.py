@@ -634,10 +634,20 @@ def _kimi_tokens(usage: Mapping[str, Any]) -> Tuple[Dict[str, Optional[int]], Op
     }, None
 
 
+def _harness_tokens(usage: Mapping[str, Any]) -> Tuple[Dict[str, Optional[int]], Optional[str]]:
+    """The five ledger fields of a claude-harness lane's usage (``claude``, ``deepseek-harness``, ``glm-harness``).
+
+    MEASURED SOURCE — the report's frontmatter, read by ``panel_leg_cost._reported_tokens``:
+    every claude-harness lane reports its input WITHOUT the cached part, so the count as
+    reported is the uncached part, as for kimi.
+    """
+    return _kimi_tokens(usage)
+
+
 def _unmeasured_provider_tokens(usage: Mapping[str, Any]) -> Tuple[Dict[str, Optional[int]], Optional[str]]:
     """A provider whose input/cache split this module has never measured: no default "input means uncached".
 
-    codex and kimi are the measured ones. Any other provider's cache count (when
+    codex, kimi and the claude-harness lanes are the measured ones. Any other provider's cache count (when
     it reports one) is booked as reported, but ``input_uncached`` stays ``None``
     with ``input_cache_split_unmeasured``: guessing that its input excludes the
     cache is exactly the double count OI-2407 removes.
@@ -662,6 +672,7 @@ _CLI_TOKEN_NORMALIZERS: Mapping[
 ] = {
     CODEX_PROVIDER: _codex_tokens,
     KIMI_PROVIDER: _kimi_tokens,
+    **{provider: _harness_tokens for provider in BILLING_BY_PROVIDER},
 }
 
 

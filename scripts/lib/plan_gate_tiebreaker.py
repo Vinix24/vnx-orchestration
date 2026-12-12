@@ -979,6 +979,7 @@ def _book_tiebreaker_attempt(
     data_dir: Optional[str],
     project_id: Optional[str] = None,
     producer: str = "plan_gate_tiebreaker",
+    report_text: str = "",
 ) -> None:
     """Book this tiebreaker call as one cost-ledger line (K3-1b), or none with no store.
 
@@ -999,6 +1000,7 @@ def _book_tiebreaker_attempt(
         return
     try:
         import harness_run_cost  # sibling module
+        import panel_leg_cost  # sibling module
         from provider_costs import costs_path_in
 
         refusal = harness_run_cost.door_refusal_reason(error) if error is not None else None
@@ -1008,6 +1010,9 @@ def _book_tiebreaker_attempt(
             execution_id=execution_id, started=started, ended=ended,
             outcome=(harness_run_cost.ATTEMPT_REFUSED if refusal else harness_run_cost.ATTEMPT_RAN),
             reason=refusal or ("tiebreaker_dispatch_error" if error is not None else ""),
+            **{"token_usage": panel_leg_cost.harness_report_token_usage(
+                report_text, provider=provider, dispatch_id=dispatch_id,
+            )},
         )
         harness_run_cost.record_attempt_run(
             run,
@@ -1121,7 +1126,7 @@ def run_tiebreaker(
     _book_tiebreaker_attempt(
         dispatch_provider, resolved_model, execution_id=execution_id, dispatch_id=did,
         started=started, ended=datetime.now(timezone.utc), error=dispatch_exc,
-        data_dir=data_dir, project_id=project_id,
+        data_dir=data_dir, project_id=project_id, report_text=report_text,
     )
     if dispatch_exc is not None:
         # Punt 17 — "proces dat wegvalt zonder uitvoer": the lane dropped without

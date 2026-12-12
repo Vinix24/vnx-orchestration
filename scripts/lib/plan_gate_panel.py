@@ -1953,6 +1953,7 @@ def _book_seat_attempt(
     error: Optional[BaseException],
     data_dir: Optional[str],
     project_id: Optional[str],
+    report_text: str,
 ) -> None:
     """Book this seat dispatch as one cost-ledger line (K3-1b), or none with no store.
 
@@ -1973,6 +1974,7 @@ def _book_seat_attempt(
         return
     try:
         import harness_run_cost  # sibling module
+        import panel_leg_cost  # sibling module
         from provider_costs import costs_path_in
 
         provider = member["provider"]
@@ -1984,6 +1986,9 @@ def _book_seat_attempt(
             started=started, ended=ended,
             outcome=(harness_run_cost.ATTEMPT_REFUSED if refusal else harness_run_cost.ATTEMPT_RAN),
             reason=refusal or ("seat_dispatch_error" if error is not None else ""),
+            **{"token_usage": panel_leg_cost.harness_report_token_usage(
+                report_text, provider=provider, dispatch_id=dispatch_id,
+            )},
         )
         harness_run_cost.record_attempt_run(
             run,
@@ -2050,7 +2055,7 @@ def _dispatch_one(
     _book_seat_attempt(
         member, execution_id=execution_id, dispatch_id=dispatch_id, started=started,
         ended=datetime.now(timezone.utc), error=dispatch_exc,
-        data_dir=data_dir, project_id=project_id,
+        data_dir=data_dir, project_id=project_id, report_text=report_text,
     )
     if dispatch_exc is not None:
         return PanelistResult(
@@ -2172,7 +2177,7 @@ def _reextract_verdict(
     _book_seat_attempt(
         member, execution_id=execution_id, dispatch_id=dispatch_id, started=started,
         ended=datetime.now(timezone.utc), error=extraction_exc,
-        data_dir=data_dir, project_id=project_id,
+        data_dir=data_dir, project_id=project_id, report_text=answer,
     )
     if extraction_exc is not None:
         return _unchanged(f"verdict re-extraction failed: {extraction_exc}")

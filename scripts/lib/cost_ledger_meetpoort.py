@@ -20,11 +20,11 @@ Three things make it pass, all measured:
    ``billing: metered`` line with an ``unavailable:*`` ``cost_source``, except
    the exceptions below; offenders are listed per (provider, cost_source).
 
-The exceptions, each a constant with its reason: ``KIMI_NO_USAGE_SOURCE``
-(``unavailable:kimi_cli_no_usage`` — the kimi CLI has no usage source; narrow on
-purpose, any other ``unavailable:*`` on a kimi line is a capture gap) and
-``SPAWN_REFUSED_SOURCE`` (a refused spawn made no model call: its zero is
-measured, not missing). An incomplete read (a run waiting in the spool, an
+The exceptions: ``KIMI_NO_USAGE_SOURCE`` (``unavailable:kimi_cli_no_usage`` —
+the kimi CLI has no usage source; narrow on purpose, any other ``unavailable:*``
+on a kimi line is a capture gap) and a run the door refused before it started,
+recognised by its zeros and not by its reason: usage ``complete``, all five token
+counts 0 and ``cost_usd`` 0 (:func:`_is_measured_zero`). An incomplete read (a run waiting in the spool, an
 unreadable line, a torn tail) shuts the gate, and so does any error reading it
 (:func:`read_failure`): the caller keeps to the receipts then.
 """
@@ -42,7 +42,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 import cost_ledger  # noqa: E402
-from harness_run_cost import KIMI_NO_USAGE_REASON, SPAWN_REFUSED_SOURCE  # noqa: E402
+from harness_run_cost import KIMI_NO_USAGE_REASON  # noqa: E402
 
 # The roles whose presence proves the ledger measures the lanes that spend
 # (K2a builder, K2b review, K3 plan_gate, K4a panel, K4b intelligence);
@@ -151,7 +151,7 @@ def verdict(totals: cost_ledger.LedgerTotals, today: date) -> Meetpoort:
 
 
 def _offends(record: Mapping[str, object], window: Tuple[str, str]) -> bool:
-    """True for a metered ``unavailable:*`` line in the window, the two ADR-043 §8 exceptions aside."""
+    """True for a metered ``unavailable:*`` line in the window, the ADR-043 §8 exceptions aside."""
     if record.get("billing") != "metered":
         return False
     source = record.get("cost_source")
@@ -160,6 +160,16 @@ def _offends(record: Mapping[str, object], window: Tuple[str, str]) -> bool:
     day = cost_ledger.utc_day(record.get("occurred_from"))
     if day is None or day < window[0] or day > window[1]:
         return False
-    if source == SPAWN_REFUSED_SOURCE:  # a refused spawn made no model call: a measured zero
+    if _is_measured_zero(record):  # refused before it started: no model call
         return False
     return not (record.get("provider") == KIMI_PROVIDER and source == KIMI_NO_USAGE_SOURCE)
+
+
+def _is_measured_zero(record: Mapping[str, object]) -> bool:
+    """True only when the line itself says nothing was spent: ``complete``, five integer 0 counts, ``cost_usd`` 0."""
+    tokens, cost = record.get("tokens"), record.get("cost_usd")
+    if record.get("usage_completeness") != "complete" or not isinstance(tokens, Mapping):
+        return False
+    if any(type(tokens.get(name)) is not int or tokens[name] != 0 for name in cost_ledger.TOKEN_FIELDS):
+        return False
+    return type(cost) in (int, float) and cost == 0
