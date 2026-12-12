@@ -250,11 +250,6 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_REQUIRE_DISPATCH_TRACK", "bool", "0", "dispatch",
         "Require a track_id on a dispatch. Off (default): the door only warns; on: a dispatch without a track is refused.",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
-    "VNX_SUPERVISOR_MODE": _e(
-        "VNX_SUPERVISOR_MODE", "string", "legacy", "dispatch",
-        "Unified supervisor opt-in: unified switches on auto-respawn, lease sweep and runtime supervision; legacy leaves them off.",
-        subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False,
-        allowed_values=("legacy", "unified")),
     "VNX_ENFORCEMENT_PROFILE": _e(
         "VNX_ENFORCEMENT_PROFILE", "string", "shadow", "gate",
         "Enforcement profile: shadow (default) | enforced.", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True,
@@ -1104,10 +1099,6 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
         "status": "ACTIVATE",
         "description": "Registered-project lease/heartbeat display and audited queue forwarding.",
     },
-    "unified-supervisor": {
-        "status": "ACTIVATE",
-        "description": "Periodic runtime checks, lease expiry and anomaly recording.",
-    },
     "state-aggregator": {
         "status": "ACTIVATE",
         "description": "Event-backed per-project snapshots and central activity counts.",
@@ -1123,7 +1114,7 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
 }
 
 # Module pages use the canonical subsystem name. M3/M4 found no merged candidates:
-# all thirteen candidates above have distinct pages, so no alias rows are invented.
+# all candidates above have distinct pages, so no alias rows are invented.
 SUBSYSTEM_DOCS: Dict[str, str] = {
     name: f"docs/modules/{name}.md"
     for name in set(CONFIG_REGISTRY_SUBSYSTEMS) | {e.subsystem for e in CONFIG_REGISTRY.values()}

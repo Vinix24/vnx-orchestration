@@ -1,6 +1,6 @@
 #!/bin/bash
 # dispatch_lifecycle.sh — Lifecycle, lease, and runtime-core functions for dispatcher V8.
-# Sourced by dispatcher_minimal.sh.
+# No script sources this any more: the dispatcher loop is removed (tmux-laag-opruimen C6).
 # Requires: $STATE_DIR, $VNX_DIR set by orchestrator; dispatch_logging.sh sourced first.
 
 # Map track identifier to canonical terminal id.

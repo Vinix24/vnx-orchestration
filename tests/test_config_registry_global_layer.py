@@ -122,7 +122,7 @@ def test_unreadable_global_file_not_strict_falls_through_with_one_warning(gfile,
 # config-een-oppervlak PR-1 gave these keys a scope and allowed_values (tests/test_config_registry_pr1_rows.py).
 _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is False and e.scope == "global"} | {
     "VNX_ENFORCEMENT_PROFILE", "VNX_DELIVERABLE_PREDECESSOR_MODE", "VNX_BLAST_RADIUS_MODE",  # the latter: ADR-096 §12 off|warn|refuse
-    "VNX_SUPERVISOR_MODE", "VNX_SCOUT_PROVIDER", "VNX_ACCOUNT_DIRS",  # N7 enums; ADR-090 now wires the global account row
+    "VNX_SCOUT_PROVIDER", "VNX_ACCOUNT_DIRS",  # N7 enums; ADR-090 now wires the global account row
     "VNX_T0_PROMOTION_MANDATE",  # P8: off|signed|plan_gate_cleared
     "VNX_HARNESS_SEAT_ADMISSION"}  # bouwer-sandbox P5a: observe|enforce
 

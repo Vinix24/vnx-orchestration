@@ -24,7 +24,6 @@
 - Worker permissions (scoped worker-mode default, `VNX_WORKER_BLANKET_SKIP=1` opt-out): `WORKER_PERMISSIONS.md`
 - Worker stash posture by lane: [WORKER_LANE_STASH_POSTURE.md](WORKER_LANE_STASH_POSTURE.md).
 - Control Centre (one interactive session supervises N per-project T0s): `CONTROL_CENTRE.md`
-- Unified supervisor (auto-respawn, lease sweep, runtime supervision): `UNIFIED_SUPERVISOR.md`
 - Elastic worker pool management (`vnx pool`): `POOL_OPERATIONS.md`
 - Scratch volume rollout per project (worktrees and dispatch TMPDIR off the backed-up volume, ADR-101): `SCRATCH_VOLUME.md`
 - Producer freshness monitor (silent-failure detection): `PRODUCER_FRESHNESS_MONITOR.md`

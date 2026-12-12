@@ -50,7 +50,6 @@ SETTINGS_RELATIVE_PATH = ".claude/settings.json"
 # build_daemon_rows). Names, not scripts, are the key: a row with several
 # candidate scripts shares one description.
 DAEMON_DESCRIPTIONS: Dict[str, str] = {
-    "dispatcher": "Dispatcher (native skills, multi-provider dispatch).",
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
     "dashboard": "Dashboard Generator (real-time metrics -> dashboard_status.json).",
     "intelligence_daemon": "Intelligence Daemon (real-time intelligence updates).",

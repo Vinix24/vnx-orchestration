@@ -480,3 +480,30 @@ def test_reconciler_prefers_timestamped_complete_over_later_timeout_without_time
     # Since 0f341325d a receipt with a timestamp outranks one without, even
     # when the timestamp-less one comes later in the file.
     assert result["terminals"]["T1"]["status"] == "idle"
+
+
+def _probe_with(monkeypatch, outcome):
+    import terminal_state_reconciler as tsr
+
+    patterns = []
+
+    def call(cmd, **_kwargs):
+        patterns.append(cmd[-1])
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(tsr.subprocess, "call", call)
+    return tsr._probe_process_health(), patterns
+
+
+def test_the_core_pipeline_is_healthy_when_the_receipt_processor_runs(monkeypatch):
+    health, patterns = _probe_with(monkeypatch, 0)
+    assert patterns == ["receipt_processor"]
+    assert health == {"processes": {"receipt_processor": True}, "core_pipeline_healthy": True}
+
+
+def test_the_core_pipeline_is_not_healthy_when_the_processor_is_absent_or_unmeasured(monkeypatch):
+    for outcome in (1, 3, FileNotFoundError("pgrep")):
+        health, _patterns = _probe_with(monkeypatch, outcome)
+        assert health["core_pipeline_healthy"] is False, outcome

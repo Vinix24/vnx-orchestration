@@ -69,8 +69,6 @@ class TestClearContextDefault(unittest.TestCase):
 class TestBlockedDispatchAudit(unittest.TestCase):
     """emit_blocked_dispatch_audit writes correct NDJSON with category/requeueable."""
 
-    DISPATCHER = SCRIPTS_DIR / "dispatcher_minimal.sh"
-
     def _emit_audit(
         self,
         dispatch_id: str,

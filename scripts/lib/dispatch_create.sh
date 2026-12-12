@@ -1,6 +1,6 @@
 #!/bin/bash
 # dispatch_create.sh — Payload building functions for dispatcher V8.
-# Sourced by dispatcher_minimal.sh.
+# No script sources this any more: the dispatcher loop is removed (tmux-laag-opruimen C6).
 # Requires: $VNX_DIR, $VNX_DATA_DIR, $ACTIVE_DIR set by orchestrator.
 # Requires: dispatch_logging.sh sourced first.
 

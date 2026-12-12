@@ -28,7 +28,6 @@ cat > "$DASHBOARD_FILE" << EOF
 {
     "timestamp": "$TIMESTAMP",
     "processes": {
-        "dispatcher": $(check_process "dispatcher_minimal"),
         "receipt_processor": $(check_process "receipt_processor"),
         "supervisor": $(check_process "vnx_supervisor_simple"),
         "ack_dispatcher": $(check_process "dispatch_ack_watcher"),

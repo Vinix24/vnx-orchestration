@@ -1,0 +1,3 @@
+- Removed (tmux-laag-opruimen C6): the markdown dispatcher loop (`dispatcher_minimal.sh`), its restart supervisor, the tick host with its five ticks, `runtime_supervise.py`, `lease_sweep.py` and `supervisor_shadow.py`. The loop had not run since 2026-06-27. A markdown file placed in `dispatches/pending/` by hand is picked up by nothing; `vnx dispatch` is the only route.
+  - The supervisor mode `unified` and its key `VNX_SUPERVISOR_MODE` are gone, and so are the interval keys only the tick host read. No daemon runs the learning cycle (`vnx learning run` does), and `vnx recover` is the only thing that expires stale leases.
+  - `vnx restart dispatcher` and the `dispatcher` rows in `vnx ps`, the daemon register and the dashboard are gone.

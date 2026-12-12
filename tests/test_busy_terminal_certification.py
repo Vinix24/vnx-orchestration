@@ -374,45 +374,6 @@ class TestC3SkillValidationPreDelivery(unittest.TestCase):
         is_valid, _ = self._validator.validate(valid_skills[0])
         self.assertTrue(is_valid)
 
-    def test_skill_validation_runs_before_terminal_operations(self):
-        """validate_skill.py runs in _validate_stuck_files, which the dispatch
-        path calls (`|| return 1`) before any terminal operation.
-
-        The loop that once held this check was decomposed (5db80c5b4); the
-        registry check now lives in _validate_stuck_files and the canonical
-        lease check (rc_check_terminal) in scripts/lib/dispatch_lifecycle.sh.
-        """
-        content = (REPO_ROOT / "scripts" / "dispatcher_minimal.sh").read_text(encoding="utf-8")
-
-        fn_start = content.find("_validate_stuck_files() {")
-        self.assertGreater(fn_start, 0, "_validate_stuck_files not found")
-        fn_end = content.find("\n}\n", fn_start)
-        self.assertIn("validate_skill.py", content[fn_start:fn_end],
-            "validate_skill.py not in _validate_stuck_files")
-
-        call = content.find('_validate_stuck_files "$dispatch" "$agent_role" || return 1')
-        self.assertGreater(call, 0, "_validate_stuck_files call must return 1 on failure")
-        processing = content.find("Processing dispatch:")
-        self.assertGreater(processing, 0, "Processing dispatch log line not found")
-        self.assertGreater(call, processing)
-
-        lifecycle = (SCRIPT_DIR / "lib" / "dispatch_lifecycle.sh").read_text(encoding="utf-8")
-        self.assertGreater(lifecycle.find("_rc_canonical_check=$(rc_check_terminal"), 0,
-            "rc_check_terminal call not found in dispatch_lifecycle.sh")
-        self.assertNotIn("_rc_canonical_check=$(rc_check_terminal", content,
-            "terminal operations must stay out of the validation file")
-
-    def test_skill_invalid_marker_blocks_reprocessing(self):
-        """Dispatch with [SKILL_INVALID] marker is skipped on re-processing."""
-        dispatcher = REPO_ROOT / "scripts" / "dispatcher_minimal.sh"
-        content = dispatcher.read_text(encoding="utf-8")
-        self.assertIn("[SKILL_INVALID]", content,
-            "Dispatcher must check for [SKILL_INVALID] marker to skip invalid dispatches")
-        # Verify the skip happens before terminal operations
-        marker_check = content.find('grep -q "\\[SKILL_INVALID\\]"')
-        self.assertGreater(marker_check, 0,
-            "SKILL_INVALID grep check not found")
-
     def test_at_prefix_and_slash_prefix_normalized(self):
         """@skill and /skill prefixes are stripped before validation."""
         self._maybe_skip()
@@ -592,10 +553,6 @@ class TestC6ConjunctionRule(unittest.TestCase):
         """Legacy lock check failure blocks dispatch with return 1."""
         self.assertIn('terminal_lock_allows_dispatch "$terminal_id" "$dispatch_id" || return 1',
             self._lifecycle(), "Legacy lock failure must also trigger return 1")
-        content = (SCRIPT_DIR / "dispatcher_minimal.sh").read_text(encoding="utf-8")
-        start = content.find('if ! terminal_lock_allows_dispatch')
-        self.assertGreater(start, 0)
-        self.assertIn("return 1", content[start:start + 300])
 
 
 # ===========================================================================

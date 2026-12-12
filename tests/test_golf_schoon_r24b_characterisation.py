@@ -52,7 +52,7 @@ def _proc(healthy=True, calls=None):
     def probe():
         if calls is not None:
             calls.append(("proc",))
-        return {"processes": {"dispatcher": healthy, "receipt_processor": healthy},
+        return {"processes": {"receipt_processor": healthy},
                 "core_pipeline_healthy": healthy}
     return probe
 

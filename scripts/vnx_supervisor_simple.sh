@@ -195,14 +195,8 @@ stop_process() {
 start_all() {
     log "Starting all VNX processes..."
 
-    start_process "dispatcher" "dispatcher_minimal.sh"
-    # Note: Deprecated scripts moved to archive/legacy_scripts_2026-02-11/scripts/archived_phase1b/
-    # - dispatcher_v7_compilation.sh (Phase 1B: replaced by V8 native skills)
-    # - dispatcher_v6_ack_timeout.sh replaced by v7
     start_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
-    # ack_dispatcher_v2 is deprecated - dispatcher_minimal handles all dispatching
-    # start_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     start_process "dashboard" "generate_valid_dashboard.sh"
     start_process "intelligence_daemon" "intelligence_daemon.py"
     # report_watcher and receipt_notifier removed - receipt_processor.sh handles
@@ -214,12 +208,8 @@ start_all() {
 stop_all() {
     log "Stopping all VNX processes..."
 
-    stop_process "dispatcher" "dispatcher_minimal.sh"
-    # Using V8 - native skills with instruction-only dispatch (Phase 1B)
     stop_process "$RECEIPT_SERVICE_NAME" "$RECEIPT_SCRIPT"
     # receipt_notifier.sh removed - replaced by receipt_processor.sh (Phase 1B/1C)
-    # ack_dispatcher_v2 is deprecated
-    # stop_process "ack_dispatcher" "ack_dispatcher_v2.sh"
     stop_process "dashboard" "generate_valid_dashboard.sh"
     stop_process "intelligence_daemon" "intelligence_daemon.py"
     # report_watcher and receipt_notifier removed (handled by receipt_processor)
@@ -232,7 +222,7 @@ status() {
     echo -e "${BLUE}            VNX Process Status Report                   ${NC}"
     echo -e "${BLUE}═══════════════════════════════════════════════════════${NC}\n"
 
-    for name in dispatcher "$RECEIPT_SERVICE_NAME" dashboard intelligence_daemon; do
+    for name in "$RECEIPT_SERVICE_NAME" dashboard intelligence_daemon; do
         printf "%-25s: " "$name"
         if is_process_running "$name"; then
             local pid=$(cat "$PID_DIR/${name}.pid")
@@ -247,7 +237,7 @@ status() {
     # Check for duplicates
     echo "Checking for duplicate processes..."
     local has_duplicates=false
-    for script in dispatcher_minimal receipt_processor generate_valid_dashboard report_watcher; do
+    for script in receipt_processor generate_valid_dashboard report_watcher; do
         local count=$(pgrep -fc "$script" 2>/dev/null || echo "0")
         if [ "$count" -gt 1 ]; then
             echo -e "${RED}⚠️  WARNING: $script has $count instances running!${NC}"
@@ -320,8 +310,7 @@ monitor() {
                 log "WARNING: Log rotation check failed"
         fi
         receipt_item="${RECEIPT_SERVICE_NAME}:${RECEIPT_SCRIPT}"
-        local _monitor_items="dispatcher:dispatcher_minimal.sh $receipt_item"
-        _monitor_items="$_monitor_items dashboard:generate_valid_dashboard.sh intelligence_daemon:intelligence_daemon.py"
+        local _monitor_items="$receipt_item dashboard:generate_valid_dashboard.sh intelligence_daemon:intelligence_daemon.py"
         # Check each process
         for item in $_monitor_items; do
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 
 # Provider routing enforcement — pure logic, no tmux or dispatcher dependencies.
-# Sourced by dispatcher_minimal.sh and directly testable in isolation.
+# No script sources this any more: the dispatcher loop is removed (tmux-laag-opruimen C6).
+# Directly testable in isolation.
 
 # Evaluate a provider routing requirement and return the outcome.
 #

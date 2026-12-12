@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-VNX Runtime Core CLI — Shell interface for dispatcher integration.
+VNX Runtime Core CLI — Shell interface for durable coordination.
 
-Called by dispatcher_minimal.sh to perform durable coordination
-operations (broker registration, lease acquisition, delivery tracking)
-without embedding Python logic in the shell script.
+Called by dispatch_lifecycle.sh, the receipt processor and
+headless_dispatch_daemon.py to perform durable coordination operations
+(broker registration, lease acquisition, delivery tracking).
 
 Usage:
   python runtime_core_cli.py register

@@ -164,28 +164,16 @@ What this drives is a **headless** T0 invocation (`trigger_headless_t0`), not th
 loop — so on terminals where T0 runs interactively, this trigger process is simply not the wake
 path.
 
-**A separate, deterministic mechanism handles runtime housekeeping — not T0 decision-wakeup.** The
-unified supervisor (`docs/operations/UNIFIED_SUPERVISOR.md`), opt-in per project via
-`VNX_SUPERVISOR_MODE=unified`, runs three fixed-interval checks inside the dispatcher's own poll
-loop (`scripts/lib/dispatcher_supervisor_ticks.sh`):
-
-- `_unified_supervisor_lease_sweep_tick()` — every 30s → `scripts/lib/lease_sweep.py` (clears stale terminal leases)
-- `_maybe_runtime_supervise()` — every 60s → `scripts/lib/runtime_supervise.py` (daemon health)
-- `_maybe_objective_reconcile()` — every 900s → `scripts/lib/objective_reconcile.py` (git-grounded
-  track/roadmap reconciliation, §9)
-
-This is deterministic, LLM-free housekeeping — scoped to lease hygiene, daemon health, and track
-reconciliation rather than "should T0 look at this now." It runs regardless of whether T0 itself
-is interactive (tmux) or headless for a given terminal, and is independent of the
-`headless_trigger.py` wake path above.
+**Runtime housekeeping has no supervisor loop.** The unified supervisor that ran lease, runtime and
+reconcile ticks inside the dispatcher was removed (tmux-laag-opruimen C6). Track reconciliation (§9)
+runs from the SessionStart hook, and `vnx recover` expires stale leases.
 
 ### Why this still matters
 
 The practical effect: on a headless terminal, `headless_trigger.py` provides the T0 wake path
 (Layers 1-3 above); on an interactive tmux terminal, the wake path is the tmux session itself.
-Independently, the supervisor tick system keeps runtime state (leases, daemons, track status) from
-silently drifting between T0 cycles. These are complementary — a wake trigger and a housekeeping
-loop — not substitutes for each other.
+Keeping track status in step is separate work: the SessionStart reconcile does it, not a wake
+trigger.
 
 ---
 

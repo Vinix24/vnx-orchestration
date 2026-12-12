@@ -8,7 +8,6 @@ Overall: **unknown**
 
 | daemon | script(s) | conditional | state | since |
 |---|---|---|---|---|
-| `dispatcher` | `dispatcher_minimal.sh` | no | unknown | — |
 | `receipt_processor` | `receipt_processor.sh` | no | unknown | — |
 | `dashboard` | `generate_valid_dashboard.sh` | no | unknown | — |
 | `intelligence_daemon` | `intelligence_daemon.py` | no | unknown | — |

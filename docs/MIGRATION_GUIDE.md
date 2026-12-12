@@ -181,7 +181,7 @@ vnx status                    # Pip CLI project status
 ./bin/vnx ps --json           # Machine-readable output
 ./bin/vnx cleanup --dry-run   # Preview orphan removal
 ./bin/vnx cleanup             # Remove dead PIDs and stale locks
-./bin/vnx restart dispatcher  # Restart specific process
+./bin/vnx restart receipt_processor  # Restart specific process
 ./bin/vnx recover             # Full session recovery
 ```
 
@@ -208,13 +208,13 @@ after PR-A1/PR-A2/PR-B/PR-C/PR-D are merged and verified (PRD §7.2). Cite ADR-0
 
 ### Preconditions (do not skip)
 
-1. **Quiesce.** Stop the orchestration processes (notably the `dispatcher` and
-   `receipt_processor` managed processes) so no writer can touch `dispatches`
+1. **Quiesce.** Stop the orchestration processes (notably the
+   `receipt_processor` managed process) so no writer can touch `dispatches`
    during the rebuild. `./bin/vnx stop` tears down the VNX tmux session and its
    orchestration processes; confirm nothing is left running before continuing.
    ```bash
    ./bin/vnx stop          # stops the session + orchestration processes
-   ./bin/vnx ps            # confirm dispatcher + receipt_processor are down
+   ./bin/vnx ps            # confirm receipt_processor is down
    ```
 2. **WAL-safe backup, then verify it.** Take the backup with `VACUUM INTO` (or
    the SQLite backup API) so a WAL checkpoint is included, then prove the copy
@@ -270,7 +270,7 @@ session (or restart the individual managed processes):
 
 ```bash
 ./bin/vnx start                      # relaunch the session + orchestration
-# or, per-process: ./bin/vnx restart dispatcher && ./bin/vnx restart receipt_processor
+# or, per-process: ./bin/vnx restart receipt_processor
 ```
 
 ### On any phase failure

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # dispatch_project_guard.sh — OI-1067 cross-project contamination guard.
 #
-# Provides project guards used by dispatcher_minimal.sh:
+# Project guards. No script sources this any more: the dispatcher loop is
+# removed (tmux-laag-opruimen C6).
 #
 #   vnx_dispatch_resolve_project_id [explicit]
 #       Resolve through project_scope using the state store, marker and env.
@@ -26,7 +27,7 @@
 #         - malformed expected: print 'fatal'  and return 2
 #
 #       Pure: no logging side effects beyond the dispatch file move + marker.
-#       Callers (dispatcher_minimal.sh) translate the printed status into
+#       Callers translate the printed status into
 #       structured log lines.
 
 # Strict allowlist for project_id values (mirrors project_scope.py §3.2).
@@ -44,7 +45,7 @@ anchor = Path(sys.argv[3])
 try:
     print(resolve_stamp_project_id(explicit=sys.argv[2], db_path=anchor / "runtime_coordination.db"))
 except TenantUnresolved as exc:
-    record_project_id_refusal("dispatcher_minimal", anchor, "project_id_unresolved")
+    record_project_id_refusal("dispatch_project_guard", anchor, "project_id_unresolved")
     sys.exit(str(exc))
 PY
 }

@@ -201,10 +201,10 @@ GRANDFATHERED: Dict[str, Set[str]] = {
 #     VNX_DATA_DIR override and otherwise anchors on the invocation project root
 #     via vnx_paths.resolve_state_dir. Dropped from the list, as the gate
 #     requires of a migrated site.
-#   - staging_validator / lease_sweep: dispatch-door lane code with its own
-#     governed test surface; the door threads explicit dirs in the governed path
-#     and these fallbacks fire only on the un-threaded path. Migrating them
-#     belongs with the door owners, not the plan-gate fix.
+#   - staging_validator: dispatch-door lane code with its own governed test
+#     surface; the door threads explicit dirs in the governed path and this
+#     fallback fires only on the un-threaded path. Migrating it belongs with
+#     the door owners, not the plan-gate fix.
 #   - append_receipt_internals/payload.py: MIGRATED. Its confidence hook fed
 #     __file__ to the resolver and so wrote to <checkout>/.vnx-data/state, a
 #     store without the intelligence tables (every update a silent no-op). It now
@@ -237,9 +237,6 @@ GRANDFATHERED: Dict[str, Set[str]] = {
 GRANDFATHERED_RESOLVER_ANCHORS: Dict[str, Set[str]] = {
     "scripts/lib/staging_validator.py": {
         "resolve_data_dir(caller_file=__file__)",
-    },
-    "scripts/lib/lease_sweep.py": {
-        "resolve_state_dir(__file__)",
     },
     "scripts/lib/injection_effectiveness_probe.py": {
         "project_root.resolve_state_dir(__file__)",

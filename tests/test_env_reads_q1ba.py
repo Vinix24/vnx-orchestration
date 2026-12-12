@@ -19,7 +19,7 @@ FILES = (
     "lib/lease_manager.py", "runtime_core_cli.py", "runtime_cutover_check.py",
     "commands/recover.sh", "lib/vnx_recovery_phases.py",
     "lib/mixed_execution_router.py", "lib/dispatch_lifecycle.sh",
-    "dispatcher_minimal.sh", "lib/dispatch_broker.py",
+    "lib/dispatch_broker.py",
 )
 
 
@@ -42,9 +42,8 @@ def test_no_cutover_env_reads():
                 name = arg.value if isinstance(arg, ast.Constant) else aliases.get(getattr(arg, "id", ""))
                 if name in FLAGS:
                     reads.append((file, name))
-    # Q1bb STOP: lease_sweep is dispatcher-only and opt-in; no standalone expiry owner.
     retained = [(file, "VNX_CANONICAL_LEASE_ACTIVE") for file in (
-        "dispatcher_minimal.sh", "lib/terminal_state_core.py", "lib/lease_manager.py")]
+        "lib/terminal_state_core.py", "lib/lease_manager.py")]
     assert sorted(reads) == sorted(retained), reads
 
 

@@ -10,8 +10,6 @@ Layout facts these tests rely on:
   and ``.claude/vnx-system/`` never existed in this repo's git history
   (``git log --all -S'@planner.md'`` finds no non-test commit), so there is
   no rename commit to cite.
-- ``dispatcher_v7_compilation.sh`` was never tracked here; the dispatcher is
-  ``scripts/dispatcher_minimal.sh``.
 - The skill-vs-template token-reduction test and the skill-first/template
   fallback test are deleted: ``.claude/terminals/library/templates/agents/``
   and the ``load_agent_content`` fallback never existed in this repo either.
@@ -23,7 +21,6 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SKILLS_DIR = PROJECT_ROOT / ".claude" / "skills"
-DISPATCHER = PROJECT_ROOT / "scripts" / "dispatcher_minimal.sh"
 
 REQUIRED_SKILLS = [
     "planner",
@@ -52,13 +49,3 @@ def test_skill_loading(skill):
     assert skill_path.is_file(), f"skill not found: {skill_path}"
     tokens = count_tokens_estimate(skill_path.read_text())
     assert tokens >= 300, f"{skill}: {tokens} tokens (below 300 minimum)"
-
-
-def test_planning_mode():
-    """The planner skill exists and the dispatcher detects planning mode."""
-    assert (SKILLS_DIR / "planner" / "SKILL.md").is_file()
-    assert DISPATCHER.is_file(), f"dispatcher not found: {DISPATCHER}"
-    content = DISPATCHER.read_text()
-    assert "extract_mode()" in content
-    assert '"$mode" = "planning"' in content
-    assert "Planning mode detected" in content

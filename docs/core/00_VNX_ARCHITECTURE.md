@@ -121,9 +121,7 @@ tracks DB is the plan source (ADR-047) (`scripts/commands/new_worktree.sh`).
 T1-T3 are role labels, not persistent panes: each build-worker dispatch is an
 ephemeral CLI run in its own isolated worktree (see *Terminal
 Architecture* below; `scripts/lib/dispatch_envelope.py`, `_isolated_worktree`),
-routed through the single-entry dispatch door. The
-legacy dispatcher process still exists for markdown dispatches placed by
-hand (Core Components §1) but is not the primary route.
+routed through the single-entry dispatch door, the only route.
 
 ---
 
@@ -191,33 +189,11 @@ terminal, in priority order):
 
 ## Core Components
 
-### 1. Dispatcher (`dispatcher_minimal.sh`): the legacy markdown path only
+### 1. Dispatch door (`scripts/lib/dispatch_cli.py`)
 
-**Purpose**: Native skill activation and instruction routing for markdown
-dispatches in `dispatches/pending/*.md`. Nothing in the plan flow writes those
-files any more: the plan-to-markdown step of the older PR-queue path was removed
-(ADR-047, release v1.8.0) and so was the `.md` promote flow (T-A10). The
-single-entry dispatch door (`scripts/lib/dispatch_cli.py`) is the primary,
-canonical path for every dispatch, see *Staging Workflow* below. The daemon only
-scans markdown files placed there by hand, the raw-file form that ADR-025
-deprecates. Check current liveness before relying on it. It is a supervised
-daemon (`scripts/vnx_supervisor_simple.sh`) but is commonly absent between
-runs (`docs/core/DAEMON_LIVENESS.md` is the generated, re-checkable source,
-not this doc).
-
-**Functionality**:
-- Maps dispatch roles to native Claude Code skills
-- Hybrid dispatch through tmux (`scripts/lib/dispatch_deliver.sh`): skill via `send-keys` (triggers slash-command detection) + instruction via `paste-buffer`
-- No template compilation needed (skills load via `/skill-name args` invocation)
-- Multi-provider skill invocation: `/skill-name` (Claude), `$skill-name` (Codex), `@skill-name` (Gemini)
-- PR-ID included in dispatch prompt for receipt correlation
-- Rich footer with "Expected Outputs" guidelines and report metadata template
-
-**Receipt Footer**:
-- Task Completion Guidelines section
-- Report Metadata block (parsed by receipt processor)
-- Expected Outputs section (implementation summary, files modified, testing evidence, open items)
-- Report write path: `$VNX_DATA_DIR/unified_reports/`
+Every dispatch goes through the single-entry door, see *Staging Workflow* below.
+The markdown dispatcher that scanned `dispatches/pending/*.md` was removed in
+tmux-laag-opruimen C6: a markdown file placed there by hand is picked up by nothing.
 
 ### 2. Receipt Processor (`receipt_processor.sh`): Primary
 
@@ -233,6 +209,10 @@ not this doc).
   or `scripts/receipt_query.py open-outcomes`) and closes each with
   `receipt_query.py decide` (DISPATCH_RULES §13).
 - Includes flood protection + singleton enforcement
+- Runs under `scripts/receipt_processor_supervisor.sh` (launchd job
+  `com.vnx.receipt-processor.<project_id>`, or `vnx resume`): one instance per
+  store, a restart after a crash with a backoff of 2 s doubling to 60 s, reset after
+  60 s of stable running; log `receipt_processor_supervisor.log`
 
 **Governance**: Receipt processor is evidence-only. T0 reviews evidence, closes satisfied open items, and completes PRs when all blockers/warnings are resolved.
 
@@ -299,7 +279,7 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 - Terminal status aggregation
 - Process health tracking
 - Queue depth monitoring
-- Dispatch throughput counted from `dispatcher.log` (the `successRate` and `avgProcessTime` fields are fixed strings, not measurements)
+- Dispatch throughput counted from `dispatcher.log`, which nothing writes any more (the `successRate` and `avgProcessTime` fields are fixed strings, not measurements)
 
 **Output**: `state/dashboard_status.json`
 
@@ -535,7 +515,6 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 ├── bin/vnx                          # operator + automation CLI entry point
 ├── scripts/                         # Active orchestration scripts
 │   ├── lib/dispatch_cli.py          # the single-entry dispatch door
-│   ├── dispatcher_minimal.sh        # legacy markdown-dispatch scanner (see Core Components §1)
 │   ├── receipt_processor.sh         # Receipt processing, evidence-only
 │   ├── report_parser.py
 │   ├── append_receipt.py            # Receipt + quality sidecar writer
@@ -630,10 +609,9 @@ liveness with `bash scripts/vnx_supervisor_simple.sh status` or
 `python3 -c "import sys; sys.path.insert(0,'scripts/lib'); import daemon_register as d; print(d.measure_daemon_liveness())"`.
 
 <!-- BEGIN GENERATED: supervised-components -->
-- Dispatcher (native skills, multi-provider dispatch). — `dispatcher_minimal.sh` — `scripts/lib/daemon_register.py:110`
-- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:111`
-- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:113`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:114`
+- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:109`
+- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:111`
+- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:112`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)

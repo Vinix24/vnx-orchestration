@@ -4,8 +4,8 @@
 The live intelligence-injection path writes per-dispatch offers to the
 ``dispatch_pattern_offered`` DB junction (intelligence_sources/_recording.py),
 while ``record_adoption_from_receipt`` historically read offers only from
-``intelligence_usage.ndjson`` — a log the primary dispatcher never populates
-because its ``gather`` call passes no dispatch_id (dispatcher_minimal.sh).
+``intelligence_usage.ndjson`` — a log the markdown dispatcher (since removed) never
+populated because its ``gather`` call passed no dispatch_id.
 Result: adoptions could never fire and ``used_count`` stayed frozen while
 ``ignored_count`` kept rising.
 

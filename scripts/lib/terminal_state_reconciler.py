@@ -236,7 +236,6 @@ def _probe_tmux(terminals: Iterable[str], state_dir: Path, allow_tmux_probe: boo
 
 def _probe_process_health() -> Dict[str, Any]:
     proc_patterns = {
-        "dispatcher": r"dispatcher_minimal|dispatcher_v7_compilation",
         "receipt_processor": r"receipt_processor",
     }
 
@@ -252,10 +251,9 @@ def _probe_process_health() -> Dict[str, Any]:
         except Exception:
             processes[name] = False
 
-    running_count = sum(1 for ok in processes.values() if ok)
     return {
         "processes": processes,
-        "core_pipeline_healthy": running_count >= 2,
+        "core_pipeline_healthy": all(processes.values()),
     }
 
 

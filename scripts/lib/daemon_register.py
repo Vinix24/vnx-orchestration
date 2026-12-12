@@ -99,15 +99,13 @@ def _row(
     )
 
 
-# Daemons that ``start_all()`` still launches but that only the tmux era needed:
-# dispatching, ACK tracking and popups all live in the headless door now, the
+# Daemons that ``start_all()`` still launches but that nothing needs: the
 # dashboard generator is a convenience view, and only ``receipt_processor``
 # (plus the launchd jobs measured separately) is still owed. Their absence is
 # the normal state, so they carry ``expected=False`` and must not floor
 # ``system_health`` at degraded. ``read_daemon_register`` keeps listing them (it
 # documents what the supervisor starts); only the liveness expectation drops them.
 _REGISTER: Tuple[DaemonSpec, ...] = (
-    _row("dispatcher", "dispatcher_minimal.sh", expected=False),
     _row("receipt_processor", "receipt_processor.sh"),
     _row("queue_watcher", "queue_auto_accept.sh", state=STATE_PARKED, expected=False),
     _row("dashboard", "generate_valid_dashboard.sh", expected=False),

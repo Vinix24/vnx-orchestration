@@ -4,6 +4,8 @@ Validates, prices and records provider runs in a cost ledger, using a spool when
 
 Cost writers use caller identity (argument, store layout or marker), never an ambient project id. Unresolved runs go to `$VNX_DATA_HOME/provider_costs.unattributed.ndjson` (default `~/.vnx-data/`), under its own persistent sidecar lock. They retain run details, `reason` and `cwd`, log an ERROR and increment the project-id refusal counter. Doctor shows the last 24 hours' count, known amount and unreadable lines; these runs enter no project total ([ADR-094](../governance/decisions/ADR-094-unattributed-cost-ledger.md)).
 
+The spool is replayed by the per-project launchd job `com.vnx.cost-ledger-replay.<project_id>` (`scripts/cost_ledger_replay_job.py`, every 300 s, killed after 20 s); a failing replay writes a `fail` or `stale` `cost-ledger` beacon.
+
 Background: [cost tracking](../intelligence/COST_TRACKING_GUIDE.md).
 
 ## Failure it prevents

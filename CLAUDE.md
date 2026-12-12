@@ -58,7 +58,7 @@ Hard rule: Enter ALWAYS as a separate tmux keystroke — combined send-keys miss
 
 All scripts must resolve project root via helper libraries — never hardcode paths or rely solely on env vars. Python: `scripts/lib/project_root.py`. Bash: `scripts/lib/vnx_resolve_root.sh`.
 
-`.vnx-data/` is runtime state — never commit it. `.vnx-data/events/T{n}.ndjson` is a per-dispatch ring buffer: if the live file is empty, look in `.vnx-data/events/archive/{terminal}/` (open archives via `scripts/lib/event_store.py`). Supervisor mode: `docs/operations/UNIFIED_SUPERVISOR.md`.
+`.vnx-data/` is runtime state — never commit it. `.vnx-data/events/T{n}.ndjson` is a per-dispatch ring buffer: if the live file is empty, look in `.vnx-data/events/archive/{terminal}/` (open archives via `scripts/lib/event_store.py`).
 
 <!-- Local maintainer overrides (optional, gitignored): machine-specific VNX notes live in
      ~/.claude/vnx-local.md; repo-local private notes in CLAUDE.local.md. Both load after this

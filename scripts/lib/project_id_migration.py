@@ -249,7 +249,7 @@ def _column_exists(conn: sqlite3.Connection, table: str, column: str) -> bool:
 # migration ever defined the column. Every dispatch logged
 # "PID persistence failed: no such column: worker_pid" — non-fatal (the write
 # is in a rolled-back try/except) but it blinds the supervisor's worker-PID
-# tracking, degrading the lease-reaper / runtime_supervise path.
+# tracking, degrading the lease-reaper path.
 #
 # The column is now declared in schemas/runtime_coordination{,_v10}.sql, but a
 # fresh DB builds terminal_leases from the v1 base (CREATE TABLE IF NOT EXISTS

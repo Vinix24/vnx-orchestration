@@ -483,7 +483,7 @@ Snapshot commands (W0):
                             Option: --relocate-legacy --legacy-path DIR --project-id ID
 
 Runtime commands:
-  pause [reason]     Gracefully stop dispatcher + receipt_processor + queue_watcher
+  pause [reason]     Gracefully stop receipt_processor
                      Writes ${VNX_STATE_DIR}/PAUSED marker for migration cutover
   resume             Restart daemons after 'vnx pause'; fails if not paused
   recover            Recover from unclean shutdown or stale state
@@ -997,7 +997,7 @@ cmd_init_db() {
 
 # ── Comprehensive orchestration process cleanup ───────────────────────
 # Kills ALL VNX orchestration processes for this project. Previous
-# versions only killed the manager-block translator and dispatcher, causing duplicate
+# versions left most of them running, causing duplicate
 # receipt_processors, supervisors, and orphan fswatches that steal
 # filesystem events from each other → receipts never delivered to T0.
 vnx_kill_all_orchestration() {
@@ -1020,7 +1020,6 @@ vnx_kill_all_orchestration() {
     # Kill each known orchestration process by its script name
     local fp
     for fp in \
-      "dispatcher_minimal.sh" \
       "receipt_processor.sh" \
       "vnx_supervisor_simple.sh" \
       "generate_valid_dashboard.sh" \

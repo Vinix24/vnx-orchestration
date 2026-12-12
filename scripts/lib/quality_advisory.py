@@ -49,7 +49,6 @@ FILE_SIZE_ALLOWLIST: Dict[str, str] = {
     "scripts/retroactive_backfill": "grandfathered monolith; retroactive backfill tool",
     "scripts/commands/dispatch": "grandfathered shell monolith; dispatch entrypoint",
     "scripts/commands/start": "grandfathered shell monolith; start command",
-    "scripts/dispatcher_minimal": "grandfathered shell monolith; dispatcher",
     "scripts/generate_t0_brief": "grandfathered shell monolith; T0 brief generator",
 }
 

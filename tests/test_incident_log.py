@@ -737,45 +737,6 @@ class TestIncidentSummary:
 
 
 # ---------------------------------------------------------------------------
-# Shadow mode isolation
-# ---------------------------------------------------------------------------
-
-class TestShadowMode:
-    def test_supervisor_shadow_crash_records_an_incident(self, monkeypatch, state_dir):
-        """record_process_crash writes an incident."""
-
-        from supervisor_shadow import record_process_crash
-        iid = record_process_crash(
-            "dispatcher",
-            pid=12345,
-            failure_detail="process not found",
-            state_dir=state_dir,
-        )
-        assert iid is not None
-
-        with get_connection(state_dir) as conn:
-            row = conn.execute(
-                "SELECT * FROM incident_log WHERE incident_id = ?", (iid,)
-            ).fetchone()
-        assert row is not None
-        assert row["incident_class"] == "process_crash"
-        assert row["component_name"] == "dispatcher"
-
-    def test_shadow_does_not_affect_existing_supervisor_state(self, monkeypatch, state_dir, tmp_path):
-        """Shadow mode never touches restart_tracking files used by supervisor."""
-        restart_dir = tmp_path / "restart_tracking"
-        restart_dir.mkdir()
-        tracking_file = restart_dir / "dispatcher.txt"
-        tracking_file.write_text("2|1711700000")  # simulate bash tracking state
-
-        from supervisor_shadow import record_process_crash
-        record_process_crash("dispatcher", state_dir=state_dir)
-
-        # The bash tracking file must be untouched
-        assert tracking_file.read_text() == "2|1711700000"
-
-
-# ---------------------------------------------------------------------------
 # Cooldown helper
 # ---------------------------------------------------------------------------
 
