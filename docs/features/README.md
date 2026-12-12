@@ -1,12 +1,12 @@
 # Finished features
 
-This index covers the 73 tracks in inventory D0 §3, in its original closing-date order.
+This index covers 72 of the 73 tracks in inventory D0 §3, in its original closing-date order.
 Judgments were rechecked on 2026-11-25 against project `vnx-dev` objective goals and linked PRs; the code baseline is `24729a08a`.
 Visible behavior includes commands, reports, diagnostics and enforced operator/contributor workflows, including corrected results.
 Internal refactors, speed-only work, documentation, release aggregation and umbrella attestations do not require feature pages.
 “Goal” means the track’s recorded goal; numbered PRs identify narrower delivery evidence. A closed track does not imply fleet-wide activation.
 
-**N = 54**. F01–F08 are supplied here; F09–F54 retain plain filenames for subsequent batches. Only existing feature pages are linked.
+**N = 53** (F15, the plan-gate tiebreaker, was removed on 2026-12-12). F01–F08 are supplied here; F09–F54 retain plain filenames for subsequent batches. Only existing feature pages are linked.
 PR references are the recorded associations, not a claim that every linked PR implemented the full goal. `ops-attest` denotes operational evidence, not a PR.
 
 | Track | Closed (UTC) | PRs / operational evidence | Visible? — reason and source | Feature / record |
@@ -26,7 +26,6 @@ PR references are the recorded associations, not a claim that every linked PR im
 | `reparatiegolf` | 2026-10-17 | #2067, #2068, #2071, #2072, #2066, #2069, #2070, #2073, #2077, #2081, #2074, #2084, #2086 | yes — Analyzer failures have reasons; project selection and required review seats are enforced (goal). | F12: [reparatiegolf.md](reparatiegolf.md) |
 | `claude-p-lane-reinstate-probe` | 2026-10-17 | #1693 | yes — Claude builds changed to headless by default; the linked PR exceeds the probe-only title (#1693). | F13: [claude-p-lane-reinstate-probe.md](claude-p-lane-reinstate-probe.md) |
 | `claude-rungs-to-headless` | 2026-10-17 | #1868 | yes — Claude workers use headless execution; the tmux dispatch lane and opt-out were removed (#1868). | F14: [claude-rungs-to-headless.md](claude-rungs-to-headless.md) |
-| `plan-gate-tiebreaker` | 2026-10-17 | #1520 | yes — A round cap invokes a recorded plan tiebreaker and supports operator override (goal). | F15: [plan-gate-tiebreaker.md](plan-gate-tiebreaker.md) |
 | `oi1719-takeover-boeking-leesbaar` | 2026-10-17 | #2074, #1839 | yes — Merge and readiness accept fulfilled takeover evidence under the same invariants (goal). | F16: [oi1719-takeover-boeking-leesbaar.md](oi1719-takeover-boeking-leesbaar.md) |
 | `changelog-fragmenten` | 2026-10-17 | #2085 | yes — Contributors write separate changelog fragments; release assembles them (goal). | F17: [changelog-fragmenten.md](changelog-fragmenten.md) |
 | `documentatie-bij-op-main` | 2026-10-19 | #2108, #2109, #2112, #2111, #2107, #2113, #2115 | no — Documentation was aligned with existing main behavior; explicitly no code change (goal). | no visible behaviour |

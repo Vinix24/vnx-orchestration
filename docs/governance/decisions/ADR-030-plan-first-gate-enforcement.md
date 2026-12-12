@@ -70,3 +70,7 @@ The existing backlog of 13 done-but-plan-gateless tracks is **not** retroactivel
 - **The operator still wins.** `--panel-seats` (`compose_panel(requested_labels)`, `chosen_by="operator"`) runs exactly the seats it names, with no derived second seat and quorum `panel_floor(n)`.
 - **What it does not change.** The review risk class (`smart_router._PLAN_SCOPE_PREFIXES`, the ADR-008 amendment of 2026-10-23) and the governance variant (`smart_router.derive_variant`) read their tables as before. The rollout of Decision 1-3 (`advisory`, `required`, `VNX_OVERRIDE_PLAN_GATE`) and the release valves (operator attest, a panel run) are untouched. No rollback path is removed.
 - **Reverting.** The amendment ships in the same PR as the code. Reverting that PR reverts the rule and this amendment together: the second seat from the start returns to schema, security and outside-repo paths, and no data is touched.
+
+## Amendment 2026-12-12
+
+2026-12-12: one read round clears the gate on PASS or REVISE, BLOCK holds it, and the plan-gate tiebreaker is removed (operator decision B-20261212-b0205cce).
