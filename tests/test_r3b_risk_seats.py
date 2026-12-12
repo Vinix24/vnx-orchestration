@@ -42,7 +42,6 @@ for _p in (str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")):
 import closure_verifier
 import forge_gate_publisher as fgp
 import gate_obligations
-import plan_scope
 import pr_merge
 import pr_readiness
 import review_risk_class
@@ -638,7 +637,6 @@ MEDIUM_PATHS = [
 def test_a_receipt_conversion_path_is_high_and_needs_a_plan_gate(path):
     risk = review_risk_class.derive_risk_class(review_risk_class.DiffReading((path,)))
     assert (risk.risk_class, smart_router.plan_scope_path_category(path)) == ("high", "gate-merge")
-    assert plan_scope.dispatch_rule([path]) == f"gate-merge path {path}"
 
 
 @pytest.mark.parametrize("path", MEDIUM_PATHS)

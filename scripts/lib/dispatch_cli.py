@@ -1314,17 +1314,6 @@ _PLAN_GATE_MESSAGES = {
 }
 
 
-def _facts_at_effective_scope(spec, facts):
-    """A build dispatch whose own paths promote the track (``_raise_plan_scope_at_door``, same
-    ``plan_scope.dispatch_rule`` via ``unlinked_dispatch_rule``; a raise counts) is judged as architecture."""
-    import plan_gate_enforcement as pge
-    if facts.scope == "architecture" or not _spec_is_writing(spec):
-        return facts
-    rule = pge.unlinked_dispatch_rule([str(dp.path) for dp in spec.dispatch_paths],
-                                      task_class=spec.task_class, irreversible=spec.irreversible)
-    return facts if rule is None else dataclasses.replace(facts, scope="architecture")
-
-
 def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, waived: list):
     """P3 rules 1-3 for a live linked track (plan section 3): the shared read in plan_gate_enforcement."""
     import plan_gate_enforcement as pge
@@ -1333,7 +1322,6 @@ def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, wai
     except Exception as exc:  # broad on purpose: every read failure is rule 3 on a track read as architecture
         return _plan_gate_verdict(pge.EVIDENCE_UNREADABLE,
                                   f"track_id={track_id!r}: {exc}; retry the plan-gate read", mode, waived)
-    facts = _facts_at_effective_scope(spec, facts)
     code = pge.track_rule_code(facts)
     if code is None or (code in (pge.SCOPE_UNKNOWN, pge.BLOCKER_MISSING) and not _spec_is_writing(spec)):
         return None
@@ -1342,16 +1330,17 @@ def _linked_plan_gate_verdict(spec, track_id: str, db_path: Path, mode: str, wai
 
 
 def _unlinked_plan_gate_verdict(spec, mode: str, waived: list):
-    """P3 rule 5: a build dispatch without track_id whose paths give architecture is refused."""
+    """P3 rule 5 (P10): a writing 01_code_generation dispatch without track_id is refused.
+    A 'no-track:<reason>' tag lets it through: logged here, and recorded in the waived entry by the caller."""
     import plan_gate_enforcement as pge
-    if mode == "off" or not _spec_is_writing(spec):
+    if mode == "off" or not _spec_is_writing(spec) or (spec.task_class or "").strip() != "01_code_generation":
         return None
-    rule = pge.unlinked_dispatch_rule([str(dp.path) for dp in spec.dispatch_paths],
-                                      task_class=spec.task_class, irreversible=spec.irreversible)
-    if rule is None:
+    if _has_no_track_escape(spec.tags):
+        logger.info("[dispatch_cli] dispatch=%s: no-track escape applied to new functionality (tags=%r)",
+                    spec.dispatch_id, spec.tags)
         return None
-    return _plan_gate_verdict(pge.TRACK_UNLINKED, f"build dispatch without track_id on an architecture change "
-                              f"({rule}): link it to a track", mode, waived)
+    return _plan_gate_verdict(pge.TRACK_UNLINKED, "new functionality needs a track: link this "
+                              "01_code_generation dispatch to one, or tag it 'no-track:<reason>'", mode, waived)
 
 
 def _enforce_unknown_verdict(verdict, why: Optional[str]):
@@ -1373,7 +1362,7 @@ def _check_track_link_verdict(spec: DispatchSpec, *, state_dir: Path, waived_gua
 
     - track_id present, references a nonexistent or already-done track -> blocking Reject
       (the tag-vs-link mistake becomes impossible).
-    - live track, tracks DB unavailable, or no track on an architecture change -> the P3
+    - live track, tracks DB unavailable, or new functionality without a track -> the P3
       plan-gate rules: blocking under required, WARN with the same code under advisory.
     - track_id absent -> staged advisory (VNX_REQUIRE_DISPATCH_TRACK OFF, default) WARN,
       or required (ON) blocking Reject unless tags carries a 'no-track:<reason>' escape.
@@ -2014,21 +2003,12 @@ def _persist_track_id(spec: DispatchSpec, *, state_dir: Path) -> None:
         )
 
 
-def _raise_plan_scope_at_door(spec: DispatchSpec, *, state_dir: Path) -> None:
-    """Move a light track up to architecture when this build dispatch says so (P1).
-
-    Track plan-gate-alleen-voor-architectuur: a build dispatch on a light track
-    whose paths fall in an architecture class (``plan_scope.dispatch_rule``:
-    schema, security, gate or merge logic, store resolution, task_class
-    03_refactoring, a coding-strict variant, or no paths at all) makes the track architecture and seeds
-    ``OI-PLAN-<track>`` in the same transaction. Any build dispatch on a stored
-    architecture track that has no OI-PLAN row of any status seeds one. The
-    door refuses nothing here: it writes the scope, seeds the blocker, prints
-    one line, and the dispatch goes on. Refusing is P3.
+def _seed_missing_plan_blocker(spec: DispatchSpec, *, state_dir: Path) -> None:
+    """Seed ``OI-PLAN-<track>`` when this build dispatch is on a stored architecture track that has
+    no OI-PLAN row of any status. The track's scope never moves here (P10).
 
     Best-effort like the rest of the door's bookkeeping: a failure is recorded
-    (``_record_bookkeeping_failure``) and never blocks the fire. A failed seed
-    rolls the raise back, so the next fire on the track tries again.
+    (``_record_bookkeeping_failure``) and never blocks the fire; the next fire tries again.
     """
     track_id = (spec.track_id or "").strip()
     if not track_id or not _spec_is_writing(spec):
@@ -2038,29 +2018,19 @@ def _raise_plan_scope_at_door(spec: DispatchSpec, *, state_dir: Path) -> None:
     try:
         import plan_scope
 
-        rule = plan_scope.dispatch_rule(
-            [str(dp.path) for dp in spec.dispatch_paths],
-            task_class=spec.task_class, irreversible=spec.irreversible,
-        )
-        if rule is None:
-            change = plan_scope.ensure_plan_blocker(state_dir, track_id, spec.project_id)
-        else:
-            change = plan_scope.raise_to_architecture(
-                state_dir, track_id, spec.project_id,
-                rule=f"door, dispatch {spec.dispatch_id}: {rule}",
-            )
+        change = plan_scope.ensure_plan_blocker(state_dir, track_id, spec.project_id)
         if change is not None:
             print(f"[dispatch_cli] {change.line()}. The dispatch continues.", file=sys.stderr)
-    except Exception as exc:  # vnx-silent-except: plan-scope bookkeeping is best-effort; the door refuses nothing in P1
+    except Exception as exc:  # vnx-silent-except: the seed is best-effort bookkeeping; the failure is recorded
         _record_bookkeeping_failure(
-            "_raise_plan_scope_at_door", spec.dispatch_id, exc, state_dir=state_dir,
+            "_seed_missing_plan_blocker", spec.dispatch_id, exc, state_dir=state_dir,
         )
 
 
 def _door_track_bookkeeping(spec: DispatchSpec, *, state_dir: Path) -> None:
-    """The door's track bookkeeping on a real fire: the track link, then the plan scope."""
+    """The door's track bookkeeping on a real fire: the track link, then a missing plan blocker."""
     _persist_track_id(spec, state_dir=state_dir)
-    _raise_plan_scope_at_door(spec, state_dir=state_dir)
+    _seed_missing_plan_blocker(spec, state_dir=state_dir)
 
 
 # ---------------------------------------------------------------------------

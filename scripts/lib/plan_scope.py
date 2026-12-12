@@ -3,29 +3,24 @@
 Track plan-gate-alleen-voor-architectuur, operator decision 2026-10-17. A track
 is ``architecture`` (it carries a plan-gate, ``OI-PLAN-<track>``) or ``light``
 (it does not). The value lives in ``tracks.metadata_json`` as ``plan_scope``,
-next to ``lane_hint``; ``plan_scope_rule`` names the automatic rule that set it,
-or the marker ``tracks.CREATED_SCOPE_RULE`` when the scope was decided at
-creation. No migration and no new column.
+next to ``lane_hint``; ``plan_scope_rule`` is ``tracks.CREATED_SCOPE_RULE`` when
+the scope was decided at creation, or an automatic rule from before P10. No
+migration and no new column.
 
-How the value moves:
+A track is ``architecture`` when it brings new functionality or a large change
+and the "how" is still open; that open design question is stored next to the
+scope as ``plan_question`` (operator decision 2026-12-12, P10). How the value moves:
 
-- ``vnx horizon add --plan-scope architecture|light`` sets it at birth.
-- It goes UP by itself, never down: a deliverable with task_class
-  ``03_refactoring`` added to or retargeted onto a light track
-  (``deliverable_task_class_rule``), or a build dispatch at the door whose paths
-  fall in an architecture class or whose task_class is ``03_refactoring``
-  (``dispatch_rule``). How many deliverables a track has never counts (P6,
-  operator decision 2026-11-19). Going up seeds ``OI-PLAN-<track>``
-  unless the track already has a plan-gate record, in the same transaction as
-  the scope: both commit or neither does.
-- It goes DOWN only by hand: ``vnx horizon set-plan-scope <track> light
-  --reason "..."``. That never closes or attests ``OI-PLAN``.
+- ``vnx horizon add --plan-scope architecture|light`` sets it at birth;
+  architecture requires ``--plan-question``.
+- ``vnx horizon set-plan-scope <track> architecture|light --reason "..."``
+  changes it by hand, up with a question, and never closes or attests ``OI-PLAN``.
+- Nothing else moves it: no path, no task_class, no deliverable count.
 - A stored architecture track with no OI-PLAN row of any status gets one on the
   next door pass or ``set-plan-scope ... architecture``.
 
 Every change writes one ``track_plan_scope_set`` line to track_events.ndjson
 (``tracks.set_plan_scope``; a scope set at birth by ``tracks.create_track``).
-P1 refuses nothing: it writes, seeds and says so.
 
 Old tracks carry no ``plan_scope``. Reading one gives ``architecture`` when it
 has an open ``OI-PLAN`` and ``light`` when it has none; reading writes nothing.
@@ -33,12 +28,11 @@ has an open ``OI-PLAN`` and ``light`` when it has none; reading writes nothing.
 from __future__ import annotations
 
 import json
-import logging
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional, Sequence
+from typing import Any, Iterator, Optional
 
 import track_reconciler
 import tracks as tracks_lib
@@ -48,10 +42,7 @@ LIGHT = "light"
 PLAN_SCOPES = (ARCHITECTURE, LIGHT)
 SCOPE_KEY = "plan_scope"
 RULE_KEY = "plan_scope_rule"
-
-# The task_class that makes a light track architecture: a refactor, a pure
-# deletion included (P6, operator decision 2026-11-19).
-REFACTOR_TASK_CLASS = "03_refactoring"
+QUESTION_KEY = "plan_question"
 
 PLAN_OI_PREFIX = "OI-PLAN-"
 
@@ -60,7 +51,7 @@ SOURCE_STORED = "stored"            # plan_scope is in metadata_json
 SOURCE_TRANSITION = "transition"    # an old track, read from its open OI-PLAN (or none)
 SOURCE_UNREADABLE = "unreadable"    # a value or metadata_json that does not parse: architecture
 
-# The state of OI-PLAN-<track> after an upward move.
+# The state of OI-PLAN-<track> after a move to architecture.
 SEEDED = "seeded"
 ALREADY_OPEN = "already-open"
 ALREADY_RESOLVED = "already-resolved"
@@ -71,6 +62,30 @@ def plan_blocker_oi(track_id: str) -> str:
     return f"{PLAN_OI_PREFIX}{track_id}"
 
 
+def clean_question(question: Any) -> Optional[str]:
+    """The design question on one line, or None when there is none (missing, blank or not text)."""
+    return " ".join(question.split()) or None if isinstance(question, str) else None
+
+
+def question_refusal(scope: str, question: Optional[str]) -> Optional[str]:
+    """Why this scope and ``--plan-question`` do not go together, or None when they do."""
+    if scope == LIGHT and question is not None:
+        return "--plan-question belongs to architecture; a light track has no open design question."
+    if scope == ARCHITECTURE and clean_question(question) is None:
+        return (
+            "architecture requires --plan-question \"<one sentence>\". A track is architecture when it brings "
+            "new functionality or a large change AND how to do it is still open.\nA repair, docs, a removal "
+            "already decided or a small addition on an existing pattern is light: use --plan-scope light."
+        )
+    return None
+
+
+def with_question(plan_text: str, metadata_json: Optional[str]) -> str:
+    """``plan_text`` with the track's design question above it; unchanged when none is stored."""
+    question = read_scope(metadata_json, open_plan_blocker=False).question
+    return f"Design question: {question}\n\n{plan_text}" if question else plan_text
+
+
 @dataclass(frozen=True)
 class ScopeReading:
     """A track's plan scope as read, and where the value came from."""
@@ -78,6 +93,13 @@ class ScopeReading:
     source: str
     rule: Optional[str] = None
     raw: Any = None
+    question: Optional[str] = None
+
+    def question_line(self) -> str:
+        """The ``objective show`` line; empty for a light track without a question."""
+        if not self.question and self.scope != ARCHITECTURE:
+            return ""
+        return f"\n  question : {self.question or 'no design question recorded'}"
 
     def describe(self) -> str:
         """One line for ``objective show``."""
@@ -110,13 +132,14 @@ def read_scope(metadata_json: Optional[str], *, open_plan_blocker: bool) -> Scop
         return ScopeReading(ARCHITECTURE, SOURCE_UNREADABLE, raw=metadata_json)
     if not isinstance(meta, dict):
         return ScopeReading(ARCHITECTURE, SOURCE_UNREADABLE, raw=metadata_json)
+    question = clean_question(meta.get(QUESTION_KEY))
     if SCOPE_KEY not in meta:
-        return ScopeReading(ARCHITECTURE if open_plan_blocker else LIGHT, SOURCE_TRANSITION)
+        return ScopeReading(ARCHITECTURE if open_plan_blocker else LIGHT, SOURCE_TRANSITION, question=question)
     value = meta[SCOPE_KEY]
     if value not in PLAN_SCOPES:
-        return ScopeReading(ARCHITECTURE, SOURCE_UNREADABLE, raw=value)
+        return ScopeReading(ARCHITECTURE, SOURCE_UNREADABLE, raw=value, question=question)
     rule = meta.get(RULE_KEY)
-    return ScopeReading(value, SOURCE_STORED, rule=rule if isinstance(rule, str) and rule else None)
+    return ScopeReading(value, SOURCE_STORED, rule=rule if isinstance(rule, str) and rule else None, question=question)
 
 
 def _has_table(conn: sqlite3.Connection, table: str) -> bool:
@@ -349,41 +372,8 @@ def _recover_in(
     return ScopeChange(track_id, ARCHITECTURE, ARCHITECTURE, "stored, without an OI-PLAN row", SEEDED)
 
 
-def raise_to_architecture(
-    state_dir: Path, track_id: str, project_id: str, *, rule: str, actor: str = "system",
-) -> Optional[ScopeChange]:
-    """Move a light track up to architecture by ``rule``; None when nothing was written.
-
-    Reading the scope, seeding ``OI-PLAN-<track>`` and writing the scope run in
-    one IMMEDIATE transaction on runtime_coordination.db, where both rows live:
-    a seed that fails rolls the raise back, so a track is never architecture by
-    rule without its blocker, and the next attempt finds it light and tries
-    again. The scope is read under the write lock, so a value written by
-    another process in the meantime is what this decides on.
-
-    Only upward: a track already architecture (stored, read from an open
-    OI-PLAN, or unreadable) keeps its scope. A stored architecture track with
-    no OI-PLAN row of any status gets one (``_recover_in``). Never refuses
-    anything.
-    """
-    with _write_transaction(state_dir) as conn:
-        reading, rows = _locked_reading(conn, track_id, project_id)
-        if reading is None:
-            return None
-        if reading.scope != LIGHT:
-            change = _recover_in(conn, track_id, project_id, reading, rows)
-        else:
-            gate = _seed_in(conn, track_id, project_id, rows)
-            tracks_lib.set_plan_scope(
-                state_dir, track_id, project_id, ARCHITECTURE,
-                old_scope=LIGHT, reason=rule, rule=rule, actor=actor, conn=conn,
-            )
-            change = ScopeChange(track_id, LIGHT, ARCHITECTURE, f"rule: {rule}", gate)
-    return _reconciled(state_dir, project_id, track_id, change)
-
-
 def ensure_plan_blocker(state_dir: Path, track_id: str, project_id: str) -> Optional[ScopeChange]:
-    """The door's pass on a build dispatch that names no architecture rule.
+    """The door's pass on a build dispatch.
 
     The scope stays as it is; only a stored architecture track without any
     OI-PLAN row gets one seeded (``_recover_in``). None when nothing was written.
@@ -396,21 +386,27 @@ def ensure_plan_blocker(state_dir: Path, track_id: str, project_id: str) -> Opti
 
 def set_by_hand(
     state_dir: Path, track_id: str, project_id: str, scope: str, *, reason: str,
+    question: Optional[str] = None,
 ) -> ScopeChange:
     """The operator's ``set-plan-scope``: either direction, always with a reason.
 
     Down to light writes the value and leaves OI-PLAN as it is: closing or
-    attesting it stays with the plan-gate or the operator. Up to architecture,
-    or architecture again, seeds OI-PLAN when the track has no OI-PLAN row of
-    any status, in the same transaction as the scope, as an automatic move does.
+    attesting it stays with the plan-gate or the operator; a stored question
+    stays too. Up to architecture, or architecture again, stores ``question``
+    and seeds OI-PLAN when the track has no OI-PLAN row of any status, in the
+    same transaction as the scope.
 
-    Raises ValueError on an empty reason or an unknown scope, and
+    Raises ValueError on an empty reason, an unknown scope or a scope and
+    question that do not go together (``question_refusal``), and
     tracks.TrackNotFoundError when the track does not exist.
     """
     if not (reason or "").strip():
         raise ValueError("set-plan-scope requires --reason: say why the scope changes")
     if scope not in PLAN_SCOPES:
         raise ValueError(f"unknown plan scope {scope!r}; use {' or '.join(PLAN_SCOPES)}")
+    refusal = question_refusal(scope, question)
+    if refusal:
+        raise ValueError(refusal)
     with _write_transaction(state_dir) as conn:
         reading, rows = _locked_reading(conn, track_id, project_id)
         if reading is None:
@@ -418,187 +414,8 @@ def set_by_hand(
         gate = _seed_in(conn, track_id, project_id, rows) if scope == ARCHITECTURE else None
         tracks_lib.set_plan_scope(
             state_dir, track_id, project_id, scope,
-            old_scope=reading.scope, reason=reason, rule=None, actor="operator", conn=conn,
+            old_scope=reading.scope, reason=reason, question=clean_question(question),
+            actor="operator", conn=conn,
         )
         change = ScopeChange(track_id, reading.scope, scope, f"by hand: {reason.strip()}", gate)
     return _reconciled(state_dir, project_id, track_id, change)
-
-
-def deliverable_task_class_rule(task_class: Optional[str]) -> Optional[str]:
-    """The refactor rule: a deliverable or dispatch with task_class 03_refactoring
-    makes its track architecture. Exact match only; no task_class raises nothing."""
-    if task_class == REFACTOR_TASK_CLASS:
-        return f"task_class {REFACTOR_TASK_CLASS}"
-    return None
-
-
-def dispatch_rule(
-    dispatch_paths: Optional[Sequence[str]],
-    *,
-    task_class: Optional[str] = None,
-    irreversible: bool = False,
-) -> Optional[str]:
-    """The rule a build dispatch triggers on its track, or None for a light change.
-
-    Every path is normalised first (``smart_router.normalize_dispatch_path``),
-    so both checks below and the rule's text read the path the repo names.
-    No paths at all counts as architecture: a dispatch that names nothing cannot
-    be judged, and nothing may escape the classification by naming nothing.
-    Then the path categories (outside-repo, schema, security, gate-merge,
-    store-resolution), then task_class ``03_refactoring``, then
-    ``derive_variant`` giving coding-strict. The refactor check is explicit
-    here: the router maps a refactor to its path category, not to
-    coding-strict, and this rule must not hang on the router's variant table.
-    """
-    # Lazy, so importing this module (planning_cli does) pulls in no router.
-    import smart_router
-
-    normalized = (smart_router.normalize_dispatch_path(p) for p in (dispatch_paths or []) if p)
-    paths = [p for p in normalized if p]
-    if not paths:
-        return "build dispatch without dispatch_paths (closed on doubt)"
-    for path in paths:
-        category = smart_router.plan_scope_path_category(path)
-        if category:
-            return f"{category} path {path}"
-    refactor = deliverable_task_class_rule(task_class)
-    if refactor:
-        return refactor
-    derived = smart_router.derive_variant(paths, task_class=task_class, irreversible=irreversible)
-    if derived.variant == "coding-strict":
-        return f"variant coding-strict ({derived.reason})"
-    return None
-
-
-@dataclass(frozen=True)
-class Proposal:
-    """The scope the existing rules give a track, and the deliverable and path that decided it."""
-    scope: str
-    reason: str
-
-
-def propose(deliverables: Sequence[Any]) -> Proposal:
-    """The clean-up proposal for one track from its deliverables (``plan-scope review``).
-
-    Each deliverable goes through ``dispatch_rule``, the rule the door applies
-    to a build dispatch, so the proposal can never call light what the door
-    calls architecture. No deliverable, or an unreadable entry or
-    ``dispatch_paths``, is architecture (closed on doubt).
-    """
-    if not deliverables:
-        return Proposal(ARCHITECTURE, "no deliverables: cannot be judged (closed on doubt)")
-    for d in (d if isinstance(d, dict) else {} for d in deliverables):
-        ref, raw = d.get("ref") or "?", d.get("dispatch_paths")
-        if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
-            return Proposal(ARCHITECTURE, f"deliverable {ref}: dispatch_paths missing or unreadable")
-        rule = dispatch_rule(raw, task_class=d.get("task_class"))
-        if rule:
-            return Proposal(ARCHITECTURE, f"deliverable {ref}: {rule}")
-    return Proposal(LIGHT, f"{len(deliverables)} deliverable(s), none refactor, none in a schema, security or coding-strict path")
-
-
-@dataclass(frozen=True)
-class ReviewRow:
-    """One track with an open OI-PLAN: how its scope reads now and what is proposed."""
-    track_id: str
-    horizon: Optional[str]
-    reading: ScopeReading
-    proposal: Proposal
-
-    def as_dict(self) -> dict:
-        return {
-            "track_id": self.track_id, "horizon": self.horizon,
-            "plan_scope": self.reading.scope, "source": self.reading.source,
-            "proposal": self.proposal.scope, "reason": self.proposal.reason,
-        }
-
-
-def review(
-    state_dir: Path, project_id: str, deliverables_of: Callable[[str], Sequence[Any]],
-) -> list[ReviewRow]:
-    """Every track of the project with an open OI-PLAN, with its proposal. Read-only.
-
-    ``deliverables_of(track_id)`` returns the track's deliverables as mappings
-    with ``ref``, ``task_class`` and ``dispatch_paths``. A store without the
-    plan-gate schema has no OI-PLAN to clear: no rows.
-    """
-    conn = _connect(state_dir)
-    try:
-        if not plan_gate_supported(conn):
-            return []
-        found = conn.execute(
-            "SELECT t.track_id, t.horizon, t.metadata_json FROM tracks t "
-            "WHERE t.project_id = ? AND EXISTS (SELECT 1 FROM track_open_items o "
-            "WHERE o.track_id = t.track_id AND o.project_id = t.project_id "
-            "AND o.oi_id = ? || t.track_id AND o.link_type = 'blocks' AND o.resolved_at IS NULL) "
-            "ORDER BY t.track_id",
-            (project_id, PLAN_OI_PREFIX),
-        ).fetchall()
-    finally:
-        conn.close()
-    return [
-        ReviewRow(
-            r["track_id"], r["horizon"], read_scope(r["metadata_json"], open_plan_blocker=True),
-            propose(deliverables_of(r["track_id"])),
-        )
-        for r in found
-    ]
-
-
-@dataclass(frozen=True)
-class ConfirmResult:
-    """``confirm_proposal``: the change it wrote, or why it wrote nothing."""
-    change: Optional[ScopeChange]
-    skipped: Optional[str]
-
-
-def confirm_proposal(
-    state_dir: Path, track_id: str, project_id: str, expected: Proposal, *,
-    reason: str, resolution_reason: str,
-    deliverables_in: Callable[[sqlite3.Connection, str], Sequence[Any]],
-) -> ConfirmResult:
-    """Store ``expected`` for one track, and close its OI-PLAN when it is light.
-
-    One IMMEDIATE transaction holds the whole decision: the scope and the
-    OI-PLAN rows are read under the lock, the track's deliverables are read on
-    the same connection (``deliverables_in(conn, track_id)``) and proposed
-    again, and nothing is written when the OI-PLAN is no longer open or the
-    fresh proposal differs from ``expected``. Otherwise the scope write and the
-    OI-PLAN close commit together or not at all, so a deliverable added after
-    the review cannot be missed between the check and the close.
-
-    Raises ValueError on an empty reason or resolution_reason; an error inside
-    the transaction (the deliverable read, the scope write, the close) rolls it
-    back and propagates.
-    """
-    if not (reason or "").strip() or not (resolution_reason or "").strip():
-        raise ValueError("confirming a plan scope requires a reason and a resolution_reason")
-    events: list = []
-    with _write_transaction(state_dir) as conn:
-        reading, rows = _locked_reading(conn, track_id, project_id)
-        if reading is None:
-            return ConfirmResult(None, "the track no longer exists")
-        if not _any_open(rows):
-            return ConfirmResult(None, "its OI-PLAN closed since the review")
-        if propose(deliverables_in(conn, track_id)) != expected:
-            return ConfirmResult(None, "its proposal changed since the review")
-        gate = _seed_in(conn, track_id, project_id, rows) if expected.scope == ARCHITECTURE else None
-        tracks_lib.set_plan_scope(
-            state_dir, track_id, project_id, expected.scope,
-            old_scope=reading.scope, reason=reason, rule=None, actor="operator", conn=conn, event_sink=events,
-        )
-        if expected.scope == LIGHT:
-            tracks_lib.unlink_open_item(
-                state_dir, track_id, project_id, plan_blocker_oi(track_id), "blocks",
-                reason=resolution_reason, actor="attest", conn=conn, event_sink=events,
-            )
-        change = ScopeChange(track_id, reading.scope, expected.scope, f"by hand: {reason.strip()}", gate)
-    for spec in events:
-        try:
-            tracks_lib._emit_track_event(state_dir, *spec)
-        except Exception as exc:  # post-commit: the rows are durable, the audit line is logged, not lost silently
-            logging.getLogger(__name__).warning("plan_scope: post-commit ledger emit failed: %s", exc)
-    if expected.scope == LIGHT:
-        track_reconciler.reconcile_track(state_dir, track_id, project_id)
-        return ConfirmResult(change, None)
-    return ConfirmResult(_reconciled(state_dir, project_id, track_id, change), None)

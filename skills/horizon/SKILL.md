@@ -40,6 +40,16 @@ You never write FEATURE_PLAN.md, never run `vnx dispatch`, never `transition_pha
 Per feature, in order. Every call carries `--project-id <pid>` explicitly (ADR-007; never
 trust the silent `vnx-dev` default in a multi-project context).
 
+A track is `architecture` when it brings new functionality or a large change AND the "how" is
+still open; a repair, docs, a decided removal or a small addition on an existing pattern is `light`:
+1. The operator asks.
+2. T0 makes a track with the question (`--plan-scope architecture --plan-question "..."`) and writes a short plan.
+3. One model reads it once.
+4. The operator approves the approach.
+5. Builders start. Without an open question (`--plan-scope light`) only a track is made: no plan, read or approval.
+
+**In detail:**
+
 1. **Objective** — add the feature with `vnx horizon add` (alias: `vnx objective add`; both
    are thin wrappers over the single-writer — do NOT touch the DB directly). The tracks DB is
    the SSOT and is DECOUPLED from the repo ROADMAP.yaml (a generic example since the 1.0
@@ -123,7 +133,7 @@ smaller alternative. Include an explicit removal list per deliverable: an
 explained "None" counts; an omitted section does not. Keep this alongside the
 existing order, paths, task class and size limit.
 
-Every feature is preceded by an architect/plan phase. The PLAN (not the code) is reviewed by
+Every `architecture` track is preceded by a plan phase. The PLAN (not the code) is reviewed by
 one seat BEFORE any implementation, on scope, PR split, decisions and ADRs, and feasibility.
 Line numbers and test details belong to the builder and codex in the PR review.
 

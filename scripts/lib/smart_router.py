@@ -950,13 +950,10 @@ def _matches_prefix(path: str, prefix: str) -> bool:
 
 # Plan-scope path categories (track plan-gate-alleen-voor-architectuur, P1).
 #
-# A build dispatch on a light track makes that track architecture when one of
-# its paths falls in a category below, or when derive_variant gives
-# coding-strict (_GOVERNANCE_CORE_PREFIXES). Schema and security bring the
-# plan-gate's second seat in from the start, and so do the irreversible
-# categories above (plan_gate_panel.second_seat_from_start, ADR-030 amendment
-# 2026-10-25). The door and the plan-gate read this one table, so they cannot
-# classify a path differently.
+# Schema, security and outside-repo bring the plan-gate's second seat in from the
+# start, and so do the irreversible categories above
+# (plan_gate_panel.second_seat_from_start, ADR-030 amendment 2026-10-25). No
+# category moves a track's plan scope (P10).
 # The review risk class (review_risk_class, R3) reads this table too and nothing
 # else: every category is a high-risk review. So a gate or merge module is listed
 # here even when _GOVERNANCE_CORE_PREFIXES already makes it coding-strict: the
@@ -978,8 +975,8 @@ _SECURITY_PREFIXES: tuple[tuple[str, str], ...] = (
 # A directory named hooks anywhere in the path (hooks/, .claude/hooks/, ...).
 _SECURITY_DIR_NAMES: tuple[tuple[str, str], ...] = (("hooks", "hooks"),)
 # Substrings of the path, case-insensitive. Deliberately literal, as the plan
-# names them: a path such as "authority" also matches "auth". That is an upward
-# move only, a light track becoming architecture, never a gate skipped.
+# names them: a path such as "authority" also matches "auth". That only adds a
+# plan seat or raises the review risk class, it never skips a gate.
 _SECURITY_NAME_MARKERS: tuple[tuple[str, str], ...] = (
     ("permission", "permission-module"),
     ("sandbox", "sandbox-module"),

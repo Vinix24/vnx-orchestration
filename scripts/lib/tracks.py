@@ -42,7 +42,7 @@ VALID_LANE_HINTS = frozenset({"governed", "direct", "unset"})
 # and set_lane_hint write them; update_authored_fields, the writer for a source
 # that rebuilds metadata_json wholesale (the ROADMAP seeder), keeps them as stored.
 PLANNING_METADATA_KEYS = (
-    "lane_hint", "plan_scope", "plan_scope_rule", "autonomous_promotion_eligible",
+    "lane_hint", "plan_scope", "plan_scope_rule", "plan_question", "autonomous_promotion_eligible",
 )
 
 # The deliberate, recorded opt-in that lets the T0 promote deliverables of a track
@@ -54,7 +54,7 @@ AUTONOMOUS_PROMOTION_KEY = "autonomous_promotion_eligible"
 OPERATOR_ONLY_OUTPUT_KINDS = frozenset({"learning", "dreaming"})
 
 # The plan_scope_rule a track carries when its scope was decided at creation
-# (horizon add --plan-scope) rather than by an automatic rule or by hand.
+# (horizon add --plan-scope) rather than by hand or by a rule from before P10.
 # create_track stores it next to the scope it writes at birth; plan_scope's
 # reader renders it as "set at creation" instead of "set by hand".
 CREATED_SCOPE_RULE = "set at creation"
@@ -356,7 +356,7 @@ def _stored_metadata_at_creation(
     """The ``metadata_json`` a new track stores at birth.
 
     A scope set at birth records why it was set: the reader must be able to tell
-    "set at creation" from "set by hand" and "set by an automatic rule". The
+    "set at creation" from "set by hand" and from a rule of before P10. The
     event carries ``scope_origin``; the stored row carries the marker the reader
     renders, so the decision survives without reading the event file.
     """
@@ -655,16 +655,15 @@ def set_plan_scope(
     *,
     old_scope: str,
     reason: str,
-    rule: Optional[str] = None,
+    question: Optional[str] = None,
     actor: str = "operator",
     conn: Optional[sqlite3.Connection] = None,
-    event_sink: Optional[list] = None,
 ) -> dict[str, Any]:
     """Write a track's ``plan_scope`` and emit one ``track_plan_scope_set`` event.
 
-    ``rule`` names the automatic rule that set the scope (stored as
-    ``plan_scope_rule``); None means a person set it, and clears any earlier
-    rule. ``old_scope`` is the scope the caller read before the change: an old
+    A person sets it, so any earlier ``plan_scope_rule`` is cleared and the
+    event's rule is None. ``question`` replaces the stored ``plan_question``;
+    None leaves it as it is. ``old_scope`` is the scope the caller read before the change: an old
     track carries no stored value and is read by the transition rule, which
     needs the open-items table this module does not consult here. The event
     carries old, new, reason and rule (ADR-005).
@@ -676,11 +675,8 @@ def set_plan_scope(
     caller read ``old_scope`` under that same lock. The conn must target the
     state_dir DB (C3-N2).
 
-    Without ``event_sink`` the ledger line is written after the UPDATE and
-    before the commit: no scope commits without its line, and a write that
-    fails before it leaves no line behind. With ``event_sink`` the event is
-    appended there instead and the CALLER emits it after its own commit, so a
-    later failure that rolls the scope back leaves no line saying it was set.
+    The ledger line is written after the UPDATE and before the commit: no scope
+    commits without its line, and a write that fails before it leaves no line behind.
 
     Raises ValueError on an unknown scope or an empty reason, and
     TrackNotFoundError when the track does not exist.
@@ -706,16 +702,17 @@ def set_plan_scope(
         if not row:
             raise TrackNotFoundError(f"Track not found: ({track_id!r}, {project_id!r})")
 
-        new_metadata_json = metadata_json_with(
-            row["metadata_json"], {"plan_scope": scope, "plan_scope_rule": rule},
-        )
+        updates = {"plan_scope": scope, "plan_scope_rule": None}
+        if question is not None:
+            updates["plan_question"] = question
+        new_metadata_json = metadata_json_with(row["metadata_json"], updates)
         _conn.execute(
             "UPDATE tracks SET metadata_json = ? WHERE track_id = ? AND project_id = ?",
             (new_metadata_json, track_id, project_id),
         )
-        _emit_or_defer(
-            event_sink, state_dir, "track_plan_scope_set", track_id, project_id, actor,
-            {"old": old_scope, "new": scope, "reason": reason.strip(), "rule": rule},
+        _emit_track_event(
+            state_dir, "track_plan_scope_set", track_id, project_id, actor,
+            {"old": old_scope, "new": scope, "reason": reason.strip(), "rule": None},
         )
         if owns:
             _conn.commit()

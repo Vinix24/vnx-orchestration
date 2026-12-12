@@ -1,0 +1,3 @@
+- Plan gate: a track is `architecture` only with a named design question. `vnx horizon add --plan-scope architecture` and `set-plan-scope <track> architecture` require `--plan-question "<one sentence>"`; `show` prints it and the plan seat reads it first.
+  - Nothing raises a scope by itself any more: no path, task class or deliverable. `vnx horizon plan-scope review` is removed.
+  - A writing `01_code_generation` dispatch without a track gets `plan_gate_track_unlinked` (refused under `required`, a warning under `advisory`); a `no-track:<reason>` tag lets it through. Other task classes without a track only get the `track_unlinked` warning.
