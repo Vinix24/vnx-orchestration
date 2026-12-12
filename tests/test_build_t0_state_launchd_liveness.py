@@ -2,8 +2,7 @@
 
 `daemon_liveness` (D2, PR #1732) already gives t0_state.json first-class,
 tri-state (running/absent/unknown) visibility into the always-on daemons
-`vnx_supervisor_simple.sh`'s ``start_all()`` starts -- but that register
-parses ONLY that shell function. The seven ``com.vnx.*`` launchd-scheduled
+launchd keeps alive -- but that register holds ONLY those daemons. The seven ``com.vnx.*`` launchd-scheduled
 batch jobs declared in ``scripts/launchd/*.plist`` (producer-freshness-
 monitor, gate-obligation-runner, nightly-intelligence-pipeline, receipt-
 classifier-batch, ledger-health, conversation-analyzer, headless-trigger)

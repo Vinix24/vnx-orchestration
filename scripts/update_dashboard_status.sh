@@ -29,8 +29,6 @@ cat > "$DASHBOARD_FILE" << EOF
     "timestamp": "$TIMESTAMP",
     "processes": {
         "receipt_processor": $(check_process "receipt_processor"),
-        "supervisor": $(check_process "vnx_supervisor_simple"),
-        "ack_dispatcher": $(check_process "dispatch_ack_watcher"),
         "intelligence_daemon": $(check_process "intelligence_daemon.py"),
         "report_watcher": $(check_process "report_watcher"),
         "receipt_notifier": $(check_process "receipt_notifier")

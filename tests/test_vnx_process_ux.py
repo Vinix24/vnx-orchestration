@@ -391,6 +391,7 @@ class TestCmdRestart:
 class TestManagedProcesses:
 
     def test_known_processes(self):
+        assert set(MANAGED_PROCESSES) == {"receipt_processor", "dashboard"}
         assert "dispatcher" not in MANAGED_PROCESSES
         assert "receipt_processor" in MANAGED_PROCESSES
         assert "smart_tap" not in MANAGED_PROCESSES

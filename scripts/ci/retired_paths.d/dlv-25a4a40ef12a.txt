@@ -1,0 +1,7 @@
+# Row C9 of track `tmux-laag-opruimen` (dispatch dlv-25a4a40ef12a).
+# The process supervisor: `vnx start` stopped launching it in row C8a and launchd
+# runs what is left of its children. No env var was read by it alone.
+scripts/vnx_supervisor_simple.sh
+# The client of the ACK monitor socket: the monitor went in row C4, the last
+# caller of this client in row C7.
+scripts/notify_dispatch.py

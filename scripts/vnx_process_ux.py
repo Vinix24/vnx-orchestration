@@ -42,8 +42,6 @@ from vnx_paths import ensure_env
 MANAGED_PROCESSES = {
     "receipt_processor": "receipt_processor.sh",
     "dashboard": "generate_valid_dashboard.sh",
-    "intelligence_daemon": "intelligence_daemon.py",
-    "vnx_supervisor": "vnx_supervisor_simple.sh",
 }
 
 

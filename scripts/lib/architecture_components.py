@@ -6,7 +6,7 @@ checklist that silently drifts (D6, dispatch 20260830-090600).
 The old doc hand-listed 15 "Active Components", carrying a stale
 ``Last Updated`` stamp. Two measured examples of the drift this caused:
 ``Smart Tap V7`` / ``Unified State Manager V2`` named launcher-era aliases
-that no longer match the scripts ``start_all()`` actually runs
+that no longer matched the scripts actually started
 (``generate_valid_dashboard.sh`` carries no version suffix in its filename), and "Worker Intelligence Injection" claimed a
 hook (``userpromptsubmit_worker_intelligence_inject.sh``) that
 ``.claude/settings.json`` never wires -- its only other reference in the
@@ -52,7 +52,6 @@ SETTINGS_RELATIVE_PATH = ".claude/settings.json"
 DAEMON_DESCRIPTIONS: Dict[str, str] = {
     "receipt_processor": "Receipt Processor (report -> receipt -> T0 delivery, adoption tracking).",
     "dashboard": "Dashboard Generator (real-time metrics -> dashboard_status.json).",
-    "intelligence_daemon": "Intelligence Daemon (real-time intelligence updates).",
 }
 
 

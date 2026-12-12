@@ -12,7 +12,6 @@ the auto-accept script that stays on disk.
 """
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
@@ -27,14 +26,6 @@ import vnx_process_ux  # noqa: E402
 
 _KEY = "VNX_QUEUE_POPUP_ENABLED"
 _REMOVED = ("queue_popup_watcher.sh", "queue_ui_enhanced.sh")
-_SUPERVISOR = _ROOT / "scripts" / "vnx_supervisor_simple.sh"
-
-
-def _code_lines(path: Path) -> list:
-    return [
-        line for line in path.read_text(encoding="utf-8").splitlines()
-        if not line.lstrip().startswith("#")
-    ]
 
 
 def test_both_popup_scripts_are_removed() -> None:
@@ -56,15 +47,6 @@ def test_queue_watcher_row_is_parked_and_names_only_auto_accept() -> None:
     assert "queue_watcher" not in active
 
 
-def test_supervisor_starts_no_queue_watcher() -> None:
-    code = "\n".join(_code_lines(_SUPERVISOR))
-    assert not re.search(r'start_process\s+"queue_watcher"', code)
-    assert "queue_auto_accept" not in code
-    assert "queue_popup" not in code
-    assert "queue_ui_enhanced" not in code
-    assert _KEY not in code
-
-
 def test_process_list_carries_no_popup_watcher() -> None:
     for name in _REMOVED:
         assert name not in vnx_process_ux.MANAGED_PROCESSES.values()
@@ -74,7 +56,6 @@ def test_no_start_or_status_surface_names_the_popup_or_its_key() -> None:
     for rel in (
         "bin/vnx",
         "scripts/commands/start.sh",
-        "scripts/vnx_supervisor_simple.sh",
         "scripts/update_dashboard_status.sh",
         "scripts/generate_valid_dashboard.sh",
         "scripts/lib/vnx_start_runtime.py",

@@ -299,8 +299,8 @@ def _count_pending_dispatches(directory: Path) -> int:
     - ``pending/<id>/dispatch-spec.json``: the headless door's staged bundle
       (dispatch_bridge.stage). A gate bundle holding only ``final_prompt.md``
       (provider_dispatch) is not a staged dispatch and does not count.
-    - ``pending/<id>.md``: what queue_auto_accept.sh (started by
-      vnx_supervisor_simple.sh) moves over from ``queue/``.
+    - ``pending/<id>.md``: what queue_auto_accept.sh (parked: nothing
+      starts it) moves over from ``queue/`` when run by hand.
 
     A missing directory is 0: nothing is demonstrably staged there. Raises
     OSError when the directory exists but cannot be listed.
@@ -1588,8 +1588,8 @@ def _build_git_context() -> Dict[str, Any]:
 #
 # daemon_liveness (D2, above) already gives t0_state.json first-class, tri-
 # state (running/absent/unknown) visibility into the always-on daemons
-# vnx_supervisor_simple.sh's start_all() starts. It parses ONLY that shell
-# function. The seven com.vnx.* launchd-scheduled BATCH jobs declared in
+# launchd keeps alive (the daemon_register table). It covers ONLY that
+# table. The seven com.vnx.* launchd-scheduled BATCH jobs declared in
 # scripts/launchd/*.plist (producer-freshness-monitor, gate-obligation-
 # runner, nightly-intelligence-pipeline, receipt-classifier-batch, ledger-
 # health, conversation-analyzer, headless-trigger) had ZERO visibility here
@@ -2149,8 +2149,8 @@ def _build_system_health(
             log.debug("measure_daemon_liveness failed (non-critical): %s", exc)
 
     # Golf 1B: launchd-scheduled batch jobs are a second producer class
-    # daemon_liveness above does not cover at all (it parses ONLY
-    # vnx_supervisor_simple.sh's start_all()). Read the same best-effort way
+    # daemon_liveness above does not cover at all (it measures ONLY
+    # the daemon_register table). Read the same best-effort way
     # as beacon_health/daemon_liveness -- but, unlike those two, NEVER
     # silently omitted from `result` when the measurement raises: an absent
     # key looks like "nobody wired this in", an explicit "unknown" says "we

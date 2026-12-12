@@ -22,12 +22,12 @@ START_ONLY = "VNX_GEMINI_MODEL"
 _SCANNED = DELETED + (START_ONLY,)
 START_FILES = (
     "scripts/lib/vnx_start_runtime.py", "scripts/commands/start.sh",
-    "scripts/commands/resume.sh", "scripts/vnx_supervisor_simple.sh",
+    "scripts/commands/resume.sh",
 )
 ROOTS = ("scripts", "vnx_cli")
 BASH_FILES = (
     "bin/vnx", "scripts/commands/start.sh", "scripts/commands/resume.sh",
-    "scripts/queue_auto_accept.sh", "scripts/vnx_supervisor_simple.sh",
+    "scripts/queue_auto_accept.sh",
 )
 
 

@@ -44,7 +44,6 @@ def test_script_file_is_removed() -> None:
 def test_no_start_stop_or_kill_surface_names_it() -> None:
     for rel in (
         "bin/vnx",
-        "scripts/vnx_supervisor_simple.sh",
         "scripts/update_dashboard_status.sh",
         "scripts/generate_valid_dashboard.sh",
     ):

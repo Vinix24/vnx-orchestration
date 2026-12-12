@@ -1,17 +1,13 @@
-"""Daemon register — the single source of truth for VNX's supervised daemons.
+"""Daemon register — the single source of truth for the daemons launchd keeps alive.
 
-The register is an explicit table (``_REGISTER`` below), not a parse of the
-supervisor shell. It used to parse ``start_all()`` in
-``scripts/vnx_supervisor_simple.sh``; that parser failed in three ways (a
-renamed function, a quote-style edit that silently turned nine entries into
-zero, a conditional branch that needed special handling) and every daemon
-removal of the ``tmux-laag-opruimen`` track would have had to edit it. With a
-table, removing a daemon is deleting one row.
+The register is an explicit table (``_REGISTER`` below): removing a daemon is
+deleting one row.
 
 Each row carries a **state**:
 
-  - ``active``  — ``start_all()`` starts it today. Listed in the generated
-    docs and (unless ``expected=False``) measured by ``measure_daemon_liveness``.
+  - ``active``  — a ``KeepAlive`` plist in ``scripts/launchd/`` runs the script,
+    directly or through its restart wrapper. Listed in the generated docs and
+    (unless ``expected=False``) measured by ``measure_daemon_liveness``.
   - ``parked``  — the code exists but nothing starts it. Kept visible so the
     parking is a recorded fact, not a missing row; not measured.
   - ``retired`` — removed from the system. Kept only as a tombstone while a
@@ -23,9 +19,9 @@ a row with no scripts, no row in the requested states) raises ``ValueError``:
 an empty or broken register must never read as "this project runs no
 daemons".
 
-While ``vnx_supervisor_simple.sh`` still exists, ``tests/test_daemon_register.py``
-holds the table to ``start_all()`` (every active row must be started there and
-the reverse), so the table cannot drift from the supervisor unnoticed.
+``tests/test_daemon_register.py`` holds the table to those plists in both
+directions (a job in ``beacon_register.PARKED_LAUNCHD_JOBS`` owes no row), so the
+table cannot drift from them unnoticed.
 
 ``measure_daemon_liveness()`` is the second half: for each register entry,
 determine whether a matching process is actually running right now, using a
@@ -71,8 +67,8 @@ class DaemonSpec:
     normally one. Liveness matching treats several as alternatives: the
     daemon is "running" if a process matching ANY of its scripts is found.
 
-    ``expected`` is False for a daemon the supervisor still starts but whose
-    absence is the normal state (see ``NOT_EXPECTED_DAEMONS``). ``line`` is the
+    ``expected`` is False for a daemon whose absence is a normal state (see
+    ``NOT_EXPECTED_DAEMONS``). ``line`` is the
     row's own line in this file, so generated docs can cite it.
     """
 
@@ -99,17 +95,16 @@ def _row(
     )
 
 
-# Daemons that ``start_all()`` still launches but that nothing needs: the
-# dashboard generator is a convenience view, and only ``receipt_processor``
-# (plus the launchd jobs measured separately) is still owed. Their absence is
-# the normal state, so they carry ``expected=False`` and must not floor
-# ``system_health`` at degraded. ``read_daemon_register`` keeps listing them (it
-# documents what the supervisor starts); only the liveness expectation drops them.
+# An active row is a script that a ``KeepAlive`` plist in ``scripts/launchd/`` runs.
+# Every project owes ``receipt_processor``. The dashboard generator is a
+# convenience view with an opt-in job: a project without it must not read as
+# degraded, so its row carries ``expected=False`` and only the liveness
+# expectation drops it. A parked row has code on disk and nothing that starts it.
 _REGISTER: Tuple[DaemonSpec, ...] = (
     _row("receipt_processor", "receipt_processor.sh"),
     _row("queue_watcher", "queue_auto_accept.sh", state=STATE_PARKED, expected=False),
     _row("dashboard", "generate_valid_dashboard.sh", expected=False),
-    _row("intelligence_daemon", "intelligence_daemon.py", expected=False),
+    _row("intelligence_daemon", "intelligence_daemon.py", state=STATE_PARKED, expected=False),
 )
 
 NOT_EXPECTED_DAEMONS = frozenset(spec.name for spec in _REGISTER if not spec.expected)

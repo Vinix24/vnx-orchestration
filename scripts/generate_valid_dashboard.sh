@@ -10,19 +10,8 @@ STATE_DIR="$VNX_STATE_DIR"
 VNX_DIR="$VNX_HOME"
 DISPATCH_DIR="$VNX_DISPATCH_DIR"
 
-# Supervisor-compatible singleton (writes VNX_PIDS_DIR/dashboard.pid).
+# Singleton (writes VNX_PIDS_DIR/dashboard.pid).
 enforce_singleton "dashboard"
-
-safe_count() {
-    local pattern="$1"
-    local file="$2"
-    local count
-    count=$(grep -c "$pattern" "$file" 2>/dev/null || true)
-    if [ -z "$count" ]; then
-        count=0
-    fi
-    printf '%s' "$count"
-}
 
 count_md() {
     local dir="$1"
@@ -340,14 +329,6 @@ SQL
 while true; do
     REPORT_WATCHER=$(pgrep -f report_watcher.sh | head -1 || echo "")
     RECEIPT_PROCESSOR=$(pgrep -f receipt_processor | head -1 || echo "")
-    SUPERVISOR=$(pgrep -f "vnx_supervisor_simple" | head -1 || echo "")
-    if [ -z "$SUPERVISOR" ] && [ -f "$VNX_PIDS_DIR/vnx_supervisor.pid" ]; then
-        PID_FROM_FILE=$(cat "$VNX_PIDS_DIR/vnx_supervisor.pid" 2>/dev/null || echo "")
-        if [ -n "$PID_FROM_FILE" ] && ps -p "$PID_FROM_FILE" >/dev/null 2>&1; then
-            SUPERVISOR="$PID_FROM_FILE"
-        fi
-    fi
-    ACK_DISPATCHER=$(pgrep -f "ack_dispatcher_v2|dispatch_ack_watcher" | head -1 || echo "")
 
     QUEUE_COUNT=$(count_md "$DISPATCH_DIR/queue")
     PENDING_COUNT=$(count_md "$DISPATCH_DIR/pending")
@@ -374,9 +355,7 @@ while true; do
     "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
     "processes": {
         "report_watcher": {"pid": "${REPORT_WATCHER:-0}", "running": $([ -n "$REPORT_WATCHER" ] && echo "true" || echo "false")},
-        "receipt_processor": {"pid": "${RECEIPT_PROCESSOR:-0}", "running": $([ -n "$RECEIPT_PROCESSOR" ] && echo "true" || echo "false")},
-        "supervisor": {"pid": "${SUPERVISOR:-0}", "running": $([ -n "$SUPERVISOR" ] && echo "true" || echo "false")},
-        "ack_dispatcher": {"pid": "${ACK_DISPATCHER:-0}", "running": $([ -n "$ACK_DISPATCHER" ] && echo "true" || echo "false")}
+        "receipt_processor": {"pid": "${RECEIPT_PROCESSOR:-0}", "running": $([ -n "$RECEIPT_PROCESSOR" ] && echo "true" || echo "false")}
     },
     "intelligence_daemon": $INTELLIGENCE_HEALTH_JSON,
     "open_items": $OPEN_ITEMS_JSON,
@@ -391,12 +370,6 @@ while true; do
         "system": {"phase": "operational", "current": "VNX V7.1 State Monitoring Active"},
         "infrastructure": {"phase": "enhanced", "current": "Canonical Terminal State + Reconciler Fallback"},
         "orchestration": {"phase": "ready", "current": "Multi-Terminal Coordination"}
-    },
-    "metrics": {
-        "throughput": $(safe_count "Dispatch sent" "$VNX_LOGS_DIR/dispatcher.log"),
-        "successRate": "100%",
-        "avgProcessTime": "2s",
-        "totalProcessed": $(safe_count "moved to active" "$VNX_LOGS_DIR/dispatcher.log")
     },
     "locks": $LOCKS_JSON,
     "attention": $ATTENTION_JSON,

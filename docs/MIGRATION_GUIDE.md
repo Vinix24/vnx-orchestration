@@ -166,7 +166,7 @@ No hardcoded `/Users/...` paths remain in active VNX runtime code.
 
 | Aspect | Legacy | New (recommended) |
 |--------|--------|--------------------|
-| Status | `vnx_supervisor_simple.sh status` | `vnx status` for pip status, `./bin/vnx status` for operator status |
+| Status | Status command of the process supervisor (removed) | `vnx status` for pip status, `./bin/vnx status` for operator status |
 | Process list | `ps aux \| grep vnx` | `./bin/vnx ps` |
 | Cleanup | Manual `rm` of PID files | `./bin/vnx cleanup` |
 | Restart | Stop + start via supervisor | `./bin/vnx restart <process>` |
