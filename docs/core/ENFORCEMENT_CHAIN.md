@@ -1,6 +1,6 @@
 # The enforcement chain: from the door to branch protection
 
-> Read against `origin/main` `d8b58c359` (VERSION 1.8.0, tag `v1.8.0` is an ancestor), 2026-11-07. The branch protection quoted below is a `GET` of `repos/Vinix24/vnx-orchestration/branches/main/protection` made the same day. Code is referred to by symbol, not by line, so the page does not rot on the next edit. Where this page and the code differ, the code wins.
+> Read against `origin/main` `d8b58c359` (tag `v1.8.0` is an ancestor of it), 2026-11-07. The branch protection quoted below is a `GET` of `repos/Vinix24/vnx-orchestration/branches/main/protection` made the same day. Code is referred to by symbol, not by line, so the page does not rot on the next edit. Where this page and the code differ, the code wins.
 
 ## What the chain prevents
 

@@ -241,7 +241,7 @@ The `Code` column above is `scripts/lib/exit_classifier.py`'s live `FC_*` taxono
 `FC_PROMPT_ERR`/`FC_UNKNOWN`) — it classifies a single headless CLI run
 (`headless_adapter.py`, `headless_run_registry.FAILURE_CLASSES`). The receipt a dispatch
 actually gets stamped with uses a second, separate, lowercase taxonomy:
-`scripts/lib/failure_classification.FAILURE_CLASSES` (`auth_rejected`, `empty_completion`,
+`FAILURE_CLASSES` in `scripts/lib/failure_classification.py` (`auth_rejected`, `empty_completion`,
 `timeout`, `model_error`, `credit_exhausted`, `completion_without_execution`, `no_verdict`,
 `tool_missing`, `unknown`). The two vocabularies never meet — see that module's docstring
 and `tests/test_smart_router_quality_tier.py`'s vocabulary-separation test.
