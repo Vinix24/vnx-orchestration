@@ -10,8 +10,8 @@
     Measured 2026-09-23: the artifact was 88 days old. The script works (a
     manual run the same day wrote a fresh file), but it only ever ran as a
     nohup child of `vnx start` (scripts/commands/start.sh) or of the tmux
-    supervisor (vnx_supervisor_simple.sh, start_process "dashboard"). Neither
-    outlives a reboot or a logout, so after the first one nothing rewrote the
+    supervisor, both gone since (tmux-laag-opruimen C8a, C9). Neither
+    outlived a reboot or a logout, so after the first one nothing rewrote the
     file and SessionStart read it as STALE. This job is the driver, nothing
     else: it starts the script and keeps it running.
 
@@ -19,7 +19,7 @@
     2 seconds (tmp file plus mv, so a reader never sees a half-written file).
     That is why this is a KeepAlive job and not a StartInterval job.
 
-    No double start with `vnx start` or the tmux supervisor. The script calls
+    No double start with an instance started by hand. The script calls
     enforce_singleton "dashboard" (scripts/singleton_enforcer.sh) before its
     loop: a non-blocking, exclusive kernel flock(2) on
     VNX_LOCKS_DIR/dashboard.lock. Verified by running the real script twice
@@ -27,20 +27,19 @@
     instance of dashboard is already running (PID: n)" and exits 0, and the
     holder keeps running untouched. When the holder dies, kill -9 included,
     the kernel releases the lock and the next start acquires it, so a stale
-    lock never locks the dashboard out. Whichever of this job, `vnx start`
-    and the supervisor gets there first is the one instance.
+    lock never locks the dashboard out. Whichever of this job and a
+    manual start (`vnx restart dashboard`) gets there first is the one
+    instance.
 
     KeepAlive only on a NON-zero exit, same as com.vnx.receipt-processor: the
     duplicate that loses the lock exits 0, and SuccessfulExit=false leaves
     that clean exit alone instead of respawning into a tight loop. A crash
     (non-zero exit, or a signal) is restarted. Two consequences to know.
-    First, when `vnx start` already holds the lock at the moment this job
+    First, when a manual start already holds the lock at the moment this job
     loads, this job's instance exits 0 and idles; RunAtLoad starts it for
-    real at the next login when nothing holds the lock, and the supervisor's
-    own monitor loop covers a crash of the other instance in the meantime.
-    Second, a `vnx stop` that kills the running instance is followed by a
-    launchd restart of it. The generator only renders state and dispatches
-    nothing, so that is harmless. To stop it for good, unload the job.
+    real at the next login when nothing holds the lock; nothing restarts
+    the manual instance in the meantime. Second, `vnx stop` leaves the
+    generator alone. To stop it for good, unload the job.
 
     Per-project: the Label carries the project id placeholder, matching
     com.vnx.receipt-processor, so a second project installing this template

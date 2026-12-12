@@ -32,7 +32,6 @@ class TestRenderTable:
         table = gen.render_table()
         for name in (
             "receipt_processor", "dashboard",
-            "intelligence_daemon",
         ):
             assert f"`{name}`" in table
         # P14 retired the ACK monitor, C5 the state manager and O2 the
@@ -40,6 +39,8 @@ class TestRenderTable:
         assert "`heartbeat_ack_monitor`" not in table
         assert "`state_manager`" not in table
         assert "`recommendations_engine`" not in table
+        # Parked, not retired: the row is in the register but not in this table.
+        assert "`intelligence_daemon`" not in table
 
     def test_render_has_markers(self) -> None:
         table = gen.render_table()

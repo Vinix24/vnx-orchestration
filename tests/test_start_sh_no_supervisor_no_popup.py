@@ -31,7 +31,7 @@ def test_start_sh_parses():
 
 
 def test_start_sh_starts_no_supervisor():
-    launches = [line for line in _code_lines() if "vnx_supervisor_simple.sh" in line]
+    launches = [line for line in _code_lines() if "vnx_supervisor_simple" in line]
     assert launches == [], f"start.sh still references the supervisor: {launches}"
     assert not any("supervisor.log" in line for line in _code_lines())
 

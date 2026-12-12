@@ -2,13 +2,12 @@
 
 Covers scripts/lib/daemon_register.py:
 - read_daemon_register() returns rows of an explicit table with a state each
-  (active, parked, retired). It does NOT parse vnx_supervisor_simple.sh: a
-  missing, renamed or reformatted supervisor script must not change what it
-  returns (the old parser turned nine daemons into zero on a quote-style edit).
+  (active, parked, retired). It reads no file of the project it runs in.
 - A malformed table or an empty selection raises ValueError, never an empty
   register.
-- While the supervisor script still exists, the table is held to start_all():
-  every active row is started there and every started daemon has a row.
+- The table is held to the launchd templates: every active row is run by a
+  KeepAlive plist in scripts/launchd/, and every KeepAlive plist that is not
+  parked by decision runs an active row.
 - measure_daemon_liveness() reports a tri-state per daemon (running/absent/
   unknown) -- "could not measure" must never collapse into "absent".
 - Regression: matching must use exact argv-token basename equality, not a
@@ -18,13 +17,13 @@ Covers scripts/lib/daemon_register.py:
 """
 from __future__ import annotations
 
+import plistlib
 import re
 import subprocess
 import sys
-import textwrap
 import time
 from pathlib import Path
-from typing import Dict, Iterator, List, Tuple
+from typing import Dict, Iterator, Set, Tuple
 
 import pytest
 
@@ -33,12 +32,13 @@ _LIB = _ROOT / "scripts" / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+import beacon_register  # noqa: E402
 import daemon_register as dr  # noqa: E402
 import project_root  # noqa: E402
 
 _EXPECTED_NAMES = {
     "receipt_processor",
-    "dashboard", "intelligence_daemon",
+    "dashboard",
 }
 
 
@@ -46,31 +46,11 @@ def _spec(name: str, state: str = "active", scripts: Tuple[str, ...] = ("x.sh",)
     return dr.DaemonSpec(name=name, scripts=scripts, state=state)
 
 
-# A supervisor script that disagrees with the table in every way the old
-# parser was sensitive to: one daemon only, single-quoted start_process.
-_ONE_DAEMON_SUPERVISOR = textwrap.dedent(
-    """\
-    start_all() {
-        start_process "only_one" "only_one.sh"
-    }
-    """
-)
-_BROKEN_QUOTES_SUPERVISOR = _ONE_DAEMON_SUPERVISOR.replace('start_process "', "start_process '")
-
-
 @pytest.fixture()
-def project_with_supervisor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Point the project root at a tmp dir, optionally holding a supervisor."""
-
-    def _make(text: str = "") -> Path:
-        scripts = tmp_path / "scripts"
-        scripts.mkdir(exist_ok=True)
-        if text:
-            (scripts / "vnx_supervisor_simple.sh").write_text(text, encoding="utf-8")
-        monkeypatch.setattr(project_root, "resolve_project_root", lambda *_a, **_k: tmp_path)
-        return tmp_path
-
-    return _make
+def empty_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the project root at a directory without any script."""
+    monkeypatch.setattr(project_root, "resolve_project_root", lambda *_a, **_k: tmp_path)
+    return tmp_path
 
 
 class TestReadDaemonRegisterIsATable:
@@ -79,20 +59,10 @@ class TestReadDaemonRegisterIsATable:
         assert {spec.name for spec in reg} == _EXPECTED_NAMES
         assert all(spec.state == "active" for spec in reg)
 
-    def test_register_ignores_a_supervisor_with_other_daemons(self, project_with_supervisor) -> None:
-        project_with_supervisor(_ONE_DAEMON_SUPERVISOR)
+    def test_register_does_not_depend_on_the_project_it_runs_in(self, empty_project: Path) -> None:
         assert {spec.name for spec in dr.read_daemon_register()} == _EXPECTED_NAMES
 
-    def test_register_survives_a_quote_style_change_in_the_supervisor(self, project_with_supervisor) -> None:
-        project_with_supervisor(_BROKEN_QUOTES_SUPERVISOR)
-        assert len(dr.read_daemon_register()) == len(_EXPECTED_NAMES)
-
-    def test_register_survives_a_missing_supervisor(self, project_with_supervisor) -> None:
-        project_with_supervisor()
-        assert len(dr.read_daemon_register()) == len(_EXPECTED_NAMES)
-
-    def test_liveness_does_not_depend_on_the_supervisor_script(self, project_with_supervisor) -> None:
-        project_with_supervisor()
+    def test_liveness_does_not_depend_on_the_project_it_runs_in(self, empty_project: Path) -> None:
         result = dr.measure_daemon_liveness()
         assert "register unreadable" not in result.get("reason", "")
         assert set(result["daemons"]) == {"receipt_processor"}
@@ -107,6 +77,11 @@ class TestReadDaemonRegisterIsATable:
         assert qw.scripts == ("queue_auto_accept.sh",)
         assert qw.conditional is False
         assert qw.expected is False
+
+    def test_intelligence_daemon_row_is_parked(self) -> None:
+        parked = {spec.name: spec for spec in dr.read_daemon_register(("parked",))}
+        assert parked["intelligence_daemon"].scripts == ("intelligence_daemon.py",)
+        assert parked["intelligence_daemon"].expected is False
 
     def test_every_row_cites_its_own_line_in_the_table(self) -> None:
         source = (_LIB / "daemon_register.py").read_text(encoding="utf-8").splitlines()
@@ -169,41 +144,44 @@ class TestRegisterStates:
 
 
 # ---------------------------------------------------------------------------
-# The table is held to start_all() while the supervisor script exists
+# The table is held to the KeepAlive templates in scripts/launchd/
 # ---------------------------------------------------------------------------
 
-_START_PROCESS_RE = re.compile(r'^start_process\s+"([^"]*)"\s+"([^"]*)"')
-_VAR_RE = re.compile(r'^([A-Z_][A-Z0-9_]*)="([^"]*)"\s*$')
+_LAUNCHD = _ROOT / "scripts" / "launchd"
+_SCRIPT_ARG_RE = re.compile(r"(?:^|\s)scripts/([\w./-]+\.(?:sh|py))(?=\s|$)")
 
 
-def _started_by_supervisor(path: Path) -> Dict[str, List[str]]:
-    """name -> script names from start_all(). Test-local cross-check only."""
-    lines = path.read_text(encoding="utf-8").splitlines()
-    variables = {m.group(1): m.group(2) for m in (_VAR_RE.match(l.strip()) for l in lines) if m}
-
-    def resolve(tok: str) -> str:
-        return variables.get(tok[1:], tok) if tok.startswith("$") else tok
-
-    start = next(i for i, l in enumerate(lines) if re.match(r"^start_all\s*\(\)\s*\{", l.strip()))
-    found: Dict[str, List[str]] = {}
-    for line in lines[start + 1:]:
-        stripped = line.strip()
-        if stripped == "}":
-            break
-        m = _START_PROCESS_RE.match(stripped)
-        if m:
-            scripts = found.setdefault(resolve(m.group(1)), [])
-            if resolve(m.group(2)) not in scripts:
-                scripts.append(resolve(m.group(2)))
-    return found
+def _started_by(script: str) -> Set[str]:
+    """``script`` plus the sibling it restarts: ``X="$SCRIPT_DIR/y.sh"`` with ``bash "$X"``."""
+    text = (_ROOT / "scripts" / script).read_text(encoding="utf-8")
+    siblings = dict(re.findall(r'^(\w+)="\$SCRIPT_DIR/([\w.-]+)"', text, re.M))
+    run = re.findall(r'^\s*bash "\$(\w+)"', text, re.M)
+    return {script} | {siblings[var] for var in run if var in siblings}
 
 
-class TestTableMatchesSupervisor:
-    def test_active_rows_match_start_all(self) -> None:
-        started = _started_by_supervisor(_ROOT / "scripts" / "vnx_supervisor_simple.sh")
-        assert started, "start_all() parsed to zero entries"
-        table = {spec.name: set(spec.scripts) for spec in dr.read_daemon_register()}
-        assert table == {name: set(scripts) for name, scripts in started.items()}
+def _keepalive_jobs() -> Dict[str, Set[str]]:
+    """Label -> scripts it keeps alive, for every KeepAlive template not parked by decision."""
+    jobs: Dict[str, Set[str]] = {}
+    for path in sorted(_LAUNCHD.glob("*.plist")):
+        job = plistlib.loads(path.read_bytes())
+        if not job.get("KeepAlive") or beacon_register.parked_launchd_reason(job["Label"]):
+            continue
+        named = [m for arg in job["ProgramArguments"] for m in _SCRIPT_ARG_RE.findall(arg)]
+        jobs[job["Label"]] = set().union(*(_started_by(s) for s in named))
+    return jobs
+
+
+class TestTableMatchesLaunchd:
+    def test_every_active_row_is_run_by_a_keepalive_job(self) -> None:
+        kept_alive = set().union(*_keepalive_jobs().values())
+        missing = [s.name for s in dr.read_daemon_register() if not set(s.scripts) & kept_alive]
+        assert missing == [], "active rows that no KeepAlive job runs"
+
+    def test_every_keepalive_job_runs_an_active_row(self) -> None:
+        rows = {script for spec in dr.read_daemon_register() for script in spec.scripts}
+        jobs = _keepalive_jobs()
+        assert jobs, "no KeepAlive template found"
+        assert [label for label, scripts in jobs.items() if not scripts & rows] == []
 
 
 # ---------------------------------------------------------------------------

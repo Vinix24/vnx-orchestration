@@ -1017,21 +1017,14 @@ vnx_kill_all_orchestration() {
   export VNX_KILL_SCOPE="$scripts_dir"
 
   if declare -F vnx_stop_by_fingerprints >/dev/null 2>&1; then
-    # Kill each known orchestration process by its script name
+    # Only what `vnx start` and `vnx resume` start. A one-shot job is not a session
+    # stop's to kill, and launchd restarts its own jobs. The wrapper has its own
+    # line (the match is a plain substring and "receipt_processor.sh" is not in its
+    # name) and goes first, so it cannot restart the processor.
     local fp
     for fp in \
+      "receipt_processor_supervisor.sh" \
       "receipt_processor.sh" \
-      "vnx_supervisor_simple.sh" \
-      "generate_valid_dashboard.sh" \
-      "intelligence_daemon.py" \
-      "dispatch_ack_watcher.sh" \
-      "generate_t0_brief.sh" \
-      "receipt_notifier.sh" \
-      "gather_intelligence.py" \
-      "cached_intelligence.py" \
-      "learning_loop.py" \
-      "pr_queue_manager.py" \
-      "quality_intelligence_db.py" \
     ; do
       vnx_stop_by_fingerprints "$fp" "$lifecycle_log" "$reason" "$timeout" "$fp" || true
     done

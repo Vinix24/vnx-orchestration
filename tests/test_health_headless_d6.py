@@ -73,8 +73,8 @@ class TestDaemonExpectation:
         assert result["overall"] == "fail"
         assert result["daemons"]["receipt_processor"]["state"] == "absent"
 
-    def test_register_still_lists_every_supervised_daemon(self) -> None:
-        assert len(dr.read_daemon_register()) == 3
+    def test_register_still_lists_every_active_daemon(self) -> None:
+        assert len(dr.read_daemon_register()) == 2
 
 
 def _health_with_giant_beacon(tmp_path: Path, name: str = "report_to_receipt_converter") -> Dict[str, Any]:

@@ -25,13 +25,13 @@ You are the guardian and architect of the VNX orchestration infrastructure:
 ## Critical Components (`.claude/vnx-system/scripts/`)
 
 **Core Orchestration**:
-- `vnx_supervisor_simple.sh` - Process health monitoring and singleton enforcement
+- `launchd/*.plist` - launchd jobs; the `KeepAlive` ones keep the daemons running
 - `receipt_processor.sh` - Receipt validation and delivery
 - `receipt_notifier.sh` - Receipt delivery to terminals
 
 **Intelligence Layer**:
 - `gather_intelligence.py` - Main intelligence aggregation (50K token cache)
-- `intelligence_daemon.py` - Real-time intelligence updates
+- `intelligence_daemon.py` - Real-time intelligence updates (parked: nothing starts it)
 - `cached_intelligence.py` - Token-efficient context sharing
 - `learning_loop.py` - Pattern learning from receipts
 

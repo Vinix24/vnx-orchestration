@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""OI-1079 regression: notify_dispatch must use a project-scoped socket path
-so concurrent VNX projects never cross-talk.
-
-notify_dispatch.py connects through project_socket_path("heartbeat_ack_monitor.sock"),
-which resolves to VNX_DATA_DIR/sockets/heartbeat_ack_monitor.sock. The monitor
-daemon that listened there is retired (P14); notify_dispatch.py and its caller
-go in C7c.
+"""OI-1079 regression: ``project_socket_path`` gives each project its own socket
+path under VNX_DATA_DIR/sockets/, so concurrent VNX projects never cross-talk.
 """
 
 from __future__ import annotations

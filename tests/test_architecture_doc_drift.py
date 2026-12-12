@@ -43,7 +43,7 @@ def test_daemon_rows_cover_every_active_register_daemon():
     names = {row["name"] for row in rows}
     assert names == {
         "receipt_processor",
-        "dashboard", "intelligence_daemon",
+        "dashboard",
     }
 
 
@@ -197,7 +197,7 @@ def test_splice_block_raises_on_missing_markers():
 
 
 def test_docs_file_line_refs_check_passes_on_the_generated_citations():
-    """The generated daemon rows embed scripts/vnx_supervisor_simple.sh:NN
+    """The generated daemon rows embed scripts/lib/daemon_register.py:NN
     citations; the existing docs file:line-ref CI check must accept them
     (D6a deliberately reuses that check instead of building a second one)."""
     paths = line_refs_check.tracked_rel_paths(REPO_ROOT)

@@ -5,9 +5,7 @@ Two parallel VNX projects with distinct ``VNX_DATA_DIR`` and
 ``PROJECT_ROOT`` env vars must each receive a private socket path, a
 private lock path, and a tmpfile prefix that contains a project hash
 unique to that project. A two-project simulation pins the contract:
-binding both sockets concurrently must succeed, and either project's
-``notify_dispatch.notify_dispatch`` resolves to its own socket — never
-the neighbour's.
+binding both sockets concurrently must succeed.
 """
 
 from __future__ import annotations
@@ -174,34 +172,6 @@ def test_two_projects_dont_collide_on_sockets():
     finally:
         import shutil
         shutil.rmtree(short_root, ignore_errors=True)
-
-
-def test_notify_dispatch_resolves_to_own_project(tmp_path, monkeypatch):
-    """notify_dispatch must compute the same socket path the daemon binds."""
-    proj_a = tmp_path / "proj_a"; proj_a.mkdir()
-    proj_b = tmp_path / "proj_b"; proj_b.mkdir()
-
-    monkeypatch.setenv("PROJECT_ROOT", str(proj_a))
-    monkeypatch.setenv("VNX_DATA_DIR", str(proj_a / ".vnx-data"))
-    import project_scope
-    importlib.reload(project_scope)
-    daemon_sock_a = project_scope.project_socket_path("heartbeat_ack_monitor.sock")
-
-    # Confirm notify_dispatch resolves to the same path the daemon would bind.
-    if "notify_dispatch" in sys.modules:
-        del sys.modules["notify_dispatch"]
-    import notify_dispatch  # noqa: F401  (importing for side-effects)
-    importlib.reload(notify_dispatch)
-
-    # Re-derive via project_scope after reload — both helpers must agree.
-    assert project_scope.project_socket_path("heartbeat_ack_monitor.sock") == daemon_sock_a
-
-    # Switch to project B and confirm a different path comes out.
-    monkeypatch.setenv("PROJECT_ROOT", str(proj_b))
-    monkeypatch.setenv("VNX_DATA_DIR", str(proj_b / ".vnx-data"))
-    importlib.reload(project_scope)
-    daemon_sock_b = project_scope.project_socket_path("heartbeat_ack_monitor.sock")
-    assert daemon_sock_b != daemon_sock_a
 
 
 def test_two_projects_dont_collide_on_tmpfile_prefix(tmp_path):

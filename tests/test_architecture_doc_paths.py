@@ -112,9 +112,9 @@ def test_scan_doc_skips_fenced_blocks():
 def test_scan_doc_strips_line_number_suffix():
     # The suffix is a `check_docs_file_line_refs.py` concern (line-bounds);
     # this checker only needs the file itself to exist.
-    text = "see `scripts/vnx_supervisor_simple.sh:198`\n"
+    text = "see `scripts/receipt_processor.sh:198`\n"
     citations = check.scan_doc(text)
-    assert citations == [(1, "scripts/vnx_supervisor_simple.sh")]
+    assert citations == [(1, "scripts/receipt_processor.sh")]
 
 
 # ---------------------------------------------------------------------------

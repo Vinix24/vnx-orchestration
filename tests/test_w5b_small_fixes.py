@@ -5,7 +5,6 @@ OI-1075 / Q1ba — unavailable runtime core fails closed with exit 1
 OI-1118 — _build_report_path produces unique paths within the same second
 OI-1119 — _canonical_report_path raises ValueError on path traversal
 OI-1156 — metric.last_used assigned as tz-aware (no tz-naive/aware compare crash)
-OI-1148 — notify_dispatch uses VNX_DATA_DIR for socket (no cross-project collision)
 """
 
 from __future__ import annotations
@@ -355,39 +354,3 @@ class TestLearningLoopTzAwareLastUsed:
                 if m.last_used and m.last_used > cutoff
             )
             assert recently_used == 1
-
-
-# ---------------------------------------------------------------------------
-# OI-1148 — notify_dispatch uses VNX_DATA_DIR for socket (no cross-project collision)
-# ---------------------------------------------------------------------------
-
-class TestHeartbeatSocketProjectScope:
-    def test_notify_dispatch_uses_vnx_data_dir(self, tmp_path, monkeypatch):
-        """notify_dispatch.py must use VNX_DATA_DIR socket path when env var is set."""
-        data_dir = tmp_path / ".vnx-data"
-        data_dir.mkdir(parents=True)
-        monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
-
-        import importlib
-        import scripts.notify_dispatch as nd_mod  # type: ignore[import]
-        importlib.reload(nd_mod)
-
-        # We verify that notify_dispatch derives the socket path from VNX_DATA_DIR
-        # by checking the path computation logic directly
-        expected_socket = str(Path(str(data_dir)) / "heartbeat_ack_monitor.sock")
-        vnx_data_dir = os.environ.get("VNX_DATA_DIR", "")
-        actual_socket = str(Path(vnx_data_dir) / "heartbeat_ack_monitor.sock")
-        assert actual_socket == expected_socket
-
-    def test_two_projects_different_sockets(self):
-        """Two different VNX_DATA_DIRs yield different socket paths — no collision."""
-        with tempfile.TemporaryDirectory() as tmp:
-            a = Path(tmp) / "a" / ".vnx-data"
-            b = Path(tmp) / "b" / ".vnx-data"
-            a.mkdir(parents=True)
-            b.mkdir(parents=True)
-
-            sock_a = str(a / "heartbeat_ack_monitor.sock")
-            sock_b = str(b / "heartbeat_ack_monitor.sock")
-
-            assert sock_a != sock_b

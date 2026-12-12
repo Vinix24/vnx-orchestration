@@ -14,10 +14,10 @@ D3a measured three candidate registers before picking one:
     "loop over the register, default the absent ones to unknown" consumer
     (``vnx_cli/commands/subsystems.py``) — this module does not duplicate
     that; it answers a different question.
-  - D2's ``daemon_register.read_daemon_register()`` — 9 supervised OS
-    processes parsed from ``vnx_supervisor_simple.sh``'s ``start_all()``.
+  - D2's ``daemon_register.read_daemon_register()`` — the OS processes
+    launchd keeps alive (9 supervised ones when this was measured).
     Rejected for the same reason: a different namespace answering a
-    different question ("which processes does the supervisor start" vs.
+    different question ("which processes does launchd keep alive" vs.
     "which components write a health beacon"). Measured overlap: 1 of 9
     (``intelligence_daemon`` happens to be both a supervised daemon and a
     beacon writer; every other beacon writer here is a one-shot script or

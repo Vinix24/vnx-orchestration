@@ -260,15 +260,15 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 
 **Output**: `state/t0_intelligence.ndjson`
 
-### 6. VNX Supervisor (`vnx_supervisor_simple.sh`)
+### 6. Daemon supervision (launchd)
 
-**Purpose**: Process health monitoring and auto-restart
+**Purpose**: Keep the daemons running and restart them after a crash
 
 **Functionality**:
-- Monitors all core processes
-- Auto-restart on failure
-- PID tracking in `state/pids/`
-- Health checks every 5 seconds (`CHECK_INTERVAL`)
+- One `KeepAlive` plist per daemon in `scripts/launchd/`, restarted on a non-zero exit
+- Receipt processor: `scripts/launchd/com.vnx.receipt-processor.plist`
+- Dashboard generator: `scripts/launchd/com.vnx.dashboard-generator.plist`
+- Without a loaded job, `vnx start` and `vnx resume` start the receipt processor themselves
 
 ### 7. Dashboard Generator (`generate_valid_dashboard.sh`)
 
@@ -279,7 +279,6 @@ are not present in the tree and are not wired into `.claude/settings.json`.
 - Terminal status aggregation
 - Process health tracking
 - Queue depth monitoring
-- Dispatch throughput counted from `dispatcher.log`, which nothing writes any more (the `successRate` and `avgProcessTime` fields are fixed strings, not measurements)
 
 **Output**: `state/dashboard_status.json`
 
@@ -366,10 +365,9 @@ Each format has one owner document. This section names where it lives.
 - Validates process is actually running
 - Cleans up stale PID files
 
-**Core Processes** (managed by supervisor): one `{name}.pid` per daemon that
-`start_all()` starts. The list is the generated *Supervised Components* section
-below, never a copy of it here. The supervisor itself is tracked by
-`vnx_supervisor.pid`.
+**Core Processes** (kept alive by launchd): one `{name}.pid` per running daemon.
+The list is the generated *Supervised Components* section below, never a copy of
+it here.
 
 ### Project-Scoped Process Isolation
 
@@ -391,19 +389,17 @@ ps -axo pid=,command= | grep -F "$VNX_KILL_SCOPE" | grep -F "$fingerprint" | ...
 **Purpose**: Full process cleanup on `vnx stop` or `vnx start` (restart).
 
 **Fingerprints killed**: the script names in the `for fp in ...` loop of
-`vnx_kill_all_orchestration()` in `bin/vnx`. It is a superset of the supervised daemons:
-it also covers scripts that earlier versions started, so a leftover process from an
-older install is stopped too.
+`vnx_kill_all_orchestration()` in `bin/vnx`: only what `vnx start` and `vnx resume`
+start (the receipt processor and its restart wrapper). One-shot jobs keep running, and
+a leftover process from an older install is not stopped.
 
 Also cleans orphan `fswatch` processes watching `.vnx-data/`.
 
 ### Health Monitoring
 
-**Supervisor Checks**:
-- Interval: 5 seconds (`CHECK_INTERVAL`)
-- Action: Auto-restart on failure
-- Logging: `logs/supervisor.log`
-- Alerts: Process restart notifications
+**launchd**:
+- Action: restart on a non-zero exit (`KeepAlive` with `SuccessfulExit` false)
+- Liveness: `measure_daemon_liveness()` in `scripts/lib/daemon_register.py`, read into T0 state
 
 **Dashboard Updates**:
 - Interval: 2 seconds
@@ -518,7 +514,6 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   ├── receipt_processor.sh         # Receipt processing, evidence-only
 │   ├── report_parser.py
 │   ├── append_receipt.py            # Receipt + quality sidecar writer
-│   ├── vnx_supervisor_simple.sh
 │   ├── pr_queue_manager.py          # PR queue state + staging listing (promote is retired)
 │   ├── gather_intelligence.py       # Intelligence aggregation
 │   ├── learning_loop.py             # Adoption signals, pending_rules queue
@@ -599,19 +594,18 @@ Every row below is an active row of the explicit daemon table in
 `scripts/lib/daemon_register.py` (shared with `docs/core/DAEMON_LIVENESS.md`:
 one register, not two). A daemon renamed or removed in that table fails this
 file's generation instead of silently going stale here. A test holds the
-table to what `vnx_supervisor_simple.sh`'s `start_all()` starts.
+table to the `KeepAlive` plists in `scripts/launchd/`.
 
 Running/absent state is deliberately **not** stored in this file: it
 changes by the minute, and a committed "Active" checkmark is exactly the
 claim that drifted (measured 2026-08-30: none of the supervised processes was
 running while every item of the old checklist still said "Active"). Check current
-liveness with `bash scripts/vnx_supervisor_simple.sh status` or
+liveness with
 `python3 -c "import sys; sys.path.insert(0,'scripts/lib'); import daemon_register as d; print(d.measure_daemon_liveness())"`.
 
 <!-- BEGIN GENERATED: supervised-components -->
-- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:109`
-- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:111`
-- Intelligence Daemon (real-time intelligence updates). — `intelligence_daemon.py` — `scripts/lib/daemon_register.py:112`
+- Receipt Processor (report -> receipt -> T0 delivery, adoption tracking). — `receipt_processor.sh` — `scripts/lib/daemon_register.py:104`
+- Dashboard Generator (real-time metrics -> dashboard_status.json). — `generate_valid_dashboard.sh` — `scripts/lib/daemon_register.py:106`
 <!-- END GENERATED: supervised-components -->
 
 ### Hooks Wired in `.claude/settings.json` (generated — do not hand-edit; regenerate with `python3 scripts/generate_architecture_doc.py --write`)
@@ -631,15 +625,13 @@ checked 2026-11-12). Its only other reference is its own test,
 
 ### Not Continuously Supervised
 
-These are real components but are neither `start_all()` daemons nor
+These are real components but are neither daemons launchd keeps alive nor
 `.claude/settings.json` hooks, so the two generated sections above correctly
 omit them. Listed by hand, not generated, so they don't silently
 disappear from this document:
 
-- **VNX Supervisor**: the process that runs `start_all()` itself
-  (`scripts/vnx_supervisor_simple.sh`); tracked by its own PID file
-  (`$VNX_PIDS_DIR/vnx_supervisor.pid`), not a `start_all()` entry. `vnx start`
-  no longer launches it (tmux-laag-opruimen C8a); it runs only when started by hand.
+- **Intelligence Daemon**: `scripts/intelligence_daemon.py`, a parked row of the
+  daemon table. The code is on disk; nothing starts it.
 - **Quality Advisory Pipeline**: `scripts/lib/quality_advisory.py`,
   imported and invoked inline by `scripts/append_receipt.py` on every
   receipt write. A feature of Receipt Processor, not an independent process.
@@ -647,7 +639,7 @@ disappear from this document:
   via `bin/vnx`; not a persistent daemon.
 - **Nightly Intelligence Pipeline**: `scripts/nightly_intelligence_pipeline.sh`,
   cron-scheduled (`scripts/install_nightly_crons.sh:28`, `0 4 * * *`), not
-  supervisor-managed.
+  kept alive by launchd.
 
 ### Terminal / Role Status
 - **T0**: Opus 5.5, persistent orchestrator, read-only
