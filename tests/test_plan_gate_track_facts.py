@@ -79,11 +79,11 @@ def test_missing_db_raises(tmp_path):
         pge.track_plan_facts(tmp_path / "nope.db", "t1", PROJECT)
 
 
-def test_light_track_open_plan_architecture_spec_is_unresolved(tmp_path):
+def test_light_track_open_plan_is_judged_by_its_stored_scope(tmp_path):
     db = _db(tmp_path, scope="light", open_plan=True)
     verdict = dispatch_cli._linked_plan_gate_verdict(
         _spec("scripts/lib/plan_gate_enforcement.py"), "t1", db, "required", [])
-    assert verdict is not None and verdict.code == "plan-gate-unresolved"
+    assert verdict is None
 
 
 def test_light_track_without_plan_and_light_spec_has_no_code(tmp_path):

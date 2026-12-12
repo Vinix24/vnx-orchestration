@@ -2390,7 +2390,7 @@ class TestCheckTrackLinkVerdict:
         verdict = _check_track_link_verdict(spec, state_dir=tmp_path / "state")
         assert verdict is not None
         assert verdict.severity == "warn"
-        assert verdict.code == "plan_gate_track_unlinked"  # P3 rule 5: no paths reads as architecture
+        assert verdict.code == "track_unlinked"  # P3 rule 5 is about 01_code_generation only
 
     def test_absent_flag_on_no_escape_rejects(self, tmp_path, monkeypatch):
         import config_runtime
@@ -2415,8 +2415,7 @@ class TestCheckTrackLinkVerdict:
             tags=("no-track:exploratory spike",),
         )
         verdict = _check_track_link_verdict(spec, state_dir=tmp_path / "state")
-        # The escape lifts the track requirement; P3 rule 5 still warns in advisory.
-        assert (verdict.code, verdict.severity) == ("plan_gate_track_unlinked", "warn")
+        assert verdict is None  # the escape lifts the track requirement, and P3 rule 5 with it
 
 
 # ---------------------------------------------------------------------------
