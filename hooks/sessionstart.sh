@@ -332,10 +332,9 @@ $_PF_LINES"
 
     # ── State artifact freshness (golf 3A, absence-is-loud #1, OI-1512 fix-forward) ──
     # T0 reads a handful of point-in-time snapshots at SessionStart (t0_state.json,
-    # open_items.json, dashboard_status.json,
-    # t0_recommendations.json) with nothing surfacing how old they are. Measured
-    # 2026-08-29: a session orchestrated a merge against a 22-day-old t0_state.json
-    # (dashboard_status.json 63 days, t0_recommendations.json 73 days) and nobody
+    # open_items.json, dashboard_status.json) with nothing surfacing how old they
+    # are. Measured 2026-08-29: a session orchestrated a merge against a 22-day-old t0_state.json
+    # (dashboard_status.json 63 days) and nobody
     # noticed until the merge itself. scripts/lib/session_state_freshness.py reads
     # each file's own declared timestamp (falling back to mtime), same precedent as
     # t0_state_health.py, and classifies missing/stale/fresh/unknown — three real

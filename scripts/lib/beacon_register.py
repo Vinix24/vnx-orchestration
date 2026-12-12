@@ -121,7 +121,7 @@ PARKED_COMPONENTS: frozenset = frozenset({
 # is a parked component reads STALE (and blocks SessionStart), and a launchd job
 # that was deliberately never installed reads not_loaded (and pins
 # launchd_liveness.overall on fail). Measured on main 264e9460, 2026-09-23:
-# t0_recommendations.json at 98 days, three plists never installed.
+# one state artifact at 98 days (retired since), three plists never installed.
 #
 # This is the one place that says what is parked and why, for state artifacts and
 # launchd jobs. It extends PARKED_COMPONENTS rather than replacing it, so every
@@ -135,13 +135,9 @@ _INTELLIGENCE_LAYER_PARKED = (
     "until the governance ledger is falsifiable"
 )
 
-# state artifact name (session_state_freshness.ARTIFACTS key) -> reason
-PARKED_ARTIFACTS: Mapping[str, str] = MappingProxyType({
-    "t0_recommendations": (
-        "producer, phase 10 of the nightly intelligence pipeline, is removed; "
-        + _INTELLIGENCE_LAYER_PARKED
-    ),
-})
+# state artifact name (session_state_freshness.ARTIFACTS key) -> reason. Empty: no
+# artifact T0 reads has a parked producer today.
+PARKED_ARTIFACTS: Mapping[str, str] = MappingProxyType({})
 
 # resolved launchd Label (as `launchctl list` reports it) -> reason
 PARKED_LAUNCHD_JOBS: Mapping[str, str] = MappingProxyType({

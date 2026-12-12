@@ -183,7 +183,7 @@ class TestCreateSandbox:
         sb = setup_sandbox.create_sandbox(tmp_path / "sandbox")
         state = sb / ".vnx-data" / "state"
         for f in ("t0_brief.json", "t0_receipts.ndjson", "open_items.json",
-                  "progress_state.yaml", "t0_recommendations.json"):
+                  "progress_state.yaml"):
             assert (state / f).exists(), f"Missing: {f}"
 
     def test_t0_brief_is_valid_json(self, tmp_path):

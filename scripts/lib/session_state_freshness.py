@@ -5,20 +5,18 @@ fix-forward).
 
 Measured 2026-09-04 (see the golf-3A dispatch report for the full readout):
 on 2026-08-29 a T0 session orchestrated a merge against `t0_state.json` that
-was 22 days old, while `dashboard_status.json` (63 days) and
-`t0_recommendations.json` (73 days) were even older — and nothing in the
-SessionStart context said so. The incident was caught only when the merge
-was attempted, not when the session opened. Re-measured directly on this
+was 22 days old, while `dashboard_status.json` (63 days) was even older —
+and nothing in the SessionStart context said so. The incident was caught only
+when the merge was attempted, not when the session opened. Re-measured directly on this
 dev store (2026-09-04): `dashboard_status.json.timestamp` = 2026-06-27
-(matches the 63-day figure) and `t0_recommendations.json.timestamp` =
-2026-06-17 (matches 73 days), confirming both files carry a self-declared
+(matches the 63-day figure), confirming the file carries a self-declared
 timestamp that nothing was reading for staleness.
 
 This module is deliberately NOT a periodic monitor. `producer_freshness.py`
 + `configs/producer_freshness.yaml` already own that job for tables and
 directories that get written to on a cadence (dispatches, review gates,
 governance metrics) — see that module's docstring for the incidents it
-catches. The four artifacts here are a different class: point-in-time
+catches. The artifacts here are a different class: point-in-time
 SNAPSHOTS that `hooks/sessionstart.sh` (or the T0 role file's own
 Read-Only State Sources list) reads once at the top of a session. Grouping
 them into the producer registry would mean waiting for the next monitor
@@ -32,7 +30,7 @@ this repo's own commit cadence over the 14 days before this fix (`git log
 commits): 108 of 111 gaps (97.3%) were <= 24h; the p90 gap was 7.5h; the
 three gaps that exceeded 24h (35.7h, 36.1h, 74.8h) all landed across a
 weekend/day-off boundary, not mid-session. 24h is therefore tight enough to
-catch a state file that predates the day's work entirely (the 22/63/73-day
+catch a state file that predates the day's work entirely (the 22/63-day
 incident is nowhere near this boundary), while comfortably covering a single
 long-running autonomous session (T0's own "F60 / overnight feature work"
 policy, bounded to one night, not multiple days).
@@ -79,7 +77,6 @@ data, not evidence the snapshot itself is old).
   t0_state.json          generated_at   (confirmed present, 2026-09-04)
   open_items.json        last_updated   (confirmed present, 2026-09-04)
   dashboard_status.json  timestamp      (confirmed present, 2026-09-04)
-  t0_recommendations.json timestamp     (confirmed present, 2026-09-04)
 
 Read-only. Never writes. `assess_artifact_freshness()` takes `state_dir` as
 already resolved by the caller (same convention as `scripts/health_check.py`
@@ -115,7 +112,6 @@ ARTIFACTS: Dict[str, Tuple[str, Optional[str]]] = {
     "t0_state": ("t0_state.json", "generated_at"),
     "open_items": ("open_items.json", "last_updated"),
     "dashboard_status": ("dashboard_status.json", "timestamp"),
-    "t0_recommendations": ("t0_recommendations.json", "timestamp"),
 }
 
 

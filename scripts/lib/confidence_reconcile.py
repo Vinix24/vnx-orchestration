@@ -24,8 +24,7 @@ outcome moves only from the 0.5 prior to ``1 / 3 = 0.333``.
 Range contract (D1, 2026-07-04):
   ``pattern_usage.confidence`` is an UNCLAMPED accumulator: the learning_loop
   boost path pushes it to 2.0 (``learning_loop.py:286``).  Readers of that
-  column (``_aggregate_for_pattern`` legacy fallback and
-  ``recommendation_aggregator._read_confidence_trends``) see the raw value.
+  column (the ``_aggregate_for_pattern`` legacy fallback) see the raw value.
   Clamping to [0.0, 1.0] happens ONLY at the write boundary to
   ``success_patterns.confidence_score`` — inside this module.
 """

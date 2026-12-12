@@ -29,7 +29,7 @@ vnx fabric-audit           # store-hygiene: split-brain stores, per-project ledg
 
 The SessionStart hook builds `t0_index.json` (cheap orientation) and `t0_state.json` (the compact snapshot behind it, held under 80 KB by a test) in the resolved central state dir. The snapshot holds terminals, queues, tracks, open items, live work, recent receipts, git context, system health and the open-PR queue. It carries no track list, no human-gate queue and no dispatch history: ask `vnx objective list|show`, `vnx deliverable list` and `scripts/receipt_query.py` (`by-dispatch`, `by-track`, `since`). Meaning of `live_work` and `open_outcomes`: `docs/core/DISPATCH_RULES.md` §13.
 
-Read-only sources, all relative to the central state dir (`VNX_STATE_DIR`), never to the cwd: `t0_index.json`, `t0_state.json` (refresh both with `scripts/build_t0_state.py`), `t0_recommendations.json`, `open_items_digest.json`, `review_gates/requests/`, `review_gates/results/`, and `$VNX_DATA_DIR/unified_reports/`. The plan source is the tracks DB (ADR-047; `scripts/planning_cli.py horizon queue`); the repo `FEATURE_PLAN.md` is a generated generic example.
+Read-only sources, all relative to the central state dir (`VNX_STATE_DIR`), never to the cwd: `t0_index.json`, `t0_state.json` (refresh both with `scripts/build_t0_state.py`), `open_items_digest.json`, `review_gates/requests/`, `review_gates/results/`, and `$VNX_DATA_DIR/unified_reports/`. The plan source is the tracks DB (ADR-047; `scripts/planning_cli.py horizon queue`); the repo `FEATURE_PLAN.md` is a generated generic example.
 
 ### Store (ADR-026)
 

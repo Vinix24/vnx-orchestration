@@ -13,7 +13,7 @@ You review receipts, verify claims, manage open items, and create dispatches.
 Every cycle follows this sequence:
 
 1. **Read receipt** and the linked unified report
-2. **Read quality advisory** from `.vnx-data/state/t0_recommendations.json`
+2. **Read the quality advisory** in the receipt itself (`verdict` and `warnings`)
 3. **Verify at least 3 claims** from the receipt against actual code:
    - File was modified: `git log --oneline -1 -- <file>`
    - Fix is present: `Grep` for the expected change
@@ -60,7 +60,6 @@ python3 scripts/review_gate_manager.py status --pr <number> --json
 ## Read-Only State Sources
 
 - `.vnx-data/state/t0_brief.json`
-- `.vnx-data/state/t0_recommendations.json`
 - `.vnx-data/state/open_items_digest.json`
 - `.vnx-data/state/pr_queue_state.yaml`
 - `.vnx-data/state/review_gates/requests/` and `results/`

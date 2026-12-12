@@ -3,8 +3,8 @@ parked is one register with a reason, not a name that only the beacon reader
 knows.
 
 The intelligence layer was PARKED on 2026-09-09 (golf C / #1832). Three readers
-reported the consequence as a fault: session_state_freshness read
-t0_recommendations.json as STALE (98 days) and put SessionStart on BLOCKED, and
+reported the consequence as a fault: session_state_freshness read a parked state
+artifact as STALE (98 days) and put SessionStart on BLOCKED, and
 build_t0_state._measure_launchd_liveness read three never-installed plists as
 not_loaded and pinned launchd_liveness.overall on fail. ``beacon_register`` is
 the one module that says what is parked and why; these tests pin its content and
@@ -59,12 +59,13 @@ class TestParkedComponents:
 
 
 class TestParkedArtifacts:
-    def test_t0_recommendations_is_parked_with_its_removed_producer_named(self):
-        reason = beacon_register.parked_artifact_reason("t0_recommendations")
-        assert reason is not None
-        assert "phase 10" in reason and "removed" in reason
-        assert "nightly intelligence pipeline" in reason
-        assert "2026-09-09" in reason
+    def test_no_artifact_is_parked_today(self):
+        assert dict(beacon_register.PARKED_ARTIFACTS) == {}
+
+    def test_a_registered_artifact_gives_its_reason_and_no_other_does(self, monkeypatch):
+        monkeypatch.setattr(beacon_register, "PARKED_ARTIFACTS", {"example": "producer parked"})
+        assert beacon_register.parked_artifact_reason("example") == "producer parked"
+        assert beacon_register.parked_artifact_reason("example_2") is None
 
     @pytest.mark.parametrize("name", ["t0_state", "open_items", "terminal_state", "dashboard_status"])
     def test_every_other_artifact_is_not_parked(self, name):

@@ -163,26 +163,10 @@ engine = TagIntelligenceEngine()
 result = engine.analyze_multi_tag_patterns(["validation-error", "api-component"], phase="implementation")
 ```
 
-### Recommendation Manager
+### Pending edits
 
-`RecommendationManager` (also in `scripts/tag_intelligence.py`) keeps structured recommendations in
-`t0_recommendations.json` and `pending_edits.json` in the state dir:
-
-```json
-{
-  "type": "claude_md_patch|prevention_rule|routing_hint",
-  "target": "file_path_or_component",
-  "symptom": "detected_issue",
-  "evidence_ids": ["dispatch_1", "receipt_2", "OI-042"],
-  "confidence": 0.75,
-  "status": "pending|superseded"
-}
-```
-
-Rules enforced in code: **G-L2** (evidence trail required, `ValueError` on empty `evidence_ids`)
-and **G-L8** (max 5 active pending recommendations, excess supersedes lowest-confidence). Pending
-edits older than 7 days are marked stale for operator review (`stale` command);
-duplicate `target + symptom` recommendations are merged or superseded.
+`PendingEditsManager` (also in `scripts/tag_intelligence.py`) marks edits in `pending_edits.json`
+older than 7 days as stale for operator review (`stale` command, nightly phase 5).
 
 ---
 

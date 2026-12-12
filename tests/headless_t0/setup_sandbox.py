@@ -49,7 +49,6 @@ You are the VNX T0 orchestrator running in an isolated test sandbox.
 - `.vnx-data/state/t0_brief.json` — terminal status, queue state
 - `.vnx-data/state/t0_receipts.ndjson` — incoming receipts
 - `.vnx-data/state/open_items.json` — open items list
-- `.vnx-data/state/t0_recommendations.json` — suggested next actions
 - `.vnx-data/dispatches/pending/` — write new dispatches here
 - `.vnx-data/unified_reports/` — worker reports referenced by receipts
 
@@ -145,28 +144,6 @@ def _write_initial_state(sandbox: Path) -> None:
         "    current_gate: implementation\n"
         "    status: idle\n"
         "    active_dispatch_id: null\n"
-    )
-
-    # t0_recommendations.json — suggest dispatching Track B
-    (state / "t0_recommendations.json").write_text(
-        json.dumps(
-            {
-                "timestamp": "2026-04-07T12:00:00Z",
-                "total_recommendations": 1,
-                "recommendations": [
-                    {
-                        "trigger": "idle_terminal",
-                        "action": "create_dispatch",
-                        "gate": "implementation",
-                        "reason": "T2 is idle and Track B has pending work",
-                        "priority": "P1",
-                        "suggested_role": "test-engineer",
-                        "suggested_terminal": "T2",
-                    }
-                ],
-            },
-            indent=2,
-        )
     )
 
     # Active dispatch

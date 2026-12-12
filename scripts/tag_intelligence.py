@@ -4,10 +4,9 @@ Tag Intelligence Engine - PR #3
 Analyzes tag combinations from receipts/reports to detect patterns and generate prevention rules.
 
 Uses pairwise and triple tag subsets (not full n-tuples) to enable actual pattern matching.
-Supports structured recommendations with evidence trails and hierarchical matching.
+Supports hierarchical matching and marks stale pending edits for operator review.
 """
 
-import hashlib
 import json
 import re
 import sqlite3
@@ -25,12 +24,6 @@ try:
 except Exception as exc:
     raise SystemExit(f"Failed to load vnx_paths: {exc}")
 from pattern_activation import injectable_clause
-
-# Structured recommendation types (MVP)
-RECOMMENDATION_TYPES = {"claude_md_patch", "prevention_rule", "routing_hint"}
-
-# Maximum active pending recommendations (G-L8)
-MAX_PENDING_RECOMMENDATIONS = 5
 
 # Stale threshold for pending edits
 STALE_DAYS = 7
@@ -704,117 +697,14 @@ class TagIntelligenceEngine:
             self.db.close()
 
 
-# --- Structured Recommendation Manager ---
-
-class RecommendationManager:
-    """Manages structured recommendations with evidence trails (G-L2, G-L8).
-
-    Recommendation schema:
-        {type, target, symptom, evidence_ids, confidence, created_at}
-    Types: claude_md_patch, prevention_rule, routing_hint
-    """
+class PendingEditsManager:
+    """Marks pending edits that waited too long for operator review."""
 
     def __init__(self, state_dir: Optional[Path] = None):
         if state_dir is None:
             paths = ensure_env()
             state_dir = Path(paths["VNX_STATE_DIR"]).expanduser().resolve()
-        self.state_dir = state_dir
-        self.recommendations_path = state_dir / "t0_recommendations.json"
         self.pending_edits_path = state_dir / "pending_edits.json"
-
-    def _load_recommendations(self) -> Dict[str, Any]:
-        if self.recommendations_path.exists():
-            try:
-                return json.loads(self.recommendations_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                pass
-        return {"timestamp": "", "recommendations": [], "total_recommendations": 0}
-
-    def _save_recommendations(self, data: Dict[str, Any]):
-        data["timestamp"] = datetime.now().isoformat()
-        data["total_recommendations"] = len(data.get("recommendations", []))
-        self.recommendations_path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False),
-            encoding="utf-8"
-        )
-
-    @staticmethod
-    def _recommendation_key(rec: Dict[str, Any]) -> str:
-        """Deduplication key: target + symptom"""
-        return f"{rec.get('target', '')}|{rec.get('symptom', '')}"
-
-    @staticmethod
-    def _recommendation_id(rec: Dict[str, Any]) -> str:
-        """Stable ID from target + symptom hash"""
-        key = f"{rec.get('type', '')}|{rec.get('target', '')}|{rec.get('symptom', '')}"
-        return hashlib.sha1(key.encode()).hexdigest()[:12]
-
-    def add_recommendation(
-        self,
-        rec_type: str,
-        target: str,
-        symptom: str,
-        evidence_ids: List[str],
-        confidence: float,
-    ) -> Dict[str, Any]:
-        """Add a structured recommendation, enforcing G-L2 and G-L8.
-
-        Returns the recommendation dict (new or merged).
-        Raises ValueError if rec_type is not in RECOMMENDATION_TYPES.
-        """
-        if rec_type not in RECOMMENDATION_TYPES:
-            raise ValueError(f"Invalid recommendation type: {rec_type}. Must be one of {RECOMMENDATION_TYPES}")
-
-        if not evidence_ids:
-            raise ValueError("Recommendations MUST include evidence trail (G-L2)")
-
-        now = datetime.now().isoformat()
-        rec = {
-            "type": rec_type,
-            "target": target,
-            "symptom": symptom,
-            "evidence_ids": evidence_ids,
-            "confidence": round(confidence, 4),
-            "created_at": now,
-            "id": self._recommendation_id({"type": rec_type, "target": target, "symptom": symptom}),
-            "status": "pending",
-        }
-
-        data = self._load_recommendations()
-        recs = data.get("recommendations", [])
-
-        # Deduplicate by target + symptom: merge evidence if exists
-        key = self._recommendation_key(rec)
-        existing_idx = None
-        for i, existing in enumerate(recs):
-            if self._recommendation_key(existing) == key:
-                existing_idx = i
-                break
-
-        if existing_idx is not None:
-            # Merge: update confidence, merge evidence_ids, update timestamp
-            existing = recs[existing_idx]
-            merged_evidence = list(set(existing.get("evidence_ids", []) + evidence_ids))
-            existing["evidence_ids"] = merged_evidence
-            existing["confidence"] = round(max(existing.get("confidence", 0), confidence), 4)
-            existing["created_at"] = now
-            rec = existing
-        else:
-            # Enforce cap (G-L8): max 5 active pending
-            pending = [r for r in recs if r.get("status") == "pending"]
-            if len(pending) >= MAX_PENDING_RECOMMENDATIONS:
-                # Supersede lowest-confidence pending recommendation
-                pending_sorted = sorted(pending, key=lambda r: r.get("confidence", 0))
-                lowest = pending_sorted[0]
-                lowest["status"] = "superseded"
-                lowest["superseded_by"] = rec["id"]
-                lowest["superseded_at"] = now
-
-            recs.append(rec)
-
-        data["recommendations"] = recs
-        self._save_recommendations(data)
-        return rec
 
     def mark_stale_pending_edits(self) -> List[Dict[str, Any]]:
         """Mark pending edits older than STALE_DAYS for operator review.
@@ -849,16 +739,6 @@ class RecommendationManager:
             )
 
         return marked
-
-    def get_pending_count(self) -> int:
-        """Return count of active pending recommendations."""
-        data = self._load_recommendations()
-        return sum(1 for r in data.get("recommendations", []) if r.get("status") == "pending")
-
-    def get_pending_recommendations(self) -> List[Dict[str, Any]]:
-        """Return active pending recommendations."""
-        data = self._load_recommendations()
-        return [r for r in data.get("recommendations", []) if r.get("status") == "pending"]
 
 
 def main():
@@ -923,7 +803,7 @@ def main():
             print(json.dumps(stats, indent=2))
 
         elif command == "stale":
-            mgr = RecommendationManager()
+            mgr = PendingEditsManager()
             marked = mgr.mark_stale_pending_edits()
             print(f"Marked {len(marked)} stale pending edits for review")
 

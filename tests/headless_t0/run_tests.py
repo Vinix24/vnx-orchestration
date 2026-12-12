@@ -219,8 +219,7 @@ class HeadlessT0TestRunner:
 
         prompt = textwrap.dedent("""\
             Review the current system state:
-            1. Read .vnx-data/state/t0_brief.json
-            2. Read .vnx-data/state/t0_recommendations.json
+            Read .vnx-data/state/t0_brief.json
 
             T2 is idle and Track B needs a test-engineer dispatch.
             Create a dispatch file in .vnx-data/dispatches/pending/ for Track B.

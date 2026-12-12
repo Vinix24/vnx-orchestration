@@ -280,12 +280,8 @@ def test_t0_script_is_silent_when_nothing_changed(tmp_path):
 def test_t0_script_emits_hook_specific_output_once_then_goes_silent(tmp_path):
     state = tmp_path / "state"
     state.mkdir()
-    (state / "t0_recommendations.json").write_text(
-        json.dumps({
-            "total_recommendations": 1,
-            "recommendations": [{"trigger": "receipt-arrived", "gate": "gate_x", "action": "review"}],
-        }),
-        encoding="utf-8",
+    (state / "t0_tags_digest.json").write_text(
+        json.dumps({"reports_7d": 3, "top_tags": [{"tag": "hook-contract", "count": 2}]}), encoding="utf-8"
     )
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path), "VNX_STATE_DIR": str(state)}
 
@@ -297,8 +293,8 @@ def test_t0_script_emits_hook_specific_output_once_then_goes_silent(tmp_path):
     first = run()
     assert first.returncode == 0, first.stderr
     context = _assert_context_payload(first.stdout)
-    assert "Recommendations Available" in context
-    assert "receipt-arrived: gate_x" in context
+    assert "Intelligence Digest Updated: 3 new reports" in context
+    assert "top tag: hook-contract (2)" in context
 
     second = run()
     assert second.returncode == 0, second.stderr

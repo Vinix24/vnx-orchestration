@@ -13,8 +13,8 @@ Three aspects are pinned here:
   3. Subprocess-lane delta path (_update_pattern_confidence) still updates
      confidence_score via the fixed +0.05/-0.10 delta (not retired).
 
-Additionally: recommendation_aggregator declining-set and confidence_reconcile
-legacy fallback are behaviour-preserved (no silent change in reader semantics).
+Additionally: the confidence_reconcile legacy fallback is behaviour-preserved
+(no silent change in reader semantics).
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ from confidence_reconcile import (  # noqa: E402
     SUCCESS_PATTERN_PREFIX,
     reconcile_pattern_confidence,
 )
-from recommendation_aggregator import _read_confidence_trends  # noqa: E402
 from subprocess_dispatch_internals.pattern_confidence import (  # noqa: E402
     _update_pattern_confidence,
 )
@@ -366,81 +365,7 @@ class TestSubprocessDeltaPath(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# 4. Recommendation aggregator declining-set — behaviour preserved
-# ---------------------------------------------------------------------------
-
-class TestRecommendationAggregatorDecliningSet(unittest.TestCase):
-    """_read_confidence_trends returns rows with raw confidence < 0.95 only."""
-
-    def setUp(self):
-        self.tmp_dir = tempfile.mkdtemp()
-        self.state_dir = Path(self.tmp_dir)
-        self.db = self.state_dir / "quality_intelligence.db"
-        conn = sqlite3.connect(str(self.db))
-        conn.executescript(
-            """
-            CREATE TABLE pattern_usage (
-                pattern_id TEXT PRIMARY KEY,
-                pattern_title TEXT,
-                confidence REAL DEFAULT 1.0,
-                failure_count INTEGER DEFAULT 0,
-                used_count INTEGER DEFAULT 0
-            );
-            """
-        )
-        conn.execute(
-            "INSERT INTO pattern_usage (pattern_id, pattern_title, confidence, "
-            "failure_count, used_count) VALUES (?,?,?,?,?)",
-            ("p-high", "high-confidence", 1.5, 0, 3),  # above 0.95, above 1.0
-        )
-        conn.execute(
-            "INSERT INTO pattern_usage (pattern_id, pattern_title, confidence, "
-            "failure_count, used_count) VALUES (?,?,?,?,?)",
-            ("p-mid", "mid-confidence", 0.80, 2, 5),  # below 0.95 — declining
-        )
-        conn.execute(
-            "INSERT INTO pattern_usage (pattern_id, pattern_title, confidence, "
-            "failure_count, used_count) VALUES (?,?,?,?,?)",
-            ("p-low", "low-confidence", 0.30, 5, 5),  # well below 0.95 — declining
-        )
-        conn.commit()
-        conn.close()
-
-    def tearDown(self):
-        import shutil
-        shutil.rmtree(self.tmp_dir, ignore_errors=True)
-
-    def test_boosted_accumulator_not_in_declining_set(self):
-        """Pattern with confidence > 1.0 is excluded from declining-set (>= 0.95)."""
-        trends = _read_confidence_trends(self.state_dir)
-        pids = [t["pattern_id"] for t in trends]
-        self.assertNotIn("p-high", pids,
-            msg="confidence=1.5 must not appear in declining-set (< 0.95 filter)")
-
-    def test_declining_patterns_returned(self):
-        """Patterns with confidence < 0.95 do appear in declining-set."""
-        trends = _read_confidence_trends(self.state_dir)
-        pids = [t["pattern_id"] for t in trends]
-        self.assertIn("p-mid", pids)
-        self.assertIn("p-low", pids)
-
-    def test_declining_set_ordered_ascending(self):
-        """declining-set is ordered by raw confidence ASC (lowest first)."""
-        trends = _read_confidence_trends(self.state_dir)
-        confs = [float(t["confidence"]) for t in trends]
-        self.assertEqual(confs, sorted(confs),
-            msg="declining-set must be ordered by confidence ASC")
-
-    def test_raw_value_preserved_in_declining_set(self):
-        """The raw accumulator value (not clamped) is what the reader sees."""
-        trends = _read_confidence_trends(self.state_dir)
-        by_id = {t["pattern_id"]: float(t["confidence"]) for t in trends}
-        # p-mid has confidence = 0.80 — reader must see 0.80, not a clamped version
-        self.assertAlmostEqual(by_id.get("p-mid", -1), 0.80, places=6)
-
-
-# ---------------------------------------------------------------------------
-# 5. Reconcile legacy fallback — behaviour preserved
+# 4. Reconcile legacy fallback — behaviour preserved
 # ---------------------------------------------------------------------------
 
 class TestLegacyFallbackBehaviourPreserved(unittest.TestCase):
