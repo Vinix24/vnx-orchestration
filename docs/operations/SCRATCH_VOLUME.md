@@ -40,6 +40,20 @@ project, in order. `<project>` is the project id.
 
   In a git checkout, `git merge-base --is-ancestor <commit> HEAD` exits 0 for each. A release
   install has no history: use a release cut after all of them.
+- The engine that runs the project's nightly cleanup (`com.vnx.cleanup-reviewed-worktrees.<project>`)
+  is 1.12.0 or newer, the first release with SV-3a and SV-3b. An older engine does not look at
+  `VNX_WORKTREE_ROOT`, so finished worktrees on the volume are never removed, and the volume
+  shares its free space with the Data volume. The launcher
+  `scripts/launchd/vnx_pinned_launcher.sh` takes the engine from the project's `.vnx-version`
+  pin (`scripts/lib/pinned_engine.py`); without a pin it uses the `VNX_HOME` in the job's plist.
+  Show both:
+
+  ```bash
+  cat <repo>/.vnx-version
+  plutil -extract EnvironmentVariables.VNX_HOME raw ~/Library/LaunchAgents/com.vnx.cleanup-reviewed-worktrees.<project>.plist
+  ```
+
+  Reloading the job is done by the `operating` role.
 - The volume is mounted: `/Volumes/Werkruimte/worktrees` and `/Volumes/Werkruimte/tmp` exist.
 - No dispatch, review gate, harness gate or build runs for the project (`vnx doctor`, row
   `drain:active`; confirm builds and harness gates with the project's orchestrator).
@@ -94,6 +108,10 @@ honoured:
 3. While the dispatch runs, `/Volumes/Werkruimte/tmp/<project>/<dispatch-id>` exists.
 4. After its report and receipt, the lane's close has removed the directory. After a crash,
    `orphan_sweep` removes it (see "What removes a per-dispatch TMPDIR").
+5. After the next nightly run, the line `cleanup_reviewed_worktrees: N worktree(s) uit de inventaris
+   gevonden (M eigen worktree overgeslagen)` in `/tmp/vnx-cleanup-reviewed-worktrees-<project>.log`
+   has the same N as a dry run of `python3 scripts/cleanup_reviewed_worktrees.py --repo-root <repo>`
+   on main. A lower N means the job's engine does not see the volume.
 
 ## 5. Before and after measurement
 
@@ -108,6 +126,12 @@ diskutil info /System/Volumes/Data | grep 'Container Free Space'
 Compare `df` or Container Free Space. Never use the purgeable value: it understated the effect by
 more than half. Baseline of 2026-11-21/22: data used 437.3 GB to 365.5 GB, container free
 22.2 GB to 94.2 GB.
+
+vnx-dev, measured by `operating`: Container Free Space 18.6 GB before (2026-12-11T21:48:40Z) and
+37.4 GB after (2026-12-12T03:18:13Z). Nearly all of it is the thinned Time Machine snapshot of
+2026-12-11 (19.0 GB), so this does not isolate the effect of the switch. Next project: take the
+"after" value only when the older snapshot is gone (`tmutil listlocalsnapshots /`), and note what
+else was deleted in between.
 
 ## Rollback
 
@@ -139,7 +163,7 @@ drop only when it reads `may drop`: zero worktrees and zero claims. A failed row
 
 | Project | State | Upward-walk test |
 |---|---|---|
-| vnx-dev | Switched 2026-12-11 (SV-5b); before/after measurement by operating pending | 9 breaking lines fixed by SV-6 (#3396); rescan at `a94dfac96`: none breaking |
+| vnx-dev | Switched 2026-12-11 (SV-5b); measured 2026-12-12; cleanup job reload open (OI-3346) | 9 breaking lines fixed by SV-6 (#3396); rescan at `a94dfac96`: none breaking |
 | mission-control | Not switched | Not run yet |
 | sales-copilot | Not switched | Not run yet |
 | SEOcrawler_v2 | Waits for its OI-658 fix | Two known breaking walks (OI-658) |
