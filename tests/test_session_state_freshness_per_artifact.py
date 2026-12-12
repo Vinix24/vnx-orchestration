@@ -25,7 +25,6 @@ def _populate(state: Path, age_hours: float) -> None:
     _write(state, "t0_state.json", "generated_at", age_hours)
     _write(state, "open_items.json", "last_updated", age_hours)
     _write(state, "dashboard_status.json", "timestamp", age_hours)
-    _write(state, "t0_recommendations.json", "timestamp", age_hours)
 
 
 def test_t0_state_limit_is_four_hours_and_the_rest_stay_24() -> None:
@@ -51,7 +50,7 @@ def test_t0_state_at_three_hours_is_fresh(tmp_path: Path) -> None:
 def test_every_entry_carries_its_own_threshold(tmp_path: Path) -> None:
     _write(tmp_path, "t0_state.json", "generated_at", 1.0)
     (tmp_path / "open_items.json").write_text("not json", encoding="utf-8")
-    # dashboard_status.json, t0_recommendations.json absent
+    # dashboard_status.json absent
     result = ssf.assess_artifact_freshness(tmp_path, now=NOW)
     assert set(result["artifacts"]) == set(ssf.ARTIFACTS)
     for name, entry in result["artifacts"].items():

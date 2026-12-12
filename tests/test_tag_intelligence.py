@@ -2,7 +2,7 @@
 """
 Test Suite for Tag Intelligence Engine
 Tests tag normalization, pairwise/triple subset generation, combination tracking,
-prevention rule generation, structured recommendations, and hierarchical matching.
+prevention rule generation, stale pending edits, and hierarchical matching.
 """
 
 import unittest
@@ -18,10 +18,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent / 'scripts'))
 
 from tag_intelligence import (
     TagIntelligenceEngine,
-    RecommendationManager,
-    MAX_PENDING_RECOMMENDATIONS,
+    PendingEditsManager,
     STALE_DAYS,
-    RECOMMENDATION_TYPES,
 )
 
 
@@ -464,134 +462,17 @@ class TestPreventionRuleQuerying(unittest.TestCase):
             self.assertGreaterEqual(len(rules[0]['tag_combination']), len(rules[-1]['tag_combination']))
 
 
-class TestRecommendationManager(unittest.TestCase):
-    """Test structured recommendation management"""
+class TestPendingEditsManager(unittest.TestCase):
+    """Test stale marking of pending edits"""
 
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp()
         self.state_dir = Path(self.temp_dir)
-        self.mgr = RecommendationManager(self.state_dir)
+        self.mgr = PendingEditsManager(self.state_dir)
 
     def tearDown(self):
         import shutil
         shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-    def test_add_recommendation_valid(self):
-        """Test adding a valid recommendation"""
-        rec = self.mgr.add_recommendation(
-            rec_type="prevention_rule",
-            target="scripts/learning_loop.py",
-            symptom="confidence never changes",
-            evidence_ids=["receipt-001", "dispatch-abc"],
-            confidence=0.8
-        )
-
-        self.assertEqual(rec["type"], "prevention_rule")
-        self.assertEqual(rec["target"], "scripts/learning_loop.py")
-        self.assertEqual(rec["status"], "pending")
-        self.assertEqual(len(rec["evidence_ids"]), 2)
-
-    def test_add_recommendation_invalid_type(self):
-        """Test that invalid recommendation types are rejected"""
-        with self.assertRaises(ValueError):
-            self.mgr.add_recommendation(
-                rec_type="invalid_type",
-                target="foo",
-                symptom="bar",
-                evidence_ids=["x"],
-                confidence=0.5
-            )
-
-    def test_add_recommendation_requires_evidence(self):
-        """Test G-L2: recommendations MUST include evidence trail"""
-        with self.assertRaises(ValueError):
-            self.mgr.add_recommendation(
-                rec_type="prevention_rule",
-                target="foo",
-                symptom="bar",
-                evidence_ids=[],
-                confidence=0.5
-            )
-
-    def test_dedup_by_target_symptom(self):
-        """Test deduplication merges evidence for same target+symptom"""
-        self.mgr.add_recommendation(
-            rec_type="prevention_rule",
-            target="file.py",
-            symptom="flaky test",
-            evidence_ids=["receipt-001"],
-            confidence=0.5
-        )
-        rec = self.mgr.add_recommendation(
-            rec_type="prevention_rule",
-            target="file.py",
-            symptom="flaky test",
-            evidence_ids=["receipt-002"],
-            confidence=0.7
-        )
-
-        # Should merge evidence_ids and take max confidence
-        self.assertIn("receipt-001", rec["evidence_ids"])
-        self.assertIn("receipt-002", rec["evidence_ids"])
-        self.assertEqual(rec["confidence"], 0.7)
-
-        # Total pending should still be 1
-        self.assertEqual(self.mgr.get_pending_count(), 1)
-
-    def test_cap_at_max_pending(self):
-        """Test G-L8: max 5 active pending recommendations"""
-        for i in range(MAX_PENDING_RECOMMENDATIONS):
-            self.mgr.add_recommendation(
-                rec_type="prevention_rule",
-                target=f"file_{i}.py",
-                symptom=f"symptom_{i}",
-                evidence_ids=[f"receipt-{i}"],
-                confidence=0.1 * (i + 1)
-            )
-
-        self.assertEqual(self.mgr.get_pending_count(), MAX_PENDING_RECOMMENDATIONS)
-
-        # Adding one more should supersede the lowest confidence
-        self.mgr.add_recommendation(
-            rec_type="prevention_rule",
-            target="file_new.py",
-            symptom="new_symptom",
-            evidence_ids=["receipt-new"],
-            confidence=0.9
-        )
-
-        # Still max 5 pending (one was superseded)
-        self.assertLessEqual(self.mgr.get_pending_count(), MAX_PENDING_RECOMMENDATIONS + 1)
-        # Check that the superseded one has status "superseded"
-        data = json.loads(self.mgr.recommendations_path.read_text())
-        statuses = [r["status"] for r in data["recommendations"]]
-        self.assertIn("superseded", statuses)
-
-    def test_recommendation_types_valid(self):
-        """Test all valid recommendation types"""
-        for rtype in RECOMMENDATION_TYPES:
-            rec = self.mgr.add_recommendation(
-                rec_type=rtype,
-                target=f"target_{rtype}",
-                symptom=f"symptom_{rtype}",
-                evidence_ids=["evidence-1"],
-                confidence=0.5
-            )
-            self.assertEqual(rec["type"], rtype)
-
-    def test_recommendation_schema_fields(self):
-        """Test recommendation schema includes all required fields"""
-        rec = self.mgr.add_recommendation(
-            rec_type="routing_hint",
-            target="T1",
-            symptom="model mismatch",
-            evidence_ids=["dispatch-123"],
-            confidence=0.75
-        )
-
-        required_fields = {"type", "target", "symptom", "evidence_ids", "confidence", "created_at"}
-        for field in required_fields:
-            self.assertIn(field, rec, f"Missing required field: {field}")
 
     def test_mark_stale_pending_edits(self):
         """Test stale edit marking for edits older than STALE_DAYS"""
@@ -624,20 +505,6 @@ class TestRecommendationManager(unittest.TestCase):
         """Test stale marking with no pending_edits file"""
         marked = self.mgr.mark_stale_pending_edits()
         self.assertEqual(marked, [])
-
-    def test_get_pending_recommendations(self):
-        """Test retrieving pending recommendations"""
-        self.mgr.add_recommendation(
-            rec_type="prevention_rule",
-            target="a.py",
-            symptom="issue",
-            evidence_ids=["r-1"],
-            confidence=0.5
-        )
-
-        pending = self.mgr.get_pending_recommendations()
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0]["status"], "pending")
 
 
 class TestStatistics(unittest.TestCase):
@@ -850,7 +717,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestTagCombinationTracking))
     suite.addTests(loader.loadTestsFromTestCase(TestPreventionRuleGeneration))
     suite.addTests(loader.loadTestsFromTestCase(TestPreventionRuleQuerying))
-    suite.addTests(loader.loadTestsFromTestCase(TestRecommendationManager))
+    suite.addTests(loader.loadTestsFromTestCase(TestPendingEditsManager))
     suite.addTests(loader.loadTestsFromTestCase(TestStatistics))
     suite.addTests(loader.loadTestsFromTestCase(TestDatabaseIntegrity))
     suite.addTests(loader.loadTestsFromTestCase(TestTagCombinationFormat))

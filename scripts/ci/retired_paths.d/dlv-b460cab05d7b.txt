@@ -1,0 +1,5 @@
+# O2b (dlv-b460cab05d7b) of track `opruimronde-voor-2-0`: the recommendation
+# aggregator and the test that only tested it. Its output file lost its producer
+# in O2 (dlv-8c42b19b4246); the readers of that file went with this fragment.
+scripts/lib/recommendation_aggregator.py
+tests/test_recommendation_aggregator.py

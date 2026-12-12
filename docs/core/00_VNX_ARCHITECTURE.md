@@ -583,7 +583,6 @@ project-root/                        # this repo's own layout: no .claude/vnx-sy
 │   │   ├── quality_intelligence.db  # Quality patterns DB
 │   │   ├── intelligence_usage.ndjson # Append-only pattern offer/adoption audit (G-L7)
 │   │   ├── t0_quality_digest.ndjson # 3-section quality digest, append-only (G-L6)
-│   │   ├── t0_recommendations.json  # Structured recommendations (max 5 pending, G-L8)
 │   │   ├── pending_rules.json       # Pending constraint updates awaiting approval (G-L1)
 │   │   ├── intelligence_health.json # Intelligence pipeline health check
 │   │   ├── open_items.json          # Open items registry

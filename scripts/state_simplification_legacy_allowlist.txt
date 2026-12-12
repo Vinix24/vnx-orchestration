@@ -16,4 +16,3 @@ pr_queue_state.yaml
 quality_intelligence.db
 queue_event_log.jsonl
 staging_seen.json
-t0_recommendations.json

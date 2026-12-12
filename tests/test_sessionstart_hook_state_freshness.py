@@ -6,13 +6,12 @@ textual directive, the only mechanism a SessionStart hook has — to let T0
 orchestrate on state older than one working session without saying so.
 
 Defect this closes: on 2026-08-29 a T0 session orchestrated a merge against a
-`t0_state.json` that was 22 days old (`dashboard_status.json` was 63 days,
-`t0_recommendations.json` 73 days) and the SessionStart context said nothing
-about it — the age was invisible until the merge was attempted. Re-measured
+`t0_state.json` that was 22 days old (`dashboard_status.json` was 63 days)
+and the SessionStart context said nothing about it — the age was invisible until the merge was attempted. Re-measured
 directly against this hook (not trusted from the incident report, per this
 project's own "een getal zonder herkomst is een claim" rule): before this
-fix, hooks/sessionstart.sh does not read t0_state.json, dashboard_status.json
-or t0_recommendations.json at all, and its ONLY per-terminal read
+fix, hooks/sessionstart.sh does not read t0_state.json or dashboard_status.json
+at all, and its ONLY per-terminal read
 (`terminal_state_${_t}.json`) targets a filename `terminal_state_shadow.py`
 never writes (it writes the singular `terminal_state.json`) — a second dead
 read discovered by the same measurement discipline this dispatch demands.
@@ -27,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -69,9 +69,28 @@ def _make_terminal_project(tmp_path: Path, name: str = "project") -> Path:
     return t0_dir
 
 
-def _run_hook(cwd: Path, env: dict) -> dict:
+def _stage_hook(tmp_path: Path, parked: dict) -> Path:
+    """The real hook beside a scripts tree of symlinks. Only the register differs:
+    ``parked`` replaces PARKED_ARTIFACTS, because no real artifact is parked today.
+    session_state_freshness.py is copied, since Python resolves a symlinked script
+    to its own directory and would import the real register."""
+    engine = tmp_path / "engine"
+    lib = engine / "scripts" / "lib"
+    lib.mkdir(parents=True)
+    for source, target in ((REPO / "scripts", engine / "scripts"), (LIB, lib)):
+        for entry in source.iterdir():
+            if entry.name not in ("lib", "__pycache__", "beacon_register.py", "session_state_freshness.py"):
+                (target / entry.name).symlink_to(entry)
+    shutil.copy(LIB / "session_state_freshness.py", lib)
+    register = (LIB / "beacon_register.py").read_text(encoding="utf-8")
+    (lib / "beacon_register.py").write_text(f"{register}\nPARKED_ARTIFACTS = {parked!r}\n", encoding="utf-8")
+    (engine / "hooks").mkdir()
+    return Path(shutil.copy(HOOK, engine / "hooks"))
+
+
+def _run_hook(cwd: Path, env: dict, hook: Path = HOOK) -> dict:
     r = subprocess.run(
-        ["bash", str(HOOK)],
+        ["bash", str(hook)],
         capture_output=True, text=True, cwd=str(cwd), env=env, timeout=10,
     )
     assert r.returncode == 0, f"hook must exit 0: rc={r.returncode}\nstdout={r.stdout}\nstderr={r.stderr}"
@@ -127,7 +146,6 @@ class TestStateFreshnessDigestSurfacesAge:
         _write_json(state_dir / "t0_state.json", {"generated_at": _iso(now_ts)})
         _write_json(state_dir / "open_items.json", {"last_updated": _iso(now_ts).replace("Z", "")})
         _write_json(state_dir / "dashboard_status.json", {"timestamp": _iso(now_ts)})
-        _write_json(state_dir / "t0_recommendations.json", {"timestamp": _iso(now_ts).replace("Z", "")})
 
         out = _run_hook(t0_dir, env)
         ctx = out["hookSpecificOutput"]["additionalContext"]
@@ -145,7 +163,7 @@ class TestStateFreshnessDigestSurfacesAge:
 
         now_ts = datetime.now(timezone.utc) - timedelta(minutes=1)
         _write_json(state_dir / "t0_state.json", {"generated_at": _iso(now_ts)})
-        # dashboard_status.json, t0_recommendations.json, open_items.json,
+        # dashboard_status.json, open_items.json,
         # terminal_state.json deliberately absent.
 
         out = _run_hook(t0_dir, env)
@@ -204,7 +222,6 @@ class TestStateFreshnessDigestSurfacesAge:
             _write_json(state_dir / "t0_state.json", {"generated_at": _iso(now_ts)})
             _write_json(state_dir / "open_items.json", {"last_updated": _iso(now_ts).replace("Z", ""), "items": []})
             _write_json(state_dir / "dashboard_status.json", {"timestamp": _iso(now_ts)})
-            _write_json(state_dir / "t0_recommendations.json", {"timestamp": _iso(now_ts).replace("Z", "")})
             if age is not None:
                 path = state_dir / "terminal_state.json"
                 _write_json(path, {"terminals": {"T1": {"status": "busy", "last_activity": "2026-10-30T00:00:00+00:00"}}})
@@ -223,10 +240,12 @@ class TestStateFreshnessDigestSurfacesAge:
 
 
 class TestParkedArtifactIsShownNotHiddenAndNotBlocking:
-    """absence-is-loud, punt 2: t0_recommendations.json is produced by the
-    intelligence layer the operator PARKED on 2026-09-09, so its age is a
-    decision. It must read as a PARKED line (age and reason both visible), not
-    as STALE, and it must not put SessionStart on BLOCKED."""
+    """absence-is-loud, punt 2: the age of an artifact whose producer the operator
+    parked is a decision. It must read as a PARKED line (age and reason both
+    visible), not as STALE, and it must not put SessionStart on BLOCKED. The
+    staged register parks dashboard_status for these cases."""
+
+    PARKED = {"dashboard_status": "producer parked by operator decision"}
 
     def _fresh_state(self, state_dir: Path) -> None:
         now_ts = datetime.now(timezone.utc) - timedelta(minutes=5)
@@ -241,13 +260,13 @@ class TestParkedArtifactIsShownNotHiddenAndNotBlocking:
         state_dir = _state_dir(tmp_path, monkeypatch)
         self._fresh_state(state_dir)
         old_ts = datetime.now(timezone.utc) - timedelta(days=98)
-        _write_json(state_dir / "t0_recommendations.json", {"timestamp": _iso(old_ts)})
+        _write_json(state_dir / "dashboard_status.json", {"timestamp": _iso(old_ts)})
 
-        ctx = _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
+        ctx = _run_hook(t0_dir, dict(os.environ), _stage_hook(tmp_path, self.PARKED))["hookSpecificOutput"]["additionalContext"]
 
-        assert "[PARKED] t0_recommendations: age 98 days — " in ctx, ctx
-        assert "nightly intelligence pipeline" in ctx, ctx
-        assert "[STALE] t0_recommendations" not in ctx, ctx
+        assert "[PARKED] dashboard_status: age 98 days — " in ctx, ctx
+        assert "producer parked by operator decision" in ctx, ctx
+        assert "[STALE] dashboard_status" not in ctx, ctx
         assert "BLOCKED" not in ctx, ctx
         header = next(line for line in ctx.splitlines() if line.startswith("STATE FRESHNESS"))
         assert header.startswith("STATE FRESHNESS: ok"), header
@@ -258,34 +277,35 @@ class TestParkedArtifactIsShownNotHiddenAndNotBlocking:
         t0_dir = _make_terminal_project(tmp_path)
         state_dir = _state_dir(tmp_path, monkeypatch)
         self._fresh_state(state_dir)
+        (state_dir / "dashboard_status.json").unlink()
 
-        ctx = _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
+        ctx = _run_hook(t0_dir, dict(os.environ), _stage_hook(tmp_path, self.PARKED))["hookSpecificOutput"]["additionalContext"]
 
-        assert "[PARKED] t0_recommendations: not found — " in ctx, ctx
-        assert "[missing] t0_recommendations" not in ctx, ctx
+        assert "[PARKED] dashboard_status: not found — " in ctx, ctx
+        assert "[missing] dashboard_status" not in ctx, ctx
         assert "BLOCKED" not in ctx, ctx
 
     def test_parked_does_not_hide_a_real_stale_artifact(self, tmp_path, monkeypatch):
-        """dashboard_status.json is NOT parked: 88 days old must still be STALE
+        """open_items.json is NOT parked: 88 days old must still be STALE
         and must still block, with the parked line shown beside it."""
         _clean_env(monkeypatch)
         t0_dir = _make_terminal_project(tmp_path)
         state_dir = _state_dir(tmp_path, monkeypatch)
         self._fresh_state(state_dir)
         _write_json(
-            state_dir / "dashboard_status.json",
-            {"timestamp": _iso(datetime.now(timezone.utc) - timedelta(days=88))},
+            state_dir / "open_items.json",
+            {"last_updated": _iso(datetime.now(timezone.utc) - timedelta(days=88))},
         )
         _write_json(
-            state_dir / "t0_recommendations.json",
+            state_dir / "dashboard_status.json",
             {"timestamp": _iso(datetime.now(timezone.utc) - timedelta(days=98))},
         )
 
-        ctx = _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
+        ctx = _run_hook(t0_dir, dict(os.environ), _stage_hook(tmp_path, self.PARKED))["hookSpecificOutput"]["additionalContext"]
 
         assert "STATE FRESHNESS: BLOCKED" in ctx, ctx
-        assert "[STALE] dashboard_status: age 88 days" in ctx, ctx
-        assert "[PARKED] t0_recommendations: age 98 days" in ctx, ctx
+        assert "[STALE] open_items: age 88 days" in ctx, ctx
+        assert "[PARKED] dashboard_status: age 98 days" in ctx, ctx
 
 
 if __name__ == "__main__":

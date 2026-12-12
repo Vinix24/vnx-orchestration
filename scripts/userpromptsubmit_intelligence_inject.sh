@@ -10,7 +10,7 @@
 #
 # V5.1 (PR-2):
 # - Removed terminal status injection (redundant with t0_brief.json, already visible)
-# - T0 injection now focuses on quality hotspots and recommendations only
+# - T0 injection now focuses on the tags digest and quality hotspots only
 #
 # Hook contract (UserPromptSubmit), OI-1816:
 #   no-op   : exit 0 with EMPTY stdout. Stdout of this hook lands in the model's
@@ -27,12 +27,10 @@ CACHE_DIR="${VNX_STATE_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)/.vnx-data/state}"
 TAGS_DIGEST="$CACHE_DIR/t0_tags_digest.json"
 QUALITY_DIGEST="$CACHE_DIR/t0_quality_digest.json"
 QUALITY="$CACHE_DIR/t0_quality_gates.json"
-RECOMMENDATIONS="$CACHE_DIR/t0_recommendations.json"
 
 # Cache files for change detection
 LAST_TAGS_HASH="$CACHE_DIR/.last_tags_hash"
 LAST_QUALITY_HASH="$CACHE_DIR/.last_quality_hash"
-LAST_RECOMMENDATIONS_HASH="$CACHE_DIR/.last_recommendations_hash"
 
 # Capture all output messages
 OUTPUT_MESSAGES=""
@@ -40,7 +38,6 @@ OUTPUT_MESSAGES=""
 # Initialize change flags (brief removed — terminal status is in t0_brief.json)
 tags_changed=false
 quality_changed=false
-recommendations_changed=false
 
 # Helper function to add message to output
 add_message() {
@@ -86,23 +83,11 @@ if [[ -f "$QUALITY" ]]; then
 fi
 
 # ═══════════════════════════════════════════════════════════════
-# Part 4: Check recommendations changes
-# ═══════════════════════════════════════════════════════════════
-
-if [[ -f "$RECOMMENDATIONS" ]]; then
-  current_recommendations_hash=$(cat "$RECOMMENDATIONS" | sha256sum | cut -d' ' -f1)
-
-  if [[ ! -f "$LAST_RECOMMENDATIONS_HASH" ]] || [[ "$current_recommendations_hash" != "$(cat "$LAST_RECOMMENDATIONS_HASH" 2>/dev/null)" ]]; then
-    recommendations_changed=true
-  fi
-fi
-
-# ═══════════════════════════════════════════════════════════════
 # Part 5: Build output messages based on changes
 # ═══════════════════════════════════════════════════════════════
 
 # Nothing changed - silent no-op (stdout lands in the model's context)
-if [[ "$tags_changed" == false ]] && [[ "$quality_changed" == false ]] && [[ "$recommendations_changed" == false ]]; then
+if [[ "$tags_changed" == false ]] && [[ "$quality_changed" == false ]]; then
   exit 0
 fi
 
@@ -134,30 +119,6 @@ if [[ "$quality_changed" == true ]] && [[ -f "$QUALITY_DIGEST" ]]; then
 
   # Cache current quality hash
   echo "$current_quality_hash" > "$LAST_QUALITY_HASH"
-fi
-
-# --- Recommendations Changed ---
-if [[ "$recommendations_changed" == true ]] && [[ -f "$RECOMMENDATIONS" ]]; then
-  TOTAL_REC=$(jq -r '.total_recommendations // 0' "$RECOMMENDATIONS")
-
-  if [[ "$TOTAL_REC" -gt 0 ]]; then
-    # Extract first 2 recommendations for display
-    FIRST_REC=$(jq -r '.recommendations[0] | "\(.trigger): \(.gate // .action)"' "$RECOMMENDATIONS" 2>/dev/null || echo "none")
-    SECOND_REC=$(jq -r '.recommendations[1] | "\(.trigger): \(.gate // .action)"' "$RECOMMENDATIONS" 2>/dev/null || echo "")
-
-    MSG="🎯 Recommendations Available: ${TOTAL_REC} new dispatch suggestions\n   • ${FIRST_REC}"
-    if [[ -n "$SECOND_REC" ]] && [[ "$SECOND_REC" != "null: null" ]]; then
-      MSG="${MSG}\n   • ${SECOND_REC}"
-    fi
-    if [[ "$TOTAL_REC" -gt 2 ]]; then
-      MSG="${MSG}\n   ... and $((TOTAL_REC - 2)) more in t0_recommendations.json"
-    fi
-
-    add_message "$MSG"
-  fi
-
-  # Cache current recommendations hash
-  echo "$current_recommendations_hash" > "$LAST_RECOMMENDATIONS_HASH"
 fi
 
 # ═══════════════════════════════════════════════════════════════

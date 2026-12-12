@@ -23,7 +23,6 @@ t0_state.json#open_items | scripts/build_t0_state.py | "open_items": | open item
 t0_state.json#recent_receipts | scripts/build_t0_state.py | "recent_receipts": | recent receipts
 t0_state.json#git_context | scripts/build_t0_state.py | "git_context": | git context
 t0_state.json#system_health | scripts/build_t0_state.py | "system_health": | system health
-t0_recommendations.json | scripts/lib/recommendation_aggregator.py | t0_recommendations.json |
 open_items_digest.json | scripts/open_items_manager.py | open_items_digest.json |
 review_gates/requests/ | scripts/lib/gate_recorder.py | requests_dir |
 review_gates/results/ | scripts/lib/gate_recorder.py | review_gates/results |

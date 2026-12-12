@@ -57,7 +57,6 @@ def test_notifier_enrichment_uses_terminal_state_as_primary(tmp_path: Path):
         },
         "queues": {"pending": 4, "active": 1},
         "next_gates": {"A": "review", "B": "testing", "C": "integration"},
-        "recommendations": [{"trigger": "pr_ready", "action": "dispatch"}],
     }
     (tmp_path / "t0_brief.json").write_text(json.dumps(brief), encoding="utf-8")
 
@@ -68,7 +67,6 @@ def test_notifier_enrichment_uses_terminal_state_as_primary(tmp_path: Path):
     assert payload["terminals"]["T3"]["status"] == "blocked"
     assert payload["queues"]["pending"] == 4
     assert payload["next_gates"]["A"] == "review"
-    assert payload["recommendations"][0]["trigger"] == "pr_ready"
 
 
 def test_notifier_enrichment_falls_back_to_brief_when_primary_missing(tmp_path: Path):
@@ -80,7 +78,6 @@ def test_notifier_enrichment_falls_back_to_brief_when_primary_missing(tmp_path: 
         },
         "queues": {"pending": 2, "active": 0},
         "next_gates": {"A": "implementation", "B": "review", "C": "testing"},
-        "recommendations": [{"trigger": "pr_blocked", "action": "unblock"}],
     }
     (tmp_path / "t0_brief.json").write_text(json.dumps(brief), encoding="utf-8")
 
@@ -91,7 +88,6 @@ def test_notifier_enrichment_falls_back_to_brief_when_primary_missing(tmp_path: 
     assert payload["terminals"]["T3"]["status"] == "blocked"
     assert payload["queues"]["pending"] == 2
     assert payload["next_gates"]["C"] == "testing"
-    assert payload["recommendations"][0]["trigger"] == "pr_blocked"
 
 
 def test_dashboard_terminals_override_stale_records(tmp_path: Path):

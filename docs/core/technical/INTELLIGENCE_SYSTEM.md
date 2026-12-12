@@ -562,7 +562,7 @@ Extracts specific, compound tags from task descriptions for precise pattern matc
 **Version**: 2.0 (PR-3, Self-Learning Pipeline)
 **Tag Extraction**: `scripts/gather_intelligence.py`
 **Tag Combinations**: `scripts/tag_intelligence.py`
-**Recommendation Manager**: `scripts/tag_intelligence.py` (RecommendationManager class)
+**Pending Edits**: `scripts/tag_intelligence.py` (PendingEditsManager class)
 
 ### Tag Categories & Patterns
 
@@ -672,39 +672,9 @@ def generate_tag_subsets(tag_tuple: Tuple[str, ...]) -> List[Tuple[str, ...]]:
    (`injectable_clause`); `scripts/deactivate_pattern_activation.py` switches it off and it stays off
 ```
 
-### Recommendation Manager
+### Pending Edits
 
-The `RecommendationManager` class (`tag_intelligence.py`) manages structured recommendations with evidence trails:
-
-```python
-class RecommendationManager:
-    MAX_PENDING_RECOMMENDATIONS = 5  # G-L8 cap
-
-    def add_recommendation(self, rec_type: str, target: str, symptom: str,
-                         evidence_ids: List[str], confidence: float) -> Dict
-    def mark_stale_pending_edits(self) -> List[Dict]  # >7 day old edits
-    def get_pending_count(self) -> int
-    def get_pending_recommendations(self) -> List[Dict]
-```
-
-**Recommendation Schema** (G-L2: evidence trail required):
-```json
-{
-  "type": "claude_md_patch|prevention_rule|routing_hint",
-  "target": "file_path_or_component",
-  "symptom": "detected_issue",
-  "evidence_ids": ["dispatch_1", "receipt_2", "OI-042"],
-  "confidence": 0.75,
-  "created_at": "2026-03-28T14:00:00Z",
-  "id": "sha1_hash_12chars",
-  "status": "pending|superseded|accepted"
-}
-```
-
-**Governance**:
-- **G-L2**: `evidence_ids` required — `ValueError` raised if missing
-- **G-L8**: Max 5 active pending recommendations. When cap is reached, lowest-confidence pending recommendation is superseded
-- Stale edits (>7 days) are marked for operator review
+The `PendingEditsManager` class (`tag_intelligence.py`) has one method, `mark_stale_pending_edits()`: it marks edits in `pending_edits.json` older than 7 days as stale for operator review. Nightly phase 5 runs it through `tag_intelligence.py stale`.
 
 ### Hierarchical Tagging
 
@@ -939,7 +909,7 @@ Delivers task-relevant intelligence to all terminals (T0-T3), replacing the prev
 ### Implementation
 
 **Version**: 2.0 (PR-2, Self-Learning Pipeline)
-**T0 Hook**: `scripts/userpromptsubmit_intelligence_inject.sh` (recommendations + quality hotspots)
+**T0 Hook**: `scripts/userpromptsubmit_intelligence_inject.sh` (tags digest + quality hotspots)
 **Worker Hook**: `scripts/userpromptsubmit_worker_intelligence_inject.sh` (dispatch-specific patterns)
 **Registration**: Hooks registered via `vnx regen-settings --merge` (A-9)
 
@@ -947,7 +917,7 @@ Delivers task-relevant intelligence to all terminals (T0-T3), replacing the prev
 
 | Aspect | T0 Injection | T1-T3 Worker Injection |
 |--------|-------------|------------------------|
-| Content | Recommendations, quality hotspots | Dispatch-relevant patterns, prevention rules |
+| Content | Tags digest, quality hotspots | Dispatch-relevant patterns, prevention rules |
 | Max Patterns | N/A | 3 |
 | Max Rules | N/A | 2 |
 | Token Budget | <400 tokens | <400 tokens |

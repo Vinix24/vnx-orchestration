@@ -496,19 +496,6 @@ def _coerce_brief_terminals(terminals: Any) -> Dict[str, Any]:
     return coerced
 
 
-def _load_recommendations_list(state_dir: Path) -> list[Any]:
-    recs_file = state_dir / "t0_recommendations.json"
-    if not recs_file.exists():
-        return []
-    payload = _safe_load_json(recs_file)
-    if not payload:
-        return []
-    recommendations = payload.get("recommendations")
-    if isinstance(recommendations, list):
-        return recommendations[:5]
-    return []
-
-
 def build_notifier_system_state(
     state_dir: str | Path,
     *,
@@ -535,15 +522,11 @@ def build_notifier_system_state(
 
     queues = brief_payload.get("queues") if isinstance(brief_payload.get("queues"), dict) else {}
     next_gates = brief_payload.get("next_gates") if isinstance(brief_payload.get("next_gates"), dict) else {}
-    recommendations = brief_payload.get("recommendations")
-    if not isinstance(recommendations, list) or not recommendations:
-        recommendations = _load_recommendations_list(state_root)
 
     return {
         "terminals": terminals,
         "queues": queues,
         "next_gates": next_gates,
-        "recommendations": recommendations if isinstance(recommendations, list) else [],
         "enriched_at": _now_utc().strftime("%Y-%m-%d %H:%M:%S"),
     }
 

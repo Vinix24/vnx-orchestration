@@ -299,26 +299,6 @@ get_attention_summary() {
         attention-summary 2>/dev/null || echo "null"
 }
 
-get_recommendations_summary() {
-    local rec_file="$STATE_DIR/t0_recommendations.json"
-    if [ ! -f "$rec_file" ]; then
-        echo "null"
-        return
-    fi
-
-    jq -c '{
-      total_recommendations: (.total_recommendations // ((.recommendations // []) | length)),
-      updated_at: (.generated_at // .timestamp // .updated_at // null),
-      recommendations: ((.recommendations // [])[:5] | map({
-        trigger: (.trigger // null),
-        action: (.action // null),
-        gate: (.gate // null),
-        dispatch_id: (.dispatch_id // null),
-        priority: (.priority // null)
-      }))
-    }' "$rec_file" 2>/dev/null || echo "null"
-}
-
 get_quality_intelligence() {
     local db_path="$STATE_DIR/quality_intelligence.db"
     if [ ! -f "$db_path" ]; then
@@ -385,7 +365,6 @@ while true; do
         PR_QUEUE_JSON="$(echo "$PR_QUEUE_WITH_REGISTRY_JSON" | jq -c 'del(._pr_registry)' 2>/dev/null || echo "null")"
         PR_REGISTRY_JSON="$(echo "$PR_QUEUE_WITH_REGISTRY_JSON" | jq -c '._pr_registry // {}' 2>/dev/null || echo "{}")"
     fi
-    RECOMMENDATIONS_JSON="$(get_recommendations_summary)"
     LOCKS_JSON="$(get_lock_status)"
     INTELLIGENCE_HEALTH_JSON="$(get_intelligence_health)"
     QUALITY_SUFFIX="$(get_quality_intelligence)"
@@ -405,7 +384,6 @@ while true; do
     "open_items": $OPEN_ITEMS_JSON,
     "pr_queue": $PR_QUEUE_JSON,
     "_pr_registry": $PR_REGISTRY_JSON,
-    "recommendations": $RECOMMENDATIONS_JSON,
     "queues": {
         "queue": $QUEUE_COUNT,
         "pending": $PENDING_COUNT,
