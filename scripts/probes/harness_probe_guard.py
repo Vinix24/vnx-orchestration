@@ -1,12 +1,13 @@
 """Termination and measurement of the seat probe's child (bouwer-sandbox P3c).
 
-:func:`supervise` caps requests and wall-clock time. :func:`arm` starts a separate watchdog that
+:func:`supervise` caps requests, measured spend and wall-clock time. :func:`arm` starts a separate watchdog that
 kills the child's process group when the driver's end of its stdin closes (the driver died, however
 it died) or after its own limit, so no driver ``finally`` is needed to stop the spending.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import selectors
 import signal
@@ -22,7 +23,8 @@ import provider_costs
 MAX_OUTPUT_TOKENS = 8192
 DRAIN_S = 5  # after a kill: how long what is left in the pipes is still read
 USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
-Supervised = namedtuple("Supervised", "stdout stderr stopped")  # stopped is None for a clean exit 0
+# stopped is None for a clean exit 0; spent_usd is the priced sum of the requests on the stream
+Supervised = namedtuple("Supervised", "stdout stderr stopped spent_usd")
 WATCHDOG = """import os,select,signal,sys
 print("armed",flush=True)
 select.select([sys.stdin],[],[],float(sys.argv[2]))
@@ -69,21 +71,46 @@ def _record(line: bytes):
         return None
 
 
-def _count(lines: list, seen: set) -> None:
-    """One entry in ``seen`` per request. What cannot be identified counts as a request of its own."""
+def _price(usage, priced_as: tuple) -> Optional[float]:
+    """``usage`` in USD, every input-side token as uncached input at the peak rate; else ``None``."""
+    counts = [usage.get(name) for name in USAGE_FIELDS] if isinstance(usage, dict) else [None]
+    if not all(type(n) is int and n >= 0 for n in counts) or not sum(counts):
+        return None
+    segment = {"input": sum(counts[:-1]), "output": counts[-1]}
+    return provider_costs.price_run(*priced_as, [segment])[0]
+
+
+def _count(lines: list, seen: dict, request_usd: float, priced_as: Optional[tuple]) -> None:
+    """``seen``: USD per request, the highest per message id. What cannot be identified counts as a
+    request of its own; what cannot be priced counts as ``request_usd``."""
     for line in filter(bytes.strip, lines):
         record = _record(line)
         if isinstance(record, dict) and record.get("type") != "assistant":
             continue
         message = record.get("message") if isinstance(record, dict) else None
-        ident = message.get("id") if isinstance(message, dict) else None
-        seen.add(ident if isinstance(ident, str) and ident else object())  # one id per content block
+        message = message if isinstance(message, dict) else {}
+        ident = message.get("id")
+        ident = ident if isinstance(ident, str) and ident else object()  # one id per content block
+        usd = _price(message.get("usage"), priced_as) if priced_as else None
+        seen[ident] = max(seen.get(ident, 0.0), request_usd if usd is None else usd)
 
 
-def supervise(child: subprocess.Popen, max_requests: int, limit_s: float) -> Supervised:
-    """Drain both pipes; kill the group at the ``max_requests``-th request or after ``limit_s``."""
+def _cap_reached(seen: dict, max_requests: int, cap_usd: float, request_usd: float) -> Optional[str]:
+    if len(seen) >= max_requests:
+        return "request_cap"
+    # ``not <``: a NaN on either side stops the run.
+    return None if sum(seen.values()) + request_usd < cap_usd else "spend_cap"
+
+
+def supervise(child: subprocess.Popen, max_requests: int, limit_s: float, cap_usd: float = math.inf,
+              request_usd: float = 0.0, priced_as: Optional[tuple] = None) -> Supervised:
+    """Drain both pipes; kill the group at the ``max_requests``-th request, after ``limit_s``, or when
+    the spend on the stream plus ``request_usd`` for one more request reaches ``cap_usd``.
+
+    ``priced_as`` is ``(provider, model)``; without it every request counts as ``request_usd``.
+    """
     chunks = {child.stdout: [], child.stderr: []}
-    seen, tail, stopped, deadline = set(), b"", None, time.monotonic() + limit_s
+    seen, tail, stopped, deadline = {}, b"", None, time.monotonic() + limit_s
     try:
         with selectors.DefaultSelector() as selector:
             for pipe in chunks:
@@ -104,9 +131,9 @@ def supervise(child: subprocess.Popen, max_requests: int, limit_s: float) -> Sup
                     chunks[key.fileobj].append(data)
                     if key.fileobj is child.stdout:
                         *lines, tail = (tail + data).split(b"\n")
-                        _count(lines, seen)
-                        if not stopped and len(seen) >= max_requests:
-                            stopped, deadline = "request_cap", time.monotonic() + DRAIN_S
+                        _count(lines, seen, request_usd, priced_as)
+                        if not stopped and (reached := _cap_reached(seen, max_requests, cap_usd, request_usd)):
+                            stopped, deadline = reached, time.monotonic() + DRAIN_S
                             _kill_group(child.pid)
         try:
             code = child.wait(timeout=max(deadline - time.monotonic(), 0))
@@ -117,7 +144,9 @@ def supervise(child: subprocess.Popen, max_requests: int, limit_s: float) -> Sup
     child.wait(timeout=30)
     if not stopped and code != 0:
         stopped = f"exit:{code}"
-    return Supervised(b"".join(chunks[child.stdout]), b"".join(chunks[child.stderr]), stopped)
+    _count([tail], seen, request_usd, priced_as)  # a last record without its newline was spent too
+    return Supervised(b"".join(chunks[child.stdout]), b"".join(chunks[child.stderr]), stopped,
+                      sum(seen.values(), 0.0))
 
 
 def measured_cost(stdout: str, provider: str, model: str) -> Optional[float]:
@@ -129,9 +158,4 @@ def measured_cost(stdout: str, provider: str, model: str) -> Optional[float]:
     results = [r for r in records if isinstance(r, dict) and r.get("type") == "result"]
     if len(results) != 1 or results[0].get("subtype") != "success" or results[0].get("is_error") is not False:
         return None
-    usage = results[0].get("usage")
-    counts = [usage.get(name) for name in USAGE_FIELDS] if isinstance(usage, dict) else [None]
-    if not all(type(n) is int and n >= 0 for n in counts) or not sum(counts):
-        return None
-    segment = {"input": sum(counts[:-1]), "output": counts[-1]}
-    return provider_costs.price_run(provider, model, [segment])[0]
+    return _price(results[0].get("usage"), (provider, model))

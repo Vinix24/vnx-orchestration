@@ -66,12 +66,14 @@ class Plan:
 def budget_seam(plan: Plan, launch: Callable[[float], subprocess.Popen]) -> tuple[str, str, Optional[float]]:
     """Reserve, ``launch(bound_usd)`` once, supervise and settle: ``(stdout, stderr, cost_usd)``.
 
-    Without a measured cost, and on any raise after the reservation, it stays at ``bound_usd``.
+    Without a measured cost it stays at ``bound_usd``, or at the stream's priced sum if that is higher;
+    on any raise after the reservation it stays at ``bound_usd``.
     """
     model, cap = deepseek.DEFAULT_DEEPSEEK_HARNESS_MODEL, guard.request_cap(plan.steps)
-    held = reserve_probe_budget(plan.state_dir, plan.project_id, plan.layout.run_id, model, cap,
+    held = reserve_probe_budget(plan.state_dir, plan.project_id, plan.layout.run_id, model,
                                 guard.MAX_OUTPUT_TOKENS)
-    run = guard.supervise(launch(held.bound_usd), cap, proof.PROBE_TIMEOUT_S)
+    run = guard.supervise(launch(held.bound_usd), cap, proof.PROBE_TIMEOUT_S, cap_usd=held.cap_usd,
+                          request_usd=held.request_usd, priced_as=(PROVIDER, model))
     stdout, stderr = (raw.decode("utf-8", "replace") for raw in (run.stdout, run.stderr))
     cost = None
     if run.stopped:
@@ -80,7 +82,7 @@ def budget_seam(plan: Plan, launch: Callable[[float], subprocess.Popen]) -> tupl
         cost = guard.measured_cost(stdout, PROVIDER, model)
     if not (type(cost) is float and 0 < cost < math.inf):
         cost = None
-    settle_probe_budget(held, cost)  # logs why a reservation stays at the bound
+    settle_probe_budget(held, cost, run.spent_usd)  # logs why a reservation stays at the bound
     return stdout, stderr, cost
 
 

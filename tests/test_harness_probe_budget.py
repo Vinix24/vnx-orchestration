@@ -39,8 +39,8 @@ def _open_gate(state_dir):
     [_book(state_dir, f"rollout-{role}", role=role) for role in meetpoort.REQUIRED_ROLES]
 
 
-def _reserve(state_dir, run="probe-1", requests=1, model=MODEL):
-    return probe.reserve_probe_budget(state_dir, "vnx-dev", run, model, requests, 4096)
+def _reserve(state_dir, run="probe-1", model=MODEL):
+    return probe.reserve_probe_budget(state_dir, "vnx-dev", run, model, 4096)
 
 
 def _refused(state_dir, reason, **kwargs):
@@ -73,24 +73,27 @@ def test_a_closed_gate_or_override_refuses_and_appends_nothing(state_dir, monkey
     assert (ledger.read_text() if ledger.exists() else None) == before
 
 
-def test_the_bound_is_the_plans_formula_and_a_filled_ceiling_refuses_other_lanes(state_dir, monkeypatch):
+def test_the_reservation_is_the_cap_plus_one_request_and_a_filled_ceiling_refuses_other_lanes(state_dir, monkeypatch):
     _open_gate(state_dir)
-    bound = (1 + 1) * (1_000_000 * 1.32 + 4096 * 3.96) / 1_000_000
-    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, str(round(bound, 8)))
+    request = (1_000_000 * 1.32 + 4096 * 3.96) / 1_000_000
+    monkeypatch.setenv(plb.ENV_DAILY_BUDGET, str(round(2.0 + request, 8)))
     plb.enforce_daily_budget(LANE, state_dir)
-    assert _reserve(state_dir).bound_usd == pytest.approx(bound)
+    held = _reserve(state_dir)
+    assert held.cap_usd == 2.0 and held.request_usd == pytest.approx(request)
+    assert held.bound_usd == pytest.approx(2.0 + request) and plb.spent_today_usd(state_dir) == held.bound_usd
     with pytest.raises(plb.PaidLaneBudgetExceededError):
         plb.enforce_daily_budget(LANE, state_dir)
 
 
-def test_two_concurrent_reservations_never_both_fit(state_dir):
+def test_two_concurrent_reservations_never_both_fit(state_dir, monkeypatch):
     _open_gate(state_dir)
+    monkeypatch.setenv(probe.CAP_KEY, "3")
     start = threading.Barrier(2)
 
     def attempt(run):
         start.wait()
         try:
-            return _reserve(state_dir, run, requests=2).run_id  # about $4 of $5
+            return _reserve(state_dir, run).run_id  # about $4.3 of $5
         except cost_ledger.BudgetRefused as exc:
             return str(exc).split(":")[0]
 
@@ -137,11 +140,21 @@ def test_a_bad_cost_or_supersede_leaves_the_bound_and_a_settlement_is_final(stat
     assert plb.spent_today_usd(state_dir) == 0.0
 
 
-@pytest.mark.parametrize("model, requests, window, versions", [
+@pytest.mark.parametrize("seen, reason", [
+    (None, "budget_cost_unusable"), (0.5, "budget_cost_unusable"),
+    *[(bad, "budget_stream_sum_unusable") for bad in (float("nan"), float("inf"), "9", True)]])
+def test_a_stream_sum_that_is_unusable_or_under_the_bound_keeps_it(state_dir, seen, reason):
+    _open_gate(state_dir)
+    held = _reserve(state_dir)
+    assert probe.settle_probe_budget(held, None, seen).startswith(f"kept_at_bound:{reason}")
+    assert plb.spent_today_usd(state_dir) == held.bound_usd
+
+
+@pytest.mark.parametrize("model, output, window, versions", [
     ("deepseek-v9", 1, "real", "real"), (MODEL, 0, "real", "real"), (MODEL, None, "real", "real"),
     (MODEL, 1, None, "real"), (MODEL, 1, 0, "real"), (MODEL, 1, 1000, None), (MODEL, 1, 1000, []),
 ])
-def test_an_unknown_model_limit_price_or_context_window_refuses(monkeypatch, model, requests, window, versions):
+def test_an_unknown_model_limit_price_or_context_window_refuses(monkeypatch, model, output, window, versions):
     registry = probe.provider_registry
     if window != "real":
         section = SimpleNamespace(models={MODEL: SimpleNamespace(context_window=window)})
@@ -150,4 +163,22 @@ def test_an_unknown_model_limit_price_or_context_window_refuses(monkeypatch, mod
     if versions != "real":
         monkeypatch.setattr(registry, "resolve_price_versions", lambda *a: versions)
     with pytest.raises(cost_ledger.BudgetRefused, match="^budget_bound_unknown:"):
-        probe.probe_bound(model, requests, 4096)
+        probe.request_bound(model, output)
+
+
+@pytest.mark.parametrize("value, reason", [
+    *[(bad, "budget_bound_unknown:") for bad in ("", "two", "nan", "inf", "0", "-1")],
+    ("1.33", "budget_cap_below_one_request:"),
+])
+def test_a_bad_or_too_small_cap_refuses_and_appends_nothing(state_dir, monkeypatch, value, reason):
+    _open_gate(state_dir)
+    before = plb.cost_ledger_path(state_dir).read_text()
+    monkeypatch.setenv(probe.CAP_KEY, value)
+    _refused(state_dir, reason)
+    assert plb.cost_ledger_path(state_dir).read_text() == before
+
+
+def test_an_unreadable_config_store_refuses_and_never_takes_the_default(state_dir):
+    _open_gate(state_dir)
+    (state_dir / "runtime_coordination.db").write_text("not a database")
+    _refused(state_dir, "budget_bound_unknown:")
