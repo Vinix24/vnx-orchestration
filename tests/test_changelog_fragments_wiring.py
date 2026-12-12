@@ -1,8 +1,7 @@
-"""CHANGELOG fragments: the workflow step, the worker instruction, and why fragments.
+"""CHANGELOG fragments: the workflow step, and why fragments.
 
-These tests import none of the new modules: they read the workflow and
-``dispatch_create.sh`` as shipped and run the step's own ``run:`` text, so on
-code without the fragment rule they fail on behaviour, not on a missing import.
+These tests import none of the new modules: they read the workflow
+as shipped and run the step's own ``run:`` text, so on code without the fragment rule they fail on behaviour, not on a missing import.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "vnx-ci.yml"
-DISPATCH_CREATE = REPO_ROOT / "scripts" / "lib" / "dispatch_create.sh"
 JOB_NAME = "Lint Patterns (silent-except + atomic-write)"
 STEP_NAME = "Changelog fragments"
 
@@ -149,19 +147,3 @@ def test_step_command_line_uses_the_merge_base_and_the_pr_number(repo):
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"base {merge_base} " in result.stdout
     assert "pr #4242" in result.stdout
-
-
-# ---------------------------------------------------------------------------
-# The worker instruction
-# ---------------------------------------------------------------------------
-
-
-def test_worker_instruction_names_the_fragment_and_forbids_changelog_edits():
-    script = f'source "{DISPATCH_CREATE}"; _emit_receipt_template DISP-ID-1 12 A gate_x'
-    result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, check=True,
-        env={**os.environ, "VNX_DATA_DIR": "/nonexistent-data-dir"},
-    )
-    assert "add `changelog.d/DISP-ID-1.md` with your bullet(s)" in result.stdout
-    assert "Never edit `CHANGELOG.md`" in result.stdout
-    assert "update `CHANGELOG.md`" not in result.stdout

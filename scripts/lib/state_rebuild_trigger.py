@@ -1,6 +1,6 @@
 """Shared throttled state-rebuild trigger.
 
-Used by both Python (append_receipt.py) and bash (dispatch_lifecycle.sh) callers
+Used by both Python (append_receipt.py) and bash (hooks/build_t0_state_hook.sh) callers
 to fire build_t0_state.py rebuild without storming the throttle file.
 
 Throttle marker: $VNX_STATE_DIR/.last_state_rebuild_ts (integer epoch seconds).
@@ -209,7 +209,7 @@ def maybe_trigger_state_rebuild(
 __all__ = ["maybe_trigger_state_rebuild", "CRITICAL_EVENTS"]
 
 
-# CLI entry for bash hooks (e.g., dispatch_lifecycle.sh):
+# CLI entry for bash hooks (e.g., build_t0_state_hook.sh):
 #   python3 scripts/lib/state_rebuild_trigger.py [--event <type>] [--wait]
 # Without --wait the CLI returns as soon as the build is started (the reaper is
 # a daemon thread that dies with this process). With --wait the process joins

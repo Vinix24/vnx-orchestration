@@ -255,13 +255,11 @@ def test_flood_alert_goes_to_the_log_and_the_heartbeat_not_to_tmux(tmp_path: Pat
 export PATH="{fake_bin}:$PATH"
 export TMUX="/tmp/fake-tmux-socket,1,0"
 SCRIPTS_DIR="{stub}"
-if type check_pane_health >/dev/null 2>&1; then echo "PANE_FUNCS=loaded"; fi
 check_flood_protection 999 && echo "FLOOD_RC=0" || echo "FLOOD_RC=1"
 _poll_new_reports_cycle 1 100
 """
     result = _run_bash(dirs, body)
     assert result.returncode == 0, result.stderr
-    assert "PANE_FUNCS=loaded" not in result.stdout, "the processor must not load pane_manager.sh"
     assert "FLOOD_RC=1" in result.stdout
     assert not tmux_calls.exists(), tmux_calls.read_text(encoding="utf-8")
     assert (dirs["state"] / "receipt_flood.lock").is_file()

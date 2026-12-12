@@ -2,17 +2,15 @@
 # PR-4: Routing Certification — Mixed-Provider and Mixed-Model Scenarios
 # Gate: gate_pr4_routing_certification
 #
-# Certifies the full routing enforcement stack using realistic dispatch scenarios.
-# Exercises PR-1 (provider enforcement), PR-2 (model verification), and PR-3
-# (preflight readiness) together to prove deterministic routing behavior.
+# Certifies header extraction (dispatch_metadata.sh) and preflight readiness
+# (routing_preflight.sh and its Python twin) on realistic dispatch scenarios.
 #
 # Sections:
 #   1. Mixed-provider: required codex_cli on claude_code terminal → blocked
-#   2. Mixed-provider: advisory codex_cli on claude_code → warned, proceeds
+#   2. Mixed-provider: default strength is advisory
 #   3. Mixed-model: required opus on sonnet-pinned terminal → switch capable
 #   4. Mixed-model: required opus on gemini terminal → blocked (no /model)
-#   5. Full dispatch lifecycle: metadata → preflight → enforcement
-#   6. Evidence completeness: all routing events contain identity fields
+#   5. Metadata → preflight on a dispatch whose requirements are met
 #   7. Pinned-terminal assumptions: explicit check before chain start
 #   8. Cross-layer consistency: shell and Python agree on readiness
 
@@ -22,8 +20,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$SCRIPT_DIR/../scripts/lib/dispatch_metadata.sh"
-source "$SCRIPT_DIR/../scripts/lib/provider_routing.sh"
-source "$SCRIPT_DIR/../scripts/lib/model_routing.sh"
 source "$SCRIPT_DIR/../scripts/lib/routing_preflight.sh"
 
 PASS=0
@@ -124,19 +120,6 @@ assert_contains '"gap":"misconfigured"' "$event" "S1: gap classified as misconfi
 assert_contains '"required_provider":"codex_cli"' "$event" "S1: requested provider in preflight event"
 assert_contains '"actual_provider":"claude_code"' "$event" "S1: actual provider in preflight event"
 
-# 1c. Enforcement blocks at dispatch time
-event=$(vnx_eval_provider_routing "codex_cli" "required" "claude_code" "T2" "cert-mixed-provider-001") || rc=$?
-rc=${rc:-0}
-assert_exit_code 1 "$rc" "S1: enforcement blocks dispatch"
-assert_contains '"result":"mismatch_blocked"' "$event" "S1: enforcement produces mismatch_blocked"
-assert_contains '"reason":"required provider mismatch"' "$event" "S1: explicit block reason in event"
-
-# 1d. Evidence contains full routing identity
-assert_contains '"requested_provider":"codex_cli"' "$event" "S1: evidence has requested_provider"
-assert_contains '"actual_provider":"claude_code"' "$event" "S1: evidence has actual_provider"
-assert_contains '"terminal":"T2"' "$event" "S1: evidence has terminal"
-assert_contains '"dispatch":"cert-mixed-provider-001"' "$event" "S1: evidence has dispatch_id"
-
 rm -f "$DISPATCH"
 
 # ============================================================================
@@ -158,16 +141,6 @@ DISPATCH
 # 2a. Advisory strength extracted
 req_strength=$(vnx_dispatch_extract_requires_provider_strength "$DISPATCH")
 assert_eq "advisory" "$req_strength" "S2: default strength is advisory"
-
-# 2b. Enforcement warns but proceeds
-event=$(vnx_eval_provider_routing "codex_cli" "advisory" "claude_code" "T1" "cert-mixed-provider-002")
-rc=$?
-assert_exit_code 0 "$rc" "S2: advisory mismatch proceeds (exit 0)"
-assert_contains '"result":"mismatch_advisory"' "$event" "S2: mismatch_advisory in event"
-
-# 2c. Evidence still records the mismatch (VR-6: advisory mismatches MUST be recorded)
-assert_contains '"requested_provider":"codex_cli"' "$event" "S2: advisory mismatch records requested"
-assert_contains '"actual_provider":"claude_code"' "$event" "S2: advisory mismatch records actual"
 
 rm -f "$DISPATCH"
 
@@ -201,33 +174,6 @@ rc=$?
 assert_exit_code 0 "$rc" "S3: preflight passes (claude_code can switch)"
 assert_contains '"result":"ready_with_switch"' "$event" "S3: preflight says ready_with_switch"
 
-# 3c. Pre-switch evaluation says needs_switch
-event=$(vnx_eval_model_routing "opus" "required" "claude_code" "T1" "cert-mixed-model-001")
-rc=$?
-assert_exit_code 0 "$rc" "S3: pre-switch eval returns needs_switch (exit 0)"
-assert_contains '"result":"needs_switch"' "$event" "S3: eval says needs_switch"
-assert_contains '"requested_model":"opus"' "$event" "S3: requested_model in pre-switch event"
-
-# 3d. Simulate successful switch verification
-pane_output="Model set to claude-opus-4-6 (default, 1M context)"
-switch_result=$(vnx_verify_model_switch_output "$pane_output" "default")
-assert_eq "switched" "$switch_result" "S3: pane output confirms switch to opus"
-
-# 3e. Emit result → verified match, proceeds
-event=$(vnx_emit_model_switch_result "opus" "switched" "claude-opus-4-6" "required" "T1" "cert-mixed-model-001")
-rc=$?
-assert_exit_code 0 "$rc" "S3: verified switch → dispatch proceeds"
-assert_contains '"model_match":"verified_match"' "$event" "S3: verified_match in result"
-assert_contains '"requested_model":"opus"' "$event" "S3: requested_model in result event"
-assert_contains '"actual_model":"claude-opus-4-6"' "$event" "S3: actual_model in result event"
-assert_contains '"switch_result":"switched"' "$event" "S3: switch_result in result event"
-
-# 3f. Simulate FAILED switch → blocks required dispatch
-event=$(vnx_emit_model_switch_result "opus" "unverified" "" "required" "T1" "cert-mixed-model-002") || rc=$?
-rc=${rc:-0}
-assert_exit_code 1 "$rc" "S3: unverified switch on required → blocked"
-assert_contains '"model_match":"mismatch_blocked"' "$event" "S3: unverified required → mismatch_blocked"
-
 rm -f "$DISPATCH"
 
 # ============================================================================
@@ -246,26 +192,13 @@ assert_exit_code 1 "$rc" "S4: preflight blocks (gemini has no /model)"
 assert_contains '"result":"not_ready"' "$event" "S4: preflight says not_ready"
 assert_contains '"gap":"unsupported"' "$event" "S4: gap is unsupported"
 
-# 4b. Pre-switch eval: unsupported → blocked for required
-event=$(vnx_eval_model_routing "opus" "required" "gemini_cli" "T2" "cert-mixed-model-003") || rc=$?
-rc=${rc:-0}
-assert_exit_code 1 "$rc" "S4: eval blocks (unsupported required)"
-assert_contains '"result":"unsupported"' "$event" "S4: eval says unsupported"
-assert_contains '"reason"' "$event" "S4: eval provides reason"
-
-# 4c. Advisory on gemini → proceeds with warning
-event=$(vnx_eval_model_routing "opus" "advisory" "gemini_cli" "T2" "cert-mixed-model-004")
-rc=$?
-assert_exit_code 0 "$rc" "S4: advisory unsupported → proceeds"
-assert_contains '"result":"unsupported"' "$event" "S4: advisory still says unsupported (logged)"
-
 _clean_env
 
 # ============================================================================
-# Section 5: Full Dispatch Lifecycle — Metadata → Preflight → Enforcement
+# Section 5: Metadata → Preflight
 # ============================================================================
 echo ""
-echo "=== Section 5: Full dispatch lifecycle — end-to-end ==="
+echo "=== Section 5: Metadata to preflight ==="
 
 _clean_env
 
@@ -303,63 +236,7 @@ events=$(vnx_preflight_routing_readiness "T3" "claude_code" "required" "opus" "r
 rc=$?
 assert_exit_code 0 "$rc" "S5: full preflight passes for T3 with default env"
 
-# 5c. Provider enforcement: claude_code required on claude_code T3 → match
-event=$(vnx_eval_provider_routing "claude_code" "required" "claude_code" "T3" "cert-lifecycle-001")
-rc=$?
-assert_exit_code 0 "$rc" "S5: provider enforcement passes"
-assert_contains '"result":"match"' "$event" "S5: provider match confirmed"
-
-# 5d. Model pre-check: opus on claude_code → needs_switch
-event=$(vnx_eval_model_routing "opus" "required" "claude_code" "T3" "cert-lifecycle-001")
-rc=$?
-assert_exit_code 0 "$rc" "S5: model pre-check says needs_switch"
-
-# 5e. Simulate verified switch
-switch_result=$(vnx_verify_model_switch_output "Switched to claude-opus-4-6" "default")
-assert_eq "switched" "$switch_result" "S5: switch verified"
-
-event=$(vnx_emit_model_switch_result "opus" "switched" "claude-opus-4-6" "required" "T3" "cert-lifecycle-001")
-rc=$?
-assert_exit_code 0 "$rc" "S5: model switch result → proceed"
-assert_contains '"model_match":"verified_match"' "$event" "S5: verified_match in lifecycle"
-
 rm -f "$DISPATCH"
-
-# ============================================================================
-# Section 6: Evidence Completeness — All Events Contain Identity Fields
-# ============================================================================
-echo ""
-echo "=== Section 6: Evidence completeness ==="
-
-_clean_env
-
-# VR-3: Every dispatch delivery MUST record actual_provider and actual_model
-# VR-4: unsupported/failed MUST be recorded as coordination events
-# VR-6: Advisory mismatches MUST be recorded
-
-# 6a. Provider match event has all identity fields
-event=$(vnx_eval_provider_routing "claude_code" "required" "claude_code" "T1" "cert-evidence-001")
-assert_contains '"event":"provider_routing"' "$event" "S6: event type present"
-assert_contains '"result":"match"' "$event" "S6: result field present"
-assert_contains '"provider":"claude_code"' "$event" "S6: provider field present"
-assert_contains '"terminal":"T1"' "$event" "S6: terminal field present"
-assert_contains '"dispatch":"cert-evidence-001"' "$event" "S6: dispatch field present"
-
-# 6b. Model switch result event has requested + actual + switch_result
-event=$(vnx_emit_model_switch_result "opus" "switched" "claude-opus-4-6" "required" "T1" "cert-evidence-002")
-assert_contains '"requested_model":"opus"' "$event" "S6: requested_model present"
-assert_contains '"actual_model":"claude-opus-4-6"' "$event" "S6: actual_model present"
-assert_contains '"switch_result":"switched"' "$event" "S6: switch_result present"
-assert_contains '"model_match":"verified_match"' "$event" "S6: model_match present"
-assert_contains '"strength":"required"' "$event" "S6: strength present"
-
-# 6c. Blocked events have explicit reason
-event=$(vnx_eval_provider_routing "codex_cli" "required" "claude_code" "T2" "cert-evidence-003") || true
-assert_contains '"reason"' "$event" "S6: blocked event has reason field"
-
-# 6d. Unsupported events have reason (VR-4)
-event=$(vnx_eval_model_routing "opus" "required" "gemini_cli" "T2" "cert-evidence-004") || true
-assert_contains '"reason"' "$event" "S6: unsupported event has reason (VR-4)"
 
 # ============================================================================
 # Section 7: Pinned Terminal Assumptions — Explicit Check Before Chain

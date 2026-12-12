@@ -25,7 +25,7 @@ _RECEIPT_PROCESSOR_SH = Path(__file__).resolve().parent.parent / "scripts" / "re
 
 # A runtime-parameterised source statement, e.g.
 #   source "$SCRIPT_DIR/lib/vnx_paths.sh"
-#   source "$SCRIPTS_DIR/pane_manager.sh"
+#   source "$SCRIPTS_DIR/singleton_enforcer.sh"
 #   source "$RP_LIB/rp_logging.sh"
 _SOURCE_LINE_RE = re.compile(r"^\s*source\s+[^#]*\.sh[\"']?\s*$")
 

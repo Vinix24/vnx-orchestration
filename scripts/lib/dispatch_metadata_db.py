@@ -5,7 +5,7 @@ Single source of truth for stamping a ``dispatch_metadata`` row with its
 ``provider`` and ``model``. Used by BOTH dispatch paths so the
 self-learning/intelligence layer is never provider-blind:
 
-  - ``log_dispatch_metadata.py`` (tmux / interactive claude path via dispatcher)
+  - ``subprocess_dispatch_internals/recovery.py`` (claude subprocess path)
   - ``provider_dispatch._emit_governance`` (headless multi-provider path:
     codex / gemini / kimi / litellm and headless claude)
 

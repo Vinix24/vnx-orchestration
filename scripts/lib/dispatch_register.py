@@ -10,7 +10,7 @@ build_t0_state.py no longer exposes the register (D8 removed
 dispatch_register_events, feature_state and pr_progress from t0_state).
 
 Future consumers (separate PRs):
-- append_receipt.py + gate_recorder.py + dispatch_lifecycle.sh: hook callers (PR-4b3, PR-4b4)
+- append_receipt.py + gate_recorder.py: hook callers (PR-4b3, PR-4b4)
 """
 from __future__ import annotations
 import datetime as _dt

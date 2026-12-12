@@ -14,7 +14,6 @@ Dispatch-ID: 20260529-134019-smart-routing-activate
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
@@ -355,22 +354,9 @@ def state_dir(tmp_path):
 # ---------------------------------------------------------------------------
 
 class TestVnxAutoRouteEnvWiring:
-    """Verify each dispatch script passes --auto-route when VNX_AUTO_ROUTE=1."""
+    """Verify no dispatch script passes --auto-route."""
 
     SCRIPTS_ROOT = Path(__file__).resolve().parent.parent / "scripts"
-
-    def _grep_script(self, script_path: Path, pattern: str) -> bool:
-        result = subprocess.run(
-            ["grep", "-q", pattern, str(script_path)],
-            capture_output=True,
-        )
-        return result.returncode == 0
-
-    def test_dispatch_deliver_sh_has_auto_route_guard(self):
-        script = self.SCRIPTS_ROOT / "lib" / "dispatch_deliver.sh"
-        assert script.exists()
-        assert self._grep_script(script, "VNX_AUTO_ROUTE")
-        assert self._grep_script(script, "auto-route")
 
     def test_door_entry_points_pass_no_auto_route(self):
         """vnx dispatch and vnx dispatch-agent go through the door only (ADR-106), which owns
@@ -381,13 +367,3 @@ class TestVnxAutoRouteEnvWiring:
             code = [ln for ln in script.read_text(encoding="utf-8").splitlines()
                     if not ln.lstrip().startswith("#")]
             assert not any("--auto-route" in ln for ln in code), script_rel
-
-    def test_auto_route_requires_value_one(self):
-        """Only VNX_AUTO_ROUTE=1 enables --auto-route; 0, empty, and unset do not."""
-        for script_rel in ["lib/dispatch_deliver.sh"]:
-            script = self.SCRIPTS_ROOT / script_rel
-            content = script.read_text(encoding="utf-8")
-            # Guard must check for value "1", not just non-empty
-            assert '"1"' in content or "== 1" in content, (
-                f"{script_rel}: VNX_AUTO_ROUTE guard must check for value '1'"
-            )

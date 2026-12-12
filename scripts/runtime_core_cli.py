@@ -2,7 +2,7 @@
 """
 VNX Runtime Core CLI — Shell interface for durable coordination.
 
-Called by dispatch_lifecycle.sh, the receipt processor and
+Called by the receipt processor and
 headless_dispatch_daemon.py to perform durable coordination operations
 (broker registration, lease acquisition, delivery tracking).
 

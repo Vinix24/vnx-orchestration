@@ -92,8 +92,8 @@ vnx_dispatch_extract_pr_id() {
 }
 
 # Extract Project-ID stamp from a dispatch file. Returns empty string for
-# legacy dispatches (no Project-ID line). Used by the cross-project contamination
-# guard in dispatch_project_guard.sh (OI-1067).
+# legacy dispatches (no Project-ID line). The guard that read it (OI-1067)
+# is gone; the door refuses another tenant's spec (dispatch_spec.py, Rule 2).
 vnx_dispatch_extract_project_id() {
     local file="$1"
     sed -n 's/^Project-ID:[[:space:]]*//Ip' "$file" | tr -d ' \t\r' | head -1

@@ -2,7 +2,7 @@
 so no bridge-staged dispatch ever gets a track.
 
 Root cause under test: ``dispatch_bridge.stage_spec_bundle`` (the ONLY spec writer for the
-four legacy callers — dispatch_deliver.sh, pool_worker_runner.py, headless_dispatch_daemon.py,
+three legacy callers — pool_worker_runner.py, headless_dispatch_daemon.py,
 claude_adapter.py) had no ``track_id`` parameter at all, so a bridge-staged dispatch's spec
 never carried one, regardless of what the door itself (``_check_track_link_verdict``,
 ``_persist_dispatch_row``, ``_persist_track_id``) already supports. Measured 2026-09-05 on

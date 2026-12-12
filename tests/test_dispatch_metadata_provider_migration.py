@@ -6,9 +6,7 @@ Covers:
 - UNIQUE INDEX on (project_id, dispatch_id) is created
 - (project_id, provider) index is created
 - upsert_dispatch_provider_row stamps both provider AND model
-- log_dispatch_metadata --model argument accepted and stamped (compile + arg parse)
 - quality_db_init _migrate_v23 adds model column on a DB at user_version 22
-- log_dispatch_metadata does NOT clobber an existing (codex, gpt-probe) row (#778 FIX 1)
 - v21->v22->v23 migration path preserves model values (#778 FIX 2)
 - recent_comparable SELECT surfaces provider/model (#778 FIX 3; the build_t0_state
   recent_dispatches reader was removed by D8)
@@ -383,93 +381,6 @@ def test_migrate_v23_idempotent():
 
 
 # ---------------------------------------------------------------------------
-# FIX 1 — log_dispatch_metadata must NOT clobber an existing provider/model
-# ---------------------------------------------------------------------------
-
-def test_log_dispatch_metadata_no_clobber_existing_provider_model():
-    """Calling log_dispatch_metadata with default/empty provider must not overwrite
-    an existing ('codex', 'gpt-probe') row. (#778 FIX 1)"""
-    import os
-    import subprocess
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        db_path = Path(tmpdir) / "state" / "quality_intelligence.db"
-        db_path.parent.mkdir(parents=True)
-
-        # Seed DB with a dispatch that has real provider/model already stamped.
-        conn = sqlite3.connect(str(db_path))
-        conn.executescript("""
-            CREATE TABLE dispatch_metadata (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                dispatch_id TEXT NOT NULL,
-                project_id TEXT NOT NULL DEFAULT 'vnx-dev',
-                terminal TEXT NOT NULL,
-                track TEXT NOT NULL,
-                provider TEXT,
-                model TEXT,
-                role TEXT,
-                skill_name TEXT,
-                gate TEXT,
-                pr_id TEXT,
-                dispatched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                target_open_items TEXT,
-                pattern_count INTEGER DEFAULT 0,
-                prevention_rule_count INTEGER DEFAULT 0,
-                intelligence_json TEXT,
-                instruction_char_count INTEGER DEFAULT 0,
-                context_file_count INTEGER DEFAULT 0,
-                cognition TEXT DEFAULT 'normal',
-                priority TEXT DEFAULT 'P1',
-                UNIQUE (project_id, dispatch_id)
-            );
-        """)
-        conn.execute(
-            "INSERT INTO dispatch_metadata "
-            "(dispatch_id, terminal, track, project_id, provider, model) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            ("clobber-test-001", "T1", "A", "vnx-dev", "codex", "gpt-probe"),
-        )
-        conn.commit()
-        conn.close()
-
-        scripts_dir = ROOT / "scripts"
-        env = os.environ.copy()
-        env["VNX_STATE_DIR"] = str(db_path.parent)
-        env["VNX_DATA_DIR"] = tmpdir
-        # tmp store has no .vnx-data/<pid>/state path layout; give the fail-closed
-        # tenant resolver an explicit source so log_dispatch_metadata can stamp.
-        env["VNX_PROJECT_ID"] = "vnx-dev"
-
-        # Invoke log_dispatch_metadata WITHOUT --provider / --model (defaults to empty).
-        result = subprocess.run(
-            [
-                "python3", str(scripts_dir / "log_dispatch_metadata.py"),
-                "--dispatch-id", "clobber-test-001",
-                "--terminal", "T1",
-                "--track", "A",
-            ],
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, f"script failed: {result.stderr}"
-
-        conn = sqlite3.connect(str(db_path))
-        row = conn.execute(
-            "SELECT provider, model FROM dispatch_metadata WHERE dispatch_id=?",
-            ("clobber-test-001",),
-        ).fetchone()
-        conn.close()
-        assert row is not None
-        assert row[0] == "codex", (
-            f"provider must not be overwritten with default — expected 'codex', got {row[0]!r}"
-        )
-        assert row[1] == "gpt-probe", (
-            f"model must not be overwritten with NULL — expected 'gpt-probe', got {row[1]!r}"
-        )
-
-
-# ---------------------------------------------------------------------------
 # FIX 2 — v21->v22->v23 migration path preserves model values
 # ---------------------------------------------------------------------------
 
@@ -709,4 +620,3 @@ def test_recent_comparable_provider_only_db_no_crash():
     assert items, "must return items from provider-only DB without crash"
     assert "provider-only-001" in items[0].source_refs
     assert "kimi" in items[0].content, f"provider 'kimi' must appear in content: {items[0].content!r}"
-

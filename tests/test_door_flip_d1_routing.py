@@ -7,7 +7,6 @@ These exercise the REAL bash via subprocess (no reimplementation):
   * cmd_dispatch routing   — door-ON staged -> dispatch_cli (door); door-ON raw -> REFUSED
                              per ADR-025 (neither the door, the bridge, nor legacy delivery is
                              invoked); a set retired key (ADR-106) -> refused with retired_key
-  * dispatch_deliver.sh    — provider propagation to the door bridge (G1)
   * dispatch_bridge.py     — claude_code domain string canonicalizes to the claude lane (O1)
 
 The door is the only route (ADR-106); the tests drive it with both retired keys unset.
@@ -16,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -24,7 +22,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DISPATCH_SH = REPO_ROOT / "scripts" / "commands" / "dispatch.sh"
-DELIVER_SH = REPO_ROOT / "scripts" / "lib" / "dispatch_deliver.sh"
 
 
 # --------------------------------------------------------------------------- #
@@ -323,53 +320,6 @@ def test_door_on_pending_id_with_override_clear_error(tmp_path):
     assert r.returncode != 0
     assert "legacy raw-file override" in r.stderr, "clear-error for staged-id + override missing"
     assert not e["door_marker"].exists()
-
-
-# --------------------------------------------------------------------------- #
-# dispatch_deliver.sh — provider propagation (G1) + default-OFF regression
-# --------------------------------------------------------------------------- #
-
-def _run_deliver(tmp_path: Path, *call_args: str) -> subprocess.CompletedProcess:
-    """Stub python3 to capture argv; source dispatch_deliver.sh; call _ddt_subprocess_delivery."""
-    capture = tmp_path / "argv.txt"
-    stub_dir = tmp_path / "bin"
-    stub_dir.mkdir()
-    real_py = shutil.which("python3") or "/usr/bin/python3"
-    py = stub_dir / "python3"
-    # Delegate any `python3 -c ...` to the REAL interpreter; capture argv only for the delivery call.
-    py.write_text(
-        "#!/usr/bin/env bash\n"
-        f'if [ "$1" = "-c" ]; then exec "{real_py}" "$@"; fi\n'
-        f'printf "%s\\n" "$@" > "{capture}"\nexit 0\n'
-    )
-    py.chmod(0o755)
-    (tmp_path / "dispatch.md").write_text("[[TARGET:T2]]\n", encoding="utf-8")
-    quoted = " ".join(f'"{a}"' for a in call_args)
-    script = (
-        f'export PATH="{stub_dir}:$PATH"\n'
-        f'export VNX_DIR="{REPO_ROOT}"\n'
-        "log() { :; }\n"
-        "log_structured_failure() { :; }\n"
-        "rc_release_on_failure() { :; }\n"
-        "release_terminal_claim() { :; }\n"
-        f'source "{DELIVER_SH}"\n'
-        f"_ddt_subprocess_delivery {quoted}\n"
-    )
-    env = {k: v for k, v in os.environ.items() if k not in ("VNX_DISPATCH_LEGACY", "VNX_SINGLE_ENTRY_DISPATCH")}
-    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
-    proc_argv = capture.read_text().splitlines() if capture.exists() else []
-    return proc, proc_argv
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
-def test_deliver_door_on_forwards_provider_to_bridge(tmp_path):
-    proc, argv = _run_deliver(
-        tmp_path, "T2", "d-1", "PROMPT", "sonnet", f"{tmp_path}/dispatch.md", "test-engineer", "codex_cli",
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert any("dispatch_bridge.py" in a for a in argv), f"bridge not invoked under door-ON: {argv}"
-    assert "--provider" in argv, f"--provider not forwarded to the bridge: {argv}"
-    assert argv[argv.index("--provider") + 1] == "codex_cli"
 
 
 # --------------------------------------------------------------------------- #

@@ -166,7 +166,6 @@ b8a806391a924d65	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W
 f9624877d6f5bf6f	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
 fb35e418bd98c7a7	scripts/lib/tenant_stamping.py	vnx-dev	1	legacy_tenant_reader	W1 tenant-stamping tool: vnx-dev is the legacy sentinel it detects and re-stamps to the owning project	
 6e2868bb06a24ec5	scripts/lib/tracks.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
-1208a1eef40b4f5b	scripts/log_dispatch_metadata.py	vnx-dev	1	legacy_tenant_reader	Comment or docstring stating that this path refuses to default to vnx-dev (ADR-007); prose, no behaviour	
 054371b9bd420763	scripts/migrate_future_system.py	vnx-dev	1	legacy_tenant_reader	Migration tool that refuses to default to vnx-dev and re-stamps the legacy sentinel to the resolved project	
 2a4460b7012f0206	scripts/migrate_future_system.py	vnx-dev	1	legacy_tenant_reader	Migration tool that refuses to default to vnx-dev and re-stamps the legacy sentinel to the resolved project	
 2dc415b697046803	scripts/migrate_future_system.py	vnx-dev	3	frozen_migration	Rebuild DDL of the 0022/0024-era migration tool, a frozen schema text	

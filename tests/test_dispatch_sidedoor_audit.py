@@ -32,7 +32,6 @@ def test_scan_still_detects_known_callers():
     found = audit_mod.scan_delivery_callers()
     for caller in (
         "scripts/lib/plan_gate_panel.py",
-        "scripts/lib/dispatch_deliver.sh",
         "scripts/lib/pool_worker_runner.py",
     ):
         assert caller in found, f"scanner no longer detects {caller}"
