@@ -494,7 +494,7 @@ def _plan_gate_identifiers() -> Set[str]:
     config = yaml.safe_load((REPO_ROOT / "configs" / "plan_gate_panel.yaml").read_text(encoding="utf-8"))
     found = {s["provider"] for s in config["seats"]} | {s["model_arg"] for s in config["seats"]}
     found.discard("registry-default")  # codex seat: resolved from openai.default_model at build time
-    found |= {config["tiebreaker"]["provider"], config["tiebreaker"]["model"]}
+    found |= {config["review_cap_tiebreaker"]["provider"], config["review_cap_tiebreaker"]["model"]}
     default_panel = _assigned(_parse("scripts/lib/plan_gate_panel.py"), "_DEFAULT_PANEL_SEATS")
     for seat in default_panel.elts:
         values = {k.value: v.value for k, v in zip(seat.keys, seat.values) if isinstance(v, ast.Constant)}
@@ -536,7 +536,7 @@ def _wave7_identifiers() -> Set[str]:
     ("dispatch_spec.Provider", _dispatch_spec_providers, 11),
     ("gate_recorder.GATE_PROVIDERS", _gate_providers, 10),
     ("classifier_providers.get_provider", _classifier_keys, 5),
-    ("plan-gate seats + tiebreaker", _plan_gate_identifiers, 10),
+    ("plan-gate seats + review-cap tiebreaker", _plan_gate_identifiers, 10),
     ("deliberation roster", _deliberation_roster, 9),
     ("availability._LANE_CHECKS", _lane_checks, 5),
     ("wave7_models.yaml", _wave7_identifiers, 40),

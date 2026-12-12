@@ -120,3 +120,4 @@ Op 27-10 werden vier PR's met de hand gesloten "volgens B3: na ronde 3" (#2214, 
 - **Terugdraaien.** Zet `VNX_OVERRIDE_REVIEW_ROUND_CAP` hoog. Geen code, geen migratie, geen nieuwe regel in het grootboek.
 - **Niets met terugwerkende kracht.** Het grootboek wordt gelezen, niet herschreven. De cap van een PR die al dicht of gemerged is verandert niet; #2141 en #2170 blijven zoals ze zijn.
 - **Een FAIL-ronde is `verdict == "fail"`.** In alle gemeten codex-rondes droeg elke FAIL minstens één blocker. Een test legt die equivalentie in de fixtures vast, zodat een FAIL zonder blocker een ontwerpkeuze wordt en geen ongeluk.
+- **Amendment 2026-12-12.** The plan-gate tiebreaker is removed (ADR-030); `review_cap_tiebreaker` is the only source of the cap's model, and without that block the command refuses.

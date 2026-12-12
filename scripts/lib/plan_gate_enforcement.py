@@ -56,7 +56,7 @@ OVERRIDE_NO_REASON = "plan_gate_override_no_reason"       # rule 6: override set
 
 # The OI-PLAN state of one track, as the P3 rules read it.
 BLOCKER_OPEN = "open"          # an OI-PLAN 'blocks' row with resolved_at IS NULL
-BLOCKER_RESOLVED = "resolved"  # only resolved OI-PLAN rows: PASS, tiebreaker START or attest
+BLOCKER_RESOLVED = "resolved"  # only resolved OI-PLAN rows: a read round (PASS or REVISE) or attest
 BLOCKER_NONE = "none"          # no OI-PLAN row of any status
 BLOCKER_UNKNOWN = "unknown"    # the schema cannot say (missing table/column) or an unknown state
 
@@ -169,7 +169,7 @@ def track_plan_facts(db_path: "str | Path", track_id: str, project_id: str) -> T
 
 def track_rule_code(facts: TrackPlanFacts) -> "str | None":
     """The P3 code ``required`` refuses this track on, or None. A light track only gets
-    EVIDENCE_UNSUPPORTED (the caller warns); a resolved OI-PLAN (PASS, tiebreaker START, attest) passes."""
+    EVIDENCE_UNSUPPORTED (the caller warns); a resolved OI-PLAN (PASS, REVISE, attest) passes."""
     if facts.blocker == BLOCKER_UNKNOWN:
         return EVIDENCE_UNSUPPORTED
     if facts.scope != "architecture" or facts.blocker == BLOCKER_RESOLVED:

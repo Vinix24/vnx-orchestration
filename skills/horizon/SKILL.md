@@ -50,7 +50,7 @@ trust the silent `vnx-dev` default in a multi-project context).
      sets it. Until the verb exists, report to the operator which tracks belong in now/next/later
      and never edit the DB.
 2. **Plan-first GATE (hard, see below)** — produce the plan doc, run the plan-gate (one
-   seat, a second on BLOCK, then the tiebreaker). No deliverable promotes until
+   seat, a second on BLOCK). No deliverable promotes until
    this passes.
 3. **Deliverables** — `vnx horizon deliverable add --objective <track> --output-kind
    {pr,doc,...} --title "..."` (alias: `vnx deliverable add`) per planned output. Each lands
@@ -157,8 +157,7 @@ Line numbers and test details belong to the builder and codex in the PR review.
   over the seat's self-reported `exit_code`, and the divergence itself is reported
   (OI-1519; see the `/panel` skill). Quorum: 1 for the default seat, min(2, panel size) for
   an override, so one flake among several seats never forces REVISE. Operational
-  preconditions: the codex CLI, a claude login for the escalation seat, `DEEPSEEK_API_KEY`
-  for the tiebreaker.
+  preconditions: the codex CLI, a claude login for the escalation seat.
 - **Run it**: `vnx horizon plan-gate run <track> --doc <plan.md> --project-id <pid>`. The
   panel runs on the **governed worker path**, and each panelist routes by its lane (the
   single-entry dispatch door decides this; until PR-12 wires/flips that door, the engine calls
@@ -174,13 +173,10 @@ Line numbers and test details belong to the builder and codex in the PR review.
   trail). Each appends a fenced `vnx-plan-verdict` JSON block; the runner parses it (a
   missing/garbled verdict fails safe to REVISE, never a silent PASS). Engine:
   `scripts/lib/plan_gate_panel.py`.
-- **Pass/fail and rounds**: one readable PASS from the default seat -> PASS. BLOCK or REVISE
-  -> not cleared (an override with several seats needs two readable verdicts, more passes than
-  revises and no BLOCK). Rounds count per plan VERSION, by the plan's sha256 on the round
-  record: a revised plan always gets its own seat round first. Once `max_rounds` (1) versions
-  were read without a PASS, the tiebreaker decides in the same run, on the latest version and
-  the seat's verdict on it: START or STOP, both clear the blocker, and STOP files the seat's
-  findings as open items. A version already read below the threshold must change first.
+- **Pass/fail and rounds**: one read round per plan version. A readable PASS or REVISE clears the
+  gate; on REVISE, work the findings into the plan or the dispatch brief before building. A BLOCK
+  holds it: change the plan, then run again (the same version is refused). An override with several
+  seats needs two readable verdicts. A round a required seat did not read holds the gate, unread.
 - **Structural enforcement** (not prose): seed a synthetic blocker OI `OI-PLAN-<track>` linked
   to the track. While it is open the reconciler shows `derived_status: blocked` and
   `vnx horizon deliverable promote` refuses. The panel-pass closes it. A worker that never

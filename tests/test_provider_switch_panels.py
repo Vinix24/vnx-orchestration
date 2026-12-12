@@ -3,7 +3,7 @@
 The plan-gate leaves a switched-off seat out before anything is dispatched, names it in the run
 output and in the round's decision text, and never books it as a seat. Below the floor of the
 entitled panel it refuses before any dispatch and books no round. An explicit ``--panel-seats``
-that names a switched-off seat refuses. A switched-off tiebreaker refuses before any call. The
+that names a switched-off seat refuses. The
 deliberation panel drops switched-off seats from its default roster with one named line each,
 refuses below its synthesis floor before dispatching, and refuses an explicit ``--seats`` that
 names one.
@@ -41,7 +41,7 @@ import provider_switch as ps  # noqa: E402
 import tracks  # noqa: E402
 import track_reconciler  # noqa: E402
 from ndjson_hash_chain import walk_chain  # noqa: E402
-from test_plan_gate_one_seat import _bootstrap, _Lanes, _seat_report, _tiebreak_report  # noqa: E402
+from test_plan_gate_one_seat import _bootstrap, _Lanes, _seat_report  # noqa: E402
 
 PROJECT = "p1"
 TRACK = "feat-switch"
@@ -74,16 +74,12 @@ def switch(tmp_path, monkeypatch):
     return write
 
 
-def _write_config(tmp_path: Path, *, default: str, escalation: str, max_rounds: int) -> Path:
+def _write_config(tmp_path: Path, *, default: str, escalation: str) -> Path:
     cfg = tmp_path / "plan_gate_panel.yaml"
     cfg.write_text(
         "version: 1\n"
         f"default_seat: {default}\n"
         f"escalation_seat: {escalation}\n"
-        "tiebreaker:\n"
-        f"  max_rounds: {max_rounds}\n"
-        "  provider: deepseek_harness\n"
-        "  model: deepseek-v4-pro\n"
         "seats:\n"
         "  - {label: opus, provider: claude, model_arg: opus}\n"
         "  - {label: kimi, provider: kimi, model_arg: kimi-k3}\n"
@@ -112,8 +108,8 @@ def gate(tmp_path, monkeypatch, switch):
             self.state_dir = state_dir
             self.lanes = None
 
-        def configure(self, lanes, *, default="codex", escalation="opus", max_rounds=2):
-            cfg = _write_config(tmp_path, default=default, escalation=escalation, max_rounds=max_rounds)
+        def configure(self, lanes, *, default="codex", escalation="opus"):
+            cfg = _write_config(tmp_path, default=default, escalation=escalation)
             monkeypatch.setattr(pgp, "_default_panel_config_path", lambda: cfg)
             monkeypatch.setattr(pgp, "_make_default_dispatcher", lambda *a, **k: lanes)
             self.lanes = lanes
@@ -162,7 +158,7 @@ def test_a_switched_off_escalation_seat_is_left_out_named_and_never_booked(gate,
 
     assert lanes.seat_providers() == ["codex"]
     assert [p["label"] for p in outcome.result["panelists"]] == ["codex"]
-    assert outcome.decision == "REVISE"
+    assert outcome.decision == "BLOCK"
     output = "\n".join(outcome.stderr_lines + outcome.stdout_text)
     assert "left out (provider switched off): deepseek" in output
     assert "family=deepseek" in output
@@ -316,25 +312,6 @@ def test_the_dry_run_preview_names_the_left_out_seat(gate, switch):
     assert "refused" not in preview["detail"]
 
 
-def test_a_seat_switched_off_does_not_stop_a_run_that_goes_straight_to_the_tiebreaker(gate, switch):
-    """max_rounds 1, default seat kimi. The first run reads the plan and the tiebreaker delivers
-    nothing. With kimi then off, the second run on the SAME plan needs no seat round: the seat
-    refusal does not apply, and the tiebreaker (deepseek, on) decides."""
-    lanes = _Lanes({"kimi": _seat_report("revise", ["split the PR"])})
-    gate.configure(lanes, default="kimi", max_rounds=1)
-    first = gate.run()
-    assert [c["tiebreak"] for c in lanes.calls] == [False, True]
-    assert first.exit_code == 1
-
-    switch(global_off=["kimi"])
-    lanes.tiebreak = _tiebreak_report("START")
-    second = gate.run()
-
-    assert [c["tiebreak"] for c in lanes.calls] == [False, True, True]
-    assert second.exit_code == 0 and second.decision == "START"
-    assert "left out (provider switched off): kimi" in "\n".join(second.stderr_lines)
-
-
 def test_a_switch_refusal_is_tallied_and_not_persisted_so_the_next_batch_runs_the_track(gate, switch, tmp_path):
     switch(global_off=["deepseek"])
     lanes = _Lanes({"deepseek-harness": _seat_report("revise", ["split the PR"])})
@@ -393,84 +370,6 @@ def test_the_floor_is_one_function_called_by_the_rule_and_by_the_seat_assembly(s
         assert calls == [(n, original(n)), (n, original(n))]
         assert switched.floor == original(n)
     assert [original(n) for n in range(1, 6)] == [1, 2, 2, 2, 2]
-
-
-# --------------------------------------------------------------------------
-# The tiebreaker
-# --------------------------------------------------------------------------
-
-def test_a_switched_off_tiebreaker_refuses_before_any_call_and_the_track_stays_blocked(gate, switch):
-    """max_rounds 1: the codex seat reads and REVISEs, the tiebreaker (deepseek) would decide in the
-    same run. With deepseek off it refuses before its call; the track stays blocked."""
-    switch(global_off=["deepseek"])
-    lanes = _Lanes({"codex": _seat_report("revise", ["split the PR"])},
-                   tiebreak=_tiebreak_report("START"))
-    gate.configure(lanes, max_rounds=1)
-
-    outcome = gate.run()
-
-    assert [c["tiebreak"] for c in lanes.calls] == [False]
-    assert outcome.exit_code == ps.EXIT_PROVIDER_SWITCHED_OFF
-    assert outcome.outcome == planning_cli.PLAN_GATE_SWITCH_REFUSED
-    assert "tiebreaker" in outcome.error and "family=deepseek" in outcome.error
-    assert "vnx providers on deepseek" in outcome.error
-    assert "plan-gate attest" in outcome.error
-    assert gate.plan_blocker_open()
-    assert [r["outcome"] for r in gate.records(pgt.ROUND_RECORD_TYPE)] == [pgt.SEAT_ROUND_OUTCOME]
-
-
-def test_switching_the_tiebreaker_back_on_lets_it_decide_on_the_next_run(gate, switch):
-    """The refused tiebreaker left no residue: the seat round it followed stays booked, and once
-    deepseek is back on the next run on the same plan goes straight to the tiebreaker."""
-    switch(global_off=["deepseek"])
-    lanes = _Lanes({"codex": _seat_report("revise", ["split the PR"])},
-                   tiebreak=_tiebreak_report("START"))
-    gate.configure(lanes, max_rounds=1)
-    refused = gate.run()
-    assert refused.outcome == planning_cli.PLAN_GATE_SWITCH_REFUSED
-    assert refused.exit_code == ps.EXIT_PROVIDER_SWITCHED_OFF
-
-    switch()
-    again = gate.run()
-
-    assert [c["tiebreak"] for c in lanes.calls] == [False, True]
-    assert lanes.calls[-1]["provider"] == "deepseek-harness"
-    assert again.exit_code == 0 and again.decision == "START"
-    assert not gate.plan_blocker_open()
-
-
-def test_run_tiebreaker_refuses_before_the_dispatcher_is_called(switch):
-    switch(global_off=["deepseek"])
-    called = []
-
-    def dispatcher(*args):
-        called.append(args)
-        return _tiebreak_report("START")
-
-    cfg = {"max_rounds": 1, "provider": "deepseek_harness", "model": "deepseek-v4-pro"}
-    with pytest.raises(pgt.TiebreakerSwitchedOffError) as caught:
-        pgt.run_tiebreaker(doc_text="## Plan\n", track_id=TRACK, project_id=PROJECT,
-                           round_number=2, dispatcher=dispatcher, config=cfg)
-
-    assert called == []
-    assert caught.value.decision.family == "deepseek"
-    assert caught.value.decision.scope == PROJECT
-
-
-def test_run_tiebreaker_with_the_project_on_calls_the_dispatcher(switch):
-    switch(global_off=["deepseek"], project_on={PROJECT: ["deepseek"]})
-    called = []
-
-    def dispatcher(provider, model, instruction, dispatch_id):
-        called.append(provider)
-        return _tiebreak_report("START")
-
-    cfg = {"max_rounds": 1, "provider": "deepseek_harness", "model": "deepseek-v4-pro"}
-    result = pgt.run_tiebreaker(doc_text="## Plan\n", track_id=TRACK, project_id=PROJECT,
-                                round_number=2, dispatcher=dispatcher, config=cfg)
-
-    assert called == ["deepseek-harness"]
-    assert result.outcome == pgt.START
 
 
 # --------------------------------------------------------------------------

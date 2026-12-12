@@ -769,7 +769,6 @@ class _Lanes:
 
 _PANEL_CFG = (
     "version: 1\ndefault_seat: codex\nescalation_seat: opus\n"
-    "tiebreaker:\n  max_rounds: 2\n  provider: deepseek_harness\n  model: deepseek-v4-pro\n"
     "seats:\n"
     "  - {label: opus, provider: claude, model_arg: opus}\n"
     "  - {label: codex, provider: codex, model_arg: gpt-test}\n"

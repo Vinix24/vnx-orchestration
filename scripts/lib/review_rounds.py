@@ -823,7 +823,7 @@ def parse_round_cap(value: Optional[str]) -> int:
     """The round cap as a positive integer; a malformed value raises :class:`RoundCapError`.
 
     No silent default: an empty, zero, negative or non-integer value is a
-    setting nobody chose. The same contract the plan gate's ``max_rounds`` has.
+    setting nobody chose.
     """
     text = (value or "").strip()
     try:

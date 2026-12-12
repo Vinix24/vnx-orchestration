@@ -194,24 +194,22 @@ exit code** (operator decision 2026-11-19: warn-first; a later measurement
 decides whether they ever weigh). `scripts/lib/plan_gaps.py` reads the store
 read-only.
 
-### Rounds per plan version
+### One read round per plan version
 
-Every seat round that does not PASS appends a `plan_gate_round` record to the
-seat ledger, carrying the sha256 of the plan the seat read (`plan_sha256`) and
-each seat's verdict on it (`seat_verdicts`). `plan_gate_tiebreaker.route_plan_gate`
-decides what a run does first:
+One read round decides (operator decision 2026-12-12, B-20261212-b0205cce). What
+it means is read from the seats' own verdicts (`plan_gate_tiebreaker.round_result`):
 
-| The plan version (its sha256) | Read versions without a PASS | The run |
+| The seat round | The track | Exit |
 |---|---|---|
-| has no read seat round | any | its seat round; after a non-PASS, the tiebreaker in the same run when the threshold now holds |
-| was read by its seat | `max_rounds` or more | straight to the tiebreaker, with the seat's recorded verdict |
-| was read by its seat | below `max_rounds` | nothing; the plan must change first |
+| readable PASS | `OI-PLAN` resolved | 0 |
+| readable REVISE | `OI-PLAN` resolved; work the findings into the plan or the dispatch brief before building | 0 |
+| BLOCK from any seat | stays blocked; change the plan, then run again | 2 |
+| a required seat without a readable verdict (`INFRA_FAIL`, `INCOMPLETE`) | stays blocked; the version counts as unread | 1 |
 
-`max_rounds` is 1 (one seat, one round, then the tiebreaker). Only a READ round
-counts: `scored_seats >= 1`, so rounds in which every lane was down buy no
-tiebreaker (OI-1280). A record written before P2 has no hash and counts as one
-plan version of its own. The tiebreaker reads the latest plan version and the
-seat's verdict on it; on STOP the seat's findings become open items.
+Every seat round appends a `plan_gate_round` record to the seat ledger with the
+sha256 of the plan (`plan_sha256`) and each seat's verdict (`seat_verdicts`). The
+same version after a BLOCK is refused without a seat call (`route_plan_gate`). The
+findings stay in `decision_ref` and the round record; the plan gate writes no open items.
 
 ## Plan source without --doc: goal_state plus deliverables, two refusal kinds (since #1560)
 

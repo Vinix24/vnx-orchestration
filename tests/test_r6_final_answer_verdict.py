@@ -40,7 +40,6 @@ import forge_gate_publisher
 import gate_artifacts
 import gate_runner
 import plan_gate_panel as pgp
-import plan_gate_tiebreaker as pgt
 import vnx_paths
 from gate_runner import GateRunner
 from subprocess_adapter import SubprocessAdapter
@@ -125,12 +124,6 @@ PLAN_SEAT_REPORT = (
     "## Summary\n\nI reviewed the plan. It is sound, the layering is coherent and every "
     "acceptance case has a test. My verdict is pass.\n\n## Open Items\n\nNone\n"
 )
-
-TIEBREAK_REPORT = (
-    "## Summary\n\nTiebreak decision for track provider-schakelaar after two full "
-    "plan-gate rounds. I decided START: the plan is converged.\n\n## Open Items\n\nNone\n"
-)
-
 
 # ---------------------------------------------------------------------------
 # Archive fixtures: the measured event shape
@@ -325,26 +318,6 @@ class TestRedRuns:
         assert len(record["advisory_findings"]) == 2
         assert result["status"] == "completed"
 
-    def test_tiebreaker_decides_from_its_final_answer(self, tmp_path):
-        """(b) Tiebreak report without a block, result event with a START block: START, no parse error."""
-        seen = []
-
-        def dispatcher(provider, model_arg, instruction, dispatch_id):
-            seen.append(dispatch_id)
-            _write_archive(tmp_path, dispatch_id, _run_events(dispatch_id, TIEBREAK_START_ANSWER))
-            return TIEBREAK_REPORT
-
-        result = pgt.run_tiebreaker(
-            doc_text="## Problem\n## Approach\n", track_id="provider-schakelaar",
-            project_id="vnx-dev", round_number=3, model_arg="deepseek-v4-pro",
-            dispatcher=dispatcher, data_dir=str(tmp_path),
-        )
-        assert result.outcome == "START"
-        assert result.round == 3
-        assert result.verdict_source == "final_answer"
-        assert "final answer" in pgt.start_open_items_reason(result)
-        assert len(seen) == 1
-
     def test_plan_seat_scores_from_its_final_answer_without_a_reextraction(self, tmp_path):
         calls = []
 
@@ -518,34 +491,6 @@ class TestEachSurfaceItsOwnParser:
         assert result.seat_status == pgp.SEAT_PROSE_NO_FENCE
         assert result.parse_error is True
         assert result.final_answer_refused == ""
-
-    def test_the_tiebreaker_never_reads_a_plan_verdict(self, tmp_path):
-        def dispatcher(provider, model_arg, instruction, dispatch_id):
-            _write_archive(tmp_path, dispatch_id, _run_events(dispatch_id, PLAN_PASS_ANSWER))
-            return TIEBREAK_REPORT
-
-        with pytest.raises(pgt.TiebreakerParseError):
-            pgt.run_tiebreaker(
-                doc_text="## Problem\n", track_id="trk", project_id="p1", round_number=3,
-                model_arg="deepseek-v4-pro", dispatcher=dispatcher, data_dir=str(tmp_path),
-            )
-
-    def test_a_tiebreak_block_the_contract_rejects_is_never_overridden(self, tmp_path):
-        """A report WITH a fence keeps its own reading; the final answer does not replace it."""
-        rejected = (
-            TIEBREAK_REPORT + "\n```vnx-plan-tiebreak\n"
-            '{"outcome": "START", "findings": ["a", "b"], "rationale": "r"}\n```\n'
-        )
-
-        def dispatcher(provider, model_arg, instruction, dispatch_id):
-            _write_archive(tmp_path, dispatch_id, _run_events(dispatch_id, TIEBREAK_START_ANSWER))
-            return rejected
-
-        with pytest.raises(pgt.TiebreakerParseError, match="findings"):
-            pgt.run_tiebreaker(
-                doc_text="## Problem\n", track_id="trk", project_id="p1", round_number=3,
-                model_arg="deepseek-v4-pro", dispatcher=dispatcher, data_dir=str(tmp_path),
-            )
 
     def test_an_unparseable_plan_fence_in_the_report_keeps_its_booking(self, tmp_path):
         report = PLAN_SEAT_REPORT + "\n```vnx-plan-verdict\nnot json at all\n```\n"
@@ -1436,13 +1381,3 @@ class TestArchiveReadErrors:
         assert seat["final_answer_refused"] == ""
         assert sum(c.endswith("-reextract") for c in calls) == 1
 
-    def test_the_tiebreaker_with_a_damaged_archive_keeps_its_parse_error(self, tmp_path):
-        def dispatcher(provider, model_arg, instruction, dispatch_id):
-            _write_damaged_archive(tmp_path, dispatch_id, TIEBREAK_START_ANSWER)
-            return TIEBREAK_REPORT
-
-        with pytest.raises(pgt.TiebreakerParseError):
-            pgt.run_tiebreaker(
-                doc_text="## Problem\n", track_id="trk", project_id="p1", round_number=3,
-                model_arg="deepseek-v4-pro", dispatcher=dispatcher, data_dir=str(tmp_path),
-            )

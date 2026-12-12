@@ -76,7 +76,7 @@ import provider_switch
 # GE-5a / ADR-046 §4: the dispatcher wiring and the report reader are the one
 # GovernedLane adapter (governed_lane.py) the review gates share. Imported back
 # under their historical names so every caller — glm_gate, kimi_gate,
-# gate_runner, both tiebreakers, panel.py and run_panel itself — keeps working
+# gate_runner, the review-cap tiebreaker, panel.py and run_panel itself — keeps working
 # without a change. The INTERIM side-door marker travels with the function
 # (its docstring in governed_lane.py).
 from governed_lane import _make_default_dispatcher, read_report as _read_report
@@ -1293,7 +1293,7 @@ class PanelistResult:
     # OI-1434: the named reason this seat did or did not score — one of
     # SEAT_STATUSES. Every production path sets it (``_dispatch_one`` /
     # ``_reextract_verdict``). It stays "" for a result built by hand without one
-    # (the effectiveness probe, backfill_track_decision_ref, older tests): an
+    # (the effectiveness probe, older tests): an
     # empty status means "not classified", never a status of its own, and the
     # rationale then names the seat without a status suffix rather than guessing
     # which flavor of unreadable it was.
@@ -1342,7 +1342,7 @@ def count_scoring_seats(panelists: List[Dict[str, Any]]) -> int:
     ``run_panel`` returns and ``planning_cli`` holds) and counts the seats whose
     ``seat_status`` is in ``SCORING_SEAT_STATUSES``. This is the number
     ``plan_gate_tiebreaker.record_round`` persists as ``scored_seats``, so the
-    stop-rule can tell a round that was READ from a round that merely RAN
+    gate can tell a round that was READ from a round that merely RAN
     (OI-1280). A seat dict without a status falls back to the three flags, the
     same way ``is_scoring`` does.
     """
@@ -1367,8 +1367,7 @@ def seat_verdicts_of(panelists: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     Takes ``run_panel``'s ``panelists`` list. ``verdict`` is the seat's own verdict
     when it scored, ``no-verdict`` when its lane never delivered and ``abstain``
     otherwise: the words the seat ledger uses. The round record carries this so a
-    later run on the same plan version can hand the tiebreaker the seat's verdict
-    without running the seat again.
+    later run on the same plan version sees a BLOCK without running the seat again.
     """
     verdicts: List[Dict[str, Any]] = []
     for p in panelists:
@@ -2651,80 +2650,5 @@ def build_decision_ref(
         "rejected_alternatives": rejected,
         "set_at": set_at or datetime.now(timezone.utc).isoformat(),
         "source": source,
-    }
-    return json.dumps(payload, sort_keys=True)
-
-
-def build_tiebreak_decision_ref(
-    result: Dict[str, Any],
-    *,
-    previous_decision_ref: Optional[str],
-    reports_base: str = "unified_reports",
-    set_at: Optional[str] = None,
-) -> str:
-    """Render the JSON ``decision_ref`` payload for a tiebreaker outcome.
-
-    A tiebreaker round resolves a plan blocker that a full panel round left
-    stuck (REVISE/BLOCK with no PASS after ``max_rounds``). Without this
-    builder, ``tracks.decision_ref`` keeps showing the last PANEL round's
-    verdict forever — a reader who only checks ``decision_ref`` never sees
-    that a tiebreaker actually cleared (or upheld) the gate.
-
-    ``result`` carries the tiebreaker's own facts: ``outcome`` ("START" or
-    "STOP"), ``report_path`` (the tiebreak report's own filename, with or
-    without ``.md`` — omitted from ``reports`` when falsy, e.g. the report
-    could not be located), and best-effort ``model`` / ``round`` /
-    ``required_change`` / ``rationale`` (a historical reconstruction, such as
-    the backfill, may not know all of them — an absent value renders as
-    empty/``None`` rather than being guessed at).
-
-    ``previous_decision_ref`` is the track's ``decision_ref`` BEFORE the
-    tiebreaker ran (typically the superseded panel round's
-    ``build_decision_ref`` payload). When present and parseable, its
-    ``reports`` and ``rejected_alternatives`` are carried forward (appended
-    after the tiebreak's own report) and its ``decision`` is recorded as
-    ``superseded_decision`` — so the full history (which panel reports were
-    read, which alternatives were rejected, and what round finally decided)
-    survives on the track. An absent or unparseable ``previous_decision_ref``
-    is never guessed at: the payload then carries only the tiebreak's own
-    report and ``superseded_decision: None``.
-
-    Returns a compact JSON string (the ``tracks.decision_ref`` payload written
-    via ``tracks.set_decision_ref``).
-    """
-    reports: List[str] = []
-    report_path = str(result.get("report_path") or "").strip()
-    if report_path:
-        path = report_path if report_path.endswith(".md") else f"{report_path}.md"
-        reports.append(f"{reports_base}/{path}")
-
-    rejected: List[Dict[str, Any]] = []
-    superseded_decision: Optional[str] = None
-    if previous_decision_ref:
-        try:
-            prev = json.loads(previous_decision_ref)
-        except (json.JSONDecodeError, ValueError, TypeError):
-            prev = None
-        if isinstance(prev, dict):
-            superseded_decision = prev.get("decision")
-            prev_reports = prev.get("reports")
-            if isinstance(prev_reports, list):
-                reports.extend(str(r) for r in prev_reports)
-            prev_rejected = prev.get("rejected_alternatives")
-            if isinstance(prev_rejected, list):
-                rejected.extend(prev_rejected)
-
-    outcome = str(result.get("outcome") or "").strip()
-    payload = {
-        "decision": f"tiebreak:{outcome}",
-        "reports": reports,
-        "rejected_alternatives": rejected,
-        "superseded_decision": superseded_decision,
-        "tiebreaker_model": result.get("model") or "",
-        "round": result.get("round"),
-        "required_change": result.get("required_change") or "",
-        "rationale": result.get("rationale") or "",
-        "set_at": set_at or datetime.now(timezone.utc).isoformat(),
-        "source": "plan-gate-tiebreak",
     }
     return json.dumps(payload, sort_keys=True)

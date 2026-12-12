@@ -248,7 +248,7 @@ def test_off_on_reset_and_consequences(live, capsys):
     code, out, _ = run_main(capsys, "off", "deepseek", "--reason", "tegoed sparen")
     assert code == 0
     assert "deepseek switched OFF globally (was unset)" in out
-    assert "the plan-gate tiebreaker provider deepseek_harness is switched off: the tiebreaker will refuse" in out
+    assert "tiebreaker" not in out
     assert "the tagger provider deepseek is switched off: tagger calls will be skipped" in out
     assert "the scout provider deepseek is switched off: scout calls will be skipped" in out
     assert "no second review seat" not in out

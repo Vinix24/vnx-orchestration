@@ -122,7 +122,7 @@ def test_every_minting_site_uses_a_known_prefix():
     for rel, only in _MINTING_FILES.items():
         text = (REPO / rel).read_text(encoding="utf-8")
         minted += [(rel, m.group(1)) for m in _MINT_RE.finditer(text) if m.group(1).startswith(only)]
-    assert len(minted) >= 9, minted
+    assert len(minted) >= 7, minted
     unknown = [(rel, p) for rel, p in minted if not p.startswith(PANEL_LANE_DISPATCH_PREFIXES)]
     assert not unknown, f"panel-lane id prefix not in PANEL_LANE_DISPATCH_PREFIXES: {unknown}"
 

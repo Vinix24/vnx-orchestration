@@ -65,27 +65,6 @@ def _isolate_seat_ledger(monkeypatch, tmp_path):
     )
 
 
-@pytest.fixture(autouse=True)
-def _no_real_tiebreaker_lane(monkeypatch):
-    """No cmd-level test here may reach a real tiebreaker lane.
-
-    Since P2 one non-passing seat round reaches the tiebreaker in the same run
-    (max_rounds 1). A test about the seat round that forgets this would spawn a
-    real tiebreaker; this makes it fail instead. The seat lane is not guarded
-    here: tests below build ``_make_default_dispatcher`` on purpose, with the
-    subprocess patched.
-    """
-    reached: list = []
-
-    def _refuse(*args, **kwargs):
-        reached.append(args)
-        raise AssertionError("a test reached the real tiebreaker lane")
-
-    monkeypatch.setattr(pgt, "_default_tiebreaker_dispatcher", _refuse)
-    yield
-    assert not reached, "a test reached the real tiebreaker lane"
-
-
 # --------------------------------------------------------------------------
 # parse_verdict
 # --------------------------------------------------------------------------
@@ -2749,15 +2728,6 @@ def test_build_decision_ref_honors_source_and_set_at_overrides():
 # matchable unified_reports/ files, unreachable from the track).
 # --------------------------------------------------------------------------
 
-def _threshold_two_versions(monkeypatch):
-    """Keep a REVISE round a REVISE: with the shipped threshold of one plan version
-    the tiebreaker would decide in the same run (P2), which is not what these
-    tests are about."""
-    monkeypatch.setattr(pgt, "load_tiebreaker_config", lambda *a, **k: {
-        "max_rounds": 2, "provider": "deepseek_harness", "model": "deepseek-v4-pro",
-    })
-
-
 def _dref_run_panel(doc_path, *, track_id, project_id, panel, data_dir, **kw):
     return {
         "track_id": track_id, "project_id": project_id, "decision": "REVISE",
@@ -2794,7 +2764,6 @@ def test_cmd_plan_gate_run_writes_decision_ref_to_track(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pgp, "run_panel", _dref_run_panel)
     monkeypatch.setattr(pgp, "_default_panel_config_path", lambda: tmp_path / "absent.yaml")
-    _threshold_two_versions(monkeypatch)
 
     doc = tmp_path / "plan.md"
     doc.write_text("## Approach\nGeneric widget fix.\n", encoding="utf-8")
@@ -2803,13 +2772,13 @@ def test_cmd_plan_gate_run_writes_decision_ref_to_track(tmp_path, monkeypatch):
         doc=str(doc), json=False, panel_seats=None,
     )
     rc = planning_cli.cmd_plan_gate_run(args)
-    assert rc == 2  # REVISE
+    assert rc == 2  # kimi said BLOCK
 
     decision_ref = tracks.get_track(state_dir, "feat-dref", "p1")["decision_ref"]
     assert decision_ref, "the track must carry decision_ref after a plan-gate round"
     payload = json.loads(decision_ref)
     assert payload["source"] == "plan-gate"
-    assert payload["decision"] == "REVISE"
+    assert payload["decision"] == "BLOCK"
     assert set(payload["reports"]) == {
         "unified_reports/plan-gate-feat-dref-opus-abc12345.md",
         "unified_reports/plan-gate-feat-dref-kimi-6789abcd.md",
@@ -2834,7 +2803,6 @@ def test_cmd_plan_gate_run_decision_ref_write_failure_does_not_break_gate(tmp_pa
     monkeypatch.setattr(tracks, "set_decision_ref", _raise)
     monkeypatch.setattr(pgp, "run_panel", _dref_run_panel)
     monkeypatch.setattr(pgp, "_default_panel_config_path", lambda: tmp_path / "absent.yaml")
-    _threshold_two_versions(monkeypatch)
 
     doc = tmp_path / "plan.md"
     doc.write_text("## Approach\nGeneric widget fix.\n", encoding="utf-8")

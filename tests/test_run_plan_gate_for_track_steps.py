@@ -11,7 +11,7 @@ the WHOLE ``PlanGateRunResult`` (``dataclasses.asdict``), so a step that moved
 with a changed exit code, a reordered ``stderr_lines`` entry, a dropped
 ``thin_length`` or a missing ``stdout_json`` fails here.
 
-Only the panel run, the seat-ledger location and the tiebreaker config are
+Only the panel run and the seat-ledger location are
 stubbed — the same stubs ``test_plan_gate_one_seat.py``,
 ``test_plan_gate_deliverables_source.py`` and ``test_plan_gate_batch.py`` use.
 Nothing here patches the code under test.
@@ -113,24 +113,9 @@ def _bootstrap(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def _no_real_lane(tmp_path, monkeypatch):
-    """No test may reach a real seat or tiebreaker lane; the connector is stubbed.
-
-    ``max_rounds=2`` keeps every run below the stop-rule threshold, so no case
-    here needs the tiebreaker at all — the patch below turns a run that does
-    reach for one into a loud failure instead of a live dispatch.
-    """
+    """No test may reach a real seat lane; the connector is stubbed."""
     monkeypatch.delenv("VNX_DATA_DIR", raising=False)
     monkeypatch.setattr(pgp, "_default_panel_config_path", lambda: tmp_path / "absent.yaml")
-    monkeypatch.setattr(
-        pgt, "load_tiebreaker_config",
-        lambda *a, **k: {"max_rounds": 2, "provider": "deepseek_harness",
-                         "model": "deepseek-v4-pro"},
-    )
-
-    def _refuse(*_args, **_kwargs):
-        raise AssertionError("a test reached the real tiebreaker lane")
-
-    monkeypatch.setattr(pgt, "run_tiebreaker", _refuse)
 
 
 @pytest.fixture(autouse=True)
@@ -208,14 +193,10 @@ def _write_doc(tmp_path: Path, text: str = "## Plan\none version\n") -> Path:
 
 
 def _seat_round_note(doc_text: str) -> str:
-    """The stop-rule line for an unread version: the plan hash, the count, the threshold.
-
-    The rationale names the version by the first 12 hex chars of its sha256.
-    """
+    """The routing line for a version without a BLOCK, named by its first 12 hash chars."""
     return (
-        f"plan-gate rounds: plan version {pgt.plan_sha256(doc_text)[:12]} has no read seat "
-        "round yet, so its seat reads it first (0 earlier version(s) read without a "
-        "PASS, threshold 2)."
+        f"plan-gate rounds: plan version {pgt.plan_sha256(doc_text)[:12]} has no BLOCK on "
+        "record, so its seat reads it."
     )
 
 
@@ -339,7 +320,7 @@ def test_a_doc_run_ignores_the_tracks_goal_state_and_says_so(state_dir, tmp_path
     assert panel_calls[0]["doc_text"] == doc.read_text(encoding="utf-8")
     assert panel_calls[0]["doc_path"] == doc
     assert asdict(outcome) == _expect(
-        exit_code=2, outcome="REVISE", decision="REVISE", seats=1, variant="default",
+        outcome="REVISE", decision="REVISE", seats=1, variant="default",
         chosen_by="default", gov_trace=_DEFAULT_TRACE, plan_source="doc",
         plan_source_info={"source": "doc", "ignored_goal": True, "doc_path": str(doc)},
         ignored_goal=True, result=_panel_result(
@@ -351,7 +332,6 @@ def test_a_doc_run_ignores_the_tracks_goal_state_and_says_so(state_dir, tmp_path
             f"plan-gate source: doc {doc} (track goal_state ignored)",
             f"plan-gate seats: {_DEFAULT_TRACE}.",
             _seat_round_note(doc.read_text(encoding="utf-8")),
-            "REVISE — plan gate NOT cleared; track stays blocked. Revise the plan and re-run.",
         ],
         stdout_text=[
             "Plan gate: REVISE  (0 pass / 1 revise / 0 block)",
@@ -359,10 +339,13 @@ def test_a_doc_run_ignores_the_tracks_goal_state_and_says_so(state_dir, tmp_path
             "  - codex            REVISE  too coarse",
             "      · split the PR",
             _NO_TABLE_LINE,
+            f"REVISE — plan gate cleared. OI-PLAN-{_TRACK} resolved=False; "
+            "track derived_status=None.",
+            "Work the findings into the plan or the dispatch brief before building.",
         ],
         stdout_json=json.dumps({**outcome.result, "plan_source": {
             "source": "doc", "ignored_goal": True, "doc_path": str(doc),
-        }, "planning_gaps": [_NO_TABLE_GAP]}, indent=2),
+        }, "planning_gaps": [_NO_TABLE_GAP], "resolved": False}, indent=2),
     )
 
 
@@ -416,7 +399,7 @@ def test_a_pass_that_resolves_the_blocker_writes_the_pass_record(state_dir, tmp_
         ],
         stdout_json=json.dumps({**_pass_result(), "plan_source": {
             "source": "doc", "ignored_goal": True, "doc_path": str(doc),
-        }, "planning_gaps": [_NO_TABLE_GAP]}, indent=2),
+        }, "planning_gaps": [_NO_TABLE_GAP], "resolved": True}, indent=2),
     )
 
 
@@ -462,7 +445,7 @@ def test_a_pass_without_a_written_record_says_the_evidence_is_missing(state_dir,
         ],
         stdout_json=json.dumps({**_pass_result(), "plan_source": {
             "source": "doc", "ignored_goal": True, "doc_path": str(doc),
-        }, "planning_gaps": [_NO_TABLE_GAP]}, indent=2),
+        }, "planning_gaps": [_NO_TABLE_GAP], "resolved": True}, indent=2),
     )
 
 
@@ -470,7 +453,7 @@ def test_a_pass_without_a_written_record_says_the_evidence_is_missing(state_dir,
 # Step B — the verdict text
 # ---------------------------------------------------------------------------
 
-def test_a_truncated_revise_renders_the_verdict_text_and_json(state_dir, tmp_path,
+def test_a_truncated_block_renders_the_verdict_text_and_json(state_dir, tmp_path,
                                                              monkeypatch, ledger):
     """Two panelists, one of them blocking, on a truncated doc: the whole verdict text
     (truncation line, rationale, per-seat lines with their findings) and the json."""
@@ -490,9 +473,10 @@ def test_a_truncated_revise_renders_the_verdict_text_and_json(state_dir, tmp_pat
     _stub_panel(monkeypatch, result)
 
     outcome = _run(state_dir, doc=str(doc), panel_seats="codex,opus")
+    result = {**result, "decision": "BLOCK"}  # the rule's REVISE, named for the seat that holds it
 
     stdout_text = [
-        "Plan gate: REVISE  (0 pass / 1 revise / 1 block)",
+        "Plan gate: BLOCK  (0 pass / 1 revise / 1 block)",
         "  ** PLAN DOC TRUNCATED: gate read 1000 of 4000 chars (25.0%) — this verdict "
         "may be based on an incomplete plan **",
         "  1 BLOCK verdict",
@@ -505,7 +489,7 @@ def test_a_truncated_revise_renders_the_verdict_text_and_json(state_dir, tmp_pat
     ]
     plan_source_info = {"source": "doc", "ignored_goal": True, "doc_path": str(doc)}
     assert asdict(outcome) == _expect(
-        exit_code=2, outcome="REVISE", decision="REVISE", seats=2, variant="default",
+        exit_code=2, outcome="BLOCK", decision="BLOCK", seats=2, variant="default",
         chosen_by="operator",
         gov_trace="weight=default -> 2 seat(s) by operator (opus, codex); "
                   "OVERRIDES the default seat codex",
@@ -516,15 +500,17 @@ def test_a_truncated_revise_renders_the_verdict_text_and_json(state_dir, tmp_pat
             "plan-gate override: weight=default -> 2 seat(s) by operator (opus, codex); "
             "OVERRIDES the default seat codex.",
             _seat_round_note(doc.read_text(encoding="utf-8")),
-            "REVISE — plan gate NOT cleared; track stays blocked. Revise the plan and re-run.",
+            "BLOCK — plan gate NOT cleared; track stays blocked. Change the plan, then run "
+            "again: the same plan version is refused without a seat round.",
         ],
         stdout_json=json.dumps({**result, "plan_source": plan_source_info,
-                                "planning_gaps": [_NO_TABLE_GAP]}, indent=2),
+                                "planning_gaps": [_NO_TABLE_GAP], "resolved": False}, indent=2),
     )
     # The verdict json is the panel result plus the plan source and the gaps.
     assert json.loads(outcome.stdout_json) == {
-        **result, "plan_source": plan_source_info, "planning_gaps": [_NO_TABLE_GAP]}
-    # The non-PASS round landed in the seat ledger with this plan's hash and both verdicts.
+        **result, "plan_source": plan_source_info, "planning_gaps": [_NO_TABLE_GAP],
+        "resolved": False}
+    # The round landed in the seat ledger with this plan's hash and both verdicts.
     (round_record,) = [rec for _ln, rec, _h in walk_chain(ledger)
                        if rec.get("type") == pgt.ROUND_RECORD_TYPE]
     assert round_record["plan_sha256"] == pgt.plan_sha256(doc.read_text(encoding="utf-8"))
@@ -537,7 +523,7 @@ def test_a_truncated_revise_renders_the_verdict_text_and_json(state_dir, tmp_pat
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("decision, exit_code, counts", [
-    ("REVISE", 2, {"pass_count": 0, "revise_count": 1, "block_count": 0}),
+    ("REVISE", 0, {"pass_count": 0, "revise_count": 1, "block_count": 0}),
     ("PASS", 0, {"pass_count": 1, "revise_count": 0, "block_count": 0}),
 ])
 def test_a_seat_round_carries_planning_gaps_without_touching_the_verdict(

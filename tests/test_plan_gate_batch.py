@@ -16,7 +16,7 @@ open OI-PLAN blocker. This proves, against a real store (no live model):
 Real model dispatch is out of scope (as in test_plan_gate_panel.py):
 ``pgp.run_panel`` is stubbed, but selection, the resume store, the thin-goal
 refusal, the dry-run preview, and the seat derivation are the real code.
-No test here may reach a real seat or tiebreaker lane (``_no_real_lane``).
+No test here may reach a real seat lane (``_no_real_lane``).
 """
 
 from __future__ import annotations
@@ -251,7 +251,7 @@ def test_thin_goal_is_an_outcome_and_batch_continues(tmp_path, monkeypatch):
     assert summary["interrupted"] is False
     assert summary["skipped"] == []
     assert summary["tally"] == {
-        "PASS": 1, "REVISE": 0, "REFUSED_THIN": 1, "REFUSED_NO_DELIVERABLES": 0,
+        "PASS": 1, "REVISE": 0, "BLOCK": 0, "REFUSED_THIN": 1, "REFUSED_NO_DELIVERABLES": 0,
         "REFUSED_PROVIDER_SWITCHED_OFF": 0, "ERROR": 0,
     }
 
@@ -397,88 +397,15 @@ def test_every_class_gets_the_one_default_seat(tmp_path, monkeypatch):
         assert [s["label"] for s in call["panel"]] == ["codex"]
 
 
-# ---------------------------------------------------------------------------
-# Stop-rule inheritance: the batch drives the SAME shared path, so a track at
-# the round threshold gets the tiebreaker, not a third full panel.
-# ---------------------------------------------------------------------------
-
-def test_batch_inherits_the_tiebreaker_after_the_seat_round(tmp_path, monkeypatch):
-    """The batch drives the SAME shared path as ``plan-gate run``, so it inherits
-    the stop-rule over plan versions (P2): two older read versions, this version
-    gets its seat round, the seat does not pass, and the tiebreaker decides in
-    the same run. Asserts on WHICH functions ran, in which order, not a log line.
-    """
-    monkeypatch.setattr(pgp, "_default_panel_config_path", lambda: tmp_path / "absent.yaml")
-    state_dir = _bootstrap(tmp_path)
-    _make_track(state_dir, "feat-tb", _THICK_GOAL)
-    _seed_blocker(state_dir, "feat-tb")
-
-    # Two older plan versions, both READ (``scored_seats=1``, OI-1280), in an
-    # isolated seat ledger read back from disk. Written before P2: no hash, so
-    # each is one version of its own and neither is the plan the batch gates.
-    ledger = tmp_path / ".vnx-attest" / "plan-gate-seats.ndjson"
-    monkeypatch.setattr(pgp, "_resolve_seat_ledger_path", lambda data_dir: ledger)
-    pgt.record_round(ledger, track_id="feat-tb", project_id="p1",
-                     round_number=1, outcome="panel", scored_seats=1)
-    pgt.record_round(ledger, track_id="feat-tb", project_id="p1",
-                     round_number=2, outcome="panel", scored_seats=1)
-    assert [v.read for v in pgt.plan_versions(ledger, "feat-tb", "p1")] == [True, True]
-
-    order: list = []
-
-    def _revise(doc_path, *, doc_text=None, track_id, project_id, panel, data_dir, **kw):
-        order.append("seat")
-        return {
-            "track_id": track_id, "project_id": project_id, "decision": "REVISE",
-            "summary": {"decision": "REVISE", "pass_count": 0, "revise_count": 1,
-                        "block_count": 0, "rationale": "gaps"},
-            "panelists": [{"label": "codex", "seat_status": pgp.SEAT_SCORED,
-                           "dispatched": True, "verdict": "revise",
-                           "blocking_findings": ["split it"], "rationale": "big"}],
-            "doc_truncation": {"truncated": False},
-        }
-
-    def _tiebreaker(doc_path, *, doc_text=None, track_id, project_id, round_number,
-                    seat_verdicts, data_dir, timeout_seconds, config, model_arg=None):
-        order.append(("tiebreaker", round_number, seat_verdicts[0]["findings"]))
-        return pgt.TiebreakerResult(
-            outcome="START", model="fable-5", round=round_number,
-            required_change="", rationale="good enough",
-        )
-
-    monkeypatch.setattr(pgp, "run_panel", _revise)
-    monkeypatch.setattr(pgt, "run_tiebreaker", _tiebreaker)
-    monkeypatch.setattr(planning_cli, "_emit_plan_gate_pass_record", lambda **kw: True)
-
-    # _resolve_plan_blocker stays REAL so the tiebreaker resolution actually
-    # lands on the track (and the blocker actually clears).
-    summary = planning_cli._execute_batch(
-        ["feat-tb"], state_dir=str(state_dir), project_id="p1",
-        run_kwargs={}, restart=False, min_goal_chars=200,
-    )
-
-    assert summary["interrupted"] is False
-    assert summary["skipped"] == []
-    assert order == ["seat", ("tiebreaker", 4, ["split it"])]
-
-    rec = summary["results"][0]
-    assert rec["outcome"] == "PASS"
-    assert rec["decision"] == "START"
-    assert rec["variant"] == "tiebreaker"
-    assert rec["seats"] == 0
-    assert rec["still_blocked"] is False
-    assert "tiebreaker START" in rec["detail"]
-
-
 def test_panel_round_records_governance_variant_and_trace_to_seat_ledger(tmp_path, monkeypatch):
-    """A non-PASS panel round persists the governance decision that sized it.
+    """A panel round persists the governance decision that sized it.
 
     ``governance_variant`` (the seat-ladder outcome) + ``gov_trace`` (the reason:
     weight, seat count, chosen-by) used to be printed to stderr and dropped — the
     on-disk ``plan_gate_round`` record carried the round number and outcome but
     not WHY the round had the seats it had. This drives the REAL
     ``run_plan_gate_for_track`` write path (only ``run_panel`` is stubbed, to a
-    REVISE so ``record_round`` fires) and reads the seat ledger back from disk,
+    REVISE) and reads the seat ledger back from disk,
     so the assertion is on what LANDED, not on an in-memory dict. Fails as soon
     as either field falls out of the ``record_round`` call in
     ``run_plan_gate_for_track`` (or out of ``record_round``'s record dict).
@@ -497,7 +424,9 @@ def test_panel_round_records_governance_variant_and_trace_to_seat_ledger(tmp_pat
             "summary": {"decision": "REVISE", "pass_count": 0,
                         "revise_count": 2, "block_count": 0,
                         "rationale": "gaps remain"},
-            "panelists": [], "doc_truncation": {"truncated": False},
+            "panelists": [{"label": "codex", "seat_status": pgp.SEAT_SCORED, "dispatched": True,
+                           "verdict": "revise", "blocking_findings": ["split it"]}],
+            "doc_truncation": {"truncated": False},
         }
 
     monkeypatch.setattr(pgp, "run_panel", _revise)
@@ -508,6 +437,7 @@ def test_panel_round_records_governance_variant_and_trace_to_seat_ledger(tmp_pat
         run_kwargs={}, restart=False, min_goal_chars=200,
     )
     assert summary["results"][0]["outcome"] == "REVISE"
+    assert "gate cleared on REVISE" in summary["results"][0]["detail"]
 
     from ndjson_hash_chain import walk_chain  # noqa: PLC0415
     rounds = [

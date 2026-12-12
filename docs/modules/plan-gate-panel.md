@@ -41,7 +41,7 @@ under `required` and warns with the same code under `advisory` (the default unti
 | build dispatch without `track_id` whose paths give architecture (`plan_scope.dispatch_rule`) | `plan_gate_track_unlinked` |
 | `VNX_OVERRIDE_PLAN_GATE=1` without `VNX_OVERRIDE_PLAN_GATE_REASON` | `plan_gate_override_no_reason` |
 
-A `light` track is never refused; a track with a resolved `OI-PLAN` (PASS, tiebreaker START or attest)
+A `light` track is never refused; a track with a resolved `OI-PLAN` (PASS, REVISE or attest)
 passes. `VNX_OVERRIDE_PLAN_GATE=1` counts only with a non-empty `VNX_OVERRIDE_PLAN_GATE_REASON`; it
 then waives the refusal and records the code and the reason (`override_reason`) in `waived_guarantees`.
 Without a track, the existing track requirement still applies and a waiver names `track_unlinked`

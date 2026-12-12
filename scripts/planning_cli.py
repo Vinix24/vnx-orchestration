@@ -5177,8 +5177,8 @@ def cmd_plan_gate_seed(args: argparse.Namespace) -> int:
 
 
 # The outcome of a run the operator's provider switch refused before anything was
-# dispatched: a seat panel below its floor, a --panel-seats naming a switched-off
-# seat, or a switched-off tiebreaker. No round is booked and the track stays blocked.
+# dispatched: a seat panel below its floor, or a --panel-seats naming a switched-off
+# seat. No round is booked and the track stays blocked.
 PLAN_GATE_SWITCH_REFUSED = "REFUSED_PROVIDER_SWITCHED_OFF"
 
 
@@ -5188,10 +5188,10 @@ class PlanGateRunResult:
 
     The single execution path fills this once; ``cmd_plan_gate_run`` renders it
     for the interactive single-track command and ``cmd_plan_gate_batch``
-    consumes it in a loop. ``exit_code`` is the single-track exit code (0 PASS,
-    2 REVISE/refused/still-blocked, 1 infra error, 4 refused by the provider
-    switch); ``outcome`` is the batch bucket (PASS / REVISE / REFUSED_THIN /
-    REFUSED_NO_DELIVERABLES / REFUSED_PROVIDER_SWITCHED_OFF / ERROR).
+    consumes it in a loop. ``exit_code`` is the single-track exit code (0 cleared
+    on PASS or REVISE, 2 BLOCK/refused/still-blocked, 1 infra error or an incomplete
+    round, 4 refused by the provider switch); ``outcome`` is the batch bucket
+    (PASS / REVISE / BLOCK / REFUSED_THIN / REFUSED_NO_DELIVERABLES / REFUSED_PROVIDER_SWITCHED_OFF / ERROR).
     """
     track_id: str
     project_id: str
@@ -5215,342 +5215,6 @@ class PlanGateRunResult:
     stderr_lines: list = field(default_factory=list)
     stdout_text: list = field(default_factory=list)
     stdout_json: Optional[str] = None
-
-
-def _record_stop_open_items(
-    state_dir, *, track_id, project_id, seat_verdicts, round_number, stderr_lines,
-) -> None:
-    """Punt 9: the seat's findings on this plan version become open items.
-
-    They land in the central state dir the command already resolved (never a
-    CWD store). Best-effort: no central state dir means nothing is recorded,
-    and that is said on stderr; the gate result still stands.
-    """
-    import plan_gate_tiebreaker
-
-    findings = plan_gate_tiebreaker.seat_findings(seat_verdicts)
-    oi_state_dir = plan_gate_tiebreaker.open_items_state_dir_from(state_dir)
-    if oi_state_dir is None:
-        if findings:
-            stderr_lines.append(
-                "WARNING: no central state dir resolved; the STOP findings "
-                f"for track {track_id} were NOT recorded as open items."
-            )
-        return
-    recorded = plan_gate_tiebreaker.remaining_findings_to_open_items(
-        track_id=track_id, project_id=project_id, findings=findings,
-        dispatch_id=f"plan-tiebreak-{track_id}-{round_number}",
-        state_dir=oi_state_dir,
-    )
-    if recorded:
-        stderr_lines.append(
-            f"  STOP: recorded {len(recorded)} open item(s) from the seat's "
-            f"findings on this plan version."
-        )
-
-
-def _call_tiebreaker(
-    *, doc_path, doc_text, track_id, project_id, round_number, seat_verdicts,
-    data_dir, seat_timeout, tb_cfg, stderr_lines,
-):
-    """Call the tiebreaker once: ``(result, None)``, or ``(None, failure)`` on a loud failure.
-
-    ``failure`` holds the ``exit_code``, ``outcome`` and ``error`` of the run's
-    result; the reason is also on ``stderr_lines``. Every failure keeps the track
-    blocked, and none of them is a decision:
-      - the provider switch refused the tiebreaker before any call
-        (``PLAN_GATE_SWITCH_REFUSED``, exit 4);
-      - the lane delivered no answer (OI-1219), exit 1;
-      - the answer failed the strict contract, exit 1;
-      - anything else the tiebreaker raised, exit 1.
-    """
-    import plan_gate_tiebreaker
-
-    try:
-        result = plan_gate_tiebreaker.run_tiebreaker(
-            doc_path,
-            doc_text=doc_text,
-            track_id=track_id, project_id=project_id,
-            round_number=round_number,
-            seat_verdicts=seat_verdicts,
-            data_dir=data_dir,
-            timeout_seconds=seat_timeout,
-            config=tb_cfg,
-        )
-    except plan_gate_tiebreaker.TiebreakerSwitchedOffError as exc:
-        stderr_lines.append(str(exc))
-        return None, {
-            "exit_code": provider_switch.EXIT_PROVIDER_SWITCHED_OFF,
-            "outcome": PLAN_GATE_SWITCH_REFUSED, "error": str(exc),
-        }
-    except plan_gate_tiebreaker.TiebreakerNoAnswerError as exc:
-        # OI-1219: the lane delivered no answer (a governance-synthesized
-        # report: timeout / error / no report file). This is NOT a parse
-        # failure — there was no model decision to parse. The reason names the
-        # lane status so the operator sees the cause, not the parser.
-        stderr_lines.append(
-            f"plan-gate tiebreaker: the lane delivered no answer "
-            f"(status={exc.status}); the track stays blocked. The governance "
-            f"layer synthesized the report (no worker authored one: timeout, "
-            f"error, or no report file), so there is no model decision to parse."
-        )
-        return None, {
-            "exit_code": 1, "outcome": "ERROR",
-            "error": (
-                f"tiebreaker lane delivered no answer (status={exc.status}); "
-                "the track stays blocked"
-            ),
-        }
-    except plan_gate_tiebreaker.TiebreakerParseError as exc:
-        stderr_lines.append(
-            f"plan-gate tiebreaker FAILED to parse the decision: {exc}. "
-            "The track stays blocked. The model's answer did not satisfy the "
-            "strict contract (binary START/STOP, at most one change, no "
-            f"findings list). Raw output:\n{(exc.raw or '')[:1200]}"
-        )
-        return None, {
-            "exit_code": 1, "outcome": "ERROR",
-            "error": "tiebreaker parse failure; the track stays blocked",
-        }
-    except Exception as exc:
-        stderr_lines.append(f"plan-gate tiebreaker failed: {exc}")
-        return None, {
-            "exit_code": 1, "outcome": "ERROR", "error": f"plan-gate tiebreaker failed: {exc}",
-        }
-    return result, None
-
-
-def _run_tiebreaker_for_track(
-    *,
-    state_dir,
-    track_id,
-    project_id,
-    doc_path,
-    doc_text,
-    data_dir,
-    seat_ledger_path,
-    tb_cfg,
-    round_number,
-    seat_timeout,
-    repo_root,
-    gov_trace,
-    plan_source,
-    plan_source_info,
-    ignored_goal,
-    plan_hash,
-    seat_verdicts,
-    seat_round,
-    stderr_lines,
-    stdout_text,
-) -> PlanGateRunResult:
-    """Run the single tiebreaker round and resolve the blocker either way.
-
-    Called by ``run_plan_gate_for_track`` — the ONE shared path both the
-    single-track command and the batch loop drive — once the stop-rule
-    threshold is reached over plan versions (P2). It reads the latest plan
-    version (``doc_text``, sha256 ``plan_hash``) and the seat's verdict on it
-    (``seat_verdicts``). ``seat_round`` is that seat round's result when it ran
-    in this same invocation, else None; ``stderr_lines`` and ``stdout_text`` are
-    the caller's, so the seat round's output and this round's land in one run.
-    The tiebreaker's outcome is binary:
-      START -> clear the gate (the plan is good enough to build), with a
-               ``resolution_reason`` that names the tiebreaker model + round.
-      STOP  -> record the seat's findings on this plan version as open items
-               (punt 9), then clear the blocker with a ``resolution_reason``
-               that names the tiebreaker model + round + outcome. A blocker may
-               not vanish without a reason since #1511; both outcomes carry one.
-
-    A ``TiebreakerParseError`` (no fence, wrong outcome, a findings list, more
-    than one change) is a loud failure: exit 1, the track stays blocked, the
-    operator sees the raw model output. We never silently fill in a decision.
-    A tiebreaker whose provider the operator switched off refuses before any
-    call (``PLAN_GATE_SWITCH_REFUSED``, exit 4); the track stays blocked.
-    """
-    import plan_gate_panel
-    import plan_gate_tiebreaker
-
-    stdout_json: Optional[str] = None
-
-    # Captured BEFORE the tiebreaker touches anything: the panel round's
-    # decision_ref (if any) is what the tiebreak payload below supersedes.
-    # Best-effort — a failed read just means the tiebreak payload carries no
-    # inherited history, never a hard dependency for the gate itself.
-    previous_decision_ref: Optional[str] = None
-    try:
-        pre_track = tracks_lib.get_track(state_dir, track_id, project_id)
-        previous_decision_ref = (pre_track or {}).get("decision_ref")
-    except Exception:  # vnx-silent-except: reading prior decision_ref is best-effort context only
-        previous_decision_ref = None
-
-    def _find_tiebreak_report_path() -> Optional[str]:
-        """The tiebreak report's own filename (no ``.md``), or ``None``.
-
-        ``run_tiebreaker`` generates its own dispatch id internally
-        (``plan-tiebreak-<track_id>-<8-hex>``) and does not return it, so the
-        actual report file is discovered post-hoc the same way the backfill
-        script does: youngest matching file by mtime wins. The hash suffix is
-        validated (8 lowercase hex chars) so a track_id that is itself a
-        prefix of another track_id (e.g. ``foo`` vs ``foo-bar``) cannot match
-        the wrong track's report.
-        """
-        reports_dir = Path(data_dir) / "unified_reports"
-        if not reports_dir.is_dir():
-            return None
-        prefix = f"plan-tiebreak-{track_id}-"
-        hexdigits = set("0123456789abcdef")
-        candidates = []
-        for p in reports_dir.glob(f"{prefix}*.md"):
-            suffix = p.stem[len(prefix):]
-            if len(suffix) == 8 and set(suffix) <= hexdigits:
-                candidates.append(p)
-        return max(candidates, key=lambda p: p.stat().st_mtime).stem if candidates else None
-
-    def _result(**kw) -> PlanGateRunResult:
-        return PlanGateRunResult(
-            track_id=track_id, project_id=project_id, seats=0,
-            variant="tiebreaker", gov_trace=gov_trace,
-            plan_source=plan_source, plan_source_info=plan_source_info,
-            ignored_goal=ignored_goal, result=seat_round,
-            stderr_lines=stderr_lines, stdout_text=stdout_text,
-            stdout_json=stdout_json, **kw,
-        )
-
-    result, failure = _call_tiebreaker(
-        doc_path=doc_path, doc_text=doc_text, track_id=track_id, project_id=project_id,
-        round_number=round_number, seat_verdicts=seat_verdicts, data_dir=data_dir,
-        seat_timeout=seat_timeout, tb_cfg=tb_cfg, stderr_lines=stderr_lines,
-    )
-    if failure is not None:
-        return _result(**failure)
-
-    # Record the tiebreaker round in the seat ledger (outcome names the
-    # decision so the round history is auditable alongside the seat verdicts).
-    # scored_seats=0 is a fact, not a placeholder: no panel seats sat in a
-    # tiebreaker round, so this round contributes nothing to the readable-round
-    # count the stop-rule reads (OI-1280).
-    plan_gate_tiebreaker.record_round(
-        seat_ledger_path,
-        track_id=track_id, project_id=project_id,
-        round_number=round_number,
-        outcome=f"tiebreak:{result.outcome}", model=result.model,
-        governance_variant="tiebreaker", gov_trace=gov_trace,
-        scored_seats=0, plan_sha256=plan_hash,
-    )
-
-    # Persist the durable half of the tiebreak decision onto the track — the
-    # SAME contract the panel path uses (OI-1190's build_decision_ref /
-    # set_decision_ref), but for the tiebreaker outcome. Without this the
-    # track's decision_ref keeps showing the last PANEL round (e.g. REVISE)
-    # even after a tiebreaker START clears the gate — a reader who only
-    # checks decision_ref never sees the actual clearing decision. Written for
-    # BOTH START and STOP, and BEFORE _resolve_plan_blocker below so a failed
-    # unblock never loses a decision_ref that was already recorded.
-    # Best-effort: a decision_ref write must never break the gate it hangs off
-    # (same contract as the panel path).
-    try:
-        tb_payload = plan_gate_panel.build_tiebreak_decision_ref(
-            {
-                "outcome": result.outcome,
-                "model": result.model,
-                "round": result.round,
-                "required_change": result.required_change,
-                "rationale": result.rationale,
-                "report_path": _find_tiebreak_report_path(),
-            },
-            previous_decision_ref=previous_decision_ref,
-        )
-        tracks_lib.set_decision_ref(
-            state_dir, track_id, project_id, tb_payload, actor="system"
-        )
-    except Exception as exc:  # vnx-silent-except: decision_ref persistence must never break the gate
-        stderr_lines.append(
-            f"WARNING: could not persist tiebreak decision_ref for track {track_id}: {exc}"
-        )
-
-    if result.outcome == plan_gate_tiebreaker.STOP:
-        _record_stop_open_items(
-            state_dir, track_id=track_id, project_id=project_id,
-            seat_verdicts=seat_verdicts, round_number=round_number,
-            stderr_lines=stderr_lines,
-        )
-
-    # Both START and STOP clear the blocker, with a resolution_reason that
-    # names the tiebreaker (which model, which round, which outcome). A blocker
-    # may not vanish without a reason since #1511; this path respects that.
-    reason = (
-        plan_gate_tiebreaker.start_open_items_reason(result)
-        if result.outcome == plan_gate_tiebreaker.START
-        else plan_gate_tiebreaker.stop_open_items_reason(result)
-    )
-    try:
-        resolved = _resolve_plan_blocker(
-            state_dir, track_id, project_id,
-            reason=reason, resolver="tiebreaker",
-        )
-        post = tracks_lib.get_track(state_dir, track_id, project_id)
-    except Exception as exc:
-        stderr_lines.append(
-            f"tiebreaker {result.outcome}, but unblocking track {track_id} "
-            f"failed: {exc}. Track state unchanged — investigate before promoting."
-        )
-        return _result(
-            exit_code=1, outcome="ERROR",
-            error=f"tiebreaker {result.outcome}, but unblocking failed: {exc}",
-        )
-    derived = post.get("derived_status") if isinstance(post, dict) else None
-    if derived == "blocked":
-        stderr_lines.append(
-            f"tiebreaker {result.outcome}, but track {track_id} is STILL "
-            f"blocked (plan blocker resolved={resolved}; another blocker or hard "
-            "dependency remains). Promote stays refused — clear the remaining "
-            "blocker first."
-        )
-        return _result(
-            exit_code=2, outcome="PASS", decision=result.outcome,
-            resolved=resolved, derived_status=derived, still_blocked=True,
-        )
-
-    # Emit a durable plan_gate_pass record so the merge gate recognises this
-    # resolution (resolver="run", scope names the tiebreaker, seats=0 because
-    # no seats certified this round). Best-effort: surface a warning when the
-    # record is not written, never a silent success.
-    wrote = _emit_plan_gate_pass_record(
-        repo_root=repo_root,
-        track_id=track_id, project_id=project_id, resolver="run",
-        seats=0, scope=f"tiebreaker:{result.outcome}",
-        reason=(
-            f"tiebreaker {result.outcome} (model={result.model}, "
-            f"round={result.round})"
-        ),
-        governance_variant="tiebreaker", gov_trace=gov_trace,
-    )
-    if not wrote:
-        stderr_lines.append(
-            f"WARNING: plan_gate_pass evidence NOT written for track "
-            f"{track_id} (resolver=run, tiebreaker {result.outcome}). "
-            "The plan blocker IS resolved, but the durable pass record is "
-            "missing - the merge gate may not recognize this pass."
-        )
-
-    change_clause = f" required change: {result.required_change!r}." if result.required_change else ""
-    stdout_json = json.dumps({
-        "decision": "PASS" if result.outcome == plan_gate_tiebreaker.START else "STOP",
-        "tiebreaker": {
-            "outcome": result.outcome, "model": result.model,
-            "round": result.round, "required_change": result.required_change,
-            "rationale": result.rationale,
-        },
-        "resolved": resolved, "derived_status": derived, "seat_round": seat_round,
-    }, indent=2)
-    stdout_text.append(
-        f"tiebreaker {result.outcome} — plan gate cleared by {result.model} "
-        f"(round {result.round}).{_plan_blocker_oi(track_id)} "
-        f"resolved={resolved}; track derived_status={derived}.{change_clause}"
-    )
-    return _result(
-        exit_code=0, outcome="PASS", decision=result.outcome,
-        resolved=resolved, derived_status=derived,
-    )
 
 
 def _deliverable_dispatch_paths(state_dir, project_id: str, track_id: str) -> list[str]:
@@ -5857,11 +5521,11 @@ def _persist_decision_ref(state_dir, track_id, project_id, result, stderr_lines)
 
 
 def _record_plan_gate_pass(
-    *, repo_root, track_id, project_id, resolved, seats, scope, weight, stderr_lines,
+    *, repo_root, track_id, project_id, resolved, seats, scope, weight, stderr_lines, reason,
 ) -> None:
-    """Write the durable ``plan_gate_pass`` record for a PASS that clears the gate.
+    """Write the durable ``plan_gate_pass`` record for a read round that clears the gate.
 
-    A PASS that CLEARS is a real pass: the hash-chained record carries
+    A round that CLEARS is a real pass of the gate: the hash-chained record carries
     resolver="run" and the seat count + derived weight (scope=governance
     variant) that certified it. Before this, only ``plan-gate attest`` ever
     wrote a record, so the ledger was all-attest and the effectiveness probe
@@ -5879,7 +5543,7 @@ def _record_plan_gate_pass(
     wrote = _emit_plan_gate_pass_record(
         repo_root=repo_root, track_id=track_id, project_id=project_id,
         resolver="run", seats=seats, scope=scope,
-        reason=weight["gov_trace"],
+        reason=reason,
         governance_variant=scope, gov_trace=weight["gov_trace"],
     )
     if not wrote:
@@ -5889,6 +5553,55 @@ def _record_plan_gate_pass(
             "The plan blocker IS resolved, but the durable pass record is "
             "missing - the merge gate may not recognize this pass."
         )
+
+
+def _clear_plan_gate(
+    state_dir, track_id, project_id, *, result, findings, weight, repo_root, stderr_lines, stdout_text,
+) -> dict:
+    """Resolve OI-PLAN after a readable PASS or REVISE; returns the run result's fields.
+
+    The round only counts as "unblocked" when the track reconciled away from blocked:
+    a second blocker or a schema gap is named, never claimed away. A DB or reconciler
+    failure is exit 1, not a crash.
+    """
+    verdict, summary = result["decision"], result["summary"]
+    seats, revise = len(weight["panel"]), verdict == "REVISE"
+    note = f"; {findings} finding(s) to work into the plan or the dispatch brief" if revise else ""
+    reason = (
+        f"{verdict} ({summary['pass_count']} pass / {summary['revise_count']} revise / "
+        f"{summary['block_count']} block, {seats} seats){note}"
+    )
+    try:
+        resolved = _resolve_plan_blocker(state_dir, track_id, project_id, reason=reason, resolver="panel")
+        post = tracks_lib.get_track(state_dir, track_id, project_id)
+    except Exception as exc:
+        message = (
+            f"{verdict} verdict, but unblocking track {track_id} failed: {exc}. "
+            "Track state unchanged — investigate before promoting."
+        )
+        stderr_lines.append(message)
+        return {"exit_code": 1, "outcome": "ERROR", "error": message}
+    derived = post.get("derived_status") if isinstance(post, dict) else None
+    fields = {"outcome": verdict, "resolved": resolved, "derived_status": derived}
+    if derived == "blocked":
+        stderr_lines.append(
+            f"{verdict} verdict, but track {track_id} is STILL blocked "
+            f"(plan blocker resolved={resolved}; another blocker or hard dependency "
+            "remains). Promote stays refused — clear the remaining blocker first."
+        )
+        return {**fields, "exit_code": 2, "still_blocked": True}
+    _record_plan_gate_pass(
+        repo_root=repo_root, track_id=track_id, project_id=project_id,
+        resolved=resolved, seats=seats, scope=weight["variant"], weight=weight, stderr_lines=stderr_lines,
+        reason=f"{reason}; {weight['gov_trace']}" if revise else weight["gov_trace"],
+    )
+    stdout_text.append(
+        f"{verdict} — plan gate cleared. {_plan_blocker_oi(track_id)} "
+        f"resolved={resolved}; track derived_status={derived}."
+    )
+    if revise:
+        stdout_text.append("Work the findings into the plan or the dispatch brief before building.")
+    return {**fields, "exit_code": 0}
 
 
 def run_plan_gate_for_track(
@@ -5914,18 +5627,17 @@ def run_plan_gate_for_track(
     text, stdout json) is built here so ``cmd_plan_gate_run`` stays a thin
     renderer and the batch reads the same result object.
 
-    One run (P2): a plan version without a read seat round gets its seat round;
-    when that round does not PASS and ``max_rounds`` versions are now read, the
-    tiebreaker decides in the same run. A version already read goes straight to
-    the tiebreaker at the threshold and, below it, must change first
-    (``plan_gate_tiebreaker.route_plan_gate``).
+    One run is one read round (P9, operator decision 2026-12-12): a readable PASS
+    or REVISE clears the gate, with the findings as input for the plan; a BLOCK
+    holds it, and the same plan version is then refused without a seat call
+    (``plan_gate_tiebreaker.route_plan_gate``, ``round_result``).
     """
     import plan_gate_panel
 
     state_dir = Path(state_dir)
     stderr_lines: list = []
     stdout_text: list = []
-    stdout_json: Optional[str] = None
+    out: dict = {}
 
     def _error(message: str, *, exit_code: int = 1, outcome: str = "ERROR") -> PlanGateRunResult:
         stderr_lines.append(message)
@@ -5953,7 +5665,7 @@ def run_plan_gate_for_track(
     if isinstance(resolved_source, PlanGateRunResult):
         return resolved_source
     plan_text, source, ignored_goal, deliverables, plan_source_info = resolved_source
-    # The panel and the tiebreaker take the doc path, not the doc text; the helper
+    # The panel takes the doc path, not the doc text; the helper
     # resolved what to READ from it, this is the same Path it built.
     doc_path = Path(doc) if doc else None
 
@@ -5975,47 +5687,24 @@ def run_plan_gate_for_track(
             variant=variant, chosen_by=weight["chosen_by"], gov_trace=weight["gov_trace"],
             plan_source=source, plan_source_info=plan_source_info,
             ignored_goal=ignored_goal, stderr_lines=stderr_lines,
-            stdout_text=stdout_text, stdout_json=stdout_json, **kw,
+            stdout_text=stdout_text, **kw,
+            stdout_json=json.dumps({**out, "resolved": kw.get("resolved", False)}, indent=2) if out else None,
         )
 
-    # Stop-rule over plan versions (punten 7-9, P2). Rounds count per plan
-    # version: the sha256 of the plan text on each round record, read back from
-    # the seat ledger (the existing plan-gate state), so a restart still sees
-    # them. A version with no read seat round gets its seat round first; the
-    # tiebreaker decides once max_rounds versions were read without a PASS, in
-    # the same run as the seat round that reached the threshold. The batch drives
-    # this same path, so it inherits the rule — not a second implementation.
+    # The plan version is the sha256 of the plan text on each round record, read
+    # back from the seat ledger, so a restart still sees a BLOCK on this version.
     import plan_gate_tiebreaker
 
     seat_ledger_path = plan_gate_panel._resolve_seat_ledger_path(data_dir)
-    tb_cfg = plan_gate_tiebreaker.load_tiebreaker_config()
     plan_hash = plan_gate_tiebreaker.plan_sha256(plan_text)
     versions = plan_gate_tiebreaker.plan_versions(seat_ledger_path, track_id, project_id)
-    route = plan_gate_tiebreaker.route_plan_gate(
-        versions, plan_hash, max_rounds=tb_cfg["max_rounds"],
-    )
+    route = plan_gate_tiebreaker.route_plan_gate(versions, plan_hash)
     rounds_done = plan_gate_tiebreaker.read_round_count(seat_ledger_path, track_id, project_id)
     stderr_lines.append(f"plan-gate rounds: {route.rationale}.")
 
-    def _tiebreaker(round_number, seat_verdicts, seat_round=None) -> PlanGateRunResult:
-        stderr_lines.append(f"plan-gate stop-rule: the tiebreaker decides (model={tb_cfg['model']}).")
-        return _run_tiebreaker_for_track(
-            state_dir=state_dir, track_id=track_id, project_id=project_id,
-            doc_path=doc_path, doc_text=plan_text, data_dir=data_dir,
-            seat_ledger_path=seat_ledger_path, tb_cfg=tb_cfg,
-            round_number=round_number, seat_timeout=seat_timeout,
-            repo_root=repo_root, gov_trace=weight["gov_trace"],
-            plan_source=source, plan_source_info=plan_source_info,
-            ignored_goal=ignored_goal, plan_hash=plan_hash,
-            seat_verdicts=seat_verdicts, seat_round=seat_round,
-            stderr_lines=stderr_lines, stdout_text=stdout_text,
-        )
-
-    if route.action == plan_gate_tiebreaker.ROUTE_TIEBREAKER:
-        return _tiebreaker(rounds_done + 1, route.seat_verdicts)
     if route.action == plan_gate_tiebreaker.ROUTE_PLAN_UNCHANGED:
         return _run_result(
-            exit_code=2, outcome="REVISE", decision="PLAN_UNCHANGED", error=route.rationale,
+            exit_code=2, outcome="BLOCK", decision="PLAN_UNCHANGED", error=route.rationale,
         )
     if weight["switched"].refusal:  # the seat round would run: refuse before any dispatch
         return _switch_refused(track_id, project_id, weight["switched"].refusal, stderr_lines)
@@ -6031,22 +5720,25 @@ def run_plan_gate_for_track(
     except Exception as exc:
         return _error(f"plan-gate run failed: {exc}")
 
-    # Record this seat round in the seat ledger for EVERY non-PASS outcome (a
-    # PASS clears the gate; no further round is needed). Best-effort: a failed
-    # record must never break the gate (same contract as the seat records).
-    # The record carries the plan's hash and what the seats said (P2), and how
-    # many seats actually READ the plan (OI-1280): a round nobody read is no
-    # plan version for the stop-rule.
+    # What the round means for the gate, read from the seats' own verdicts: the
+    # panel rule folds a BLOCK and a silent seat into REVISE, and a REVISE clears.
     seat_verdicts = plan_gate_panel.seat_verdicts_of(result.get("panelists") or [])
-    scored_seats = plan_gate_panel.count_scoring_seats(result.get("panelists") or [])
-    if result["decision"] != "PASS":
-        plan_gate_tiebreaker.record_round(
-            seat_ledger_path,
-            track_id=track_id, project_id=project_id,
-            round_number=rounds_done + 1, outcome=plan_gate_tiebreaker.SEAT_ROUND_OUTCOME,
-            governance_variant=variant, gov_trace=weight["gov_trace"],
-            scored_seats=scored_seats, plan_sha256=plan_hash, seat_verdicts=seat_verdicts,
-        )
+    verdict = plan_gate_tiebreaker.round_result(
+        result["decision"], seat_verdicts, quorum=weight["quorum"],
+    )
+    result = {**result, "decision": verdict}
+
+    # Best-effort (same contract as the seat records): a failed record never breaks
+    # the gate, but it is said. scored_seats is how many seats READ the plan (OI-1280).
+    if not plan_gate_tiebreaker.record_round(
+        seat_ledger_path,
+        track_id=track_id, project_id=project_id,
+        round_number=rounds_done + 1, outcome=plan_gate_tiebreaker.SEAT_ROUND_OUTCOME,
+        governance_variant=variant, gov_trace=weight["gov_trace"],
+        scored_seats=plan_gate_panel.count_scoring_seats(result.get("panelists") or []),
+        plan_sha256=plan_hash, seat_verdicts=seat_verdicts,
+    ):
+        stderr_lines.append(f"WARNING: the round record for track {track_id} was NOT written.")
 
     # OI-1190: persist the durable half of the plan decision onto the track.
     _persist_decision_ref(state_dir, track_id, project_id, result, stderr_lines)
@@ -6055,62 +5747,19 @@ def run_plan_gate_for_track(
     # verdict is rendered even when the resolution below fails or the track is
     # still blocked. The planning gaps ride along; they never alter the verdict.
     gaps = plan_gaps.find(doc_path, track_id, project_id, state_dir)
-    out = dict(result)
-    out["plan_source"] = plan_source_info
-    out["planning_gaps"] = gaps
-    stdout_json = json.dumps(out, indent=2)
+    out.update(result, plan_source=plan_source_info, planning_gaps=gaps)
 
     _append_verdict_text(stdout_text, result)
     _append_planning_gaps_text(stdout_text, gaps)
 
-    if result["decision"] == "PASS":
-        # A PASS verdict only counts as "unblocked" if the track actually reconciled
-        # away from blocked. If a second blocker (a hard dependency, another OI) or a
-        # schema gap leaves it blocked, say so — never claim unblocked dishonestly. A
-        # DB/reconciler failure here returns a defined exit code, not a crash.
-        summary = result["summary"]
-        panel_reason = (
-            f"{result['decision']} ({summary['pass_count']} pass / "
-            f"{summary['revise_count']} revise / {summary['block_count']} block, "
-            f"{len(panel)} seats)"
-        )
-        try:
-            resolved = _resolve_plan_blocker(
-                state_dir, track_id, project_id,
-                reason=panel_reason, resolver="panel",
-            )
-            post = tracks_lib.get_track(state_dir, track_id, project_id)
-        except Exception as exc:
-            return _error(
-                f"PASS verdict, but unblocking track {track_id} failed: {exc}. "
-                "Track state unchanged — investigate before promoting.",
-            )
-        derived = post.get("derived_status") if isinstance(post, dict) else None
-        if derived == "blocked":
-            stderr_lines.append(
-                f"PASS verdict, but track {track_id} is STILL blocked "
-                f"(plan blocker resolved={resolved}; another blocker or hard dependency "
-                "remains). Promote stays refused — clear the remaining blocker first."
-            )
-            return _run_result(
-                exit_code=2, outcome="PASS", decision=result["decision"],
-                resolved=resolved, derived_status=derived, still_blocked=True, result=result,
-            )
-        _record_plan_gate_pass(
-            repo_root=repo_root, track_id=track_id, project_id=project_id,
-            resolved=resolved, seats=len(panel), scope=variant, weight=weight,
-            stderr_lines=stderr_lines,
-        )
-        stdout_text.append(
-            f"PASS — plan gate cleared. {_plan_blocker_oi(track_id)} "
-            f"resolved={resolved}; track derived_status={derived}."
-        )
-        return _run_result(
-            exit_code=0, outcome="PASS", decision=result["decision"],
-            resolved=resolved, derived_status=derived, result=result,
-        )
+    if verdict in (plan_gate_tiebreaker.PASS, plan_gate_tiebreaker.REVISE):
+        return _run_result(decision=verdict, result=result, **_clear_plan_gate(
+            state_dir, track_id, project_id, result=result, weight=weight, repo_root=repo_root,
+            findings=sum(len(v["findings"]) for v in seat_verdicts),
+            stderr_lines=stderr_lines, stdout_text=stdout_text,
+        ))
 
-    if result["decision"] == "INFRA_FAIL":
+    if verdict == plan_gate_tiebreaker.INFRA_FAIL:
         # 0 readable verdicts: no lane reviewed the plan, so there is no plan
         # judgment to act on. This is an infrastructure failure (exit 1, like the
         # other infra errors above) — NOT a content REVISE. "Revise the plan and
@@ -6126,30 +5775,23 @@ def run_plan_gate_for_track(
             error="INFRA_FAIL: no readable verdict", result=result,
         )
 
-    # The seat read this plan version without a PASS. When that brings the
-    # read versions to max_rounds, the tiebreaker decides now, on this version
-    # and this seat's verdict, in the same run (P2).
-    after = plan_gate_tiebreaker.route_plan_gate(
-        plan_gate_tiebreaker.with_seat_round(
-            versions, plan_hash, scored_seats=scored_seats, seat_verdicts=seat_verdicts,
-        ),
-        plan_hash, max_rounds=tb_cfg["max_rounds"],
-    )
-    if after.action == plan_gate_tiebreaker.ROUTE_TIEBREAKER:
-        stderr_lines.append(f"plan-gate rounds: {after.rationale}.")
-        return _tiebreaker(rounds_done + 2, seat_verdicts, seat_round=out)
+    if verdict != plan_gate_tiebreaker.BLOCK:
+        message = (
+            f"{verdict}: not every required seat gave a readable verdict "
+            f"({result['summary']['rationale']}). Track stays blocked; run the gate again."
+        )
+        stderr_lines.append(message)
+        return _run_result(exit_code=1, outcome="ERROR", decision=verdict, error=message, result=result)
 
     stderr_lines.append(
-        f"{result['decision']} — plan gate NOT cleared; track stays blocked. "
-        "Revise the plan and re-run."
+        "BLOCK — plan gate NOT cleared; track stays blocked. Change the plan, then run "
+        "again: the same plan version is refused without a seat round."
     )
-    return _run_result(
-        exit_code=2, outcome="REVISE", decision=result["decision"], result=result,
-    )
+    return _run_result(exit_code=2, outcome="BLOCK", decision=verdict, result=result)
 
 
 def cmd_plan_gate_run(args: argparse.Namespace) -> int:
-    """Run the plan-first panel over a plan; on PASS, resolve the OI-PLAN blocker.
+    """Run one read round over a plan; on PASS or REVISE, resolve the OI-PLAN blocker.
 
     The plan text comes from ``--doc`` (a file) when given, otherwise from the
     track's ``goal_state`` PLUS its deliverables — the rubric judges
@@ -6161,10 +5803,10 @@ def cmd_plan_gate_run(args: argparse.Namespace) -> int:
     never silently dropped. ``--doc`` wins explicitly over goal+deliverables,
     and the output names which source the gate judged.
 
-    Exit codes: 0 = PASS (track unblocked), 2 = REVISE/BLOCK, a too-thin goal,
+    Exit codes: 0 = PASS or REVISE (track unblocked), 2 = BLOCK, a too-thin goal,
     or zero deliverables (track stays blocked), 1 = infra error (doc/track
-    missing, panel could not run), 4 = refused by the provider switch before
-    anything was dispatched (track stays blocked, no round booked).
+    missing, panel could not run, a required seat without a readable verdict),
+    4 = refused by the provider switch before anything was dispatched (track stays blocked, no round booked).
 
     This is now a thin renderer over :func:`run_plan_gate_for_track` — the same
     execution path the batch command drives, so the two can never drift.
@@ -6660,6 +6302,7 @@ _BATCH_PROGRESS_VERSION = 1
 _BATCH_OUTCOME_LABEL = {
     "PASS": "PASS",
     "REVISE": "REVISE",
+    "BLOCK": "BLOCK",
     "REFUSED_THIN": "GEWEIGERD-te-dun",
     "REFUSED_NO_DELIVERABLES": "GEWEIGERD-geen-deliverables",
     PLAN_GATE_SWITCH_REFUSED: "GEWEIGERD-provider-uit",
@@ -6809,13 +6452,11 @@ def _batch_detail(outcome: PlanGateRunResult) -> str:
         )
     if outcome.outcome in ("REFUSED_NO_DELIVERABLES", PLAN_GATE_SWITCH_REFUSED, "ERROR"):
         return outcome.error
-    if outcome.outcome == "PASS":
+    if outcome.outcome in ("PASS", "REVISE"):
         if outcome.still_blocked:
             return "gate passed but track STILL blocked by another open item"
-        if outcome.variant == "tiebreaker":
-            if outcome.decision == "STOP":
-                return "tiebreaker STOP — gate cleared; findings recorded as open items"
-            return "tiebreaker START — gate cleared"
+        if outcome.outcome == "REVISE":
+            return "gate cleared on REVISE; work the findings into the plan or the dispatch brief"
         return "gate passed; plan blocker resolved"
     return f"{outcome.decision or 'not cleared'} — plan gate not cleared"
 
@@ -6880,7 +6521,7 @@ def _execute_batch(
         }
         _save_batch_progress(state_dir, progress)
 
-    tally = {"PASS": 0, "REVISE": 0, "REFUSED_THIN": 0, "REFUSED_NO_DELIVERABLES": 0,
+    tally = {"PASS": 0, "REVISE": 0, "BLOCK": 0, "REFUSED_THIN": 0, "REFUSED_NO_DELIVERABLES": 0,
              PLAN_GATE_SWITCH_REFUSED: 0, "ERROR": 0}
     for rec in results:
         if rec["outcome"] in tally:
@@ -6938,7 +6579,7 @@ def _render_batch_summary(summary, *, as_json):
         print(f"Skipped (already done): {', '.join(summary['skipped'])}")
     parts = [
         f"{_BATCH_OUTCOME_LABEL[outcome]}={summary['tally'].get(outcome, 0)}"
-        for outcome in ("PASS", "REVISE", "REFUSED_THIN", "REFUSED_NO_DELIVERABLES",
+        for outcome in ("PASS", "REVISE", "BLOCK", "REFUSED_THIN", "REFUSED_NO_DELIVERABLES",
                         PLAN_GATE_SWITCH_REFUSED, "ERROR")
     ]
     print(f"Tally: {'  '.join(parts)}  ({len(summary['results'])} processed)")
@@ -7230,9 +6871,9 @@ def _add_plan_gate_seed_parser(pg_sub: Any, common: Callable[[Any], None]) -> No
 
 
 def _add_plan_gate_run_parser(pg_sub: Any, common: Callable[[Any], None]) -> None:
-    """`plan-gate run`: run the panel over a plan doc and resolve on PASS."""
+    """`plan-gate run`: run one read round and resolve on PASS or REVISE."""
     p_run = pg_sub.add_parser(
-        "run", help="run the panel over a plan doc; on PASS, resolve the blocker",
+        "run", help="run one read round over a plan doc; PASS or REVISE resolves the blocker",
     )
     common(p_run)
     p_run.add_argument("track_id")
