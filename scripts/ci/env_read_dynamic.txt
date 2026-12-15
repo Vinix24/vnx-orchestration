@@ -11,6 +11,7 @@ scripts/lib/append_receipt_internals/session_resolver.py:_rsi_check_env_session 
 scripts/lib/claude_gate_lane.py:_lane_env_pins name handed in by the caller: key
 scripts/lib/constraint_enforcer.py:_is_overridden name handed in by the caller: env_key
 scripts/lib/cost_ledger.py:_setting name handed in by the caller: name
+scripts/lib/cost_ledger.py:reserve_run attribute of a lazily imported module: paid_lane_budget.ENV_OVERRIDE
 scripts/lib/env_loader.py:load_env name handed in by the caller: key
 scripts/lib/fpc_certification_checks.py:_certify_mixed_execution_cutover name handed in by the caller: var
 scripts/lib/gate_lane_contract.py:gate_model name handed in by the caller: env_name

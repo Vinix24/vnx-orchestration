@@ -1,8 +1,4 @@
-"""The env-read check (config-een-oppervlak PR-9a): five layers, every V3.7 read form, and the real tree.
-
-Fixture tests build a small source string and run ``check_source`` against a hand-made
-``Config``. The last group runs the check over the real tree: it fails on any finding.
-"""
+"""The env-read check (config-een-oppervlak PR-9a): five layers, every V3.7 read form, and the real tree."""
 from __future__ import annotations
 
 import sys
@@ -24,8 +20,8 @@ CFG = chk.Config(
 )
 
 
-def findings(source: str, cfg: chk.Config = CFG, rel: str = "a.py", consts: dict | None = None):
-    return chk.check_source(source, rel, cfg, consts)
+def findings(source: str, cfg: chk.Config = CFG, rel: str = "a.py"):
+    return chk.check_source(source, rel, cfg)
 
 
 def layers(source: str, **kw):
@@ -33,18 +29,12 @@ def layers(source: str, **kw):
 
 
 READ_FORMS = [
-    'import os\nos.environ.get("{n}")',
-    'import os\nos.environ["{n}"]',
-    'import os\nos.getenv("{n}", "0")',
-    'import os\nos.environ.setdefault("{n}", "1")',
-    'import os\nos.environ.pop("{n}", None)',
-    'import os\n"{n}" in os.environ',
-    'import os\n"{n}" not in os.environ',
-    'from os import environ\nenviron.get("{n}")',
-    'from os import environ\nenviron["{n}"]',
+    'import os\nos.environ.get("{n}")', 'import os\nos.environ["{n}"]', 'import os\nos.getenv("{n}", "0")',
+    'import os\nos.environ.setdefault("{n}", "1")', 'import os\nos.environ.pop("{n}", None)',
+    'import os\n"{n}" in os.environ', 'import os\n"{n}" not in os.environ',
+    'from os import environ\nenviron.get("{n}")', 'from os import environ\nenviron["{n}"]',
     'from os import environ as e\ne.get("{n}")',
-    'from os import getenv\ngetenv("{n}")',
-    'from os import getenv as g\ng("{n}")',
+    'from os import getenv\ngetenv("{n}")', 'from os import getenv as g\ng("{n}")',
 ]
 
 
@@ -120,9 +110,6 @@ def test_layer_4_module_constants_resolve_to_their_value():
     unknown = 'import os\nENV = "VNX_UNKNOWN"\ndef f():\n    return os.environ.get(ENV)'
     assert sorted(layers(unknown)) == [(1, "VNX_UNKNOWN"), (1, "VNX_UNKNOWN")]
     assert findings('import os\n_ENV = "HOME"\ndef f():\n    return os.environ.get(_ENV)') == []
-    elsewhere = 'import os\ndef f():\n    return os.environ.get(mod.ENV)'
-    assert layers(elsewhere, consts={"ENV": {"VNX_UNKNOWN"}}) == [(1, "VNX_UNKNOWN")]
-    assert [f.layer for f in findings(elsewhere, consts={})] == [4]
 
 
 def test_layer_5_config_runtime_needs_a_registered_literal():
@@ -188,12 +175,20 @@ def test_run_scans_tracked_python_outside_tests_and_reports_findings(tmp_path):
     assert all(f.path == "src/a.py" for f in report.findings)
 
 
-def test_constants_resolve_across_files(tmp_path):
-    files = make_tree(tmp_path, {
-        "a.py": 'ENV_NAME = "VNX_ALLOWED"\n',
-        "b.py": "import os\nfrom a import ENV_NAME\nos.environ.get(ENV_NAME)\n",
-    })
-    assert chk.run(tmp_path, CFG, files).findings == []
+_READ = "import os\nos.environ.get(ENV)\n"
+
+
+@pytest.mark.parametrize("source,expected", [
+    ('ENV = "HOME"\n' + _READ, []), ('ENV = "VNX_REG"\n' + _READ, [1]), ("from b import ENV\n" + _READ, [1]),
+    ("from gone import ENV\n" + _READ, [4]), (_READ, [4]), ("ENV = None\n" + _READ, [4]),
+    ('ENV = "HOME"\nENV += suffix\n' + _READ, [4]), ('ENV = "HOME"\nfrom b import *\n' + _READ, [4]),
+    ("import os\ndef f(ENV):\n    return os.environ.get(ENV)", [4]),
+    ('import os\nENV = "HOME"\ndef f():\n    ENV = g()\n    return os.environ.get(ENV)', [4]),
+    ("import os, b\nos.environ.get(b.ENV)", [4]),
+])
+def test_a_constant_resolves_only_through_bindings_visible_at_the_read(tmp_path, source, expected):
+    files = make_tree(tmp_path, {"b.py": 'ENV = "VNX_REG"\n', "z.py": 'ENV = "VNX_ALLOWED"\n', "a.py": source})
+    assert [f.layer for f in chk.run(tmp_path, CFG, files).findings] == expected
 
 
 def test_main_exit_code_follows_the_findings(monkeypatch, capsys):

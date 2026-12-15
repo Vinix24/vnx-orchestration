@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
 """CI check: every ``VNX_*`` read in Python goes through the register or names its reason.
 
-Track config-een-oppervlak, PR-9a (plan V2.9, V3.7, V4.3, V4.5). Walks every git-tracked
-``.py`` file outside ``tests/`` and applies five layers:
-
+Track config-een-oppervlak, PR-9a. Over every git-tracked ``.py`` file outside ``tests/``:
 1. every quoted ``"VNX_*"`` text is a register key, an allowlist name or a listed marker;
-2. calls of the wrapper functions and tables in ``env_read_wrappers.txt``;
-3. mapping reads ``<receiver>.get("VNX_...")``;
-4. a name that is not a literal (f-string, concatenation, parameter) fails unless its
-   ``file:function`` is in ``env_read_dynamic.txt``; a module constant resolves to its value;
+2. wrapper calls from ``env_read_wrappers.txt``; 3. mapping reads ``<receiver>.get("VNX_...")``;
+4. a name that is no literal or visible (own or from-imported) module constant fails unless
+   its ``file:function`` is in ``env_read_dynamic.txt``;
 5. ``config_runtime.get*("VNX_X")`` with a literal name that is not a register key fails.
 
-A register key read straight from ``os.environ`` outside the register modules also fails,
-unless it is on the allowlist. List files hold ``<key> <reason>`` per line; a line without a
-reason is an error. An allowlist name that no tracked non-test file mentions is a stale notice.
+A register key read from ``os.environ`` outside the register modules fails unless allowlisted.
+List files hold ``<key> <reason>`` lines. An allowlist name no tracked non-test file mentions is stale.
 """
 from __future__ import annotations
 
@@ -22,7 +18,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CI_DIR = Path(__file__).resolve().parent
@@ -62,8 +58,7 @@ class Report:
     stale: list
 
 
-def load_list(path: Path) -> dict:
-    """Parse ``<key> <reason>`` lines; a missing reason or a missing file is an error."""
+def load_list(path: Path) -> dict:  # ``<key> <reason>`` lines; a missing reason or file is an error
     entries: dict = {}
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
@@ -78,13 +73,8 @@ def load_list(path: Path) -> dict:
     return entries
 
 
-def _wrapper_args(entries: dict) -> dict:
-    """``callee`` or ``callee:index`` (the argument that holds the name) to ``{callee: index}``."""
-    out: dict = {}
-    for key in entries:
-        callee, _, index = key.partition(":")
-        out[callee] = int(index) if index else 0
-    return out
+def _wrapper_args(entries: dict) -> dict:  # ``callee`` or ``callee:index`` to ``{callee: index}``
+    return {c: int(i) if i else 0 for c, _, i in (key.partition(":") for key in entries)}
 
 
 def load_config(ci_dir: Path = CI_DIR) -> Config:
@@ -111,15 +101,8 @@ def _str(node: ast.AST):
 
 
 def _os_aliases(tree: ast.AST) -> tuple:
-    environ, getenv = set(), set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "os":
-            for alias in node.names:
-                if alias.name == "environ":
-                    environ.add(alias.asname or "environ")
-                if alias.name == "getenv":
-                    getenv.add(alias.asname or "getenv")
-    return environ, getenv
+    names = [a for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "os" for a in n.names]
+    return tuple({a.asname or a.name for a in names if a.name == kind} for kind in ("environ", "getenv"))
 
 
 def _callee(func: ast.AST) -> str:
@@ -162,44 +145,78 @@ def iter_reads(tree: ast.AST, wrappers: dict | None = None):
                 yield node, "environ", node.left
 
 
-def python_reads(tree: ast.AST, name: str) -> int:
-    """How many reads of the literal ``name`` the read forms of V3.7 contain."""
+def python_reads(tree: ast.AST, name: str) -> int:  # reads of the literal ``name`` in the V3.7 read forms
     return sum(1 for _, kind, expr in iter_reads(tree) if kind == "environ" and _str(expr) == name)
 
 
-def _constants(tree: ast.AST) -> dict:
-    out: dict = {}
-    for node in tree.body if isinstance(tree, ast.Module) else []:
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
-        value = _str(node.value) if getattr(node, "value", None) is not None else None
-        for target in targets:
-            if isinstance(target, ast.Name) and value is not None and _CONST.fullmatch(target.id):
-                out.setdefault(target.id, set()).add(value)
-    return out
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
 
-def _resolve(expr: ast.AST, consts: dict):
-    """Return the set of literal values ``expr`` stands for, or None when it is not static."""
-    literal = _str(expr)
-    if literal is not None:
-        return {literal}
-    ident = expr.id if isinstance(expr, ast.Name) else expr.attr if isinstance(expr, ast.Attribute) else None
-    if ident and ident in consts:
-        return consts[ident]
-    return None
+def _binds(node: ast.AST, name: str) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id == name and not isinstance(node.ctx, ast.Load)
+    if isinstance(node, ast.alias):
+        return node.name == "*" or (node.asname or node.name.split(".")[0]) == name
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return name in node.names
+    return not isinstance(node, ast.keyword) and name in [getattr(node, a, None) for a in ("name", "arg", "rest")]
 
 
-def _enclosing_functions(tree: ast.AST) -> dict:
-    owner: dict = {}
+def _top_nodes(node: ast.AST):
+    for child in ast.iter_child_nodes(node):
+        yield child
+        if not isinstance(child, _SCOPES):
+            yield from _top_nodes(child)
 
-    def visit(node: ast.AST, current: str) -> None:
-        for child in ast.iter_child_nodes(node):
-            name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else current
-            owner[child] = name
-            visit(child, name)
 
-    visit(tree, "<module>")
-    return owner
+def _module_file(importer: str, node: ast.ImportFrom, trees: dict):
+    tail = (node.module or "__init__").replace(".", "/") + ".py"
+    if node.level:
+        return (PurePosixPath(importer).parents[node.level - 1] / tail).as_posix()
+    hits = [r for r in trees if r == tail or r.endswith("/" + tail)]
+    near = [r for r in hits if PurePosixPath(r).parent == PurePosixPath(importer).parent]
+    return (near or hits)[0] if len(near or hits) == 1 else None
+
+
+def _module_value(rel, name: str, trees: dict, seen: frozenset = frozenset()):
+    """The literal values of ``name`` in ``rel``; None as soon as one of its bindings is not understood."""
+    tree = trees.get(rel)
+    if tree is None or (rel, name) in seen or any(isinstance(n, ast.Global) and name in n.names for n in ast.walk(tree)):
+        return None
+    values, unexplained = set(), sum(_binds(n, name) for n in _top_nodes(tree))
+    for node in _top_nodes(tree):
+        hits = []
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and _str(node.value) is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            found, hits = {_str(node.value)}, [t for t in targets if isinstance(t, ast.Name) and t.id == name]
+        elif isinstance(node, ast.ImportFrom):
+            hits = [a for a in node.names if a.name != "*" and _binds(a, name)]
+            found = _module_value(_module_file(rel, node, trees), hits[0].name, trees, seen | {(rel, name)}) if hits else None
+        if hits:
+            if found is None:
+                return None
+            values |= found
+            unexplained -= len(hits)
+    return values if values and not unexplained else None
+
+
+def _resolve(expr: ast.AST, rel: str, trees: dict, parents: dict):  # None: not static at this position
+    if _str(expr) is not None:
+        return {_str(expr)}
+    if not isinstance(expr, ast.Name) or not _CONST.fullmatch(expr.id):
+        return None
+    scope = expr
+    while scope in parents:
+        scope = parents[scope]
+        if isinstance(scope, _SCOPES) and any(_binds(n, expr.id) for n in ast.walk(scope)):
+            return None
+    return _module_value(rel, expr.id, trees)
+
+
+def _owner(node: ast.AST, parents: dict) -> str:
+    while node in parents and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        node = parents[node]
+    return getattr(node, "name", "<module>")
 
 
 def _known(name: str, cfg: Config) -> bool:
@@ -221,22 +238,21 @@ def _check_literal(name: str, kind: str, node: ast.AST, rel: str, cfg: Config):
         yield Finding(rel, line, 1, name, "register key read from the environment; read it through config_runtime")
 
 
-def _check_reads(tree: ast.AST, rel: str, cfg: Config, consts: dict):
-    owners = _enclosing_functions(tree)
+def _check_reads(tree: ast.AST, rel: str, cfg: Config, trees: dict):
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     for node, kind, expr in iter_reads(tree, cfg.wrappers):
-        values = _resolve(expr, consts)
+        values = _resolve(expr, rel, trees, parents)
         if values is None:
-            if kind in ("environ", "wrapper") and rel not in REGISTER_MODULES and f"{rel}:{owners.get(node, '<module>')}" not in cfg.dynamic:
+            if kind in ("environ", "wrapper") and rel not in REGISTER_MODULES and f"{rel}:{_owner(node, parents)}" not in cfg.dynamic:
                 yield Finding(rel, node.lineno, 4, ast.unparse(expr)[:60], "unresolved name; list file:function in env_read_dynamic.txt")
             continue
         for value in sorted(v for v in values if v.startswith("VNX_")):
             yield from _check_literal(value, kind, node, rel, cfg)
 
 
-def check_source(source: str, rel: str, cfg: Config, consts: dict | None = None) -> list:
+def check_source(source: str, rel: str, cfg: Config, trees: dict | None = None) -> list:
     tree = ast.parse(source, filename=rel)
-    consts = _constants(tree) if consts is None else consts
-    found = list(_check_reads(tree, rel, cfg, consts))
+    found = list(_check_reads(tree, rel, cfg, {**(trees or {}), rel: tree}))
     for node in ast.walk(tree):
         text = _str(node) if isinstance(node, ast.Constant) else None
         if text and _NAME.fullmatch(text) and not _known(text, cfg):
@@ -247,15 +263,6 @@ def check_source(source: str, rel: str, cfg: Config, consts: dict | None = None)
 def tracked_files(root: Path) -> list:
     out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
     return [p for p in out.decode().split("\0") if p]
-
-
-def _global_constants(root: Path, files: list) -> dict:
-    merged: dict = {}
-    for rel in files:
-        if rel.endswith(".py") and not rel.startswith("tests/"):
-            for key, values in _constants(ast.parse((root / rel).read_text(encoding="utf-8"))).items():
-                merged.setdefault(key, set()).update(values)
-    return merged
 
 
 def _mentioned_names(root: Path, files: list) -> set:
@@ -273,11 +280,9 @@ def _mentioned_names(root: Path, files: list) -> set:
 def run(root: Path = ROOT, cfg: Config | None = None, files: list | None = None) -> Report:
     cfg = cfg or load_config()
     files = tracked_files(root) if files is None else files
-    consts = _global_constants(root, files)
-    findings: list = []
-    for rel in files:
-        if rel.endswith(".py") and not rel.startswith("tests/"):
-            findings.extend(check_source((root / rel).read_text(encoding="utf-8"), rel, cfg, consts))
+    sources = {rel: (root / rel).read_text(encoding="utf-8") for rel in files if rel.endswith(".py") and not rel.startswith("tests/")}
+    trees = {rel: ast.parse(source, filename=rel) for rel, source in sources.items()}
+    findings = [f for rel, source in sources.items() for f in check_source(source, rel, cfg, trees)]
     mentioned = _mentioned_names(root, files)
     return Report(findings, sorted(n for n in cfg.allowlist if n not in mentioned))
 
