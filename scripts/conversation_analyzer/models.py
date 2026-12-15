@@ -49,9 +49,9 @@ DEEPSEEK_MIN_BALANCE_USD = 0.50
 # CNY gate is never stricter than the USD one.
 DEEPSEEK_MIN_BALANCE_CNY = 3.50
 
-# When LLM_STRATEGY="auto", refuse the claude path when the unanalyzed session
-# backlog exceeds this threshold. Protects against metered-spend landmines on
-# large backfills.  An operator can override with VNX_ANALYZER_LLM=claude-only.
+# When the strategy is "auto", refuse the claude path when the unanalyzed session
+# backlog exceeds this threshold (the cost brake). Protects against metered-spend landmines
+# on large backfills. An operator can override with VNX_ANALYZER_LLM=claude-only.
 AUTO_CLAUSE_MAX_SESSIONS = 50
 
 # Content-boundary lane (operator 03-10): deep analysis of client, personal and unknown sessions
@@ -178,6 +178,7 @@ class RunStats:
     sessions_by_origin: Dict[str, int] = field(default_factory=dict)
     deep_restricted_claude: int = 0
     deep_restricted_deferred: int = 0
+    deep_no_lane_deferred: int = 0
     suggestions: List[dict] = field(default_factory=list)
 
 
@@ -204,7 +205,7 @@ def deep_none_attempted(stats: "RunStats | None") -> bool:
     if stats is None or stats.deep_attempts > 0:
         return False
     return (stats.deep_restricted_deferred + stats.deep_config_skips
-            + stats.deep_disabled_skips) > 0
+            + stats.deep_disabled_skips + stats.deep_no_lane_deferred) > 0
 
 
 def format_failure_reasons(reasons: Dict[str, int]) -> str:

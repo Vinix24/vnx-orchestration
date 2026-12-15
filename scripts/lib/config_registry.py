@@ -143,8 +143,9 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     # Behaviour-neutral: every default equals what the reader uses today and every reader still
     # reads os.environ, so read_site_wired=False until its own PR. The scope of a key follows plan V2.1.
     "VNX_ANALYZER_LLM": _e(
-        "VNX_ANALYZER_LLM", "string", "ollama-only", "intelligence",
-        "Conversation-analyzer LLM strategy: auto | ollama-only | claude-only | deepseek-harness. "
+        "VNX_ANALYZER_LLM", "string", "auto", "intelligence",
+        "Conversation-analyzer LLM strategy: auto (claude-max within the cost brake, then ollama; a session with no eligible lane is deferred) "
+        "| ollama-only | claude-only | deepseek-harness. "
         "Governs unrestricted sessions only.", scope="global", subsystem="intelligence-self-learning-loop", status="ACTIVATE", read_site_wired=False,
         allowed_values=("auto", "ollama-only", "claude-only", "deepseek-harness")),
     "VNX_ANALYZER_RESTRICTED_CLAUDE_CAP": _e(

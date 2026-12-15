@@ -48,6 +48,13 @@ DEEPSEEK_BALANCE_URL = "https://api.deepseek.com/user/balance"
 DEEP_ANALYSIS_PRINT_FLAGS = ("--max-turns", "1", "--tools", "")
 
 STATUS_SWITCHED_OFF = provider_switch.REASON_SWITCHED_OFF
+# A session no lane could take: status and reason of the deferral (neither an attempt nor a failure).
+STATUS_DEFERRED = "deferred"
+REASON_NO_ELIGIBLE_LANE = "no_eligible_lane"
+# Outcomes of a claude call that prove claude unavailable for the rest of the run (``auto`` only).
+_CLAUDE_UNAVAILABLE_STATUSES = ("missing_cli", "cli_failed", "timeout", "error")
+# The Ollama preflight reaches the host within this many seconds.
+OLLAMA_PREFLIGHT_TIMEOUT_S = 2
 
 # OI-2061: stderr kept on a failed CLI call. The old 200 characters cut the real cause off
 # behind the CLI's own start-up notices.
@@ -260,6 +267,8 @@ class DeepAnalyzer:
     # Ollama availability probe: probed once per process, cached for the
     # lifetime of the class. None = not probed yet, True/False = result.
     _ollama_probed: Optional[bool] = None
+    # Why the probe said no (the line the one per-run WARNING quotes); "" until it ran.
+    _ollama_reason: str = ""
 
     # DeepSeek pre-flight verdict (key + balance): computed once per process.
     # None = not run yet.
@@ -297,6 +306,9 @@ class DeepAnalyzer:
         # OI-2061: the first-line cause behind ``cli_failed``, counted per distinct text.
         self.deep_failure_causes: Dict[str, int] = {}
         self.reset_restricted_run()
+        # Sessions deferred because no lane was eligible (``auto`` / ``ollama-only``).
+        self.deep_no_lane_deferred = 0
+        self._lane_drops: Dict[str, str] = {}
         # Outcome of the last analyze_session call: ``ok``, ``failed`` or
         # ``restricted_deferred``. The runner reads it to tell a deferred session
         # (stays eligible tomorrow) from a failed one.
@@ -313,6 +325,9 @@ class DeepAnalyzer:
         self.deep_restricted_claude = 0
         self.deep_restricted_deferred = 0
         self._restricted_claude_down = False
+        # ``auto``: why claude is unavailable for the rest of the run ("" = still usable).
+        self._auto_claude_down = ""
+        self._no_lane_warned = False
 
     def restricted_budget_left(self) -> bool:
         return (not self._restricted_claude_down
@@ -439,6 +454,10 @@ Respond with valid JSON:
         result_text, lane, any_attempted, last_status, last_cause, disabled_lanes = \
             self._run_lanes(prompt, project_id)
 
+        if not any_attempted and not disabled_lanes and self._lane_drops:
+            self._defer_no_lane()
+            return None
+
         if any_attempted:
             self.deep_attempts += 1
         elif disabled_lanes:
@@ -473,6 +492,7 @@ Respond with valid JSON:
         session ends up without a usable result (OI-1258).
         """
         disabled_lanes: List[str] = []
+        self._lane_drops = {}
         state = {"text": None, "lane": "unknown", "attempted": False,
                  "status": "error", "cause": ""}
 
@@ -500,20 +520,16 @@ Respond with valid JSON:
         elif strategy == "claude-only":
             absorb(self._try_claude_max(prompt, project_id=project_id), "claude-max")
         elif strategy == "auto":
-            if self._session_backlog <= AUTO_CLAUSE_MAX_SESSIONS:
-                absorb(self._try_claude_max(prompt, project_id=project_id), "claude-max")
-            elif self._session_backlog > 0:
-                log("WARNING",
-                    f"auto: skipping claude path — {self._session_backlog} "
-                    f"session backlog exceeds AUTO_CLAUSE_MAX_SESSIONS "
-                    f"({AUTO_CLAUSE_MAX_SESSIONS}). "
-                    f"Use VNX_ANALYZER_LLM=claude-only to override.")
+            outcome = self._auto_claude_lane(prompt, project_id)
+            if outcome is not None:
+                absorb(outcome, "claude-max")
 
         if state["text"] is None and strategy in ("auto", "ollama-only"):
-            outcome = self._launch_lane(self._try_ollama, prompt, project_id)
-            if outcome.status == STATUS_SWITCHED_OFF:
-                disabled_lanes.append("ollama")
-            absorb(outcome, f"ollama:{ollama_model()}")
+            outcome = self._ollama_lane(prompt, project_id)
+            if outcome is not None:
+                if outcome.status == STATUS_SWITCHED_OFF:
+                    disabled_lanes.append("ollama")
+                absorb(outcome, f"ollama:{ollama_model()}")
 
         return (state["text"], state["lane"], state["attempted"],
                 state["status"], state["cause"], disabled_lanes)
@@ -525,6 +541,51 @@ Respond with valid JSON:
             return lane_fn(prompt, project_id=project_id)
         except provider_switch.ProviderDisabledError as exc:
             return LLMOutcome(STATUS_SWITCHED_OFF, stderr=exc.decision.detail())
+
+    def _auto_claude_lane(self, prompt: str, project_id: str) -> Optional[LLMOutcome]:
+        """The ``auto`` claude-max step: ``None`` (and a recorded drop reason) when it is not eligible.
+
+        Not eligible: the backlog is over the cost brake, or claude proved unavailable earlier
+        in this run. A call that ends ``missing_cli``, ``cli_failed``, ``timeout`` or ``error``
+        proves it unavailable for the rest of the run.
+        """
+        if self._session_backlog > AUTO_CLAUSE_MAX_SESSIONS:
+            self._lane_drops["claude-max"] = (
+                f"backlog of {self._session_backlog} sessions exceeds the cost brake of "
+                f"{AUTO_CLAUSE_MAX_SESSIONS}; VNX_ANALYZER_LLM=claude-only overrides it")
+            return None
+        if self._auto_claude_down:
+            self._lane_drops["claude-max"] = f"unavailable earlier in this run ({self._auto_claude_down})"
+            return None
+        outcome = self._try_claude_max(prompt, project_id=project_id)
+        if outcome.status in _CLAUDE_UNAVAILABLE_STATUSES:
+            self._auto_claude_down = outcome.status + (f": {outcome.cause}" if outcome.cause else "")
+        return outcome
+
+    def _ollama_lane(self, prompt: str, project_id: str) -> Optional[LLMOutcome]:
+        """The ollama step of ``auto`` and ``ollama-only``: ``None`` (and a drop reason) when the preflight fails.
+
+        The provider switch decides first, so a switched-off family makes no network call.
+        """
+        decision = provider_switch.decide("ollama", consumer="deep_analyzer.ollama",
+                                          project_id=project_id)
+        if not decision.allowed:
+            return LLMOutcome(STATUS_SWITCHED_OFF, stderr=decision.detail())
+        if not self._probe_ollama():
+            self._lane_drops["ollama"] = self._ollama_reason or "preflight failed"
+            return None
+        return self._launch_lane(self._try_ollama, prompt, project_id)
+
+    def _defer_no_lane(self) -> None:
+        """No lane was eligible: not an attempt, not a failure; the session stays queued for the next run."""
+        self.deep_no_lane_deferred += 1
+        self.last_status = STATUS_DEFERRED
+        self.last_defer_reason = REASON_NO_ELIGIBLE_LANE
+        if not self._no_lane_warned:
+            self._no_lane_warned = True
+            lanes = "; ".join(f"{lane}: {why}" for lane, why in self._lane_drops.items())
+            log("WARNING", f"No eligible lane for deep analysis ({lanes}); sessions are "
+                           f"deferred to the next run, not failed")
 
     def _finish_result(self, result_text: str, lane: str) -> Optional[dict]:
         parsed = self._parse_response(result_text)
@@ -605,51 +666,57 @@ Respond with valid JSON:
         """
         cls._session_backlog = count
 
+    @staticmethod
+    def _ollama_host() -> str:
+        import config_runtime
+        return config_runtime.get("VNX_OLLAMA_HOST").strip().rstrip("/")
+
+    @classmethod
+    def _fetch_ollama_tags(cls) -> dict:
+        """One GET ``/api/tags`` on ``VNX_OLLAMA_HOST``; raises when it cannot be reached or read."""
+        import urllib.request
+        req = urllib.request.Request(f"{cls._ollama_host()}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=OLLAMA_PREFLIGHT_TIMEOUT_S) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(body, dict):
+            raise ValueError("/api/tags did not answer a JSON object")
+        return body
+
+    @classmethod
+    def _ollama_verdict(cls) -> str:
+        """``""`` when Ollama is reachable with the configured model, else the reason it is not."""
+        host = cls._ollama_host()
+        try:
+            body = cls._fetch_ollama_tags()
+        except Exception as exc:
+            return f"{host} not reachable within {OLLAMA_PREFLIGHT_TIMEOUT_S}s ({exc})"
+        models = body.get("models")
+        if not isinstance(models, list) or not models:
+            return f"{host} has zero models installed"
+        names = {m.get("name", "") for m in models if isinstance(m, dict)}
+        model = ollama_model()
+        if model not in names:
+            return (f"model '{model}' not found at {host} "
+                    f"(installed: {', '.join(sorted(names)[:5])}{'...' if len(names) > 5 else ''})")
+        return ""
+
     @classmethod
     def _probe_ollama(cls) -> bool:
-        """Probe whether Ollama is available with a usable model.
+        """The Ollama preflight: reachable within 2 s, and the configured model is installed.
 
-        Issues one GET /api/tags with a 3s timeout. Result is cached for the
-        process lifetime — this runs at most once, regardless of session count.
-        Returns False when the server is unreachable, has no models, or the
-        configured OLLAMA_MODEL is absent.
+        Runs once per process (one run) and the verdict is cached; the reason it said no
+        stays in ``_ollama_reason`` for the run's single WARNING.
         """
         if cls._ollama_probed is not None:
             return cls._ollama_probed
-
-        try:
-            import urllib.request
-            req = urllib.request.Request(
-                "http://localhost:11434/api/tags",
-                method="GET",
-            )
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-                models = body.get("models", [])
-                if not models:
-                    log("WARNING", "Ollama server reachable but has zero models installed; "
-                                   "deep analysis will be skipped for this run")
-                    cls._ollama_probed = False
-                    return False
-                model_names = {m.get("name", "") for m in models}
-                model = ollama_model()
-                if model not in model_names:
-                    log("WARNING",
-                        f"Ollama model '{model}' not found in installed models "
-                        f"({', '.join(sorted(model_names)[:5])}"
-                        f"{'...' if len(model_names) > 5 else ''}); "
-                        f"deep analysis will be skipped for this run")
-                    cls._ollama_probed = False
-                    return False
-                log("INFO", f"Ollama probe OK: model '{model}' available "
-                            f"({len(models)} model(s) installed)")
-                cls._ollama_probed = True
-                return True
-        except Exception as e:
-            log("WARNING", f"Ollama probe failed ({e}); "
-                           f"deep analysis will be skipped for this run")
-            cls._ollama_probed = False
-            return False
+        reason = cls._ollama_verdict()
+        cls._ollama_reason = reason
+        cls._ollama_probed = not reason
+        if reason:
+            log("INFO", f"Ollama preflight failed: {reason}")
+        else:
+            log("INFO", f"Ollama preflight OK: model '{ollama_model()}' available")
+        return cls._ollama_probed
 
     _SYSTEM_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 
@@ -1000,7 +1067,7 @@ Respond with valid JSON:
                 "options": {"temperature": 0.3, "num_predict": 2048},
             }).encode("utf-8")
             req = urllib.request.Request(
-                "http://localhost:11434/api/generate",
+                f"{cls._ollama_host()}/api/generate",
                 data=payload,
                 headers={"Content-Type": "application/json"},
                 method="POST",

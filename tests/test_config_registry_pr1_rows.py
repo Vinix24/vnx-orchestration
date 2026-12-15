@@ -20,7 +20,7 @@ import config_store_db as cs  # noqa: E402
 LLM = ("auto", "ollama-only", "claude-only", "deepseek-harness")
 # key -> (type, default, scope, allowed_values)
 ROWS = {
-    "VNX_ANALYZER_LLM": ("string", "ollama-only", "global", LLM),
+    "VNX_ANALYZER_LLM": ("string", "auto", "global", LLM),
     "VNX_ANALYZER_RESTRICTED_CLAUDE_CAP": ("integer", "", "global", None),
     "VNX_OLLAMA_HOST": ("string", "http://localhost:11434", "global", None),
     "VNX_OLLAMA_MODEL": ("string", "qwen2.5-coder:14b", "global", None),
