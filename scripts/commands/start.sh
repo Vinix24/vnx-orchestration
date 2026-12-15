@@ -52,6 +52,15 @@ _vnx_maybe_start_receipt_processor() {
   cd "$PROJECT_ROOT"
 }
 
+# A codex T0 starts only on a current guard proof (HB-5a); nothing skips it. $1: state_dir.
+_vnx_codex_t0_gate() {
+  local out rc=0
+  out="$(python3 "$VNX_HOME/scripts/lib/adapters/codex_t0_activation.py" check --state-dir "$1" 2>&1)" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  err "codex T0 not activated: ${out:-check exited $rc without output} (guard proof: track harness-bewijs HB-5b)"
+  return 1
+}
+
 cmd_start() {
   local session_name="vnx-$(basename "$PROJECT_ROOT")"
   local terms_dir="$PROJECT_ROOT/.claude/terminals"
@@ -200,6 +209,7 @@ cmd_start() {
   local t0_skip_flag=""
   case "$t0_provider" in
     codex_cli|codex)
+      _vnx_codex_t0_gate "$state_dir" || exit 1
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --full-auto"
       t0_cmd="codex -m $codex_model$t0_skip_flag"
       t0_provider_for_state="codex"
