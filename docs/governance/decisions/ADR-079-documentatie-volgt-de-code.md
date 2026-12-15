@@ -60,7 +60,7 @@ Een zin buiten de grammatica ziet G2 niet; V1 behandelt die eenmalig met de hand
 
 ### 5. De symboolregel
 
-Geldt alleen in `docs/modules/*.md` en `docs/features/*.md` (G2, `--rule symbols`). Een verwijzing naar code heeft de vorm `` `pad.py::naam` `` of `` `pad.py::Klasse.methode` ``. Het bestand is getrackt en de naam is in dat bestand gedefinieerd als `def`, `class` of toekenning op moduleniveau, of als methode van die klasse (via `ast`). `pad.py:<n>` in die twee mappen is een bevinding: een regelnummer veroudert bij elke merge.
+Geldt alleen in `docs/modules/*.md` en `docs/features/*.md` (G2, `--rule symbols`). Een verwijzing naar code heeft de vorm `` `pad.py::naam` `` of `` `pad.py::Klasse.methode` ``. Het bestand is getrackt en de naam is in dat bestand gedefinieerd als `def`, `class` of toekenning op moduleniveau, of als methode van die klasse (via `ast`). `pad.py:<n>` in die twee mappen is een bevinding: een regelnummer veroudert bij elke merge. Amendment 2026-12-15: the rule also covers `docs/core/safeguards/*.md`, `docs/core/SAFEGUARDS.md` and `docs/core/HOW_WORK_FLOWS.md`, and in a file under `tests/` a bare name that starts with `test_` also matches a method of any class in that file (the pytest form `Class::method` reads as `Class.method`).
 
 ### 6. De padregel
 

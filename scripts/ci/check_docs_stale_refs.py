@@ -9,8 +9,13 @@ Rules 1-3 of the documentation-follows-the-code track (ADR-079):
   or directory.
 * ``versions`` -- ADR-079's closed VERSION/release claims must match VERSION;
   historical prefixes, ranges, changelogs and redirect stubs are not claims.
-* ``symbols`` -- in docs/modules/*.md and docs/features/*.md, Python references
-  must name a tracked definition (via ast), not a line number.
+* ``symbols`` -- in docs/modules/*.md, docs/features/*.md,
+  docs/core/safeguards/*.md, docs/core/SAFEGUARDS.md and
+  docs/core/HOW_WORK_FLOWS.md, Python references must name a tracked definition
+  (via ast), not a line number.  In a file under ``tests/``, a bare name that
+  starts with ``test_`` also matches a method of any class in that file, and
+  the pytest form ``Class::method`` is read as ``Class.method``.  For every
+  other file a method needs ``Class.method``.
 
 The default remains ``paths`` and ``links``. Versions and symbols are opt-in.
 
@@ -127,8 +132,10 @@ _HISTORICAL_PREFIX_RE = re.compile(r"\b(?:since|sinds|vanaf|tot|until|in)\s+$", 
 _VERSION_RANGE_RE = re.compile(
     rf"^\s*(?:[-–—]|\.\.|\b(?:to|tot|through)\b)\s*`?{_VERSION_NUMBER}\b", re.IGNORECASE
 )
-_SYMBOL_DOC_RE = re.compile(r"docs/(?:modules|features)/[^/]+\.md\Z")
-_SYMBOL_REF_RE = re.compile(r"`([^`\s]+\.py)(?:::(\w+(?:\.\w+)?)|:(\d+(?:[-–,]\d+)*))`")
+_SYMBOL_DOC_RE = re.compile(
+    r"docs/(?:(?:modules|features|core/safeguards)/[^/]+|core/(?:SAFEGUARDS|HOW_WORK_FLOWS))\.md\Z"
+)
+_SYMBOL_REF_RE = re.compile(r"`([^`\s]+\.py)(?:::(\w+(?:(?:\.|::)\w+)?)|:(\d+(?:[-–,]\d+)*))`")
 
 
 @dataclass(frozen=True)
@@ -174,6 +181,7 @@ class Tree:
         self.files = files
         self.root = root.resolve()
         self._symbols: dict[str, set[str]] = {}
+        self._test_methods: dict[str, set[str]] = {}
         self.dirs: set[str] = set()
         for f in files:
             parent = posixpath.dirname(f)
@@ -222,12 +230,39 @@ class Tree:
 
     def symbols(self, rel: str) -> set[str]:
         if rel not in self._symbols:
-            try:
-                module = ast.parse(self.read_source(rel), filename=rel)
-            except (SyntaxError, ValueError) as exc:
-                raise CheckError(f"cannot parse source {rel}: {exc}") from exc
+            module = self._parse(rel)
             self._symbols[rel] = _defined_symbols(module.body)
+            self._test_methods[rel] = _test_method_names(module)
         return self._symbols[rel]
+
+    def _parse(self, rel: str) -> ast.Module:
+        try:
+            return ast.parse(self.read_source(rel), filename=rel)
+        except (SyntaxError, ValueError) as exc:
+            raise CheckError(f"cannot parse source {rel}: {exc}") from exc
+
+    def defines(self, rel: str, name: str) -> bool:
+        """True when ``name`` is a definition a document may cite in ``rel``."""
+        symbols = self.symbols(rel)
+        if not rel.startswith("tests/"):
+            return name in symbols
+        return name.replace("::", ".") in symbols or name in self._test_methods[rel]
+
+
+def _test_method_names(module: ast.Module) -> set[str]:
+    """Names of ``test_`` methods of every class, nested classes included."""
+    names: set[str] = set()
+    pending: list[ast.AST] = [module]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue  # A class local to a function holds no collectable tests.
+        if isinstance(node, ast.ClassDef):
+            names.update(child.name for child in node.body
+                         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                         and child.name.startswith("test_"))
+        pending.extend(ast.iter_child_nodes(node))
+    return names
 
 
 def _defined_symbols(nodes: list[ast.AST]) -> set[str]:
@@ -340,7 +375,7 @@ def _check_symbols(rel: str, no: int, line: str, tree: Tree, gen: bool) -> list[
             reason = "uses a line number; use a symbol reference"
         elif not tree.is_source(path):
             reason = "does not name a tracked source file"
-        elif name not in tree.symbols(path):
+        elif not tree.defines(path, name):
             reason = "is not defined in that file or class"
         else:
             continue

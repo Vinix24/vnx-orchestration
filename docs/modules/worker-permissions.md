@@ -4,6 +4,10 @@ Resolves role permission profiles and composes them with agent isolation setting
 
 Background: [worker permissions](../operations/WORKER_PERMISSIONS.md), [policy enforcement rollout](../operations/PERMISSION_POLICY_FLIP.md).
 
+## Failure it prevents
+
+A misspelled or never-registered role could otherwise receive a tool scope nobody chose. `resolve_worker_profile` raises `UnknownRoleError` for a role that is neither a usable profile nor an entry in a discoverable `agents/` registry, gives a registered role without a profile the logged code-worker fallback, and `build_claude_scope_args` turns the resolved profile into the worker's tool allow and deny arguments. No catalogue row yet.
+
 ## Entry points
 
 [`scripts/lib/worker_permissions.py::resolve_worker_profile`](../../scripts/lib/worker_permissions.py), [`scripts/lib/worker_permissions.py::build_claude_scope_args`](../../scripts/lib/worker_permissions.py).

@@ -205,3 +205,41 @@ def test_drift_ignores_health_changes(ledger_root):
     path.write_text(text.replace("works — dispatch outcomes routed correctly", "unknown — no measurement"))
     proc = run_drift(ledger_root)
     assert proc.returncode == 0, proc.stderr
+
+
+_SECTION_BODIES = {
+    "no-heading": None,
+    "no-text": "## Failure it prevents\n\n## Entry points\n\ntext\n",
+    "whitespace": "## Failure it prevents\n   \n",
+    "subheading-only": "## Failure it prevents\n\n### Detail\n\n## Flag\n",
+    "comment-only": "## Failure it prevents\n\n<!-- later -->\n",
+    "empty-fence": "## Failure it prevents\n\n```\n```\n",
+    "fenced-heading": "```\n## Failure it prevents\ntext\n```\n",
+    "other-heading": "## Failure it prevents not\n\ntext\n",
+    "other-level": "### Failure it prevents\n\ntext\n",
+}
+
+
+@pytest.mark.parametrize("body", _SECTION_BODIES.values(), ids=_SECTION_BODIES.keys())
+def test_drift_names_page_without_failure_section(ledger_root, body):
+    page = ledger_root / "docs/modules/pool.md"
+    page.write_text("# pool\n\n" + (body or "## Entry points\n\ntext\n"))
+    proc = run_drift(ledger_root)
+    assert proc.returncode == 1, proc.stderr
+    assert "MISSING SECTION" in proc.stderr
+    assert "docs/modules/pool.md" in proc.stderr
+    assert "docs/modules/provider-switch.md" not in proc.stderr
+
+
+def test_drift_accepts_failure_section_at_end_of_page(ledger_root):
+    (ledger_root / "docs/modules/pool.md").write_text("# pool\n\n## Failure it prevents\nIt breaks.")
+    proc = run_drift(ledger_root)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_drift_unreadable_page_is_visible(ledger_root):
+    (ledger_root / "docs/modules/pool.md").write_bytes(b"\xff\xfe")
+    proc = run_drift(ledger_root)
+    assert proc.returncode == 2, proc.stderr
+    assert "cannot check module documentation" in proc.stderr
+    assert "docs/modules/pool.md" in proc.stderr

@@ -589,3 +589,50 @@ def test_version_generated_file_and_repeated_new_rules(tmp_path):
     result = _run(root, "--report", "--rule", "versions", "--rule", "symbols")
     assert result.returncode == 0 and len(result.stdout.splitlines()) == 2
     assert "versions generated" in result.stdout and "symbols=1, versions=1" in result.stderr
+
+
+# ---- symbols: test methods by bare name, and the safeguards catalogue -----------
+
+METHOD_SOURCE = (
+    "class TestDoor:\n    def test_refuses(self):\n        pass\n"
+    "    def helper(self):\n        pass\n"
+    "    class TestInner:\n        def test_nested(self):\n            pass\n"
+    "def factory():\n    class Local:\n        def test_local(self):\n            pass\n"
+)
+
+
+@pytest.mark.parametrize("path,name,valid", [
+    ("tests/test_door.py", "test_refuses", True),
+    ("tests/test_door.py", "test_nested", True),
+    ("tests/test_door.py", "TestDoor::test_refuses", True),
+    ("tests/test_door.py", "TestDoor.test_refuses", True),
+    ("tests/test_door.py", "test_nowhere", False),
+    ("tests/test_door.py", "test_local", False),
+    ("tests/test_door.py", "helper", False),
+    ("tests/test_door.py", "TestDoor::test_nowhere", False),
+    ("tests/test_door.py", "TestOther::test_refuses", False),
+    ("scripts/test_door.py", "test_refuses", False),
+    ("scripts/tests_door.py", "test_refuses", False),
+    ("scripts/test_door.py", "TestDoor::test_refuses", False),
+    ("scripts/test_door.py", "TestDoor.test_refuses", True),
+])
+def test_symbol_test_method_form_only_under_tests(tmp_path, path, name, valid):
+    token = f"{path}::{name}"
+    out = _findings(tmp_path, f"`{token}`", rules=("symbols",), doc="docs/modules/door.md",
+                    extra={path: METHOD_SOURCE})
+    assert [f.rule for f in out] == ([] if valid else ["symbols"])
+    assert valid or token in out[0].text
+
+
+@pytest.mark.parametrize("doc", [
+    "docs/core/safeguards/dispatch.md", "docs/core/SAFEGUARDS.md", "docs/core/HOW_WORK_FLOWS.md",
+])
+@pytest.mark.parametrize("token", ["scripts/lib/foo.py::gone", "scripts/lib/foo.py:1"])
+def test_symbol_scope_covers_the_safeguards_catalogue(tmp_path, doc, token):
+    out = _findings(tmp_path, f"| x | `{token}` |", rules=("symbols",), doc=doc)
+    assert len(out) == 1 and out[0].rule == "symbols" and token in out[0].text
+
+
+@pytest.mark.parametrize("doc", ["docs/core/safeguards/nested/x.md", "docs/core/SAFEGUARDS_NOTES.md"])
+def test_symbol_scope_stops_at_the_named_places(tmp_path, doc):
+    assert _findings(tmp_path, "`scripts/lib/foo.py::gone`", rules=("symbols",), doc=doc) == []
