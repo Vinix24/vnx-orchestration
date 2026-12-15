@@ -465,6 +465,7 @@ class ConversationAnalyzer:
             jsonl_path = self._stored_transcript(projects_dir, row["session_id"])
             if jsonl_path is None:
                 continue
+            calls_before = self.deep.claude_calls
             try:
                 _log_step(f"step=parse {jsonl_path}")
                 metrics, messages = self.parser.parse_file(jsonl_path)
@@ -474,10 +475,8 @@ class ConversationAnalyzer:
                 origin = self._classify_origin(metrics)
                 log("ANALYZE", f"Deferred session {metrics.session_id[:8]}...: "
                                f"deep analysing on Claude")
-                calls_before = self.deep.claude_calls
                 deep_result = self.deep.analyze_session(jsonl_path, metrics, flags,
                                                         origin=origin)
-                deep_remaining -= self.deep.claude_calls - calls_before
                 if not deep_result:
                     if self.deep.last_status in DEFERRED_STATUSES:
                         self._store_deferral(metrics.session_id, self.deep.last_defer_reason)
@@ -493,6 +492,9 @@ class ConversationAnalyzer:
                     self.conn.rollback()
                 except sqlite3.Error as rb_exc:
                     log("ERROR", f"  Rollback failed: {rb_exc}")
+            finally:
+                # Charged here so a replay that raises after its call still spends budget.
+                deep_remaining -= self.deep.claude_calls - calls_before
         return deep_remaining
 
     @staticmethod

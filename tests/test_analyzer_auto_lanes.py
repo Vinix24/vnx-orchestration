@@ -252,3 +252,18 @@ def test_one_gate_decides_whether_a_replay_may_call_claude(monkeypatch, reason, 
                                                            cap, expected):
     monkeypatch.setenv("VNX_ANALYZER_RESTRICTED_CLAUDE_CAP", cap)
     assert DeepAnalyzer().replay_may_call_claude(reason, remaining) is expected
+
+
+def test_replay_call_is_charged_when_the_replay_raises_after_it(auto_world, monkeypatch):
+    _defer_all(auto_world, monkeypatch)
+
+    def _raise_after_call(self, result_text, lane):
+        raise RuntimeError("replay broke after its claude call")
+
+    monkeypatch.setattr(DeepAnalyzer, "_finish_result", _raise_after_call)
+    run = _claude_ok()
+    with patch.object(da_module.subprocess, "run", run):
+        stats = _run(auto_world, deep_budget=1)
+    assert run.call_count == 1
+    assert stats.errors == 1
+    assert len(_still_deferred(auto_world)) == 3
