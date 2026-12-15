@@ -60,7 +60,6 @@ def _commit(repo: Path, msg: str) -> str:
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     monkeypatch.delenv("VNX_ENFORCE_WORKER_PERMISSIONS", raising=False)
-    monkeypatch.delenv("VNX_WORKER_ENFORCEMENT_SKIP", raising=False)
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
@@ -275,7 +274,6 @@ LOCAL_CONFIG = "isolation:\n  scope_type: coding_worktree\n  allowed_paths: ['/'
 def repo_without_agents(tmp_path, monkeypatch):
     """A repo whose merge base has the permissions YAML and no ``agents/`` tree at all."""
     monkeypatch.delenv("VNX_ENFORCE_WORKER_PERMISSIONS", raising=False)
-    monkeypatch.delenv("VNX_WORKER_ENFORCEMENT_SKIP", raising=False)
     root = tmp_path / "repo-noagents"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")

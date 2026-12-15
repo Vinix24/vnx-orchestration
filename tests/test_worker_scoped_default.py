@@ -33,10 +33,8 @@ from worker_permissions import worker_scoped_enabled  # noqa: E402
 class TestWorkerScopedEnabledDefault:
     def test_default_is_true(self, monkeypatch):
         monkeypatch.delenv("VNX_WORKER_SCOPED", raising=False)
-        monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
         assert worker_scoped_enabled() is True
 
     def test_legacy_falsey_opt_out_disables(self, monkeypatch):
-        monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
         monkeypatch.setenv("VNX_WORKER_SCOPED", "0")
         assert worker_scoped_enabled() is False

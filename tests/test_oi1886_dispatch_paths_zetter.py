@@ -282,7 +282,6 @@ def _run_hook_with_env(payload: str, extra_env: dict) -> subprocess.CompletedPro
 
     env = dict(os.environ)
     env.pop("VNX_ENFORCE_WORKER_PERMISSIONS", None)
-    env.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
     env.pop("VNX_WORKER_ROLE", None)
     env.pop("VNX_DISPATCH_PATHS", None)
     for _steer in ("PROJECT_ROOT", "VNX_PROJECT_ROOT", "VNX_HOME"):

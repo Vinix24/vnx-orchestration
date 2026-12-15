@@ -108,7 +108,6 @@ def test_enforcement_off_argv_is_byte_identical(seam, monkeypatch):
     """OFF: the argv after the prompt is exactly what _build_worker_scope_args returns."""
     calls, deliver, record = seam
     monkeypatch.delenv("VNX_WORKER_SCOPED", raising=False)
-    monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
     expected = subprocess_adapter._build_worker_scope_args("backend-developer")
     deliver(lane="claude_headless")
     assert calls["cmd"][calls["cmd"].index("do") + 1:] == expected

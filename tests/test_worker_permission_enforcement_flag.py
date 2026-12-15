@@ -7,8 +7,7 @@ that lane on 2026-09-18.
 Verifies:
   - Flag absent (default OFF, since the 15-08 flip was reverted pending a
     remeasurement) → blanket skip; truthy → scoped spawn, no skip flag.
-  - Explicit opt-outs (VNX_WORKER_ENFORCEMENT_SKIP=1, or falsy
-    VNX_ENFORCE_WORKER_PERMISSIONS) → byte-for-byte blanket skip.
+  - Explicit opt-out (falsy VNX_ENFORCE_WORKER_PERMISSIONS) → byte-for-byte blanket skip.
   - A role absent from EVERY register (not in worker_permissions.yaml's
     profiles, no agents/<role>/) refuses via UnknownRoleError (OI-1069 pt.5).
   - A role present in the agents/ registry but with no worker_permissions.yaml
@@ -55,19 +54,16 @@ def _set_enforcement(enforce: bool):
 
 class TestWorkerPermissionEnforcementEnabled:
     def test_default_off(self):
-        # Both VNX_WORKER_ENFORCEMENT_SKIP and VNX_ENFORCE_WORKER_PERMISSIONS
-        # unset → enforcement is OFF (the 15-08 flip was reverted pending a
+        # VNX_ENFORCE_WORKER_PERMISSIONS unset → enforcement is OFF (the 15-08 flip was reverted pending a
         # remeasurement of the outside-rate with directory matching repaired).
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("VNX_ENFORCE_WORKER_PERMISSIONS", None)
-            os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
             assert worker_permission_enforcement_enabled() is False
 
     @pytest.mark.parametrize("truthy", ["1", "true", "True", "yes", "on"])
     def test_truthy_values(self, truthy):
         # Explicit opt-IN while the default is OFF.
         with patch.dict(os.environ, {"VNX_ENFORCE_WORKER_PERMISSIONS": truthy}, clear=False):
-            os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
             assert worker_permission_enforcement_enabled() is True
 
     @pytest.mark.parametrize("falsy", ["0", "false", "no", "off", ""])
@@ -75,15 +71,8 @@ class TestWorkerPermissionEnforcementEnabled:
         with patch.dict(
             os.environ, {"VNX_ENFORCE_WORKER_PERMISSIONS": falsy}, clear=False
         ):
-            os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
             assert worker_permission_enforcement_enabled() is False
 
-    @pytest.mark.parametrize("skip", ["1", "true", "True", "yes", "on"])
-    def test_worker_enforcement_skip_optout(self, skip):
-        # Explicit per-dispatch opt-out stays a hard off regardless of default.
-        with patch.dict(os.environ, {"VNX_WORKER_ENFORCEMENT_SKIP": skip}, clear=False):
-            os.environ.pop("VNX_ENFORCE_WORKER_PERMISSIONS", None)
-            assert worker_permission_enforcement_enabled() is False
 
 
 # ---------------------------------------------------------------------------

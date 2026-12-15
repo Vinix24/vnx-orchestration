@@ -5,8 +5,7 @@ Dispatch 20260724-worker-scope-enforce-hook. Covers the required 5-case matrix:
   (a) a bash_deny command is blocked
   (b) an out-of-scope file write is blocked
   (c) an in-scope write + an allowed command pass
-  (d) explicit opt-out (VNX_WORKER_ENFORCEMENT_SKIP=1 or a falsy
-      VNX_ENFORCE_WORKER_PERMISSIONS) => guaranteed no-op for all of the above
+  (d) explicit opt-out (a falsy VNX_ENFORCE_WORKER_PERMISSIONS) => guaranteed no-op for all of the above
   (e) a block emits the worker_scope_block audit receipt
 
 Since 15-08 enforcement is OFF by default (the flip was reverted pending a
@@ -77,13 +76,12 @@ def run_hook(
       None  -> leave the flag unset (the 15-08 DEFAULT posture, which is OFF —
                a pure no-op)
       False -> leave the flag unset too; the explicit opt-OUT posture is
-               expressed via extra_env (VNX_WORKER_ENFORCEMENT_SKIP=1 or a
-               falsy VNX_ENFORCE_WORKER_PERMISSIONS), never by "unset".
+               expressed via extra_env (a falsy
+               VNX_ENFORCE_WORKER_PERMISSIONS), never by "unset".
     """
     env = dict(os.environ)
     # Deterministic baseline: the gate flags must never leak in from the shell.
     env.pop("VNX_ENFORCE_WORKER_PERMISSIONS", None)
-    env.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
     env.pop("VNX_WORKER_ROLE", None)
     # Prevent repo-level env vars from steering YAML resolution to the main
     # repo instead of the worktree-local .vnx/worker_permissions.yaml.
@@ -185,8 +183,7 @@ class TestEnforcementMatrix(HookTestCase):
         self.assertEqual(res.stdout.strip(), "", res.stdout)
 
     def test_d_explicit_optout_is_noop(self):
-        """Explicit opt-outs (VNX_WORKER_ENFORCEMENT_SKIP=1 or a falsy
-        VNX_ENFORCE_WORKER_PERMISSIONS) make every case pass untouched."""
+        """The explicit opt-out (a falsy VNX_ENFORCE_WORKER_PERMISSIONS) makes every case pass untouched."""
         payloads = [
             make_payload("Bash", {"command": "git push origin main"}),
             make_payload(
@@ -196,10 +193,7 @@ class TestEnforcementMatrix(HookTestCase):
             ),
             make_payload("Bash", {"command": "pytest -q"}),
         ]
-        for extra in (
-            {"VNX_WORKER_ENFORCEMENT_SKIP": "1"},
-            {"VNX_ENFORCE_WORKER_PERMISSIONS": "0"},
-        ):
+        for extra in ({"VNX_ENFORCE_WORKER_PERMISSIONS": "0"},):
             for payload in payloads:
                 res = run_hook(
                     payload,
@@ -452,8 +446,6 @@ class TestDefaultEnforcement(HookTestCase):
         with patch.dict(os.environ, env, clear=False):
             if "VNX_ENFORCE_WORKER_PERMISSIONS" not in overrides:
                 os.environ.pop("VNX_ENFORCE_WORKER_PERMISSIONS", None)
-            if "VNX_WORKER_ENFORCEMENT_SKIP" not in overrides:
-                os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
             yield
 
     def test_default_off_allows_write_outside_dispatch_paths(self):
@@ -528,7 +520,6 @@ class TestLaneReportPath(HookTestCase):
         if report_path != "UNSET":
             env["VNX_REPORT_PATH"] = report_path
         with patch.dict(os.environ, env, clear=False):
-            os.environ.pop("VNX_WORKER_ENFORCEMENT_SKIP", None)
             if report_path == "UNSET":
                 os.environ.pop("VNX_REPORT_PATH", None)
             return hook.evaluate(payload)[0]

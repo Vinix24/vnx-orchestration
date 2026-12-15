@@ -141,8 +141,8 @@ GLM, DeepSeek) don't share this cap and always run in parallel.
 2026-08-14, headless workers spawn with capabilities scoped to their role
 rather than the old blanket `--dangerously-skip-permissions` posture. Worktree
 isolation bounds the filesystem, not the network, and a blanket-skip worker
-still reaches ambient MCP servers outside the checkout. To opt back into the
-blanket posture for a specific dispatch, set `VNX_WORKER_BLANKET_SKIP=1`.
+still reaches ambient MCP servers outside the checkout. The only way back to the
+blanket posture is the legacy switch `VNX_WORKER_SCOPED=0`.
 
 ---
 

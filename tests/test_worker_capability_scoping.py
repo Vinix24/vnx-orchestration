@@ -9,16 +9,15 @@ bounds the filesystem, not the network, and an MCP server talks to a service
 outside the checkout. A detached worker now spawns scoped by default
 (``--permission-mode acceptEdits`` + empty ambient MCP + role allow-list, while
 remaining a fully functional code worker: Read/Write/Edit/Bash/Glob/Grep +
-git). Blanket skip is the explicit opt-out (``VNX_WORKER_BLANKET_SKIP=1``, or
-falsy ``VNX_WORKER_SCOPED``).
+git). Blanket skip is the explicit opt-out (falsy ``VNX_WORKER_SCOPED``).
 
 Covers:
   1. generate_claude_settings(default_profile) yields the code-worker allow-list
   2. build_claude_scope_args() — empty MCP, acceptEdits, allow/deny lists, no skip flag
   3. SubprocessAdapter.deliver() spawn argv: scoped by default, blanket
-     skip-permissions opt-in via VNX_WORKER_BLANKET_SKIP=1
+     skip-permissions when worker_scoped_enabled() is False (monkeypatch seam)
   4. resolve_worker_profile() fallback for unknown / empty roles
-  5. VNX_WORKER_BLANKET_SKIP=1 / falsy VNX_WORKER_SCOPED opts into the blanket posture
+  5. falsy VNX_WORKER_SCOPED opts into the blanket posture
   6. negative-path: empty profile yields a still-valid scope argv
 
 The tmux lane's detached-spawn tests (scoped by default, no-stall allow-list, build
@@ -321,32 +320,27 @@ class TestDeliverSpawnArgv:
 class TestWorkerScopedEnabled:
     def test_default_on(self, monkeypatch):
         monkeypatch.delenv("VNX_WORKER_SCOPED", raising=False)
-        monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
         assert worker_scoped_enabled() is True
 
     @pytest.mark.parametrize("val", ["0", "false", "no", "off", "OFF", "False"])
     def test_falsey_values_disable(self, monkeypatch, val):
-        monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
         monkeypatch.setenv("VNX_WORKER_SCOPED", val)
         assert worker_scoped_enabled() is False
 
     @pytest.mark.parametrize("val", ["1", "true", "yes", "on"])
     def test_truthy_values_enable(self, monkeypatch, val):
-        monkeypatch.delenv("VNX_WORKER_BLANKET_SKIP", raising=False)
         monkeypatch.setenv("VNX_WORKER_SCOPED", val)
         assert worker_scoped_enabled() is True
 
-    @pytest.mark.parametrize("val", ["1", "true", "yes", "on"])
-    def test_blanket_skip_opt_out_disables(self, monkeypatch, val):
-        monkeypatch.delenv("VNX_WORKER_SCOPED", raising=False)
-        monkeypatch.setenv("VNX_WORKER_BLANKET_SKIP", val)
-        assert worker_scoped_enabled() is False
-
-    def test_blanket_skip_wins_over_scoped_default(self, monkeypatch):
-        # The explicit opt-out beats the now-default scoped posture.
-        monkeypatch.setenv("VNX_WORKER_SCOPED", "1")
-        monkeypatch.setenv("VNX_WORKER_BLANKET_SKIP", "1")
-        assert worker_scoped_enabled() is False
+    def test_seam_off_spawns_blanket(self, monkeypatch):
+        # The seam for the blanket posture is the deciding function, not an env valve.
+        import subprocess_adapter
+        monkeypatch.setattr(subprocess_adapter, "worker_scoped_enabled", lambda: False)
+        monkeypatch.setattr(subprocess_adapter, "worker_permission_enforcement_enabled", lambda: False)
+        with patch("subprocess.Popen", return_value=_make_alive_process()) as mock_popen:
+            SubprocessAdapter().deliver("T1", "dispatch-cap-seam", instruction="do work")
+        cmd = mock_popen.call_args[0][0]
+        assert SKIP_FLAG in cmd and "--allowedTools" not in cmd
 
 
 # ---------------------------------------------------------------------------

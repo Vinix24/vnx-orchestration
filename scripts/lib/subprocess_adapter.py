@@ -135,8 +135,7 @@ def _scope_args_and_profile(role: Optional[str], requires_mcp: bool = False) -> 
     Scoped is the default: acceptEdits, an empty ambient ``--mcp-config`` plus
     ``--strict-mcp-config`` and the ``mcp__*`` deny, and the role's allow/deny
     lists. The blanket ``--dangerously-skip-permissions`` posture is reached
-    only through the explicit ``VNX_WORKER_BLANKET_SKIP=1`` / falsy
-    ``VNX_WORKER_SCOPED`` opt-out, and only while ``worker_permissions`` is
+    only through the explicit falsy ``VNX_WORKER_SCOPED`` opt-out, and only while ``worker_permissions`` is
     importable. ``requires_mcp=True`` omits the force-empty MCP pair and the
     ``mcp__*`` deny so the dispatch keeps its ambient config.
 
@@ -151,7 +150,7 @@ def _scope_args_and_profile(role: Optional[str], requires_mcp: bool = False) -> 
         or build_claude_scope_args is None
     ):
         # worker_permissions import failed. Deliberately ignore
-        # VNX_WORKER_BLANKET_SKIP / VNX_WORKER_SCOPED here: the module that
+        # VNX_WORKER_SCOPED here: the module that
         # owns their semantics is the one that failed, so interpreting them
         # locally is how the fallback drifted open before. Fail closed.
         return _fallback_scope_args(requires_mcp), None

@@ -264,9 +264,8 @@ constraints:
       worker still loaded four mcp__claude-in-chrome__* tool schemas via
       ToolSearch. Closed by an explicit --disallowedTools mcp__* namespace
       deny (worker_permissions.MCP_NAMESPACE_DENY, verified against claude
-      2.1.233), skipped under requires_mcp=True. VNX_WORKER_BLANKET_SKIP=1
-      (or falsy VNX_WORKER_SCOPED) is the explicit per-dispatch opt back into
-      the blanket --dangerously-skip-permissions posture.
+      2.1.233), skipped under requires_mcp=True. A falsy VNX_WORKER_SCOPED
+      is the explicit opt back into the blanket --dangerously-skip-permissions posture.
     enforcement: code_warn
     audit_severity: warn
     override_allowed: true
@@ -289,9 +288,7 @@ constraints:
       is not a code path: it is a gate of ADR-057 (docs/governance/decisions/
       ADR-057-provider-agnostic-permission-policy.md) and needs Vincent's
       explicit decision recorded in track provider-agnostic-permissions.
-      Opt-outs once ON: VNX_WORKER_ENFORCEMENT_SKIP=1 (per-dispatch, same
-      shape as VNX_WORKER_BLANKET_SKIP) or falsy
-      VNX_ENFORCE_WORKER_PERMISSIONS. The binding enforcement lives in
+      Opt-out once ON: a falsy VNX_ENFORCE_WORKER_PERMISSIONS. The binding enforcement lives in
       worker_permissions + pretooluse_worker_scope_enforce.py, not the door
       router; this entry records the posture in the SSOT. The id keeps its
       historical name because the loader keys on that string.

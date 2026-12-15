@@ -53,8 +53,7 @@ worker_permission_enforcement_enabled(); default OFF since 15-08 — the flip wa
 reverted pending a remeasurement of the outside-rate with directory matching
 repaired). While the default is OFF, this hook is a no-op unless the dispatch
 explicitly opts IN with a truthy VNX_ENFORCE_WORKER_PERMISSIONS; an explicit
-opt-out (VNX_WORKER_ENFORCEMENT_SKIP=1 or a falsy
-VNX_ENFORCE_WORKER_PERMISSIONS) also keeps it a pure no-op. Either way every
+opt-out (a falsy VNX_ENFORCE_WORKER_PERMISSIONS) also keeps it a pure no-op. Either way every
 branch below returns ("allow", None) before any matcher runs. This mirrors the
 flag that already gates the coarse launch-time posture — this hook is the
 fine-grained (per-command, per-path glob) layer on top of it.
