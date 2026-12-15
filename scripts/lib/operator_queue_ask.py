@@ -31,7 +31,8 @@ except ImportError:  # vnx-silent-except: imported as scripts.lib.operator_queue
     from scripts.lib.daily_metrics.proposal_ledger import LedgerUnreadable, ledger_path, read_events
 
 BRON = {"promote": 1, "besluit": 2, "vraag": 8}
-FORMS = ("dlv:<id>", "oi:<id>", "track:<id>:<fase>", "config:<sleutel>", "verdict:<id>", "antwoord:<hash>", "pr:<n>", "proposal:<id>")
+FORMS = ("dlv:<id>", "oi:<id>", "track:<id>:<fase>", "config:<sleutel>", "verdict:<id>", "antwoord:<hash>", "pr:<n>", "proposal:<id>",
+         "rulegap:<role>:<class>:<mechanism>")
 _ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _REF = {
     "dlv": re.compile(rf"^dlv:({_ID})$"), "oi": re.compile(rf"^oi:({_ID})$"),
@@ -39,7 +40,9 @@ _REF = {
     "verdict": re.compile(rf"^verdict:({_ID})$"), "antwoord": re.compile(r"^antwoord:([0-9a-f]{12})$"),
     "pr": re.compile(r"^pr:([1-9][0-9]{0,8})$"),
     "proposal": re.compile(r"^proposal:([0-9a-f]{12})\Z"),
+    "rulegap": re.compile(r"^rulegap:([A-Za-z0-9][A-Za-z0-9_-]*):(KC|NSF|NSL|EI|TP|RACE|OTHER):([a-z][a-z0-9_]*)\Z"),
 }
+RULEGAP_ACCEPT, RULEGAP_REJECT = "accept", "reject"  # ADR-107: the whole answer vocabulary of a rulegap point
 OI_ANSWERED = frozenset({"closed", "done", "deferred", "wontfix"})
 MAX_QUOTE = 300
 
@@ -81,8 +84,8 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
         _dlv_refusal(project_id, parts[0], data_root)
     if bron == "promote" and kind != "dlv":
         raise RefRefused("bron promote takes only a dlv:<id> ref")
-    if kind == "proposal" and bron != "besluit":
-        raise RefRefused("a proposal:<id> ref opens only with bron besluit")
+    if kind in ("proposal", "rulegap") and bron != "besluit":
+        raise RefRefused(f"a {kind}:... ref opens only with bron besluit")
     if kind == "pr":
         if bron != "besluit":
             raise RefRefused("a pr:<n> ref opens only with bron besluit")
@@ -138,6 +141,12 @@ def _ask_pr(project_id: str, *, ref: str, ceiling: Any, reason: Any, now: Option
                        now=now, state_dir=state_dir)
     return line
 
+def _rulegap_quote_refusal(ref: str, quote: Any) -> Optional[str]:
+    """ADR-107: a rulegap point is answered with exactly ``accept`` or ``reject``; anything else is refused."""
+    if ref.startswith("rulegap:") and quote not in (RULEGAP_ACCEPT, RULEGAP_REJECT):
+        return f"a rulegap: point is answered with exactly {RULEGAP_ACCEPT} or {RULEGAP_REJECT}"
+    return None
+
 def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_id: str, quote: Any,
                     grant: bool) -> Optional[str]:
     """Why ``answer`` (``--grant`` when ``grant``) is refused on this ledger, or None; run before and under the lock."""
@@ -149,7 +158,8 @@ def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_i
     for failed, why in ((not point, "the point does not exist"), (point.get("state") != "open", "the point is closed"),
                         (any(ln["kind"] == "answer" for ln in mine), "the point is already answered"),
                         (grant and not ref.startswith("pr:"), "--grant needs a pr:<n> point"),
-                        (not ref.startswith(("antwoord:", "pr:", "proposal:")), "only an antwoord:, pr: or proposal: point is answered here; the source decides the others"),
+                        (not ref.startswith(("antwoord:", "pr:", "proposal:", "rulegap:")), "only an antwoord:, pr:, proposal: or rulegap: point is answered here; the source decides the others"),
+                        (bool(_rulegap_quote_refusal(ref, quote)), str(_rulegap_quote_refusal(ref, quote))),
                         (bool(newer), f"revision {max(newer or [0])} of {ref} replaces this point"),
                         (not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_QUOTE, f"the quote is empty or over {MAX_QUOTE} characters"),
                         (grant and not shown, "--grant needs the point presented to the operator on a channel other than cli"),
@@ -367,6 +377,9 @@ def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: O
     try:
         if kind == "proposal":
             return _eval_proposal(src, point["point_id"], parts[0])
+        if kind == "rulegap":  # ADR-107: an answer closes it as beantwoord; accept or reject is read from the answer
+            ts = _answer_ts(project_id, point["point_id"], state_dir)
+            return _OPEN if ts is None else ("closed", "beantwoord", ts, "t0_namens_operator")
         if kind == "antwoord":
             ts = _answer_ts(project_id, point["point_id"], state_dir)
             return _OPEN if ts is None else ("closed", "beantwoord", ts, "t0_namens_operator")
@@ -379,6 +392,38 @@ def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: O
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, oq.QueueRefused, oq.QueueUnreadable, LedgerUnreadable) as exc:  # vnx-silent-except: an unreadable source is an unknown line
         return ("unknown", f"source unreadable ({type(exc).__name__}: {exc})")
     return _OPEN
+
+def _rulegap_closed(lines: List[Dict[str, Any]], pid: str) -> Dict[str, Any]:
+    closed = [ln for ln in lines if ln["kind"] == "closed" and ln["point_id"] == pid]
+    if not closed:
+        raise oq.QueueUnreadable(f"rulegap point {pid} is closed in the state but has no closed line", 0)
+    return closed[0]
+
+def rulegap_status(project_id: str, ref: str, *, state_dir: Optional[Path] = None) -> Optional[Tuple[str, Optional[str]]]:
+    """ADR-107: ``(status, closed_at)`` of the newest point of a ``rulegap:`` ref: ``open``, ``accepted``, ``rejected``
+    or ``expired``; ``closed_at`` is None while open. None when no point exists for the ref. Fails closed: a closed
+    point whose answer is not exactly accept or reject raises QueueUnreadable, never a status."""
+    if parse_ref(ref)[0] != "rulegap":
+        raise RefRefused("rulegap_status takes a rulegap:<role>:<class>:<mechanism> ref")
+    state = oq.read_state(project_id, state_dir=state_dir)
+    if state["status"] != "ok":
+        raise oq.QueueUnreadable(state["reason"], state["line"])
+    mine = sorted((p for p in state["points"].values() if p["bron"] == BRON["besluit"] and p["ref"] == ref),
+                  key=lambda p: p["revisie"])
+    if not mine:
+        return None
+    point = mine[-1]
+    if point["state"] == "open":
+        return "open", None
+    lines = oq.read_lines(project_id, state_dir=state_dir)
+    closed_at = _rulegap_closed(lines, point["point_id"])["ts"]
+    if point["state"] == "vervallen":
+        return "expired", closed_at
+    quotes = [ln["citaat"] for ln in lines if ln["kind"] == "answer" and ln["point_id"] == point["point_id"]]
+    verdict = {RULEGAP_ACCEPT: "accepted", RULEGAP_REJECT: "rejected"}.get(quotes[0]) if quotes and point["state"] == "beantwoord" else None
+    if verdict is None:
+        raise oq.QueueUnreadable(f"rulegap point {point['point_id']}: the close has no accept or reject answer", 0)
+    return verdict, closed_at
 
 def _planning_cli() -> Any:
     """``planning_cli`` is imported here, not at module level: it edits ``sys.path`` and loads the track layer on import."""
