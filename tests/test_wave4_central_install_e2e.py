@@ -493,6 +493,7 @@ def test_shim_traversal_stops_at_git_boundary_full_chain(tmp_path):
 # Case 7: Round-trip upgrade — current symlink switch, project re-pins
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("restore_writable_tmp")
 def test_round_trip_upgrade_current_symlink_switch(tmp_path):
     """Install v1, upgrade to v2, project re-pins — PROJECT_ROOT stays at project."""
     # Phase 1: install v1 with stub inner.

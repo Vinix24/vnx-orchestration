@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("restore_writable_tmp")
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Late import: the module lives in scripts/lib/, not on the default

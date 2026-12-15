@@ -94,6 +94,7 @@ def _verify_driver(target: Path, version=_VERSION) -> str:
 
 
 # ── clone_version writes the marker ──────────────────────────────────────────
+@pytest.mark.usefixtures("restore_writable_tmp")
 def test_clone_version_writes_marker_on_existing_dir(tmp_path):
     # A pre-existing version dir (clone skipped) must still get the marker.
     target = tmp_path / "vnx-system"

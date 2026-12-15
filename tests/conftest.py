@@ -353,6 +353,29 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("filterwarnings", "ignore:VNX data-dir mismatch")
 
 
+def restore_tree_writable(root: Path) -> None:
+    """Give the owner write+exec on ``root`` and everything below it (symlinks untouched).
+
+    A test that makes a tree read-only leaves pytest unable to remove its basetemp.
+    """
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in (".", *dirnames, *filenames):
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                continue
+            mode = os.lstat(path).st_mode
+            extra = 0o300 if os.path.isdir(path) else 0o200
+            if mode & extra != extra:
+                os.chmod(path, mode | extra)
+
+
+@pytest.fixture
+def restore_writable_tmp(tmp_path: Path):
+    """Finalizer: restore write permission under ``tmp_path`` on pass and on failure."""
+    yield tmp_path
+    restore_tree_writable(tmp_path)
+
+
 # ---------------------------------------------------------------------------
 # Future-state / migration module-level isolation (R8.6, PR-0)
 # ---------------------------------------------------------------------------

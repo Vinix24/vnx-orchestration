@@ -117,6 +117,7 @@ vnx_orchestration = [
 # re-enable 31 real inference calls (OI-908 ronde 2; pinned by
 # tests/test_f39_live_guard.py).
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "failed"
 markers = [
     "live: runs real claude -p inference (F39 replay suite). Opt in with -m live.",
     "real_provider_worktree: keeps the real provider-lane git worktree (tests/provider_worktree_support.py)",
