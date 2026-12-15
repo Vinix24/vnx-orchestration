@@ -8,11 +8,13 @@ seed fallback) and would trip on every probe run, forcing a ledger recommit
 for no reason. Wired via `make subsystems-check` and
 `.github/workflows/subsystems-drift.yml`.
 
-Missing/invalid documentation and orphan module pages are blocking.
+Missing/invalid documentation, orphan module pages and register pages without a
+non-empty `## Failure it prevents` section are blocking.
 Exit codes: 0 = columns and docs in sync, 1 = drift detected, 2 = internal error.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -54,6 +56,42 @@ def _module_pages(directory: Path):
             yield path
 
 
+_FAILURE_HEADING = "## Failure it prevents"
+
+
+def _has_failure_section(text: str) -> bool:
+    """True when the failure heading is followed by at least one line of text.
+
+    Headings, HTML comments and fence markers are not text; a heading inside a
+    fenced block is not a heading."""
+    fence = None
+    inside = False
+    for line in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL).splitlines():
+        stripped = line.strip()
+        marker = stripped[:3]
+        if marker in ("```", "~~~") and fence in (None, marker):
+            fence = None if fence else marker
+        elif fence is None and re.match(r"#{1,6}(\s|$)", stripped):
+            if re.match(r"#{1,2}(\s|$)", stripped):
+                inside = stripped == _FAILURE_HEADING
+        elif inside and stripped:
+            return True
+    return False
+
+
+def _check_failure_section(path: Path, repo_root: Path) -> bool:
+    doc = path.relative_to(repo_root).as_posix()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise OSError(f"cannot read {doc}: {exc}") from exc
+    if _has_failure_section(text):
+        return True
+    print(f"MISSING SECTION — {doc}: no `{_FAILURE_HEADING}` heading with text under it",
+          file=sys.stderr)
+    return False
+
+
 def _check_docs(rows: list[dict], repo_root: Path) -> bool:
     reasons = {"docs-bloat": "geschrapt", "test-suite": "geen-module",
                "cross-project-federation": "niet-gebouwd",
@@ -75,6 +113,8 @@ def _check_docs(rows: list[dict], repo_root: Path) -> bool:
             valid = False
         elif not path.is_file():
             print(f"MISSING DOC — {row['subsystem']}: {doc}", file=sys.stderr)
+            valid = False
+        elif path not in referenced and not _check_failure_section(path, repo_root):
             valid = False
         referenced.add(path)
     for page in sorted(_module_pages(repo_root / "docs/modules")):

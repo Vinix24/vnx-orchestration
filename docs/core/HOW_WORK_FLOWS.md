@@ -149,7 +149,7 @@ Each PR gets the seats its risk class demands. A seat is a separate model run on
 - **Who decides**: LLM for the verdict; mechanical for who may be asked and when.
 - **What is checked**: the provider switch, the seat stack for the risk class (`resolve_review_seats`), no second verdict on the same head, the round ledger readable, the PR below the cap, one run at a time.
 - **When it fails**: `verdict_on_head`, `b3_cap`, `round_ledger_unreadable`, `round_history_missing`, `reanchor_origin_uncounted`; an unknown seat name is refused (`ReviewSeatError`).
-- **Where**: `scripts/lib/review_seats.py::resolve_review_seats`, `scripts/lib/gate_request_handler.py::request_reviews`, `scripts/lib/gate_result_parser.py::record_result`, `scripts/lib/review_rounds.py::cap_refusal_text`. Seats and takeover chain: `docs/core/ENFORCEMENT_CHAIN.md`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Review and merge".
+- **Where**: `scripts/lib/review_seats.py::resolve_review_seats`, `scripts/lib/gate_request_handler.py::GateRequestHandlerMixin.request_reviews`, `scripts/lib/gate_result_parser.py::GateResultParserMixin.record_result`, `scripts/lib/review_rounds.py::cap_refusal_text`. Seats and takeover chain: `docs/core/ENFORCEMENT_CHAIN.md`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Review and merge".
 
 ### 13. Rounds and the cap verdict
 
