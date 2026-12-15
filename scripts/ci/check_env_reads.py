@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""CI check: every ``VNX_*`` read in Python goes through the register or names its reason.
+
+Track config-een-oppervlak, PR-9a (plan V2.9, V3.7, V4.3, V4.5). Walks every git-tracked
+``.py`` file outside ``tests/`` and applies five layers:
+
+1. every quoted ``"VNX_*"`` text is a register key, an allowlist name or a listed marker;
+2. calls of the wrapper functions and tables in ``env_read_wrappers.txt``;
+3. mapping reads ``<receiver>.get("VNX_...")``;
+4. a name that is not a literal (f-string, concatenation, parameter) fails unless its
+   ``file:function`` is in ``env_read_dynamic.txt``; a module constant resolves to its value;
+5. ``config_runtime.get*("VNX_X")`` with a literal name that is not a register key fails.
+
+A register key read straight from ``os.environ`` outside the register modules also fails,
+unless it is on the allowlist. List files hold ``<key> <reason>`` per line; a line without a
+reason is an error. An allowlist name that no tracked non-test file mentions is a stale notice.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+CI_DIR = Path(__file__).resolve().parent
+REGISTER_MODULES = frozenset({"scripts/lib/config_registry.py", "scripts/lib/config_runtime.py"})
+_NAME = re.compile(r"VNX_[A-Z][A-Z0-9_]*")
+_CONST = re.compile(r"_?[A-Z][A-Z0-9_]*")
+_OVERRIDE = "VNX_OVERRIDE_"
+_ENVIRON_GET = {"get", "setdefault", "pop"}
+_RUNTIME_GETS = {"get", "get_bool", "get_int", "get_float", "get_with_source"}
+_STALE_SKIP_PREFIXES = ("tests/", "docs/", "claudedocs/", "changelog.d/", "scripts/ci/env_read_")
+
+
+@dataclass(frozen=True)
+class Finding:
+    path: str
+    line: int
+    layer: int
+    name: str
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.path}:{self.line}: layer {self.layer}: {self.name}: {self.message}"
+
+
+@dataclass
+class Config:
+    registry: frozenset
+    allowlist: dict = field(default_factory=dict)
+    markers: dict = field(default_factory=dict)
+    wrappers: dict = field(default_factory=dict)
+    dynamic: dict = field(default_factory=dict)
+
+
+@dataclass
+class Report:
+    findings: list
+    stale: list
+
+
+def load_list(path: Path) -> dict:
+    """Parse ``<key> <reason>`` lines; a missing reason or a missing file is an error."""
+    entries: dict = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, reason = line.partition(" ")
+        if not reason.strip():
+            raise ValueError(f"{path}:{number}: '{key}' has no reason")
+        if key in entries:
+            raise ValueError(f"{path}:{number}: '{key}' is listed twice")
+        entries[key] = reason.strip()
+    return entries
+
+
+def _wrapper_args(entries: dict) -> dict:
+    """``callee`` or ``callee:index`` (the argument that holds the name) to ``{callee: index}``."""
+    out: dict = {}
+    for key in entries:
+        callee, _, index = key.partition(":")
+        out[callee] = int(index) if index else 0
+    return out
+
+
+def load_config(ci_dir: Path = CI_DIR) -> Config:
+    sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+    import config_registry
+
+    return Config(
+        registry=frozenset(config_registry.CONFIG_REGISTRY),
+        allowlist=load_list(ci_dir / "env_read_allowlist.txt"),
+        markers=load_list(ci_dir / "env_read_markers.txt"),
+        wrappers=_wrapper_args(load_list(ci_dir / "env_read_wrappers.txt")),
+        dynamic=load_list(ci_dir / "env_read_dynamic.txt"),
+    )
+
+
+def _is_environ(node: ast.AST, aliases: set) -> bool:
+    if isinstance(node, ast.Attribute) and node.attr == "environ":
+        return isinstance(node.value, ast.Name) and node.value.id == "os"
+    return isinstance(node, ast.Name) and node.id in aliases
+
+
+def _str(node: ast.AST):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _os_aliases(tree: ast.AST) -> tuple:
+    environ, getenv = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                if alias.name == "environ":
+                    environ.add(alias.asname or "environ")
+                if alias.name == "getenv":
+                    getenv.add(alias.asname or "getenv")
+    return environ, getenv
+
+
+def _callee(func: ast.AST) -> str:
+    return func.id if isinstance(func, ast.Name) else ast.unparse(func)
+
+
+def _classify_call(node: ast.Call, environ: set, getenv: set, wrappers: dict):
+    """Return (kind, argument index) for a call that reads a name, else None."""
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr in _ENVIRON_GET and _is_environ(func.value, environ):
+        return "environ", 0
+    if isinstance(func, ast.Attribute) and func.attr == "getenv" and isinstance(func.value, ast.Name) and func.value.id == "os":
+        return "environ", 0
+    if isinstance(func, ast.Name) and func.id in getenv:
+        return "environ", 0
+    name = _callee(func)
+    for key in (name, name.rsplit(".", 1)[-1]):
+        if key in wrappers:
+            return "wrapper", wrappers[key]
+    if isinstance(func, ast.Attribute) and func.attr in _RUNTIME_GETS and ast.unparse(func.value).endswith(("config_runtime", "config_registry")):
+        return "runtime", 0
+    if isinstance(func, ast.Attribute) and func.attr == "get":
+        return "mapping", 0
+    return None
+
+
+def iter_reads(tree: ast.AST, wrappers: dict | None = None):
+    """Yield ``(node, kind, name_expr)`` for every read form of V3.7 and the wrapper calls."""
+    wrappers = wrappers or {}
+    environ, getenv = _os_aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            found = _classify_call(node, environ, getenv, wrappers)
+            if found and len(node.args) > found[1]:
+                yield node, found[0], node.args[found[1]]
+        elif isinstance(node, ast.Subscript) and _is_environ(node.value, environ):
+            yield node, "environ", node.slice
+        elif isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+            if any(_is_environ(c, environ) for c in node.comparators):
+                yield node, "environ", node.left
+
+
+def python_reads(tree: ast.AST, name: str) -> int:
+    """How many reads of the literal ``name`` the read forms of V3.7 contain."""
+    return sum(1 for _, kind, expr in iter_reads(tree) if kind == "environ" and _str(expr) == name)
+
+
+def _constants(tree: ast.AST) -> dict:
+    out: dict = {}
+    for node in tree.body if isinstance(tree, ast.Module) else []:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        value = _str(node.value) if getattr(node, "value", None) is not None else None
+        for target in targets:
+            if isinstance(target, ast.Name) and value is not None and _CONST.fullmatch(target.id):
+                out.setdefault(target.id, set()).add(value)
+    return out
+
+
+def _resolve(expr: ast.AST, consts: dict):
+    """Return the set of literal values ``expr`` stands for, or None when it is not static."""
+    literal = _str(expr)
+    if literal is not None:
+        return {literal}
+    ident = expr.id if isinstance(expr, ast.Name) else expr.attr if isinstance(expr, ast.Attribute) else None
+    if ident and ident in consts:
+        return consts[ident]
+    return None
+
+
+def _enclosing_functions(tree: ast.AST) -> dict:
+    owner: dict = {}
+
+    def visit(node: ast.AST, current: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            name = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else current
+            owner[child] = name
+            visit(child, name)
+
+    visit(tree, "<module>")
+    return owner
+
+
+def _known(name: str, cfg: Config) -> bool:
+    if name in cfg.registry or name in cfg.allowlist or name in cfg.markers:
+        return True
+    return name.startswith(_OVERRIDE) and "VNX_" + name[len(_OVERRIDE):] in cfg.registry
+
+
+def _check_literal(name: str, kind: str, node: ast.AST, rel: str, cfg: Config):
+    line = node.lineno
+    if kind == "runtime":
+        if name not in cfg.registry:
+            yield Finding(rel, line, 5, name, "config_runtime read of a name that is not a register key")
+        return
+    if not _known(name, cfg):
+        layer = {"wrapper": 2, "mapping": 3}.get(kind, 1)
+        yield Finding(rel, line, layer, name, "read of a name that is not in the register or on the allowlist")
+    elif kind == "environ" and name in cfg.registry and name not in cfg.allowlist and rel not in REGISTER_MODULES:
+        yield Finding(rel, line, 1, name, "register key read from the environment; read it through config_runtime")
+
+
+def _check_reads(tree: ast.AST, rel: str, cfg: Config, consts: dict):
+    owners = _enclosing_functions(tree)
+    for node, kind, expr in iter_reads(tree, cfg.wrappers):
+        values = _resolve(expr, consts)
+        if values is None:
+            if kind in ("environ", "wrapper") and rel not in REGISTER_MODULES and f"{rel}:{owners.get(node, '<module>')}" not in cfg.dynamic:
+                yield Finding(rel, node.lineno, 4, ast.unparse(expr)[:60], "unresolved name; list file:function in env_read_dynamic.txt")
+            continue
+        for value in sorted(v for v in values if v.startswith("VNX_")):
+            yield from _check_literal(value, kind, node, rel, cfg)
+
+
+def check_source(source: str, rel: str, cfg: Config, consts: dict | None = None) -> list:
+    tree = ast.parse(source, filename=rel)
+    consts = _constants(tree) if consts is None else consts
+    found = list(_check_reads(tree, rel, cfg, consts))
+    for node in ast.walk(tree):
+        text = _str(node) if isinstance(node, ast.Constant) else None
+        if text and _NAME.fullmatch(text) and not _known(text, cfg):
+            found.append(Finding(rel, node.lineno, 1, text, "quoted name is not a register key, allowlist name or marker"))
+    return sorted(set(found), key=lambda f: (f.path, f.line, f.layer, f.name))
+
+
+def tracked_files(root: Path) -> list:
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
+    return [p for p in out.decode().split("\0") if p]
+
+
+def _global_constants(root: Path, files: list) -> dict:
+    merged: dict = {}
+    for rel in files:
+        if rel.endswith(".py") and not rel.startswith("tests/"):
+            for key, values in _constants(ast.parse((root / rel).read_text(encoding="utf-8"))).items():
+                merged.setdefault(key, set()).update(values)
+    return merged
+
+
+def _mentioned_names(root: Path, files: list) -> set:
+    seen: set = set()
+    for rel in files:
+        if rel.startswith(_STALE_SKIP_PREFIXES):
+            continue
+        try:
+            seen.update(_NAME.findall((root / rel).read_text(encoding="utf-8")))
+        except (UnicodeDecodeError, OSError):
+            continue  # vnx-silent-except: a binary or unreadable file mentions no name; the scan goes on
+    return seen
+
+
+def run(root: Path = ROOT, cfg: Config | None = None, files: list | None = None) -> Report:
+    cfg = cfg or load_config()
+    files = tracked_files(root) if files is None else files
+    consts = _global_constants(root, files)
+    findings: list = []
+    for rel in files:
+        if rel.endswith(".py") and not rel.startswith("tests/"):
+            findings.extend(check_source((root / rel).read_text(encoding="utf-8"), rel, cfg, consts))
+    mentioned = _mentioned_names(root, files)
+    return Report(findings, sorted(n for n in cfg.allowlist if n not in mentioned))
+
+
+def main(argv: list | None = None) -> int:
+    report = run()
+    for item in report.stale:
+        print(f"notice: allowlist name {item} is read by no file any more; remove it")
+    for finding in report.findings:
+        print(finding)
+    print(f"check_env_reads: {len(report.findings)} finding(s), {len(report.stale)} stale allowlist name(s)")
+    return 1 if report.findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

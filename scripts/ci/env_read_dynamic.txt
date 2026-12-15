@@ -1,0 +1,40 @@
+# file:function  reason. The name is composed or handed in by the caller (wrapper parameter, loop variable over an environment copy).
+scripts/backfill_pr_merged_receipts.py:_project_data_dir name handed in by the caller: k
+scripts/ci/profile_a_shard.py:shard_plan composed name: f'GITHUB_{k.upper()}'
+scripts/gate_runner.py:_run_harness_lane_path name handed in by the caller: model_env
+scripts/lib/adapters/__init__.py:resolve_adapter composed name: f'VNX_PROVIDER_{terminal_id}'
+scripts/lib/adapters/_litellm_agentic_runner.py:_validate_provider_key name handed in by the caller: key_env
+scripts/lib/adapters/_litellm_agentic_runner.py:main name handed in by the caller: _PROVIDER_KEY_REQS.get(_provider_prefix(model...
+scripts/lib/adapters/_litellm_runner.py:_validate_provider_key name handed in by the caller: key_env
+scripts/lib/append_receipt_internals/payload.py:_stamp_model_identity name handed in by the caller: env_name
+scripts/lib/append_receipt_internals/session_resolver.py:_rsi_check_env_session name handed in by the caller: env_var
+scripts/lib/claude_gate_lane.py:_lane_env_pins name handed in by the caller: key
+scripts/lib/constraint_enforcer.py:_is_overridden name handed in by the caller: env_key
+scripts/lib/cost_ledger.py:_setting name handed in by the caller: name
+scripts/lib/env_loader.py:load_env name handed in by the caller: key
+scripts/lib/fpc_certification_checks.py:_certify_mixed_execution_cutover name handed in by the caller: var
+scripts/lib/gate_lane_contract.py:gate_model name handed in by the caller: env_name
+scripts/lib/gate_recorder.py:write_skip_rationale name handed in by the caller: env_var
+scripts/lib/gate_result_parser.py:_classify_unavailable name handed in by the caller: env_var
+scripts/lib/git_target_guard.py:is_dispatch_context name handed in by the caller: var
+scripts/lib/governance_enforcer.py:check name handed in by the caller: override_key
+scripts/lib/governed_lane.py:_gate_cli name handed in by the caller: model_env
+scripts/lib/headless_adapter.py:gate_stall_threshold name handed in by the caller: env_var
+scripts/lib/headless_adapter.py:gate_timeout name handed in by the caller: env_var
+scripts/lib/plan_gate_panel.py:_seat_env_pins name handed in by the caller: key
+scripts/lib/provider_dispatch.py:_dispatch_litellm name handed in by the caller: required_key
+scripts/lib/provider_spawns/claude_spawn.py:_env_seconds name handed in by the caller: name
+scripts/lib/provider_spawns/claude_spawn.py:_received_env_value name handed in by the caller: name
+scripts/lib/provider_switch.py:decide name handed in by the caller: env_key
+scripts/lib/provider_switch.py:write_refusals name handed in by the caller: name
+scripts/lib/providers/provider_registry.py:resolve_codex_model name handed in by the caller: name
+scripts/lib/runtime_facade.py:get_adapter name handed in by the caller: env_key
+scripts/lib/terminal_lane.py:is_headless_terminal composed name: f'VNX_ADAPTER_{terminal_id}'
+scripts/lib/vnx_paths.py:ensure_env name handed in by the caller: key
+scripts/lib/worker_permissions.py:_resolve_agents_dir name handed in by the caller: env_var
+scripts/lib/worker_permissions.py:_resolve_permissions_yaml name handed in by the caller: env_var
+scripts/review_calibration_run.py:_pinned_environ name handed in by the caller: k
+scripts/routing_preflight.py:resolve_terminal_model name handed in by the caller: env_key
+scripts/routing_preflight.py:resolve_terminal_provider name handed in by the caller: env_key
+vnx_cli/commands/migrate.py:_refuse_ambient_tenant name handed in by the caller: key
+vnx_cli/commands/update.py:_cutover_max_behind_commits name handed in by the caller: override_key

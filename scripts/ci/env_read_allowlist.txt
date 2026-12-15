@@ -1,0 +1,187 @@
+# One name per line: <name> <reason>. A name that no tracked file mentions any more is a stale notice.
+# INV-1 intern: path plumbing
+VNX_BIN intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_CANONICAL_ROOT intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_DATA_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_DATA_DIR_EXPLICIT intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_DATA_HOME intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_DB_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_DISPATCH_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_EXECUTABLE intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_HEADLESS_REPORTS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_HOME intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_HOME_ROOT intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_INTELLIGENCE_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_LOCKS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_LOGS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_PIDS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_PROJECT_ROOT intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_PYTHON intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_REPORTS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_SKILLS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_SOCKETS_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+VNX_STATE_DIR intern: path plumbing (set by bin/vnx, vnx_paths and the plists)
+# INV-1 intern: identity plumbing
+VNX_PROJECT_ID intern: identity plumbing
+# INV-1 intern: child plumbing
+VNX_CHUNK_TIMEOUT intern: child plumbing (the parent sets it for the process it starts)
+VNX_CLI_RECORDED intern: child plumbing (the parent sets it for the process it starts)
+VNX_CURRENT_DISPATCH_ID intern: child plumbing (the parent sets it for the process it starts)
+VNX_CURRENT_MODEL intern: child plumbing (the parent sets it for the process it starts)
+VNX_CURRENT_PROVIDER intern: child plumbing (the parent sets it for the process it starts)
+VNX_CURRENT_TERMINAL intern: child plumbing (the parent sets it for the process it starts)
+VNX_DISPATCH_ID intern: child plumbing (the parent sets it for the process it starts)
+VNX_DISPATCH_PATHS intern: child plumbing (the parent sets it for the process it starts)
+VNX_NO_REPO_MAP intern: child plumbing (the parent sets it for the process it starts)
+VNX_PARENT_DISPATCH intern: child plumbing (the parent sets it for the process it starts)
+VNX_PR_ID intern: child plumbing (the parent sets it for the process it starts)
+VNX_ROUTE_STRATEGY intern: child plumbing (the parent sets it for the process it starts)
+VNX_T0_ROTATE_DELIVERY_POLL intern: child plumbing (the parent sets it for the process it starts)
+VNX_T0_ROTATE_DELIVERY_TIMEOUT intern: child plumbing (the parent sets it for the process it starts)
+VNX_TASK_CLASS intern: child plumbing (the parent sets it for the process it starts)
+VNX_TIER_FROM intern: child plumbing (the parent sets it for the process it starts)
+VNX_TIER_TO intern: child plumbing (the parent sets it for the process it starts)
+VNX_TOTAL_DEADLINE intern: child plumbing (the parent sets it for the process it starts)
+VNX_WORKER_ROLE intern: child plumbing (the parent sets it for the process it starts)
+VNX_WORKER_SCOPED intern: child plumbing (the parent sets it for the process it starts)
+VNX_WORK_REF intern: child plumbing (the parent sets it for the process it starts)
+# INV-1 intern: child plumbing for the bench
+VNX_CODEX_MODEL intern: child plumbing for the bench harness
+VNX_KIMI_MODEL intern: child plumbing for the bench harness
+VNX_LITELLM_MODEL intern: child plumbing for the bench harness
+# INV-1 intern: bench plumbing
+VNX_BENCH_CLAUDE_DEADLINE intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_CLAUDE_HEADLESS intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_EQUAL_CONTEXT intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_PRESERVE_WORKTREE intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_REQUIRE_ISOLATION intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_SEED_MATERIALIZE intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_WORKTREE_BASE_REF intern: bench plumbing (set by the bench lane adapter)
+VNX_BENCH_WORKTREE_ROOT intern: bench plumbing (set by the bench lane adapter)
+VNX_LITELLM_AGENTIC intern: bench plumbing (set by the bench lane adapter)
+VNX_SHARED_PREPARE intern: bench plumbing (set by the bench lane adapter)
+VNX_UNIFIED_ENVELOPE intern: bench plumbing (set by the bench lane adapter)
+# INV-1 intern: CI test seam
+VNX_HEADLESS_CLI intern: CI test seam
+# INV-1 intern: secrets
+VNX_GLM_PROXY_KEY intern: secret, never a register value
+VNX_SMTP_PASS intern: secret, never a register value
+# INV-2 intern: operator bypass, one window (V4.4)
+VNX_LEARNING_LOOP_APPROVED intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_B3 intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_B3_REASON intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_CLAUDE_HEADLESS intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_GLM_VIA_HARNESS_ONLY intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_PAID_LANE_DAILY_BUDGET intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_PHANTOM_GUARD intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_PLAN_GATE intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_PLAN_GATE_REASON intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_SIDEDOOR intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_SIDEDOOR_REASON intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_STASH_BUILD_LANE intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_WORKER_CLAUDE intern: operator bypass for one window, a boolean the operator sets per run
+VNX_OVERRIDE_WORKER_CLAUDE_REASON intern: operator bypass for one window, a boolean the operator sets per run
+# INV-2 intern: identity and hook plumbing
+VNX_AGENT_ID intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_DISPATCH_TMPDIR intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_HOOK_PINNED_PYTHON intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_HOOK_SCOPE intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_INSTRUCTION intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_NO_ADR_INJECT intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_OPERATOR_ID intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_ORCHESTRATOR_ID intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_PERMISSION_POLICY_DIGEST intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_PIN_REEXECED intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_REPORT_IN_WORKTREE intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_REPORT_PATH intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_SLOT_LEASE intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_STATE_REBUILD_TRIGGER intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_T0_ROTATION_RECEIPTS_FILE intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_T0_ROTATION_STATE_DIR intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_TERMINAL intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_TERMINAL_ID intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_TMUX_SIGNAL_DIR intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_WORKER_DISPATCH_ID intern: identity or hook plumbing set by the launcher or the hook runner
+VNX_WORKER_STATE_DIR intern: identity or hook plumbing set by the launcher or the hook runner
+# INV-2 intern: secrets and file locations
+VNX_APP_PRIVATE_KEY intern: secret or credential file location, never a register value
+VNX_APP_PRIVATE_KEY_PATH intern: secret or credential file location, never a register value
+VNX_GLOBAL_CONFIG_FILE intern: secret or credential file location, never a register value
+VNX_PRIVATE_NAMES_FILE intern: secret or credential file location, never a register value
+VNX_PROVIDER_ENV_FILE intern: secret or credential file location, never a register value
+VNX_PROVIDER_SWITCH_FILE intern: secret or credential file location, never a register value
+# INV-2 intern: CI and test seams
+VNX_CI_XDIST intern: CI or test seam
+VNX_DAILY_METRICS_LAUNCHCTL intern: CI or test seam
+VNX_FORGE_ALLOW_TEST_POST intern: CI or test seam
+VNX_LAUNCHD_GUARD_TEMP_ROOTS intern: CI or test seam
+VNX_PRE_PUSH_ONLY intern: CI or test seam
+VNX_PRE_PUSH_STEP_TIMEOUT intern: CI or test seam
+VNX_PRIVATE_NAMES_FORK_PR intern: CI or test seam
+VNX_SIGNED_DELEGATION intern: CI or test seam
+VNX_TEST_LAUNCHCTL_SHIM intern: CI or test seam
+# Pending decision Q-A: the way back of the door
+VNX_DISPATCH_LEGACY Q-A (V4.3): the way back of the door, its own delivery outside this track
+VNX_SINGLE_ENTRY_DISPATCH Q-A (V4.3): the way back of the door, its own delivery outside this track
+# Pending decision Q-L: learning loop
+VNX_LEARNING_LOOP_PERSIST Q-L (V4.3): the dormant learning loop, expires with release 2.1
+VNX_LEARNING_LOOP_QUEUE Q-L (V4.3): the dormant learning loop, expires with release 2.1
+# Pending decision Q1
+VNX_CANONICAL_LEASE_ACTIVE Q1 (INV-1): is the runtime-core rollback still supported; decides the rollback cluster (N4)
+# Pending decision Q2
+VNX_GEMINI_MAX_PROMPT_BYTES Q2 (INV-1): is Vertex routing a lane an outside user should have
+# Pending decision Q3: shadow to enforced
+VNX_CONSTRAINTS_STRICT Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
+VNX_CONTRACT_VALIDATE Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
+VNX_INJECTION_RECONSTRUCT_STRICT Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
+VNX_MIGRATE_STRICT_FK Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
+# Pending decision Q4
+VNX_WORKER_BLANKET_SKIP Q4 (INV-1): per-dispatch opt-out of worker permission enforcement; keep as a dispatch-spec field or delete
+VNX_WORKER_ENFORCEMENT_SKIP Q4 (INV-1): per-dispatch opt-out of worker permission enforcement; keep as a dispatch-spec field or delete
+# Open delivery PR-Q78b
+VNX_HEADLESS_ENABLED PR-Q78b: dormant cutover flag, deleted (V4.3 Q8: delete, not redirect)
+VNX_HEADLESS_ROUTING PR-Q78b: dormant cutover flag, deleted (V4.3 Q8: delete, not redirect)
+VNX_MIXED_EXECUTION PR-Q78b: dormant cutover flag, deleted (V4.3 Q8: delete, not redirect)
+VNX_UNIFIED_ENVELOPE_LANES PR-Q78b: dormant cutover flag, deleted (V4.3 Q8: delete, not redirect)
+# Open delivery PR-Q4
+VNX_GIT_TARGET_GUARD PR-Q4: escape hatch of the git target guard, deleted
+# Open delivery N2 (V4.2)
+VNX_AUTO_ROUTE N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_COST_LEDGER_LOCK_WAIT_SEC N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_COST_LEDGER_REPLAY_BATCH N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_COST_LEDGER_REPLAY_BUDGET_SEC N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_COST_LEDGER_TICK_TIMEOUT_SEC N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_DECISION_FAST_PATH N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_DECISION_JUDGE_ENABLED N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_DECISION_JUDGE_SHADOW N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_ROUTER_DECISION_LOG_DISABLE N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_ROUTING_POLICY_ENABLED N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+VNX_SMART_ROUTER_DISABLE N2 (V4.2): dormant flag of the router or the decision path, or a receipt-classifier constant; deleted
+# Open delivery N3 (V4.2)
+VNX_CI_GATE_STALL_THRESHOLD N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CI_GATE_TIMEOUT N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CLAUDE_GATE_MODEL N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CLAUDE_GITHUB_GATE_TIMEOUT N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CLAUDE_GITHUB_STALL_THRESHOLD N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CODEX_DEFAULT_MODEL N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CODEX_GATE_TIMEOUT N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_CODEX_HEADLESS_MODEL N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_DEEPSEEK_GATE_MODEL N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_GLM_GATE_MODEL N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_KIMI_GATE_MODEL N3 (V4.2): gate timeout, gate model or codex default model; deleted
+VNX_KIMI_GATE_TIMEOUT N3 (V4.2): gate timeout, gate model or codex default model; deleted
+# Open delivery INV-1 schrappen
+VNX_CLAUDE_GITHUB_REVIEW_COMMENT INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
+VNX_CLAUDE_GITHUB_REVIEW_ENABLED INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
+VNX_CLAUDE_GITHUB_REVIEW_TRIGGER INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
+VNX_CODEX_FLAT_COST_USD INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
+VNX_CODEX_HEADLESS_ENABLED INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
+VNX_GEMINI_REVIEW_ENABLED INV-1 verdict schrappen: the reader is deleted by a delivery of this track that has not merged
+# Register key read from the environment
+VNX_CODEX_REVIEW_EFFORT register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_CUTOVER_MAX_BEHIND_COMMITS register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_RECEIPT_CLASSIFIER_MODE register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_RECEIPT_CLASSIFIER_PROVIDER register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_REVIEW_PYTHON register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_TAGGER_PROVIDER register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_WORKTREE_ROOT register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track

@@ -1,0 +1,219 @@
+"""The env-read check (config-een-oppervlak PR-9a): five layers, every V3.7 read form, and the real tree.
+
+Fixture tests build a small source string and run ``check_source`` against a hand-made
+``Config``. The last group runs the check over the real tree: it fails on any finding.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+
+import check_env_reads as chk  # imported after the path insert
+
+CFG = chk.Config(
+    registry=frozenset({"VNX_REG"}),
+    allowlist={"VNX_ALLOWED": "reason"},
+    markers={"VNX_PREFIX_": "prefix"},
+    wrappers={"wrap": 0, "table": 2},
+    dynamic={"a.py:composed": "reason"},
+)
+
+
+def findings(source: str, cfg: chk.Config = CFG, rel: str = "a.py", consts: dict | None = None):
+    return chk.check_source(source, rel, cfg, consts)
+
+
+def layers(source: str, **kw):
+    return [(f.layer, f.name) for f in findings(source, **kw)]
+
+
+READ_FORMS = [
+    'import os\nos.environ.get("{n}")',
+    'import os\nos.environ["{n}"]',
+    'import os\nos.getenv("{n}", "0")',
+    'import os\nos.environ.setdefault("{n}", "1")',
+    'import os\nos.environ.pop("{n}", None)',
+    'import os\n"{n}" in os.environ',
+    'import os\n"{n}" not in os.environ',
+    'from os import environ\nenviron.get("{n}")',
+    'from os import environ\nenviron["{n}"]',
+    'from os import environ as e\ne.get("{n}")',
+    'from os import getenv\ngetenv("{n}")',
+    'from os import getenv as g\ng("{n}")',
+]
+
+
+@pytest.mark.parametrize("form", READ_FORMS)
+def test_every_read_form_is_caught_for_an_unknown_name(form):
+    assert (1, "VNX_UNKNOWN") in layers(form.format(n="VNX_UNKNOWN"))
+
+
+@pytest.mark.parametrize("form", READ_FORMS)
+def test_allowlisted_name_passes_in_every_read_form(form):
+    assert findings(form.format(n="VNX_ALLOWED")) == []
+
+
+@pytest.mark.parametrize("form", READ_FORMS)
+def test_register_key_read_from_the_environment_fails_outside_the_register_modules(form):
+    found = findings(form.format(n="VNX_REG"))
+    assert [f.layer for f in found] == [1] and "config_runtime" in found[0].message
+    assert findings(form.format(n="VNX_REG"), rel="scripts/lib/config_runtime.py") == []
+
+
+def test_register_key_on_the_allowlist_may_still_be_read_from_the_environment():
+    cfg = chk.Config(registry=frozenset({"VNX_REG"}), allowlist={"VNX_REG": "open delivery"})
+    assert findings('import os\nos.environ.get("VNX_REG")', cfg) == []
+
+
+def test_layer_1_quoted_names():
+    assert layers('X = {"VNX_UNKNOWN": 1}') == [(1, "VNX_UNKNOWN")]
+    assert findings('X = ("VNX_REG", "VNX_ALLOWED", "VNX_PREFIX_")') == []
+    assert findings('X = "VNX_OVERRIDE_REG"') == []
+    assert layers('X = "VNX_OVERRIDE_NOT_A_KEY"') == [(1, "VNX_OVERRIDE_NOT_A_KEY")]
+    assert findings('"""VNX_UNKNOWN in a docstring with prose"""\nmsg = "VNX_UNKNOWN is not set"') == []
+
+
+def test_layer_2_wrapper_calls_and_tables():
+    assert set(layers('wrap("VNX_UNKNOWN")')) == {(1, "VNX_UNKNOWN"), (2, "VNX_UNKNOWN")}
+    assert (2, "VNX_UNKNOWN") in layers('table(1, 2, "VNX_UNKNOWN")')
+    assert findings('wrap("VNX_ALLOWED")\ntable(1, 2, "VNX_REG")') == []
+    assert findings('mod.wrap("VNX_ALLOWED")') == []
+    assert (2, "VNX_UNKNOWN") in layers('mod.wrap("VNX_UNKNOWN")')
+
+
+def test_layer_3_mapping_reads():
+    assert (3, "VNX_UNKNOWN") in layers('env.get("VNX_UNKNOWN")')
+    assert (3, "VNX_UNKNOWN") in layers('self._env.get("VNX_UNKNOWN", "")')
+    assert findings('env.get("VNX_ALLOWED")\nenv.get("VNX_REG")') == []
+    assert findings('d.get("other")') == []
+
+
+@pytest.mark.parametrize("expr", ["name", 'f"VNX_{tid}_X"', '"VNX_" + tid', "mod.attr", "name.upper()"])
+def test_layer_4_unresolved_names_fail(expr):
+    found = findings(f"import os\ndef reader(name, tid, mod):\n    return os.environ.get({expr})")
+    assert [f.layer for f in found] == [4]
+    wrapped = findings(f"def reader(name, tid, mod):\n    return wrap({expr})")
+    assert [f.layer for f in wrapped] == [4]
+
+
+def test_layer_4_unresolved_name_passes_only_when_file_and_function_are_listed():
+    source = "import os\ndef composed(name):\n    return os.environ.get(name)\ndef other(name):\n    return os.environ.get(name)"
+    found = findings(source)
+    assert [(f.layer, f.line) for f in found] == [(4, 5)]
+    assert findings(source, rel="b.py") != []
+    assert [f.line for f in findings(source, rel="b.py")] == [3, 5]
+
+
+def test_layer_4_subscript_and_membership_with_a_variable_fail():
+    assert [f.layer for f in findings("import os\ndef f(k):\n    return os.environ[k]")] == [4]
+    assert [f.layer for f in findings("import os\ndef f(k):\n    return k in os.environ")] == [4]
+
+
+def test_layer_4_module_constants_resolve_to_their_value():
+    known = 'import os\nENV = "VNX_ALLOWED"\ndef f():\n    return os.environ.get(ENV)'
+    assert findings(known) == []
+    unknown = 'import os\nENV = "VNX_UNKNOWN"\ndef f():\n    return os.environ.get(ENV)'
+    assert sorted(layers(unknown)) == [(1, "VNX_UNKNOWN"), (1, "VNX_UNKNOWN")]
+    assert findings('import os\n_ENV = "HOME"\ndef f():\n    return os.environ.get(_ENV)') == []
+    elsewhere = 'import os\ndef f():\n    return os.environ.get(mod.ENV)'
+    assert layers(elsewhere, consts={"ENV": {"VNX_UNKNOWN"}}) == [(1, "VNX_UNKNOWN")]
+    assert [f.layer for f in findings(elsewhere, consts={})] == [4]
+
+
+def test_layer_5_config_runtime_needs_a_registered_literal():
+    assert set(layers('config_runtime.get("VNX_UNKNOWN")')) == {(1, "VNX_UNKNOWN"), (5, "VNX_UNKNOWN")}
+    assert (5, "VNX_ALLOWED") in layers('config_runtime.get_bool("VNX_ALLOWED")')
+    assert findings('config_runtime.get("VNX_REG")\nconfig_runtime.get_bool("VNX_REG", False)') == []
+    assert (5, "VNX_UNKNOWN") in layers('config_runtime.get_with_source("VNX_UNKNOWN")')
+
+
+def test_a_file_that_does_not_parse_is_an_error_not_a_pass():
+    with pytest.raises(SyntaxError):
+        findings("def broken(:\n")
+
+
+def test_list_files_fail_closed(tmp_path):
+    good = tmp_path / "good.txt"
+    good.write_text("# comment\n\nVNX_A why\nVNX_B  more words here \n", encoding="utf-8")
+    assert chk.load_list(good) == {"VNX_A": "why", "VNX_B": "more words here"}
+    no_reason = tmp_path / "no_reason.txt"
+    no_reason.write_text("VNX_A\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no reason"):
+        chk.load_list(no_reason)
+    twice = tmp_path / "twice.txt"
+    twice.write_text("VNX_A one\nVNX_A two\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="twice"):
+        chk.load_list(twice)
+    with pytest.raises(FileNotFoundError):
+        chk.load_list(tmp_path / "missing.txt")
+    assert chk._wrapper_args({"wrap": "r", "table:2": "r"}) == {"wrap": 0, "table": 2}
+    with pytest.raises(ValueError):
+        chk._wrapper_args({"table:x": "r"})
+
+
+def make_tree(tmp_path: Path, files: dict) -> list:
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    return sorted(files)
+
+
+def test_a_stale_allowlist_entry_is_reported_and_does_not_fail(tmp_path):
+    files = make_tree(tmp_path, {
+        "src/a.py": 'import os\nos.environ.get("VNX_ALLOWED")\n',
+        "tests/t.py": "VNX_STALE_A = 1\n",
+        "docs/d.md": "VNX_STALE_B is described here\n",
+        "run.sh": 'echo "$VNX_BASH_ONLY"\n',
+    })
+    cfg = chk.Config(registry=frozenset(), allowlist={
+        "VNX_ALLOWED": "r", "VNX_STALE_A": "r", "VNX_STALE_B": "r", "VNX_BASH_ONLY": "r", "VNX_GONE": "r"})
+    report = chk.run(tmp_path, cfg, files)
+    assert report.findings == []
+    assert report.stale == ["VNX_GONE", "VNX_STALE_A", "VNX_STALE_B"]
+
+
+def test_run_scans_tracked_python_outside_tests_and_reports_findings(tmp_path):
+    files = make_tree(tmp_path, {
+        "src/a.py": 'import os\nos.environ.get("VNX_UNKNOWN")\n',
+        "tests/test_a.py": 'import os\nos.environ.get("VNX_UNKNOWN_IN_TEST")\n',
+        "notes.txt": "VNX_UNKNOWN_IN_TEXT\n",
+    })
+    report = chk.run(tmp_path, chk.Config(registry=frozenset()), files)
+    assert {f.name for f in report.findings} == {"VNX_UNKNOWN"}
+    assert all(f.path == "src/a.py" for f in report.findings)
+
+
+def test_constants_resolve_across_files(tmp_path):
+    files = make_tree(tmp_path, {
+        "a.py": 'ENV_NAME = "VNX_ALLOWED"\n',
+        "b.py": "import os\nfrom a import ENV_NAME\nos.environ.get(ENV_NAME)\n",
+    })
+    assert chk.run(tmp_path, CFG, files).findings == []
+
+
+def test_main_exit_code_follows_the_findings(monkeypatch, capsys):
+    monkeypatch.setattr(chk, "run", lambda: chk.Report([chk.Finding("a.py", 1, 1, "VNX_X", "bad")], ["VNX_OLD"]))
+    assert chk.main() == 1
+    out = capsys.readouterr().out
+    assert "a.py:1: layer 1: VNX_X: bad" in out and "notice: allowlist name VNX_OLD" in out
+    monkeypatch.setattr(chk, "run", lambda: chk.Report([], ["VNX_OLD"]))
+    assert chk.main() == 0
+
+
+def test_the_real_list_files_are_well_formed():
+    cfg = chk.load_config()
+    for entries in (cfg.allowlist, cfg.markers):
+        assert all(chk._NAME.fullmatch(name) for name in entries)
+    assert not set(cfg.allowlist) & set(cfg.markers)
+    assert all(":" in key for key in cfg.dynamic)
+    assert "_env_seconds" in cfg.wrappers
+
+
+def test_the_real_tree_has_no_unregistered_unreasoned_env_read():
+    report = chk.run()
+    assert report.findings == [], "\n".join(str(f) for f in report.findings)
