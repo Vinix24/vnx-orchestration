@@ -520,6 +520,7 @@ class TestPanelsAreUnchanged:
         assert dispatcher("glm-harness", "glm-5.2", "review this plan", "plan-gate-oi2066-1") == "ok"
 
         expected = dict(os.environ)
+        expected.pop("PYTEST_DEBUG_TEMPROOT", None)  # SV-7: the seat child drops the caller's pytest temp root
         expected["VNX_DATA_DIR"] = str(plan_gate_panel._resolve_data_dir(str(tmp_path)))
         expected["VNX_DATA_DIR_EXPLICIT"] = "1"
         assert seen[0]["env"] == expected
