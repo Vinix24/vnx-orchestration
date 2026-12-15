@@ -287,7 +287,8 @@ Commands:
   init-db            Initialize quality intelligence database from schema
   bootstrap-skills   Create/link ./\.claude/skills from shipped dist skills
   role sync          Refresh ./\.claude/terminals/T0/role-orchestrator.md (canonical
-                     fleet-identical role) from the installed VNX; project CLAUDE.md untouched
+                     fleet-identical role) from the installed VNX and the project-rules
+                     block in the root AGENTS.md; project CLAUDE.md untouched
   pre-push-check     Run what CI would run on the touched files (compile, lint, ratchet,
                      targeted tests); a project plugs in .vnx/config.yml pre_push_command
                      (exit 0 green, 1 red, 2 usage)
@@ -1871,7 +1872,13 @@ cmd_role_sync() {
   done
   rm -f "$playbook_snippet"
 
+  # Root AGENTS.md: the project rules from the root CLAUDE.md, for providers that
+  # read AGENTS.md. A refusal fails the command after the T0 files are handled.
+  local rules_rc=0
+  _role_sync_project_rules "$target_root" "$apply" || rules_rc=$?
+
   if [ "$apply" -eq 0 ]; then
+    [ "$rules_rc" -eq 0 ] || return "$rules_rc"
     log "[role-sync] dry-run (default). Re-run with --apply to update (a backup is made first)."
     return 0
   fi
@@ -1909,7 +1916,21 @@ cmd_role_sync() {
   else
     log "[role-sync] no changes (already current)"
   fi
+  if [ "$rules_rc" -ne 0 ]; then
+    err "[role-sync] root AGENTS.md was not synced (see above)"; return "$rules_rc"
+  fi
   log "[role-sync] done. Verify a T0 launch loads it: bash scripts/commands/t0_role_audit.sh"
+}
+
+# _role_sync_project_rules ROOT APPLY — the PROJECT-RULES block in the root AGENTS.md.
+_role_sync_project_rules() {
+  if [ ! -e "$1/CLAUDE.md" ] && [ ! -L "$1/CLAUDE.md" ]; then
+    log "[role-sync] NOTE: no root CLAUDE.md in $1; no PROJECT-RULES block rendered"
+    return 0
+  fi
+  local args=(--project-root "$1")
+  [ "$2" -eq 0 ] || args+=(--apply)
+  "$VNX_PYTHON" "$VNX_HOME/scripts/lib/project_rules_block.py" "${args[@]}"
 }
 
 # cmd_role — 'vnx role <sub>' dispatcher (same convention as cmd_skills).

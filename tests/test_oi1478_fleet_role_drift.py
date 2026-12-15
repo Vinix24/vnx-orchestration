@@ -25,6 +25,8 @@ Everything runs against tmp_path — never the registry, never the real repos.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -35,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
 
 import fleet_role_drift as frd
+import project_rules_block
 
 CANON = """# T0 - VNX Master Orchestrator
 
@@ -87,6 +90,10 @@ def _make_repo(
     if settings is not None:
         (root / ".claude").mkdir(parents=True, exist_ok=True)
         (root / ".claude" / "settings.json").write_text(settings, encoding="utf-8")
+    # A synced root AGENTS.md, so the project-rules axis is current unless a test breaks it.
+    (root / "CLAUDE.md").write_text("# Fixture project rules\n", encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):  # keep capsys clean for the CLI-output tests
+        assert project_rules_block.sync(root, apply=True) == 0
     return root
 
 
