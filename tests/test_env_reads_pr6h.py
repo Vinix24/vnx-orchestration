@@ -186,6 +186,26 @@ def test_unresolvable_python_store_stays_restrictive(store, monkeypatch, caplog)
     assert "project_config_error" in caplog.text
 
 
+@pytest.fixture(scope="module")
+def scripts_copy(tmp_path_factory):
+    """One copy of bin/, scripts/ and hooks/ shared by every bash-fallback case."""
+    base = tmp_path_factory.mktemp("pr6h_install")
+    for directory in ("bin", "scripts", "hooks"):
+        shutil.copytree(ROOT / directory, base / directory, ignore=shutil.ignore_patterns("__pycache__"))
+    return base
+
+
+def _restore_after_test(request, validator):
+    """The copy is shared, so a case that rewrites or moves the validator puts it back."""
+    real = validator.resolve()
+    original = real.read_bytes()
+
+    def restore():
+        real.with_suffix(".absent").unlink(missing_ok=True)
+        real.write_bytes(original)
+    request.addfinalizer(restore)
+
+
 @pytest.mark.parametrize("script", ["ci_trace_token_check.sh", "commands/install_git_hooks.sh"])
 @pytest.mark.parametrize("mode", ["env", "error", "missing", "store_error", "unresolvable",
                                  "row1", "row0", "override1", "override0", "global1", "global0",
@@ -194,7 +214,7 @@ def test_unresolvable_python_store_stays_restrictive(store, monkeypatch, caplog)
                                  "python_missing", "python_missing_legacy",
                                  "missing_legacy", "error_legacy", "unresolvable_legacy",
                                  "bad_legacy_empty", "bad_legacy_null", "bad_legacy_malformed", "bad_legacy_unknown"])
-def test_bash_config_and_fallback(store, tmp_path, monkeypatch, script, mode):
+def test_bash_config_and_fallback(request, store, scripts_copy, tmp_path, monkeypatch, script, mode):
     consumer = tmp_path / "consumer"
     subprocess.run(["git", "init", "-q", "-b", "main", str(consumer)], check=True)
     message = ("feat: PR-9" if "legacy" in mode else "feat: no token")
@@ -207,7 +227,8 @@ def test_bash_config_and_fallback(store, tmp_path, monkeypatch, script, mode):
                        cwd=consumer, check=True, capture_output=True)
     home = consumer / ".claude/vnx-system"
     for directory in ("bin", "scripts", "hooks"):
-        shutil.copytree(ROOT / directory, home / directory, ignore=shutil.ignore_patterns("__pycache__"))
+        (home / directory).parent.mkdir(parents=True, exist_ok=True)
+        (home / directory).symlink_to(scripts_copy / directory, target_is_directory=True)
     assert not (home / ".git").exists() and not (consumer / "bin/vnx").exists()
     (tmp_path / "state").mkdir()
     for key, value in {"VNX_HOME": home, "VNX_PROJECT_ROOT": consumer, "VNX_DATA_DIR": tmp_path,
@@ -234,6 +255,8 @@ def test_bash_config_and_fallback(store, tmp_path, monkeypatch, script, mode):
     if mode == "unresolvable":
         monkeypatch.delenv("VNX_PROJECT_ID")
     validator = home / "scripts/lib/trace_token_validator.py"
+    if mode in ("validator_error", "missing", "validator_missing"):
+        _restore_after_test(request, validator)
     if mode == "validator_error":
         validator.write_bytes(b"\xff")
     if mode in ("missing", "validator_missing"):
