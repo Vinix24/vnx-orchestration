@@ -1,0 +1,1 @@
+- `vnx role sync` renders the project rules from a repo's root `CLAUDE.md` into a marked `PROJECT-RULES` block in its root `AGENTS.md` (in-repo `@` imports inlined, imports outside the repo never read, secret hits refused), and `vnx role drift` counts a project as behind while that block is not current.

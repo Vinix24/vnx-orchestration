@@ -20,7 +20,10 @@ tool that reads only one of them reports a green fleet that is not green:
    ``<!-- VNX:BEGIN T0-ROLE -->`` block in AGENTS.md (Codex) and GEMINI.md
    (Gemini/Kimi). Those two are gitignored, locally-generated artefacts, so
    their ABSENCE is reported as a coverage warning and their DRIFT as
-   drift — a fresh checkout has neither and is not thereby behind.
+   drift — a fresh checkout has neither and is not thereby behind. Also
+   covers the generated ``PROJECT-RULES`` block in the ROOT AGENTS.md
+   (``scripts/lib/project_rules_block.py``): ``current``, ``stale``,
+   ``missing`` or ``refused``, and anything but ``current`` is behind.
 
 2. **REACH** — does any session actually LOAD that file? Claude Code finds
    ``.claude/terminals/T0/role-orchestrator.md`` only through an
@@ -103,6 +106,7 @@ for _p in (_HERE / "lib", _HERE):
 
 import t0_playbook
 import playbook_loading_evidence
+import project_rules_block
 
 ROLE_MARKER_BEGIN = "<!-- VNX:BEGIN T0-ROLE -->"
 ROLE_MARKER_END = "<!-- VNX:END T0-ROLE -->"
@@ -385,9 +389,15 @@ def _measure_budget(project_root: Path, t0_dir: Path) -> Dict[str, Any]:
     }
 
 
+def _render_project_rules(rules: Dict[str, str]) -> str:
+    detail = "" if rules["status"] == CURRENT else f": {rules['reason']}"
+    return f"           content  {'root AGENTS.md':20s} {rules['status']}{detail}"
+
+
 def measure_project(project_root: Path, canon: str, *, is_canon_source: bool = False) -> Dict[str, Any]:
-    """All four axes for one repo."""
+    """All axes for one repo."""
     t0_dir = project_root / T0_REL
+    rules = project_rules_block.measure(project_root)
     surfaces: Dict[str, Any] = {}
 
     surfaces[ROLE_BASENAME] = _drift(canon, _read(t0_dir / ROLE_BASENAME))
@@ -427,15 +437,19 @@ def measure_project(project_root: Path, canon: str, *, is_canon_source: bool = F
         "path": str(project_root),
         "t0_dir_exists": t0_dir.is_dir(),
         "is_canon_source": is_canon_source,
-        "content": {"ok": not drifted and not role_absent, "surfaces": surfaces},
+        "content": {
+            "ok": not drifted and not role_absent and rules["status"] == CURRENT,
+            "surfaces": surfaces,
+            "project_rules": rules,
+        },
         "reach": reach,
         "startup": startup,
         "playbook": playbook,
         "budget": _measure_budget(project_root, t0_dir),
         "warnings": warnings,
         "behind": (
-            bool(drifted) or role_absent or not reach["ok"] or not startup["ok"]
-            or _playbook_behind(playbook)
+            bool(drifted) or role_absent or rules["status"] != CURRENT
+            or not reach["ok"] or not startup["ok"] or _playbook_behind(playbook)
         ),
     }
 
@@ -533,6 +547,7 @@ def render_text(report: Dict[str, Any]) -> str:
                 out.append(f"           content  {surface:20s} {s['status'].upper()}{extra}")
                 for ln in s["sample"]:
                     out.append(f"                      | {ln}")
+        out.append(_render_project_rules(p["content"]["project_rules"]))
         for w in p["warnings"]:
             out.append(f"           warn     {w}")
         out.append(f"           reach    {'ok' if p['reach']['ok'] else 'BROKEN'}: {p['reach']['reason']}")
