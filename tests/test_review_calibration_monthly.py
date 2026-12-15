@@ -72,6 +72,47 @@ def test_changed_prompt_digest_is_not_comparable(env):
     assert "gate_prompt_digest_differs" in report(env)
 
 
+def test_prompts_swapped_between_cases_are_not_comparable(env):
+    def month(m, a, c):
+        return [rec(m, "A1", n, prompt=a) for n in (1, 2)] + [rec(m, "C1", n, prompt=c) for n in (1, 2)]
+    seed(env, month("2026-11", "p1", "p2") + month("2026-12", "p2", "p1"))
+    cmp = json.loads(report(env, "--json"))["comparison"]["2026-12"]["stub"]
+    assert cmp == {"comparable": False, "reasons": ["gate_prompt_digest_differs"]}
+
+
+@pytest.mark.parametrize("prompt", [None, "absent"])
+def test_prompt_digest_missing_in_both_months_is_not_comparable(env, prompt):
+    rows = full("2026-11", prompt=prompt) + full("2026-12", prompt=prompt)
+    if prompt == "absent":
+        for row in rows:
+            del row["gate_prompt_digest"]
+    seed(env, rows)
+    cmp = json.loads(report(env, "--json"))["comparison"]["2026-12"]["stub"]
+    assert cmp == {"comparable": False, "reasons": ["gate_prompt_digest_differs"]}
+
+
+def hold(env, case="A1", repeat=1, seat="stub-held", month="2026-12"):
+    claims = env / "state" / "review_calibration" / "claims"
+    claims.mkdir(exist_ok=True)
+    (claims / f"{month}.{case}.{seat}.r{repeat}.{DIGEST}").write_text("")
+
+
+def test_seat_with_only_held_claims_is_in_the_record(env):
+    seed(env, full("2026-12"))
+    hold(env)
+    hold(env, "C1", 2)
+    seat = json.loads(report(env, "--json"))["months"]["2026-12"]["stub-held"]
+    assert seat["counts"] == {"completed": 0, "failed": 0, "unknown": 2, "refused": 0}
+    assert seat["items"] == {"A1 r1": "held_unknown", "C1 r2": "held_unknown"}
+    assert (seat["planned"], seat["pending"]) == (4, ["A1 r2", "C1 r1"])
+
+
+def test_month_with_only_held_claims_is_in_the_record(env):
+    seed(env, full("2026-11"))
+    hold(env)
+    assert json.loads(report(env, "--json"))["months"]["2026-12"]["stub-held"]["counts"]["unknown"] == 1
+
+
 def test_seat_under_80_percent_is_not_comparable(env):
     seed(env, full("2026-11") + full("2026-12")[:2] + [rec("2026-12", "C1", 1, outcome="timeout")])
     out = report(env)
@@ -135,6 +176,17 @@ def test_deliver_incomplete_month_lists_pending_and_resume(env):
     opened = [l for l in lines if l["kind"] == "opened"][0]
     assert "incomplete" in opened["vraag"]
     assert "pending: stub:C1 r2" in opened["kopieerblok"] and "run-set --seat stub --repeats 2" in opened["kopieerblok"]
+
+
+def test_deliver_names_a_seat_with_only_held_claims_as_incomplete(env):
+    seed(env, full("2026-12"))
+    hold(env)
+    proc, _, lines = delivered(env)
+    assert proc.returncode == 0, proc.stderr
+    opened = [l for l in lines if l["kind"] == "opened"][0]
+    assert "2026-12 incomplete" in opened["vraag"]
+    assert "stub-held completed=0 failed=0 unknown=1" in opened["kopieerblok"]
+    assert "stub-held:A1 r2" in opened["kopieerblok"]
 
 
 def test_deliver_refuses_an_unknown_month_and_writes_nothing(env):

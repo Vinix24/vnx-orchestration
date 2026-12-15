@@ -66,15 +66,29 @@ def held_unknown(state_dir: Path) -> list:
     return [n.split(".") for n in sorted(names) if rcr.claim_state(claims / n)[0] == "held_unknown"]
 
 
+def empty_seat() -> dict:
+    return {"counts": dict.fromkeys(("completed", "failed", "unknown", "refused"), 0), "items": {},
+            "tokens": 0, "duration_seconds": 0.0, "digests": set(), "prompts": set()}
+
+
+def add_held(out: dict, held: list) -> None:
+    """Count each held claim without a run entry as unknown; a seat or month known only from claims is created."""
+    for month, case, seat_name, repeat, digest in (p for p in held if len(p) == 5):
+        seat = out.setdefault(month, {}).setdefault(seat_name, empty_seat())
+        item = (case, int(repeat[1:]) if repeat[1:].isdigit() else None)
+        if item not in seat["items"]:
+            seat["counts"]["unknown"] += 1
+            seat["items"][item] = "held_unknown"
+            seat["digests"].add(digest)
+
+
 def month_seats(runs: list, scored: list, held: list, datasets: dict, repeats: int, cal: dict) -> dict:
     """month -> seat -> figures, items, plus month-level identity."""
     out = {}
     for rec in runs:
         if rec.get("event") == "claim_released" or not isinstance(rec.get("month"), str):
             continue
-        seat = out.setdefault(rec["month"], {}).setdefault(str(rec.get("seat")), {
-            "counts": dict.fromkeys(("completed", "failed", "unknown", "refused"), 0), "items": {},
-            "tokens": 0, "duration_seconds": 0.0, "digests": set(), "prompts": set()})
+        seat = out.setdefault(rec["month"], {}).setdefault(str(rec.get("seat")), empty_seat())
         kind = outcome_class(rec.get("outcome"))
         seat["counts"][kind] += 1
         seat["items"][(str(rec.get("case_id")), rec.get("repeat"))] = rec.get("outcome") or "unknown"
@@ -82,11 +96,7 @@ def month_seats(runs: list, scored: list, held: list, datasets: dict, repeats: i
         seat["duration_seconds"] += rec["duration_seconds"] if type(rec.get("duration_seconds")) in (int, float) else 0
         seat["digests"].add(str(rec.get("dataset_digest")))
         seat["prompts"].add(str(rec.get("gate_prompt_digest")))
-    for month, case, seat_name, repeat, digest in (p[:5] for p in held if len(p) == 5):
-        seat = out.get(month, {}).get(seat_name)
-        if seat and (case, int(repeat[1:]) if repeat[1:].isdigit() else None) not in seat["items"]:
-            seat["counts"]["unknown"] += 1
-            seat["items"][(case, int(repeat[1:]) if repeat[1:].isdigit() else None)] = "held_unknown"
+    add_held(out, held)
     for month, seats in out.items():
         for name, seat in seats.items():
             seat.update(figures(scored, month, name))
@@ -117,6 +127,13 @@ def cohort_sum(scored: list, month: str, seat: str, cohort: set, key: str) -> in
                and (r["case_id"], r["repeat"]) in cohort)
 
 
+def same_identity(key: str, new, old) -> bool:
+    """A digest is like for like only as one recorded value on each side ("None" is a missing field)."""
+    if key == "scorer_versions":
+        return new == old
+    return new == old and len(new) == 1 and "None" not in new
+
+
 def compare(prev: dict, cur: dict, scored: list, minimum: float) -> dict:
     """Per seat of ``cur``: not comparable with reasons, or deltas on the intersection of completed items."""
     out = {}
@@ -127,7 +144,7 @@ def compare(prev: dict, cur: dict, scored: list, minimum: float) -> dict:
         else:
             for label, key in (("dataset_digest", "digests"), ("gate_prompt_digest", "prompts"),
                                ("scorer_version", "scorer_versions")):
-                if seat[key] != old[key] or (key == "digests" and len(seat[key]) != 1):
+                if not same_identity(key, seat[key], old[key]):
                     reasons.append(f"{label}_differs")
             for tag, side in (("current", seat), ("previous", old)):
                 done = side["counts"]["completed"]
