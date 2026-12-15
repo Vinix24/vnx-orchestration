@@ -93,12 +93,11 @@ def _add_dispatch_worktree(local: Path, dispatch_id: str) -> Path:
 def dispatch_env(monkeypatch):
     """Simulate a dispatch worker context: the env vars the lanes export.
 
-    Explicitly re-enables the guard (conftest sets VNX_GIT_TARGET_GUARD=0 for
-    the suite) so these tests exercise the real refusal.
+    Setting the dispatch id arms the guard (conftest removes it for the suite,
+    which is not a dispatch), so these tests exercise the real refusal.
     """
     monkeypatch.setenv("VNX_CURRENT_DISPATCH_ID", "20260804-test-checkout-vastzetten")
     monkeypatch.setenv("VNX_DISPATCH_ID", "20260804-test-checkout-vastzetten")
-    monkeypatch.setenv("VNX_GIT_TARGET_GUARD", "1")
     return "20260804-test-checkout-vastzetten"
 
 
@@ -107,7 +106,6 @@ def clean_dispatch_env(monkeypatch):
     """Ensure no dispatch-context env vars leak into a test."""
     monkeypatch.delenv("VNX_CURRENT_DISPATCH_ID", raising=False)
     monkeypatch.delenv("VNX_DISPATCH_ID", raising=False)
-    monkeypatch.delenv("VNX_GIT_TARGET_GUARD", raising=False)
 
 
 # ---------------------------------------------------------------------------
@@ -178,8 +176,7 @@ def test_guard_git_target_passes_main_checkout_outside_dispatch_context(tmp_path
 
 def test_guard_git_target_accepts_explicit_dispatch_id(tmp_path, monkeypatch):
     local = _init_git_repo(tmp_path)
-    # Explicit dispatch_id + guard re-enabled (no ambient dispatch env needed).
-    monkeypatch.setenv("VNX_GIT_TARGET_GUARD", "1")
+    # Explicit dispatch_id arms the guard (no ambient dispatch env needed).
     with pytest.raises(DispatchTargetsMainCheckoutError):
         guard_git_target(local, dispatch_id="20260804-test-checkout-vastzetten")
 

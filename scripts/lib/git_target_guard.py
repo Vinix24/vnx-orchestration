@@ -30,11 +30,10 @@ never triggers ``DispatchTargetsMainCheckoutError``. Only a path that provably
 resolves to the MAIN checkout of a git repo, while a dispatch context is
 active, refuses.
 
-``VNX_GIT_TARGET_GUARD=0`` (or ``off``/``false``/``no``) disables the guard for
-the current process. The test suite sets this so tmp repos (which are
-structurally main checkouts of their own repo) are not refused when a dispatch
-worker runs the suite; the guard's own tests re-enable it explicitly. A real
-dispatch lane never sets the toggle, so the guard stays armed there.
+No env name switches the guard off: it is armed exactly when a dispatch
+context is active and the target resolves to the main checkout. The test
+suite is not a dispatch; ``tests/conftest.py`` removes the dispatch id from
+its environment at import, so its tmp repos are never refused.
 """
 
 from __future__ import annotations
@@ -67,19 +66,6 @@ def is_dispatch_context() -> bool:
     """
     return any(
         (os.environ.get(var) or "").strip() for var in _DISPATCH_ID_ENV_VARS
-    )
-
-
-def guard_enabled() -> bool:
-    """False when ``VNX_GIT_TARGET_GUARD`` explicitly disables the guard.
-
-    The guard functions consult this in addition to ``is_dispatch_context``.
-    The test suite sets ``VNX_GIT_TARGET_GUARD=0`` so isolated tmp repos (which
-    are structurally main checkouts of their own repo) are not refused when the
-    suite runs inside a dispatch worker; the guard's own tests set it back to 1.
-    """
-    return (os.environ.get("VNX_GIT_TARGET_GUARD", "") or "").strip().lower() not in (
-        "0", "off", "false", "no",
     )
 
 
@@ -126,7 +112,7 @@ def guard_git_target(path: "str | Path", *, dispatch_id: "str | None" = None) ->
     resolved = Path(path).resolve()
     active_id = dispatch_id or (os.environ.get("VNX_CURRENT_DISPATCH_ID") or "").strip() \
         or (os.environ.get("VNX_DISPATCH_ID") or "").strip()
-    if not active_id or not guard_enabled():
+    if not active_id:
         return resolved
     if resolves_to_main_checkout(resolved):
         raise DispatchTargetsMainCheckoutError(
@@ -150,7 +136,7 @@ def guard_git_cwd(cwd: "str | Path | None" = None, *, dispatch_id: "str | None" 
     if cwd is None:
         active_id = dispatch_id or (os.environ.get("VNX_CURRENT_DISPATCH_ID") or "").strip() \
             or (os.environ.get("VNX_DISPATCH_ID") or "").strip()
-        if active_id and guard_enabled():
+        if active_id:
             raise DispatchTargetsMainCheckoutError(
                 f"dispatch {active_id!r}: git call has no explicit cwd — it would "
                 "inherit the main checkout as its target. Pass the dispatch "
