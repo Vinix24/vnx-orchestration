@@ -74,3 +74,5 @@ The existing backlog of 13 done-but-plan-gateless tracks is **not** retroactivel
 ## Amendment 2026-12-12
 
 2026-12-12: one read round clears the gate on PASS or REVISE, BLOCK holds it, and the plan-gate tiebreaker is removed (operator decision B-20261212-b0205cce).
+
+2026-12-12: a track is architecture only with a named design question, set by hand; the rules that raised a track by path, variant or refactor are removed, and a writing `01_code_generation` dispatch (the declared class, else the one the door derives from the instruction) needs a track (operator decisions B-20261212-b0205cce and B-20261212-ae65fd5f).

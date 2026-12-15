@@ -38,9 +38,10 @@ under `required` and warns with the same code under `advisory` (the default unti
 | architecture track without `OI-PLAN` and without a resolved record (the door seeds `OI-PLAN` in every mode, but only after this check, in its bookkeeping on a fire, so the first dispatch still gets the code) | `plan_gate_blocker_missing` |
 | tracks DB unreadable | `plan_gate_evidence_unreadable` |
 | `track_open_items` or `resolved_at` missing (a light track only warns) | `plan_gate_evidence_unsupported` |
-| build dispatch without `track_id` whose paths give architecture (`plan_scope.dispatch_rule`) | `plan_gate_track_unlinked` |
+| writing `01_code_generation` dispatch without `track_id` ("new functionality needs a track"); a `no-track:<reason>` tag lets it through | `plan_gate_track_unlinked` |
 | `VNX_OVERRIDE_PLAN_GATE=1` without `VNX_OVERRIDE_PLAN_GATE_REASON` | `plan_gate_override_no_reason` |
 
+The door reads the stored scope only; a path or task class never makes a track architecture.
 A `light` track is never refused; a track with a resolved `OI-PLAN` (PASS, REVISE or attest)
 passes. `VNX_OVERRIDE_PLAN_GATE=1` counts only with a non-empty `VNX_OVERRIDE_PLAN_GATE_REASON`; it
 then waives the refusal and records the code and the reason (`override_reason`) in `waived_guarantees`.

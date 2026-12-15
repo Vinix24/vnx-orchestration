@@ -33,11 +33,12 @@ def sd(tmp_path):
     return _bootstrap(tmp_path / "data" / "state")
 
 
-def _spec(track_id, paths=(SCHEMA_PATH,)):
+def _spec(track_id, paths=(SCHEMA_PATH,), task_class=None, tags=()):
     return DispatchSpec(
         schema_version=1, project_id=PID, dispatch_id="d-p3", staging_id="s1",
         instruction_file=Path("/fake"), role="backend-developer", target_slot="T1", gate="codex_gate",
         dispatch_paths=tuple(DispatchPath(PurePosixPath(p)) for p in paths), track_id=track_id,
+        task_class=task_class, tags=tags,
     )
 
 
@@ -111,18 +112,6 @@ def test_rule4_unreadable_config_reads_as_required_with_a_logged_warning(sd, mon
 
 
 @pytest.mark.parametrize("mode", ["required", "advisory"])
-def test_rule5_unlinked_heavy_dispatch_is_refused(sd, monkeypatch, mode):
-    verdict = _check(sd, None, mode, monkeypatch=monkeypatch)
-    _assert(verdict, "plan_gate_track_unlinked", SEVERITY[mode])
-    assert "link it to a track" in verdict.message and SCHEMA_PATH in verdict.message
-
-
-@pytest.mark.parametrize("mode", ["required", "advisory"])
-def test_rule5_unlinked_light_dispatch_passes_as_today(sd, monkeypatch, mode):
-    _assert(_check(sd, None, mode, paths=(LIGHT_PATH,), monkeypatch=monkeypatch), "track_unlinked", "warn")
-
-
-@pytest.mark.parametrize("mode", ["required", "advisory"])
 def test_rule6_override_without_reason_does_not_count(sd, monkeypatch, mode):
     _make_track(sd, "t", {"plan_scope": "architecture"}, seed=True)
     monkeypatch.setenv("VNX_OVERRIDE_PLAN_GATE", "1")
@@ -151,28 +140,9 @@ def test_light_track_is_never_refused(sd, monkeypatch, seed):
     assert _check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch) is None
 
 
-@pytest.mark.parametrize("mode", ["required", "advisory"])
-def test_light_track_with_open_blocker_and_architecture_dispatch_meets_the_gate(sd, monkeypatch, mode):
-    """The dispatch's own paths promote the track (``_door_track_bookkeeping``), so the gate judges architecture."""
-    _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
-    _assert(_check(sd, "t", mode, monkeypatch=monkeypatch), "plan-gate-unresolved", SEVERITY[mode])
-
-
 def test_light_track_with_open_blocker_and_light_dispatch_still_passes(sd, monkeypatch):
     _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
     assert _check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch) is None
-
-
-def test_failed_classification_counts_as_architecture(sd, monkeypatch):
-    import plan_scope
-
-    def boom(*a, **k):
-        raise RuntimeError("classifier down")
-
-    monkeypatch.setattr(plan_scope, "dispatch_rule", boom)
-    _make_track(sd, "t", {"plan_scope": "light"}, seed=True)
-    _assert(_check(sd, "t", "required", paths=(LIGHT_PATH,), monkeypatch=monkeypatch),
-            "plan-gate-unresolved", "blocking")
 
 
 def _status(sd, track_id):

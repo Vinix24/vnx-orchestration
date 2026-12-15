@@ -14,11 +14,10 @@ its new path). The base is the PR's ``baseRefName`` (:func:`base_ref_for`),
 never a default: against ``main`` a PR for ``release`` that carries merge
 logic already on ``main`` reads as a doc change. Every
 path is classified by ``smart_router.plan_scope_path_category``, the table that
-makes a track architecture work; every category it names (outside-repo,
+gives a plan its second seat; every category it names (outside-repo,
 schema, security, gate-merge, store-resolution) is ``high``. There is no second
 path list: two lists drift. A dispatch spec with ``irreversible: true`` is
-``high`` too, because data loss is not a path property (as in
-``plan_scope.dispatch_rule``). Anything else is ``medium``: "no high-risk
+``high`` too, because data loss is not a path property. Anything else is ``medium``: "no high-risk
 path". The diff never derives ``low`` or ``critical``.
 
 **The caller only raises it (B1, B7).** A caller's class (``--risk-class``) is

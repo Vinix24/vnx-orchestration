@@ -502,19 +502,12 @@ _ADDED_GATE_MERGE = [
 
 
 @pytest.mark.parametrize("path", _ADDED_GATE_MERGE)
-def test_every_added_gate_or_merge_path_is_gate_merge_and_raises_the_track(path):
-    import plan_scope
-
+def test_every_added_gate_or_merge_path_is_gate_merge(path):
     assert smart_router.plan_scope_path_category(path) == "gate-merge"
-    assert plan_scope.dispatch_rule([path]) == f"gate-merge path {path}"
 
 
-def test_a_base_schema_is_schema_and_raises_the_track():
-    import plan_scope
-
-    assert plan_scope.dispatch_rule(["schemas/runtime_coordination_v10.sql"]) == (
-        "schema path schemas/runtime_coordination_v10.sql"
-    )
+def test_a_base_schema_is_schema():
+    assert smart_router.plan_scope_path_category("schemas/runtime_coordination_v10.sql") == "schema"
 
 
 @pytest.mark.parametrize("path", [

@@ -921,6 +921,9 @@ def _register_objective_verbs(subs: argparse.Action) -> None:
     _register_objective_set_verbs(subs)
 
 
+_PLAN_QUESTION_HELP = "REQUIRED with architecture: the open design question, in one sentence"
+
+
 def _register_objective_add(subs: argparse.Action) -> None:
     """`add`: an ad-hoc objective/track, born with its plan scope (P1)."""
     p_add = subs.add_parser("add", help="add an ad-hoc objective/track (no ROADMAP edit)")
@@ -941,6 +944,7 @@ def _register_objective_add(subs: argparse.Action) -> None:
         help="REQUIRED for a new track: architecture (OI-PLAN-<track> is seeded, the "
              "plan-gate runs) or light (no plan-gate)",
     )
+    p_add.add_argument("--plan-question", default=None, dest="plan_question", help=_PLAN_QUESTION_HELP)
 
 
 def _register_objective_queue_verb(subs: argparse.Action) -> None:
@@ -991,7 +995,7 @@ def _register_objective_set_verbs(subs: argparse.Action) -> None:
 
     p_plan_scope = subs.add_parser(
         "set-plan-scope",
-        help="set a track's plan_scope by hand (the only way down to light); --reason required",
+        help="set a track's plan_scope by hand; --reason required, and --plan-question for architecture",
     )
     _common_horizon_args(p_plan_scope)
     p_plan_scope.add_argument("track_id", metavar="TRACK_ID")
@@ -1000,6 +1004,7 @@ def _register_objective_set_verbs(subs: argparse.Action) -> None:
         help="architecture or light",
     )
     p_plan_scope.add_argument("--reason", default="", help="REQUIRED: why the scope changes")
+    p_plan_scope.add_argument("--plan-question", default=None, dest="plan_question", help=_PLAN_QUESTION_HELP)
 
     p_set_goal = subs.add_parser(
         "set-goal",
@@ -1339,7 +1344,6 @@ def _register_horizon_subparser(subparsers: argparse.Action) -> None:
     horizon_subs = horizon_parser.add_subparsers(dest="horizon_verb", metavar="VERB")
     _register_objective_verbs(horizon_subs)
     _register_objective_queue_verb(horizon_subs)
-    _register_objective_plan_scope_verb(horizon_subs)
 
     dlv_parser = horizon_subs.add_parser(
         "deliverable", help="deliverable plane (proposed dispatches)"
@@ -1357,20 +1361,6 @@ def _register_horizon_subparser(subparsers: argparse.Action) -> None:
     _register_plan_gate_sign_verb(pg_subs)
 
 
-def _register_objective_plan_scope_verb(subs: argparse.Action) -> None:
-    """`plan-scope review`: clean up open OI-PLAN; flags mirror planning_cli's parser."""
-    p_review = subs.add_parser(
-        "plan-scope",
-        help="clean up open OI-PLAN: review proposes a scope per track, confirm needs --approval-id",
-    ).add_subparsers(dest="scope_action", metavar="ACTION", required=True).add_parser(
-        "review", help="list tracks with an open OI-PLAN and the proposed scope (read-only)",
-    )
-    _common_horizon_args(p_review)
-    p_review.add_argument("--confirm", default="", help="comma-separated tracks whose proposal to store")
-    p_review.add_argument("--confirm-all", action="store_true", help="confirm every track the review prints")
-    p_review.add_argument("--approval-id", default="", help="REQUIRED with --confirm/--confirm-all")
-
-
 def _register_objective_subparser(subparsers: argparse.Action) -> None:
     """Backward-compat alias: `vnx objective <verb>` — same verbs/handlers as
     `vnx horizon <verb>` (bin/vnx parity)."""
@@ -1381,7 +1371,6 @@ def _register_objective_subparser(subparsers: argparse.Action) -> None:
     objective_subs = objective_parser.add_subparsers(dest="objective_verb", metavar="VERB")
     _register_objective_verbs(objective_subs)
     _register_objective_queue_verb(objective_subs)
-    _register_objective_plan_scope_verb(objective_subs)
 
 
 def _register_deliverable_subparser(subparsers: argparse.Action) -> None:
