@@ -17,7 +17,7 @@ from .models import (
 )
 from .parser import SessionParser
 from .detector import HeuristicDetector
-from .deep_analyzer import DeepAnalyzer
+from .deep_analyzer import DeepAnalyzer, REASON_NO_ELIGIBLE_LANE
 
 # Deferral marker for a restricted session skipped because the run's --deep-budget was used up.
 DEFER_BUDGET = "budget"
@@ -371,7 +371,8 @@ class ConversationAnalyzer:
         log("INFO", f"Found {len(sessions)} unanalyzed sessions")
 
         # Inform the deep analyzer of the backlog size for the billing guard.
-        self.deep.set_session_backlog(len(sessions))
+        stored_no_lane = 0 if dry_run else self._stored_no_lane_backlog()
+        self.deep.set_session_backlog(len(sessions) + stored_no_lane)
 
         deep_remaining = deep_budget
         session_rows: List[dict] = []
@@ -419,8 +420,21 @@ class ConversationAnalyzer:
         stats.deep_restricted_deferred = self.deep.deep_restricted_deferred
         stats.deep_no_lane_deferred = self.deep.deep_no_lane_deferred
 
+    def _stored_no_lane_backlog(self) -> int:
+        """Stored no-lane deferrals this run can replay: they count against the Claude cost brake."""
+        projects_dir = _get_claude_projects_dir()
+        if getattr(self, "conn", None) is None or not projects_dir.exists():
+            return 0
+        rows = self.conn.execute(
+            "SELECT session_id FROM session_analytics "
+            "WHERE project_id = ? AND deep_deferred_reason = ? AND deep_analysis_json IS NULL",
+            (self._resolve_project_id(), REASON_NO_ELIGIBLE_LANE),
+        ).fetchall()
+        return sum(self._stored_transcript(projects_dir, row["session_id"]) is not None
+                   for row in rows)
+
     def _process_restricted_backlog(self, stats: RunStats, deep_remaining: int) -> int:
-        """Spend the restricted Claude budget on stored sessions that still lack a deep result.
+        """Spend the run's Claude budget on stored sessions that still lack a deep result.
 
         Candidates are rows of this store (ADR-007: filtered on project_id) carrying a
         deferral marker and no deep result, newest first, whose transcript still exists and
@@ -428,16 +442,17 @@ class ConversationAnalyzer:
         session routed to Claude by its transcript or summary text is replayed too. A legacy row has no
         marker, so no night silently backfills history.
 
-        Every Claude call made here decrements ``deep_remaining`` (the run's ``--deep-budget``);
+        Every Claude call made here, open or restricted, decrements ``deep_remaining`` (the run's
+        ``--deep-budget``);
         the restricted Claude cap stays a separate, additional limit. Returns the budget left.
         """
-        if getattr(self, "conn", None) is None or not self.deep.restricted_budget_left():
+        if getattr(self, "conn", None) is None:
             return deep_remaining
         projects_dir = _get_claude_projects_dir()
         if not projects_dir.exists():
             return deep_remaining
         rows = self.conn.execute(
-            "SELECT session_id FROM session_analytics "
+            "SELECT session_id, deep_deferred_reason FROM session_analytics "
             "WHERE project_id = ? AND deep_deferred_reason IS NOT NULL "
             "AND deep_analysis_json IS NULL "
             "ORDER BY session_date DESC, id DESC",
@@ -445,8 +460,8 @@ class ConversationAnalyzer:
         ).fetchall()
 
         for row in rows:
-            if deep_remaining <= 0 or not self.deep.restricted_budget_left():
-                break
+            if not self.deep.replay_may_call_claude(row["deep_deferred_reason"], deep_remaining):
+                continue
             jsonl_path = self._stored_transcript(projects_dir, row["session_id"])
             if jsonl_path is None:
                 continue
@@ -457,12 +472,12 @@ class ConversationAnalyzer:
                 if not self.deep.should_deep_analyze(metrics, flags):
                     continue
                 origin = self._classify_origin(metrics)
-                log("ANALYZE", f"Deferred restricted session {metrics.session_id[:8]}...: "
+                log("ANALYZE", f"Deferred session {metrics.session_id[:8]}...: "
                                f"deep analysing on Claude")
-                calls_before = self.deep.restricted_claude_calls
+                calls_before = self.deep.claude_calls
                 deep_result = self.deep.analyze_session(jsonl_path, metrics, flags,
                                                         origin=origin)
-                deep_remaining -= self.deep.restricted_claude_calls - calls_before
+                deep_remaining -= self.deep.claude_calls - calls_before
                 if not deep_result:
                     if self.deep.last_status in DEFERRED_STATUSES:
                         self._store_deferral(metrics.session_id, self.deep.last_defer_reason)

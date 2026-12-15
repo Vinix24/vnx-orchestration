@@ -6,6 +6,7 @@ patched ``/api/tags`` answer. Nothing starts a real provider.
 """
 
 import json
+import sqlite3
 import subprocess
 from unittest.mock import MagicMock, patch
 
@@ -168,3 +169,86 @@ def test_claude_only_and_deepseek_never_defer_for_no_lane(auto_world, monkeypatc
     with patch.object(da_module.subprocess, "run", _claude_broken()):
         stats = _run(auto_world)
     assert stats.deep_no_lane_deferred == 0 and stats.deep_failures == 3
+
+
+def _defer_all(world, monkeypatch):
+    """First run with the cost brake at 0: every open session is stored as a no-lane deferral."""
+    monkeypatch.setattr(da_module, "AUTO_CLAUSE_MAX_SESSIONS", 0)
+    with patch.object(da_module.subprocess, "run", _claude_ok()) as run:
+        _run(world)
+    run.assert_not_called()
+    monkeypatch.setattr(da_module, "AUTO_CLAUSE_MAX_SESSIONS", 50)
+
+
+def _still_deferred(world):
+    return [r for r in _by_session(world["db"]).values()
+            if r["deep_deferred_reason"] and r["deep_analysis_json"] is None]
+
+
+def test_stored_no_lane_deferrals_count_against_the_cost_brake(auto_world, monkeypatch):
+    _defer_all(auto_world, monkeypatch)
+    monkeypatch.setattr(da_module, "AUTO_CLAUSE_MAX_SESSIONS", 2)
+    run = _claude_ok()
+    with patch.object(da_module.subprocess, "run", run):
+        _run(auto_world)
+    assert run.call_count <= 2
+    assert len(_still_deferred(auto_world)) == 3 - run.call_count
+
+
+def test_deferrals_and_new_sessions_share_one_brake_count(auto_world, monkeypatch):
+    _defer_all(auto_world, monkeypatch)
+    _write_session(auto_world["projects"], "-fabric-new", "s-open-new", cwd=auto_world["fabric"])
+    monkeypatch.setattr(da_module, "AUTO_CLAUSE_MAX_SESSIONS", 3)
+    with patch.object(da_module.subprocess, "run", _claude_ok()) as run:
+        _run(auto_world)
+    run.assert_not_called()
+    assert len(_still_deferred(auto_world)) == 4
+
+
+def test_deep_budget_counts_open_and_restricted_replay_calls(auto_world, monkeypatch):
+    for n in range(3):
+        _write_session(auto_world["projects"], f"-client{n}", f"s-client-{n}",
+                       cwd=auto_world["client"] / "acme")
+    monkeypatch.setenv("VNX_ANALYZER_RESTRICTED_CLAUDE_CAP", "0")
+    _defer_all(auto_world, monkeypatch)
+    assert len(_still_deferred(auto_world)) == 6
+    monkeypatch.delenv("VNX_ANALYZER_RESTRICTED_CLAUDE_CAP")
+    # Open rows replay first, so calls that go uncharged would leave room for the restricted ones.
+    with sqlite3.connect(auto_world["db"]) as conn:
+        conn.execute("UPDATE session_analytics SET session_date = CASE WHEN session_id "
+                     "LIKE 's-open-%' THEN '2026-10-02' ELSE '2026-10-01' END")
+    conn.close()
+    run = _claude_ok()
+    with patch.object(da_module.subprocess, "run", run):
+        _run(auto_world, deep_budget=4)
+    assert run.call_count == 4
+    left = _still_deferred(auto_world)
+    assert len(left) == 2
+    assert all(r["session_id"].startswith("s-client-") for r in left)
+
+
+def test_budget_spent_mid_replay_keeps_the_rest_stored(auto_world, monkeypatch):
+    _defer_all(auto_world, monkeypatch)
+    run = _claude_ok()
+    with patch.object(da_module.subprocess, "run", run):
+        _run(auto_world, deep_budget=1)
+    assert run.call_count == 1
+    left = _still_deferred(auto_world)
+    assert len(left) == 2
+    assert {r["deep_deferred_reason"] for r in left} == {"no_eligible_lane"}
+
+
+@pytest.mark.parametrize("reason,remaining,cap,expected", [
+    ("no_eligible_lane", 1, "0", True),
+    ("no_eligible_lane", 0, "5", False),
+    ("cap", 1, "5", True),
+    ("cap", 1, "0", False),
+    ("budget", 0, "5", False),
+    (None, 1, "0", False),
+    ("", 1, "0", False),
+    ("something_unknown", 1, "0", False),
+])
+def test_one_gate_decides_whether_a_replay_may_call_claude(monkeypatch, reason, remaining,
+                                                           cap, expected):
+    monkeypatch.setenv("VNX_ANALYZER_RESTRICTED_CLAUDE_CAP", cap)
+    assert DeepAnalyzer().replay_may_call_claude(reason, remaining) is expected

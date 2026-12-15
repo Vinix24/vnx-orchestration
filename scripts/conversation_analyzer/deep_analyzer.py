@@ -322,6 +322,8 @@ class DeepAnalyzer:
     def reset_restricted_run(self) -> None:
         """Start a new night for the restricted Claude lane: budget, counters, availability."""
         self.restricted_claude_calls = 0
+        # Every claude-max call of the run, open and restricted: what a replay is charged for.
+        self.claude_calls = 0
         self.deep_restricted_claude = 0
         self.deep_restricted_deferred = 0
         self._restricted_claude_down = False
@@ -332,6 +334,21 @@ class DeepAnalyzer:
     def restricted_budget_left(self) -> bool:
         return (not self._restricted_claude_down
                 and self.restricted_claude_calls < restricted_claude_cap())
+
+    def replay_may_call_claude(self, deferred_reason: Optional[str], deep_remaining: int) -> bool:
+        """Whether the replay of a stored deferral may call Claude, for open and restricted alike.
+
+        Both kinds need deep budget. A no-lane deferral then meets the cost brake in
+        ``_auto_claude_lane``; every other reason is restricted and also needs the restricted cap.
+        """
+        if deep_remaining <= 0:
+            return False
+        return deferred_reason == REASON_NO_ELIGIBLE_LANE or self.restricted_budget_left()
+
+    def _call_claude(self, prompt: str, project_id: Optional[str]) -> LLMOutcome:
+        """The one claude-max call site: every call is counted before it starts."""
+        self.claude_calls += 1
+        return self._try_claude_max(prompt, project_id=project_id)
 
     def _record_failure(self, reason: str, cause: str = "") -> None:
         self.deep_failures += 1
@@ -518,7 +535,7 @@ Respond with valid JSON:
         # session backlog exceeds the threshold. "claude-only" bypasses
         # the guard: the operator explicitly opted in to metered spend.
         elif strategy == "claude-only":
-            absorb(self._try_claude_max(prompt, project_id=project_id), "claude-max")
+            absorb(self._call_claude(prompt, project_id), "claude-max")
         elif strategy == "auto":
             outcome = self._auto_claude_lane(prompt, project_id)
             if outcome is not None:
@@ -557,7 +574,7 @@ Respond with valid JSON:
         if self._auto_claude_down:
             self._lane_drops["claude-max"] = f"unavailable earlier in this run ({self._auto_claude_down})"
             return None
-        outcome = self._try_claude_max(prompt, project_id=project_id)
+        outcome = self._call_claude(prompt, project_id)
         if outcome.status in _CLAUDE_UNAVAILABLE_STATUSES:
             self._auto_claude_down = outcome.status + (f": {outcome.cause}" if outcome.cause else "")
         return outcome
@@ -629,7 +646,7 @@ Respond with valid JSON:
 
         self.restricted_claude_calls += 1
         try:
-            outcome = self._try_claude_max(prompt, project_id=project_id)
+            outcome = self._call_claude(prompt, project_id)
         except Exception as exc:
             self._restricted_claude_down = True
             self._defer_restricted(f"claude raised {type(exc).__name__}")

@@ -38,7 +38,8 @@ and claude has not proved unavailable earlier in the run), then `ollama` (one pr
 allows family `local`). `auto` never picks DeepSeek. `ollama-only` gets the same preflight. A
 session with no eligible lane is deferred (`deep_deferred_reason = no_eligible_lane`): not an
 attempt, not a failure, queued for the next run, one WARNING per run naming each lane and why it
-dropped out, exit 0.
+dropped out, exit 0. Stored no-lane deferrals count in the backlog of the cost brake, and each
+Claude call that replays a deferred session, open or restricted, is charged to `--deep-budget`.
 Ollama model defaults remain consumer-specific: analyzer `qwen2.5-coder:14b`, adapter/router
 `gemma3:27b`, classifier `llama3.1:8b`. A configured model applies to all consumers.
 
