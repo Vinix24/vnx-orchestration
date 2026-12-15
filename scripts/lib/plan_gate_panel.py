@@ -1799,6 +1799,8 @@ def _seat_child_env(base: Path, total_deadline_seconds: Optional[int]) -> Dict[s
     result is exactly the env the dispatcher built before OI-2066.
     """
     env = dict(os.environ)
+    from envelope_adapters_claude import PYTEST_TEMPROOT_ENV  # noqa: PLC0415
+    env.pop(PYTEST_TEMPROOT_ENV, None)  # SV-7: no TMPDIR set here; the child sets both for its own dispatch
     env["VNX_DATA_DIR"] = str(base)
     env["VNX_DATA_DIR_EXPLICIT"] = "1"
     if total_deadline_seconds is not None:

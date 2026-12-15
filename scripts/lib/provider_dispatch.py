@@ -2561,6 +2561,9 @@ def _worker_role_env(
     if dispatch_id:  # SV-4: the dispatch TMPDIR, made before the spawn; a set key that cannot be honoured raises
         import worktree_location
         env.update(worktree_location.dispatch_tmp_env(dispatch_id, env.get(provider_switch.PROJECT_ENV)))
+        if env.get("TMPDIR"):  # SV-7: pytest's tmp_path follows the dispatch TMPDIR, over an inherited value
+            from envelope_adapters_claude import PYTEST_TEMPROOT_ENV
+            env[PYTEST_TEMPROOT_ENV] = env["TMPDIR"]
     return env or None
 
 

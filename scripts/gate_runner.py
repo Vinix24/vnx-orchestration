@@ -2128,8 +2128,9 @@ class GateRunner:
             prompt = _fill_worktree_token(prompt, cwd, request_payload.get(WORKTREE_TOKEN_FIELD))
         spawn_env = None if not interpreter else {**os.environ, "VNX_REVIEW_PYTHON": interpreter}
         if scratch is not None:  # ADR-104: TMPDIR is the scratch; no bytecode in the checkout
+            from envelope_adapters_claude import PYTEST_TEMPROOT_ENV  # SV-7: pytest's tmp_path follows the scratch
             spawn_env = {**(spawn_env if spawn_env is not None else os.environ),
-                         "TMPDIR": str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
+                         "TMPDIR": str(scratch), PYTEST_TEMPROOT_ENV: str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
         start = time.monotonic()
         try:
             proc = subprocess.Popen(
