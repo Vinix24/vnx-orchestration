@@ -60,7 +60,6 @@ def test_headless_billing_is_auth_derived_not_lane_derived():
 
 def test_enforcement_default_claim_matches_resolver(monkeypatch):
     monkeypatch.delenv("VNX_ENFORCE_WORKER_PERMISSIONS", raising=False)
-    monkeypatch.delenv("VNX_WORKER_ENFORCEMENT_SKIP", raising=False)
     # Resolver anchor: the 15-08 flip was reverted, so the default is OFF. If a
     # future remeasurement re-flips this to ON, this assertion fails first and
     # forces the stale-claim guard below to be revisited instead of drifting.

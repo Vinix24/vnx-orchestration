@@ -53,8 +53,7 @@ def test_key_set_creates_dir_and_every_lane_carries_it(tmp_root):
 def _decide(path, own=None):
     env = {"VNX_WORKER_ROLE": "quality-engineer", "VNX_ENFORCE_WORKER_PERMISSIONS": "1"}
     with mock.patch.dict(os.environ, env):
-        for key in ("VNX_WORKER_ENFORCEMENT_SKIP", wl.TMPDIR_ENV):
-            os.environ.pop(key, None)
+        os.environ.pop(wl.TMPDIR_ENV, None)
         if own is not None:
             os.environ[wl.TMPDIR_ENV] = str(own)
         return hook.evaluate({"tool_name": "Write", "tool_input": {"file_path": str(path)}, "cwd": "/wt"})[0]

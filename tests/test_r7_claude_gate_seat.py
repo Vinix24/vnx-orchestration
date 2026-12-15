@@ -367,7 +367,7 @@ def test_a_run_with_no_answer_is_a_failure_not_a_review():
 # and only a run that ends in a successful completion is a review
 # ---------------------------------------------------------------------------
 
-_SCOPE_ENV = ("VNX_WORKER_SCOPED", "VNX_WORKER_BLANKET_SKIP", "VNX_ENFORCE_WORKER_PERMISSIONS")
+_SCOPE_ENV = ("VNX_WORKER_SCOPED", "VNX_ENFORCE_WORKER_PERMISSIONS")
 _REVIEW_PROMPT = "REVIEW PROMPT with the verdict contract"
 
 
@@ -388,8 +388,8 @@ def _run_seat(project: Path, dispatch_id: str) -> str:
 
 @pytest.mark.parametrize("scope_env", [
     {}, {"VNX_WORKER_SCOPED": "1"}, {"VNX_WORKER_SCOPED": "0"},
-    {"VNX_WORKER_BLANKET_SKIP": "1"}, {"VNX_ENFORCE_WORKER_PERMISSIONS": "1"},
-], ids=["scoped-unset", "scoped-1", "scoped-0", "blanket-skip", "enforcement-on"])
+    {"VNX_ENFORCE_WORKER_PERMISSIONS": "1"},
+], ids=["scoped-unset", "scoped-1", "scoped-0", "enforcement-on"])
 def test_the_final_argv_is_the_allow_list_whatever_the_adapter_defaults(
     pr_repo, fake_claude, monkeypatch, scope_env,
 ):

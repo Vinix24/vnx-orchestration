@@ -33,9 +33,7 @@ from worker_permissions import (
 LEGACY_SKIP_FLAG = "--dangerously-skip-permissions"
 _ENV_KNOBS = (
     "VNX_WORKER_SCOPED",
-    "VNX_WORKER_BLANKET_SKIP",
     "VNX_ENFORCE_WORKER_PERMISSIONS",
-    "VNX_WORKER_ENFORCEMENT_SKIP",
 )
 
 _PROBE = """
@@ -105,7 +103,7 @@ def test_fallback_requires_mcp_omits_force_empty_mcp(fallback_probe: dict) -> No
 
 
 @pytest.mark.parametrize(
-    "env_override", [{"VNX_WORKER_SCOPED": "0"}, {"VNX_WORKER_BLANKET_SKIP": "1"}]
+    "env_override", [{"VNX_WORKER_SCOPED": "0"}, {"VNX_WORKER_SCOPED": "off"}]
 )
 def test_opt_out_cannot_reopen_the_blast_radius_on_import_failure(env_override: dict) -> None:
     """The switches that pick the legacy posture belong to the failed module."""

@@ -17,7 +17,6 @@ def wt(tmp_path, monkeypatch):
     root = tmp_path / "wt"
     (root / "tests").mkdir(parents=True)
     monkeypatch.setenv("VNX_ENFORCE_WORKER_PERMISSIONS", "1")
-    monkeypatch.delenv("VNX_WORKER_ENFORCEMENT_SKIP", raising=False)
     monkeypatch.delenv("VNX_DISPATCH_PATHS", raising=False)
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")

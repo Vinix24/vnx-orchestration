@@ -25,7 +25,6 @@ ENFORCED_TOOLS = ("Write", "Edit", "MultiEdit", "Bash")
 # Everything the hook reads from the environment to resolve a dispatch.
 DISPATCH_ENV = (
     "VNX_ENFORCE_WORKER_PERMISSIONS",
-    "VNX_WORKER_ENFORCEMENT_SKIP",
     "VNX_WORKER_ROLE",
     "VNX_DISPATCH_PATHS",
     "VNX_CURRENT_DISPATCH_ID",
@@ -127,12 +126,12 @@ def test_flag_off_allows_without_filesystem_writes(monkeypatch, tmp_path, flag, 
         monkeypatch.undo()  # Restore filesystem calls before the launchctl audit teardown.
 
 
-def test_explicit_skip_beats_an_enabled_flag(monkeypatch):
+def test_enforcement_seam_off_beats_an_enabled_flag(monkeypatch):
     hook = _load_hook_module()
     for name in DISPATCH_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("VNX_ENFORCE_WORKER_PERMISSIONS", "1")
-    monkeypatch.setenv("VNX_WORKER_ENFORCEMENT_SKIP", "1")
+    monkeypatch.setattr(hook, "worker_permission_enforcement_enabled", lambda **_: False)
     payload = {"tool_name": "Bash", "tool_input": {"command": "rm -rf /"}}
     assert hook.evaluate(payload) == ("allow", None)
 

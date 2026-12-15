@@ -32,12 +32,9 @@ without opt-in: six ambient MCP servers were still connected (incl. Gmail and
 Google Drive). So scoped worker-mode is now the fabric default.
 
 `worker_scoped_enabled()` (`scripts/lib/worker_permissions.py`) is the single
-switch — default **on**, with two opt-outs:
-
-- **`VNX_WORKER_BLANKET_SKIP=1`** — explicit per-dispatch opt back into the
-  blanket `--dangerously-skip-permissions` posture.
-- **`VNX_WORKER_SCOPED` falsy** (`0` / `false` / `no` / `off`) — the legacy
-  switch, kept for backward compat, also disables scoping.
+switch — default **on**, with one opt-out: **`VNX_WORKER_SCOPED` falsy**
+(`0` / `false` / `no` / `off`), the legacy switch kept for backward compat.
+Tests that need the blanket posture monkeypatch `worker_scoped_enabled`.
 
 With no opt-out (the default), the worker launches with
 `build_claude_scope_args(...)` — `--permission-mode acceptEdits`,
@@ -104,8 +101,8 @@ Project SSOT for scoped-mode profiles. Each role under `profiles:` declares:
 
 | Key | Meaning | Enforced how |
 |---|---|---|
-| `allowed_tools` / `denied_tools` | Claude Code tool allow/deny list | **Hard-enforced** via `--allowedTools`/`--disallowedTools` — scoped mode is the default, so this binds unless the dispatch explicitly opts out (`VNX_WORKER_BLANKET_SKIP=1` or falsy `VNX_WORKER_SCOPED`) |
-| `bash_allow_patterns` / `bash_deny_patterns` | Shell glob patterns describing expected/forbidden Bash commands | Rendered into the instruction preamble via `generate_permission_preamble()` (always) **and** real-time-gated via `match_bash_deny()` in the PreToolUse hook (`scripts/hooks/pretooluse_worker_scope_enforce.py`) — that hook is gated by `VNX_ENFORCE_WORKER_PERMISSIONS`, default OFF since 15-08 (opt-in: truthy `VNX_ENFORCE_WORKER_PERMISSIONS`; opt-out: `VNX_WORKER_ENFORCEMENT_SKIP=1` or falsy `VNX_ENFORCE_WORKER_PERMISSIONS`) |
+| `allowed_tools` / `denied_tools` | Claude Code tool allow/deny list | **Hard-enforced** via `--allowedTools`/`--disallowedTools` — scoped mode is the default, so this binds unless the dispatch explicitly opts out (falsy `VNX_WORKER_SCOPED`) |
+| `bash_allow_patterns` / `bash_deny_patterns` | Shell glob patterns describing expected/forbidden Bash commands | Rendered into the instruction preamble via `generate_permission_preamble()` (always) **and** real-time-gated via `match_bash_deny()` in the PreToolUse hook (`scripts/hooks/pretooluse_worker_scope_enforce.py`) — that hook is gated by `VNX_ENFORCE_WORKER_PERMISSIONS`, default OFF since 15-08 (opt-in: truthy `VNX_ENFORCE_WORKER_PERMISSIONS`; opt-out: falsy `VNX_ENFORCE_WORKER_PERMISSIONS`) |
 | `file_write_scope` | Glob patterns for where the role may write | Real-time-gated via `match_file_write_scope()` (`scripts/lib/worker_permissions.py`) in the same hook — gated by `VNX_ENFORCE_WORKER_PERMISSIONS`, default OFF since 15-08. OI-1196 (15-08): the hook also narrows this to a dispatch's own declared `dispatch_paths` when present (never wider than the role — see below), and a declared directory path now covers its contents; previously `dispatch_paths` had no enforcement channel at all, only the `_scope_note()` prompt text |
 | `mcp_servers` | Per-role allowlist of named MCP servers | **Hard-enforced** via a scoped `--mcp-config` (`resolve_role_mcp_config()`) — takes effect in scoped mode (the default), and only when `requires_mcp=False`. An empty list (the default; no shipped role currently declares one) keeps the `{"mcpServers":{}}` posture. A named server not defined in the ambient global config (`~/.claude.json`) is skipped and logged, never fabricated. The config travels as an inline `--mcp-config <json>` argv element, so a server keeps its `env` and `headers` **only as `${VAR}` references** (`Bearer ${VAR}` counts): a literal value is dropped and logged by server and key, never by value, and a same-named variable exported to the worker still reaches a stdio server through environment inheritance. `args` and `url` are copied as written, so put a credential in `env` as a reference. Measurements: `scripts/lib/mcp_server_config.py` module docstring |
 | `terminal_assignments` | `T1`/`T2`/`T3` → expected role | Checked by `validate_dispatch_permissions()`, called from `subprocess_dispatch_internals/skill_injection.py:_inject_permission_profile` — a mismatch only **logs a warning**, it does not block the dispatch |
@@ -125,7 +122,7 @@ the tools it needs to do code work, even with no matching profile.
 
 **Net effect:** scoped mode is the default, so the allow/deny tool list and the
 empty ambient-MCP config bind on every detached dispatch unless the operator
-explicitly opts out (`VNX_WORKER_BLANKET_SKIP=1` or falsy `VNX_WORKER_SCOPED`).
+explicitly opts out (falsy `VNX_WORKER_SCOPED`).
 `.vnx/worker_permissions.yaml` therefore has runtime effect by default; it only
 stops mattering for a dispatch that opts back into blanket skip.
 
@@ -220,9 +217,8 @@ stock environment the fine-grained boundary (role `file_write_scope`,
 
 - **`VNX_ENFORCE_WORKER_PERMISSIONS` truthy** (`1` / `true` / `yes` / `on`) —
   explicit per-dispatch opt in to the hook-layer enforcement.
-- **`VNX_WORKER_ENFORCEMENT_SKIP=1`** — explicit per-dispatch opt out (same
-  shape as `VNX_WORKER_BLANKET_SKIP`), for a dispatch that genuinely cannot
-  run under the boundary.
+- **`VNX_ENFORCE_WORKER_PERMISSIONS` falsy** — the only opt-out. Tests that
+  need enforcement off monkeypatch `worker_permission_enforcement_enabled`.
 
 The coarse launch-time posture (scoped vs blanket skip, owned by
 `worker_scoped_enabled()`) is unchanged and still defaults ON since 14-08.

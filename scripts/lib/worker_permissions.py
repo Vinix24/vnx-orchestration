@@ -417,20 +417,10 @@ def worker_scoped_enabled() -> bool:
     without opt-in: six ambient MCP servers were still connected (incl. Gmail and
     Google Drive).
 
-    Opt-outs (scoped is the default):
-      - ``VNX_WORKER_BLANKET_SKIP=1`` — explicit per-dispatch opt back into the
-        blanket ``--dangerously-skip-permissions`` posture.
-      - ``VNX_WORKER_SCOPED`` set to a falsy value (``0`` / ``false`` / ``no`` /
-        ``off``) — the legacy switch, kept for backward compat, also disables
-        scoping.
+    Opt-out (scoped is the default): ``VNX_WORKER_SCOPED`` set to a falsy value
+    (``0`` / ``false`` / ``no`` / ``off``). There is no other per-dispatch env
+    opt-out; tests that need the blanket posture monkeypatch this function.
     """
-    if os.environ.get("VNX_WORKER_BLANKET_SKIP", "0").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    ):
-        return False
     return os.environ.get("VNX_WORKER_SCOPED", "1").strip().lower() in (
         "1",
         "true",
@@ -456,23 +446,13 @@ def worker_permission_enforcement_enabled(*, state_dir: Optional[Path] = None) -
     flip itself is a one-character change with evidence underneath it once that
     remeasurement exists.
 
-    Opt-outs (kept because they become necessary the moment the flip lands):
-      - ``VNX_WORKER_ENFORCEMENT_SKIP=1`` — explicit per-dispatch opt out of the
-        hook-layer enforcement, same shape as ``VNX_WORKER_BLANKET_SKIP``.
-      - ``VNX_ENFORCE_WORKER_PERMISSIONS`` falsy (``0`` / ``false`` / ``no`` /
-        ``off``) — the legacy switch, kept for backward compat, also disables
-        enforcement.
+    Opt-out: ``VNX_ENFORCE_WORKER_PERMISSIONS`` falsy (``0`` / ``false`` /
+    ``no`` / ``off``). There is no other per-dispatch env opt-out; tests that
+    need enforcement off monkeypatch this function.
 
     Truthy values (opt IN while the default is OFF): ``1``, ``true``, ``yes``,
     ``on``.
     """
-    if os.environ.get("VNX_WORKER_ENFORCEMENT_SKIP", "0").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    ):
-        return False
     import config_runtime
     import config_registry
     from enforcement_profile import enforced_storeless

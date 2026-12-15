@@ -61,7 +61,6 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("VNX_PROJECT_ROOT", str(root))
     monkeypatch.delenv("PROJECT_ROOT", raising=False)
     monkeypatch.delenv("VNX_ENFORCE_WORKER_PERMISSIONS", raising=False)
-    monkeypatch.delenv("VNX_WORKER_ENFORCEMENT_SKIP", raising=False)
     return root
 
 
