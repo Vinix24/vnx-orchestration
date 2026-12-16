@@ -59,8 +59,17 @@ def _changed_regions(repo_root: "str | Path", commit: str, *, git=None) -> "Dict
     if not out:
         return regions
     cur_pre: Optional[str] = None
+    # A "--- " line names a file only between "diff --git" and that file's first hunk; in a hunk body
+    # it is a removed line whose content starts with "-- " (a SQL comment, for one).
+    in_header = False
     for line in out.splitlines():
-        if line.startswith("--- "):
+        if line.startswith(("diff --git ", "@@ ")):
+            in_header = line.startswith("diff ")
+            if in_header:
+                cur_pre = None
+        elif line.startswith("diff "):
+            in_header, cur_pre = False, None
+        if in_header and line.startswith("--- "):
             path = line[4:].strip()
             # git C-quotes paths with special chars: --- "a/has space.py". Drop the quotes (best-effort).
             if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
