@@ -231,8 +231,8 @@ def _record_final_prompt_integrity(
 
     Best-effort: a missing module / persistence error is swallowed (logged) so the
     audit-closure step can never itself break a dispatch. The strict (fail-closed)
-    reconstruction raise (``VNX_INJECTION_RECONSTRUCT_STRICT=1``) propagates so an
-    opted-in operator gets fail-closed delivery. Returns the FinalPromptIntegrity
+    reconstruction raise (``VNX_ENFORCEMENT_PROFILE=enforced``) propagates so an
+    enforced project gets fail-closed delivery. Returns the FinalPromptIntegrity
     or None.
     """
     try:

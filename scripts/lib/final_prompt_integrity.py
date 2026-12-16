@@ -28,9 +28,9 @@ on top of the enriched body — they never remove information, so containment is
 insensitive to them.
 
 Fail-loud contract: when containment fails, ``injection_reconstructs`` lands False on
-the receipt AND an ERROR is logged (never silent). ``VNX_INJECTION_RECONSTRUCT_STRICT=1``
-escalates to a raised ``InjectionReconstructError`` (fail-closed), per the track's
-advisory-first-then-fail-closed rollout.
+the receipt AND an ERROR is logged (never silent). Under ``VNX_ENFORCEMENT_PROFILE=enforced``
+(``enforcement_profile.enforced()``, the full chain: this runs after ``autowire``) it
+escalates to a raised ``InjectionReconstructError`` (fail-closed); ``shadow`` only logs.
 
 No Anthropic SDK. Pure stdlib + the coordination-DB reader.
 """
@@ -55,8 +55,6 @@ if _LIB_DIR not in sys.path:
 from atomic_io import atomic_write_json, atomic_write_text  # noqa: E402
 
 logger = logging.getLogger(__name__)
-
-_ENV_STRICT = "VNX_INJECTION_RECONSTRUCT_STRICT"
 
 _WS_RE = re.compile(r"\s+")
 
@@ -164,6 +162,14 @@ def _item_label(item: dict) -> str:
     return str(item.get("item_id") or item.get("item_class") or "item")
 
 
+def _strict_on_failure(strict: Optional[bool]) -> bool:
+    """An explicit *strict* wins; else the enforcement profile (full chain, after autowire)."""
+    if strict is not None:
+        return strict
+    import enforcement_profile  # read only when a reconstruction failed
+    return enforcement_profile.enforced()
+
+
 def verify_injection_reconstructs(
     final_prompt: str,
     raw_instruction: str,
@@ -182,8 +188,8 @@ def verify_injection_reconstructs(
     corrupted/dropped item genuinely fails.
 
     On failure: logs an ERROR with the missing pieces (fail-loud) and returns
-    ``reconstructs=False``. When *strict* (or ``VNX_INJECTION_RECONSTRUCT_STRICT=1``)
-    is set, raises ``InjectionReconstructError`` (fail-closed).
+    ``reconstructs=False``. When *strict* is True, or *strict* is None and the
+    enforcement profile is ``enforced``, raises ``InjectionReconstructError`` (fail-closed).
     """
     norm_final = _normalize_ws(final_prompt)
     missing: List[str] = []
@@ -214,13 +220,10 @@ def verify_injection_reconstructs(
             len(final_prompt),
         )
 
-    _strict = strict
-    if _strict is None:
-        _strict = os.environ.get(_ENV_STRICT, "0").strip().lower() in ("1", "true", "yes", "on")
-    if not reconstructs and _strict:
+    if not reconstructs and _strict_on_failure(strict):
         raise InjectionReconstructError(
             f"final_prompt_integrity: reconstruction failed dispatch={dispatch_id or '(unknown)'} "
-            f"missing={missing} (fail-closed via {_ENV_STRICT})"
+            f"missing={missing} (fail-closed via VNX_ENFORCEMENT_PROFILE=enforced)"
         )
     return ReconstructResult(reconstructs=reconstructs, items_checked=checked, missing=tuple(missing))
 

@@ -47,7 +47,7 @@ Reason: the store needs the paths, so the paths cannot depend on the store; and 
 - If a project row for the profile exists, the migration does not apply it. One WARNING per process names the key and the value used.
 - `VNX_INJECTION_RECONSTRUCT_STRICT` runs after `autowire` and keeps the full chain of ADR-087 decision 7.
 - Tests in PR-Q3d: an unreadable store and no strict storeless layer gives advice, no abort; `env` `enforced` aborts before the first change; a project row `enforced` in a readable store gives the WARNING and no abort.
-- Today: not built. The switch is `env.get("VNX_MIGRATE_STRICT_FK") == "1"` (`scripts/lib/store_integrity.py:59-61`), called before any write (`vnx_cli/commands/migrate.py:136-138`); `VNX_INJECTION_RECONSTRUCT_STRICT` is a bare env read (`scripts/lib/final_prompt_integrity.py:219`). Owner: PR-Q3d, after PR-Q3c.
+- Built in PR-Q3d. `store_integrity.strict_fk_enabled` reads `enforcement_profile.enforced_storeless()` and names an unapplied project row in one WARNING per process and project (`scripts/lib/store_integrity.py`), called before any write (`vnx_cli/commands/migrate.py`); `final_prompt_integrity._strict_on_failure` reads `enforcement_profile.enforced()`. Both old env names are gone, without alias.
 
 Reason: a migration exists to repair a store. A policy read from that store turns a broken store into a refusal to repair it.
 

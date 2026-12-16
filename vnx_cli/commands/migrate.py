@@ -129,15 +129,17 @@ def _run_future_system_pipeline(
     # (the mission-control 22-dangling track_dependencies class) as a clear report BEFORE
     # the migration mutates, instead of a cryptic mid-migration constraint failure. Placed
     # right after the tenant gate and before ANY write (marker or DB), so strict mode aborts
-    # before the store is touched at all. Advisory by default; VNX_MIGRATE_STRICT_FK=1 aborts
-    # a violating store (the fleet sweep then skips it and continues). Fail-open: never block
-    # a migration on the check itself.
+    # before the store is touched at all. Advisory under profile shadow; VNX_ENFORCEMENT_PROFILE
+    # =enforced from a storeless layer (override, global file, env) aborts a violating store (the
+    # fleet sweep then skips it and continues). A project row for the profile is not applied
+    # here (ADR-093 decision 2). Only the import of the module is optional.
     try:
         from store_integrity import preflight_or_report  # noqa: PLC0415
-
-        preflight_or_report(data_root / "state" / "runtime_coordination.db", label=project_id)
     except ImportError:
-        pass  # advisory tooling absent — never blocks the migration
+        preflight_or_report = None  # advisory tooling absent — never blocks the migration
+    if preflight_or_report is not None:
+        preflight_or_report(data_root / "state" / "runtime_coordination.db",
+                            label=project_id, project_id=project_id)
 
     # Anchor the tenant on disk so the fail-closed resolver in the runner resolves THIS
     # store's project_id even for a layout the DB-path anchor can't cover. Never

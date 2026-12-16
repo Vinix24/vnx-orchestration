@@ -98,6 +98,8 @@ Reden: de store vinden vraagt de paden, dus de paden mogen niet van de store afh
 | `VNX_CONSTRAINTS_STRICT` | `provider_dispatch.py` | ontbrekende `provider_constraints.yaml` loggen | weigeren |
 | `VNX_AUTONOMY_EVALUATION` | `governance_evaluator.py`, `safe_autonomy_cutover.py` | evaluatie in schaduw | evaluatie handhaaft |
 | `VNX_DATA_DIR_GUARD` | `data_dir_guard.py` | `warn` | start afbreken |
+| `VNX_INJECTION_RECONSTRUCT_STRICT` | `final_prompt_integrity.py` (full chain, after `autowire`) | a failed reconstruction logs an ERROR | a failed reconstruction raises |
+| `VNX_MIGRATE_STRICT_FK` | `store_integrity.py` (storeless layers only, ADR-093 decision 2) | FK/integrity violations are advice | `vnx migrate` aborts that store before its first change |
 
 - Een waarde buiten de set (alleen mogelijk via env, override of een met de hand bewerkt bestand, want het schrijven weigert hem) leest als `enforced`, met een ERROR die waarde en bron noemt. Wie iets anders typt dan de standaard, wil strenger of vergiste zich; in beide gevallen is streng de veilige kant.
 - Gooit de hook-lezer een fout, dan geldt `enforced` met een ERROR. Een kapotte lezer zet de controle niet uit.
