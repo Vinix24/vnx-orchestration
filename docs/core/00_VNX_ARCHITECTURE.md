@@ -1127,7 +1127,8 @@ reads its env directly; these Python reader settings do not change that shell pa
 
 A codex T0 starts only when `scripts/lib/adapters/codex_t0_activation.py check` exits 0: its proof record
 (`<state_dir>/codex_t0_activation.json`, format in the module docstring) passed the live guard test and still
-matches the codex version, `hooks.json` and the guard scripts. Any other state stops `vnx start` before it kills
+matches the codex version, `hooks.json`, the guard scripts and `scripts/hooks/codex_hook_adapter.py`, which
+translates codex events for them (OI-3400). Any other state stops `vnx start` before it kills
 anything (`codex T0 refused: ...`); nothing skips it (HB-5a). The record is tamper-evidence, not a boundary.
 `scripts/lib/adapters/codex_hooks_install.py install|check` generates one `hooks.json` entry per Claude
 `PreToolUse` guard (a `scripts/hooks/codex_hook_adapter.py` call pinned to the guard's sha256); `install` removes
