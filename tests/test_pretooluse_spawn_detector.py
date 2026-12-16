@@ -824,3 +824,61 @@ def test_hook_reader_raising_reads_enforced(monkeypatch, capsys):
     assert "ERROR" in capsys.readouterr().err
     monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "shadow")
     assert det.classify("claude -p 'x'") == "block"  # a hard block never reads the profile
+
+
+# ── HB-5f: VNX_GUARD_FAIL_CLOSED=1 turns a detector error into a failure ─────
+
+def _run_main_flag(raw_stdin: str, flag: bool) -> tuple[int | None, str]:
+    """Run main(); return (SystemExit code or None, stdout)."""
+    captured = io.StringIO()
+    env = {"VNX_GUARD_FAIL_CLOSED": "1"} if flag else {}
+    code = None
+    with mock.patch.dict(os.environ, env):
+        if not flag:
+            os.environ.pop("VNX_GUARD_FAIL_CLOSED", None)
+        with mock.patch("sys.stdin", io.StringIO(raw_stdin)), mock.patch("sys.stdout", captured):
+            try:
+                det.main()
+            except SystemExit as exc:
+                code = exc.code
+    return code, captured.getvalue().strip()
+
+
+_BASH_LS = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+
+
+def test_fail_closed_decide_exception_exits_non_zero(capsys):
+    with mock.patch.object(det, "_decide", side_effect=RuntimeError("boom")):
+        code, out = _run_main_flag(_BASH_LS, flag=True)
+    assert code not in (None, 0) and "allow" not in out
+    assert "RuntimeError" in capsys.readouterr().err
+
+
+def test_without_flag_decide_exception_still_allows():
+    with mock.patch.object(det, "_decide", side_effect=RuntimeError("boom")):
+        assert _run_main_flag(_BASH_LS, flag=False) == (None, "allow")
+
+
+def test_fail_closed_outer_exception_exits_non_zero():
+    broken = mock.Mock()
+    broken.read.side_effect = OSError("stdin gone")
+    with mock.patch("sys.stdin", broken), mock.patch("sys.stdout", io.StringIO()) as out, \
+            mock.patch.dict(os.environ, {"VNX_GUARD_FAIL_CLOSED": "1"}):
+        with pytest.raises(SystemExit) as exc:
+            det.main()
+    assert exc.value.code not in (None, 0) and "allow" not in out.getvalue()
+
+
+@pytest.mark.parametrize("flag", [True, False])
+@pytest.mark.parametrize("raw", ["not json", "[1]", json.dumps({"tool_input": {"command": ["claude", "-p"]}})])
+def test_malformed_and_non_string_input_stays_allow_in_both_modes(raw, flag):
+    assert _run_main_flag(raw, flag) == (None, "allow")
+
+
+def test_fail_closed_classify_raises_and_without_flag_allows():
+    with mock.patch.object(det, "_decide", side_effect=RuntimeError("boom")):
+        with mock.patch.dict(os.environ, {"VNX_GUARD_FAIL_CLOSED": "1"}):
+            with pytest.raises(RuntimeError):
+                det.classify("ls")
+        with mock.patch.dict(os.environ, {"VNX_GUARD_FAIL_CLOSED": "0"}):
+            assert det.classify("ls") == "allow"

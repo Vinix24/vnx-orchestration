@@ -1,0 +1,1 @@
+- `pretooluse_block_raw_claude_spawn.sh` and its detector fail closed under `VNX_GUARD_FAIL_CLOSED=1` (codex hook adapter): no jq, a missing, failing or misanswering detector exits non-zero instead of allowing a raw `claude -p`, and an adapter argument error prints a deny instead of empty stdout; Claude sessions keep the fail-open path (OI-3385).

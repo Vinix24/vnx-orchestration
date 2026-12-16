@@ -36,6 +36,8 @@ Covers:
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -501,3 +503,85 @@ class TestHookSyntaxAndExistence:
         assert result.returncode == 0, (
             f"Python syntax check failed:\n{result.stderr}"
         )
+
+
+# ── HB-5f: VNX_GUARD_FAIL_CLOSED=1 (codex hook adapter) ──────────────────────
+
+def _guard_copy(tmp_path: Path, detector_body: str | None) -> Path:
+    """The guard in tmp_path beside a detector with ``detector_body``, or no detector."""
+    guard = tmp_path / HOOK_SCRIPT.name
+    guard.write_bytes(HOOK_SCRIPT.read_bytes())
+    if detector_body is not None:
+        (tmp_path / DETECTOR_MODULE.name).write_text(detector_body, encoding="utf-8")
+    return guard
+
+
+def _no_jq_path(tmp_path: Path) -> str:
+    """A PATH holding only bash, cat, dirname and python3: no jq."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "cat", "dirname"):
+        (bin_dir / tool).symlink_to(shutil.which(tool))
+    (bin_dir / "python3").symlink_to(sys.executable)
+    return str(bin_dir)
+
+
+def _run_guard(guard: Path, command: str, flag: bool, path: str | None = None) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "VNX_GUARD_FAIL_CLOSED"}
+    if flag:
+        env["VNX_GUARD_FAIL_CLOSED"] = "1"
+    if path is not None:
+        env["PATH"] = path
+    return subprocess.run([shutil.which("bash"), str(guard)], input=make_payload("Bash", command),
+                          capture_output=True, text=True, timeout=15, env=env)
+
+
+BROKEN_DETECTORS = {
+    "missing": None,
+    "raises": "raise RuntimeError('detector crashed')\n",
+    "garbage": "print('maybe')\n",
+}
+
+
+@pytest.mark.parametrize("kind", sorted(BROKEN_DETECTORS))
+def test_fail_closed_broken_detector_exits_non_zero(tmp_path, kind):
+    done = _run_guard(_guard_copy(tmp_path, BROKEN_DETECTORS[kind]), "ls", flag=True)
+    assert done.returncode != 0 and done.stdout == ""
+    assert "spawn" in done.stderr
+
+
+@pytest.mark.parametrize("kind", ["missing", "garbage"])
+def test_without_flag_broken_detector_still_allows_silently(tmp_path, kind):
+    done = _run_guard(_guard_copy(tmp_path, BROKEN_DETECTORS[kind]), "ls", flag=False)
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_without_flag_raising_detector_still_exits_zero_silently(tmp_path):
+    # A raising Python detector prints a traceback; without the flag the guard stays exit 0, empty stdout.
+    done = _run_guard(_guard_copy(tmp_path, BROKEN_DETECTORS["raises"]), "ls", flag=False)
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_fail_closed_without_jq_still_denies_raw_claude(tmp_path):
+    guard = _guard_copy(tmp_path, DETECTOR_MODULE.read_text(encoding="utf-8"))
+    done = _run_guard(guard, "claude -p hi", flag=True, path=_no_jq_path(tmp_path))
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_without_flag_and_without_jq_the_fast_path_is_unchanged(tmp_path):
+    guard = _guard_copy(tmp_path, DETECTOR_MODULE.read_text(encoding="utf-8"))
+    done = _run_guard(guard, "claude -p hi", flag=False, path=_no_jq_path(tmp_path))
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_raw_claude_is_denied_in_both_modes(flag):
+    done = _run_guard(HOOK_SCRIPT, "claude -p hi", flag=flag)
+    assert done.returncode == 0
+    assert json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_fail_closed_working_detector_still_allows_a_clean_command():
+    done = _run_guard(HOOK_SCRIPT, "ls -la", flag=True)
+    assert (done.returncode, done.stdout) == (0, "")
