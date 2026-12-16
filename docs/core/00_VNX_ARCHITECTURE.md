@@ -1134,6 +1134,7 @@ anything (`codex T0 refused: ...`); nothing skips it (HB-5a). The record is tamp
 only the adapter's own commands (a parsed `<python> .../scripts/hooks/codex_hook_adapter.py ... --sha256` call,
 not any command that mentions the name), so every other hook stays; codex runs a new entry after a review in `/hooks` (HB-5d).
 The T0 then runs `scripts/codex_guard_live_test.sh`, which proves the refusals with `codex exec` and writes the record (HB-5c).
+A refusal counts only from codex's own rollout file of that run: a call of the probe's tool with a linked `Command blocked by PreToolUse hook: [vnx-guard <guard>]` output; the tag in model text or stdout never counts, and a child session of the subagent probe means the spawn ran (HB-5g).
 
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:
 ```yaml
