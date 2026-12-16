@@ -488,11 +488,28 @@ def _decide(cmd: str) -> tuple[str, str | None, str, str]:
     return decision, rule, severity, "hard" if severity == "block" else "shadow"
 
 
+# Set by scripts/hooks/codex_hook_adapter.py, which reads empty stdout as allow (HB-5f).
+FAIL_CLOSED_FLAG = "VNX_GUARD_FAIL_CLOSED"
+
+
+def _fail_closed() -> bool:
+    """Only the exact value ``1`` turns an error into a failure; Claude Code never sets it."""
+    return os.environ.get(FAIL_CLOSED_FLAG) == "1"
+
+
+def _error_exit(exc: BaseException) -> None:
+    """Under the flag: the exception type on stderr and exit 3, never ``allow``."""
+    sys.stderr.write(f"pretooluse_spawn_detector: {type(exc).__name__}: {exc}\n")
+    sys.exit(3)
+
+
 def classify(cmd: str) -> str:
-    """Return 'allow' or 'block' under the enforcement profile."""
+    """Return 'allow' or 'block' under the enforcement profile; an error raises under the flag."""
     try:
         return _decide(cmd or "")[0]
-    except Exception:  # noqa: BLE001
+    except Exception:  # vnx-silent-except: Claude fail-open; re-raised under VNX_GUARD_FAIL_CLOSED=1
+        if _fail_closed():
+            raise
         return "allow"  # absolute fail-open
 
 
@@ -548,7 +565,9 @@ def main() -> None:
         cmd = raw_cmd
         try:
             decision, matched_rule, severity, mode = _decide(cmd)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # vnx-silent-except: Claude fail-open; a failure under VNX_GUARD_FAIL_CLOSED=1
+            if _fail_closed():
+                _error_exit(exc)
             sys.stdout.write("allow\n")
             return
 
@@ -556,7 +575,9 @@ def main() -> None:
             _append_telemetry(cmd, matched_rule, severity, mode)
 
         sys.stdout.write(decision + "\n")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # vnx-silent-except: Claude fail-open; a failure under VNX_GUARD_FAIL_CLOSED=1
+        if _fail_closed():
+            _error_exit(exc)
         # Absolute fail-open: any unexpected error → allow, never crash the hook
         sys.stdout.write("allow\n")
 

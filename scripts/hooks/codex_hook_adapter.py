@@ -89,22 +89,38 @@ def decide(guard: Path, digest: str, timeout: float, stdin_text: str) -> Optiona
     return next((reason for p in payloads if (reason := run_guard(guard, p, timeout)) is not None), None)
 
 
+class _ArgumentError(Exception):
+    """An adapter argument error; argparse would exit 2 with empty stdout, which codex reads as allow."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):
+        raise _ArgumentError(message)
+
+
+def _deny(guard_name: str, reason: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": f"[vnx-guard {guard_name}] {reason}"}}))
+
+
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Run a Claude PreToolUse guard for codex (HB-5b).")
+    parser = _Parser(description="Run a Claude PreToolUse guard for codex (HB-5b).")
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("guard", type=Path)
-    args = parser.parse_args(argv)
+    try:
+        args = parser.parse_args(argv)
+    except _ArgumentError as exc:
+        _deny("adapter", f"adapter argument error: {exc}")
+        return 0
     try:
         reason = decide(args.guard, args.sha256, args.timeout, sys.stdin.read())
     except Exception as exc:  # vnx-silent-except: not silent, any crash becomes the deny below
         reason = f"adapter error: {type(exc).__name__}: {exc}"
     if reason is not None:
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": f"[vnx-guard {args.guard.name}] {reason}"}}))
+        _deny(args.guard.name, reason)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

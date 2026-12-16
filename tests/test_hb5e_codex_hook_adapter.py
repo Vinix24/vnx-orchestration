@@ -117,3 +117,20 @@ def test_with_the_flag_a_working_core_still_allows(tmp_path):
     done = subprocess.run(["bash", str(_scope_copy(tmp_path, "pass\n"))], input="{}", capture_output=True,
                           text=True, env=_env(tmp_path, VNX_GUARD_FAIL_CLOSED="1"))
     assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_spawn_guard_with_a_broken_detector_is_deny_through_the_adapter(tmp_path):
+    guard = tmp_path / RAW.name
+    guard.write_bytes(RAW.read_bytes())
+    (tmp_path / "pretooluse_spawn_detector.py").write_text("raise RuntimeError('detector crashed')\n")
+    out = adapt(guard, "exec_command", {"cmd": "ls"}, tmp_path)
+    assert out["permissionDecision"] == "deny" and "guard exited" in out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("argv", [[], ["guard"], ["--sha256"], ["--sha256", "x", "--timeout", "soon", "g"]])
+def test_an_adapter_argument_error_prints_a_deny_and_returns_zero(capsys, argv):
+    sys.path.insert(0, str(HOOKS))
+    import codex_hook_adapter
+    assert codex_hook_adapter.main(argv) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "argument" in out["permissionDecisionReason"]

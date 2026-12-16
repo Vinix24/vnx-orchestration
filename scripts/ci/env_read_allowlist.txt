@@ -185,3 +185,4 @@ VNX_RECEIPT_CLASSIFIER_PROVIDER register key read from os.environ directly; the 
 VNX_REVIEW_PYTHON register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
 VNX_TAGGER_PROVIDER register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
 VNX_WORKTREE_ROOT register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
+VNX_GUARD_FAIL_CLOSED intern: set by scripts/hooks/codex_hook_adapter.py for a guard run, read by the guard wrappers and the spawn detector
