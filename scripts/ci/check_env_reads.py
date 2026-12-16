@@ -278,8 +278,19 @@ def check_source(source: str, rel: str, cfg: Config, trees: dict | None = None) 
     return sorted(set(found), key=lambda f: (f.path, f.line, f.layer, f.name))
 
 
+class GitListError(RuntimeError):  # the file list could not be read: there is no verdict on the tree
+    pass
+
+
 def tracked_files(root: Path) -> list:
-    return [p for p in subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0") if p]
+    try:
+        raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, stderr=subprocess.PIPE)
+    except FileNotFoundError as exc:
+        raise GitListError(str(exc)) from exc
+    except subprocess.CalledProcessError as exc:
+        detail = " ".join((exc.stderr or b"").decode(errors="replace").split()) or "no stderr"
+        raise GitListError(f"exit {exc.returncode}: {detail}") from exc
+    return [p for p in raw.decode().split("\0") if p]
 
 
 def _mentioned_names(root: Path, files: list) -> set:
@@ -304,8 +315,12 @@ def run(root: Path = ROOT, cfg: Config | None = None, files: list | None = None)
     return Report(findings, sorted(n for n in cfg.allowlist if n not in mentioned))
 
 
-def main(argv: list | None = None) -> int:
-    report = run()
+def main() -> int:
+    try:
+        report = run()
+    except GitListError as exc:
+        print(f"check_env_reads: git ls-files failed: {exc}", file=sys.stderr)
+        return 2
     for item in report.stale:
         print(f"notice: allowlist name {item} is read by no file any more; remove it")
     for finding in report.findings:

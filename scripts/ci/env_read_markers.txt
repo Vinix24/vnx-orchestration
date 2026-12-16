@@ -1,0 +1,9 @@
+# Texts that look like names but are not read from the environment: prefixes the code appends to, and labels written into reports and logs.
+VNX_ADAPTER_ prefix: VNX_ADAPTER_<terminal> is composed in runtime_facade and terminal_lane
+VNX_OVERRIDE_ prefix: VNX_OVERRIDE_<bare key> is the override layer of the register
+VNX_PROVIDER_ prefix: VNX_PROVIDER_<terminal> is composed in adapters/__init__
+VNX_OVERRIDE_PROVIDER_ prefix: the per-provider override family is composed in provider_switch
+VNX_SYNTHESIZED_REPORT_BY_GOVERNANCE label written into synthesized reports, never read from the environment
+VNX_RECEIPT_EMIT_FAILURE label written into a governance event, never read from the environment
+VNX_CONTRACT_ENFORCE_VIOLATION label written into a governance event, never read from the environment
+VNX_BASE export name in conversation_analyzer.__all__, not an environment variable
