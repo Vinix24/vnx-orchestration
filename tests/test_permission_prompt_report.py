@@ -1,6 +1,7 @@
 """permission_prompt_report: operator prompts counted from transcripts, unreadable evidence kept visible."""
 
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -24,13 +25,16 @@ def user(source="user_temporary", code="rule:userSettings"):
     return {"decision": "accept", "source": source, "reasonCode": code}
 
 
+def cli(root, *args):
+    return subprocess.run([sys.executable, str(SCRIPT), "--root", str(root), *args], capture_output=True, text=True, timeout=60)
+
+
 def run(tmp_path, records, *args, project="-repo-terminals-T0"):
     folder = tmp_path / project
     folder.mkdir(exist_ok=True)
     text = "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records)
     (folder / "s.jsonl").write_text(text, encoding="utf-8")
-    return subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path), *args],
-                          capture_output=True, text=True, timeout=60)
+    return cli(tmp_path, *args)
 
 
 def report(tmp_path, records, *args):
@@ -39,48 +43,27 @@ def report(tmp_path, records, *args):
     return json.loads(out.stdout)
 
 
-def test_classifier_accept_is_not_counted(tmp_path):
-    data = report(tmp_path, pair("a", {"decision": "accept", "source": "classifier"}))
-    assert data["prompts"] == [] and data["problems"] == {}
-
-
-def test_user_accept_is_counted_with_its_command(tmp_path):
-    data = report(tmp_path, pair("b", user()), "--examples")
-    assert data["prompts"] == [{"project": "-repo-terminals-T0", "reasonCode": "rule:userSettings",
-                                "outcome": "approved", "count": 1}]
-    assert data["examples"][0]["detail"] == "rm -rf /x/b"
-
-
-def test_ask_user_question_is_counted_separately(tmp_path):
-    data = report(tmp_path, pair("q", user(), tool="AskUserQuestion", tool_input={"questions": []}))
-    assert data["prompts"] == [] and data["ask_user_question"] == {"-repo-terminals-T0": 1}
-
-
-def test_rejection_is_counted_as_rejected(tmp_path):
-    data = report(tmp_path, pair("r", {"decision": "reject", "source": "user_reject"}))
-    assert [(p["outcome"], p["reasonCode"]) for p in data["prompts"]] == [("rejected", "(none)")]
-
-
-def test_record_outside_days_is_not_counted(tmp_path):
-    old = (NOW - timedelta(days=9)).isoformat()
-    assert report(tmp_path, pair("o", user(), ts=old), "--days", "7")["prompts"] == []
+def test_only_operator_prompts_in_the_window_are_counted(tmp_path):
+    records = pair("a", {"source": "classifier"}) + pair("o", user(), ts=(NOW - timedelta(days=9)).isoformat())
+    records += pair("q", user(), tool="AskUserQuestion") + pair("r", {"decision": "reject", "source": "user_reject"})
+    data = report(tmp_path, records, "--days", "7")
+    assert [(p["outcome"], p["reasonCode"], p["count"]) for p in data["prompts"]] == [("rejected", "(none)", 1)]
+    assert data["ask_user_question"] == {"-repo-terminals-T0": 1} and data["problems"] == {}
 
 
 def test_json_holds_per_reason_counts_once_per_tool_use(tmp_path):
-    records = pair("1", user()) + pair("2", user()) + pair("2", user()) + pair("3", user(code="safetyCheck"))
-    counts = {p["reasonCode"]: p["count"] for p in report(tmp_path, records)["prompts"]}
-    assert counts == {"rule:userSettings": 2, "safetyCheck": 1}
+    records = ["{broken"] + pair("1", user()) + pair("2", user()) * 2 + pair("3", user(code="safetyCheck"))
+    data = report(tmp_path, records)
+    assert {p["reasonCode"]: p["count"] for p in data["prompts"]} == {"rule:userSettings": 2, "safetyCheck": 1}
+    assert data["problems"] == {"malformed_json": 1}
 
 
-def test_tool_use_is_matched_on_the_exact_id(tmp_path):
+def test_examples_match_the_exact_id_and_cut_at_120_characters(tmp_path):
     records = pair("t12", {"source": "config"}) + pair("t1", user())
+    records += pair("w", user(), tool="Write", tool_input={"file_path": "/m/" + "a" * 200})
     data = report(tmp_path, records, "--examples")
-    assert [e["detail"] for e in data["examples"]] == ["rm -rf /x/t1"]
-
-
-def test_path_example_is_cut_at_120_characters(tmp_path):
-    data = report(tmp_path, pair("w", user(), tool="Write", tool_input={"file_path": "/m/" + "a" * 200}), "--examples")
-    assert data["examples"][0]["tool"] == "Write" and len(data["examples"][0]["detail"]) == 120
+    assert [e["detail"] for e in data["examples"]] == ["rm -rf /x/t1", "/m/" + "a" * 117]
+    assert "rule:userSettings" in run(tmp_path, records).stdout
 
 
 @pytest.mark.parametrize("decision,problem", [
@@ -109,24 +92,30 @@ def test_rejection_without_a_user_source_is_reported_as_unproven(tmp_path):
     assert data["prompts"] == [] and data["problems"] == {"unproven_user_rejection": 1}
 
 
-def test_corrupt_line_is_reported(tmp_path):
-    assert report(tmp_path, ["{broken"] + pair("x", user()))["problems"] == {"malformed_json": 1}
-
-
 def test_unreadable_transcript_fails_the_run(tmp_path):
     (tmp_path / "-repo-terminals-T0" / "dead.jsonl").mkdir(parents=True)
     out = run(tmp_path, pair("x", user()), "--json")
-    assert out.returncode == 1 and json.loads(out.stdout)["problems"] == {"unreadable_file": 1}
+    [problem] = json.loads(out.stdout)["problems"]
+    assert out.returncode == 1 and problem.startswith("unreadable_file ") and "dead.jsonl: [Errno" in problem
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 folder")
+@pytest.mark.parametrize("locked", ["-repo-terminals-T0", "."])
+def test_unreadable_folder_or_root_fails_the_run(tmp_path, locked):
+    run(tmp_path, pair("x", user()))
+    target = tmp_path / locked
+    target.chmod(0)
+    try:
+        out, table = cli(tmp_path, "--json"), cli(tmp_path)
+    finally:
+        target.chmod(0o755)
+    problem = f"unreadable_folder {target}: [Errno 13] Permission denied: '{target}'"
+    assert out.returncode == table.returncode == 1 and json.loads(out.stdout)["problems"] == {problem: 1}
+    assert 0 <= table.stdout.find(problem) < table.stdout.find("| project |")
 
 
 def test_missing_root_and_unmatched_pattern_are_failures_not_zero(tmp_path):
     out = run(tmp_path, [], "--pattern", "nothing-*")
     assert out.returncode == 2 and "no project directory" in out.stderr and not out.stdout
-    out = subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path / "absent")],
-                         capture_output=True, text=True, timeout=60)
+    out = cli(tmp_path / "absent")
     assert out.returncode == 2 and "cannot read" in out.stderr and not out.stdout
-
-
-def test_table_output_names_the_reason(tmp_path):
-    out = run(tmp_path, pair("x", user()))
-    assert out.returncode == 0 and "rule:userSettings" in out.stdout

@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 USER_OUTCOMES = {"user_temporary": "approved", "user_permanent": "approved", "user_reject": "rejected"}
@@ -15,7 +17,6 @@ AUTOMATIC_SOURCES = frozenset(("config", "hook", "classifier"))
 
 
 def _field(key, *holders):
-    """(present, value) from the first holder that has the key."""
     for holder in holders:
         if isinstance(holder, dict) and key in holder:
             return True, holder[key]
@@ -31,8 +32,8 @@ def _blocks(record, kind):
 def _records(path, problems):
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        problems["unreadable_file"] += 1
+    except (OSError, UnicodeDecodeError) as exc:
+        problems[f"unreadable_file {path}: {exc}"] += 1
         return
     for line in lines:
         if not line.strip():
@@ -48,7 +49,6 @@ def _records(path, problems):
 
 
 def _outcome(decision, kind, problems):
-    """approved or rejected for a proven operator answer; None otherwise, with a problem unless it is automatic."""
     if not isinstance(decision, dict):
         problems["malformed_permission_decision"] += 1
         return None
@@ -73,7 +73,6 @@ def _in_window(value, cutoff, problems):
 
 
 def _answers(path, cutoff, problems):
-    """(tool_use_id, outcome, reasonCode, tool, input) per operator answer in one transcript."""
     uses = {}
     for record in _records(path, problems):
         if record.get("type") == "assistant":
@@ -104,11 +103,20 @@ def _detail(tool_input):
     return " ".join(str(value).split())[:120]
 
 
-def build_report(folders, days, with_examples):
+def _transcripts(folder, problems):
+    try:
+        with os.scandir(folder) as entries:  # raises where glob would return nothing
+            return sorted(Path(e.path) for e in entries if e.name.endswith(".jsonl"))
+    except OSError as exc:
+        problems[f"unreadable_folder {folder}: {exc}"] += 1
+        return []
+
+
+def build_report(folders, days, with_examples, problems):
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    counts, questions, problems, examples, seen = Counter(), Counter(), Counter(), [], set()
+    counts, questions, examples, seen = Counter(), Counter(), [], set()
     for folder in folders:
-        for path in sorted(folder.glob("*.jsonl")):
+        for path in _transcripts(folder, problems):
             for tool_id, outcome, code, tool, tool_input in _answers(path, cutoff, problems):
                 ident = (folder.name, tool_id)
                 if isinstance(tool_id, str) and ident in seen:  # a resumed session repeats its earlier records
@@ -127,7 +135,8 @@ def build_report(folders, days, with_examples):
 
 
 def render(report):
-    lines = [f"Permission prompts answered by the operator, last {report['days']} days", "",
+    lines = [f"WARNING {name}" for name in sorted(report["problems"]) if name.startswith("unreadable_")]
+    lines += [f"Permission prompts answered by the operator, last {report['days']} days", "",
              "| project | reasonCode | outcome | count |", "|---|---|---|---:|"]
     lines += [f"| {p['project']} | {p['reasonCode']} | {p['outcome']} | {p['count']} |" for p in report["prompts"]]
     lines += ["", f"total prompts: {sum(p['count'] for p in report['prompts'])}",
@@ -145,22 +154,21 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--examples", action="store_true", help="name the tool and command or path per prompt")
     args = parser.parse_args(argv)
+    folders, problems = [], Counter()
     try:
-        names = {p.name for p in args.root.iterdir() if p.is_dir()}  # raises where glob would return nothing
-        folders = sorted(p for p in args.root.glob(args.pattern) if p.parent == args.root and p.name in names)
-    except (OSError, ValueError) as exc:
+        with os.scandir(args.root) as entries:
+            folders = sorted(Path(e.path) for e in entries if e.is_dir() and fnmatchcase(e.name, args.pattern))
+    except FileNotFoundError as exc:
         print(f"cannot read {args.root}: {exc}", file=sys.stderr)
         return 2
-    if not folders:
+    except OSError as exc:
+        problems[f"unreadable_folder {args.root}: {exc}"] += 1
+    if not folders and not problems:
         print(f"no project directory under {args.root} matches {args.pattern!r}", file=sys.stderr)
         return 2
-    try:
-        report = build_report(folders, args.days, args.examples)
-    except OSError as exc:
-        print(f"cannot read a project directory: {exc}", file=sys.stderr)
-        return 2
+    report = build_report(folders, args.days, args.examples, problems)
     print(json.dumps(report, indent=2) if args.json else render(report))
-    return 1 if report["problems"].get("unreadable_file") else 0
+    return 1 if any(name.startswith("unreadable_") for name in problems) else 0
 
 
 if __name__ == "__main__":
