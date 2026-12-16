@@ -1061,7 +1061,13 @@ class TestBashWriteTargetsFailClosed(HookTestCase):
              "bash -o posix -c 'printf replaced'": "interpreter word 'bash'",  # OI-3409, no '>'
              "echo `printf x > o.txt`": "substitution", "echo x \\> out.txt": "quoted or escaped '>'",
              'eval "$X"': "interpreter word 'eval'", 'sh -c "echo hi"': "interpreter word 'sh'",
-             "cat <(echo x)": "substitution", "echo x > claudedocs/*.md": "cannot be resolved"}
+             "cat <(echo x)": "substitution", "echo x > claudedocs/*.md": "cannot be resolved",
+             'printf replaced | tee ";" outside.txt': "';' is outside", 'printf x | tee "|" o.txt': "'|' is outside",
+             "printf replaced | te\\\ne outside.txt": "line continuation",  # codex_gate finding 2
+             "printf x | t$'e'e outside.txt": "ANSI-C or locale quoting", "printf r | tee 'a\nb'": "newline",
+             "x=tee; printf r | $x outside.txt": "command name '$x' is hidden", "env $X outside.txt": "'$X' is hidden",
+             "printf r | t''ee outside.txt": "command name 't''ee' is hidden", "alias t=tee": "'alias' defines",
+             'f() { tee "$@"; }; f outside.txt': "function definition 'f()'"}
 
     @contextmanager
     def _env(self, fail_closed: bool):
@@ -1078,7 +1084,8 @@ class TestBashWriteTargetsFailClosed(HookTestCase):
     def _allow(self):
         return ["echo x > claudedocs/ok.md", "echo x 2>&1", "echo x > /dev/null",
                 f"echo x > {self.data_dir / 'unified_reports' / 'r.md'}", "grep -rn eval scripts/",
-                "ls claudedocs", "echo '{a,b}'", "git log --format=%h"]
+                "ls claudedocs", "echo '{a,b}'", "git log --format=%h", 'grep -E "a|b" claudedocs/x.md',
+                'git commit -m "fix; done"', 'echo "a;b" > claudedocs/ok.md']
 
     def _decide(self, command: str, fail_closed: bool):
         payload = json.loads(make_payload("Bash", {"command": command}, cwd=str(self.wt)))

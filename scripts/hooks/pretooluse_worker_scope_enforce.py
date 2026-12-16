@@ -34,17 +34,17 @@ OI-3389 (HB-11b): under ``VNX_GUARD_FAIL_CLOSED=1`` (set by the codex hook
 adapter) a Bash command that passed the deny patterns is also judged on its
 write targets (the word after an unquoted ``>``, ``>>``, ``>|``, ``&>``, ``N>``
 and every file argument of ``tee``), each with the same decision as a Write.
-Invariant 1: no ``>`` stands inside quotes or behind a backslash and the text
-holds no ``$(``, backtick, ``<(`` or ``>(``, so every redirect is visible to the
-tokenizer. Invariant 2: a word named ``eval``, ``source``, ``.`` or a shell
-(``bash``, ``sh``, ``zsh``, ``dash``, ``ksh``, ``fish``) appears only in a command
-without quotes, backslashes or ``$``, so any text an inner shell would run was
-already checked by the outer parse. Without the flag Bash is judged on the deny
-patterns only, as before. Boundary: a write made by a program itself (``cp``,
-``mv``, ``sed -i``, ``python -c``, ``dd of=``) is not inspected (OI-3402).
-Accepted over-block (operator decision 2026-12-16): under codex every quoted
-``>`` and every interpreter word with quoting is refused, e.g.
-``git commit -m "a > b"`` or ``find . -name "*.py"``.
+Threat model: the guard catches a redirect or ``tee`` write that a cooperating
+model makes outside its scope. It refuses every command it cannot read the same
+way Bash does: one quote-aware scanner yields both the tokens and the refusals
+(a quoted or escaped ``>``, a line continuation, ``$'``/``$"`` quoting, a newline
+inside quotes, a substitution, an interpreter word in a command with quoting or
+``$``, a command name hidden behind quoting, ``$``, a glob or a brace, an alias
+or a function definition). Writes made by a program itself (``cp``, ``mv``,
+``sed -i``, ``python -c``, ``dd of=``) are not inspected here (OI-3402); the
+builder sandbox is that boundary. Without the flag Bash is judged on the deny
+patterns only, as before. Accepted over-block (operator decision 2026-12-16):
+e.g. ``git commit -m "a > b"`` is refused under codex.
 
 Feasibility proven by docs/_archive/investigations/spike-worker-scope-hook-feasibility.md
 (E1-E4): PreToolUse hooks fire under --dangerously-skip-permissions, worktree-
@@ -104,7 +104,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import sys
 from pathlib import Path
 
@@ -313,22 +312,15 @@ def _write_target_decision(file_path: str, cwd: str, profile) -> "tuple[str, str
         return "allow", None
     rel_path = _relative_to_cwd(file_path, cwd)
     dispatch_write_scope = _resolve_dispatch_write_scope_from_env()
-    if not match_file_write_scope(rel_path, profile, dispatch_write_scope):
-        scope_desc = (
-            "file_write_scope narrowed by this dispatch's declared paths"
-            if dispatch_write_scope is not None
-            else "file_write_scope"
-        )
-        return (
-            "block",
-            f"worker-scope: write target '{rel_path}' is outside {scope_desc} "
-            f"for role '{profile.role}'",
-        )
-    return "allow", None
+    if match_file_write_scope(rel_path, profile, dispatch_write_scope):
+        return "allow", None
+    scope_desc = ("file_write_scope narrowed by this dispatch's declared paths"
+                  if dispatch_write_scope is not None else "file_write_scope")
+    return "block", f"worker-scope: write target '{rel_path}' is outside {scope_desc} for role '{profile.role}'"
 
 
 _SHELL_PUNCT = "();<>|&\n"
-# Bash operators, longest first: one shlex punctuation run (``;>``, ``2>&``) splits into these.
+# Bash operators, longest first: an unquoted punctuation run (``;>``, ``2>&``) splits into these.
 _SHELL_OPERATORS = ("&>>", "<<<", "&>", ">>", ">|", ">&", "<>", "<&", "<<", "&&", "||", "|&",
                     ";;", ">", "<", "|", "&", ";", "(", ")", "\n")
 _TARGET_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
@@ -337,27 +329,83 @@ _WORD_TAKING_NON_TARGETS = frozenset({"<", "<&", "<<", "<<<", ">&"})
 _STD_STREAMS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
 _INTERPRETERS = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "dash", "ksh", "fish"})
 _UNRESOLVED_TARGET_CHARS = frozenset("$`~{}*?[")
+_HIDDEN_NAME_CHARS = frozenset("$'\"\\*?[{~")
+_KEYWORDS = frozenset({"then", "do", "else", "elif", "{", "!", "time", "if", "while", "until"})
+_WRAPPERS = frozenset({"env", "command", "builtin", "exec", "nohup", "sudo", "xargs", "nice", "timeout"})
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
+_CONTINUATION = "a backslash-newline (line continuation) joins words the guard reads apart"
+_QUOTED_REDIRECT = "a quoted or escaped '>' cannot be checked as a redirect"
+_IN_QUOTES = {">": _QUOTED_REDIRECT, **dict.fromkeys("\n\r", "a literal newline or carriage return inside quotes")}
 
 
-def _bash_tokens(command: str) -> "list[tuple[str, str]]":
-    """``("op", text)`` / ``("word", text)`` tokens via shlex; raises ValueError on unbalanced quotes."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCT)
-    lex.whitespace_split = True
-    lex.whitespace = " \t\r"
-    lex.commenters = ""
-    tokens: "list[tuple[str, str]]" = []
-    for tok in lex:
-        if tok and all(ch in _SHELL_PUNCT for ch in tok):
-            while tok:
-                op = next(o for o in _SHELL_OPERATORS if tok.startswith(o))
-                tokens.append(("op", op))
-                tok = tok[len(op):]
+def _bash_scan(command: str) -> "tuple[list[tuple[str, str, str]], str | None]":
+    """The one reader: ``(kind, text, raw)`` tokens (``op`` only for an unquoted, unescaped operator;
+    a word's ``text`` without quotes) and the first text Bash reads differently; ValueError if unbalanced."""
+    tokens: "list[tuple[str, str, str]]" = []
+    reasons: "list[str]" = []
+    word, raw, quote, i = "", "", "", 0
+    command += "\n"  # the closing newline ends the last word; a trailing backslash becomes a continuation
+    while i < len(command):
+        ch, nxt = command[i], command[i + 1:i + 2]
+        if quote:
+            raw += ch
+            if ch == quote:
+                quote = ""
+            elif ch == "\\" and quote == '"' and nxt and nxt in '$`"\\\n':
+                reasons += [_CONTINUATION] if nxt == "\n" else []
+                word, raw, i = word + nxt, raw + nxt, i + 1
+            else:
+                reasons += [_IN_QUOTES[ch]] if ch in _IN_QUOTES else []
+                word += ch
+        elif ch == "\\":
+            reasons += [_CONTINUATION] if nxt == "\n" else [_QUOTED_REDIRECT] if nxt == ">" else []
+            word, raw, i = word + (nxt or ch), raw + ch + nxt, i + len(nxt)
+        elif ch in "'\"":
+            quote, raw = ch, raw + ch
+        elif ch in " \t" or ch in _SHELL_PUNCT:
+            if raw:
+                tokens.append(("word", word, raw))
+            word, raw = "", ""
+            if ch in _SHELL_PUNCT:
+                op = next(o for o in _SHELL_OPERATORS if command.startswith(o, i))
+                tokens.append(("op", op, op))
+                i += len(op) - 1
         else:
-            tokens.append(("word", tok))
-    return tokens
+            if ch == "$" and nxt and nxt in "'\"":
+                reasons.append("ANSI-C or locale quoting ($' or $\") is decoded by Bash, not by the guard")
+            word, raw = word + ch, raw + ch
+        i += 1
+    if quote:
+        raise ValueError("No closing quotation")
+    return tokens, (reasons[0] if reasons else None)
 
 
-def _bash_write_targets(tokens: "list[tuple[str, str]]") -> "list[str]":
+def _hidden_command_reason(tokens: "list[tuple[str, str, str]]") -> "str | None":
+    """A command-position word Bash would expand to a name the guard cannot see, an alias or a function."""
+    cmd_pos, wrapped, skip = True, False, False
+    for i, (kind, text, raw) in enumerate(tokens):
+        if skip:
+            skip = False
+        elif kind == "op":
+            skip = "<" in text or ">" in text
+            cmd_pos, wrapped = (cmd_pos, wrapped) if skip else (True, False)
+        elif tokens[i + 1:i + 2] == [("op", "(", "(")] and not raw.endswith("="):
+            return f"function definition '{raw}()' hides the command it runs"
+        elif not cmd_pos or _ASSIGNMENT.match(raw) or (wrapped and (raw.startswith("-") or _DURATION.fullmatch(raw))):
+            continue
+        elif raw in _KEYWORDS or raw in _WRAPPERS:
+            wrapped = True
+        elif _HIDDEN_NAME_CHARS & set(raw):
+            return f"command name '{raw}' is hidden behind a quote, backslash, '$', glob or brace"
+        elif raw in ("alias", "function"):
+            return f"'{raw}' defines a command name the guard cannot follow"
+        else:
+            cmd_pos, wrapped = False, False
+    return None
+
+
+def _bash_write_targets(tokens: "list[tuple[str, str, str]]") -> "list[str]":
     """The word after every output redirect, and every file argument of ``tee``.
 
     ``>&`` followed by an fd number or ``-`` is an fd duplication, not a target.
@@ -366,7 +414,7 @@ def _bash_write_targets(tokens: "list[tuple[str, str]]") -> "list[str]":
     tee: "bool | None" = None  # None: outside tee; False: tee options still read; True: after ``--``
     i = 0
     while i < len(tokens):
-        kind, text = tokens[i]
+        kind, text = tokens[i][:2]
         nxt = tokens[i + 1][1] if i + 1 < len(tokens) and tokens[i + 1][0] == "word" else None
         if kind == "op":
             is_fd_dup = text == ">&" and nxt is not None and (nxt.isdigit() or nxt == "-")
@@ -388,28 +436,11 @@ def _bash_write_targets(tokens: "list[tuple[str, str]]") -> "list[str]":
     return targets
 
 
-def _hidden_redirect_reason(command: str) -> "str | None":
-    """Invariant 1, on the raw text: a quoted or escaped ``>`` or any substitution; else None."""
-    if any(mark in command for mark in ("$(", "`", "<(", ">(")):
-        return "a command or process substitution, whose writes cannot be inspected"
-    quote, escaped = "", False
-    for ch in command:
-        if ch == ">" and (quote or escaped):
-            return "a quoted or escaped '>' cannot be checked as a redirect"
-        if escaped:
-            escaped = False
-        elif ch == "\\" and quote != "'":
-            escaped = True
-        elif ch in "'\"" and quote in ("", ch):
-            quote = "" if quote else ch
-    return None
-
-
-def _hidden_interpreter_reason(command: str, tokens: "list[tuple[str, str]]") -> "str | None":
+def _hidden_interpreter_reason(command: str, tokens: "list[tuple[str, str, str]]") -> "str | None":
     """Invariant 2: an interpreter word, wherever it stands, in a command with a quote, backslash or ``$``."""
     if not any(ch in command for ch in "'\"\\$"):
         return None
-    for kind, text in tokens:
+    for kind, text, _raw in tokens:
         if kind == "word" and os.path.basename(text) in _INTERPRETERS:
             return f"interpreter word '{text}' with a quote, backslash or '$' can hide a write"
     return None
@@ -418,12 +449,14 @@ def _hidden_interpreter_reason(command: str, tokens: "list[tuple[str, str]]") ->
 def _bash_write_decision(command: str, cwd: str, profile) -> "tuple[str, str | None]":
     """Under VNX_GUARD_FAIL_CLOSED: judge each redirect/tee target of *command* as a Write (OI-3389)."""
     try:
-        tokens = _bash_tokens(command)
+        tokens, scan_reason = _bash_scan(command)
     except ValueError as exc:
         return "block", f"worker-scope: Bash command cannot be tokenized ({exc}); its write targets cannot be checked"
-    if found := _hidden_redirect_reason(command) or _hidden_interpreter_reason(command, tokens):
+    substitution = any(mark in command for mark in ("$(", "`", "<(", ">("))
+    if found := ("a command or process substitution, whose writes cannot be inspected" if substitution else None
+                 ) or scan_reason or _hidden_interpreter_reason(command, tokens) or _hidden_command_reason(tokens):
         return "block", f"worker-scope: Bash command blocked: {found}"
-    moves_cwd = any(kind == "word" and text in ("cd", "pushd", "popd") for kind, text in tokens)
+    moves_cwd = any(kind == "word" and text in ("cd", "pushd", "popd") for kind, text, _raw in tokens)
     for target in _bash_write_targets(tokens):
         if target in _STD_STREAMS:
             continue
