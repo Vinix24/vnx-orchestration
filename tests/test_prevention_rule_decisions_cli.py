@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,16 +27,23 @@ STOP = "stop when a worker is blocked twice by the rule"
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
-    """A tmp project whose data root is under tmp_path; returns (project_dir, state_dir, project_id)."""
+    """A tmp project whose data root is under tmp_path; returns (project_dir, state_dir, project_id).
+
+    With retention "failed" the next parameter gets the same tmp_path name back, so the root has a
+    random name (a late write to an earlier test's path cannot land in it), and the state dir is
+    created before the env names it (a writer that resolves the env cannot create it first).
+    """
+    root = Path(tempfile.mkdtemp(prefix="env-", dir=tmp_path))
+    state = root / "data" / "tproj" / "state"
+    state.mkdir(parents=True)
+    project = root / "proj"
+    project.mkdir()
     for key in [k for k in os.environ if k.startswith("VNX_")] + ["PROJECT_ROOT"]:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("VNX_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("HOME", str(root / "home"))
+    monkeypatch.setenv("VNX_DATA_HOME", str(root / "data"))
     monkeypatch.setenv("VNX_PROJECT_ID", "tproj")
-    project = tmp_path / "proj"
-    project.mkdir()
-    state = _engine.resolve_data_root(project) / "state"
-    state.mkdir(parents=True)
+    assert _engine.resolve_data_root(project) / "state" == state
     return project, state, _engine.derive_project_id(project)
 
 
@@ -168,3 +176,69 @@ def test_an_unreadable_record_or_queue_is_exit_1(env):
     (state / store.DECISIONS_FILENAME).unlink()
     (state / store.QUEUE_FILENAME).write_text("{")
     assert _decide(project, [rid], "rejected") == 1
+
+
+# Plugin for the inner pytest run below: a writer that creates the fixture's state dir from outside
+# the fixture, either late through the previous test's path or at once through the published env.
+_FOREIGN_WRITER = '''
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+seen = []
+reused = 0
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    global reused
+    if fixturedef.argname != "env":
+        yield
+        return
+    tmp = request.getfixturevalue("tmp_path")
+    mode = os.environ["FOREIGN_WRITER_MODE"]
+    with pytest.MonkeyPatch.context() as mp:
+        if mode == "captured" and seen:
+            prev_tmp, prev_state = seen[-1]
+            reused += prev_tmp == tmp
+            prev_state.mkdir(parents=True, exist_ok=True)
+        if mode == "live":
+            engine = sys.modules["vnx_cli._engine"]
+            real = engine.resolve_data_root
+
+            def resolve_and_write(project_dir):
+                root = real(project_dir)
+                (root / "state").mkdir(parents=True, exist_ok=True)
+                return root
+
+            mp.setattr(engine, "resolve_data_root", resolve_and_write)
+        outcome = yield
+    if outcome.excinfo is None:
+        seen.append((tmp, fixturedef.cached_result[0][1]))
+
+
+def pytest_sessionfinish(session):
+    Path(os.environ["FOREIGN_WRITER_REPORT"]).write_text(str(reused))
+'''
+
+
+@pytest.mark.parametrize("mode", ["captured", "live"])
+def test_env_survives_a_foreign_writer_of_its_state_dir(tmp_path, mode):
+    """A writer holding the previous parameter's path, or resolving the env, does not break the fixture."""
+    (tmp_path / "foreign_writer.py").write_text(_FOREIGN_WRITER)
+    child_env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "VNX_"))}
+    child_env.update(PYTHONPATH=str(tmp_path), FOREIGN_WRITER_MODE=mode,
+                     FOREIGN_WRITER_REPORT=str(tmp_path / "reused"))
+    target = f"{Path(__file__)}::test_approve_without_both_criteria_is_exit_2_and_writes_nothing"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", target, "-q", "-p", "foreign_writer", "-p", "no:cacheprovider",
+         "-p", "no:randomly", f"--basetemp={tmp_path / 'basetemp'}"],
+        capture_output=True, text=True, timeout=120, env=child_env, cwd=str(REPO_ROOT),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "4 passed" in result.stdout
+    if mode == "captured":
+        # The premise: with retention "failed" every later parameter got the same tmp_path again.
+        assert (tmp_path / "reused").read_text() == "3"
