@@ -162,6 +162,50 @@ def test_failing_or_empty_k2_report_is_unavailable_not_zero(env):
     assert "calibration data unavailable" in out and "contradictions=0" not in out
 
 
+def k2_answer(monkeypatch, contradictions, **partial):
+    """Answer the K2 subprocess with one stub row in 2026-12."""
+    import review_calibration_monthly as rcm
+    payload = {"rows": [{"seat": "stub", "week": "2026-W50", "contradictions": contradictions, "raised_to_blocking": 0}],
+               "unreadable_lines": [], "undated_lines": [], **partial}
+    monkeypatch.setattr(rcm.subprocess, "run",
+                        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+
+
+def report_in_process(env, capsys, month="2026-12"):
+    import review_calibration_monthly as rcm
+    code = rcm.main(["report", "--root", str(env / "repo"), "--state-dir", str(env / "state"), "--month", month])
+    out, err = capsys.readouterr()
+    assert code == 0, err
+    return out
+
+
+def test_k2_month_with_zero_contradictions_shows_the_zero(env, capsys, monkeypatch):
+    seed(env, full("2026-11") + full("2026-12"))
+    k2_answer(monkeypatch, 0)
+    assert "calibration: contradictions=0 raised=0" in report_in_process(env, capsys)
+    assert "calibration: calibration data unavailable" in report_in_process(env, capsys, "2026-11")
+
+
+@pytest.mark.parametrize("partial", [{"unreadable_lines": [{"line": 3, "error": "broken"}]}, {"undated_lines": [4]}])
+def test_k2_zero_from_a_partly_read_ledger_is_unavailable(env, capsys, monkeypatch, partial):
+    seed(env, full("2026-12"))
+    k2_answer(monkeypatch, 0, **partial)
+    out = report_in_process(env, capsys)
+    assert "calibration data unavailable" in out and "contradictions=0" not in out
+
+
+@pytest.mark.parametrize("value", [None, "x", "absent"])
+def test_k2_row_without_a_usable_count_is_unavailable(env, capsys, monkeypatch, value):
+    import review_calibration_monthly as rcm
+    seed(env, full("2026-12"))
+    row = {"seat": "stub", "week": "2026-W50", "raised_to_blocking": 0}
+    if value != "absent":
+        row["contradictions"] = value
+    payload = json.dumps({"rows": [row], "unreadable_lines": [], "undated_lines": []})
+    monkeypatch.setattr(rcm.subprocess, "run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, payload, ""))
+    assert "calibration data unavailable" in report_in_process(env, capsys)
+
+
 def test_comparison_runs_on_the_intersection(env):
     lost = [r for r in full("2026-12") if r["case_id"] != "A1"]  # month 2 lost the hard case
     lost += [rec("2026-12", "A1", 1, outcome="timeout"), rec("2026-12", "A1", 2, outcome="timeout")]
@@ -189,26 +233,57 @@ def delivered(env, month="2026-12"):
     return proc, sorted(set(after) - set(before)), oq.read_lines("tproj", state_dir=env / "queue")
 
 
-def test_deliver_opens_one_status_point_with_counts(env):
+def test_deliver_again_after_another_run_keeps_one_point(env):
+    seed(env, full("2026-12")[:3])
+    first, _, _ = delivered(env)
+    assert first.returncode == 0, first.stderr
+    seed(env, full("2026-12"))
+    second, _, lines = delivered(env)
+    assert second.returncode == 0 and "already presented:" in second.stdout, second.stderr
+    assert len([l for l in lines if l["kind"] == "opened"]) == 1
+    assert [l["kanaal"] for l in lines if l["kind"] == "presented"] == ["status"]
+    record = json.loads((env / "state" / "review_calibration" / "monthly" / "2026-12.json").read_text())
+    assert record["months"]["2026-12"]["stub"]["counts"]["completed"] == 4
+
+
+@pytest.mark.parametrize("current", ["2026-12", "2027-01"])
+def test_resume_lines_only_for_the_current_month(env, capsys, monkeypatch, current):
+    import review_calibration_run as rcr
+    monkeypatch.setattr(rcr, "_month", lambda: current)
+    seed(env, full("2026-12")[:3])
+    code, delivery = deliver_in_process(env, capsys)
+    assert code == 0, delivery
+    block = oq.read_lines("tproj", state_dir=env / "queue")[0]["kopieerblok"]
+    out = report_in_process(env, capsys)
+    closed = "2026-12 is closed: its remaining items cannot be run any more"
+    assert "run-set" not in delivery + block
+    if current == "2026-12":
+        assert "run-set --seat stub --repeats 2" in out and closed not in out + delivery
+    else:
+        assert "run-set" not in out and closed in out and closed in delivery
+
+
+def test_deliver_opens_one_status_point_without_counts(env):
     seed(env, full("2026-12"))
     proc, added, lines = delivered(env)
     assert proc.returncode == 0, proc.stderr
     assert added == [env / "state" / "review_calibration" / "monthly" / "2026-12.json"]  # nothing else written
     opened = [l for l in lines if l["kind"] == "opened"]
-    assert len(opened) == 1 and "complete" in opened[0]["vraag"] and "incomplete" not in opened[0]["vraag"]
-    assert "stub completed=4 failed=0 unknown=0" in opened[0]["kopieerblok"]
-    assert str(added[0]) in opened[0]["kopieerblok"]
+    assert [l["vraag"] for l in opened] == ["Calibration 2026-12: record 2026-12.json"]
+    assert opened[0]["kopieerblok"] == (
+        f"record: {added[0]}\npython3 scripts/review_calibration_monthly.py report --month 2026-12"
+        f" --root {(env / 'repo').resolve()} --state-dir {(env / 'state').resolve()}")
     assert [l["kanaal"] for l in lines if l["kind"] == "presented"] == ["status"]
 
 
-def test_deliver_incomplete_month_lists_pending_and_resume(env):
+def test_incomplete_current_month_report_lists_pending_and_resume(env, capsys, monkeypatch):
+    import review_calibration_run as rcr
+    monkeypatch.setattr(rcr, "_month", lambda: "2026-12")
     seed(env, full("2026-12")[:3])
-    proc, _, lines = delivered(env)
-    assert proc.returncode == 0, proc.stderr
-    opened = [l for l in lines if l["kind"] == "opened"][0]
-    assert "incomplete" in opened["vraag"]
-    assert "pending: stub:C1 r2" in opened["kopieerblok"] and "run-set --seat stub --repeats 2" in opened["kopieerblok"]
-    assert f"--root {(env / 'repo').resolve()} --state-dir {(env / 'state').resolve()}" in opened["kopieerblok"]
+    out = report_in_process(env, capsys)
+    assert "2026-12 incomplete" in out and "pending: stub:C1 r2" in out
+    assert (f"run-set --seat stub --repeats 2 --root {(env / 'repo').resolve()} "
+            f"--state-dir {(env / 'state').resolve()}") in out
 
 
 def test_resume_hint_without_given_paths_carries_none(monkeypatch):
@@ -221,12 +296,12 @@ def test_resume_hint_without_given_paths_carries_none(monkeypatch):
 def test_deliver_names_a_seat_with_only_held_claims_as_incomplete(env):
     seed(env, full("2026-12"))
     hold(env)
-    proc, _, lines = delivered(env)
+    proc, added, _ = delivered(env)
     assert proc.returncode == 0, proc.stderr
-    opened = [l for l in lines if l["kind"] == "opened"][0]
-    assert "2026-12 incomplete" in opened["vraag"]
-    assert "stub-held completed=0 failed=0 unknown=1" in opened["kopieerblok"]
-    assert "stub-held:A1 r2" in opened["kopieerblok"]
+    record = json.loads(added[0].read_text())
+    assert record["state"] == {"2026-12": "incomplete"}
+    seat = record["months"]["2026-12"]["stub-held"]
+    assert seat["counts"]["unknown"] == 1 and "A1 r2" in seat["pending"]
 
 
 def test_deliver_refuses_an_unknown_month_and_writes_nothing(env):
