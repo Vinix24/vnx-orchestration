@@ -32,7 +32,6 @@ VNX_CURRENT_PROVIDER intern: child plumbing (the parent sets it for the process 
 VNX_CURRENT_TERMINAL intern: child plumbing (the parent sets it for the process it starts)
 VNX_DISPATCH_ID intern: child plumbing (the parent sets it for the process it starts)
 VNX_DISPATCH_PATHS intern: child plumbing (the parent sets it for the process it starts)
-VNX_GUARD_FAIL_CLOSED intern: child plumbing (the parent sets it for the process it starts)
 VNX_NO_REPO_MAP intern: child plumbing (the parent sets it for the process it starts)
 VNX_PARENT_DISPATCH intern: child plumbing (the parent sets it for the process it starts)
 VNX_PR_ID intern: child plumbing (the parent sets it for the process it starts)
