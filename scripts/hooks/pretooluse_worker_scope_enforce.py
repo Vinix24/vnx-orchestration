@@ -30,6 +30,22 @@ encoding through the single ``worker_permissions.dispatch_paths_env_value``:
     functions and from ``envelope_adapters_provider.ProviderAdapter``) —
     from ``args.dispatch_paths`` / ``ExecutionPlan.dispatch_paths``.
 
+OI-3389 (HB-11b): under ``VNX_GUARD_FAIL_CLOSED=1`` (set by the codex hook
+adapter) a Bash command that passed the deny patterns is also judged on its
+write targets (the word after an unquoted ``>``, ``>>``, ``>|``, ``&>``, ``N>``
+and every file argument of ``tee``), each with the same decision as a Write.
+Invariant 1: no ``>`` stands inside quotes or behind a backslash and the text
+holds no ``$(``, backtick, ``<(`` or ``>(``, so every redirect is visible to the
+tokenizer. Invariant 2: a word named ``eval``, ``source``, ``.`` or a shell
+(``bash``, ``sh``, ``zsh``, ``dash``, ``ksh``, ``fish``) appears only in a command
+without quotes, backslashes or ``$``, so any text an inner shell would run was
+already checked by the outer parse. Without the flag Bash is judged on the deny
+patterns only, as before. Boundary: a write made by a program itself (``cp``,
+``mv``, ``sed -i``, ``python -c``, ``dd of=``) is not inspected (OI-3402).
+Accepted over-block (operator decision 2026-12-16): under codex every quoted
+``>`` and every interpreter word with quoting is refused, e.g.
+``git commit -m "a > b"`` or ``find . -name "*.py"``.
+
 Feasibility proven by docs/_archive/investigations/spike-worker-scope-hook-feasibility.md
 (E1-E4): PreToolUse hooks fire under --dangerously-skip-permissions, worktree-
 local settings are honored via cwd-based discovery, and config live-reloads.
@@ -87,6 +103,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -285,6 +303,141 @@ def _refused_decision(tool_name: str, reason: str, role: "str | None") -> "tuple
     return "allow", None
 
 
+def _write_target_decision(file_path: str, cwd: str, profile) -> "tuple[str, str | None]":
+    """One decision for every write target, a Write/Edit path or a Bash redirect/tee target.
+
+    Report obligation: the unified_reports dir, the lane's own report file and
+    the dispatch's own TMPDIR stay writable regardless of file_write_scope.
+    """
+    if _is_within_report_dir(file_path) or _is_lane_report_path(file_path) or _is_within_own_tmpdir(file_path):
+        return "allow", None
+    rel_path = _relative_to_cwd(file_path, cwd)
+    dispatch_write_scope = _resolve_dispatch_write_scope_from_env()
+    if not match_file_write_scope(rel_path, profile, dispatch_write_scope):
+        scope_desc = (
+            "file_write_scope narrowed by this dispatch's declared paths"
+            if dispatch_write_scope is not None
+            else "file_write_scope"
+        )
+        return (
+            "block",
+            f"worker-scope: write target '{rel_path}' is outside {scope_desc} "
+            f"for role '{profile.role}'",
+        )
+    return "allow", None
+
+
+_SHELL_PUNCT = "();<>|&\n"
+# Bash operators, longest first: one shlex punctuation run (``;>``, ``2>&``) splits into these.
+_SHELL_OPERATORS = ("&>>", "<<<", "&>", ">>", ">|", ">&", "<>", "<&", "<<", "&&", "||", "|&",
+                    ";;", ">", "<", "|", "&", ";", "(", ")", "\n")
+_TARGET_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
+# Operators whose next word is a source, a heredoc delimiter or an fd, never a tee file.
+_WORD_TAKING_NON_TARGETS = frozenset({"<", "<&", "<<", "<<<", ">&"})
+_STD_STREAMS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
+_INTERPRETERS = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "dash", "ksh", "fish"})
+_UNRESOLVED_TARGET_CHARS = frozenset("$`~{}*?[")
+
+
+def _bash_tokens(command: str) -> "list[tuple[str, str]]":
+    """``("op", text)`` / ``("word", text)`` tokens via shlex; raises ValueError on unbalanced quotes."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCT)
+    lex.whitespace_split = True
+    lex.whitespace = " \t\r"
+    lex.commenters = ""
+    tokens: "list[tuple[str, str]]" = []
+    for tok in lex:
+        if tok and all(ch in _SHELL_PUNCT for ch in tok):
+            while tok:
+                op = next(o for o in _SHELL_OPERATORS if tok.startswith(o))
+                tokens.append(("op", op))
+                tok = tok[len(op):]
+        else:
+            tokens.append(("word", tok))
+    return tokens
+
+
+def _bash_write_targets(tokens: "list[tuple[str, str]]") -> "list[str]":
+    """The word after every output redirect, and every file argument of ``tee``.
+
+    ``>&`` followed by an fd number or ``-`` is an fd duplication, not a target.
+    """
+    targets: "list[str]" = []
+    tee: "bool | None" = None  # None: outside tee; False: tee options still read; True: after ``--``
+    i = 0
+    while i < len(tokens):
+        kind, text = tokens[i]
+        nxt = tokens[i + 1][1] if i + 1 < len(tokens) and tokens[i + 1][0] == "word" else None
+        if kind == "op":
+            is_fd_dup = text == ">&" and nxt is not None and (nxt.isdigit() or nxt == "-")
+            if nxt is not None and (text in _TARGET_REDIRECTS or (text == ">&" and not is_fd_dup)):
+                targets.append(nxt)
+                i += 2
+                continue
+            if text not in _WORD_TAKING_NON_TARGETS:
+                tee = None
+            i += 2 if nxt is not None and text in _WORD_TAKING_NON_TARGETS else 1
+            continue
+        if tee is None:
+            tee = False if os.path.basename(text) == "tee" else None
+        elif text == "--" and tee is False:
+            tee = True
+        elif tee or not text.startswith("-"):
+            targets.append(text)
+        i += 1
+    return targets
+
+
+def _hidden_redirect_reason(command: str) -> "str | None":
+    """Invariant 1, on the raw text: a quoted or escaped ``>`` or any substitution; else None."""
+    if any(mark in command for mark in ("$(", "`", "<(", ">(")):
+        return "a command or process substitution, whose writes cannot be inspected"
+    quote, escaped = "", False
+    for ch in command:
+        if ch == ">" and (quote or escaped):
+            return "a quoted or escaped '>' cannot be checked as a redirect"
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif ch in "'\"" and quote in ("", ch):
+            quote = "" if quote else ch
+    return None
+
+
+def _hidden_interpreter_reason(command: str, tokens: "list[tuple[str, str]]") -> "str | None":
+    """Invariant 2: an interpreter word, wherever it stands, in a command with a quote, backslash or ``$``."""
+    if not any(ch in command for ch in "'\"\\$"):
+        return None
+    for kind, text in tokens:
+        if kind == "word" and os.path.basename(text) in _INTERPRETERS:
+            return f"interpreter word '{text}' with a quote, backslash or '$' can hide a write"
+    return None
+
+
+def _bash_write_decision(command: str, cwd: str, profile) -> "tuple[str, str | None]":
+    """Under VNX_GUARD_FAIL_CLOSED: judge each redirect/tee target of *command* as a Write (OI-3389)."""
+    try:
+        tokens = _bash_tokens(command)
+    except ValueError as exc:
+        return "block", f"worker-scope: Bash command cannot be tokenized ({exc}); its write targets cannot be checked"
+    if found := _hidden_redirect_reason(command) or _hidden_interpreter_reason(command, tokens):
+        return "block", f"worker-scope: Bash command blocked: {found}"
+    moves_cwd = any(kind == "word" and text in ("cd", "pushd", "popd") for kind, text in tokens)
+    for target in _bash_write_targets(tokens):
+        if target in _STD_STREAMS:
+            continue
+        if (not target or _UNRESOLVED_TARGET_CHARS & set(target)
+                or (moves_cwd and not os.path.isabs(target)) or ".." in re.split(r"[/{},]", target)):
+            return "block", (f"worker-scope: write target '{target}' cannot be resolved before the command "
+                             f"runs (expansion, glob, '..', empty or a directory change); tool call blocked")
+        path = target if os.path.isabs(target) or not cwd else os.path.join(cwd, target)
+        decision = _write_target_decision(path, cwd, profile)
+        if decision[0] == "block":
+            return decision
+    return "allow", None
+
+
 def evaluate(payload: dict) -> "tuple[str, str | None]":
     """Return (decision, reason) for one PreToolUse payload. decision is 'allow' or 'block'."""
     if not _DEPS_AVAILABLE:
@@ -319,6 +472,8 @@ def evaluate(payload: dict) -> "tuple[str, str | None]":
         return _refused_decision(
             tool_name, f"policy-resolution-error: {type(exc).__name__}", role)
 
+    cwd = payload.get("cwd")
+    cwd = cwd if isinstance(cwd, str) else ""
     if tool_name == "Bash":
         command = tool_input.get("command")
         if not isinstance(command, str) or not command:
@@ -330,34 +485,15 @@ def evaluate(payload: dict) -> "tuple[str, str | None]":
                 f"worker-scope: Bash command matches bash_deny_patterns entry "
                 f"'{pattern}' for role '{profile.role}'",
             )
+        if os.environ.get("VNX_GUARD_FAIL_CLOSED") == "1":
+            return _bash_write_decision(command, cwd, profile)
         return "allow", None
 
     if tool_name in _WRITE_LIKE_TOOLS:
         file_path = tool_input.get(_WRITE_PATH_KEY[tool_name])
         if not isinstance(file_path, str) or not file_path:
             return "allow", None
-        # Report obligation: a worker must always be able to write its
-        # completion report to $VNX_DATA_DIR/unified_reports/ regardless
-        # of file_write_scope. This exemption is scoped narrowly to the
-        # unified_reports directory only.
-        if _is_within_report_dir(file_path) or _is_lane_report_path(file_path) or _is_within_own_tmpdir(file_path):
-            return "allow", None
-        cwd = payload.get("cwd")
-        cwd = cwd if isinstance(cwd, str) else ""
-        rel_path = _relative_to_cwd(file_path, cwd)
-        dispatch_write_scope = _resolve_dispatch_write_scope_from_env()
-        if not match_file_write_scope(rel_path, profile, dispatch_write_scope):
-            scope_desc = (
-                "file_write_scope narrowed by this dispatch's declared paths"
-                if dispatch_write_scope is not None
-                else "file_write_scope"
-            )
-            return (
-                "block",
-                f"worker-scope: write target '{rel_path}' is outside {scope_desc} "
-                f"for role '{profile.role}'",
-            )
-        return "allow", None
+        return _write_target_decision(file_path, cwd, profile)
 
     # _ALLOWED_NON_WRITE_TOOLS_REASON: every other tool stays allowed.
     return "allow", None

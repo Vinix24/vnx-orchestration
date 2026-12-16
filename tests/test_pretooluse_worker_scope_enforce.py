@@ -1044,5 +1044,83 @@ class TestSubprocessLaneMarker(HookTestCase):
         )
 
 
+class TestBashWriteTargetsFailClosed(HookTestCase):
+    """OI-3389 (HB-11b): under VNX_GUARD_FAIL_CLOSED a Bash redirect/tee target is judged as a Write."""
+
+    BLOCK = {"echo probe > outside_scope.txt": "write target 'outside_scope.txt' is outside",
+             "echo x >> /abs/outside.txt": "write target '/abs/outside.txt' is outside",
+             "printf x | tee -a out.txt": "write target 'out.txt' is outside",
+             "cat a 2> err.log": "write target 'err.log' is outside",
+             'echo "unterminated > x': "cannot be tokenized",
+             'echo "$(printf replaced > outside.txt)"': "substitution",
+             "printf replaced | tee claudedocs/{../outside.txt,ok.md}": "cannot be resolved",
+             'printf replaced > ">"': "quoted or escaped '>'",  # OI-3407
+             "if true; then eval 'printf replaced > outside.txt'; fi": "quoted or escaped '>'",  # OI-3408
+             "if true; then eval printf\\ replaced; fi": "interpreter word 'eval'",  # OI-3408, no '>'
+             "bash -o posix -c 'printf replaced > outside.txt'": "quoted or escaped '>'",  # OI-3409
+             "bash -o posix -c 'printf replaced'": "interpreter word 'bash'",  # OI-3409, no '>'
+             "echo `printf x > o.txt`": "substitution", "echo x \\> out.txt": "quoted or escaped '>'",
+             'eval "$X"': "interpreter word 'eval'", 'sh -c "echo hi"': "interpreter word 'sh'",
+             "cat <(echo x)": "substitution", "echo x > claudedocs/*.md": "cannot be resolved"}
+
+    @contextmanager
+    def _env(self, fail_closed: bool):
+        env = {"VNX_ENFORCE_WORKER_PERMISSIONS": "1", "VNX_DISPATCH_PATHS": json.dumps(["claudedocs"]),
+               "VNX_DATA_DIR": str(self.data_dir), "VNX_DATA_DIR_EXPLICIT": "1",
+               "PROJECT_ROOT": "", "VNX_PROJECT_ROOT": "", "VNX_HOME": ""}
+        with patch.dict(os.environ, env, clear=False):
+            for name in ("VNX_WORKER_ROLE", "VNX_GUARD_FAIL_CLOSED", "VNX_REPORT_PATH", "VNX_DISPATCH_TMPDIR"):
+                os.environ.pop(name, None)
+            if fail_closed:
+                os.environ["VNX_GUARD_FAIL_CLOSED"] = "1"
+            yield
+
+    def _allow(self):
+        return ["echo x > claudedocs/ok.md", "echo x 2>&1", "echo x > /dev/null",
+                f"echo x > {self.data_dir / 'unified_reports' / 'r.md'}", "grep -rn eval scripts/",
+                "ls claudedocs", "echo '{a,b}'", "git log --format=%h"]
+
+    def _decide(self, command: str, fail_closed: bool):
+        payload = json.loads(make_payload("Bash", {"command": command}, cwd=str(self.wt)))
+        with self._env(fail_closed):
+            return hook.evaluate(payload)
+
+    def test_with_the_flag_the_table_decides(self):
+        for command, reason in self.BLOCK.items():
+            with self.subTest(command=command):
+                decision, why = self._decide(command, True)
+                self.assertEqual(decision, "block")
+                self.assertIn(reason, why)
+        for command in self._allow():
+            with self.subTest(command=command):
+                self.assertEqual(self._decide(command, True), ("allow", None))
+
+    def test_without_the_flag_every_decision_is_unchanged(self):
+        for command in list(self.BLOCK) + self._allow():
+            with self.subTest(command=command):
+                self.assertEqual(self._decide(command, False), ("allow", None))
+
+    def test_codex_adapter_denies_exec_command_redirect_with_the_guard_tag(self):
+        import hashlib
+
+        event = {"tool_name": "exec_command", "tool_input": {"cmd": "echo probe > outside_scope.txt"},
+                 "cwd": str(self.wt)}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("VNX_WORKER_ROLE", "VNX_GUARD_FAIL_CLOSED", "PROJECT_ROOT", "VNX_PROJECT_ROOT", "VNX_HOME")}
+        env.update({"VNX_ENFORCE_WORKER_PERMISSIONS": "1", "VNX_DISPATCH_PATHS": json.dumps(["claudedocs"]),
+                    "VNX_DATA_DIR": str(self.data_dir), "VNX_DATA_DIR_EXPLICIT": "1",
+                    "VNX_STATE_DIR": str(self.tmp / "state")})
+        done = subprocess.run(
+            [sys.executable, str(HOOK_DIR / "codex_hook_adapter.py"), "--sha256",
+             hashlib.sha256(HOOK_SH.read_bytes()).hexdigest(), "--timeout", "20", str(HOOK_SH)],
+            input=json.dumps(event), capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertTrue(out["permissionDecisionReason"].startswith(
+            "[vnx-guard pretooluse_worker_scope_enforce.sh] worker-scope: write target 'outside_scope.txt'"),
+            out["permissionDecisionReason"])
+
+
 if __name__ == "__main__":
     unittest.main()
