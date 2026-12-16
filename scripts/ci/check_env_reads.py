@@ -7,7 +7,6 @@ Track config-een-oppervlak, PR-9a. Over every git-tracked ``.py`` file outside `
 4. a name that is no literal or visible (own or from-imported) module constant fails unless
    its ``file:function`` is in ``env_read_dynamic.txt``;
 5. ``config_runtime.get*("VNX_X")`` with a literal name that is not a register key fails.
-
 A register key read from ``os.environ`` outside the register modules fails unless allowlisted.
 List files hold ``<key> <reason>`` lines. An allowlist name no tracked non-test file mentions is stale.
 """
@@ -73,8 +72,8 @@ def load_list(path: Path) -> dict:  # ``<key> <reason>`` lines; a missing reason
     return entries
 
 
-def _wrapper_args(entries: dict) -> dict:  # ``callee`` or ``callee:index`` to ``{callee: index}``
-    return {c: int(i) if i else 0 for c, _, i in (key.partition(":") for key in entries)}
+def _wrapper_args(entries: dict) -> dict:  # ``callee:index:parameter`` to ``{callee: (index, parameter)}``
+    return {c: (int(i), p) for c, i, p in (key.split(":") for key in entries)}
 
 
 def load_config(ci_dir: Path = CI_DIR) -> Config:
@@ -105,28 +104,29 @@ def _os_aliases(tree: ast.AST) -> tuple:
     return tuple({a.asname or a.name for a in names if a.name == kind} for kind in ("environ", "getenv"))
 
 
-def _callee(func: ast.AST) -> str:
-    return func.id if isinstance(func, ast.Name) else ast.unparse(func)
-
-
 def _classify_call(node: ast.Call, environ: set, getenv: set, wrappers: dict):
-    """Return (kind, argument index) for a call that reads a name, else None."""
+    """Return (kind, argument index, parameter name) for a call that reads a name, else None."""
     func = node.func
     if isinstance(func, ast.Attribute) and func.attr in _ENVIRON_GET and _is_environ(func.value, environ):
-        return "environ", 0
-    if isinstance(func, ast.Attribute) and func.attr == "getenv" and isinstance(func.value, ast.Name) and func.value.id == "os":
-        return "environ", 0
-    if isinstance(func, ast.Name) and func.id in getenv:
-        return "environ", 0
-    name = _callee(func)
+        return "environ", 0, "key"
+    name = ast.unparse(func)
+    if name == "os.getenv" or (isinstance(func, ast.Name) and name in getenv):
+        return "environ", 0, "key"
     for key in (name, name.rsplit(".", 1)[-1]):
         if key in wrappers:
-            return "wrapper", wrappers[key]
+            return "wrapper", *wrappers[key]
     if isinstance(func, ast.Attribute) and func.attr in _RUNTIME_GETS and ast.unparse(func.value).endswith(("config_runtime", "config_registry")):
-        return "runtime", 0
+        return "runtime", 0, "key"
     if isinstance(func, ast.Attribute) and func.attr == "get":
-        return "mapping", 0
+        return "mapping", 0, "key"
     return None
+
+
+def _key_arg(call: ast.Call, index: int, param: str):  # a ``**`` splat is returned whole: it never resolves
+    if len(call.args) > index:
+        return call.args[index]
+    named = [k for k in call.keywords if k.arg == param] or [k for k in call.keywords if k.arg is None]
+    return (named[0].value if named[0].arg else named[0]) if named else None
 
 
 def iter_reads(tree: ast.AST, wrappers: dict | None = None):
@@ -136,8 +136,8 @@ def iter_reads(tree: ast.AST, wrappers: dict | None = None):
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             found = _classify_call(node, environ, getenv, wrappers)
-            if found and len(node.args) > found[1]:
-                yield node, found[0], node.args[found[1]]
+            if found and (key := _key_arg(node, found[1], found[2])) is not None:
+                yield node, found[0], key
         elif isinstance(node, ast.Subscript) and _is_environ(node.value, environ):
             yield node, "environ", node.slice
         elif isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
@@ -261,8 +261,7 @@ def check_source(source: str, rel: str, cfg: Config, trees: dict | None = None) 
 
 
 def tracked_files(root: Path) -> list:
-    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
-    return [p for p in out.decode().split("\0") if p]
+    return [p for p in subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0") if p]
 
 
 def _mentioned_names(root: Path, files: list) -> set:

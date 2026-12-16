@@ -15,7 +15,7 @@ CFG = chk.Config(
     registry=frozenset({"VNX_REG"}),
     allowlist={"VNX_ALLOWED": "reason"},
     markers={"VNX_PREFIX_": "prefix"},
-    wrappers={"wrap": 0, "table": 2},
+    wrappers={"wrap": (0, "name"), "table": (2, "env")},
     dynamic={"a.py:composed": "reason"},
 )
 
@@ -95,13 +95,15 @@ def test_layer_4_unresolved_name_passes_only_when_file_and_function_are_listed()
     source = "import os\ndef composed(name):\n    return os.environ.get(name)\ndef other(name):\n    return os.environ.get(name)"
     found = findings(source)
     assert [(f.layer, f.line) for f in found] == [(4, 5)]
-    assert findings(source, rel="b.py") != []
     assert [f.line for f in findings(source, rel="b.py")] == [3, 5]
-
-
-def test_layer_4_subscript_and_membership_with_a_variable_fail():
     assert [f.layer for f in findings("import os\ndef f(k):\n    return os.environ[k]")] == [4]
     assert [f.layer for f in findings("import os\ndef f(k):\n    return k in os.environ")] == [4]
+
+
+@pytest.mark.parametrize("call", ['os.getenv(key = "VNX_REG")', "os.getenv(key = name)", 'os.environ.get(key = "VNX_REG", default="x")', "os.getenv(**opts)", "wrap(name=name)"])
+def test_a_keyword_or_splat_key_is_a_read(call):
+    assert len(findings(f"import os\ndef f(name, opts):\n    return {call}")) == 1
+    assert findings("import os\ndef composed(opts):\n    return os.getenv(**opts)") == []
 
 
 def test_layer_4_module_constants_resolve_to_their_value():
@@ -119,12 +121,9 @@ def test_layer_5_config_runtime_needs_a_registered_literal():
     assert (5, "VNX_UNKNOWN") in layers('config_runtime.get_with_source("VNX_UNKNOWN")')
 
 
-def test_a_file_that_does_not_parse_is_an_error_not_a_pass():
+def test_list_files_and_a_file_that_does_not_parse_fail_closed(tmp_path):
     with pytest.raises(SyntaxError):
         findings("def broken(:\n")
-
-
-def test_list_files_fail_closed(tmp_path):
     good = tmp_path / "good.txt"
     good.write_text("# comment\n\nVNX_A why\nVNX_B  more words here \n", encoding="utf-8")
     assert chk.load_list(good) == {"VNX_A": "why", "VNX_B": "more words here"}
@@ -138,9 +137,9 @@ def test_list_files_fail_closed(tmp_path):
         chk.load_list(twice)
     with pytest.raises(FileNotFoundError):
         chk.load_list(tmp_path / "missing.txt")
-    assert chk._wrapper_args({"wrap": "r", "table:2": "r"}) == {"wrap": 0, "table": 2}
+    assert chk._wrapper_args({"wrap:0:name": "r", "table:2:env": "r"}) == {"wrap": (0, "name"), "table": (2, "env")}
     with pytest.raises(ValueError):
-        chk._wrapper_args({"table:x": "r"})
+        chk._wrapper_args({"table:x:env": "r"})
 
 
 def make_tree(tmp_path: Path, files: dict) -> list:
