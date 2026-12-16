@@ -141,10 +141,29 @@ def test_verify_strict_raises_fail_closed():
         fpi.verify_injection_reconstructs(final, raw, [], strict=True)
 
 
-def test_verify_strict_env_toggle(monkeypatch):
-    monkeypatch.setenv("VNX_INJECTION_RECONSTRUCT_STRICT", "1")
+def test_verify_strict_under_profile_enforced(monkeypatch):
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
+    with pytest.raises(fpi.InjectionReconstructError, match="VNX_ENFORCEMENT_PROFILE=enforced"):
+        fpi.verify_injection_reconstructs("no match", "raw", [])
+
+
+def test_verify_strict_under_env_profile_enforced(monkeypatch):
+    monkeypatch.delenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", raising=False)
+    monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "enforced")
     with pytest.raises(fpi.InjectionReconstructError):
         fpi.verify_injection_reconstructs("no match", "raw", [])
+
+
+def test_verify_lenient_under_profile_shadow_and_old_name_is_inert(monkeypatch):
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "shadow")
+    monkeypatch.setenv("VNX_INJECTION_" + "RECONSTRUCT_STRICT", "1")
+    res = fpi.verify_injection_reconstructs("no match", "raw", [])
+    assert res.reconstructs is False
+
+
+def test_verify_explicit_strict_false_wins_over_profile_enforced(monkeypatch):
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
+    assert fpi.verify_injection_reconstructs("no match", "raw", [], strict=False).reconstructs is False
 
 
 # ---------------------------------------------------------------------------
@@ -527,7 +546,7 @@ def test_provider_lane_mismatch_fails_loud_and_stamps_false(tmp_path, monkeypatc
 
 
 def test_provider_lane_strict_mode_raises_and_propagates(tmp_path, monkeypatch):
-    """VNX_INJECTION_RECONSTRUCT_STRICT=1 must fail-closed: the raised
+    """Profile ``enforced`` must fail-closed: the raised
     InjectionReconstructError propagates out of _enrich_instruction (and thus out
     of the dispatch handler) instead of being swallowed like every other error in
     the audit-closure step.
@@ -535,7 +554,7 @@ def test_provider_lane_strict_mode_raises_and_propagates(tmp_path, monkeypatch):
     Explicitly monkeypatches _resolve_data_dir/_resolve_state_dir to tmp_path-based
     dirs rather than relying on ambient env-var isolation, so this test can never
     write into the operator's real central ~/.vnx-data store."""
-    monkeypatch.setenv("VNX_INJECTION_RECONSTRUCT_STRICT", "1")
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
     state_dir = tmp_path / "state"
     monkeypatch.setattr(pd, "_resolve_data_dir", lambda: tmp_path / "data")
     monkeypatch.setattr(pd, "_resolve_state_dir", lambda: state_dir)
