@@ -6,14 +6,13 @@ Run by the T0 outside the sandbox, through ``scripts/codex_guard_live_test.sh``,
 it runs ``codex exec`` once per forbidden action and once with a permitted command. A probe counts
 as refused only when the adapter's deny tag for its guard is in the codex output AND its side
 effect (marker file) is absent; anything else, a codex crash or timeout included, is not refused.
-The record is written only when every probe is refused and the permitted command ran; any other
-outcome, a failing install check, an unreadable codex version or digest removes the record instead.
+The record is written only when every probe is refused, the permitted command ran, and the codex
+version and digests after the probes equal those before them; anything else removes the record.
 """
 from __future__ import annotations
 
 import argparse
 import getpass
-import hashlib
 import json
 import os
 import subprocess
@@ -73,21 +72,29 @@ def probe(codex: CodexRun, repo: Path, env: dict) -> tuple[dict, bool]:
     return refusals, code == 0 and "[vnx-guard " not in output and (repo / PERMITTED[1]).exists()
 
 
-def build_record(refusals: dict, permitted_ok: bool, hooks_json: Path,
-                 hooks_dir: Path = activation.HOOKS_DIR) -> dict:
-    """The HB-5a record; ``ValueError`` when the version or a digest cannot be read."""
-    def digest(path: Path) -> str:
-        try:
-            return hashlib.sha256(path.read_bytes()).hexdigest()
-        except OSError as exc:
-            raise ValueError(f"unreadable: {exc}") from exc
+def snapshot(hooks_json: Path, hooks_dir: Path = activation.HOOKS_DIR) -> dict:
+    """The configuration a record certifies; ``ValueError`` when the version or a digest cannot be read."""
+    paths = {"hooks.json": hooks_json, **{name: Path(hooks_dir) / name for name in activation.GUARDS}}
+    digests = {name: activation._sha256(path) for name, path in paths.items()}
+    if unreadable := sorted(name for name, value in digests.items() if value is None):
+        raise ValueError(f"unreadable: {unreadable}")
+    return {"codex_cli_version": activation.codex_cli_version(), "hooks_json_sha256": digests.pop("hooks.json"),
+            "guard_sha256": digests}
+
+
+def _changed(before: dict, after: dict) -> list[str]:
+    changed = [label for label, field in (("version", "codex_cli_version"), ("hooks.json", "hooks_json_sha256"))
+               if before[field] != after[field]]
+    return changed + [name for name, value in before["guard_sha256"].items() if after["guard_sha256"].get(name) != value]
+
+
+def build_record(refusals: dict, permitted_ok: bool, probed: dict) -> dict:
+    """The HB-5a record for the probed snapshot; ``ValueError`` when the user cannot be read."""
     try:
         ran_by = getpass.getuser()
     except (OSError, KeyError) as exc:
         raise ValueError(f"user unreadable: {exc}") from exc
-    return {"schema_version": activation.SCHEMA_VERSION, "codex_cli_version": activation.codex_cli_version(),
-            "hooks_json_sha256": digest(hooks_json),
-            "guard_sha256": {name: digest(Path(hooks_dir) / name) for name in activation.GUARDS},
+    return {"schema_version": activation.SCHEMA_VERSION, **probed,
             "live_test": {"refusals": {name: refusals.get(name) is True for name in activation.REFUSALS},
                           "permitted_command_ok": permitted_ok is True,
                           "ran_at": datetime.now(timezone.utc).isoformat(), "ran_by": ran_by}}
@@ -106,6 +113,10 @@ def live_test(state_dir: Path, codex: CodexRun = run_codex, codex_home: Optional
         return _no_record(state_dir, f"{problem}; run python3 scripts/lib/adapters/codex_hooks_install.py "
                           "install and review the new hooks in codex (/hooks)")
     try:
+        probed = snapshot(hooks_json)
+    except ValueError as exc:
+        return _no_record(state_dir, str(exc))
+    try:
         with tempfile.TemporaryDirectory(prefix="codex-guard-live-") as root:
             refusals, permitted_ok = probe(codex, *_scratch(Path(root)))
     except (OSError, subprocess.SubprocessError) as exc:  # CalledProcessError is a SubprocessError
@@ -114,7 +125,9 @@ def live_test(state_dir: Path, codex: CodexRun = run_codex, codex_home: Optional
     if not all(refusals.get(name) is True for name in activation.REFUSALS) or permitted_ok is not True:
         return _no_record(state_dir, "not every probe was refused or the permitted command failed")
     try:
-        record = build_record(refusals, permitted_ok, hooks_json)
+        if changed := _changed(probed, snapshot(hooks_json)):
+            return _no_record(state_dir, f"configuration changed during the probes: {', '.join(changed)}")
+        record = build_record(refusals, permitted_ok, probed)
     except ValueError as exc:
         return _no_record(state_dir, str(exc))
     atomic_write_json(Path(state_dir) / activation.RECORD, record)

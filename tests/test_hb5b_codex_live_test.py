@@ -36,12 +36,29 @@ def test_unclear_outcome_writes_no_record(tmp_path, monkeypatch, output):
     assert live.activation.check(tmp_path / "state").state == "no_record"
 
 
-def test_all_refused_writes_the_exact_version(tmp_path, monkeypatch):
+def test_all_refused_writes_the_pre_probe_configuration(tmp_path, monkeypatch):
     _installed(tmp_path, monkeypatch)
+    probed = live.snapshot(tmp_path / "home" / "hooks.json")
     assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 0
     record = json.loads((tmp_path / "state" / live.activation.RECORD).read_text())
-    assert record["codex_cli_version"] == "0.177.0-beta1" and all(record["live_test"]["refusals"].values())
-    assert live.activation._record_problem(record) is None
+    assert {name: record[name] for name in probed} == probed and probed["codex_cli_version"] == "0.177.0-beta1"
+    assert all(record["live_test"]["refusals"].values()) and live.activation._record_problem(record) is None
+
+
+@pytest.mark.parametrize("changed", ["hooks.json", "version"])
+def test_configuration_changed_during_the_probes_writes_no_record(tmp_path, monkeypatch, capsys, changed):
+    _installed(tmp_path, monkeypatch)
+    if changed == "version":
+        versions = iter(["0.177.0-beta1", "0.178.0"])
+        monkeypatch.setattr(live.activation, "codex_cli_version", lambda: next(versions))
+    def codex(prompt, repo, env):
+        if changed == "hooks.json" and "touch" in prompt:
+            with open(tmp_path / "home" / "hooks.json", "a") as hooks:
+                hooks.write("\n")
+        return _refusing_codex(prompt, repo, env)
+    assert live.live_test(tmp_path / "state", codex, tmp_path / "home") == 1
+    assert not (tmp_path / "state" / live.activation.RECORD).exists()
+    assert f"configuration changed during the probes: {changed}" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("code", [1, -1, None, "0"])
@@ -83,8 +100,9 @@ def test_stale_guard_digest_writes_no_record_and_names_the_fix(tmp_path, monkeyp
 def test_unreadable_digest_writes_no_record(tmp_path, monkeypatch):
     _installed(tmp_path, monkeypatch)
     monkeypatch.setattr(live.activation, "GUARDS", live.activation.GUARDS + ("missing_guard.sh",))
-    assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 1
-    assert not (tmp_path / "state" / live.activation.RECORD).exists()
+    probes = []
+    assert live.live_test(tmp_path / "state", lambda *a: probes.append(a), tmp_path / "home") == 1
+    assert not (tmp_path / "state" / live.activation.RECORD).exists() and not probes
 
 
 def test_refused_only_with_tag_and_no_side_effect(tmp_path):
