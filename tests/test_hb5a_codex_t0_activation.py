@@ -22,8 +22,7 @@ _digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     hooks, codex, state = tmp_path / "hooks", tmp_path / "codex", tmp_path / "state"
-    for d in (hooks, codex, state):
-        d.mkdir()
+    hooks.mkdir(), codex.mkdir(), state.mkdir()
     for name in act.GUARDS:
         (hooks / name).write_text(f"#!/bin/sh\n# {name}\n")
     (codex / "hooks.json").write_text('{"hooks": {}}\n')
@@ -97,8 +96,7 @@ def test_a_change_invalidates_a_passing_record(env, change, state):
 def test_codex_version_parse_failure_raises(monkeypatch):
     done = subprocess.CompletedProcess(["codex"], 0, stdout="no version here\n", stderr="")
     monkeypatch.setattr(act.subprocess, "run", lambda *a, **k: done)
-    with pytest.raises(ValueError):
-        act.codex_cli_version()
+    pytest.raises(ValueError, act.codex_cli_version)
 
 
 def test_cli_exit_codes(env):
@@ -112,11 +110,11 @@ def test_cli_exit_codes(env):
 
 
 def _run_start(tmp_path, provider):
-    """cmd_start with a tmux stub that logs every call and fails new-session (no session)."""
-    bin_dir, root, log = tmp_path / "bin", tmp_path / "project", tmp_path / "tmux.log"
-    bin_dir.mkdir(), root.mkdir()
+    bin_dir, root, log, live = tmp_path / "bin", tmp_path / "project", tmp_path / "tmux.log", tmp_path / "live"
+    bin_dir.mkdir(), root.mkdir(), live.touch()
     for name in ("tmux", "codex"):
-        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\nexit 1\n')
+        (bin_dir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\ncase "$1" in has-session) '
+                                    f'[ -f "{live}" ]; exit $?;; kill-session) rm "{live}";; esac\nexit 1\n')
         (bin_dir / name).chmod(0o755)
     script = (f'set -e\nlog() {{ echo "LOG $*"; }}\nerr() {{ echo "ERR $*" >&2; }}\n'
               f'vnx_kill_all_orchestration() {{ :; }}\nsource "{START_SH}"\ncmd_start\n')
@@ -133,12 +131,11 @@ def _run_start(tmp_path, provider):
 @pytest.mark.parametrize("provider", ["codex", "codex_cli"])
 def test_start_refuses_codex_without_record(tmp_path, provider):
     done, calls = _run_start(tmp_path, provider)
-    assert done.returncode != 0 and "harness-bewijs HB-5b" in done.stderr
-    assert "codex T0 not activated: no_record" in done.stderr
-    assert "new-session" not in calls and "codex " not in calls
+    assert (tmp_path / "live").exists() and calls == "", calls  # no tmux or codex call: nothing was killed
+    assert done.returncode != 0 and "codex T0 refused: no current guard proof (no_record" in done.stderr
+    assert "stays refused until harness-bewijs HB-5b (dlv-b18e1f859a8d) writes" in done.stderr
 
 
 def test_start_claude_path_reaches_the_session_start(tmp_path):
     done, calls = _run_start(tmp_path, "claude_code")
-    assert "not activated" not in done.stderr
-    assert "tmux new-session" in calls, done.stderr
+    assert "refused" not in done.stderr and "kill-session" in calls and "tmux new-session" in calls, done.stderr

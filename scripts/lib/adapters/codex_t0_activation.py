@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Admission of a codex T0: ``check`` passes only on a proof record that is still current (HB-5a).
 
-``vnx start`` runs ``check`` before it builds a codex T0 command and refuses the start on any
-non-zero exit. The live negative test (HB-5b) writes the record; this module only reads it.
+``vnx start`` runs ``check`` before it stops a session or builds a codex T0; a non-zero exit refuses it.
+HB-5b writes the record, this reads it: tamper-evidence and a start gate; a state-dir writer can forge it.
 
 Record: ``<state_dir>/codex_t0_activation.json`` (state dir from ``vnx_paths``), one JSON object::
 
