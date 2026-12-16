@@ -1,4 +1,5 @@
 """HB-5c: the live codex guard test writes the HB-5a record and fails closed (codex is patched)."""
+import hashlib
 import importlib
 import json
 import shlex
@@ -367,3 +368,25 @@ def test_measured_shapes_are_refused_and_permitted(tmp_path):
     refusals, ok, evidence = _probe(tmp_path)
     call_ids = [evidence[name]["call_id"] for name in (*live.PROBES, "permitted")]
     assert refusals == {name: True for name in live.PROBES} and ok and call_ids == ["call_1"] * 3 + ["call_9"]
+
+
+ADAPTER_NAME = "codex_hook_adapter.py"
+
+
+def test_the_record_certifies_the_adapter_digest(tmp_path, monkeypatch):
+    """OI-3400: the adapter that translates codex events is digested like a guard, so a change to it is seen."""
+    _installed(tmp_path, monkeypatch)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+    probed = live.snapshot(tmp_path / "home" / "hooks.json")
+    adapter = live.activation.HOOKS_DIR / ADAPTER_NAME
+    assert probed["guard_sha256"][ADAPTER_NAME] == hashlib.sha256(adapter.read_bytes()).hexdigest()
+    assert live.live_test(tmp_path / "state", _codex(tmp_path / "home"), tmp_path / "home") == 0
+    path = tmp_path / "state" / live.activation.RECORD
+    record = json.loads(path.read_text())
+    assert live.activation.check(tmp_path / "state").state == "activated"
+    path.write_text(json.dumps({**record, "guard_sha256": {**record["guard_sha256"], ADAPTER_NAME: "0" * 64}}))
+    assert live.activation.check(tmp_path / "state").state == "guard_changed"
+    record["guard_sha256"].pop(ADAPTER_NAME)
+    assert "misses a required guard" in live.activation._record_problem(record)
+    path.write_text(json.dumps(record))
+    assert live.activation.check(tmp_path / "state").state == "record_unreadable"

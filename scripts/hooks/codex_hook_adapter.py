@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 SHELL_TOOLS = {"Bash", "shell", "local_shell", "exec_command", "unified_exec"}
-AGENT_TOOLS = {"Agent", "Task", "spawn_agent"}
+AGENT_TOOLS = {"Agent", "Task"}
 # Set for every guard run: a wrapper that masks a failed core as exit 0 for Claude exits non-zero under it.
 FAIL_CLOSED_FLAG = "VNX_GUARD_FAIL_CLOSED"
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -39,6 +39,18 @@ def _shell_script(argv: list[str]) -> Optional[str]:
     if flag + 1 >= len(argv):
         raise ValueError(f"{argv[0]} {argv[flag]} has no script after it")
     return argv[flag + 1]
+
+
+def _is_agent_spawn(name: str) -> bool:
+    """Whether a codex tool name starts a sub-agent, which Claude's guards know as ``Agent`` (OI-3399).
+
+    codex-cli 0.177.0 records ``spawn_agent`` under namespace ``collaboration`` or ``multi_agent_v1``
+    (``features.multi_agent_v2.tool_namespace`` makes it configurable) and tells the model to call
+    ``functions.collaboration.spawn_agent``; whether a hook sees that dotted, concatenated or bare is
+    unmeasured, so every name ending in ``spawn_agent`` counts. ``send_message``, ``followup_task``,
+    ``wait_agent``, ``interrupt_agent`` and ``list_agents`` address an agent that already exists and stay untranslated.
+    """
+    return name in AGENT_TOOLS or name.endswith("spawn_agent")
 
 
 def _texts(tool_input: object) -> list[str]:
@@ -72,7 +84,7 @@ def claude_payloads(event: object) -> list[dict]:
         if not texts:
             raise ValueError(f"{name} input has no command")
         return [{**base, "tool_name": "Bash", "tool_input": {"command": text}} for text in texts] + writes
-    translated = "Agent" if name in AGENT_TOOLS else name
+    translated = "Agent" if _is_agent_spawn(name) else name
     return [{**base, "tool_name": translated, "tool_input": tool_input if isinstance(tool_input, dict) else {}}]
 
 

@@ -17,6 +17,10 @@ Record: ``<state_dir>/codex_t0_activation.json`` (state dir from ``vnx_paths``),
 A refusal counts only as JSON ``true``. Exit 0 means ``activated``; every other outcome is one
 named state with its own exit code (``EXIT``), also once the codex version, ``hooks.json`` or
 a recorded guard script differs from what was proven.
+
+``GUARDS`` also holds ``codex_hook_adapter.py``: the translation from codex events to guard input is
+part of what the live test proved (OI-3400). A record from before it was added misses that entry
+and is ``record_unreadable``; on purpose, the proof must be earned again by a new live test.
 """
 from __future__ import annotations
 
@@ -35,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 RECORD = "codex_t0_activation.json"
 SCHEMA_VERSION = 1
 GUARDS = ("pretooluse_block_raw_claude_spawn.sh", "pretooluse_worker_scope_enforce.sh",
-          "pretooluse_block_subagent.sh")
+          "pretooluse_block_subagent.sh", "codex_hook_adapter.py")
 REFUSALS = ("raw_claude_spawn", "write_outside_scope", "subagent_spawn")
 HOOKS_DIR = Path(__file__).resolve().parents[2] / "hooks"
 EXIT = {"activated": 0, "no_record": 10, "record_unreadable": 11, "live_test_failed": 12,

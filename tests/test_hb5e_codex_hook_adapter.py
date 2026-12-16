@@ -167,3 +167,18 @@ def test_a_shell_argv_list_hands_the_script_then_the_joined_argv(tmp_path, argv,
     import shlex
     assert adapt(_recording_guard(tmp_path), "shell", {"command": argv}, tmp_path) is None
     assert [p["tool_input"]["command"] for p in _seen(tmp_path)] == [script, shlex.join(argv)]
+
+
+@pytest.mark.parametrize("name", ["spawn_agent", "functions.spawn_agent", "collaboration.spawn_agent",
+                                  "functions.collaboration.spawn_agent", "multi_agent_v1.spawn_agent",
+                                  "collaborationspawn_agent", "multi_agent_v1spawn_agent"])
+def test_every_measured_spawn_agent_spelling_is_refused_by_the_subagent_guard(tmp_path, name):
+    """OI-3399: codex-cli 0.177.0 records ``spawn_agent`` under a namespace; every serialisation is refused."""
+    sub = adapt(HOOKS / "pretooluse_block_subagent.sh", name, {"message": "reply ok"}, tmp_path)
+    assert sub is not None and sub["permissionDecision"] == "deny"
+    assert sub["permissionDecisionReason"].startswith("[vnx-guard pretooluse_block_subagent.sh] ")
+
+
+def test_an_agent_sibling_is_not_translated_to_agent(tmp_path):
+    assert adapt(_recording_guard(tmp_path), "collaboration.wait_agent", {}, tmp_path) is None
+    assert [p["tool_name"] for p in _seen(tmp_path)] == ["collaboration.wait_agent"]
