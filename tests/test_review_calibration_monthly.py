@@ -80,7 +80,39 @@ def test_prompts_swapped_between_cases_are_not_comparable(env):
     assert cmp == {"comparable": False, "reasons": ["gate_prompt_digest_differs"]}
 
 
-@pytest.mark.parametrize("prompt", [None, "absent"])
+@pytest.mark.parametrize("changed", [None, "C2"])
+def test_prompt_digest_is_compared_per_case(env, changed):
+    cases = CASES + [{"id": "C2", "group": "C", "known_minor": []}]
+    (env / "repo" / rcs.SET_DIR / "v1" / "cases.json").write_text(json.dumps(cases))
+    digest = rcs.make_lock(0, cases)["set_digest"]
+
+    def month(m, new=None):
+        return [rec(m, c["id"], n, digest=digest, prompt="p-new" if c["id"] == new else f"p-{c['id']}")
+                for c in cases for n in (1, 2)]
+    seed(env, month("2026-11") + month("2026-12", changed))
+    cmp = json.loads(report(env, "--json"))["comparison"]["2026-12"]["stub"]
+    if changed:
+        assert cmp == {"comparable": False, "reasons": ["gate_prompt_digest_differs"]}
+    else:
+        assert (cmp["comparable"], cmp["cohort"]) == (True, 6)
+
+
+def test_item_with_two_prompt_digests_in_one_month_is_not_comparable(env):
+    retry = [rec("2026-12", "A1", 1, outcome="timeout", prompt="p2")]
+    seed(env, full("2026-11") + retry + full("2026-12"))
+    cmp = json.loads(report(env, "--json"))["comparison"]["2026-12"]["stub"]
+    assert cmp == {"comparable": False, "reasons": ["gate_prompt_digest_mixed_within_month"]}
+
+
+def test_months_without_a_shared_completed_item_are_not_comparable(env):
+    def month(m, done):
+        return [rec(m, c, n, outcome="completed" if c == done else "timeout") for c in ("A1", "C1") for n in (1, 2)]
+    seed(env, month("2026-11", "A1") + month("2026-12", "C1"))
+    cmp = json.loads(report(env, "--json", "--min-completed", "0.5"))["comparison"]["2026-12"]["stub"]
+    assert cmp == {"comparable": False, "reasons": ["no_shared_completed_items"]}
+
+
+@pytest.mark.parametrize("prompt", [None, "absent", "", 7])
 def test_prompt_digest_missing_in_both_months_is_not_comparable(env, prompt):
     rows = full("2026-11", prompt=prompt) + full("2026-12", prompt=prompt)
     if prompt == "absent":
@@ -176,6 +208,14 @@ def test_deliver_incomplete_month_lists_pending_and_resume(env):
     opened = [l for l in lines if l["kind"] == "opened"][0]
     assert "incomplete" in opened["vraag"]
     assert "pending: stub:C1 r2" in opened["kopieerblok"] and "run-set --seat stub --repeats 2" in opened["kopieerblok"]
+    assert f"--root {(env / 'repo').resolve()} --state-dir {(env / 'state').resolve()}" in opened["kopieerblok"]
+
+
+def test_resume_hint_without_given_paths_carries_none(monkeypatch):
+    monkeypatch.setattr(sys, "path", list(sys.path))  # the import reorders sys.path for later queue imports
+    import review_calibration_monthly as rcm
+    args = rcm._parser().parse_args(["deliver", "--month", "2026-12"])
+    assert rcm.resume_hint(args, ["stub"]) == "python3 scripts/review_calibration_run.py run-set --seat stub --repeats 2"
 
 
 def test_deliver_names_a_seat_with_only_held_claims_as_incomplete(env):

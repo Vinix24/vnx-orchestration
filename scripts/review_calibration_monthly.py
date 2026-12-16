@@ -3,8 +3,8 @@
 
 ``report`` prints, per month and seat, the credited detections, wrong diagnoses, false alarms,
 unadjudicated findings, outcome counts, tokens and duration, and compares each month with the one
-before only when dataset digest, scorer version and gate-prompt digest are equal and every seat
-completed at least ``--min-completed`` of its planned runs. The comparison runs on the case-repeat
+before only when dataset digest and scorer version are equal, the gate-prompt digest of every shared
+completed case-repeat item is equal and every seat completed at least ``--min-completed`` of its planned runs. The comparison runs on the case-repeat
 items completed in both months; the others are listed per seat with their outcome.
 ``deliver --month`` writes ``<state dir>/review_calibration/monthly/<month>.json`` and opens one
 inbox point on the status channel. It reads the run ledger and the claims and writes nothing else.
@@ -16,6 +16,7 @@ import argparse
 import fcntl
 import json
 import re
+import shlex
 import subprocess
 import sys
 from datetime import date
@@ -69,7 +70,7 @@ def held_unknown(state_dir: Path) -> list:
 
 def empty_seat() -> dict:
     return {"counts": dict.fromkeys(("completed", "failed", "unknown", "refused"), 0), "items": {},
-            "tokens": 0, "duration_seconds": 0.0, "digests": set(), "prompts": set()}
+            "tokens": 0, "duration_seconds": 0.0, "digests": set(), "prompts": {}}
 
 
 def add_held(out: dict, held: list) -> None:
@@ -92,11 +93,12 @@ def month_seats(runs: list, scored: list, held: list, datasets: dict, repeats: i
         seat = out.setdefault(rec["month"], {}).setdefault(str(rec.get("seat")), empty_seat())
         kind = outcome_class(rec.get("outcome"))
         seat["counts"][kind] += 1
-        seat["items"][(str(rec.get("case_id")), rec.get("repeat"))] = rec.get("outcome") or "unknown"
+        item, prompt = (str(rec.get("case_id")), rec.get("repeat")), rec.get("gate_prompt_digest")
+        seat["items"][item] = rec.get("outcome") or "unknown"
+        seat["prompts"].setdefault(item, set()).add(prompt if isinstance(prompt, str) and prompt else "None")
         seat["tokens"] += sum(v for v in (rec.get("tokens") or {}).values() if type(v) is int)
         seat["duration_seconds"] += rec["duration_seconds"] if type(rec.get("duration_seconds")) in (int, float) else 0
         seat["digests"].add(str(rec.get("dataset_digest")))
-        seat["prompts"].add(str(rec.get("gate_prompt_digest")))
     add_held(out, held)
     for month, seats in out.items():
         for name, seat in seats.items():
@@ -135,6 +137,19 @@ def same_identity(key: str, new, old) -> bool:
     return new == old and len(new) == 1 and "None" not in new
 
 
+def prompt_reasons(seat: dict, old: dict) -> list:
+    """The prompt holds the case's diff, so its digest is compared per shared completed item."""
+    both = done_items(seat) & done_items(old)
+    if not both:
+        return ["no_shared_completed_items"]
+    pairs = [(seat["prompts"].get(k, set()), old["prompts"].get(k, set())) for k in both]
+    if any(len(side - {"None"}) > 1 for pair in pairs for side in pair):
+        return ["gate_prompt_digest_mixed_within_month"]
+    if any(new != before or len(new) != 1 or "None" in new for new, before in pairs):
+        return ["gate_prompt_digest_differs"]
+    return []
+
+
 def compare(prev: dict, cur: dict, scored: list, minimum: float) -> dict:
     """Per seat of ``cur``: not comparable with reasons, or deltas on the intersection of completed items."""
     out = {}
@@ -143,10 +158,11 @@ def compare(prev: dict, cur: dict, scored: list, minimum: float) -> dict:
         if old is None:
             reasons.append("seat_absent_in_previous_month")
         else:
-            for label, key in (("dataset_digest", "digests"), ("gate_prompt_digest", "prompts"),
-                               ("scorer_version", "scorer_versions")):
-                if not same_identity(key, seat[key], old[key]):
-                    reasons.append(f"{label}_differs")
+            if not same_identity("digests", seat["digests"], old["digests"]):
+                reasons.append("dataset_digest_differs")
+            reasons += prompt_reasons(seat, old)
+            if not same_identity("scorer_versions", seat["scorer_versions"], old["scorer_versions"]):
+                reasons.append("scorer_version_differs")
             for tag, side in (("current", seat), ("previous", old)):
                 done = side["counts"]["completed"]
                 if side["planned"] is None:
@@ -167,9 +183,10 @@ def compare(prev: dict, cur: dict, scored: list, minimum: float) -> dict:
 
 def build_record(args, state_dir: Path) -> dict:
     runs = rcsc.read_lines(state_dir, "runs", required=True)
-    report = rcsc.build_report(state_dir, Path(args.root), None)
+    root = Path(args.root if args.root is not None else SCRIPTS.parent)
+    report = rcsc.build_report(state_dir, root, None)
     cal = calibration(state_dir, args.calibration_weeks)
-    months = month_seats(runs, report["records"], held_unknown(state_dir), rcsc.load_datasets(Path(args.root)),
+    months = month_seats(runs, report["records"], held_unknown(state_dir), rcsc.load_datasets(root),
                          args.repeats, cal)
     for month, seats in months.items():
         for seat in seats.values():
@@ -177,8 +194,11 @@ def build_record(args, state_dir: Path) -> dict:
     order = sorted(months)
     comparison = {m: compare(months[order[i - 1]], months[m], report["records"], args.min_completed)
                   for i, m in enumerate(order) if i}
-    clean = {m: {s: {k: (sorted(v) if isinstance(v, set) else v) for k, v in f.items() if k not in ("items", "_month")}
-                 | {"items": {f"{c} r{n}": o for (c, n), o in f["items"].items()}} for s, f in seats.items()}
+    clean = {m: {s: {k: (sorted(v) if isinstance(v, set) else v) for k, v in f.items()
+                     if k not in ("items", "prompts", "_month")}
+                 | {"items": {f"{c} r{n}": o for (c, n), o in f["items"].items()},
+                    "prompts": {f"{c} r{n}": sorted(d) for (c, n), d in f["prompts"].items()}}
+                 for s, f in seats.items()}
              for m, seats in months.items()}
     return {"scorer_version": rcsc.SCORER_VERSION, "min_completed": args.min_completed, "months": clean,
             "comparison": comparison, "unscored": report["unscored"]}
@@ -246,6 +266,14 @@ def deliver_point(project_id: str, question: str, block: str, queue_dir: Path | 
         return said
 
 
+def resume_hint(args, seats: list) -> str:
+    given = "" if args.root is None else f" --root {shlex.quote(str(Path(args.root).resolve()))}"
+    if args.state_dir:
+        given += f" --state-dir {shlex.quote(str(Path(args.state_dir).resolve()))}"
+    return "\n".join(f"python3 scripts/review_calibration_run.py run-set --seat {n} --repeats {args.repeats}{given}"
+                     for n in seats)
+
+
 def cmd_deliver(args, state_dir: Path) -> int:
     sys.path.insert(0, str(SCRIPTS / "lib"))  # scripts/daily_metrics.py must not shadow the package the queue imports
     if not MONTH.fullmatch(args.month or ""):
@@ -266,8 +294,7 @@ def cmd_deliver(args, state_dir: Path) -> int:
                       f"unknown={s['counts']['unknown']}" for n, s in sorted(seats.items()))
     question = f"Calibration {args.month} {'incomplete' if incomplete else 'complete'}: {counts}"[:150]
     question += f" | {path.name}"
-    resume = "\n".join(f"python3 scripts/review_calibration_run.py run-set --seat {n} --repeats {args.repeats}"
-                       for n in sorted(seats))
+    resume = resume_hint(args, sorted(seats))
     block = f"record: {path}\n{counts}\n" + (f"pending: {', '.join(pending) or 'none (see failed/unknown)'}\n"
                                              f"resume:\n{resume}" if incomplete else "")
     said = deliver_point(project_id, question, block, args.inbox_state_dir and Path(args.inbox_state_dir))
@@ -277,7 +304,7 @@ def cmd_deliver(args, state_dir: Path) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--root", default=str(SCRIPTS.parent), help="repository that holds the case set")
+    common.add_argument("--root", help="repository that holds the case set")
     common.add_argument("--state-dir", help="runs and claims (default: the project's state dir)")
     common.add_argument("--repeats", type=int, default=2, help="planned repeats per case and seat (run-set default)")
     common.add_argument("--min-completed", type=float, default=MIN_COMPLETED)
