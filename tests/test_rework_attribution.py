@@ -18,6 +18,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 
 from rework_attribution import (  # noqa: E402
+    _changed_regions,
     benchmark_excluded_count,
     compute_rework_edges,
     rework_by_origin_role,
@@ -241,6 +242,55 @@ def test_success_by_role_excludes_benchmark(tmp_path):
         assert benchmark_excluded_count(qi) == 1
     finally:
         qi.close()
+
+
+def _regions_of(show_output):
+    return dict(_changed_regions("unused", "c0ffee", git=lambda repo, args: show_output))
+
+
+def _file_diff(old, new, body):
+    return f"diff --git {old} {new}\nindex 1111111..2222222 100644\n--- {old}\n+++ {new}\n{body}"
+
+
+@pytest.mark.parametrize("removed", [
+    "-- a SQL comment",
+    "-- - vnx-dev, mission-control: retry_budgets",
+    "--- a triple-dash rule",
+    "-- a/looks/like/a/path.py",
+    "-- /dev/null",
+])
+def test_removed_dash_line_is_content_not_a_file_header(removed):
+    out = _file_diff(
+        "a/schemas/m.sql", "b/schemas/m.sql",
+        f"@@ -3,2 +3 @@\n-{removed}\n-SELECT 1;\n+SELECT 2;\n@@ -15 +14 @@\n-old\n+new\n",
+    )
+    assert _regions_of(out) == {"schemas/m.sql": [(3, 2), (15, 1)]}
+
+
+def test_file_after_a_hunk_with_dash_lines_gets_its_own_regions():
+    out = _file_diff(
+        "a/one.sql", "b/one.sql", "@@ -3,2 +2,0 @@\n--- first comment\n---- second comment\n@@ -9 +7 @@\n-a\n+b\n"
+    ) + _file_diff("a/two.py", "b/two.py", "@@ -7,3 +7 @@\n-x\n-y\n-z\n+w\n")
+    assert _regions_of(out) == {"one.sql": [(3, 2), (9, 1)], "two.py": [(7, 3)]}
+
+
+@pytest.mark.parametrize("out,expected", [
+    (_file_diff("/dev/null", "b/new.py", "@@ -0,0 +1 @@\n+x\n"), {}),
+    (_file_diff('"a/has\\ttab.py"', '"b/has\\ttab.py"', "@@ -2 +2 @@\n-x\n+y\n"), {"has\\ttab.py": [(2, 1)]}),
+    ("diff --git a/was.py b/is.py\nsimilarity index 90%\nrename from was.py\nrename to is.py\n"
+     "--- a/was.py\n+++ b/is.py\n@@ -5 +5 @@\n-x\n+y\n", {"was.py": [(5, 1)]}),
+    (_file_diff("a/one.py", "b/one.py", "@@ -1 +1 @@\n-x\n+y\n")
+     + "diff --git a/bin.dat b/bin.dat\nBinary files a/bin.dat and b/bin.dat differ\n", {"one.py": [(1, 1)]}),
+], ids=["new-file", "c-quoted", "rename", "headerless-file-after"])
+def test_header_forms_keep_their_handling(out, expected):
+    assert _regions_of(out) == expected
+
+
+@pytest.mark.parametrize("preamble", [
+    "", "diff --cc x.py\n", "diff --git\n", "something unknown\n",
+], ids=["missing", "combined", "malformed", "unknown"])
+def test_path_line_without_a_diff_git_header_names_no_file(preamble):
+    assert _regions_of(preamble + "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-x\n+y\n") == {}
 
 
 if __name__ == "__main__":
