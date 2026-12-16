@@ -155,6 +155,9 @@ KNOWN_RAW_CLAUDE_CALLERS = frozenset({
     # audited MENTION-only (the pattern trips on prose/keyword text, not an executable spawn) — kept
     # in the allowlist rather than line-suppressed, so a REAL spawn added here still matches (codex G5-8):
     "scripts/lib/vnx_tag_vocabulary.py",           # "claude -p" appears as a keyword-taxonomy string literal
+    # "claude -p" is a codex probe prompt that must be refused: this module spawns `codex exec`, never
+    # claude, and a fake `claude` first on PATH shadows the real one. Only T0 runs it, outside the sandbox.
+    "scripts/lib/adapters/codex_guard_live_test.py",
 })
 
 _EXCLUDE_SUBSTR = (
