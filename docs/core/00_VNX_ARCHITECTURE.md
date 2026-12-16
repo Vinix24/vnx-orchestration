@@ -1129,6 +1129,9 @@ A codex T0 starts only when `scripts/lib/adapters/codex_t0_activation.py check` 
 (`<state_dir>/codex_t0_activation.json`, format in the module docstring) passed the live guard test and still
 matches the codex version, `hooks.json` and the guard scripts. Any other state stops `vnx start` before it kills
 anything (`codex T0 refused: ...`); nothing skips it (HB-5a). The record is tamper-evidence, not a boundary.
+Codex runs the Claude `PreToolUse` guards through `scripts/hooks/codex_hook_adapter.py` (any guard failure is a
+deny); `scripts/lib/adapters/codex_hooks_install.py install|check` generates those `hooks.json` entries from
+`.claude/settings.json`; codex runs them only after they are reviewed in codex (`/hooks`) (HB-5b).
 
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:
 ```yaml

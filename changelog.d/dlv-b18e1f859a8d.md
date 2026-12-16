@@ -1,0 +1,1 @@
+- Codex runs the Claude `PreToolUse` guards through `scripts/hooks/codex_hook_adapter.py` (a guard that errors, times out, prints garbage or changed since registration is a deny), and `scripts/lib/adapters/codex_hooks_install.py install|check` generates the codex `hooks.json` entries from `.claude/settings.json` (HB-5b).
