@@ -152,11 +152,15 @@ def iter_reads(tree: ast.AST, wrappers: dict | None = None):
             found = _classify_call(node, names, wrappers)
             if found and (key := _key_arg(node, found[1], found[2])) is not None:
                 yield node, found[0], key
-        elif isinstance(node, ast.Subscript) and names.is_member(node.value, "environ"):
+        elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and names.is_member(node.value, "environ"):
             yield node, "environ", node.slice
-        elif isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
-            if any(names.is_member(c, "environ") for c in node.comparators):
-                yield node, "environ", node.left
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Subscript) and names.is_member(node.target.value, "environ"):
+            yield node.target, "environ", node.target.slice  # ``+=`` reads its Store target
+        elif isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+            for op, left, right in zip(node.ops, operands, operands[1:]):
+                if isinstance(op, (ast.In, ast.NotIn)) and names.is_member(right, "environ"):
+                    yield node, "environ", left
 
 
 def python_reads(tree: ast.AST, name: str) -> int:  # reads of the literal ``name`` in the V3.7 read forms

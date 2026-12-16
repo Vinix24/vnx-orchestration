@@ -235,3 +235,12 @@ def test_a_missing_allowlist_or_an_unreadable_optional_list_still_fails(tmp_path
     (tmp_path / "env_read_markers.txt").symlink_to(tmp_path / "gone.txt")
     with pytest.raises(FileNotFoundError):
         chk.load_config(tmp_path)
+
+
+@pytest.mark.parametrize("source,expected", [
+    ('os.environ["VNX_REG"] = "1"', 0), ('del os.environ["VNX_REG"]', 0), ('os.environ["VNX_REG"] += "x"', 1),
+    ('"HOME" != "VNX_REG" in os.environ', 1), ('"VNX_REG" in os.environ', 1), ('"VNX_REG" not in os.environ', 1),
+])
+def test_a_write_is_no_read_and_a_chained_membership_test_checks_its_own_operands(source, expected):
+    found = findings("import os\n" + source)
+    assert [(f.layer, f.name) for f in found] == [(1, "VNX_REG")] * expected
