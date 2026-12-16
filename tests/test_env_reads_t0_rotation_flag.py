@@ -10,16 +10,12 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "VNX_T0_ROTATION"
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-from check_env_reads import python_reads  # the one AST reader lives in the env-read check
-
 PY_DIRS = ("scripts", "vnx_cli")
 _SKIP_PARTS = {"__pycache__", "node_modules", ".venv"}
 
@@ -28,6 +24,45 @@ def _files(base: str, pattern: str):
     for path in (ROOT / base).rglob(pattern):
         if not _SKIP_PARTS.intersection(path.parts):
             yield path
+
+
+def _is_environ(node: ast.AST, aliases: set) -> bool:
+    if isinstance(node, ast.Attribute) and node.attr == "environ":
+        return isinstance(node.value, ast.Name) and node.value.id == "os"
+    return isinstance(node, ast.Name) and node.id in aliases
+
+
+def _str(node: ast.AST):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def python_reads(tree: ast.AST, name: str) -> int:
+    environ_aliases, getenv_aliases = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                if alias.name == "environ":
+                    environ_aliases.add(alias.asname or "environ")
+                if alias.name == "getenv":
+                    getenv_aliases.add(alias.asname or "getenv")
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args and _str(node.args[0]) == name:
+            f = node.func
+            if isinstance(f, ast.Attribute) and f.attr in {"get", "setdefault", "pop"} and _is_environ(f.value, environ_aliases):
+                count += 1
+            elif isinstance(f, ast.Attribute) and f.attr == "getenv" and isinstance(f.value, ast.Name) and f.value.id == "os":
+                count += 1
+            elif isinstance(f, ast.Name) and f.id in getenv_aliases:
+                count += 1
+        elif isinstance(node, ast.Subscript) and _is_environ(node.value, environ_aliases) and _str(node.slice) == name:
+            count += 1
+        elif isinstance(node, ast.Compare) and _str(node.left) == name:
+            if any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops) and any(
+                _is_environ(c, environ_aliases) for c in node.comparators
+            ):
+                count += 1
+    return count
 
 
 def shell_reads(text: str, name: str) -> int:

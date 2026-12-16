@@ -1,4 +1,4 @@
-"""The env-read check (config-een-oppervlak PR-9a): five layers, every V3.7 read form, and the real tree."""
+"""The env-read check (config-een-oppervlak PR-9a): five layers and every V3.7 read form."""
 from __future__ import annotations
 
 import sys
@@ -53,6 +53,21 @@ def test_register_key_read_from_the_environment_fails_outside_the_register_modul
     found = findings(form.format(n="VNX_REG"))
     assert [f.layer for f in found] == [1] and "config_runtime" in found[0].message
     assert findings(form.format(n="VNX_REG"), rel="scripts/lib/config_runtime.py") == []
+
+
+@pytest.mark.parametrize("source", [
+    'import os as env\nenv.getenv("VNX_REG")',
+    'import os as env\nenv.environ.get("VNX_REG")',
+    'import os as env\nenv.environ["VNX_REG"]',
+    'import os as env\n"VNX_REG" in env.environ',
+    'def f():\n    import os as env\n    return env.getenv("VNX_REG")',
+    'def f():\n    import os\n    return os.getenv("VNX_REG")',
+    'from os import *\ngetenv("VNX_REG")',
+    'from os import *\nenviron["VNX_REG"]',
+])
+def test_a_module_alias_of_os_is_a_read(source):
+    found = findings(source)
+    assert [f.layer for f in found] == [1] and "config_runtime" in found[0].message
 
 
 def test_register_key_on_the_allowlist_may_still_be_read_from_the_environment():
@@ -199,15 +214,24 @@ def test_main_exit_code_follows_the_findings(monkeypatch, capsys):
     assert chk.main() == 0
 
 
-def test_the_real_list_files_are_well_formed():
-    cfg = chk.load_config()
-    for entries in (cfg.allowlist, cfg.markers):
-        assert all(chk._NAME.fullmatch(name) for name in entries)
-    assert not set(cfg.allowlist) & set(cfg.markers)
-    assert all(":" in key for key in cfg.dynamic)
-    assert "_env_seconds" in cfg.wrappers
+@pytest.mark.parametrize("source,code", [
+    ('import os\nos.environ.get("VNX_ALLOWED")\n', 0),
+    ('import os\nos.environ.get("VNX_UNKNOWN")\n', 1),
+    ('X = "VNX_PREFIX_"\n', 1),
+    ("import os\ndef f(k):\n    return os.environ.get(k)\n", 1),
+])
+def test_without_the_three_optional_lists_the_allowlist_alone_decides(tmp_path, monkeypatch, source, code):
+    files = make_tree(tmp_path, {"a.py": source, "env_read_allowlist.txt": "VNX_ALLOWED reason\n"})
+    cfg, run = chk.load_config(tmp_path), chk.run
+    assert (cfg.markers, cfg.wrappers, cfg.dynamic) == ({}, {}, {})
+    monkeypatch.setattr(chk, "run", lambda: run(tmp_path, cfg, files))
+    assert chk.main() == code
 
 
-def test_the_real_tree_has_no_unregistered_unreasoned_env_read():
-    report = chk.run()
-    assert report.findings == [], "\n".join(str(f) for f in report.findings)
+def test_a_missing_allowlist_or_an_unreadable_optional_list_still_fails(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        chk.load_config(tmp_path)
+    (tmp_path / "env_read_allowlist.txt").write_text("VNX_ALLOWED reason\n", encoding="utf-8")
+    (tmp_path / "env_read_markers.txt").symlink_to(tmp_path / "gone.txt")
+    with pytest.raises(FileNotFoundError):
+        chk.load_config(tmp_path)

@@ -8,11 +8,12 @@ Track config-een-oppervlak, PR-9a. Over every git-tracked ``.py`` file outside `
    its ``file:function`` is in ``env_read_dynamic.txt``;
 5. ``config_runtime.get*("VNX_X")`` with a literal name that is not a register key fails.
 A register key read from ``os.environ`` outside the register modules fails unless allowlisted.
-List files hold ``<key> <reason>`` lines. An allowlist name no tracked non-test file mentions is stale.
+List files hold ``<key> <reason>`` lines; an absent marker, wrapper or dynamic list is empty. An allowlist name no tracked non-test file mentions is stale.
 """
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -57,6 +58,10 @@ class Report:
     stale: list
 
 
+def _optional_list(path: Path) -> dict:  # only a path that is not there is empty; a dangling link still raises
+    return load_list(path) if os.path.lexists(path) else {}
+
+
 def load_list(path: Path) -> dict:  # ``<key> <reason>`` lines; a missing reason or file is an error
     entries: dict = {}
     for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -83,35 +88,44 @@ def load_config(ci_dir: Path = CI_DIR) -> Config:
     return Config(
         registry=frozenset(config_registry.CONFIG_REGISTRY),
         allowlist=load_list(ci_dir / "env_read_allowlist.txt"),
-        markers=load_list(ci_dir / "env_read_markers.txt"),
-        wrappers=_wrapper_args(load_list(ci_dir / "env_read_wrappers.txt")),
-        dynamic=load_list(ci_dir / "env_read_dynamic.txt"),
+        markers=_optional_list(ci_dir / "env_read_markers.txt"),
+        wrappers=_wrapper_args(_optional_list(ci_dir / "env_read_wrappers.txt")),
+        dynamic=_optional_list(ci_dir / "env_read_dynamic.txt"),
     )
-
-
-def _is_environ(node: ast.AST, aliases: set) -> bool:
-    if isinstance(node, ast.Attribute) and node.attr == "environ":
-        return isinstance(node.value, ast.Name) and node.value.id == "os"
-    return isinstance(node, ast.Name) and node.id in aliases
 
 
 def _str(node: ast.AST):
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def _os_aliases(tree: ast.AST) -> tuple:
-    names = [a for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "os" for a in n.names]
-    return tuple({a.asname or a.name for a in names if a.name == kind} for kind in ("environ", "getenv"))
+class _OsNames:
+    """Resolve the names a file binds to ``os``, ``os.environ`` and ``os.getenv``, at any depth."""
+
+    def __init__(self, tree: ast.AST):
+        self._names = {"module": {"os"}, "environ": set(), "getenv": set()}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                self._names["module"].update(a.asname for a in node.names if a.name == "os" and a.asname)
+            elif isinstance(node, ast.ImportFrom) and node.module == "os" and not node.level:
+                for a in node.names:
+                    for kind in ("environ", "getenv"):
+                        if a.name in (kind, "*"):
+                            self._names[kind].add(a.asname or kind)
+
+    def is_member(self, node: ast.AST, kind: str) -> bool:
+        if isinstance(node, ast.Attribute) and node.attr == kind:
+            return isinstance(node.value, ast.Name) and node.value.id in self._names["module"]
+        return isinstance(node, ast.Name) and node.id in self._names[kind]
 
 
-def _classify_call(node: ast.Call, environ: set, getenv: set, wrappers: dict):
+def _classify_call(node: ast.Call, names: _OsNames, wrappers: dict):
     """Return (kind, argument index, parameter name) for a call that reads a name, else None."""
     func = node.func
-    if isinstance(func, ast.Attribute) and func.attr in _ENVIRON_GET and _is_environ(func.value, environ):
+    if isinstance(func, ast.Attribute) and func.attr in _ENVIRON_GET and names.is_member(func.value, "environ"):
+        return "environ", 0, "key"
+    if names.is_member(func, "getenv"):
         return "environ", 0, "key"
     name = ast.unparse(func)
-    if name == "os.getenv" or (isinstance(func, ast.Name) and name in getenv):
-        return "environ", 0, "key"
     for key in (name, name.rsplit(".", 1)[-1]):
         if key in wrappers:
             return "wrapper", *wrappers[key]
@@ -132,16 +146,16 @@ def _key_arg(call: ast.Call, index: int, param: str):  # a ``**`` splat is retur
 def iter_reads(tree: ast.AST, wrappers: dict | None = None):
     """Yield ``(node, kind, name_expr)`` for every read form of V3.7 and the wrapper calls."""
     wrappers = wrappers or {}
-    environ, getenv = _os_aliases(tree)
+    names = _OsNames(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            found = _classify_call(node, environ, getenv, wrappers)
+            found = _classify_call(node, names, wrappers)
             if found and (key := _key_arg(node, found[1], found[2])) is not None:
                 yield node, found[0], key
-        elif isinstance(node, ast.Subscript) and _is_environ(node.value, environ):
+        elif isinstance(node, ast.Subscript) and names.is_member(node.value, "environ"):
             yield node, "environ", node.slice
         elif isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
-            if any(_is_environ(c, environ) for c in node.comparators):
+            if any(names.is_member(c, "environ") for c in node.comparators):
                 yield node, "environ", node.left
 
 
