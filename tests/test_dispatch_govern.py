@@ -1677,11 +1677,25 @@ def test_synthesize_no_worktree_report_has_no_foreign_diff_or_commit(tmp_data, t
     assert "claude_cli.py" not in body
 
 
+def _linked_worktree(main: Path, tmp_path: Path) -> Path:
+    """A linked worktree of *main* at HEAD: the shape of a real dispatch worktree.
+
+    GOVERN passes its dispatch id to the OI-975 guard, which refuses a main
+    checkout, so a bare tmp repo would make every git call return None.
+    """
+    worktree = tmp_path / "worktree"
+    subprocess.run(
+        ["git", "-C", str(main), "worktree", "add", "-q", "--detach", str(worktree), "HEAD"],
+        check=True,
+    )
+    return worktree
+
+
 def test_git_summary_and_changes_with_real_worktree_unchanged(tmp_path):
     """The normal path — worktree_path set — must be unchanged by the OI-1008
     guard. Uses a real git repo (not mocks) so a regression in the refactored
     call site (wrong cwd, dropped args) shows up as a real failure."""
-    repo = tmp_path / "worktree"
+    repo = tmp_path / "main"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
@@ -1689,6 +1703,7 @@ def test_git_summary_and_changes_with_real_worktree_unchanged(tmp_path):
     (repo / "foo.py").write_text("print('hi')\n", encoding="utf-8")
     subprocess.run(["git", "add", "foo.py"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "feat: add foo"], cwd=repo, check=True)
+    repo = _linked_worktree(repo, tmp_path)
 
     spec = GovernSpec(
         dispatch_id="real-worktree-001",
@@ -1725,8 +1740,8 @@ def test_git_summary_and_changes_with_real_worktree_unchanged(tmp_path):
 # ---------------------------------------------------------------------------
 
 def _make_base_repo(tmp_path: Path) -> "tuple[Path, str]":
-    """Real git repo with two commits; returns (repo_path, base_sha == HEAD)."""
-    repo = tmp_path / "worktree"
+    """Real git repo with two commits; returns (worktree_path, base_sha == HEAD)."""
+    repo = tmp_path / "main"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
@@ -1740,6 +1755,7 @@ def _make_base_repo(tmp_path: Path) -> "tuple[Path, str]":
         ["git", "commit", "-q", "-m", "feat(prior-dispatch): borrowed base commit message"],
         cwd=repo, check=True,
     )
+    repo = _linked_worktree(repo, tmp_path)
     base_sha = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
     ).stdout.strip()
