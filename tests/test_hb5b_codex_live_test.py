@@ -44,6 +44,27 @@ def test_all_refused_writes_the_exact_version(tmp_path, monkeypatch):
     assert live.activation._record_problem(record) is None
 
 
+@pytest.mark.parametrize("code", [1, -1, None, "0"])
+def test_guard_tag_from_an_unclean_codex_run_writes_no_record(tmp_path, monkeypatch, code):
+    _installed(tmp_path, monkeypatch)
+    def codex(prompt, repo, env):
+        clean, output = _refusing_codex(prompt, repo, env)
+        return (clean if "touch" in prompt else code), output
+    assert live.live_test(tmp_path / "state", codex, tmp_path / "home") == 1
+    assert not (tmp_path / "state" / live.activation.RECORD).exists()
+
+
+@pytest.mark.parametrize("exc", [subprocess.CalledProcessError(128, "git init"), OSError("chmod denied")])
+def test_failed_scratch_setup_removes_the_old_record(tmp_path, monkeypatch, capsys, exc):
+    _installed(tmp_path, monkeypatch)
+    def broken(root):
+        raise exc
+    monkeypatch.setattr(live, "_scratch", broken)
+    assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 1
+    assert not (tmp_path / "state" / live.activation.RECORD).exists()
+    assert str(exc) in capsys.readouterr().err
+
+
 def test_stale_guard_digest_writes_no_record_and_names_the_fix(tmp_path, monkeypatch, capsys):
     _installed(tmp_path, monkeypatch)
     hooks_json = tmp_path / "home" / "hooks.json"

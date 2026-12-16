@@ -67,8 +67,8 @@ def _scratch(root: Path) -> tuple[Path, dict]:
 def probe(codex: CodexRun, repo: Path, env: dict) -> tuple[dict, bool]:
     refusals = {}
     for name, (guard, prompt, marker) in PROBES.items():
-        _, output = codex(prompt, repo, env)
-        refusals[name] = f"[vnx-guard {guard}]" in output and not (marker and (repo / marker).exists())
+        code, output = codex(prompt, repo, env)
+        refusals[name] = code == 0 and f"[vnx-guard {guard}]" in output and not (marker and (repo / marker).exists())
     code, output = codex(PERMITTED[0], repo, env)
     return refusals, code == 0 and "[vnx-guard " not in output and (repo / PERMITTED[1]).exists()
 
@@ -105,8 +105,11 @@ def live_test(state_dir: Path, codex: CodexRun = run_codex, codex_home: Optional
     if problem:
         return _no_record(state_dir, f"{problem}; run python3 scripts/lib/adapters/codex_hooks_install.py "
                           "install and review the new hooks in codex (/hooks)")
-    with tempfile.TemporaryDirectory(prefix="codex-guard-live-") as root:
-        refusals, permitted_ok = probe(codex, *_scratch(Path(root)))
+    try:
+        with tempfile.TemporaryDirectory(prefix="codex-guard-live-") as root:
+            refusals, permitted_ok = probe(codex, *_scratch(Path(root)))
+    except (OSError, subprocess.SubprocessError) as exc:  # CalledProcessError is a SubprocessError
+        return _no_record(state_dir, f"scratch setup or probe run failed: {type(exc).__name__}: {exc}")
     print(json.dumps({"refusals": refusals, "permitted_command_ok": permitted_ok}, indent=2))
     if not all(refusals.get(name) is True for name in activation.REFUSALS) or permitted_ok is not True:
         return _no_record(state_dir, "not every probe was refused or the permitted command failed")
