@@ -7,7 +7,8 @@ before only when dataset digest and scorer version are equal, the gate-prompt di
 completed case-repeat item is equal and every seat completed at least ``--min-completed`` of its planned runs. The comparison runs on the case-repeat
 items completed in both months; the others are listed per seat with their outcome.
 ``deliver --month`` writes ``<state dir>/review_calibration/monthly/<month>.json`` and opens one
-inbox point on the status channel. It reads the run ledger and the claims and writes nothing else.
+inbox point per month on the status channel; counts, pending items and (for the current month) the
+resume lines are in the record and in ``report``. It reads the run ledger and the claims and writes nothing else.
 Exit 0: done. Exit 1: refused. Exit 2: internal error.
 """
 from __future__ import annotations
@@ -49,7 +50,8 @@ def calibration(state_dir: Path, weeks: int) -> dict:
     if proc.returncode != 0:
         return {}
     try:
-        rows = json.loads(proc.stdout)["rows"]
+        data = json.loads(proc.stdout)
+        rows, partial = data["rows"], bool(data["unreadable_lines"] or data["undated_lines"])
         found = {}
         for row in rows:
             year, week = (int(part) for part in row["week"].split("-W"))
@@ -57,6 +59,8 @@ def calibration(state_dir: Path, weeks: int) -> dict:
             cell = found.setdefault(row["seat"], {}).setdefault(month, {"contradictions": 0, "raised_to_blocking": 0})
             cell["contradictions"] += row["contradictions"]
             cell["raised_to_blocking"] += row["raised_to_blocking"]
+        if partial:  # a zero counted while lines were dropped is not evidence of zero
+            found = {s: {m: c for m, c in months.items() if c["contradictions"]} for s, months in found.items()}
         return found
     except (ValueError, KeyError, TypeError):
         return {}
@@ -107,8 +111,7 @@ def month_seats(runs: list, scored: list, held: list, datasets: dict, repeats: i
             seat["planned"] = len(cases) * repeats if cases else None
             seat["pending"] = sorted(f"{c} r{n}" for c in cases for n in range(1, repeats + 1)
                                      if (c, n) not in seat["items"])
-            seat["calibration"] = cal.get(name, {}).get(month) if cal.get(name, {}).get(month, {}).get(
-                "contradictions") else UNAVAILABLE
+            seat["calibration"] = cal.get(name, {}).get(month, UNAVAILABLE)
     return out
 
 
@@ -181,6 +184,12 @@ def compare(prev: dict, cur: dict, scored: list, minimum: float) -> dict:
     return out
 
 
+def month_state(seats: dict) -> str:
+    done = all(not s["pending"] and s["planned"] is not None and s["counts"]["completed"] >= s["planned"]
+               for s in seats.values())
+    return "complete" if done else "incomplete"
+
+
 def build_record(args, state_dir: Path) -> dict:
     runs = rcsc.read_lines(state_dir, "runs", required=True)
     root = Path(args.root if args.root is not None else SCRIPTS.parent)
@@ -201,6 +210,7 @@ def build_record(args, state_dir: Path) -> dict:
                  for s, f in seats.items()}
              for m, seats in months.items()}
     return {"scorer_version": rcsc.SCORER_VERSION, "min_completed": args.min_completed, "months": clean,
+            "state": {m: month_state(seats) for m, seats in months.items()},
             "comparison": comparison, "unscored": report["unscored"]}
 
 
@@ -228,9 +238,32 @@ def render(record: dict, only: str | None = None) -> str:
     return "\n".join(lines + [f"unscored {u['result_id']} {u['reason']}" for u in record["unscored"]])
 
 
+def closed_line(month: str) -> str:
+    return f"{month} is closed: its remaining items cannot be run any more"
+
+
+def state_lines(args, record: dict) -> list:
+    """Per month: its state, its pending items, and how to resume it while run-set can still reach it."""
+    lines = []
+    for month, state in sorted(record["state"].items()):
+        if args.month and month != args.month:
+            continue
+        seats = record["months"][month]
+        lines.append(f"{month} {state}")
+        if state == "complete":
+            continue
+        pending = [f"{n}:{p}" for n, s in sorted(seats.items()) for p in s["pending"]]
+        lines.append(f"  pending: {', '.join(pending) or 'none (see failed/unknown)'}")
+        lines.append(f"resume:\n{resume_hint(args, sorted(seats))}" if month == rcr._month() else closed_line(month))
+    return lines
+
+
 def cmd_report(args, state_dir: Path) -> int:
     record = build_record(args, state_dir)
-    print(json.dumps(record, indent=1, allow_nan=False) if args.json else render(record, args.month))
+    if args.json:
+        print(json.dumps(record, indent=1, allow_nan=False))
+    else:
+        print("\n".join([render(record, args.month), *state_lines(args, record)]))
     return 0
 
 
@@ -266,10 +299,15 @@ def deliver_point(project_id: str, question: str, block: str, queue_dir: Path | 
         return said
 
 
-def resume_hint(args, seats: list) -> str:
+def given_paths(args) -> str:
     given = "" if args.root is None else f" --root {shlex.quote(str(Path(args.root).resolve()))}"
     if args.state_dir:
         given += f" --state-dir {shlex.quote(str(Path(args.state_dir).resolve()))}"
+    return given
+
+
+def resume_hint(args, seats: list) -> str:
+    given = given_paths(args)
     return "\n".join(f"python3 scripts/review_calibration_run.py run-set --seat {n} --repeats {args.repeats}{given}"
                      for n in seats)
 
@@ -287,18 +325,14 @@ def cmd_deliver(args, state_dir: Path) -> int:
         raise rcr.Refused("month_has_no_runs")
     path = state_dir / "review_calibration" / "monthly" / f"{args.month}.json"
     atomic_write_json(path, record)
-    pending = [f"{n}:{p}" for n, s in sorted(seats.items()) for p in s["pending"]]
-    incomplete = bool(pending) or any(s["planned"] is None or s["counts"]["completed"] < s["planned"]
-                                      for s in seats.values())
-    counts = " ".join(f"{n} completed={s['counts']['completed']} failed={s['counts']['failed']} "
-                      f"unknown={s['counts']['unknown']}" for n, s in sorted(seats.items()))
-    question = f"Calibration {args.month} {'incomplete' if incomplete else 'complete'}: {counts}"[:150]
-    question += f" | {path.name}"
-    resume = resume_hint(args, sorted(seats))
-    block = f"record: {path}\n{counts}\n" + (f"pending: {', '.join(pending) or 'none (see failed/unknown)'}\n"
-                                             f"resume:\n{resume}" if incomplete else "")
+    question = f"Calibration {args.month}: record {path.name}"  # the dedupe key: project and month only
+    repeats = "" if args.repeats == 2 else f" --repeats {args.repeats}"
+    block = (f"record: {path}\npython3 scripts/review_calibration_monthly.py report --month {args.month}"
+             f"{repeats}{given_paths(args)}")
     said = deliver_point(project_id, question, block, args.inbox_state_dir and Path(args.inbox_state_dir))
     print(f"record {path}\n{said}: {question}")
+    if record["state"][args.month] == "incomplete" and args.month != rcr._month():
+        print(closed_line(args.month))
     return 0
 
 
