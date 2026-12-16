@@ -4,8 +4,9 @@
 Read-only: one entry point, :func:`compute_metrics`, returns a plain dict for the H7 report and
 writes nothing. Definitions are those of ADR-071 besluit 5, 6, 10, 11, 12 and 14:
 
-* merge facts come from the ``pr_merged`` receipt, else an injected GitHub reader, else the
-  delivery is ``unattributed`` (never a commit date or a builder receipt time);
+* merge facts come from the ``pr_merged`` receipt with a judged head, else an injected GitHub reader,
+  else a confirmed ``pr_merged`` receipt without a head (no seat join), else the delivery is
+  ``unattributed`` (never a commit date or a builder receipt time);
 * the unit is the delivery ``dlv-<hex>`` with ``-rN``, ``-a`` and ``-b`` folded in, counted for
   the model of its first dispatch; two models for one dispatch id give ``model=conflict``;
 * an origin counts in a 14-day measure only when merged at least 14 days before ``as_of``;
@@ -52,6 +53,8 @@ CAUSE_SOURCES = ("declared", "title", "unknown")
 _BRANCH = re.compile(r"^dispatch/(.+)$")
 _MODEL_IN_REPORT = re.compile(r"\*\*Model\*\*:\s*([^\s*]+)|^Model:\s*(\S+)", re.M)
 _NOT_BUILD_PREFIXES = ("panel-", "plan-gate-", "plan-tiebreak-")
+_BENCHMARK_ID = re.compile(r"^(?:\d{8}-\d{6}-)?bench-")
+_GATE_ID = re.compile(r"-gate-pr|^gate-.+-pr-\d+$")
 
 QUOTA_SHARE = {"status": "unmeasured", "reason": "no per-run weekly quota source"}
 _PR_REF = re.compile(r"^pr-\d+$")
@@ -83,13 +86,25 @@ def _read_receipts(path: Path) -> List[Dict[str, Any]]:
     return out
 
 
+def _is_benchmark(dispatch_id: str, bench_terminal_ids: set) -> bool:
+    return not _DELIVERY.match(dispatch_id) and bool(
+        _BENCHMARK_ID.match(dispatch_id) or dispatch_id in bench_terminal_ids)
+
+
 def _benchmark_ids(db: Path, project_id: str) -> set:
+    """Dispatch ids whose ``dispatch_metadata`` row ran on a benchmark terminal.
+
+    A benchmark is recognised by what its runners write: the id ``bench-*`` (``run_benchmark.py``, the
+    field-test ``lane_adapter.py``), the id ``<YYYYmmdd-HHMMSS>-bench-*`` or the terminal ``bench-*``
+    (``run_lane_bench.py``). A ``dlv-*`` id is never one. ``track`` or ``terminal = 'headless'`` says
+    nothing: every door builder carries it (1026 ``dlv-*`` ids on the project store on 16-12, OI-3401).
+    """
     uri = f"file:{Path(db)}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
     try:
         rows = conn.execute(
             "SELECT dispatch_id FROM dispatch_metadata WHERE project_id = ? "
-            "AND (track = 'headless' OR terminal = 'headless')", (project_id,)).fetchall()
+            "AND terminal LIKE 'bench-%'", (project_id,)).fetchall()
     except sqlite3.OperationalError as exc:
         if "no such table" in str(exc):
             return set()
@@ -145,8 +160,40 @@ def _changed_lines(source: Dict[str, Any]) -> Optional[int]:
     return add + dele if _is_count(add) and _is_count(dele) else None
 
 
+def _merged_by_pr(receipts: List[Dict[str, Any]], project_id: str) -> Dict[int, List[dict]]:
+    out: Dict[int, List[dict]] = {}
+    for rec in receipts:
+        pr = _clean_pr(rec.get("pr_number"))
+        if rec.get("event_type") == "pr_merged" and pr and pr.isdigit() and not noise_reason(rec, project_id):
+            out.setdefault(int(pr), []).append(rec)
+    return out
+
+
+def _adopt_branch_prs(idents: dict, merged_by_pr: Dict[int, List[dict]]) -> None:
+    """A dispatch whose own receipts name no PR takes the PR that merged its own or its delivery's branch."""
+    by_branch: Dict[str, set] = {}
+    for pr, records in merged_by_pr.items():
+        for rec in records:
+            if rec.get("conclusion") == "merged" and isinstance(rec.get("branch"), str):
+                by_branch.setdefault(rec["branch"], set()).add(pr)
+    for did, info in idents.items():
+        if not info["prs"]:
+            found = by_branch.get(f"dispatch/{did}", set()) | by_branch.get(f"dispatch/{delivery_of(did)}", set())
+            info["prs"] = sorted(found)
+
+
+def _seatless_merge_fact(merged: List[Dict[str, Any]]) -> Optional[dict]:
+    """A confirmed merge without a judged head: it dates the window, ``head_sha`` "" keeps it out of the seat join."""
+    for rec in reversed(merged):
+        when = _parse_ts(rec.get("timestamp"))
+        if rec.get("conclusion") == "merged" and when:
+            return {"merged_at": when, "head_sha": "", "branch": str(rec.get("branch") or ""),
+                    "merge_source": "receipt", "changed_lines": _changed_lines(rec)}
+    return None
+
+
 def _merge_fact(pr: int, merged: List[Dict[str, Any]], github: Optional[GithubReader]) -> Optional[dict]:
-    """Besluit 10: the pr_merged receipt with a head, else GitHub, else None."""
+    """Besluit 10: the pr_merged receipt with a head, else GitHub, else the pr_merged receipt without a head."""
     for rec in reversed(merged):
         seats = rec.get("review_seats")
         head = str((seats or {}).get("head_sha") or "").strip() if isinstance(seats, dict) else ""
@@ -161,7 +208,7 @@ def _merge_fact(pr: int, merged: List[Dict[str, Any]], github: Optional[GithubRe
         if when and head:
             return {"merged_at": when, "head_sha": head, "branch": str(fact.get("headRefName") or ""),
                     "merge_source": "github", "changed_lines": _changed_lines(fact)}
-    return None
+    return _seatless_merge_fact(merged)
 
 
 def _resolve_delivery(members: List[str], idents: dict, merged_by_pr: dict,
@@ -245,7 +292,7 @@ def _classify(idents: dict, noise: dict, bench: set) -> Tuple[Dict[str, List[str
     deliveries: Dict[str, List[str]] = {}
     excluded: Dict[str, int] = {}
     for did in list(idents) + [d for d in noise if d not in idents]:
-        reason = ("benchmark" if did in bench else "gate" if "-gate-pr" in did
+        reason = ("benchmark" if _is_benchmark(did, bench) else "gate" if _GATE_ID.search(did)
                   else "not_build" if did.startswith(_NOT_BUILD_PREFIXES)
                   else f"noise:{noise[did]}" if did in noise
                   else "no_pr" if not idents[did]["prs"] else "")
@@ -265,12 +312,9 @@ def compute_metrics(
         as_of = as_of.replace(tzinfo=timezone.utc)
     receipts = _read_receipts(receipts_path)
     idents, noise = _identities(receipts, project_id)
+    merged_by_pr = _merged_by_pr(receipts, project_id)
+    _adopt_branch_prs(idents, merged_by_pr)
     deliveries, excluded = _classify(idents, noise, _benchmark_ids(qi_db_path, project_id))
-    merged_by_pr: Dict[int, List[dict]] = {}
-    for rec in receipts:
-        pr = _clean_pr(rec.get("pr_number"))
-        if rec.get("event_type") == "pr_merged" and pr and pr.isdigit() and not noise_reason(rec, project_id):
-            merged_by_pr.setdefault(int(pr), []).append(rec)
     rows: Dict[str, dict] = {}
     unattributed: List[dict] = []
     for base, members in sorted(deliveries.items()):
@@ -427,6 +471,8 @@ def _passed_through(rows: dict, reworked: set, as_of: datetime, rounds_path: Pat
     verdicts = _last_verdicts(read_ledger(Path(rounds_path)).lines, project_id)
     cells: dict = {}
     for base, row in rows.items():
+        if not row["head_sha"]:
+            continue
         for reviewer, line in verdicts.get((row["pr"], row["head_sha"]), {}).items():
             if line.verdict != "pass" or line.blocking_count != 0:
                 continue

@@ -49,6 +49,8 @@ Meetbasis: `origin/main` `d3c28569` en de centrale store, 10-11-2026.
 2. ontbreekt die receipt of zijn `head_sha`, dan GitHub (`gh pr view --json mergedAt,headRefOid,headRefName`), met `merge_source: "github"` op de rij;
 3. lukt geen van beide, dan telt de PR niet mee en staat hij onder `unattributed` met de reden. Nooit een mergemoment uit een commitdatum of een receipt-tijd van de bouwer.
 
+> Amendment 2026-12-16 (OI-3401), decisions 6 and 10 as implemented in `rework_metrics`: a benchmark dispatch is one with id `bench-*`, id `<YYYYmmdd-HHMMSS>-bench-*` or terminal `bench-*`; the `headless` track or terminal does not make one, and a `dlv-*` id never is one. A dispatch without a PR takes the PR of a `pr_merged` receipt (`conclusion: merged`) on branch `dispatch/<id>` of its delivery. When step 1 has no `head_sha` and step 2 gives nothing, a `pr_merged` receipt with `conclusion: merged` still dates the merge; that delivery stays out of the per-seat join.
+
 De koppeling dispatch-PR loopt via de kopbranch `dispatch/<id>`, met het `pr_number` in de receipts van de bouwer als controle. Spreken die twee elkaar tegen, dan is de rij `unattributed` met reden `pr_join_conflict`. Het 14-dagenvenster en de noemer van de stoelen lezen alleen deze merge-feiten.
 
 **11. Rijpheid.** Een oorsprong O telt pas in een 14-dagenmaat als zijn mergemoment minstens 14 dagen voor het peilmoment van het rapport ligt. Jongere oorsprongen tellen in teller noch noemer en staan per cel als `immature: <n>`. Een gemiste bevinding op een stoel volgt dezelfde regel, op de oorsprong.
