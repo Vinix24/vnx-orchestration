@@ -1133,6 +1133,9 @@ anything (`codex T0 refused: ...`); nothing skips it (HB-5a). The record is tamp
 `PreToolUse` guard (a `scripts/hooks/codex_hook_adapter.py` call pinned to the guard's sha256); `install` removes
 only the adapter's own commands (a parsed `<python> .../scripts/hooks/codex_hook_adapter.py ... --sha256` call,
 not any command that mentions the name), so every other hook stays; codex runs a new entry after a review in `/hooks` (HB-5d).
+A codex shell call sent as an argv list `[<bash|sh|zsh|dash|ksh>, ..., -<flags with c>, <script>]` reaches each guard
+twice, as the script the shell runs and as the joined argv, and is refused when either is refused; such a list with
+no script after the `c` flag is a deny (HB-10, OI-3388).
 The T0 then runs `scripts/codex_guard_live_test.sh`, which proves the refusals with `codex exec` and writes the record (HB-5c).
 
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:

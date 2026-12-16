@@ -77,11 +77,11 @@ def test_crashing_or_garbage_guard_is_deny(tmp_path, body, expected):
 
 @pytest.mark.parametrize("tool", SHELL_TOOLS)
 @pytest.mark.parametrize("key,value,command", [
-    ("cmd", "ls", "ls"), ("cmd", ["bash", "-lc", "ls -la"], "bash -lc 'ls -la'"),
-    ("command", "ls", "ls"), ("command", ["ls", "-la"], "ls -la")])
+    ("cmd", "ls", ["ls"]), ("cmd", ["bash", "-lc", "ls -la"], ["ls -la", "bash -lc 'ls -la'"]),
+    ("command", "ls", ["ls"]), ("command", ["ls", "-la"], ["ls -la"])])
 def test_every_codex_shell_shape_reaches_the_guard_as_a_bash_command(tmp_path, tool, key, value, command):
     assert adapt(_recording_guard(tmp_path), tool, {key: value}, tmp_path) is None
-    assert [(p["tool_name"], p["tool_input"]) for p in _seen(tmp_path)] == [("Bash", {"command": command})]
+    assert [(p["tool_name"], p["tool_input"]) for p in _seen(tmp_path)] == [("Bash", {"command": c}) for c in command]
 
 
 @pytest.mark.parametrize("tool", SHELL_TOOLS)
@@ -134,3 +134,36 @@ def test_an_adapter_argument_error_prints_a_deny_and_returns_zero(capsys, argv):
     assert codex_hook_adapter.main(argv) == 0
     out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
     assert out["permissionDecision"] == "deny" and "argument" in out["permissionDecisionReason"]
+
+
+SHELL_SPAWNS = [["bash", "-lc", "claude -p 'say hi'"], ["/bin/zsh", "-c", "claude -p hi"],
+                ["sh", "-c", "cd /tmp && claude -p hi"]]
+
+
+@pytest.mark.parametrize("tool,key", [("shell", "command"), ("exec_command", "cmd")])
+@pytest.mark.parametrize("argv", SHELL_SPAWNS)
+def test_a_shell_argv_list_spawning_claude_is_refused(tmp_path, tool, key, argv):
+    out = adapt(RAW, tool, {key: argv}, tmp_path)
+    assert out["permissionDecision"] == "deny"
+    assert out["permissionDecisionReason"].startswith("[vnx-guard pretooluse_block_raw_claude_spawn.sh] ")
+
+
+@pytest.mark.parametrize("tool,key", [("shell", "command"), ("exec_command", "cmd")])
+@pytest.mark.parametrize("argv", [["bash", "-lc", "echo hi"], ["ls", "-la"]])
+def test_a_harmless_argv_list_is_allowed(tmp_path, tool, key, argv):
+    assert adapt(RAW, tool, {key: argv}, tmp_path) is None
+
+
+@pytest.mark.parametrize("argv", [["bash", "-c"], ["/bin/sh", "-ec"], ["zsh", "-o", "x", "-lic"]])
+def test_a_shell_argv_list_with_c_but_no_script_is_deny(tmp_path, argv):
+    out = adapt(_recording_guard(tmp_path), "shell", {"command": argv}, tmp_path)
+    assert out["permissionDecision"] == "deny" and "has no script" in out["permissionDecisionReason"]
+    assert not (tmp_path / "seen.ndjson").exists()
+
+
+@pytest.mark.parametrize("argv,script", [(["bash", "-lc", "ls -la"], "ls -la"),
+                                         (["/usr/bin/dash", "-e", "-c", "echo a", "name"], "echo a")])
+def test_a_shell_argv_list_hands_the_script_then_the_joined_argv(tmp_path, argv, script):
+    import shlex
+    assert adapt(_recording_guard(tmp_path), "shell", {"command": argv}, tmp_path) is None
+    assert [p["tool_input"]["command"] for p in _seen(tmp_path)] == [script, shlex.join(argv)]
