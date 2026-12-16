@@ -13,6 +13,7 @@ Exit 0: done. Exit 1: refused. Exit 2: internal error.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import re
 import subprocess
@@ -213,10 +214,40 @@ def cmd_report(args, state_dir: Path) -> int:
     return 0
 
 
-def cmd_deliver(args, state_dir: Path) -> int:
-    sys.path.insert(0, str(SCRIPTS / "lib"))  # scripts/daily_metrics.py must not shadow the package the queue imports
+def deliver_point(project_id: str, question: str, block: str, queue_dir: Path | None) -> str:
+    """Open and present the status point, or finish an earlier delivery that stopped between the two.
+
+    Ask, ledger check and present run under one lock, so two deliveries cannot both present the point."""
+    import operator_queue as oq
     import operator_queue_ask as qa
     import operator_queue_inbox as inbox
+    sdir = inbox._sdir(project_id, queue_dir)
+    sdir.mkdir(parents=True, exist_ok=True)
+    with open(sdir / ".calibration_deliver.lock", "a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        line = qa.ask(project_id, bron="vraag", ref="antwoord", vraag=question, sluit_bij="the operator has read the record",
+                      kopieerblok=block, opened_by="calibration-monthly", state_dir=sdir)
+        if line is not None:
+            pid, said = line["point_id"], "opened"
+        else:
+            lines = inbox._ledger(project_id, sdir)
+            ref = qa.question_ref(question)
+            found = [ln["point_id"] for ln in lines
+                     if ln["kind"] == "opened" and ln["bron"] == qa.BRON["vraag"] and ln["ref"] == ref]
+            if not found:
+                raise rcr.Refused("inbox_point_missing")
+            pid, said = found[0], "re-presented"
+            on_status = [ln for ln in lines if ln["kind"] == "presented" and ln["kanaal"] == "status"]
+            if oq.presented_counts(on_status).get(pid):
+                return "already presented"
+            if any(ln["kind"] == "closed" and ln["point_id"] == pid for ln in lines):
+                raise rcr.Refused("inbox_point_closed_unpresented")
+        inbox.present(project_id, [pid], kanaal="status", sessie="calibration-monthly", state_dir=sdir)
+        return said
+
+
+def cmd_deliver(args, state_dir: Path) -> int:
+    sys.path.insert(0, str(SCRIPTS / "lib"))  # scripts/daily_metrics.py must not shadow the package the queue imports
     if not MONTH.fullmatch(args.month or ""):
         raise rcr.Refused("month_invalid")
     project_id = args.project_id or rcr.vnx_paths.project_id_from_state_dir(state_dir)
@@ -239,12 +270,8 @@ def cmd_deliver(args, state_dir: Path) -> int:
                        for n in sorted(seats))
     block = f"record: {path}\n{counts}\n" + (f"pending: {', '.join(pending) or 'none (see failed/unknown)'}\n"
                                              f"resume:\n{resume}" if incomplete else "")
-    line = qa.ask(project_id, bron="vraag", ref="antwoord", vraag=question, sluit_bij="the operator has read the record",
-                  kopieerblok=block, opened_by="calibration-monthly", state_dir=args.inbox_state_dir and Path(args.inbox_state_dir))
-    if line is not None:
-        inbox.present(project_id, [line["point_id"]], kanaal="status", sessie="calibration-monthly",
-                      state_dir=args.inbox_state_dir and Path(args.inbox_state_dir))
-    print(f"record {path}\n{'opened' if line else 'already open'}: {question}")
+    said = deliver_point(project_id, question, block, args.inbox_state_dir and Path(args.inbox_state_dir))
+    print(f"record {path}\n{said}: {question}")
     return 0
 
 

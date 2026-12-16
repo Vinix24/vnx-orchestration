@@ -198,3 +198,81 @@ def test_deliver_refuses_an_unknown_month_and_writes_nothing(env):
 def test_missing_runs_ledger_is_refused(env):
     proc = cli(env, "report")
     assert proc.returncode == 1 and "runs_missing" in proc.stderr
+
+
+def deliver_in_process(env, capsys):
+    import review_calibration_monthly as rcm
+    code = rcm.main(["deliver", "--root", str(env / "repo"), "--state-dir", str(env / "state"), "--month", "2026-12",
+                     "--project-id", "tproj", "--inbox-state-dir", str(env / "queue")])
+    out, err = capsys.readouterr()
+    return code, out + err
+
+
+def status_lines(env):
+    return [l for l in oq.read_lines("tproj", state_dir=env / "queue") if l["kind"] == "presented"]
+
+
+def test_deliver_retry_presents_a_point_whose_presentation_never_ran(env, capsys, monkeypatch):
+    import operator_queue_inbox as inbox
+    seed(env, full("2026-12"))
+
+    def stopped(*_a, **_kw):
+        raise RuntimeError("stopped between ask and present")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(inbox, "present", stopped)
+        assert deliver_in_process(env, capsys)[0] == 2
+    assert [l["kind"] for l in oq.read_lines("tproj", state_dir=env / "queue")] == ["opened"]
+    code, text = deliver_in_process(env, capsys)
+    assert code == 0 and "re-presented:" in text
+    assert [l["kanaal"] for l in status_lines(env)] == ["status"]
+
+
+def test_deliver_twice_presents_once(env, capsys):
+    seed(env, full("2026-12"))
+    first, second = deliver_in_process(env, capsys), deliver_in_process(env, capsys)
+    assert first[0] == 0 and "opened:" in first[1]
+    assert second[0] == 0 and "already presented:" in second[1]
+    assert [l["kanaal"] for l in status_lines(env)] == ["status"]
+
+
+@pytest.mark.parametrize("other_ref", [False, True])
+def test_deliver_refuses_when_the_existing_point_cannot_be_found(env, capsys, monkeypatch, other_ref):
+    import operator_queue_ask as qa
+    seed(env, full("2026-12"))
+    if other_ref:  # a presented point of another question is not this delivery
+        line = qa.ask("tproj", bron="vraag", ref="antwoord", vraag="another question", sluit_bij="read",
+                      opened_by="test", state_dir=env / "queue")
+        oq.append_line("tproj", "presented", {"point_id": line["point_id"], "kanaal": "status", "sessie": "test"},
+                       state_dir=env / "queue")
+    monkeypatch.setattr(qa, "ask", lambda *_a, **_kw: None)
+    code, text = deliver_in_process(env, capsys)
+    assert code == 1 and "inbox_point_missing" in text
+
+
+@pytest.mark.parametrize("presented", [False, True])
+def test_deliver_on_a_closed_point_succeeds_only_if_it_was_presented(env, capsys, monkeypatch, presented):
+    import operator_queue_inbox as inbox
+    seed(env, full("2026-12"))
+    with monkeypatch.context() as patched:
+        if not presented:
+            patched.setattr(inbox, "present", lambda *_a, **_kw: [])
+        assert deliver_in_process(env, capsys)[0] == 0
+    pid = oq.read_lines("tproj", state_dir=env / "queue")[0]["point_id"]
+    oq.close_point("tproj", pid, uitkomst="vervallen", bewijs="test close", state_dir=env / "queue")
+    code, text = deliver_in_process(env, capsys)
+    if presented:
+        assert code == 0 and "already presented:" in text
+    else:
+        assert code == 1 and "inbox_point_closed_unpresented" in text
+    assert len(status_lines(env)) == int(presented)
+
+
+def test_deliver_with_an_unreadable_queue_ledger_is_not_a_success(env, capsys, monkeypatch):
+    import operator_queue_ask as qa
+    seed(env, full("2026-12"))
+    (env / "queue").mkdir()
+    (env / "queue" / oq.LEDGER_FILENAME).write_text("{broken\n")
+    monkeypatch.setattr(qa, "ask", lambda *_a, **_kw: None)
+    code, text = deliver_in_process(env, capsys)
+    assert code == 2 and "QueueUnreadable" in text
