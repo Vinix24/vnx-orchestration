@@ -21,17 +21,38 @@ SHELL_TOOLS = {"Bash", "shell", "local_shell", "exec_command", "unified_exec"}
 AGENT_TOOLS = {"Agent", "Task", "spawn_agent"}
 # Set for every guard run: a wrapper that masks a failed core as exit 0 for Claude exits non-zero under it.
 FAIL_CLOSED_FLAG = "VNX_GUARD_FAIL_CLOSED"
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+SHELL_C_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 
 
-def _text(tool_input: object) -> Optional[str]:
-    """The command text; codex ``exec_command`` sends ``cmd``, ``shell`` sends ``command``, ``apply_patch`` ``input``."""
+def _shell_script(argv: list[str]) -> Optional[str]:
+    """The script of a ``<shell> ... -c <script>`` argv list, ``None`` for any other list (OI-3388).
+
+    ``ValueError`` when the shell has a ``c`` flag group but no script after it: untranslatable.
+    """
+    if os.path.basename(argv[0]) not in SHELLS:
+        return None
+    flag = next((i for i, part in enumerate(argv[1:], 1) if SHELL_C_FLAG.match(part)), None)
+    if flag is None:
+        return None
+    if flag + 1 >= len(argv):
+        raise ValueError(f"{argv[0]} {argv[flag]} has no script after it")
+    return argv[flag + 1]
+
+
+def _texts(tool_input: object) -> list[str]:
+    """The command texts; codex ``exec_command`` sends ``cmd``, ``shell`` sends ``command``, ``apply_patch`` ``input``.
+
+    A shell ``-c`` argv list yields the script it runs, then the joined argv, so a guard sees both forms.
+    """
     value = tool_input
     if isinstance(tool_input, dict):
         value = next((tool_input[key] for key in ("command", "cmd", "input") if key in tool_input), None)
     if isinstance(value, list) and value and all(isinstance(part, str) for part in value):
-        return shlex.join(value)
-    return value if isinstance(value, str) else None
+        script = _shell_script(value)
+        return ([] if script is None else [script]) + [shlex.join(value)]
+    return [value] if isinstance(value, str) and value else []
 
 
 def claude_payloads(event: object) -> list[dict]:
@@ -40,17 +61,17 @@ def claude_payloads(event: object) -> list[dict]:
         raise ValueError("no tool_name")
     name, tool_input = event["tool_name"], event.get("tool_input")
     base = {key: event[key] for key in ("session_id", "cwd", "transcript_path") if key in event}
-    text = _text(tool_input)
+    texts = _texts(tool_input)
     writes = [{**base, "tool_name": "Write", "tool_input": {"file_path": (a or b).strip()}}
-              for a, b in PATCH_FILE.findall(text or "")]
+              for a, b in PATCH_FILE.findall(texts[-1] if texts else "")]
     if name == "apply_patch":
         if not writes:
             raise ValueError("apply_patch input names no file")
         return writes
     if name in SHELL_TOOLS:
-        if not text:
+        if not texts:
             raise ValueError(f"{name} input has no command")
-        return [{**base, "tool_name": "Bash", "tool_input": {"command": text}}] + writes
+        return [{**base, "tool_name": "Bash", "tool_input": {"command": text}} for text in texts] + writes
     translated = "Agent" if name in AGENT_TOOLS else name
     return [{**base, "tool_name": translated, "tool_input": tool_input if isinstance(tool_input, dict) else {}}]
 
