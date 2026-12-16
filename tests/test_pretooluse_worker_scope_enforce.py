@@ -1067,7 +1067,10 @@ class TestBashWriteTargetsFailClosed(HookTestCase):
              "printf x | t$'e'e outside.txt": "ANSI-C or locale quoting", "printf r | tee 'a\nb'": "newline",
              "x=tee; printf r | $x outside.txt": "command name '$x' is hidden", "env $X outside.txt": "'$X' is hidden",
              "printf r | t''ee outside.txt": "command name 't''ee' is hidden", "alias t=tee": "'alias' defines",
-             'f() { tee "$@"; }; f outside.txt': "function definition 'f()'"}
+             'f() { tee "$@"; }; f outside.txt': "function definition 'f()'",
+             "x=tee; printf probe | 2>/dev/null $x outside_scope.txt": "'$x' is hidden",  # codex_gate r2
+             "printf p | >/dev/null $x out.txt": "'$x' is hidden", "timeout 5 $x out.txt": "'$x' is hidden",
+             "nice -n 5 $x out.txt": "'$x' is hidden", "env -u HOME $x out.txt": "'$x' is hidden"}
 
     @contextmanager
     def _env(self, fail_closed: bool):
@@ -1085,7 +1088,8 @@ class TestBashWriteTargetsFailClosed(HookTestCase):
         return ["echo x > claudedocs/ok.md", "echo x 2>&1", "echo x > /dev/null",
                 f"echo x > {self.data_dir / 'unified_reports' / 'r.md'}", "grep -rn eval scripts/",
                 "ls claudedocs", "echo '{a,b}'", "git log --format=%h", 'grep -E "a|b" claudedocs/x.md',
-                'git commit -m "fix; done"', 'echo "a;b" > claudedocs/ok.md']
+                'git commit -m "fix; done"', 'echo "a;b" > claudedocs/ok.md', "2>/dev/null ls claudedocs",
+                "timeout 5 ls claudedocs"]
 
     def _decide(self, command: str, fail_closed: bool):
         payload = json.loads(make_payload("Bash", {"command": command}, cwd=str(self.wt)))

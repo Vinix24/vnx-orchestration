@@ -303,11 +303,8 @@ def _refused_decision(tool_name: str, reason: str, role: "str | None") -> "tuple
 
 
 def _write_target_decision(file_path: str, cwd: str, profile) -> "tuple[str, str | None]":
-    """One decision for every write target, a Write/Edit path or a Bash redirect/tee target.
-
-    Report obligation: the unified_reports dir, the lane's own report file and
-    the dispatch's own TMPDIR stay writable regardless of file_write_scope.
-    """
+    """One decision for a Write/Edit path or a Bash redirect/tee target; the unified_reports dir,
+    the lane's own report file and the dispatch's own TMPDIR stay writable (report obligation)."""
     if _is_within_report_dir(file_path) or _is_lane_report_path(file_path) or _is_within_own_tmpdir(file_path):
         return "allow", None
     rel_path = _relative_to_cwd(file_path, cwd)
@@ -330,10 +327,9 @@ _STD_STREAMS = frozenset({"/dev/null", "/dev/stdout", "/dev/stderr"})
 _INTERPRETERS = frozenset({"eval", "source", ".", "bash", "sh", "zsh", "dash", "ksh", "fish"})
 _UNRESOLVED_TARGET_CHARS = frozenset("$`~{}*?[")
 _HIDDEN_NAME_CHARS = frozenset("$'\"\\*?[{~")
-_KEYWORDS = frozenset({"then", "do", "else", "elif", "{", "!", "time", "if", "while", "until"})
-_WRAPPERS = frozenset({"env", "command", "builtin", "exec", "nohup", "sudo", "xargs", "nice", "timeout"})
+_KEYWORDS = frozenset({"then", "do", "else", "elif", "{", "!", "if", "while", "until"})
+_WRAPPERS = frozenset({"env", "command", "builtin", "exec", "nohup", "sudo", "xargs", "nice", "timeout", "time"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
-_DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
 _CONTINUATION = "a backslash-newline (line continuation) joins words the guard reads apart"
 _QUOTED_REDIRECT = "a quoted or escaped '>' cannot be checked as a redirect"
 _IN_QUOTES = {">": _QUOTED_REDIRECT, **dict.fromkeys("\n\r", "a literal newline or carriage return inside quotes")}
@@ -382,34 +378,34 @@ def _bash_scan(command: str) -> "tuple[list[tuple[str, str, str]], str | None]":
 
 
 def _hidden_command_reason(tokens: "list[tuple[str, str, str]]") -> "str | None":
-    """A command-position word Bash would expand to a name the guard cannot see, an alias or a function."""
+    """A command-position word Bash would expand to a name the guard cannot see, an alias or a function.
+    A redirect (fd digit, target), assignment or keyword keeps command position; after a wrapper every word has it."""
     cmd_pos, wrapped, skip = True, False, False
     for i, (kind, text, raw) in enumerate(tokens):
+        nxt = tokens[i + 1] if i + 1 < len(tokens) else ("", "", "")
         if skip:
             skip = False
         elif kind == "op":
             skip = "<" in text or ">" in text
             cmd_pos, wrapped = (cmd_pos, wrapped) if skip else (True, False)
-        elif tokens[i + 1:i + 2] == [("op", "(", "(")] and not raw.endswith("="):
+        elif nxt == ("op", "(", "(") and not raw.endswith("="):
             return f"function definition '{raw}()' hides the command it runs"
-        elif not cmd_pos or _ASSIGNMENT.match(raw) or (wrapped and (raw.startswith("-") or _DURATION.fullmatch(raw))):
+        elif (not cmd_pos or (_ASSIGNMENT.match(raw) and not wrapped)
+              or (raw.isdigit() and nxt[0] == "op" and ("<" in nxt[1] or ">" in nxt[1]))):
             continue
         elif raw in _KEYWORDS or raw in _WRAPPERS:
-            wrapped = True
+            wrapped = wrapped or raw in _WRAPPERS
         elif _HIDDEN_NAME_CHARS & set(raw):
             return f"command name '{raw}' is hidden behind a quote, backslash, '$', glob or brace"
         elif raw in ("alias", "function"):
             return f"'{raw}' defines a command name the guard cannot follow"
-        else:
-            cmd_pos, wrapped = False, False
+        elif not wrapped:
+            cmd_pos = False
     return None
 
 
 def _bash_write_targets(tokens: "list[tuple[str, str, str]]") -> "list[str]":
-    """The word after every output redirect, and every file argument of ``tee``.
-
-    ``>&`` followed by an fd number or ``-`` is an fd duplication, not a target.
-    """
+    """The word after every output redirect (``>&`` + fd number or ``-`` is a dup), and every ``tee`` file."""
     targets: "list[str]" = []
     tee: "bool | None" = None  # None: outside tee; False: tee options still read; True: after ``--``
     i = 0
