@@ -1,0 +1,1 @@
+- Under `VNX_GUARD_FAIL_CLOSED=1` (codex) the worker-scope guard judges every shell redirect and `tee` target of a Bash command like a Write and refuses one outside the dispatch write scope, and refuses a command it cannot tokenize (OI-3389, HB-11).
