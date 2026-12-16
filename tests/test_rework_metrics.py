@@ -460,3 +460,141 @@ def test_metered_run_counts_its_cost_usd_not_a_zero_api_equivalent(tmp_path):
     (d,) = out["cost"]["deliveries"]
     assert d["build"]["api_equivalent_usd"] == 0.5
     assert d["review"]["codex_gate"]["api_equivalent_usd"] == 0.25
+
+
+# --- the population: governed builders, branch-joined PRs, merges without seats (OI-3401) ---------------
+
+BUILDER = "dlv-aaaaaaaaaaaa"
+
+
+def _metadata(w, did, terminal, track="headless"):
+    with closing(sqlite3.connect(w.db)) as conn:
+        conn.execute("INSERT INTO dispatch_metadata (dispatch_id, project_id, terminal, track) VALUES (?, ?, ?, ?)",
+                     (did, PID, terminal, track))
+        conn.commit()
+
+
+def _seatless(w, pr, did, days_ago, **fields):
+    w.lines.append({"event_type": "pr_merged", "conclusion": "merged", "pr_number": pr,
+                    "branch": f"dispatch/{did}", "timestamp": _iso(days_ago), **fields})
+
+
+@pytest.mark.parametrize("did", [BUILDER, "dlv-aaaaaaaaaaaa-r2", "20261101-120000-fix-bench-report"])
+def test_governed_builder_on_the_headless_track_is_counted(tmp_path, did):
+    w = World(tmp_path)
+    _delivery(w, did, 10)
+    _delivery(w, "dlv-bbbb00000002", 11, days_ago=25)
+    _metadata(w, did, "ephemeral")
+    w.edge("dlv-bbbb00000002", did)
+    out = w.run()
+    assert out["exclusions"] == {}
+    cell = _cell(out, "rework_14d", builder="claude/sonnet")
+    assert (cell["n"], cell["count"]) == (2, 1)
+
+
+@pytest.mark.parametrize("did,terminal", [
+    ("bench-sonnet-01_code_generation-1", "headless"),
+    ("bench-kimi-t1-r1-20261101", None),
+    ("20261101-120000-bench-kimi-t1-r1", "bench-kimi-t1-r1"),
+    ("20261101-120000-bench-kimi-t1-r1", None),
+    ("renamed-run", "bench-kimi-t1-r1"),
+])
+def test_real_benchmark_forms_stay_excluded(tmp_path, did, terminal):
+    w = World(tmp_path)
+    _delivery(w, did, 20)
+    if terminal:
+        _metadata(w, did, terminal)
+    out = w.run()
+    assert out["exclusions"] == {"benchmark": 1} and out["first_pass_yield"] == []
+
+
+@pytest.mark.parametrize("did", ["kimi-gate-pr5-1", "gate-codex_gate-pr-5"])
+def test_headless_gate_dispatch_is_a_gate(tmp_path, did):
+    w = World(tmp_path)
+    w.build(did, 5)
+    _metadata(w, did, "headless")
+    assert w.run()["exclusions"] == {"gate": 1}
+
+
+@pytest.mark.parametrize("did", [BUILDER, "dlv-aaaaaaaaaaaa-r2"])
+def test_pr_comes_from_the_merge_of_the_delivery_branch(tmp_path, did):
+    w = World(tmp_path)
+    w.build(did, None)
+    _seatless(w, 10, BUILDER, 30, review_seats={"head_sha": HEAD})
+    out = w.run()
+    assert out["exclusions"] == {} and out["unattributed"] == []
+    assert _cell(out, "rework_14d", builder="claude/sonnet")["n"] == 1
+
+
+@pytest.mark.parametrize("fields", [
+    {"branch": "dispatch/dlv-aaaaaaaaaaaab"}, {"branch": "dispatch/dlv-aaaaaaaaaaa"},
+    {"branch": f"feature/dispatch/{BUILDER}"}, {"branch": None}, {"project_id": "other"},
+    {"conclusion": None}, {"conclusion": "refused"}, {"conclusion": "weird"}, {"conclusion": 1},
+    {"pr_number": None}, {"pr_number": "x"},
+])
+def test_pr_is_not_taken_from_another_branch_tenant_or_unconfirmed_merge(tmp_path, fields):
+    w = World(tmp_path)
+    w.build(BUILDER, None)
+    _seatless(w, 10, BUILDER, 30)
+    w.lines[-1].update(fields)
+    out = w.run()
+    assert out["exclusions"] == {"no_pr": 1} and out["rework_14d"] == []
+
+
+def test_branch_join_needs_a_conclusion_field(tmp_path):
+    w = World(tmp_path)
+    w.build(BUILDER, None)
+    _seatless(w, 10, BUILDER, 30)
+    del w.lines[-1]["conclusion"]
+    assert w.run()["exclusions"] == {"no_pr": 1}
+
+
+@pytest.mark.parametrize("seats", [{}, {"review_seats": None}, {"review_seats": "x"},
+                                   {"review_seats": {"head_sha": ""}}])
+def test_merge_without_seats_dates_the_window_and_the_seat_join_skips_it(tmp_path, seats):
+    w = World(tmp_path)
+    w.build(BUILDER, 10)
+    _seatless(w, 10, BUILDER, 30, **seats)
+    _delivery(w, "dlv-bbbb00000002", 11, days_ago=25)
+    w.edge("dlv-bbbb00000002", BUILDER)
+    w.verdict(10, head="b" * 40)
+    out = w.run()
+    assert out["unattributed"] == []
+    cell = _cell(out, "rework_14d", builder="claude/sonnet")
+    assert (cell["n"], cell["count"]) == (2, 1)
+    assert out["passed_through"] == []
+
+
+def test_seat_join_never_matches_an_empty_head():
+    from rework_metrics import _passed_through
+    row = {"pr": 10, "head_sha": "", "task_class": "t", "risk_class": "r", "merged_at": AS_OF}
+    with pytest.MonkeyPatch.context() as mp:
+        import rework_metrics
+        line = type("L", (), {"verdict": "pass", "blocking_count": 0, "reviewer_model": "m"})
+        mp.setattr(rework_metrics, "read_ledger", lambda path: type("R", (), {"lines": []}))
+        mp.setattr(rework_metrics, "_last_verdicts", lambda lines, pid: {(10, ""): {"codex_gate": line}})
+        assert _passed_through({BUILDER: row}, set(), AS_OF, Path("unused"), PID) == []
+
+
+@pytest.mark.parametrize("fields", [
+    {"conclusion": None}, {"conclusion": "refused"}, {"conclusion": "weird"},
+    {"timestamp": None}, {"timestamp": "not a time"},
+])
+def test_merge_without_seats_needs_a_confirmed_merge_and_a_time(tmp_path, fields):
+    w = World(tmp_path)
+    w.build(BUILDER, 10)
+    _seatless(w, 10, BUILDER, 30)
+    w.lines[-1].update(fields)
+    out = w.run()
+    assert out["unattributed"] == [{"delivery": BUILDER, "reason": "no_merge_fact"}]
+
+
+def test_github_head_is_preferred_over_a_seatless_receipt(tmp_path):
+    w = World(tmp_path)
+    w.build(BUILDER, 10)
+    _seatless(w, 10, BUILDER, 30)
+    w.verdict(10)
+    fact = {"mergedAt": _iso(30), "headRefOid": HEAD, "headRefName": f"dispatch/{BUILDER}"}
+    out = w.run(github=lambda pr: fact)
+    assert out["merge_sources"] == {"receipt": 0, "github": 1}
+    assert _cell(out, "passed_through", reviewer="codex_gate")["n"] == 1
