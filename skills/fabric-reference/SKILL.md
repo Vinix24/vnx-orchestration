@@ -156,6 +156,7 @@ python3 "${VNX_HOME:-$(git rev-parse --show-toplevel)}/scripts/runtime_core_cli.
 - **codex-cert:** a dead codex-gate is usually a macOS cert-revoke → Trash the binary; fix with `npm i -g @openai/codex@latest` (node v22). `glm-harness` needs the local proxy on :4141 (restart per session, not persistent).
 - **kimi-gate edits the working tree:** stage the good, revert the stray.
 - **classifier-protected actions:** "fully autonomous" does NOT cover `.claude/settings.json` self-modification, git tag-push, or PyPI-publish — those stay human-gated.
+- **Avoidable permission prompts on a T0:** measured 2026-12-16 over 30 days of T0 transcripts, ~60,000 tool calls gave 316 prompts, all approved. Scratch cleanup causes ~145 of the 316 (the `ask` rule on `rm -rf` and SEOcrawler's `rm`/`chmod` rules): clean scratch with `~/.claude/scripts/scratch-rm <path>` in its own call. Memory writes from a session on a second config dir raise `safetyCheck` because its `projects` is a symlink to `~/.claude/projects`, not because of a wrong path: in the SEOcrawler T0, 78 of 87 went to exactly the path the harness named (9 outside it), so a write-at-the-harness-path rule does not reduce them. Re-measure: `python3 scripts/permission_prompt_report.py --days 7`.
 - **`vnx start --help` runs start:** it spawns the daemon set (footgun); SIGKILL the supervisor root if triggered.
 - **Central-mode paths:** embedded-layout path assumptions can break central-mode resolution (fleet burn-in) — resolve via the helpers, never hardcode `.vnx-data/` literals.
 
