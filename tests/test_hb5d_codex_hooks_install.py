@@ -1,6 +1,7 @@
 """HB-5d: the codex hooks.json registration keeps every hook that is not the adapter's own."""
 import importlib
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -11,7 +12,8 @@ SETTINGS = ROOT / ".claude" / "settings.json"
 sys.path[:0] = [str(ROOT / "scripts" / "lib" / "adapters"), str(ROOT / "scripts" / "lib")]
 installer = importlib.import_module("codex_hooks_install")
 GUARDS = importlib.import_module("codex_t0_activation").GUARDS
-ADAPTER_CMD = f"python3 /old/checkout/scripts/hooks/{installer.ADAPTER.name} --sha256 {'0' * 64} --timeout 5 g.sh"
+A, G, HEX = f"/old/checkout/scripts/hooks/{installer.ADAPTER.name}", "/old/checkout/scripts/hooks/g.sh", "0" * 64
+ADAPTER_CMD = f"python3 {A} --sha256 {HEX} --timeout 5 {G}"
 UNRELATED = {"type": "command", "command": "my-own-security-hook", "timeout": 7}
 
 
@@ -84,7 +86,12 @@ def test_install_refuses_corrupt_or_unfilterable_file_and_check_fails(tmp_path, 
 @pytest.mark.parametrize("command", ["python3 /opt/company/check_codex_hook_adapter.py",
                                      f"python3 /x/scripts/hooks/{installer.ADAPTER.name}.bak --sha256 {'0' * 64} g.sh",
                                      f"echo {installer.ADAPTER.name}", f"python3 /x/{installer.ADAPTER.name} --sha256 a",
-                                     f"python3 /x/scripts/hooks/{installer.ADAPTER.name} g.sh", f"python3 /x/scripts/hooks/{installer.ADAPTER.name} --sha256 'unclosed"])
+                                     f"python3 /x/scripts/hooks/{installer.ADAPTER.name} g.sh", f"python3 /x/scripts/hooks/{installer.ADAPTER.name} --sha256 'unclosed",
+                                     f"echo /opt/company/scripts/hooks/{installer.ADAPTER.name} --sha256 audit-marker",
+                                     f"bash {A} --sha256 {HEX} --timeout 10 {G}", f"python3 {A} --sha256 {'A' * 64} --timeout 10 {G}",
+                                     f"python3 {A} --sha256 {HEX[1:]} --timeout 10 {G}", f"{ADAPTER_CMD} extra",
+                                     f"python3 {A} --sha256 {HEX} --timeout 10 /other/scripts/hooks/g.sh",
+                                     f"python3 {A} --sha256 {HEX} --timeout ten {G}", f"python3 rel/scripts/hooks/{installer.ADAPTER.name} --sha256 {HEX} --timeout 10 rel/scripts/hooks/g.sh"])
 def test_foreign_command_with_the_adapter_name_survives_byte_for_byte(tmp_path, command):
     hooks_json = tmp_path / "hooks.json"
     foreign = [{"hooks": [{"type": "command", "command": command}]}, {"hooks": {"command": command}}]
@@ -99,5 +106,17 @@ def test_previous_registration_from_another_checkout_is_replaced_not_duplicated(
     hooks_json = tmp_path / "hooks.json"
     write(hooks_json, [{"hooks": [{"type": "command", "command": ADAPTER_CMD, "timeout": 15}]}])
     installer.install(SETTINGS, hooks_json)
+    pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
+    assert pre == installer.expected_entries(SETTINGS) and installer.check(SETTINGS, hooks_json) is None
+
+
+def test_full_registration_written_from_another_root_with_other_digests_is_replaced(tmp_path):
+    hooks_json, old = tmp_path / "hooks.json", installer.expected_entries(SETTINGS)
+    for entry in old:
+        tokens = shlex.split(entry["hooks"][0]["command"])
+        tokens[1], tokens[3], tokens[6] = A, "f" * 64, f"{Path(A).parent}/{Path(tokens[6]).name}"
+        entry["hooks"][0]["command"] = shlex.join(tokens)
+    write(hooks_json, old)
+    assert "stale or mixed" in installer.check(SETTINGS, hooks_json) and installer.install(SETTINGS, hooks_json)
     pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
     assert pre == installer.expected_entries(SETTINGS) and installer.check(SETTINGS, hooks_json) is None

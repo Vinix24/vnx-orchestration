@@ -28,6 +28,7 @@ from atomic_io import atomic_write_text
 REPO = Path(__file__).resolve().parents[3]
 ADAPTER = REPO / "scripts" / "hooks" / "codex_hook_adapter.py"
 _GUARD = re.compile(r"scripts/hooks/([A-Za-z0-9_][A-Za-z0-9_.-]*\.sh)")
+_HEX64, _DECIMAL = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9]+")
 
 
 def codex_hooks_json(codex_home: Optional[Path] = None) -> Path:
@@ -48,26 +49,36 @@ def expected_entries(settings: Path, repo: Path = REPO) -> list[dict]:
         guard = repo / "scripts" / "hooks" / match.group(1)
         digest = hashlib.sha256(guard.read_bytes()).hexdigest()  # OSError: the caller refuses
         timeout = int(hook.get("timeout", 10))
-        command = shlex.join(["python3", str(repo / "scripts" / "hooks" / ADAPTER.name), "--sha256", digest,
-                              "--timeout", str(timeout), str(guard)])
+        command = shlex.join(_adapter_tokens(repo, digest, timeout, guard))
         entries.append({"hooks": [{"type": "command", "command": command, "timeout": timeout + 10}]})
     if not entries:
         raise ValueError(f"{settings}: no PreToolUse guard")
     return entries
 
 
-def _is_adapter_command(command: object) -> bool:
-    """The shape ``expected_entries`` writes: ``<python> <dir>/scripts/hooks/codex_hook_adapter.py ... --sha256``.
+def _adapter_tokens(repo: Path, digest: str, timeout: int, guard: Path) -> list[str]:
+    """The one token list an adapter call has; ``expected_entries`` and ``_is_adapter_command`` both use it."""
+    return ["python3", str(repo / "scripts" / "hooks" / ADAPTER.name), "--sha256", digest,
+            "--timeout", str(timeout), str(guard)]
 
-    A command ``shlex`` cannot parse, or that only mentions the file name, is someone else's.
+
+def _is_adapter_command(command: object) -> bool:
+    """Exactly ``python3 <A> --sha256 <64 lowercase hex> --timeout <decimal> <G>``, seven tokens.
+
+    ``<A>`` is an absolute ``<root>/scripts/hooks/codex_hook_adapter.py`` (any root, so a registration
+    from another checkout is replaced) and ``<G>`` an absolute ``*.sh`` in that same directory. Any other
+    command, or one ``shlex`` cannot parse, is someone else's.
     """
     try:
         tokens = shlex.split(command) if isinstance(command, str) else []
     except ValueError:
         return False
-    script = Path(tokens[1]) if len(tokens) > 1 else None
-    return (script is not None and script.name == ADAPTER.name and script.parent.parts[-2:] == ("scripts", "hooks")
-            and "--sha256" in tokens[2:])
+    if len(tokens) != 7 or not _HEX64.fullmatch(tokens[3]) or not _DECIMAL.fullmatch(tokens[5]):
+        return False
+    adapter, guard = Path(tokens[1]), Path(tokens[6])
+    return (adapter.is_absolute() and adapter.parts[-3:] == ("scripts", "hooks", ADAPTER.name)
+            and guard.parent == adapter.parent and guard.name.endswith(".sh")
+            and tokens == _adapter_tokens(adapter.parents[2], tokens[3], int(tokens[5]), guard))
 
 
 def _strings(value: object) -> list[str]:
