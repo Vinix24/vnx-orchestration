@@ -17,6 +17,10 @@
 #   exit   : 0 always — deny/allow is communicated via JSON stdout, never
 #            the exit code. A crashing core must never surface as a hook
 #            error, so the python invocation is hardened with `|| true`.
+#            Exception: under VNX_GUARD_FAIL_CLOSED=1 (set by the codex hook
+#            adapter, scripts/hooks/codex_hook_adapter.py, which reads empty
+#            stdout as allow) a missing or failing core exits non-zero, so the
+#            adapter denies instead of reading the masked failure as allow.
 #
 # Registration: .claude/settings.json, PreToolUse, matcher
 #       Write|Edit|MultiEdit|NotebookEdit|Bash, timeout 5 (seconds).
@@ -36,6 +40,10 @@ CORE="${HOOK_DIR}/pretooluse_worker_scope_enforce.py"
 
 # Guard: core script must exist — fail open to avoid blocking all tool calls.
 if [[ ! -f "$CORE" ]]; then
+  if [[ "${VNX_GUARD_FAIL_CLOSED:-}" == "1" ]]; then
+    echo "worker-scope core missing: $CORE" >&2
+    exit 3
+  fi
   exit 0
 fi
 
@@ -47,6 +55,10 @@ PY="python3"
 if [[ -f "${HOOK_DIR}/lib_hook_python.sh" ]]; then
   # shellcheck source=/dev/null
   source "${HOOK_DIR}/lib_hook_python.sh" && PY="$(vnx_hook_python "${HOOK_DIR}/../..")" || PY="python3"
+fi
+if [[ "${VNX_GUARD_FAIL_CLOSED:-}" == "1" ]]; then
+  "$PY" "$CORE" || { rc=$?; echo "worker-scope core exited $rc" >&2; exit "$rc"; }
+  exit 0
 fi
 "$PY" "$CORE" || true
 
