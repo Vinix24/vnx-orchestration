@@ -5,8 +5,9 @@
 call pinned to the guard's sha256) and merges them into ``$CODEX_HOME/hooks.json`` (else
 ``~/.codex/hooks.json``) under a lock, atomically. Only the adapter's own commands are removed, one
 by one inside each entry: every other command and every other field of an entry stays, and an entry
-is dropped only when no command is left. A non-object file, or an entry that names the adapter in a
-shape that cannot be filtered per command, is refused. ``check`` exits 0 only when the entries that
+is dropped only when no command is left; a command is the adapter's only in the shape ``install`` writes
+(``_is_adapter_command``). A non-object file, or an entry with such a command in a shape that cannot be
+filtered per command, is refused. ``check`` exits 0 only when the entries that
 call the adapter are exactly the ones ``install`` would write. Codex runs a new or changed hook only
 after it is reviewed (``/hooks`` in the codex TUI).
 """
@@ -55,18 +56,41 @@ def expected_entries(settings: Path, repo: Path = REPO) -> list[dict]:
     return entries
 
 
+def _is_adapter_command(command: object) -> bool:
+    """The shape ``expected_entries`` writes: ``<python> <dir>/scripts/hooks/codex_hook_adapter.py ... --sha256``.
+
+    A command ``shlex`` cannot parse, or that only mentions the file name, is someone else's.
+    """
+    try:
+        tokens = shlex.split(command) if isinstance(command, str) else []
+    except ValueError:
+        return False
+    script = Path(tokens[1]) if len(tokens) > 1 else None
+    return (script is not None and script.name == ADAPTER.name and script.parent.parts[-2:] == ("scripts", "hooks")
+            and "--sha256" in tokens[2:])
+
+
+def _strings(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) else []
+
+
 def _split(entry: object) -> tuple[object, list]:
     """``(entry without adapter commands or None when none is left, the adapter commands)``.
 
-    An entry that names the adapter but is not ``{"hooks": [<object>, ...]}`` is a ``ValueError``:
-    it cannot be filtered per command, and keeping it whole would leave an unregistered adapter call.
+    An entry with an adapter command (``_is_adapter_command``) in any string that is not
+    ``{"hooks": [<object>, ...]}`` is a ``ValueError``: it cannot be filtered per command, and keeping
+    it whole would leave an unregistered adapter call. Without one it passes through untouched.
     """
     commands = entry.get("hooks") if isinstance(entry, dict) else None
     if not isinstance(commands, list) or not all(isinstance(h, dict) for h in commands):
-        if ADAPTER.name in json.dumps(entry):
-            raise ValueError(f"hooks.json entry names {ADAPTER.name} in an unfilterable shape: {entry!r}")
+        if any(_is_adapter_command(s) for s in _strings(entry)):
+            raise ValueError(f"hooks.json entry holds an adapter call in an unfilterable shape: {entry!r}")
         return entry, []
-    ours = [h for h in commands if ADAPTER.name in str(h.get("command", ""))]
+    ours = [h for h in commands if _is_adapter_command(h.get("command"))]
     if not ours:
         return entry, []
     kept = [h for h in commands if h not in ours]

@@ -1131,7 +1131,8 @@ matches the codex version, `hooks.json` and the guard scripts. Any other state s
 anything (`codex T0 refused: ...`); nothing skips it (HB-5a). The record is tamper-evidence, not a boundary.
 `scripts/lib/adapters/codex_hooks_install.py install|check` generates one `hooks.json` entry per Claude
 `PreToolUse` guard (a `scripts/hooks/codex_hook_adapter.py` call pinned to the guard's sha256); `install` removes
-only the adapter's own commands, so every other hook stays; codex runs a new entry after a review in `/hooks` (HB-5d).
+only the adapter's own commands (a parsed `<python> .../scripts/hooks/codex_hook_adapter.py ... --sha256` call,
+not any command that mentions the name), so every other hook stays; codex runs a new entry after a review in `/hooks` (HB-5d).
 
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:
 ```yaml

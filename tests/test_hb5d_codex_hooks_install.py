@@ -79,3 +79,25 @@ def test_install_refuses_corrupt_or_unfilterable_file_and_check_fails(tmp_path, 
     with pytest.raises(ValueError):
         installer.install(SETTINGS, hooks_json)
     assert hooks_json.read_text() == body and installer.check(SETTINGS, hooks_json) is not None
+
+
+@pytest.mark.parametrize("command", ["python3 /opt/company/check_codex_hook_adapter.py",
+                                     f"python3 /x/scripts/hooks/{installer.ADAPTER.name}.bak --sha256 {'0' * 64} g.sh",
+                                     f"echo {installer.ADAPTER.name}", f"python3 /x/{installer.ADAPTER.name} --sha256 a",
+                                     f"python3 /x/scripts/hooks/{installer.ADAPTER.name} g.sh", f"python3 /x/scripts/hooks/{installer.ADAPTER.name} --sha256 'unclosed"])
+def test_foreign_command_with_the_adapter_name_survives_byte_for_byte(tmp_path, command):
+    hooks_json = tmp_path / "hooks.json"
+    foreign = [{"hooks": [{"type": "command", "command": command}]}, {"hooks": {"command": command}}]
+    write(hooks_json, foreign)
+    installer.install(SETTINGS, hooks_json)
+    pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
+    assert [json.dumps(e) for e in pre[:2]] == [json.dumps(e) for e in foreign] and len(pre) == 2 + len(GUARDS)
+    assert installer.check(SETTINGS, hooks_json) is None
+
+
+def test_previous_registration_from_another_checkout_is_replaced_not_duplicated(tmp_path):
+    hooks_json = tmp_path / "hooks.json"
+    write(hooks_json, [{"hooks": [{"type": "command", "command": ADAPTER_CMD, "timeout": 15}]}])
+    installer.install(SETTINGS, hooks_json)
+    pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
+    assert pre == installer.expected_entries(SETTINGS) and installer.check(SETTINGS, hooks_json) is None
