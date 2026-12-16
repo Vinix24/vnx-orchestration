@@ -36,7 +36,7 @@ DELETED = ("VNX_DEFAULT_BRANCHES", "VNX_RECEIPT_FALLBACK")
 def store(tmp_path, monkeypatch):
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    for key in [k for k, _ in READERS] + list(DELETED) + ["VNX_WORKER_ENFORCEMENT_SKIP"]:
+    for key in [k for k, _ in READERS] + list(DELETED):
         monkeypatch.delenv(key, raising=False)
         monkeypatch.delenv("VNX_OVERRIDE_" + key[4:], raising=False)
     monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path))

@@ -176,12 +176,15 @@ def _install_launchctl_shim() -> None:
 _install_launchctl_shim()
 del _install_launchctl_shim
 
-# OI-975 git-target guard: disabled for the suite by default. When the suite
-# runs INSIDE a dispatch worker the lanes export VNX_CURRENT_DISPATCH_ID /
-# VNX_DISPATCH_ID, and the guard would refuse every tmp repo in the suite (a
-# tmp repo is structurally the main checkout of its own repo). The guard's own
-# tests (tests/test_git_target_guard.py) set VNX_GIT_TARGET_GUARD=1 explicitly.
-os.environ.setdefault("VNX_GIT_TARGET_GUARD", "0")
+# The suite is not a dispatch. A dispatch worker that runs it exports
+# VNX_CURRENT_DISPATCH_ID / VNX_DISPATCH_ID, which arms the OI-975 git-target
+# guard and would refuse every tmp repo (structurally the main checkout of its
+# own repo). Removing the ids here, before any test, covers the pytest process
+# and every child it spawns, which inherits the removal. A test that needs a
+# dispatch context sets the id itself with monkeypatch.setenv.
+for _dispatch_id_var in ("VNX_CURRENT_DISPATCH_ID", "VNX_DISPATCH_ID"):
+    os.environ.pop(_dispatch_id_var, None)
+del _dispatch_id_var
 
 # Make the repo root importable for all tests. pytest's prepend import mode
 # only inserts the first non-package dir (tests/) into sys.path, so top-level
