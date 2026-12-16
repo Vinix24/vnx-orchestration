@@ -1096,8 +1096,37 @@ class TestBashWriteTargetsFailClosed(HookTestCase):
             with self.subTest(command=command):
                 self.assertEqual(self._decide(command, True)[0], "block")
 
+    UNINSPECTABLE = {'echo "$(printf replaced > outside.txt)"': "command substitution",
+                     "echo $(printf replaced > outside.txt)": "command substitution",
+                     "echo `printf x > outside.txt`": "command substitution", "echo $((1+2))": "command substitution",
+                     "cat <(echo x)": "process substitution", "echo x > >(cat)": "process substitution",
+                     "bash -c 'echo x > outside.txt'": "nested shell 'bash -c'",
+                     "/bin/sh -ec 'echo x > outside.txt'": "nested shell '/bin/sh -ec'",
+                     "eval 'echo x > outside.txt'": "eval", "true && env eval 'echo x > o'": "eval",
+                     "> /dev/null X=1 eval 'echo x > o'": "eval"}
+    UNRESOLVED = ["printf replaced | tee claudedocs/{../outside.txt,ok.md}", "echo x > claudedocs/*.md",
+                  "echo x > claudedocs/a?.md", "echo x > claudedocs/[ab].md", "echo x > 'claudedocs/{a}.md'"]
+
+    def test_uninspectable_commands_block_and_name_what_was_found(self):
+        for command, found in self.UNINSPECTABLE.items():
+            with self.subTest(command=command):
+                decision, reason = self._decide(command, True)
+                self.assertEqual((decision, f"contains {found}" in reason), ("block", True), reason)
+
+    def test_glob_brace_and_dotdot_targets_block_as_unresolvable(self):
+        for command in self.UNRESOLVED + ["echo x | tee claudedocs/a/../../out.txt"]:
+            with self.subTest(command=command):
+                decision, reason = self._decide(command, True)
+                self.assertEqual((decision, "cannot be resolved before the command runs" in reason), ("block", True))
+
+    def test_braces_and_shell_names_outside_targets_still_allow(self):
+        for command in ["echo '{a,b}'", "ls claudedocs", "grep -c bash claudedocs/a.md", "echo eval",
+                        "echo x > claudedocs/a..b.md"]:
+            with self.subTest(command=command):
+                self.assertEqual(self._decide(command, True), ("allow", None))
+
     def test_without_the_flag_every_decision_is_unchanged(self):
-        for command in self.BLOCKED + self._allowed():
+        for command in self.BLOCKED + self._allowed() + list(self.UNINSPECTABLE) + self.UNRESOLVED:
             with self.subTest(command=command):
                 self.assertEqual(self._decide(command, False), ("allow", None))
 

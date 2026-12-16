@@ -38,8 +38,14 @@ of ``tee``, tokenized with ``shlex``. Each target takes the same decision as a
 Write (``_write_target_decision``); ``/dev/null``, ``/dev/stdout`` and
 ``/dev/stderr`` are allowed. A command that cannot be tokenized, or a target
 that cannot be resolved statically (``$``, a backtick, ``~``, a relative target
-after ``cd``/``pushd``/``popd``), blocks. Without the flag Claude Code's Bash
-decision is unchanged: deny patterns only.
+after ``cd``/``pushd``/``popd``, ``{ } * ? [``, a ``..`` component), blocks, and
+so does a command whose writes cannot be inspected: ``$(``, ``$((``, a backtick,
+``<(``, ``>(`` anywhere in the text, ``sh -c`` (bash/zsh/dash/ksh/fish) and ``eval``.
+Without the flag Claude Code's Bash decision is unchanged: deny patterns only.
+
+Boundary on purpose: the guard inspects redirects and ``tee`` only. A write made
+by a program itself (``cp``, ``mv``, ``sed -i``, ``python -c``, ``dd of=``) is not
+inspected; that gap is tracked as OI-3402.
 
 Feasibility proven by docs/_archive/investigations/spike-worker-scope-hook-feasibility.md
 (E1-E4): PreToolUse hooks fire under --dangerously-skip-permissions, worktree-
@@ -95,9 +101,11 @@ write-like tool call, because an unproven policy is not a permission. Only
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -384,22 +392,54 @@ def _bash_write_targets(tokens: "list[tuple[str, str]]") -> "list[str]":
     return targets
 
 
+_NESTED_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "fish"})
+# Words that run the next word as a command: ``env eval ...`` is still eval.
+_COMMAND_WRAPPERS = frozenset({"env", "exec", "command", "builtin", "nohup", "time", "sudo", "xargs"})
+_UNRESOLVED_TARGET_CHARS = frozenset("$`{}*?[")
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _uninspectable_reason(command: str, tokens: "list[tuple[str, str]]") -> "str | None":
+    """A substitution (searched in the raw text, so a quoted one counts), nested shell or eval; else None."""
+    for marks, found in ((("$(", "`"), "command substitution"), (("<(", ">("), "process substitution")):
+        if any(mark in command for mark in marks):
+            return found
+    cmd_pos, skip = True, False  # skip: the word after a redirect, which leaves cmd_pos as it was
+    for i, (kind, text) in enumerate(tokens):
+        if kind == "op":
+            skip = text in _TARGET_REDIRECTS or text in _WORD_TAKING_NON_TARGETS
+            cmd_pos = cmd_pos if skip else True
+            continue
+        if os.path.basename(text) in _NESTED_SHELLS:
+            for _, opt in itertools.takewhile(lambda t: t[0] == "word" and t[1].startswith("-"), tokens[i + 1:]):
+                if not opt.startswith("--") and "c" in opt:
+                    return f"nested shell '{text} {opt}'"
+        if skip:
+            skip = False
+            continue
+        if cmd_pos and text == "eval":
+            return "eval"
+        cmd_pos = cmd_pos and (text in _COMMAND_WRAPPERS or bool(_ASSIGNMENT.match(text)))
+    return None
+
+
 def _bash_write_decision(command: str, cwd: str, profile) -> "tuple[str, str | None]":
     """Under VNX_GUARD_FAIL_CLOSED: judge each redirect/tee target of *command* as a Write (OI-3389)."""
     try:
         tokens = _bash_tokens(command)
     except ValueError as exc:
         return "block", f"worker-scope: Bash command cannot be tokenized ({exc}); its write targets cannot be checked"
+    if found := _uninspectable_reason(command, tokens):
+        return "block", f"worker-scope: Bash command contains {found}; its writes cannot be inspected; tool call blocked"
     moves_cwd = any(kind == "word" and text in ("cd", "pushd", "popd") for kind, text in tokens)
     for target in _bash_write_targets(tokens):
         if target in _STD_STREAMS:
             continue
         path = target if os.path.isabs(target) or not cwd else os.path.join(cwd, target)
-        if ("$" in target or "`" in target or target.startswith("~") or not target
-                or (moves_cwd and not os.path.isabs(target))
-                or (not os.path.isabs(path) and ".." in path.split("/"))):
+        if (not target or target.startswith("~") or _UNRESOLVED_TARGET_CHARS & set(target)
+                or (moves_cwd and not os.path.isabs(target)) or ".." in re.split(r"[/{},]", target)):
             return "block", (f"worker-scope: write target '{target}' cannot be resolved before the command "
-                             f"runs (expansion, empty or a directory change); tool call blocked")
+                             f"runs (expansion, glob, '..', empty or a directory change); tool call blocked")
         decision = _write_target_decision(path, cwd, profile)
         if decision[0] == "block":
             return decision
