@@ -1,0 +1,81 @@
+"""HB-5d: the codex hooks.json registration keeps every hook that is not the adapter's own."""
+import importlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SETTINGS = ROOT / ".claude" / "settings.json"
+sys.path[:0] = [str(ROOT / "scripts" / "lib" / "adapters"), str(ROOT / "scripts" / "lib")]
+installer = importlib.import_module("codex_hooks_install")
+GUARDS = importlib.import_module("codex_t0_activation").GUARDS
+ADAPTER_CMD = f"python3 /old/checkout/scripts/hooks/{installer.ADAPTER.name} --sha256 {'0' * 64} --timeout 5 g.sh"
+UNRELATED = {"type": "command", "command": "my-own-security-hook", "timeout": 7}
+
+
+def write(path, pre_tool_use, **other):
+    path.write_text(json.dumps({"hooks": {"PreToolUse": pre_tool_use, **other}}, indent=2) + "\n")
+
+
+def test_install_keeps_unrelated_entry_byte_for_byte_and_second_run_is_noop(tmp_path):
+    hooks_json = tmp_path / "hooks.json"
+    own = {"matcher": "Bash", "hooks": [UNRELATED], "x-note": "ünïcode"}
+    write(hooks_json, [own], Stop=[own])
+    assert installer.check(SETTINGS, hooks_json) is not None and installer.install(SETTINGS, hooks_json)
+    doc = json.loads(hooks_json.read_text())
+    assert json.dumps(doc["hooks"]["PreToolUse"][0]) == json.dumps(own) and doc["hooks"]["Stop"] == [own]
+    assert "ünïcode" in hooks_json.read_text()
+    commands = sorted(e["hooks"][0]["command"].rsplit("/", 1)[1] for e in doc["hooks"]["PreToolUse"][1:])
+    assert commands == sorted(GUARDS)  # one adapter entry per Claude PreToolUse guard
+    before = hooks_json.read_bytes()
+    assert installer.install(SETTINGS, hooks_json) is False and hooks_json.read_bytes() == before
+    assert installer.check(SETTINGS, hooks_json) is None
+
+
+def test_mixed_entry_keeps_the_unrelated_command_and_its_fields(tmp_path):
+    hooks_json = tmp_path / "hooks.json"
+    mixed = {"matcher": "Bash", "hooks": [{"type": "command", "command": ADAPTER_CMD}, UNRELATED], "id": "m"}
+    only_ours = {"hooks": [{"type": "command", "command": ADAPTER_CMD}]}
+    write(hooks_json, [mixed, only_ours])
+    assert "stale or mixed" in installer.check(SETTINGS, hooks_json)
+    installer.install(SETTINGS, hooks_json)
+    pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
+    assert pre[0] == {"matcher": "Bash", "hooks": [UNRELATED], "id": "m"}
+    assert len(pre) == 1 + len(GUARDS) and all(ADAPTER_CMD not in json.dumps(e) for e in pre)
+    assert installer.check(SETTINGS, hooks_json) is None
+
+
+def test_check_fails_on_missing_guard_entry(tmp_path):
+    hooks_json, settings = tmp_path / "hooks.json", tmp_path / "settings.json"
+    installer.install(SETTINGS, hooks_json)
+    claude = json.loads(SETTINGS.read_text())
+    claude["hooks"]["PreToolUse"].append({"hooks": [{"command": "bash scripts/hooks/pretooluse_block_subagent.sh",
+                                                     "timeout": 3}]})
+    settings.write_text(json.dumps(claude))
+    assert "1 missing" in installer.check(settings, hooks_json)
+    pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
+    write(hooks_json, pre[1:])  # a Claude guard without its codex entry
+    assert "1 missing" in installer.check(SETTINGS, hooks_json)
+
+
+def test_check_fails_on_stale_adapter_command(tmp_path):
+    hooks_json = tmp_path / "hooks.json"
+    installer.install(SETTINGS, hooks_json)
+    pre = json.loads(hooks_json.read_text())["hooks"]["PreToolUse"]
+    write(hooks_json, pre + [{"hooks": [{"type": "command", "command": ADAPTER_CMD}]}])
+    assert "1 stale or mixed" in installer.check(SETTINGS, hooks_json)
+    write(hooks_json, pre + [pre[0]])  # a duplicate is also something else calling the adapter
+    assert installer.check(SETTINGS, hooks_json) is not None
+    assert installer.main(["check", "--codex-home", str(tmp_path)]) == 1
+
+
+@pytest.mark.parametrize("body", ["[1]", "{not json", json.dumps({"hooks": {"PreToolUse": [
+    {"hooks": {"command": ADAPTER_CMD}}]}}), json.dumps({"hooks": {"PreToolUse": [{"hooks": [ADAPTER_CMD]}]}})])
+def test_install_refuses_corrupt_or_unfilterable_file_and_check_fails(tmp_path, body):
+    hooks_json = tmp_path / "hooks.json"
+    hooks_json.write_text(body)
+    with pytest.raises(ValueError):
+        installer.install(SETTINGS, hooks_json)
+    assert hooks_json.read_text() == body and installer.check(SETTINGS, hooks_json) is not None
