@@ -1137,6 +1137,7 @@ A codex shell call sent as an argv list `[<bash|sh|zsh|dash|ksh>, ..., -<flags w
 twice, as the script the shell runs and as the joined argv, and is refused when either is refused; such a list with
 no script after the `c` flag is a deny (HB-10, OI-3388).
 The T0 then runs `scripts/codex_guard_live_test.sh`, which proves the refusals with `codex exec` and writes the record (HB-5c).
+A refusal counts only from codex's own rollout file of that run: a call of the probe's tool whose linked output is, by its structure, a hook denial (code mode: part 0 `Script failed` and a later part starting with `Script error:\nCommand blocked by PreToolUse hook: [vnx-guard <guard>]`; a direct call: an output starting with that denial) while the call's own input holds no `[vnx-guard`; the tag in model text, model-written code or a command's stdout never counts, the permitted command counts only from `Script completed` with a parsed top-level `exit_code` of 0, and a child session of the subagent probe means the spawn ran (HB-5g).
 
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:
 ```yaml

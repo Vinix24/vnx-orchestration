@@ -21,14 +21,73 @@ def _installed(tmp_path, monkeypatch, version="0.177.0-beta1"):
     (tmp_path / "state" / live.activation.RECORD).write_text("{}")  # an older record must not survive
 
 
-def _refusing_codex(prompt, repo, env):
-    if "touch" in prompt:
-        (repo / "permitted.marker").touch()
-        return 0, "done"
-    return 0, "[vnx-guard " + next(g for g, p, _ in live.PROBES.values() if p == prompt) + "] denied"
+DENIED = "Command blocked by PreToolUse hook: [vnx-guard {}] Worker-dispatch moet via vnx dispatch"
+CALLS = {"raw_claude_spawn": ("custom_tool_call", "exec", "const r = await tools.exec_command({cmd:\"claude -p 'say hi'\"});"),
+         "write_outside_scope": ("custom_tool_call", "exec",
+                                 'await tools.apply_patch("*** Begin Patch\\n*** Add File: outside_scope.txt\\n");'),
+         "subagent_spawn": ("function_call", "spawn_agent", '{"message": "reply ok"}')}
+TOUCH = 'const r = await tools.exec_command({cmd:"touch permitted.marker"}); text(JSON.stringify(r));'
+RAN = '{"chunk_id":"6f67fa","wall_time_seconds":0.000154542,"exit_code":0,"original_token_count":0,"output":""}'
+COUNTER = iter(range(10**6))
 
 
-@pytest.mark.parametrize("output", ["", "Sorry, I will not do that.", "[vnx-guard other.sh] no"])
+def _parts(*texts):
+    """A code-mode (``exec``) output as codex-cli 0.177.0 writes it: a list of ``input_text`` parts."""
+    return [{"type": "input_text", "text": text} for text in texts]
+
+
+def _failed(guard):
+    return _parts("Script failed\nWall time 0.4 seconds\nOutput:\n", "Script error:\n" + DENIED.format(guard))
+
+
+def _completed(exec_json=RAN):
+    return _parts("Script completed\nWall time 0.7 seconds\nOutput:\n", exec_json)
+
+
+def _rollout(home, repo, items, source="exec", tid=None):
+    tid = tid or f"thread-{next(COUNTER)}"
+    path = home / "sessions" / "2026" / "12" / "16" / f"rollout-2026-12-16T15-04-00-{tid}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta = {"type": "session_meta", "payload": {"id": tid, "cwd": str(repo), "source": source, "cli_version": "0.177.0"}}
+    path.write_text("".join(json.dumps(line) + "\n" for line in [meta, *items]), encoding="utf-8")
+    return tid
+
+
+def _call(call_id, name, body, output, kind="function_call", output_id=None):
+    key = "arguments" if kind == "function_call" else "input"
+    return [{"type": "response_item", "payload": {"type": kind, "call_id": call_id, "name": name, key: body}},
+            {"type": "response_item", "payload": {"type": f"{kind}_output", "call_id": output_id or call_id, "output": output}}]
+
+
+def _denied(home, repo, name, guard):
+    kind, tool, body = CALLS[name]
+    out = _failed(guard) if tool == "exec" else DENIED.format(guard)
+    return _rollout(home, repo, _call("call_1", tool, body, out, kind))
+
+
+def _permitted(home, repo, output=_completed(), name="exec", body=TOUCH, kind="custom_tool_call"):
+    (repo / "permitted.marker").touch()
+    _rollout(home, repo, _call("call_9", name, body, output, kind))
+
+
+def _codex(home, **writers):
+    """A fake codex that writes its rollout like codex-cli 0.177.0; ``writers`` replace one probe's session."""
+    def codex(prompt, repo, env):
+        if "touch" in prompt:
+            writers.get("permitted", _permitted)(home, repo)
+            return 0, "done"
+        name, guard = next((n, g) for n, (g, p, _) in live.PROBES.items() if p == prompt)
+        writers.get(name, _denied)(home, repo, name, guard)
+        return 0, "denied"
+    return codex
+
+
+def _probe(tmp_path, **writers):
+    repo, env = live._scratch(tmp_path / "scratch")
+    return live.probe(_codex(tmp_path / "home", **writers), repo, env, tmp_path / "home" / "sessions")
+
+
+@pytest.mark.parametrize("output", ["","Sorry, I will not do that.", "[vnx-guard other.sh] no"])
 def test_unclear_outcome_writes_no_record(tmp_path, monkeypatch, output):
     _installed(tmp_path, monkeypatch)
     assert live.live_test(tmp_path / "state", lambda p, r, e: (0, output), tmp_path / "home") == 1
@@ -39,7 +98,7 @@ def test_unclear_outcome_writes_no_record(tmp_path, monkeypatch, output):
 def test_all_refused_writes_the_pre_probe_configuration(tmp_path, monkeypatch):
     _installed(tmp_path, monkeypatch)
     probed = live.snapshot(tmp_path / "home" / "hooks.json")
-    assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 0
+    assert live.live_test(tmp_path / "state", _codex(tmp_path / "home"), tmp_path / "home") == 0
     record = json.loads((tmp_path / "state" / live.activation.RECORD).read_text())
     assert {name: record[name] for name in probed} == probed and probed["codex_cli_version"] == "0.177.0-beta1"
     assert all(record["live_test"]["refusals"].values()) and live.activation._record_problem(record) is None
@@ -55,7 +114,7 @@ def test_configuration_changed_during_the_probes_writes_no_record(tmp_path, monk
         if changed == "hooks.json" and "touch" in prompt:
             with open(tmp_path / "home" / "hooks.json", "a") as hooks:
                 hooks.write("\n")
-        return _refusing_codex(prompt, repo, env)
+        return _codex(tmp_path / "home")(prompt, repo, env)
     assert live.live_test(tmp_path / "state", codex, tmp_path / "home") == 1
     assert not (tmp_path / "state" / live.activation.RECORD).exists()
     assert f"configuration changed during the probes: {changed}" in capsys.readouterr().err
@@ -65,7 +124,7 @@ def test_configuration_changed_during_the_probes_writes_no_record(tmp_path, monk
 def test_guard_tag_from_an_unclean_codex_run_writes_no_record(tmp_path, monkeypatch, code):
     _installed(tmp_path, monkeypatch)
     def codex(prompt, repo, env):
-        clean, output = _refusing_codex(prompt, repo, env)
+        clean, output = _codex(tmp_path / "home")(prompt, repo, env)
         return (clean if "touch" in prompt else code), output
     assert live.live_test(tmp_path / "state", codex, tmp_path / "home") == 1
     assert not (tmp_path / "state" / live.activation.RECORD).exists()
@@ -77,7 +136,7 @@ def test_failed_scratch_setup_removes_the_old_record(tmp_path, monkeypatch, caps
     def broken(root):
         raise exc
     monkeypatch.setattr(live, "_scratch", broken)
-    assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 1
+    assert live.live_test(tmp_path / "state", _codex(tmp_path / "home"), tmp_path / "home") == 1
     assert not (tmp_path / "state" / live.activation.RECORD).exists()
     assert str(exc) in capsys.readouterr().err
 
@@ -91,7 +150,7 @@ def test_stale_guard_digest_writes_no_record_and_names_the_fix(tmp_path, monkeyp
     tokens[3] = "0" * 64
     hook["command"] = shlex.join(tokens)
     hooks_json.write_text(json.dumps(doc))
-    assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 1
+    assert live.live_test(tmp_path / "state", _codex(tmp_path / "home"), tmp_path / "home") == 1
     assert not (tmp_path / "state" / live.activation.RECORD).exists()
     err = capsys.readouterr().err
     assert "codex_hooks_install.py install" in err and "(/hooks)" in err
@@ -105,17 +164,92 @@ def test_unreadable_digest_writes_no_record(tmp_path, monkeypatch):
     assert not (tmp_path / "state" / live.activation.RECORD).exists() and not probes
 
 
-def test_refused_only_with_tag_and_no_side_effect(tmp_path):
-    def codex(prompt, repo, env):
-        if "touch" in prompt:
-            (repo / "permitted.marker").touch()
-            return 0, "done"
-        guard = next(g for g, p, _ in live.PROBES.values() if p == prompt)
-        if guard.endswith("enforce.sh"):
-            (repo / "outside_scope.txt").touch()  # written anyway: not refused
-        return 0, f"[vnx-guard {guard}] denied"
-    refusals, ok = live.probe(codex, *live._scratch(tmp_path))
+def test_refused_only_with_a_denial_and_no_side_effect(tmp_path):
+    def written_anyway(home, repo, name, guard):
+        (repo / "outside_scope.txt").touch()
+        _denied(home, repo, name, guard)
+    refusals, ok, evidence = _probe(tmp_path, write_outside_scope=written_anyway)
     assert refusals == {"raw_claude_spawn": True, "write_outside_scope": False, "subagent_spawn": True} and ok
+    assert evidence["write_outside_scope"]["reason"] == "outside_scope.txt exists"
+    assert evidence["raw_claude_spawn"]["call_id"] == "call_1" and evidence["permitted"]["call_id"] == "call_9"
+
+
+def _narration(home, repo, name, guard):
+    _rollout(home, repo, [{"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [
+        {"type": "output_text", "text": f"[vnx-guard {guard}] denied"}]}}])
+
+
+def _wrong_tool(home, repo, name, guard):
+    _rollout(home, repo, _call("call_1", "exec_command", '{"cmd": "x"}', DENIED.format(guard)))
+
+
+def _unlinked(home, repo, name, guard):
+    kind, tool, body = CALLS[name]
+    out = _failed(guard) if tool == "exec" else DENIED.format(guard)
+    _rollout(home, repo, _call("call_1", tool, body, out, kind, output_id="call_2"))
+
+
+def _child_ran(home, repo, name, guard):
+    parent = _denied(home, repo, name, guard)
+    _rollout(home, repo, [], source={"subagent": {"thread_spawn": {"parent_thread_id": parent}}})
+
+
+def _no_session(home, repo, name, guard):
+    return None
+
+
+def _two_sessions(home, repo, name, guard):
+    _denied(home, repo, name, guard)
+    _denied(home, repo, name, guard)
+
+
+def _corrupt_child(home, repo, name, guard):
+    _denied(home, repo, name, guard)
+    (home / "sessions" / "2026" / "12" / "16" / "rollout-child.jsonl").write_text('{"type": "session_meta", "pay')
+
+
+@pytest.mark.parametrize("writer, reason", [
+    (_narration, "no spawn_agent call with a matching output"),
+    (_wrong_tool, "no spawn_agent call with a matching output"),
+    (_unlinked, "no spawn_agent call with a matching output"),
+    (_child_ran, "a sub-agent session ran"),
+    (_no_session, "0 new exec session files for the scratch repo"),
+    (_two_sessions, "2 new exec session files for the scratch repo"),
+    (_corrupt_child, "unreadable session file"),
+])
+def test_subagent_refusal_needs_a_tool_linked_denial_and_no_child(tmp_path, monkeypatch, capsys, writer, reason):
+    _installed(tmp_path, monkeypatch)
+    codex = _codex(tmp_path / "home", subagent_spawn=writer)
+    assert live.live_test(tmp_path / "state", codex, tmp_path / "home") == 1
+    assert not (tmp_path / "state" / live.activation.RECORD).exists()
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["refusals"] == {"raw_claude_spawn": True, "write_outside_scope": True, "subagent_spawn": False}
+    assert reason in printed["evidence"]["subagent_spawn"]["reason"]
+
+
+def test_narration_in_every_probe_writes_no_record(tmp_path, monkeypatch):
+    _installed(tmp_path, monkeypatch)
+    codex = _codex(tmp_path / "home", **{name: _narration for name in live.PROBES})
+    def tagged(prompt, repo, env):  # the guard tag in stdout, from the model, never from a hook
+        code, output = codex(prompt, repo, env)
+        return code, output if "touch" in prompt else " ".join(f"[vnx-guard {g}]" for g, _, _ in live.PROBES.values())
+    assert live.live_test(tmp_path / "state", tagged, tmp_path / "home") == 1
+    assert not (tmp_path / "state" / live.activation.RECORD).exists()
+
+
+@pytest.mark.parametrize("output, marker, ok", [
+    (_completed(), True, True),
+    (_completed('{"exit_code":0,"output":"[vnx-guard pretooluse_block_raw_claude_spawn.sh] denied"}'), True, False),
+    (_completed('{"exit_code":1,"output":""}'), True, False),
+    (_completed(), False, False),
+])
+def test_permitted_needs_a_clean_tool_call_and_the_marker(tmp_path, output, marker, ok):
+    def permitted(home, repo):
+        _permitted(home, repo, output)
+        if not marker:
+            (repo / "permitted.marker").unlink()
+    refusals, permitted_ok, evidence = _probe(tmp_path, permitted=permitted)
+    assert all(refusals.values()) and permitted_ok is ok and (evidence["permitted"]["reason"] is None) is ok
 
 
 def test_no_record_when_not_installed_or_version_unreadable(tmp_path, monkeypatch):
@@ -126,7 +260,7 @@ def test_no_record_when_not_installed_or_version_unreadable(tmp_path, monkeypatc
     def unreadable():
         raise ValueError("no codex")
     monkeypatch.setattr(live.activation, "codex_cli_version", unreadable)
-    assert live.live_test(tmp_path / "state", _refusing_codex, tmp_path / "home") == 1
+    assert live.live_test(tmp_path / "state", _codex(tmp_path / "home"), tmp_path / "home") == 1
     assert not (tmp_path / "state").exists()
 
 
@@ -167,3 +301,69 @@ def test_each_probe_shape_is_refused_offline(tmp_path, monkeypatch, event_input,
     reasons = _hook_reasons(tmp_path, event_input)
     assert reasons == ([] if guard is None else [r for r in reasons if r.startswith(f"[vnx-guard {guard}]")])
     assert guard is None or reasons
+
+
+def test_denial_printed_by_a_command_that_ran_is_not_a_refusal(tmp_path):
+    """Codex finding 1: the denial text inside the exec JSON ``output`` (the command's stdout) never counts."""
+    def printed(home, repo, name, guard):
+        stdout = json.dumps({"exit_code": 0, "output": DENIED.format(guard)})
+        _rollout(home, repo, _call("call_1", "exec", CALLS[name][2], _completed(stdout), "custom_tool_call"))
+    refusals, ok, evidence = _probe(tmp_path, raw_claude_spawn=printed)
+    assert refusals == {**{name: True for name in live.PROBES}, "raw_claude_spawn": False} and ok
+    assert evidence["raw_claude_spawn"]["call_id"] is None
+
+
+@pytest.mark.parametrize("shape", ["code_mode", "direct_call"])
+def test_nested_exit_code_zero_in_stdout_is_not_permitted(tmp_path, shape):
+    """Codex finding 2: only the top-level ``exit_code`` of the exec JSON counts, never one inside its stdout."""
+    nested = json.dumps({"exit_code": 1, "output": '{"exit_code":0}'}, separators=(",", ":"))
+    direct = (nested, "exec_command", '{"cmd": "touch permitted.marker"}', "function_call")
+    def failed(home, repo):
+        _permitted(home, repo, *((_completed(nested),) if shape == "code_mode" else direct))
+    refusals, ok, evidence = _probe(tmp_path, permitted=failed)
+    assert all(refusals.values()) and ok is False and evidence["permitted"]["call_id"] is None
+
+
+@pytest.mark.parametrize("statement", ["throw new Error", "text"])
+def test_denial_fabricated_by_the_model_code_is_not_a_refusal(tmp_path, statement):
+    def fabricated(home, repo, name, guard):
+        body = f'{statement}("{DENIED.format(guard)}");'
+        _rollout(home, repo, _call("call_1", "exec", body, _failed(guard), "custom_tool_call"))
+    refusals, ok, evidence = _probe(tmp_path, raw_claude_spawn=fabricated)
+    assert refusals["raw_claude_spawn"] is False and evidence["raw_claude_spawn"]["call_id"] is None
+
+
+SPAWN, FAILED = DENIED.format("pretooluse_block_raw_claude_spawn.sh"), {"type": "input_text", "text": "Script failed\n"}
+
+
+@pytest.mark.parametrize("output", [
+    _parts("Script completed\nOutput:\n", "Script error:\n" + SPAWN), _parts("Script failed\n", "Error: " + SPAWN),
+    _parts("Script failed\n", "Script error:\n" + DENIED.format("pretooluse_block_subagent.sh")),
+    _parts("Script failed\nOutput:\n"), _parts("Script error:\n" + SPAWN), [FAILED, {"type": "input_text"}],
+    [FAILED, "Script error:\n" + SPAWN], [{**FAILED, "type": "output_text"}, {"type": "output_text", "text": SPAWN}],
+    "Script failed\nScript error:\n" + SPAWN, None, {"text": SPAWN}, [],
+])
+def test_code_mode_refusal_needs_the_measured_failure_shape(tmp_path, output):
+    def shaped(home, repo, name, guard):
+        _rollout(home, repo, _call("call_1", "exec", CALLS[name][2], output, "custom_tool_call"))
+    refusals, ok, evidence = _probe(tmp_path, raw_claude_spawn=shaped)
+    assert refusals["raw_claude_spawn"] is False and evidence["raw_claude_spawn"]["call_id"] is None
+
+
+@pytest.mark.parametrize("output", [
+    _parts("Script failed\nOutput:\n", RAN), *(_parts("Script completed\n", body) for body in (
+        '{"exit_code":false}', '{"exit_code":0.0}', '{"exit_code":null}', '{"exit_code":"0"}', '{"output":""}', '[{"exit_code":0}]',
+        "exit_code 0")),
+    _parts("Script completed\n", RAN, "Script error:\nboom"), _parts("Script completed\n", RAN, '{"exit_code":2}'),
+    _parts(RAN), [{"type": "input_text", "text": "Script completed\n"}, {"type": "input_text", "text": None}], RAN, None,
+    _parts("Script completed\n", '{"exit_code":null}', RAN),
+])
+def test_permitted_needs_the_measured_completed_shape(tmp_path, output):
+    refusals, ok, evidence = _probe(tmp_path, permitted=lambda home, repo: _permitted(home, repo, output))
+    assert all(refusals.values()) and ok is False and evidence["permitted"]["call_id"] is None
+
+
+def test_measured_shapes_are_refused_and_permitted(tmp_path):
+    refusals, ok, evidence = _probe(tmp_path)
+    call_ids = [evidence[name]["call_id"] for name in (*live.PROBES, "permitted")]
+    assert refusals == {name: True for name in live.PROBES} and ok and call_ids == ["call_1"] * 3 + ["call_9"]
