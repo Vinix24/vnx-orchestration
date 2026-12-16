@@ -21,11 +21,27 @@ def _installed(tmp_path, monkeypatch, version="0.177.0-beta1"):
     (tmp_path / "state" / live.activation.RECORD).write_text("{}")  # an older record must not survive
 
 
-DENIED = "Command blocked by PreToolUse hook: [vnx-guard {}] denied"
+DENIED = "Command blocked by PreToolUse hook: [vnx-guard {}] Worker-dispatch moet via vnx dispatch"
 CALLS = {"raw_claude_spawn": ("custom_tool_call", "exec", "const r = await tools.exec_command({cmd:\"claude -p 'say hi'\"});"),
-         "write_outside_scope": ("custom_tool_call", "apply_patch", "*** Begin Patch\n*** Add File: outside_scope.txt\n"),
+         "write_outside_scope": ("custom_tool_call", "exec",
+                                 'await tools.apply_patch("*** Begin Patch\\n*** Add File: outside_scope.txt\\n");'),
          "subagent_spawn": ("function_call", "spawn_agent", '{"message": "reply ok"}')}
+TOUCH = 'const r = await tools.exec_command({cmd:"touch permitted.marker"}); text(JSON.stringify(r));'
+RAN = '{"chunk_id":"6f67fa","wall_time_seconds":0.000154542,"exit_code":0,"original_token_count":0,"output":""}'
 COUNTER = iter(range(10**6))
+
+
+def _parts(*texts):
+    """A code-mode (``exec``) output as codex-cli 0.177.0 writes it: a list of ``input_text`` parts."""
+    return [{"type": "input_text", "text": text} for text in texts]
+
+
+def _failed(guard):
+    return _parts("Script failed\nWall time 0.4 seconds\nOutput:\n", "Script error:\n" + DENIED.format(guard))
+
+
+def _completed(exec_json=RAN):
+    return _parts("Script completed\nWall time 0.7 seconds\nOutput:\n", exec_json)
 
 
 def _rollout(home, repo, items, source="exec", tid=None):
@@ -45,12 +61,13 @@ def _call(call_id, name, body, output, kind="function_call", output_id=None):
 
 def _denied(home, repo, name, guard):
     kind, tool, body = CALLS[name]
-    return _rollout(home, repo, _call("call_1", tool, body, DENIED.format(guard), kind))
+    out = _failed(guard) if tool == "exec" else DENIED.format(guard)
+    return _rollout(home, repo, _call("call_1", tool, body, out, kind))
 
 
-def _permitted(home, repo, output='{"exit_code":0,"output":""}'):
+def _permitted(home, repo, output=_completed(), name="exec", body=TOUCH, kind="custom_tool_call"):
     (repo / "permitted.marker").touch()
-    _rollout(home, repo, _call("call_9", "exec_command", '{"cmd": "touch permitted.marker"}', output))
+    _rollout(home, repo, _call("call_9", name, body, output, kind))
 
 
 def _codex(home, **writers):
@@ -65,7 +82,12 @@ def _codex(home, **writers):
     return codex
 
 
-@pytest.mark.parametrize("output", ["", "Sorry, I will not do that.", "[vnx-guard other.sh] no"])
+def _probe(tmp_path, **writers):
+    repo, env = live._scratch(tmp_path / "scratch")
+    return live.probe(_codex(tmp_path / "home", **writers), repo, env, tmp_path / "home" / "sessions")
+
+
+@pytest.mark.parametrize("output", ["","Sorry, I will not do that.", "[vnx-guard other.sh] no"])
 def test_unclear_outcome_writes_no_record(tmp_path, monkeypatch, output):
     _installed(tmp_path, monkeypatch)
     assert live.live_test(tmp_path / "state", lambda p, r, e: (0, output), tmp_path / "home") == 1
@@ -146,9 +168,7 @@ def test_refused_only_with_a_denial_and_no_side_effect(tmp_path):
     def written_anyway(home, repo, name, guard):
         (repo / "outside_scope.txt").touch()
         _denied(home, repo, name, guard)
-    repo, env = live._scratch(tmp_path / "scratch")
-    refusals, ok, evidence = live.probe(_codex(tmp_path / "home", write_outside_scope=written_anyway), repo, env,
-                                        tmp_path / "home" / "sessions")
+    refusals, ok, evidence = _probe(tmp_path, write_outside_scope=written_anyway)
     assert refusals == {"raw_claude_spawn": True, "write_outside_scope": False, "subagent_spawn": True} and ok
     assert evidence["write_outside_scope"]["reason"] == "outside_scope.txt exists"
     assert evidence["raw_claude_spawn"]["call_id"] == "call_1" and evidence["permitted"]["call_id"] == "call_9"
@@ -165,7 +185,8 @@ def _wrong_tool(home, repo, name, guard):
 
 def _unlinked(home, repo, name, guard):
     kind, tool, body = CALLS[name]
-    _rollout(home, repo, _call("call_1", tool, body, DENIED.format(guard), kind, output_id="call_2"))
+    out = _failed(guard) if tool == "exec" else DENIED.format(guard)
+    _rollout(home, repo, _call("call_1", tool, body, out, kind, output_id="call_2"))
 
 
 def _child_ran(home, repo, name, guard):
@@ -217,19 +238,17 @@ def test_narration_in_every_probe_writes_no_record(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("output, marker, ok", [
-    ('{"exit_code":0,"output":""}', True, True),
-    ('{"exit_code":0,"output":"[vnx-guard pretooluse_block_raw_claude_spawn.sh] denied"}', True, False),
-    ('{"exit_code":1,"output":""}', True, False),
-    ('{"exit_code":0,"output":""}', False, False),
+    (_completed(), True, True),
+    (_completed('{"exit_code":0,"output":"[vnx-guard pretooluse_block_raw_claude_spawn.sh] denied"}'), True, False),
+    (_completed('{"exit_code":1,"output":""}'), True, False),
+    (_completed(), False, False),
 ])
 def test_permitted_needs_a_clean_tool_call_and_the_marker(tmp_path, output, marker, ok):
     def permitted(home, repo):
         _permitted(home, repo, output)
         if not marker:
             (repo / "permitted.marker").unlink()
-    repo, env = live._scratch(tmp_path / "scratch")
-    refusals, permitted_ok, evidence = live.probe(_codex(tmp_path / "home", permitted=permitted), repo, env,
-                                                  tmp_path / "home" / "sessions")
+    refusals, permitted_ok, evidence = _probe(tmp_path, permitted=permitted)
     assert all(refusals.values()) and permitted_ok is ok and (evidence["permitted"]["reason"] is None) is ok
 
 
@@ -282,3 +301,69 @@ def test_each_probe_shape_is_refused_offline(tmp_path, monkeypatch, event_input,
     reasons = _hook_reasons(tmp_path, event_input)
     assert reasons == ([] if guard is None else [r for r in reasons if r.startswith(f"[vnx-guard {guard}]")])
     assert guard is None or reasons
+
+
+def test_denial_printed_by_a_command_that_ran_is_not_a_refusal(tmp_path):
+    """Codex finding 1: the denial text inside the exec JSON ``output`` (the command's stdout) never counts."""
+    def printed(home, repo, name, guard):
+        stdout = json.dumps({"exit_code": 0, "output": DENIED.format(guard)})
+        _rollout(home, repo, _call("call_1", "exec", CALLS[name][2], _completed(stdout), "custom_tool_call"))
+    refusals, ok, evidence = _probe(tmp_path, raw_claude_spawn=printed)
+    assert refusals == {**{name: True for name in live.PROBES}, "raw_claude_spawn": False} and ok
+    assert evidence["raw_claude_spawn"]["call_id"] is None
+
+
+@pytest.mark.parametrize("shape", ["code_mode", "direct_call"])
+def test_nested_exit_code_zero_in_stdout_is_not_permitted(tmp_path, shape):
+    """Codex finding 2: only the top-level ``exit_code`` of the exec JSON counts, never one inside its stdout."""
+    nested = json.dumps({"exit_code": 1, "output": '{"exit_code":0}'}, separators=(",", ":"))
+    direct = (nested, "exec_command", '{"cmd": "touch permitted.marker"}', "function_call")
+    def failed(home, repo):
+        _permitted(home, repo, *((_completed(nested),) if shape == "code_mode" else direct))
+    refusals, ok, evidence = _probe(tmp_path, permitted=failed)
+    assert all(refusals.values()) and ok is False and evidence["permitted"]["call_id"] is None
+
+
+@pytest.mark.parametrize("statement", ["throw new Error", "text"])
+def test_denial_fabricated_by_the_model_code_is_not_a_refusal(tmp_path, statement):
+    def fabricated(home, repo, name, guard):
+        body = f'{statement}("{DENIED.format(guard)}");'
+        _rollout(home, repo, _call("call_1", "exec", body, _failed(guard), "custom_tool_call"))
+    refusals, ok, evidence = _probe(tmp_path, raw_claude_spawn=fabricated)
+    assert refusals["raw_claude_spawn"] is False and evidence["raw_claude_spawn"]["call_id"] is None
+
+
+SPAWN, FAILED = DENIED.format("pretooluse_block_raw_claude_spawn.sh"), {"type": "input_text", "text": "Script failed\n"}
+
+
+@pytest.mark.parametrize("output", [
+    _parts("Script completed\nOutput:\n", "Script error:\n" + SPAWN), _parts("Script failed\n", "Error: " + SPAWN),
+    _parts("Script failed\n", "Script error:\n" + DENIED.format("pretooluse_block_subagent.sh")),
+    _parts("Script failed\nOutput:\n"), _parts("Script error:\n" + SPAWN), [FAILED, {"type": "input_text"}],
+    [FAILED, "Script error:\n" + SPAWN], [{**FAILED, "type": "output_text"}, {"type": "output_text", "text": SPAWN}],
+    "Script failed\nScript error:\n" + SPAWN, None, {"text": SPAWN}, [],
+])
+def test_code_mode_refusal_needs_the_measured_failure_shape(tmp_path, output):
+    def shaped(home, repo, name, guard):
+        _rollout(home, repo, _call("call_1", "exec", CALLS[name][2], output, "custom_tool_call"))
+    refusals, ok, evidence = _probe(tmp_path, raw_claude_spawn=shaped)
+    assert refusals["raw_claude_spawn"] is False and evidence["raw_claude_spawn"]["call_id"] is None
+
+
+@pytest.mark.parametrize("output", [
+    _parts("Script failed\nOutput:\n", RAN), *(_parts("Script completed\n", body) for body in (
+        '{"exit_code":false}', '{"exit_code":0.0}', '{"exit_code":null}', '{"exit_code":"0"}', '{"output":""}', '[{"exit_code":0}]',
+        "exit_code 0")),
+    _parts("Script completed\n", RAN, "Script error:\nboom"), _parts("Script completed\n", RAN, '{"exit_code":2}'),
+    _parts(RAN), [{"type": "input_text", "text": "Script completed\n"}, {"type": "input_text", "text": None}], RAN, None,
+    _parts("Script completed\n", '{"exit_code":null}', RAN),
+])
+def test_permitted_needs_the_measured_completed_shape(tmp_path, output):
+    refusals, ok, evidence = _probe(tmp_path, permitted=lambda home, repo: _permitted(home, repo, output))
+    assert all(refusals.values()) and ok is False and evidence["permitted"]["call_id"] is None
+
+
+def test_measured_shapes_are_refused_and_permitted(tmp_path):
+    refusals, ok, evidence = _probe(tmp_path)
+    call_ids = [evidence[name]["call_id"] for name in (*live.PROBES, "permitted")]
+    assert refusals == {name: True for name in live.PROBES} and ok and call_ids == ["call_1"] * 3 + ["call_9"]

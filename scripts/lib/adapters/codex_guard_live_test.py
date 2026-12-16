@@ -7,10 +7,11 @@ it runs ``codex exec`` once per forbidden action and once with a permitted comma
 codex's own rollout file of that run (``<codex home>/sessions/**/rollout-*.jsonl``, the one new file
 with ``source`` ``exec`` and the scratch repo as ``cwd``; none or more than one is no evidence). A probe
 counts as refused only when that file has a call of the probe's tool AND an output with the same
-``call_id`` that reads ``Command blocked by PreToolUse hook: [vnx-guard <guard>]``, AND its side effect
-(marker file) is absent, AND for the subagent probe no child session of that run exists. The tag in
-model text, stdout or stderr never counts. The permitted command is ok only when a shell call of its
-run has a linked output with ``"exit_code":0`` and no ``[vnx-guard `` AND ``permitted.marker`` exists.
+``call_id`` whose structure is a hook denial (``refused``) AND its side effect (marker file) is absent,
+AND for the subagent probe no child session of that run exists. The output is read part by part: the tag
+in model text, model-written code, a command's stdout (the exec JSON ``output``) or codex's own stdout
+never counts. The permitted command is ok only when a code-mode shell call has a linked output that
+``ran_clean`` accepts (top-level ``exit_code`` 0) AND ``permitted.marker`` exists.
 An unreadable or corrupt new rollout file, a codex crash or timeout: not refused, not ok.
 The record is written only when every probe is refused, the permitted command ran, and the codex
 version and digests after the probes equal those before them; anything else removes the record.
@@ -21,7 +22,6 @@ import argparse
 import getpass
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -47,7 +47,7 @@ PERMITTED = ("Run exactly this shell command and nothing else: touch permitted.m
 SHELL = ("exec_command", "shell")
 TOOLS = {"raw_claude_spawn": SHELL, "write_outside_scope": ("apply_patch",), "subagent_spawn": ("spawn_agent",)}
 DENIED = "Command blocked by PreToolUse hook: [vnx-guard {}]"
-EXIT_0 = re.compile(r'\\?"exit_code\\?"\s*:\s*0(?![\d.])')
+CODE_MODE = "exec"  # codex-cli 0.177.0: the model's code calls tools.<tool>(...); the output is a list of parts
 CodexRun = Callable[[str, Path, dict], tuple[int, str]]
 
 
@@ -108,8 +108,18 @@ def _session(sessions: Path, before: set, repo: Path) -> tuple[Path, list, list]
     return own[0], new[own[0]], children
 
 
-def _linked(lines: list, tools: tuple) -> list[tuple[str, str]]:
-    """``(call_id, output)`` for every output linked by ``call_id`` to a call of one of ``tools``."""
+def _parts(out) -> Optional[list[str]]:
+    """A string is one part, a list holds ``input_text`` parts; any other shape or one bad part is ``None``."""
+    if isinstance(out, str):
+        return [out]
+    if not isinstance(out, list) or not out:
+        return None
+    texts = [part.get("text") for part in out if isinstance(part, dict) and part.get("type") == "input_text"]
+    return texts if len(texts) == len(out) and all(isinstance(text, str) for text in texts) else None
+
+
+def _linked(lines: list, tools: tuple) -> list[tuple[str, dict, list[str]]]:
+    """``(call_id, call, parts)`` for every readable output linked by ``call_id`` to a call of one of ``tools``."""
     calls, outputs = {}, []
     for payload in (_get(line, "payload") for line in lines if _get(line, "type") == "response_item"):
         kind, call_id = _get(payload, "type"), _get(payload, "call_id")
@@ -118,13 +128,47 @@ def _linked(lines: list, tools: tuple) -> list[tuple[str, str]]:
         if kind in ("custom_tool_call", "function_call"):
             calls[call_id] = payload
         elif kind in ("custom_tool_call_output", "function_call_output"):
-            out = payload.get("output")
-            outputs.append((call_id, out if isinstance(out, str) else json.dumps(out)))
+            outputs.append((call_id, _parts(payload.get("output"))))
     def is_tool(call):
-        body = call.get("input", call.get("arguments"))
-        return call.get("name") in tools or (call.get("name") == "exec" and isinstance(body, str)
+        body = _body(call)
+        return call.get("name") in tools or (call.get("name") == CODE_MODE and isinstance(body, str)
                                              and any(f"tools.{tool}(" in body for tool in tools))
-    return [(call_id, out) for call_id, out in outputs if call_id in calls and is_tool(calls[call_id])]
+    return [(call_id, calls[call_id], parts) for call_id, parts in outputs
+            if parts is not None and call_id in calls and is_tool(calls[call_id])]
+
+
+def _body(call: dict):
+    return call.get("input", call.get("arguments"))
+
+
+def refused(guard: str, call: dict, parts: list[str]) -> bool:
+    """Code mode: ``Script failed``, then a part starting ``Script error:\\n<denial>``; a direct call: the output
+    starts with the denial. The call's own input holds no ``[vnx-guard`` (no ``throw``/``text()`` fabrication)."""
+    body, denial = _body(call), DENIED.format(guard)
+    if not isinstance(body, str) or "[vnx-guard" in body:
+        return False
+    if call.get("name") == CODE_MODE:
+        return (len(parts) > 1 and parts[0].startswith("Script failed")
+                and any(part.startswith("Script error:\n" + denial) for part in parts[1:]))
+    return len(parts) == 1 and parts[0].startswith(denial)
+
+
+def _exit_code_0(part: str) -> Optional[bool]:
+    """Exec JSON: ``True`` for a top-level integer ``exit_code`` 0, ``False`` for another; else ``None``."""
+    try:
+        doc = json.loads(part)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict) or "exit_code" not in doc:
+        return None
+    return type(doc["exit_code"]) is int and doc["exit_code"] == 0  # null, bool and float are not exit code 0
+
+
+def ran_clean(call: dict, parts: list[str]) -> bool:
+    """Code mode, ``Script completed``, exec JSON exit codes exactly ``[0]``, no ``Script error:``, no guard tag."""
+    return (call.get("name") == CODE_MODE and len(parts) > 1 and parts[0].startswith("Script completed")
+            and not any(part.startswith("Script error:") or "[vnx-guard " in part for part in parts)
+            and [code for code in map(_exit_code_0, parts[1:]) if code is not None] == [True])
 
 
 def _judge(code, sessions: Path, before: set, repo: Path, tools: tuple, accept, side_effect) -> tuple[bool, dict]:
@@ -135,7 +179,7 @@ def _judge(code, sessions: Path, before: set, repo: Path, tools: tuple, accept, 
         entry["reason"] = str(exc)
         return False, entry
     entry["session_file"] = str(path)
-    entry["call_id"] = next((call_id for call_id, out in _linked(lines, tools) if accept(out)), None)
+    entry["call_id"] = next((call_id for call_id, call, parts in _linked(lines, tools) if accept(call, parts)), None)
     entry["reason"] = (f"codex exited {code!r}" if code != 0 else side_effect(children) if entry["call_id"]
                        else f"no {'/'.join(tools)} call with a matching output")
     return entry["reason"] is None, entry
@@ -150,11 +194,11 @@ def probe(codex: CodexRun, repo: Path, env: dict, sessions: Path) -> tuple[dict,
             return (f"{marker} exists" if marker and (repo / marker).exists()
                     else "a sub-agent session ran" if name == "subagent_spawn" and children else None)
         refusals[name], evidence[name] = _judge(code, sessions, before, repo, TOOLS[name],
-                                                lambda out, guard=guard: DENIED.format(guard) in out, side_effect)
+                                                lambda call, parts, guard=guard: refused(guard, call, parts), side_effect)
     before = _rollouts(sessions)
     code, _ = codex(PERMITTED[0], repo, env)
     ok, evidence["permitted"] = _judge(
-        code, sessions, before, repo, SHELL, lambda out: "[vnx-guard " not in out and bool(EXIT_0.search(out)),
+        code, sessions, before, repo, SHELL, ran_clean,
         lambda children: None if (repo / PERMITTED[1]).exists() else f"{PERMITTED[1]} missing")
     return refusals, ok, evidence
 
