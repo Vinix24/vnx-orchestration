@@ -1,0 +1,4 @@
+# wrapper callee:arg index:parameter  reason
+_env_seconds:0:name  duration read from an env name given as the first argument
+GateLaneRow:5:model_env  gate lane table row: the sixth argument names the gate model variable
+check_gate_requirement_mismatch:1:flag  second argument names the required-gate variable

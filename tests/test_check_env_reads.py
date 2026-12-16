@@ -1,6 +1,7 @@
-"""The env-read check (config-een-oppervlak PR-9a): five layers and every V3.7 read form."""
+"""The env-read check (config-een-oppervlak PR-9a): five layers, every V3.7 read form, and the real tree."""
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -244,3 +245,36 @@ def test_a_missing_allowlist_or_an_unreadable_optional_list_still_fails(tmp_path
 def test_a_write_is_no_read_and_a_chained_membership_test_checks_its_own_operands(source, expected):
     found = findings("import os\n" + source)
     assert [(f.layer, f.name) for f in found] == [(1, "VNX_REG")] * expected
+
+
+@pytest.mark.parametrize("error,cause", [
+    (FileNotFoundError(2, "No such file or directory", "git"), "No such file or directory"),
+    (subprocess.CalledProcessError(128, ["git", "ls-files"], stderr=b"fatal: not a git repository\nsecond line\n"), "exit 128: fatal: not a git repository second line"),
+    (subprocess.CalledProcessError(1, ["git", "ls-files"], stderr=b""), "exit 1: no stderr"),
+    (subprocess.CalledProcessError(1, ["git", "ls-files"]), "exit 1: no stderr"),
+    (subprocess.CalledProcessError(1, ["git", "ls-files"], stderr=b"bad \xff byte"), "exit 1: bad \ufffd byte"),
+])
+def test_a_git_failure_is_one_line_and_a_non_zero_exit(monkeypatch, capsys, error, cause):
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(chk.subprocess, "check_output", fail)
+    assert chk.main() == 2
+    captured = capsys.readouterr()
+    lines = captured.err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith("check_env_reads: git ls-files failed: ") and cause in lines[0]
+    assert captured.out == ""
+
+
+def test_the_real_list_files_are_well_formed():
+    cfg = chk.load_config()
+    for entries in (cfg.allowlist, cfg.markers):
+        assert all(chk._NAME.fullmatch(name) for name in entries)
+    assert not set(cfg.allowlist) & set(cfg.markers)
+    assert all(":" in key for key in cfg.dynamic)
+    assert "_env_seconds" in cfg.wrappers
+
+
+def test_the_real_tree_has_no_unregistered_unreasoned_env_read():
+    report = chk.run()
+    assert report.findings == [], "\n".join(str(f) for f in report.findings)
