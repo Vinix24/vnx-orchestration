@@ -52,6 +52,15 @@ _vnx_maybe_start_receipt_processor() {
   cd "$PROJECT_ROOT"
 }
 
+# A codex T0 starts only on a current guard proof (HB-5a); nothing skips it. $1: state_dir.
+_vnx_codex_t0_gate() {
+  local out rc=0
+  out="$(python3 "$VNX_HOME/scripts/lib/adapters/codex_t0_activation.py" check --state-dir "$1" 2>&1)" || rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  err "codex T0 refused: no current guard proof (${out:-check exited $rc without output}); it stays refused until harness-bewijs HB-5b (dlv-b18e1f859a8d) writes that proof"
+  return 1
+}
+
 cmd_start() {
   local session_name="vnx-$(basename "$PROJECT_ROOT")"
   local terms_dir="$PROJECT_ROOT/.claude/terminals"
@@ -62,6 +71,7 @@ cmd_start() {
   local log_dir="$runtime_dir/logs"
 
   # ── Cleanup: kill existing VNX session for THIS project/worktree ────
+  _vnx_start_cleanup() {
   # Session name is unique per project/worktree, so this only affects us.
   if tmux has-session -t "$session_name" 2>/dev/null; then
     log "Killing existing VNX session: $session_name"
@@ -83,6 +93,7 @@ cmd_start() {
     pkill -9 -f "$_kill_scope" 2>/dev/null || true
     log "Cleanup complete."
   fi
+  }
 
   # ── Intelligence: export current state, then import if needed ────────
   local _intel_meta="$VNX_INTELLIGENCE_DIR/db_export/_export_meta.json"
@@ -200,6 +211,7 @@ cmd_start() {
   local t0_skip_flag=""
   case "$t0_provider" in
     codex_cli|codex)
+      _vnx_codex_t0_gate "$state_dir" || exit 1
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --full-auto"
       t0_cmd="codex -m $codex_model$t0_skip_flag"
       t0_provider_for_state="codex"
@@ -221,6 +233,7 @@ cmd_start() {
       esac
       t0_cmd="claude --model $t0_model --settings '{\"autoCompactWindow\":$t0_compact_window}' $t0_flags$t0_skip_flag" ;;
   esac
+  _vnx_start_cleanup  # only now, after the T0 provider gate: a refused start kills nothing
 
   if ! command -v tmux >/dev/null 2>&1; then
     err "tmux is required for 'vnx start'. Install: brew install tmux"

@@ -1125,6 +1125,11 @@ non-strict reader falls back when a store is unreadable; env `0` keeps prompts o
 `bin/vnx` still exports the preset env. The separate T0 launch in `start.sh` still
 reads its env directly; these Python reader settings do not change that shell path.
 
+A codex T0 starts only when `scripts/lib/adapters/codex_t0_activation.py check` exits 0: its proof record
+(`<state_dir>/codex_t0_activation.json`, format in the module docstring) passed the live guard test and still
+matches the codex version, `hooks.json` and the guard scripts. Any other state stops `vnx start` before it kills
+anything (`codex T0 refused: ...`); nothing skips it (HB-5a). The record is tamper-evidence, not a boundary.
+
 **`config.yml`** (`.vnx/config.yml`, gitignored): written by `vnx init`, real keys only:
 ```yaml
 project_root: "/path/to/project"
