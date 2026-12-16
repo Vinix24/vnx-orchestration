@@ -97,7 +97,7 @@ def _benchmark_ids(db: Path, project_id: str) -> set:
     A benchmark is recognised by what its runners write: the id ``bench-*`` (``run_benchmark.py``, the
     field-test ``lane_adapter.py``), the id ``<YYYYmmdd-HHMMSS>-bench-*`` or the terminal ``bench-*``
     (``run_lane_bench.py``). A ``dlv-*`` id is never one. ``track`` or ``terminal = 'headless'`` says
-    nothing: every door builder carries it (1026 ``dlv-*`` ids on the vnx-dev store on 16-12, OI-3401).
+    nothing: every door builder carries it (1026 ``dlv-*`` ids on the project store on 16-12, OI-3401).
     """
     uri = f"file:{Path(db)}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
