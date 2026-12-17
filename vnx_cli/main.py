@@ -918,6 +918,18 @@ def _register_objective_verbs(subs: argparse.Action) -> None:
              "(audited; no silent bypass — an empty reason is refused)",
     )
 
+    _register_objective_finding_and_set_verbs(subs)
+
+
+def _register_objective_finding_and_set_verbs(subs: argparse.Action) -> None:
+    """`resolve-finding` (clear a phantom_guard block on a merged PR), then the `set-*` verbs."""
+    p_finding = subs.add_parser(
+        "resolve-finding", help="close a phantom_guard block on a merged PR of the same track (audited)")
+    _common_horizon_args(p_finding)
+    p_finding.add_argument("track_id", metavar="TRACK_ID")
+    p_finding.add_argument("--finding", required=True, help="gate:phantom_guard:<dispatch-id>")
+    p_finding.add_argument("--pr", required=True, type=int, help="number of the merged PR")
+    p_finding.add_argument("--reason", default="", help="REQUIRED, non-empty: why the finding is closed")
     _register_objective_set_verbs(subs)
 
 

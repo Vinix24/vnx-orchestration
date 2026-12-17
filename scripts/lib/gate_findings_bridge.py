@@ -31,11 +31,15 @@ already-made decision, not part of the decision itself).
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+import actor_class
 import tracks
 
 _LOG = logging.getLogger(__name__)
@@ -213,6 +217,129 @@ def resolve_gate_finding(
         track_id, gate_name, dispatch_id, reason,
     )
     return True
+
+
+class FindingRefused(ValueError):
+    """A condition for clearing a phantom_guard finding does not hold; the message names it."""
+
+
+class FindingUncommitted(Exception):
+    """The closure's audit event is written but the closure did not commit."""
+
+
+def _audit_then_commit(conn: sqlite3.Connection, state_dir: str | Path, events: list) -> None:
+    if not events:
+        raise FindingRefused("the closure produced no audit event")
+    for spec in events:
+        try:
+            tracks._emit_track_event(state_dir, *spec)
+        except Exception as exc:
+            raise FindingRefused(f"audit event not written ({type(exc).__name__}: {exc})") from exc
+    try:
+        conn.commit()
+    except sqlite3.Error as exc:
+        raise FindingUncommitted(f"audit event track_oi_closed was written, but the closure did not commit ({type(exc).__name__}: {exc}); the finding is still open. Run the command again to complete it") from exc
+
+
+def _parse_time(value: object) -> Optional[datetime]:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else None  # a naive time cannot be ordered against UTC
+
+
+def _merged_receipts(receipts: Path, project_id: str, pr_number: int) -> list:
+    """This project's merged receipts of the PR, under the reading rules of ``deliverable_predecessor_gate.read_merged``."""
+    found = []
+    try:
+        with open(receipts, "rb") as fh:
+            for raw in fh:
+                if b"pr_merged" not in raw or not raw.endswith(b"\n"):
+                    continue  # no candidate line, or a writer mid-append
+                r = json.loads(raw)
+                if isinstance(r, dict) and type(r.get("pr_number")) is int and (
+                        r.get("event_type"), r.get("conclusion"), r.get("project_id"), r["pr_number"]
+                ) == ("pr_merged", "merged", project_id, pr_number):
+                    found.append(r)
+    except (OSError, ValueError) as exc:  # a broken pr_merged line may be the one we look for
+        raise FindingRefused(f"receipt ledger unreadable ({type(exc).__name__}: {exc})") from exc
+    return found
+
+
+def _merge_evidence(conn: sqlite3.Connection, state_dir: Path, track_id: str, project_id: str,
+                    pr_number: int, linked_at: object) -> str:
+    """The merge_sha of a pr_merged receipt that proves this finding delivered, else FindingRefused."""
+    merged = _merged_receipts(state_dir / "t0_receipts.ndjson", project_id, pr_number)
+    if not merged:
+        raise FindingRefused(f"no pr_merged receipt with conclusion merged for PR #{pr_number} in project {project_id!r}")
+    own = [r for r in merged if isinstance(r.get("dispatch_id"), str) and conn.execute(
+        "SELECT 1 FROM dispatches WHERE dispatch_id = ? AND project_id = ? AND track = ?",
+        (r["dispatch_id"], project_id, track_id)).fetchone()]
+    if not own:
+        raise FindingRefused(f"the dispatch on the merge receipt of PR #{pr_number} is not a dispatch of track {track_id!r}")
+    linked = _parse_time(linked_at)
+    for rec in own:
+        merged_at = _parse_time(rec.get("merged_at", rec.get("timestamp")))
+        sha = rec.get("merge_sha")
+        if linked and merged_at and merged_at > linked:
+            if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{9,64}", sha):
+                return sha
+            raise FindingRefused(f"the pr_merged receipt of PR #{pr_number} has no valid merge_sha")
+    raise FindingRefused(f"PR #{pr_number} has no merge readably later than the finding's linked_at {linked_at!r}")
+
+
+def resolve_phantom_finding(state_dir: str | Path, *, track_id: str, project_id: str,
+                            finding: str, pr_number: int, reason: str) -> dict:
+    """Close one open phantom_guard ``blocks`` row on merge evidence; raises FindingRefused and changes nothing otherwise.
+
+    Order: the audit event is written inside the transaction, before the commit. If the commit then fails
+    (FindingUncommitted), the ledger holds an event for a closure that did not happen; a rerun writes a second event.
+    """
+    if not (reason or "").strip():
+        raise FindingRefused("--reason is required and must not be empty")
+    if not re.fullmatch(r"gate:phantom_guard:[A-Za-z0-9][A-Za-z0-9._-]*", finding):
+        raise FindingRefused(f"finding {finding!r} is not of the form gate:phantom_guard:<dispatch-id>")
+    actor = actor_class.derive()
+    if actor not in (actor_class.T0, actor_class.OPERATOR):
+        raise FindingRefused(f"actor class {actor!r} may not resolve a finding; only t0 or operator")
+    db_path = (Path(state_dir) / DB_FILENAME).resolve()
+    events: list = []
+    conn: Optional[sqlite3.Connection] = None
+    try:
+        conn = sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True, timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")  # the checks and the write they guard share this lock
+        row = conn.execute(
+            "SELECT linked_at, resolved_at FROM track_open_items "
+            "WHERE track_id = ? AND project_id = ? AND oi_id = ? AND link_type = ?",
+            (track_id, project_id, finding, _LINK_TYPE)).fetchone()
+        if row is None:
+            raise FindingRefused(f"no blocks row {finding!r} on track {track_id!r} (project {project_id!r})")
+        if row["resolved_at"] is not None:
+            raise FindingRefused(f"finding {finding!r} is already resolved (at {row['resolved_at']})")
+        sha = _merge_evidence(conn, Path(state_dir), track_id, project_id, pr_number, row["linked_at"])
+        stored = f"PR #{pr_number} merged {sha[:9]}: {reason.strip()}"
+        tracks.unlink_open_item(state_dir, track_id, project_id, finding, _LINK_TYPE,
+                                reason=stored, actor=actor, conn=conn, event_sink=events)
+        _audit_then_commit(conn, state_dir, events)
+    except (sqlite3.Error, RuntimeError, tracks.TrackNotFoundError) as exc:
+        raise FindingRefused(f"store error ({type(exc).__name__}: {exc})") from exc
+    finally:
+        if conn is not None:
+            conn.close()  # rolls back whatever was not committed
+    return {"track_id": track_id, "project_id": project_id, "finding": finding,
+            "actor": actor, "reason": stored, "warning": _refresh_status(state_dir, track_id, project_id)}
+
+
+def _refresh_status(state_dir: str | Path, track_id: str, project_id: str) -> Optional[str]:
+    """Re-derive derived_status, which the promote check reads; a failure comes back as a warning."""
+    try:
+        import track_reconciler
+        track_reconciler.reconcile_track(state_dir, track_id, project_id)
+    except Exception as exc:  # noqa: BLE001 — the close is committed; the caller prints this
+        return f"row closed, but the track status was not refreshed ({type(exc).__name__}: {exc})"
+    return None
 
 
 def _emit_deferred(state_dir: str | Path, events: list) -> None:

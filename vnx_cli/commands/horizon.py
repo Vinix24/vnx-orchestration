@@ -226,6 +226,12 @@ def _cmd_remove_dependency(args: Any) -> int:
     return pc.cmd_objective_remove_dependency(args)
 
 
+def _cmd_resolve_finding(args: Any) -> int:
+    pc = _require_planning_cli()
+    _prep(args)
+    return pc.cmd_objective_resolve_finding(args)
+
+
 def _cmd_unmark_delivery(args: Any) -> int:
     pc = _require_planning_cli()
     _prep(args)
@@ -277,6 +283,7 @@ _VERB_DISPATCH: dict[str, Callable[[Any], int]] = {
     "link-pr": _cmd_link_pr,
     "unlink-pr": _cmd_unlink_pr,
     "remove-dependency": _cmd_remove_dependency,
+    "resolve-finding": _cmd_resolve_finding,
     "unmark-delivery": _cmd_unmark_delivery,
     "set-lane-hint": _cmd_set_lane_hint,
     "set-horizon": _cmd_set_horizon,
