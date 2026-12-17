@@ -14,7 +14,7 @@ Two evidence regimes, and then one gate:
   dirty, or carries a commit that is not provably captured in main, a MERGED
   or CLOSED pull request, or a T0 ``reject`` decision.
 * A tree WITHOUT a lock must be clean, have no OPEN pull request (unmeasurable
-  without ``gh`` = keep) and carry no commit outside origin.
+  without ``gh`` = keep) and carry no commit outside origin or sit in a MERGED PR.
 * Whichever passing verdict it gets, the removal itself goes through
   ``scripts/lib/worktree_removal_guard.guarded_remove``: this sweep decides no
   liveness, occupancy or HEAD. The guard is handed the HEAD sha the evidence
@@ -194,6 +194,20 @@ def run_gh_pr_list(repo_slug: str, branch: str) -> str:
     return proc.stdout
 
 
+def run_gh_commit_pulls(repo_slug: str, sha: str) -> str:
+    """Raw reply of the pull requests that contain *sha*; ``""`` when the call failed.
+
+    A commit GitHub has never seen can be in no pull request: that one error is ``[]``."""
+    try:
+        proc = _run(["gh", "api", f"repos/{repo_slug}/commits/{sha}/pulls?per_page=100"], timeout=30)
+    except FileNotFoundError:
+        return ""
+    if proc.returncode == 0:
+        return proc.stdout
+    error = proc.stderr or ""
+    return "[]" if "No commit found for SHA" in error and "422" in error else ""
+
+
 @dataclass(frozen=True)
 class Candidate:
     """One worktree the sweep may release.
@@ -222,6 +236,8 @@ class Verdict:
     # a tree that moved off it before the guard runs is refused, so a commit
     # made after evaluation never rides along on this verdict.
     evaluated_head: str | None = None
+    # The untracked and ignored lane files the evidence saw; the guard archives exactly these.
+    lane_files: dict[str, str] | None = None
 
 
 @dataclass
@@ -388,6 +404,38 @@ def lookup_prs(repo_slug: str | None, branch: str) -> tuple[list[tuple[str, dict
     return found, ""
 
 
+def _commit_pr_entry_ok(entry: Any) -> bool:
+    if not isinstance(entry, dict) or entry.get("state") not in ("open", "closed"):
+        return False
+    merged_at = entry.get("merged_at", "")
+    return type(entry.get("number")) is int and (merged_at is None or bool(isinstance(merged_at, str) and merged_at))
+
+
+def lookup_commit_prs(repo_slug: str | None, wt: Candidate) -> tuple[list[int], str]:
+    """``(numbers of the MERGED pull requests containing HEAD, refusal)``; gate trees are not asked."""
+    if repo_slug is None or wt.kind == "gate":
+        return [], ""
+    try:
+        entries = json.loads(run_gh_commit_pulls(repo_slug, wt.head_sha or ""))
+    except Exception as exc:  # the lookup is the boundary: any failure keeps the tree
+        return [], f"{REASON_NO_GH}: gh-lookup voor commit {wt.head_sha} faalde ({exc})"
+    # a full page may hide an OPEN pull request on the next one
+    if not isinstance(entries, list) or len(entries) >= 100 or not all(map(_commit_pr_entry_ok, entries)):
+        return [], f"{REASON_NO_GH}: gh-antwoord voor commit {wt.head_sha} is onleesbaar"
+    for entry in entries:
+        if entry["state"] == "open":
+            return [], f"{REASON_OPEN_PR}: PR #{entry['number']} bevat commit {wt.head_sha} en staat open"
+    return [e["number"] for e in entries if e["merged_at"]], ""
+
+
+def _commit_proof(repo_root: Path, wt: Candidate, number: int) -> Verdict:
+    proof = f"HEAD ({(wt.head_sha or '')[:12]}) zit in MERGED PR #{number}"
+    if wt.branch is None:
+        return Verdict(True, proof, delete_branch=False)
+    proven, found = remote_holds_head(repo_root, wt, number)
+    return Verdict(True, f"{proof}; {'remote bewijs' if proven else 'lokale branch blijft'}: {found}", delete_branch=proven)
+
+
 def captured_prs(found: list[tuple[str, dict[str, Any]]]) -> list[PrEntry]:
     """The MERGED and CLOSED pull requests of a lookup that carry a
     ``headRefOid``, MERGED first. Multiple PRs can share a branch name over
@@ -450,19 +498,26 @@ def evaluate_worktree(
     wt: Candidate,
     repo_slug: str | None,
     decisions: dict[str, dict[str, Any]] | None = None,
+    lane: dict[str, str] | None = None,
 ) -> Verdict:
-    if wt.branch is None:
-        return Verdict(False, "worktree staat op een detached HEAD — geen branch-identiteit om te verifiëren")
+    detached = Verdict(False, "worktree staat op een detached HEAD — geen branch-identiteit om te verifiëren")
+    if wt.branch is None and (repo_slug is None or wt.kind == "gate"):
+        return detached
     if wt.head_sha is None:
         return Verdict(False, "kon HEAD-sha niet bepalen")
-    if not is_worktree_clean(wt.path, repo_root):
+    if not lane and not is_worktree_clean(wt.path, repo_root):
         return Verdict(False, "werkmap is niet schoon (ongecommitte wijzigingen of untracked bestanden) — dataverlies-risico")
 
     found: list[tuple[str, dict[str, Any]]] = []
-    if repo_slug is not None:
+    if repo_slug is not None and wt.branch is not None:
         found, refusal = lookup_prs(repo_slug, wt.branch)
         if refusal:
             return Verdict(False, refusal)
+    merged, refusal = lookup_commit_prs(repo_slug, wt)
+    if refusal:
+        return Verdict(False, refusal)
+    if wt.branch is None:
+        return _commit_proof(repo_root, wt, merged[0]) if merged else detached
 
     if is_ancestor(repo_root, wt.head_sha, "origin/main"):
         return Verdict(True, f"HEAD ({wt.head_sha[:12]}) is ancestor van origin/main")
@@ -473,6 +528,8 @@ def evaluate_worktree(
     else:
         prs = captured_prs(found)
         proof = _pr_proof(repo_root, wt, prs)
+        if proof is None and merged:
+            proof = _commit_proof(repo_root, wt, merged[0])
         if proof is not None:
             return proof
         if not prs:
@@ -499,7 +556,9 @@ def open_pr_refusal(repo_slug: str | None, branch: str) -> str:
     return lookup_prs(repo_slug, branch)[1]
 
 
-def evaluate_unlocked(repo_root: Path, wt: Candidate, repo_slug: str | None) -> Verdict:
+def evaluate_unlocked(
+    repo_root: Path, wt: Candidate, repo_slug: str | None, lane: dict[str, str] | None = None,
+) -> Verdict:
     """Evidence for a tree that carries no ``git worktree lock``.
 
     Nothing it holds may exist nowhere else (a clean tree, every commit of
@@ -516,15 +575,20 @@ def evaluate_unlocked(repo_root: Path, wt: Candidate, repo_slug: str | None) -> 
     dirty = dirty_count(wt.path, repo_root)
     if dirty is None:
         return Verdict(False, "werkmap-status onmeetbaar (git status faalde) — dataverlies-risico")
-    if dirty != 0:
+    if dirty != 0 and not lane:
         return Verdict(False, f"werkmap is niet schoon ({dirty} gewijzigd pad) — dataverlies-risico")
     if wt.branch is not None:
         refusal = open_pr_refusal(repo_slug, wt.branch)
         if refusal:
             return Verdict(False, refusal)
+    merged, refusal = lookup_commit_prs(repo_slug, wt)
+    if refusal:
+        return Verdict(False, refusal)
     outside = unpushed_count(repo_root, wt.head_sha)
     if outside is None:
         return Verdict(False, "kon niet meten of alle commits van HEAD op origin staan")
+    if outside != 0 and merged:
+        return _commit_proof(repo_root, wt, merged[0])
     if outside != 0:
         return Verdict(
             False,
@@ -546,10 +610,17 @@ def evaluate_candidate(
     is handed to ``guarded_remove``, which refuses the removal when the tree
     no longer sits on it — a commit made after this evaluation never passes
     unnoticed into the removal."""
+    from worktree_lane_files import LaneUnmeasurable, measure
+
+    try:
+        lane = measure(wt.path)
+    except LaneUnmeasurable as exc:  # ignored lane files may exist unseen: keep the tree
+        return Verdict(False, f"lane_unmeasurable: {exc}", evaluated_head=wt.head_sha)
     if wt.lock_reason is None:
-        verdict = evaluate_unlocked(repo_root, wt, repo_slug)
+        verdict = evaluate_unlocked(repo_root, wt, repo_slug, lane)
     else:
-        verdict = evaluate_worktree(repo_root, wt, repo_slug, decisions)
+        verdict = evaluate_worktree(repo_root, wt, repo_slug, decisions, lane)
+    verdict.lane_files = lane  # {} too: that removal also runs without --force
     verdict.evaluated_head = wt.head_sha
     return verdict
 
@@ -584,6 +655,7 @@ def remove_candidate(
     delete_branch: bool,
     dry_run: bool,
     dirty_proof: Callable[[], str] | None = None,
+    lane_files: dict[str, str] | None = None,
 ) -> ReleaseResult:
     """Remove *wt* through the one guard and report the guard's verdict.
 
@@ -601,6 +673,7 @@ def remove_candidate(
     """
     from worktree_discovery import delete_refusal
     from worktree_inventory import _bench_worktree_root
+    from worktree_lane_files import LaneFiles
     from worktree_removal_guard import guarded_remove
 
     extra_roots = [root for root in (_bench_worktree_root(),) if root is not None]
@@ -627,6 +700,7 @@ def remove_candidate(
             dry_run=dry_run,
             before_remove=before_remove,
             dirty_proof=dirty_proof,
+            lane=LaneFiles(wt.path, lane_files) if lane_files is not None else None,
         )
     except _LocationRefused as exc:  # a tree outside the roots or the git list is kept
         return ReleaseResult(False, str(exc).split(":", 1)[0], str(exc), [])
@@ -700,7 +774,8 @@ def pre_gate_refusal(
         refusal = open_pr_refusal(repo_slug, wt.branch)
         if refusal:
             return refusal
-    return live_holder_refusal(repo_root, wt)
+    refusal = lookup_commit_prs(repo_slug, wt)[1]
+    return refusal or live_holder_refusal(repo_root, wt)
 
 
 @dataclass
@@ -917,6 +992,14 @@ def _print_inventory(repo_root: Path, *, as_json: bool) -> int:
     return 0
 
 
+def _record_beacon(args: argparse.Namespace, trees: int | None, report: list[WorktreeReportEntry]) -> None:
+    """Only a full ``--apply`` run measures the night: a dry run or ``--only`` writes nothing."""
+    if args.apply and not args.only:
+        from worktree_cleanup_beacon import record
+
+        record(args.repo_root.resolve(), trees, report)
+
+
 def main(argv: list[str] | None = None) -> int:
     from worktree_inventory import WorktreeInventoryError
 
@@ -938,6 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
         candidates = discover_candidates(repo_root)
     except WorktreeInventoryError as exc:
         print(f"cleanup_reviewed_worktrees: {exc}", file=sys.stderr)
+        _record_beacon(args, None, [])
         return 2
     if args.only:
         wanted = set(args.only)
@@ -982,6 +1066,7 @@ def main(argv: list[str] | None = None) -> int:
             safe_count = sum(1 for e in report if e["safe_to_release"])
             print(f"cleanup_reviewed_worktrees: {safe_count} van {len(report)} zijn SAFE_TO_RELEASE (dry-run — geen --apply meegegeven)")
 
+    _record_beacon(args, len(candidates), report)
     if args.apply:
         compress_event_archive(repo_root)
     return 0
@@ -1150,6 +1235,7 @@ def _sweep_candidate(
             expected_head=verdict.evaluated_head or "",
             delete_branch=verdict.delete_branch,
             dry_run=not apply,
+            lane_files=verdict.lane_files,
         )
         _finish_removal(entry, result, repo_root, wt, salvaged=False)
         return entry

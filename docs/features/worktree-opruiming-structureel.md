@@ -6,6 +6,12 @@ One read-only inventory lists every fabric worktree, and every removal goes thro
 
 Dry-run by default: `python3 scripts/cleanup_reviewed_worktrees.py --repo-root <repo>`; add `--apply` to release, `--max-age-days N`, `--include-dirty` to salvage first, `--all` for the inventory. Branches: `python3 scripts/lib/branch_gc.py [--apply]`. Flags: `--help` on each. See [scratch volume](../operations/SCRATCH_VOLUME.md).
 
+## Rules of the nightly sweep
+
+- The pull requests that contain HEAD are looked up by commit, next to the branch name (not for gate trees). An open one keeps the tree, as does a failed or unreadable reply; a merged one is proof; an empty reply is no proof. On commit proof the local branch is deleted only when the remote provably holds HEAD.
+- Untracked and ignored regular files directly in `.vnx/report/` or `.vnx/pr/` do not make a tree dirty. They are archived to `<data root>/salvage/lane-files/<tree>/` (unless the same bytes are in `unified_reports/`) and the tree is removed without `--force`. A failed archive or an unmeasurable file list keeps the tree, as does any untracked or ignored file that the last measurement, taken right before `git worktree remove`, finds in those two directories. Limit: a process can still write an ignored file between that measurement and git's own delete, and git deletes it; against that the guard has only the liveness check and the held occupancy slot.
+- A full `--apply` run writes the health beacon `worktree_cleanup`; `fail` means nothing was released while the number of trees grew, or the run could not measure.
+
 ## Modules
 
 - [Git-grounded reconcile](../modules/git-grounded-reconcile.md)

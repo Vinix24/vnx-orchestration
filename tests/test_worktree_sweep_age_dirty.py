@@ -125,6 +125,7 @@ def stub_no_prs(monkeypatch) -> None:
     """A github origin (the tmp repo's origin is a local path) reporting no PR."""
     monkeypatch.setattr(crw, "get_repo_slug", lambda repo_root: "o/r")
     monkeypatch.setattr(crw, "run_gh_pr_list", lambda slug, branch: "[]")
+    monkeypatch.setattr(crw, "run_gh_commit_pulls", lambda slug, sha: "[]")
 
 
 # ---------------------------------------------------------------------------

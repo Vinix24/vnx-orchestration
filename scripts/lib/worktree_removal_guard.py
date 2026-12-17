@@ -13,8 +13,12 @@ import logging
 import os
 import subprocess
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
+
+if TYPE_CHECKING:
+    from worktree_lane_files import LaneFiles
 
 from gate_worktree import _release_lifetime_lock, _worktree_lock, gate_lifetime_lock_path
 
@@ -62,6 +66,7 @@ def _git(cwd: Path, args: "list[str]") -> "tuple[bool, str]":
 
 def _evidence(
     wt: Path, dirty_proof: "Optional[Callable[[], str]]" = None,
+    proof_reason: str = REASON_SALVAGE_UNPROVEN,
 ) -> "tuple[Optional[str], str, str]":
     """HEAD plus, when a salvage proof is supplied, that proof's verdict.
 
@@ -81,7 +86,7 @@ def _evidence(
     if dirty_proof is not None:
         problem = dirty_proof()
         if problem:
-            return None, REASON_SALVAGE_UNPROVEN, problem
+            return None, proof_reason, problem
     elif status.strip():
         return None, REASON_DIRTY, "uncommitted or untracked changes"
     return head.strip(), "", ""
@@ -204,6 +209,7 @@ def _assess(
     pause_hook: "Optional[Callable[[str], None]]",
     before_remove: "Optional[Callable[[str], None]]" = None,
     dirty_proof: "Optional[Callable[[], str]]" = None,
+    lane: "Optional[LaneFiles]" = None,
 ) -> GuardResult:
     """Judge and (unless dry_run) remove, while the caller holds the slot.
 
@@ -217,14 +223,17 @@ def _assess(
     under the repository lock, and also when the ordinary status is clean (a
     changed ignored file is invisible to ``git status --porcelain`` but not to
     the salvage's ``verify``), so later work keeps the tree."""
+    evidence = partial(_evidence, wt, dirty_proof)
+    if lane is not None:
+        evidence = partial(_evidence, wt, lane.proof, REASON_DIRTY)
     reason, detail = liveness_refusal(dispatch_id, root)
     if not reason:
-        head, reason, detail = _evidence(wt, dirty_proof)
+        head, reason, detail = evidence()
     if not reason and head != expected_head:
         reason, detail = _head_moved(expected_head, head, "")
     if not reason and pause_hook is not None:
         pause_hook("before_revalidation")
-        again, reason, detail = _evidence(wt, dirty_proof)
+        again, reason, detail = evidence()
         if not reason and again != head:
             reason, detail = REASON_HEAD_MOVED, f"HEAD moved {head[:12]} -> {again[:12]}"
     if reason:
@@ -237,7 +246,7 @@ def _assess(
         # Revalidate every call, not only with a pause_hook: taking the
         # repository lock can block, and anything written into the tree or
         # committed there during that wait must be seen before it is deleted.
-        again, reason, detail = _evidence(wt, dirty_proof)
+        again, reason, detail = evidence()
         if not reason and again != expected_head:
             reason, detail = _head_moved(expected_head, again, " under the repository lock")
         if reason:
@@ -248,11 +257,27 @@ def _assess(
         )
         if failure:
             return GuardResult(False, REASON_DECISION_UNRECORDED, failure, dry_run)
-        # Every refusal is behind us now, so this is the first point at which
-        # the caller may drop a lock: a tree the guard keeps keeps its lock.
-        if before_remove is not None:
-            before_remove("before_remove")
+        return _remove_under_lock(wt, root, before_remove, lane)
+
+
+def _remove_under_lock(
+    wt: Path, root: Path, before_remove: "Optional[Callable[[str], None]]",
+    lane: "Optional[LaneFiles]",
+) -> GuardResult:
+    """The last steps, under the caller's repository lock and after the persisted decision."""
+    if lane is not None:
+        refused = lane.archive(root)
+        if refused:
+            reason, _, detail = refused.partition(": ")
+            return GuardResult(False, reason, detail)
+    # Every refusal that needs no removal attempt is behind us now, so this is the first
+    # point at which the caller may drop a lock: a tree the guard keeps keeps its lock.
+    if before_remove is not None:
+        before_remove("before_remove")
+    if lane is None:
         ok, detail = _git(root, ["worktree", "remove", "--force", str(wt)])
+    else:  # never --force; git still deletes ignored files, so lane.remove measures right before it
+        ok, detail = lane.remove(lambda: _git(root, ["worktree", "remove", str(wt)]))
     if ok:
         return GuardResult(True, REASON_REMOVED)
     return GuardResult(False, REASON_REMOVE_FAILED, detail)
@@ -268,6 +293,7 @@ def guarded_remove(
     pause_hook: "Optional[Callable[[str], None]]" = None,
     before_remove: "Optional[Callable[[str], None]]" = None,
     dirty_proof: "Optional[Callable[[], str]]" = None,
+    lane: "Optional[LaneFiles]" = None,
 ) -> GuardResult:
     """Remove only on evidence measured under the held slot; ``dry_run`` removes nothing.
 
@@ -285,12 +311,10 @@ def guarded_remove(
     so a hook that drops a lock can never unlock a tree the guard keeps.  The
     removal decision is persisted to the state-mutation ledger before
     ``git worktree remove``; if that write does not land, nothing is removed.
-    *dirty_proof* is only passed by a caller that has written and verified a
-    salvage (the sweep's ``--include-dirty``): it re-proves that state on every
-    evidence sample, including the one under the repository lock and also when
-    the ordinary status is clean (ignored files are archived too, and status
-    does not list them), and any problem it returns refuses the removal with
-    ``salvage_unproven``.
+    *dirty_proof* re-proves a verified salvage on every evidence sample;
+    *lane* names the untracked and ignored lane files that are archived before
+    a removal without ``--force``, which is refused when the lane directories are
+    not empty just before it (see ``LaneFiles.remove``).
     """
     wt, root = Path(worktree_path), Path(repo_root)
     if not wt.exists():
@@ -308,7 +332,7 @@ def guarded_remove(
         try:
             return _assess(
                 wt, root, dispatch_id, expected_head, dry_run=dry_run,
-                pause_hook=pause_hook, before_remove=before_remove, dirty_proof=dirty_proof,
+                pause_hook=pause_hook, before_remove=before_remove, dirty_proof=dirty_proof, lane=lane,
             )
         finally:
             os.close(fd)
@@ -323,7 +347,7 @@ def guarded_remove(
         return refused
     try:
         return _assess(
-            wt, root, dispatch_id, expected_head, dry_run=dry_run,
+            wt, root, dispatch_id, expected_head, dry_run=dry_run, lane=lane,
             pause_hook=pause_hook, before_remove=before_remove, dirty_proof=dirty_proof,
         )
     finally:
