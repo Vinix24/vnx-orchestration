@@ -1,1 +1,0 @@
-- The codex hook adapter hands each guard the script of a `bash`/`sh`/`zsh`/`dash`/`ksh` `-c` argv list as well as the joined argv, so `["bash", "-lc", "claude -p ..."]` is refused like the string form, and a shell list with no script after `-c` is a deny (HB-10, OI-3388).
