@@ -65,6 +65,11 @@ python3 scripts/open_items_manager.py defer OI-XXX --reason "non-blocking for no
 python3 scripts/open_items_manager.py wontfix OI-XXX --reason "out of scope"
 ```
 
+A `gate:phantom_guard:<dispatch-id>` block whose work landed later in a merged PR of the same track is closed with
+`vnx objective resolve-finding <track> --finding gate:phantom_guard:<dispatch-id> --pr <N> --reason "<why>"`.
+It needs a `pr_merged` receipt with a `merge_sha`, merged after the block was linked; do not call `resolve_gate_finding` by hand.
+A dispatch that delivered no PR by design (a report-only run) is not covered by this command.
+
 ### 2.3 Create new item when needed
 
 Use this when worker output introduces a new risk not in current scope.

@@ -2932,6 +2932,138 @@
             "prog": "vnx objective reopen",
             "subcommands": {}
           },
+          "resolve-finding": {
+            "actions": [
+              {
+                "choices": null,
+                "class": "_HelpAction",
+                "const": null,
+                "default": "==SUPPRESS==",
+                "dest": "help",
+                "help": "show this help message and exit",
+                "metavar": null,
+                "nargs": 0,
+                "option_strings": [
+                  "-h",
+                  "--help"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": null,
+                "dest": "project_id",
+                "help": null,
+                "metavar": null,
+                "nargs": null,
+                "option_strings": [
+                  "--project-id"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": "",
+                "dest": "state_dir",
+                "help": null,
+                "metavar": null,
+                "nargs": null,
+                "option_strings": [
+                  "--state-dir"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreTrueAction",
+                "const": true,
+                "default": false,
+                "dest": "json",
+                "help": "emit JSON instead of a table",
+                "metavar": null,
+                "nargs": 0,
+                "option_strings": [
+                  "--json"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": null,
+                "dest": "track_id",
+                "help": null,
+                "metavar": null,
+                "nargs": null,
+                "option_strings": [],
+                "required": true,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": null,
+                "dest": "finding",
+                "help": "gate:phantom_guard:<dispatch-id>",
+                "metavar": null,
+                "nargs": null,
+                "option_strings": [
+                  "--finding"
+                ],
+                "required": true,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": null,
+                "dest": "pr",
+                "help": "number of the merged PR that delivered the work",
+                "metavar": null,
+                "nargs": null,
+                "option_strings": [
+                  "--pr"
+                ],
+                "required": true,
+                "type": "int"
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": "",
+                "dest": "reason",
+                "help": "REQUIRED, non-empty: why the finding is closed",
+                "metavar": null,
+                "nargs": null,
+                "option_strings": [
+                  "--reason"
+                ],
+                "required": false,
+                "type": null
+              }
+            ],
+            "aliases": [],
+            "description": null,
+            "handler": "cmd_objective_resolve_finding",
+            "path": [
+              "objective",
+              "resolve-finding"
+            ],
+            "prog": "vnx objective resolve-finding",
+            "subcommands": {}
+          },
           "set-autonomous-promotion": {
             "actions": [
               {

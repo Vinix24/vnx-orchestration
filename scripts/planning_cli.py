@@ -1534,6 +1534,28 @@ def cmd_objective_remove_dependency(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_objective_resolve_finding(args: argparse.Namespace) -> int:
+    """Close a phantom_guard blocks row on merged-PR evidence (t0 or operator; audited)."""
+    import gate_findings_bridge
+
+    try:
+        result = gate_findings_bridge.resolve_phantom_finding(
+            _resolve_state_dir(args.state_dir), track_id=args.track_id, project_id=args.project_id,
+            finding=args.finding, pr_number=args.pr, reason=args.reason,
+        )
+    except gate_findings_bridge.FindingRefused as exc:
+        line = " ".join(str(exc).split())
+        print(f"objective resolve-finding: {line}. No change made.", file=sys.stderr)
+        return 1
+    if result["warning"]:
+        print(f"objective resolve-finding: {result['warning']}", file=sys.stderr)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"resolved {result['finding']} on {result['track_id']}: {result['reason']}")
+    return 0
+
+
 def cmd_objective_unmark_delivery(args: argparse.Namespace) -> int:
     """Remove the delivery marker of PR(s) on a track (operator-gated; audited).
 
@@ -7074,6 +7096,22 @@ def _add_objective_remove_dependency_parser(
     p_remove_dep.set_defaults(func=cmd_objective_remove_dependency)
 
 
+def _add_objective_resolve_finding_parser(
+    obj_sub: Any, common: Callable[[Any], None],
+) -> None:
+    """`objective resolve-finding`: clear a phantom_guard block on a merged PR."""
+    p = obj_sub.add_parser(
+        "resolve-finding",
+        help="close a gate:phantom_guard:<dispatch-id> block, on a merged PR of the same track (audited)",
+    )
+    common(p)
+    p.add_argument("track_id")
+    p.add_argument("--finding", required=True, help="gate:phantom_guard:<dispatch-id>")
+    p.add_argument("--pr", required=True, type=int, help="number of the merged PR that delivered the work")
+    p.add_argument("--reason", default="", help="REQUIRED, non-empty: why the finding is closed")
+    p.set_defaults(func=cmd_objective_resolve_finding)
+
+
 def _add_objective_unmark_delivery_parser(
     obj_sub: Any, common: Callable[[Any], None],
 ) -> None:
@@ -7183,6 +7221,7 @@ def _add_objective_write_parsers(obj_sub: Any, common: Callable[[Any], None]) ->
     _add_objective_link_pr_parser(obj_sub, common)
     _add_objective_unlink_pr_parser(obj_sub, common)
     _add_objective_remove_dependency_parser(obj_sub, common)
+    _add_objective_resolve_finding_parser(obj_sub, common)
     _add_objective_unmark_delivery_parser(obj_sub, common)
     _add_objective_reopen_parser(obj_sub, common)
     _add_objective_set_autonomous_promotion_parser(obj_sub, common)
