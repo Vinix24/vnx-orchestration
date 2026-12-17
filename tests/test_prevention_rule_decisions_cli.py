@@ -179,7 +179,8 @@ def test_an_unreadable_record_or_queue_is_exit_1(env):
 
 
 # Plugin for the inner pytest run below: a writer that creates the fixture's state dir from outside
-# the fixture, either late through the previous test's path or at once through the published env.
+# the fixture, either late through the previous test's path (and under the current tmp_path, where a
+# reused name would put that path) or at once through the published env.
 _FOREIGN_WRITER = '''
 import os
 import sys
@@ -188,12 +189,12 @@ from pathlib import Path
 import pytest
 
 seen = []
-reused = 0
+injected = 0
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_fixture_setup(fixturedef, request):
-    global reused
+    global injected
     if fixturedef.argname != "env":
         yield
         return
@@ -202,8 +203,10 @@ def pytest_fixture_setup(fixturedef, request):
     with pytest.MonkeyPatch.context() as mp:
         if mode == "captured" and seen:
             prev_tmp, prev_state = seen[-1]
-            reused += prev_tmp == tmp
             prev_state.mkdir(parents=True, exist_ok=True)
+            # pytest may or may not hand out the previous name again: build the collision here.
+            (tmp / prev_state.relative_to(prev_tmp)).mkdir(parents=True, exist_ok=True)
+            injected += 1
         if mode == "live":
             engine = sys.modules["vnx_cli._engine"]
             real = engine.resolve_data_root
@@ -220,17 +223,18 @@ def pytest_fixture_setup(fixturedef, request):
 
 
 def pytest_sessionfinish(session):
-    Path(os.environ["FOREIGN_WRITER_REPORT"]).write_text(str(reused))
+    Path(os.environ["FOREIGN_WRITER_REPORT"]).write_text(str(injected))
 '''
 
 
 @pytest.mark.parametrize("mode", ["captured", "live"])
 def test_env_survives_a_foreign_writer_of_its_state_dir(tmp_path, mode):
-    """A writer holding the previous parameter's path, or resolving the env, does not break the fixture."""
+    """A writer holding the previous parameter's path (also as it lands under a reused tmp_path name),
+    or resolving the env, does not break the fixture."""
     (tmp_path / "foreign_writer.py").write_text(_FOREIGN_WRITER)
     child_env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "VNX_"))}
     child_env.update(PYTHONPATH=str(tmp_path), FOREIGN_WRITER_MODE=mode,
-                     FOREIGN_WRITER_REPORT=str(tmp_path / "reused"))
+                     FOREIGN_WRITER_REPORT=str(tmp_path / "injected"))
     target = f"{Path(__file__)}::test_approve_without_both_criteria_is_exit_2_and_writes_nothing"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", target, "-q", "-p", "foreign_writer", "-p", "no:cacheprovider",
@@ -240,5 +244,5 @@ def test_env_survives_a_foreign_writer_of_its_state_dir(tmp_path, mode):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "4 passed" in result.stdout
     if mode == "captured":
-        # The premise: with retention "failed" every later parameter got the same tmp_path again.
-        assert (tmp_path / "reused").read_text() == "3"
+        # Every parameter with a predecessor got its leftover, whatever tmp_path name pytest gave it.
+        assert (tmp_path / "injected").read_text() == "3"
