@@ -1547,6 +1547,9 @@ def cmd_objective_resolve_finding(args: argparse.Namespace) -> int:
         line = " ".join(str(exc).split())
         print(f"objective resolve-finding: {line}. No change made.", file=sys.stderr)
         return 1
+    except gate_findings_bridge.FindingUncommitted as exc:
+        print(f"objective resolve-finding: {' '.join(str(exc).split())}.", file=sys.stderr)
+        return 1
     if result["warning"]:
         print(f"objective resolve-finding: {result['warning']}", file=sys.stderr)
     if args.json:

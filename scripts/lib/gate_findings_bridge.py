@@ -223,6 +223,24 @@ class FindingRefused(ValueError):
     """A condition for clearing a phantom_guard finding does not hold; the message names it."""
 
 
+class FindingUncommitted(Exception):
+    """The closure's audit event is written but the closure did not commit."""
+
+
+def _audit_then_commit(conn: sqlite3.Connection, state_dir: str | Path, events: list) -> None:
+    if not events:
+        raise FindingRefused("the closure produced no audit event")
+    for spec in events:
+        try:
+            tracks._emit_track_event(state_dir, *spec)
+        except Exception as exc:
+            raise FindingRefused(f"audit event not written ({type(exc).__name__}: {exc})") from exc
+    try:
+        conn.commit()
+    except sqlite3.Error as exc:
+        raise FindingUncommitted(f"audit event track_oi_closed was written, but the closure did not commit ({type(exc).__name__}: {exc}); the finding is still open. Run the command again to complete it") from exc
+
+
 def _parse_time(value: object) -> Optional[datetime]:
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -273,7 +291,11 @@ def _merge_evidence(conn: sqlite3.Connection, state_dir: Path, track_id: str, pr
 
 def resolve_phantom_finding(state_dir: str | Path, *, track_id: str, project_id: str,
                             finding: str, pr_number: int, reason: str) -> dict:
-    """Close one open phantom_guard ``blocks`` row on merge evidence; raises FindingRefused and changes nothing otherwise."""
+    """Close one open phantom_guard ``blocks`` row on merge evidence; raises FindingRefused and changes nothing otherwise.
+
+    Order: the audit event is written inside the transaction, before the commit. If the commit then fails
+    (FindingUncommitted), the ledger holds an event for a closure that did not happen; a rerun writes a second event.
+    """
     if not (reason or "").strip():
         raise FindingRefused("--reason is required and must not be empty")
     if not re.fullmatch(r"gate:phantom_guard:[A-Za-z0-9][A-Za-z0-9._-]*", finding):
@@ -300,13 +322,12 @@ def resolve_phantom_finding(state_dir: str | Path, *, track_id: str, project_id:
         stored = f"PR #{pr_number} merged {sha[:9]}: {reason.strip()}"
         tracks.unlink_open_item(state_dir, track_id, project_id, finding, _LINK_TYPE,
                                 reason=stored, actor=actor, conn=conn, event_sink=events)
-        conn.commit()
+        _audit_then_commit(conn, state_dir, events)
     except (sqlite3.Error, RuntimeError, tracks.TrackNotFoundError) as exc:
         raise FindingRefused(f"store error ({type(exc).__name__}: {exc})") from exc
     finally:
         if conn is not None:
             conn.close()  # rolls back whatever was not committed
-    _emit_deferred(state_dir, events)
     return {"track_id": track_id, "project_id": project_id, "finding": finding,
             "actor": actor, "reason": stored, "warning": _refresh_status(state_dir, track_id, project_id)}
 

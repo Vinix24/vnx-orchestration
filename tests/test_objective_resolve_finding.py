@@ -137,3 +137,48 @@ def test_failed_status_refresh_is_visible(sd, monkeypatch, capsys):
     monkeypatch.setattr(track_reconciler, "reconcile_track", boom)
     assert _run(sd) == 0
     assert "track status was not refreshed (RuntimeError: reconciler down)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name,writer,message", [
+    ("_emit_track_event", lambda *_a: open("/"), "audit event not written (IsADirectoryError"),
+    ("unlink_open_item", lambda *_a, **_k: None, "produced no audit event"),
+])
+def test_no_audit_event_commits_nothing(sd, monkeypatch, capsys, name, writer, message):
+    track_reconciler.reconcile_track(sd, TRACK, PROJECT_A)
+    with monkeypatch.context() as broken:
+        broken.setattr(tracks, name, writer)
+        assert _run(sd) == 1
+    err = capsys.readouterr().err
+    assert message in err and "No change made." in err
+    assert _oi_rows(sd, TRACK, PROJECT_A)[0]["resolved_at"] is None
+    assert planning_cli._track_blocks_promotion(sd, PROJECT_A, "d-next", TRACK)
+    seen = _closed_events(monkeypatch)
+    assert _run(sd) == 0
+    assert _oi_rows(sd, TRACK, PROJECT_A)[0]["resolved_at"]
+    assert [e[0] for e in seen].count("track_oi_closed") == 1
+
+
+class _CommitFails(sqlite3.Connection):
+    def commit(self):
+        raise sqlite3.OperationalError("disk I/O error")
+
+
+def test_commit_failure_after_the_event_is_replayable(sd, monkeypatch, capsys):
+    seen, real = _closed_events(monkeypatch), sqlite3.connect
+    with monkeypatch.context() as broken:  # only the command's own mode=rw connection
+        broken.setattr(sqlite3, "connect", lambda db, *a, **k: real(
+            db, *a, **k, **({"factory": _CommitFails} if "mode=rw" in str(db) else {})))
+        assert _run(sd) == 1
+    err = capsys.readouterr().err
+    assert "track_oi_closed was written" in err and "again to complete" in err and "No change made" not in err
+    assert [e[0] for e in seen] == ["track_oi_closed"] and _oi_rows(sd, TRACK, PROJECT_A)[0]["resolved_at"] is None
+    assert _run(sd) == 0 and _oi_rows(sd, TRACK, PROJECT_A)[0]["resolved_at"]
+
+
+def test_event_is_written_before_the_commit(sd, monkeypatch):
+    seen = []
+    def spy(_sd, event_type, *_spec):
+        if event_type == "track_oi_closed":
+            seen.append(_oi_rows(sd, TRACK, PROJECT_A)[0]["resolved_at"])
+    monkeypatch.setattr(tracks, "_emit_track_event", spy)
+    assert _run(sd) == 0 and seen == [None]
