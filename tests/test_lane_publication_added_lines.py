@@ -149,14 +149,14 @@ def test_a_literal_on_a_later_line_of_the_value_refuses(value):
     assert "secret_assignment" in lp._hit_names(f"{NAME}={value}\n", None)
 
 
-@pytest.mark.parametrize("value", [
-    "str(\n", "str(]\n", 'str("open\nmore\n', "str(\n" + "a,\n" * 60 + ")\n",
-    "str(" + "a, " * 2000 + ")\n",
+@pytest.mark.parametrize("value,line", [
+    ("str(\n", 1), ("str(]\n", 1), ('str("open\nmore\n', 2), ("str(\n" + "a,\n" * 60 + ")\n", 50),
+    ("str(" + "a, " * 2000 + ")\n", 0),
 ], ids=["open_call", "mismatched", "open_string", "too_many_lines", "too_long"])
-def test_a_value_without_a_found_end_counts(value):
+def test_a_value_without_a_found_end_counts(value, line):
     text = f"{NAME}={value}"
     assert "secret_assignment" in lp._hit_names(text, None)
-    assert "secret_assignment" in lp._hit_names(text + "x\n", {text.count("\n")})
+    assert "secret_assignment" in lp._hit_names(text + "x\n", {line})
 
 
 @pytest.mark.parametrize("text", [

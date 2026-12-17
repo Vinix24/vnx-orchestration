@@ -70,7 +70,8 @@ _CODE_VALUE_RE = re.compile(
 )
 _QUOTED_SECRET_RE = re.compile(
     r"""["'`]\s*(?=[^"'`\n]*\d)(?=[^"'`\n]*[A-Za-z])[A-Za-z0-9+/=_.-]{16,}\s*["'`]""")
-# A value whose end is not found within these bounds counts as a hit and is never excused.
+# A value whose end is not found within these bounds is never excused. It counts when an added line
+# lies between the match start and these bounds after the value's start, not anywhere in the file.
 VALUE_MAX_LINES = 50
 VALUE_MAX_CHARS = 4000
 _OUTER_CLOSE_RE = re.compile(r"[,;:.)\]}|+]*(?:\s|$)")
@@ -487,6 +488,13 @@ def _value_end(text: str, start: int) -> "Optional[int]":
     return len(text) if dangling or not stack else None
 
 
+def _search_bound(text: str, breaks: "list[int]", start: int) -> int:
+    """The furthest point ``_value_end`` looks at from *start*, whatever made it give up."""
+    last = bisect_left(breaks, start) + VALUE_MAX_LINES
+    lines_end = breaks[last] + 1 if last < len(breaks) else len(text)
+    return min(lines_end, start + VALUE_MAX_CHARS, len(text))
+
+
 def _is_code_value(text: str, start: int, end: int) -> bool:
     code = _CODE_VALUE_RE.match(text, start)
     if not code or _QUOTED_SECRET_RE.search(text, start, end):
@@ -498,7 +506,8 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
     """Pattern names with a match that touches an added line (``None``: any match counts).
 
     The whole text is matched, so a block that spans old and new lines is still seen. A match that
-    is only the prefix of an assignment runs to the end of its value.
+    is only the prefix of an assignment runs to the end of its value. A value without a findable
+    end is never excused as code and runs to the line or character bound of that search.
     """
     if added is not None and not added:
         return []
@@ -509,8 +518,8 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
         if name in ("secret_assignment", "long_value") and match.lastindex == 1:
             end = _value_end(text, match.end())
             if end is None:
-                return True
-            if name == "secret_assignment" and _is_code_value(text, match.end(), end):
+                end = _search_bound(text, breaks, match.end())
+            elif name == "secret_assignment" and _is_code_value(text, match.end(), end):
                 return False
         if added is None:
             return True
