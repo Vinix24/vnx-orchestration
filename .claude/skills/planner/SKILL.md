@@ -23,12 +23,64 @@ Generate structured FEATURE_PLAN.md documents with PR-based breakdown for T0 orc
 - **Write quality gates that become trackable deliverables** (see Governance Model)
 
 ## Planning Process
+
+When planning a feature, load `skills/proportionality/SKILL.md` and apply its
+three questions. It is the sole source for the T1-T8 classes, their minimum
+mechanisms and the O1-O6 removal triggers; do not duplicate the rubric here.
+State the smallest version that delivers the whole user flow, with deliverable
+1 proving that flow end to end. For every deliverable, write its touched T1-T8
+classes and their minimum mechanisms, current users, acceptance evidence and
+smaller alternative. Include an explicit removal list per deliverable: an
+explained "None" counts; an omitted section does not. Keep this alongside the
+existing order, paths, task class and size limit.
+
+## Clarify before the PR split
+
+Proportionality names the minimum mechanism. Often an operator decision unlocks it, such as
+whether a migration is allowed. Ask for that decision before the PR split, so a builder never makes it.
+
+For each T1-T8 class a deliverable touches, write one closed question to the operator. The
+answer picks the minimum mechanism. Class ids come from `skills/proportionality/SKILL.md`.
+
+| Class | Question | What the answer decides |
+|---|---|---|
+| T1 | Can two runs or requests overlap here? May the claim be atomic in the database (migration allowed: yes or no)? | Database claim, or another idempotency key |
+| T2 | When one step of the state change fails, which state must access end in: open or closed? | The order of the transitions and the failure state |
+| T3 | May a message arrive twice, or must it arrive exactly once? | Retry alone, or retry plus deduplication |
+| T4 | Which of the named destinations may receive personal data? Is redaction enforced at the destination, or is the data never sent? | Allowed destinations and the place of enforcement |
+| T5 | Are there concurrent writers? Is an atomic write enough, or is a migration allowed? | Atomic file write, database constraint or serial writer |
+| T6 | When the job failed, does a reader see an error state or a retry state, distinct from empty? | The status values and what the reader shows |
+| T7 | What proves the user received the result: an automated end-to-end check or an operator check? | The acceptance evidence |
+| T8 | Which of the named output paths copy content out? Is the secret check on each path or at one shared exit? | The covered paths and the place of the check |
+| Security, permission or sandbox path | Who is the attacker, and which layer stops it: a text check, the OS sandbox, a database constraint or review? | The enforcing layer |
+
+The last question exists because #3461 and #3465 built a text guard on Bash redirects, lost
+four review rounds to new bypasses and went back to plan, while the OS sandbox was the right layer.
+
+Rules:
+
+- Every question is closed (yes or no, or one of named options) and carries the planner's advice.
+  Fill in the concrete options for the deliverable, such as the destinations for T4.
+- Only touched classes get a question. When none is touched, the plan says
+  `Clarify: none, no T1-T8 class touched` and moves on.
+- Ask through `vnx inbox ask --bron vraag`. Use as few points as possible: one point per
+  deliverable, never more than five open at once.
+- PR decomposition starts only after every question has an operator answer. No answer, or an
+  answer that picks none of the options, is not a decision.
+- Write every answer into the plan under the deliverable as a decision, with the answer quoted
+  and the inbox id.
+- The dispatch brief carries that decision word for word under a heading `## Decisions`.
+  A brief that touches a class without a decision is not ready to stage.
+
+## Planning steps
+
 1. **Analyze Requirements**: Break down into testable requirements
-2. **PR Decomposition**: Split into 300-450 line PRs with clear scope; above 450 split, bundle serially dependent changes on the same files into one PR
-3. **Skill Assignment**: Map appropriate @skill to each PR
-4. **Dependency Mapping**: Define PR execution order (must be acyclic)
-5. **Size Validation**: Verify all PRs within the 300-450 line constraint (hard cap 450, 300 on security paths)
-6. **Quality Gates**: Define verification criteria per PR using checklist format
+2. **Clarify**: Get the operator's decision per touched risk class (see "Clarify before the PR split")
+3. **PR Decomposition**: Split into 300-450 line PRs with clear scope; above 450 split, bundle serially dependent changes on the same files into one PR
+4. **Skill Assignment**: Map appropriate @skill to each PR
+5. **Dependency Mapping**: Define PR execution order (must be acyclic)
+6. **Size Validation**: Verify all PRs within the 300-450 line constraint (hard cap 450, 300 on security paths)
+7. **Quality Gates**: Define verification criteria per PR using checklist format
 
 ## Governance Model: Quality Gates as Deliverables
 
@@ -94,6 +146,16 @@ Track `<track_id>`
 - Criterion 1
 - Criterion 2
 
+### Proportionality
+[Touched classes and minimum mechanisms from skills/proportionality/SKILL.md,
+current users, acceptance evidence, and the smaller alternative]
+
+### Decisions
+[One line per touched class: the question, the operator's answer quoted, the inbox id; or "None, no T1-T8 class touched"]
+
+### Removal list
+[Candidates and dispositions, or "None" with the reason]
+
 ### Quality Gate
 `gate_pr1_descriptive_name`:
 - [ ] All tests pass
@@ -117,6 +179,7 @@ Track `<track_id>`
 7. **Gate name**: Use backtick format `` `gate_prX_descriptive_name` ``
 8. **Track line**: The first lines name the track as `` Track `<track_id>` `` (one track per plan)
 9. **Deliverable table**: one row per PR: `#` (short label such as `B1`), `id` (the `dlv-` id once the deliverable exists), the deliverable, `task_class`, the size limit, and `hangt af van` (labels or `dlv-` ids, comma-separated, `(soft)` after a soft one, `geen` for none). A paths column is optional. The PR title starts with its label and a colon (`B1: ...`): the parser maps a label to its deliverable by that prefix.
+10. **Decisions section**: `### Decisions` is required in every PR, between `### Proportionality` and `### Removal list`
 
 ### Deliverable Table Rules
 The table is the plan's order and scope, and what the door reads.
