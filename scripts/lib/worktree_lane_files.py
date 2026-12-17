@@ -73,6 +73,15 @@ def measure(wt: Path) -> dict[str, str] | None:
     return {**files, **_ignored(wt)}
 
 
+def _late_refusal(wt: Path) -> str:
+    """``""`` only when git lists nothing untracked or ignored (no exclude rules) in the lane directories."""
+    try:
+        names = _git_names(wt, ["ls-files", "-z", "--others", "--", *RECORD_IGNORED])
+    except LaneUnmeasurable as exc:
+        return f"lane files not measurable before the removal: {exc}"
+    return f"{os.fsdecode(names[0])} appeared after the archive" if names else ""
+
+
 def _in_unified_reports(data_root: Path, data: bytes) -> bool:
     for folder, _dirs, names in os.walk(data_root / "unified_reports"):
         for path in (Path(folder) / name for name in names):
@@ -136,7 +145,8 @@ class LaneFiles:
         return ""
 
     def remove(self, git_remove: Callable[[], "tuple[bool, str]"]) -> "tuple[bool, str]":
-        """Take the archived files out, run *git_remove*; put them back unless it succeeded."""
+        """Take the archived files out, run *git_remove* only if the lane directories then measure
+        empty; put the files back unless it succeeded."""
         taken: list[str] = []
         ok, detail = False, ""
         try:
@@ -145,7 +155,9 @@ class LaneFiles:
                     return False, f"{rel} changed after it was archived"
                 os.unlink(self.wt / rel)
                 taken.append(rel)
-            ok, detail = git_remove()
+            detail = _late_refusal(self.wt)  # last step before git: it deletes ignored files
+            if not detail:
+                ok, detail = git_remove()
         except OSError as exc:
             detail = f"{type(exc).__name__}: {exc}"
         finally:

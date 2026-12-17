@@ -276,7 +276,7 @@ def _remove_under_lock(
         before_remove("before_remove")
     if lane is None:
         ok, detail = _git(root, ["worktree", "remove", "--force", str(wt)])
-    else:  # never --force: a file that appeared after the archive makes git refuse
+    else:  # never --force; git still deletes ignored files, so lane.remove measures right before it
         ok, detail = lane.remove(lambda: _git(root, ["worktree", "remove", str(wt)]))
     if ok:
         return GuardResult(True, REASON_REMOVED)
@@ -313,7 +313,8 @@ def guarded_remove(
     ``git worktree remove``; if that write does not land, nothing is removed.
     *dirty_proof* re-proves a verified salvage on every evidence sample;
     *lane* names the untracked and ignored lane files that are archived before
-    a removal without ``--force``.
+    a removal without ``--force``, which is refused when the lane directories are
+    not empty just before it (see ``LaneFiles.remove``).
     """
     wt, root = Path(worktree_path), Path(repo_root)
     if not wt.exists():

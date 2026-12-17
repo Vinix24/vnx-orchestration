@@ -158,6 +158,45 @@ def test_an_ignored_lane_file_is_archived_or_the_tree_stays(fx, monkeypatch, cas
         assert entry["guard_reason"] == "lane_archive_conflict" and copy.read_bytes() == b"other\n"
 
 
+@pytest.mark.parametrize("case", ["lane-files", "empty-lane-set", "measurement-fails"])
+def test_the_last_measurement_before_git_remove_keeps_the_tree(fx, monkeypatch, case):
+    import worktree_lane_files as lane
+
+    wt = fx.worktree("x")
+    (wt.path / ".gitignore").write_text(".vnx/report/\n")
+    git(wt.path, "add", ".gitignore")
+    git(wt.path, "commit", "-q", "-m", "ignore lane reports")
+    stub(monkeypatch, [MERGED])
+    kept = {} if case == "empty-lane-set" else dict(LANE)
+    for rel, data in kept.items():
+        (wt.path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (wt.path / rel).write_bytes(data)
+    if case == "measurement-fails":
+        real = lane._git_names
+        last = ["ls-files", "-z", "--others", "--"]
+        monkeypatch.setattr(lane, "_git_names", lambda path, args: real(
+            path, ["ls-files", "--no-such-flag"] if args[:4] == last else args))
+        named = "not measurable before the removal"
+    else:
+        named = ".vnx/report/late.md appeared after the archive"
+        kept[".vnx/report/late.md"] = b"late\n"
+        under = guard._remove_under_lock
+        def late(before):
+            def hook(label):
+                before(label)
+                (wt.path / ".vnx/report").mkdir(parents=True, exist_ok=True)
+                (wt.path / ".vnx/report/late.md").write_bytes(b"late\n")
+            return hook
+        monkeypatch.setattr(guard, "_remove_under_lock", lambda w, r, b, l: under(w, r, late(b), l))
+    locks = lambda: [x for x in git(fx.repo, "worktree", "list", "--porcelain").splitlines() if x.startswith("locked")]
+    before = locks()
+    entry = run_main(fx)["candidates"][0]
+    assert entry["released"] is False and entry["guard_reason"] == "remove_failed", entry
+    assert named in json.dumps(entry), entry
+    assert {rel: (wt.path / rel).read_bytes() for rel in kept} == kept
+    assert before and locks() == before, "locked again"
+
+
 @pytest.mark.parametrize("previous, status", [(0, "fail"), (1, "ok"), (None, "ok"), ("corrupt", "fail")])
 def test_the_beacon_of_a_run_that_released_nothing(fx, monkeypatch, previous, status):
     fx.worktree("x")
