@@ -1,0 +1,1 @@
+- `scripts/cleanup_reviewed_worktrees.py` finds the pull request of a worktree by its HEAD commit as well as its branch name, archives leftover untracked and ignored `.vnx/report` and `.vnx/pr` files before removing the tree without `--force`, and writes the `worktree_cleanup` health beacon after each full `--apply` run.

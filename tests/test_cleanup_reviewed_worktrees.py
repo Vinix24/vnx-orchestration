@@ -1,7 +1,7 @@
 """Verdict logic of scripts/cleanup_reviewed_worktrees.py (OI-1629 B, W3-W6).
 
 Every test builds a real tmp git repo with a bare origin and a real locked worktree and runs the
-real functions; only ``run_gh_pr_list`` (the network call) is stubbed.
+real functions; only ``run_gh_pr_list`` and ``run_gh_commit_pulls`` (the network calls) are stubbed.
 """
 from __future__ import annotations
 
@@ -93,6 +93,7 @@ def fx(tmp_path, monkeypatch) -> Fixture:
     # tests lay the decision log out under a patched home the way a central install has it
     for key in ("VNX_DATA_DIR_EXPLICIT", "VNX_DATA_DIR", "VNX_DATA_HOME", "VNX_STATE_DIR"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(crw, "run_gh_commit_pulls", lambda slug, sha: "[]")
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)

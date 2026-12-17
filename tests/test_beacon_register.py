@@ -406,4 +406,5 @@ def test_real_scripts_tree_gives_the_nine_measured_writers() -> None:
         "ci_runs",
         "dream_liveness",
         "rework_attribution",
+        "worktree_cleanup",
     }
