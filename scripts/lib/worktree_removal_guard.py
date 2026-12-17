@@ -11,6 +11,7 @@ from __future__ import annotations
 import fcntl
 import logging
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from functools import partial
@@ -41,6 +42,7 @@ REASON_REMOVE_FAILED = "remove_failed"
 REASON_DECISION_UNRECORDED = "decision_unrecorded"
 
 _GATE_PREFIX = "gate-"
+_UNOWNED_AGE_KEY = "VNX_WORKTREE_UNOWNED_MIN_AGE_DAYS"
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,48 @@ def liveness_refusal(dispatch_id: str, root: Path) -> "tuple[str, str]":
         return REASON_LIVENESS_ALIVE, f"process group(s) {list(report.alive)} still alive"
     if report.unknown:
         return REASON_LIVENESS_UNKNOWN, f"process group(s) {list(report.unknown)} not measurable"
+    return "", ""
+
+
+def _branch_dispatch_id(wt: Path) -> "tuple[str, str]":
+    """``(id of branch dispatch/<id> or "", why the branch could not be read or "")``."""
+    ok, branch = _git(wt, ["rev-parse", "--abbrev-ref", "HEAD"])
+    if not ok or not branch.strip():
+        return "", f"branch: {branch}"
+    m = re.fullmatch(r"dispatch/([A-Za-z0-9][A-Za-z0-9_-]*)", branch.strip())
+    return (m.group(1) if m else ""), ""
+
+
+def _unowned_refusal(wt: Path) -> "tuple[str, str]":
+    """``("", "")`` only when a tree without a dispatch id is old and ``lsof`` finds no working
+    directory or open file inside it.
+
+    Limit: without root, ``lsof`` sees only processes of the current user."""
+    import config_registry
+    from worktree_inventory import age_days
+
+    raw = str(config_registry.get(_UNOWNED_AGE_KEY) or "").strip()
+    if not (raw.isascii() and raw.isdecimal()):
+        return "age_unmeasurable", f"{_UNOWNED_AGE_KEY}={raw!r} is not a whole number of days"
+    age = age_days(wt)
+    if age is None:
+        return "age_unmeasurable", f"age of {wt} is not measurable"
+    if age <= int(raw):
+        return "too_young", f"{age} day(s) old, a tree without a dispatch id must be older than {raw}"
+    try:
+        p = subprocess.run(
+            ["lsof", "-t", "+D", str(wt.resolve())], capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return REASON_LIVENESS_UNKNOWN, f"lsof not measurable: {type(exc).__name__}: {exc}"
+    if p.stdout.split():
+        return REASON_LIVENESS_ALIVE, f"process(es) {p.stdout.split()} use the tree"
+    if p.returncode == 1 and not p.stderr.strip():
+        return "", ""
+    return REASON_LIVENESS_UNKNOWN, f"lsof exit {p.returncode}: {p.stderr.strip()[:300]}"
+
+
+def _no_recheck() -> "tuple[str, str]":
     return "", ""
 
 
@@ -210,6 +254,7 @@ def _assess(
     before_remove: "Optional[Callable[[str], None]]" = None,
     dirty_proof: "Optional[Callable[[], str]]" = None,
     lane: "Optional[LaneFiles]" = None,
+    recheck: "Callable[[], tuple[str, str]]" = _no_recheck,
 ) -> GuardResult:
     """Judge and (unless dry_run) remove, while the caller holds the slot.
 
@@ -227,6 +272,8 @@ def _assess(
     if lane is not None:
         evidence = partial(_evidence, wt, lane.proof, REASON_DIRTY)
     reason, detail = liveness_refusal(dispatch_id, root)
+    if not reason:
+        reason, detail = recheck()
     if not reason:
         head, reason, detail = evidence()
     if not reason and head != expected_head:
@@ -257,6 +304,9 @@ def _assess(
         )
         if failure:
             return GuardResult(False, REASON_DECISION_UNRECORDED, failure, dry_run)
+        reason, detail = recheck()
+        if reason:
+            return GuardResult(False, reason, detail)
         return _remove_under_lock(wt, root, before_remove, lane)
 
 
@@ -283,6 +333,26 @@ def _remove_under_lock(
     return GuardResult(False, REASON_REMOVE_FAILED, detail)
 
 
+def _slotless(
+    wt: Path, kind: str, dry_run: bool, assess: "Callable[..., GuardResult]",
+) -> "tuple[str, Optional[GuardResult]]":
+    """A tree whose directory names no dispatch: ``(id from its branch, None)`` or a final result.
+
+    Only inventory kind ``other`` may use its branch id or go without one."""
+    from worktree_inventory import KIND_OTHER
+
+    if kind != KIND_OTHER:
+        return "", GuardResult(
+            False, REASON_SLOT_UNAVAILABLE, "no dispatch_id for the occupancy slot", dry_run,
+        )
+    dispatch_id, unreadable = _branch_dispatch_id(wt)
+    if unreadable:
+        return "", GuardResult(False, REASON_GIT_UNMEASURABLE, unreadable, dry_run)
+    if dispatch_id:
+        return dispatch_id, None
+    return "", assess(dispatch_id="", recheck=partial(_unowned_refusal, wt))
+
+
 def guarded_remove(
     worktree_path: Path,
     *,
@@ -294,6 +364,7 @@ def guarded_remove(
     before_remove: "Optional[Callable[[str], None]]" = None,
     dirty_proof: "Optional[Callable[[], str]]" = None,
     lane: "Optional[LaneFiles]" = None,
+    kind: str = "",
 ) -> GuardResult:
     """Remove only on evidence measured under the held slot; ``dry_run`` removes nothing.
 
@@ -314,7 +385,7 @@ def guarded_remove(
     *dirty_proof* re-proves a verified salvage on every evidence sample;
     *lane* names the untracked and ignored lane files that are archived before
     a removal without ``--force``, which is refused when the lane directories are
-    not empty just before it (see ``LaneFiles.remove``).
+    not empty just before it (see ``LaneFiles.remove``). *kind* is the inventory's kind.
     """
     wt, root = Path(worktree_path), Path(repo_root)
     if not wt.exists():
@@ -324,32 +395,29 @@ def guarded_remove(
             False, REASON_HEAD_MOVED,
             "no evaluated HEAD sha to bind the removal to", dry_run,
         )
-    gate = wt.name.startswith(_GATE_PREFIX) or gate_lifetime_lock_path(wt).exists()
-    if gate:
+    assess = partial(
+        _assess, wt, root, expected_head=expected_head, dry_run=dry_run, lane=lane,
+        pause_hook=pause_hook, before_remove=before_remove, dirty_proof=dirty_proof,
+    )
+    if wt.name.startswith(_GATE_PREFIX) or gate_lifetime_lock_path(wt).exists():
         fd, refused = _gate_seat(wt, dry_run)
         if refused is not None:
             return refused
         try:
-            return _assess(
-                wt, root, dispatch_id, expected_head, dry_run=dry_run,
-                pause_hook=pause_hook, before_remove=before_remove, dirty_proof=dirty_proof, lane=lane,
-            )
+            return assess(dispatch_id=dispatch_id)
         finally:
             os.close(fd)
             if not wt.exists():
                 _release_lifetime_lock(wt)  # drops the sidecar once the tree is gone
     if not dispatch_id:
-        return GuardResult(
-            False, REASON_SLOT_UNAVAILABLE, "no dispatch_id for the occupancy slot", dry_run,
-        )
+        dispatch_id, final = _slotless(wt, kind, dry_run, assess)
+        if final is not None:
+            return final
     fh, refused = _dispatch_slot(dispatch_id, wt, root, dry_run)
     if refused is not None:
         return refused
     try:
-        return _assess(
-            wt, root, dispatch_id, expected_head, dry_run=dry_run, lane=lane,
-            pause_hook=pause_hook, before_remove=before_remove, dirty_proof=dirty_proof,
-        )
+        return assess(dispatch_id=dispatch_id)
     finally:
         import dispatch_worktree_isolation as dwi
 
