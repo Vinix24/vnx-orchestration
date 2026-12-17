@@ -631,6 +631,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     # metadata only (§2.1 of the plan doc). No read-site consults these; registering them does not
     # change any gate/enforcement decision. VNX_EVIDENCE_BOUND_GATE and VNX_PLAN_GATE_ENFORCE
     # already existed before this PR (backfilled with subsystem/status in PR-1) and are NOT re-added.
+    "VNX_WORKTREE_UNOWNED_MIN_AGE_DAYS": _e(
+        "VNX_WORKTREE_UNOWNED_MIN_AGE_DAYS", "string", "3", "gate",
+        "A worktree without a dispatch id may only be removed by the worktree sweep "
+        "when it is older than this many whole days (and lsof finds nobody inside). "
+        "A value that is not a whole number keeps the tree.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_GOVERNANCE_ENFORCED": _e(
         "VNX_GOVERNANCE_ENFORCED", "bool", "0", "gate",
         "Governance-enforcement-stack master switch (display metadata only; no read-site "

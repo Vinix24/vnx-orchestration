@@ -701,6 +701,7 @@ def remove_candidate(
             before_remove=before_remove,
             dirty_proof=dirty_proof,
             lane=LaneFiles(wt.path, lane_files) if lane_files is not None else None,
+            kind=wt.kind,
         )
     except _LocationRefused as exc:  # a tree outside the roots or the git list is kept
         return ReleaseResult(False, str(exc).split(":", 1)[0], str(exc), [])
