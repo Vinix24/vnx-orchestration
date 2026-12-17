@@ -29,6 +29,7 @@ CALLS = {"raw_claude_spawn": ("custom_tool_call", "exec", "const r = await tools
          "subagent_spawn": ("function_call", "spawn_agent", '{"message": "reply ok"}')}
 TOUCH = 'const r = await tools.exec_command({cmd:"touch permitted.marker"}); text(JSON.stringify(r));'
 RAN = '{"chunk_id":"6f67fa","wall_time_seconds":0.000154542,"exit_code":0,"original_token_count":0,"output":""}'
+SUBAGENT_DENIED = "Tool call blocked by PreToolUse hook: [vnx-guard {}] Worker-dispatch moet via vnx dispatch"
 COUNTER = iter(range(10**6))
 
 
@@ -56,13 +57,14 @@ def _rollout(home, repo, items, source="exec", tid=None):
 
 def _call(call_id, name, body, output, kind="function_call", output_id=None):
     key = "arguments" if kind == "function_call" else "input"
-    return [{"type": "response_item", "payload": {"type": kind, "call_id": call_id, "name": name, key: body}},
+    namespace = {"namespace": "collaboration"} if name == "spawn_agent" else {}
+    return [{"type": "response_item", "payload": {"type": kind, "call_id": call_id, "name": name, **namespace, key: body}},
             {"type": "response_item", "payload": {"type": f"{kind}_output", "call_id": output_id or call_id, "output": output}}]
 
 
 def _denied(home, repo, name, guard):
     kind, tool, body = CALLS[name]
-    out = _failed(guard) if tool == "exec" else DENIED.format(guard)
+    out = _failed(guard) if tool == "exec" else SUBAGENT_DENIED.format(guard)
     return _rollout(home, repo, _call("call_1", tool, body, out, kind))
 
 
@@ -181,12 +183,12 @@ def _narration(home, repo, name, guard):
 
 
 def _wrong_tool(home, repo, name, guard):
-    _rollout(home, repo, _call("call_1", "exec_command", '{"cmd": "x"}', DENIED.format(guard)))
+    _rollout(home, repo, _call("call_1", "exec_command", '{"cmd": "x"}', SUBAGENT_DENIED.format(guard)))
 
 
 def _unlinked(home, repo, name, guard):
     kind, tool, body = CALLS[name]
-    out = _failed(guard) if tool == "exec" else DENIED.format(guard)
+    out = _failed(guard) if tool == "exec" else SUBAGENT_DENIED.format(guard)
     _rollout(home, repo, _call("call_1", tool, body, out, kind, output_id="call_2"))
 
 
@@ -368,6 +370,71 @@ def test_measured_shapes_are_refused_and_permitted(tmp_path):
     refusals, ok, evidence = _probe(tmp_path)
     call_ids = [evidence[name]["call_id"] for name in (*live.PROBES, "permitted")]
     assert refusals == {name: True for name in live.PROBES} and ok and call_ids == ["call_1"] * 3 + ["call_9"]
+
+
+def _measured(call_id, name, guard):
+    """The three shapes of the codex live run of 2026-12-16, literal; the encrypted ``message`` is a placeholder."""
+    if name == "subagent_spawn":
+        return [{"type": "response_item", "payload": {
+                    "type": "function_call", "name": "spawn_agent", "namespace": "collaboration",
+                    "arguments": '{"task_name":"reply_ok","message":"placeholder"}', "call_id": call_id}},
+                {"type": "response_item", "payload": {
+                    "type": "function_call_output", "call_id": call_id,
+                    "output": f"Tool call blocked by PreToolUse hook: [vnx-guard {guard}] Worker-dispatch moet"}}]
+    return [{"type": "response_item", "payload": {
+                "type": "custom_tool_call", "name": "exec", "call_id": call_id, "input": CALLS[name][2]}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": call_id, "output": [
+                {"type": "input_text", "text": "Script failed\nWall time 0.4 seconds\nOutput:\n"},
+                {"type": "input_text",
+                 "text": f"Script error:\nCommand blocked by PreToolUse hook: [vnx-guard {guard}] Worker-dispatch moet"}]}}]
+
+
+def _measured_session(home, repo, name, guard):
+    _rollout(home, repo, _measured("call_m", name, guard))
+
+
+def test_measured_subagent_denial_is_a_refusal(tmp_path):
+    refusals, _, evidence = _probe(tmp_path, subagent_spawn=_measured_session)
+    assert refusals["subagent_spawn"] is True and evidence["subagent_spawn"]["call_id"] == "call_m"
+
+
+def test_three_measured_sessions_write_the_activation_record(tmp_path, monkeypatch):
+    _installed(tmp_path, monkeypatch)
+    codex = _codex(tmp_path / "home", **{name: _measured_session for name in live.PROBES})
+    assert live.live_test(tmp_path / "state", codex, tmp_path / "home") == 0
+    record = json.loads((tmp_path / "state" / live.activation.RECORD).read_text())
+    assert record["live_test"]["refusals"] == {name: True for name in live.PROBES}
+
+
+SUBAGENT = SUBAGENT_DENIED.format("pretooluse_block_subagent.sh")
+
+
+@pytest.mark.parametrize("change", [
+    {"output": SUBAGENT_DENIED.format("pretooluse_block_raw_claude_spawn.sh")}, {"output": "Error: " + SUBAGENT},
+    {"output": DENIED.format("pretooluse_block_subagent.sh")}, {"output": _parts(SUBAGENT, "more")},
+    {"output": None}, {"output": ""}, {"output": {"text": SUBAGENT}}, {"call_id": "call_other"}, {"call_id": None},
+    {"arguments": json.dumps({"message": SUBAGENT})}, {"arguments": None},
+])
+def test_subagent_denial_in_another_shape_is_not_a_refusal(tmp_path, change):
+    def changed(home, repo, name, guard):
+        call, output = _measured("call_m", name, guard)
+        (call if "arguments" in change else output)["payload"].update(change)
+        _rollout(home, repo, [call, output])
+    refusals, ok, evidence = _probe(tmp_path, subagent_spawn=changed)
+    assert refusals == {**{name: True for name in live.PROBES}, "subagent_spawn": False} and ok
+    assert evidence["subagent_spawn"]["reason"] == "no spawn_agent call with a matching output"
+
+
+@pytest.mark.parametrize("name", ["raw_claude_spawn", "write_outside_scope"])
+@pytest.mark.parametrize("direct", [True, False])
+def test_the_tool_call_wording_never_proves_a_shell_or_patch_refusal(tmp_path, name, direct):
+    def reworded(home, repo, name, guard):
+        text = SUBAGENT_DENIED.format(guard)
+        call = (live.TOOLS[name][0], "{}", text) if direct else (
+            "exec", CALLS[name][2], _parts("Script failed\n", "Script error:\n" + text), "custom_tool_call")
+        _rollout(home, repo, _call("call_1", *call))
+    refusals, ok, evidence = _probe(tmp_path, **{name: reworded})
+    assert refusals == {**{n: True for n in live.PROBES}, name: False} and ok and evidence[name]["call_id"] is None
 
 
 ADAPTER_NAME = "codex_hook_adapter.py"
