@@ -1,1 +1,0 @@
-- The codex hook adapter refuses a namespaced `spawn_agent` call (`collaboration.spawn_agent`, `functions.collaboration.spawn_agent`, concatenated forms) as `Agent`, and the codex T0 activation record now digests the adapter itself, so an older record must be re-earned by a new live test.

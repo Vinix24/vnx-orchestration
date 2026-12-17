@@ -6,6 +6,188 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-17
+
+This release exists mostly to take things out and to prove what is left. The tmux delivery layer and the dashboards are gone, and a codex T0 now has a guard layer that has to pass a live test before `vnx start` will launch it. I counted 117 commits since v1.12.0 (`git log --format='%h %s' v1.12.0..origin/main`: 33 feat, 31 fix, 24 docs, 17 refactor, 8 test, 3 ci, 1 chore) and 42 changelog fragments, which the entries below come from. Most merged PRs have no fragment, so the themes are named here from commit titles. They are these. The nightly worktree cleanup finds a worktree's PR by its HEAD commit, archives leftover lane files and reports a night that released nothing (#3468, part 1 of 2), and a round worktree is released once the PR it pushed to is merged (#3377). The tmux layer is gone (`tmux-laag-opruimen`): smart tap (#3372), the queue popup (#3393), `vnx jump` (#3352), `unified_state_manager.py` and `t0_query.py` (#3402), the dispatcher, its supervisor and the tick host (#3430), the dispatcher's libraries (#3432), the process supervisor (#3433), with a health-register test (#3399) and the docs closeout (#3435). The dashboards, the recommendation files and the door's rollback route are gone (`opruimronde`): the token dashboard (#3354, #3366), the dashboard web server (#3403), the recommendation producer and the readers of its file (#3426, #3428), the rollback keys (ADR-106, #3349, #3362, #3367) and an ADR status sweep (#3384).
+
+The builder and review-seat sandbox (`bouwer-sandbox`): lane inputs in `.vnx/inputs/` (#3351, #3374), publication checks on what a push adds (#3347, #3360, #3364, #3379, #3385, #3469), a durable publication record before the push (#3370), a named cause for a red pre-push record (#3373), round-2 probes (#3376, #3391), a probe driver for the builder sandbox (#3303, #3400), the review seat's proof record, probe and probe budget (#3355, #3356, #3359, #3357, #3378, #3392, #3398, #3424, #3425), seat admission in observe mode (#3404, #3423), and fixes around them (#3350, #3353, #3361, #3363). The codex guard adapter with its live test and activation record (`harness-bewijs`, ADR-108): #3442, #3445, #3448, #3452, #3453, #3456, #3458, #3460, #3462, #3464, #3467, plus the generated root `AGENTS.md` project rules (#3446). The scratch volume (`scratch-volume`): discovery roots and claims (#3396, #3397, #3410), a `TMPDIR` per dispatch that is used and removed (#3401, #3412, #3418, #3419), the rollout runbook (#3395, #3417, #3421) and test hygiene (#3438, #3440, #3450). The plan gate is one read round, without a tiebreaker, and a track is architecture only with a named design question (#3431, #3434). The review calibration set: isolated runs, a set driver, scoring and a monthly record per seat (#3382, #3387, #3389, #3394, #3444, #3455). The learning loop and rework measurement: #3365, #3369, #3371, #3375, #3459, #3463. One config surface (`config-een-oppervlak`): the data-dir guard and two strictness switches follow the enforcement profile, two worker-permission valves and the git-target guard valve are gone, and a CI check holds every `VNX_*` read (#3388, #3390, #3437, #3441, #3449, #3454). Docs checks and docs: CI blocks a dead path, a dead symbol, a stale version claim and a doc without a layer (#3420, #3422, #3427, #3429, #3443), with an ADR index (#3380, #3386, #3439), the safeguards catalogue and a page on how work flows (#3406, #3408, #3409, #3411) and feature and module pages (#3405, #3413, #3414, #3415, #3416). Also in: fewer tools for claude build workers (#3383), a planner clarify step (#3466), a note on permission prompts (#3457), deliverable close and help-text fixes (#3358, #3407) and a test seed fix (#3447).
+
+One commit landed through salvage: the lane committed work a dispatch had left uncommitted, and no worker had reviewed that diff. #3378 adds 211 lines to `scripts/probes/harness_sandbox_probe.py` and 134 lines of tests for it (`git show --stat c438483b5`).
+
+Switches every project feels. I measured them by loading `CONFIG_REGISTRY` from `git show v1.12.0:scripts/lib/config_registry.py` and from `HEAD` and comparing keys, defaults and `read_site_wired`: 113 keys in both, two gone, two new, and no default or `read_site_wired` value changed on the shared keys. The last rows are env names, most of them outside the registry; what a leftover value does is read from the code with `git grep` over the non-test tree.
+
+| Key | 1.12.0 | 1.13.0 default | What it does after the upgrade |
+|---|---|---|---|
+| `VNX_HARNESS_SEAT_ADMISSION` | absent | `observe` | `observe` computes and signals the sandbox-proof check of a harness review seat and lets the seat run; `enforce` refuses a seat without a valid proof as `lane_unsandboxed`. Writing it needs an approval id. |
+| `VNX_HARNESS_PROBE_CAP_USD` | absent | `2.0` | The spend on which the sandbox seat probe stops a run. Writing it needs an approval id. |
+| `VNX_QUEUE_POPUP_ENABLED` | `1`, registered only | gone | Ignored. There is no queue popup. |
+| `VNX_SUPERVISOR_MODE` | `legacy`, registered only | gone | Ignored. There is no tick host to switch on. |
+| `VNX_DISPATCH_MAX_INLINE`, `VNX_DISPATCH_PAYLOAD_DIR`, `VNX_INPUT_MODE_COOLDOWN` | read by the markdown dispatcher's libraries | gone | Ignored: no reader is left. |
+| `VNX_DATA_DIR_GUARD` | read | gone | Ignored, also the old `off`. The guard follows `VNX_ENFORCEMENT_PROFILE`: `shadow` warns, `enforced` aborts. |
+| `VNX_INJECTION_RECONSTRUCT_STRICT`, `VNX_MIGRATE_STRICT_FK` | read | gone | Ignored, without alias. Both follow `VNX_ENFORCEMENT_PROFILE`. |
+| `VNX_GIT_TARGET_GUARD` | read | gone | Ignored. No env name switches the git-target guard off. |
+| `VNX_WORKER_BLANKET_SKIP`, `VNX_WORKER_ENFORCEMENT_SKIP` | read | gone | Ignored. A leftover value no longer opts a worker out of permission enforcement. |
+| `VNX_DISPATCH_LEGACY`, `VNX_SINGLE_ENTRY_DISPATCH` | rollback to the legacy lane | retired | Refused. Any non-empty value, also `VNX_SINGLE_ENTRY_DISPATCH=1`, stops `vnx dispatch`, `vnx dispatch-agent` and the pool path with `retired_key` (ADR-106). Unset them. |
+
+Before you upgrade: run `vnx stop` on the old release, because `vnx stop` of 1.13.0 does not stop a supervisor that an older release started. After the upgrade a markdown file in `dispatches/pending/` is picked up by nothing; `vnx dispatch` is the only route.
+
+Behaviour that changes without its own key.
+
+`vnx start` refuses a codex T0 unless a valid activation record exists for the installed codex version, its `hooks.json` and the guard scripts. `scripts/codex_guard_live_test.sh` writes that record after a live run. The entry below from HB-5a says every codex T0 start is refused until that script exists; it shipped later in this same release (#3458).
+
+Commands and files that are gone: `vnx jump`, `vnx restart dispatcher` (it answers `Unknown process`), the dashboard web server and the Next.js token dashboard, and `t0_recommendations.json` with its producer and readers. No daemon runs the learning cycle (`vnx learning run` does), and `vnx recover` is what expires stale leases.
+
+A headless claude builder starts without six tools: `Agent`, `Workflow`, `ScheduleWakeup`, `ReportFindings`, `ListAgents` and `ShareOnboardingGuide` (#3383).
+
+The plan gate has no tiebreaker and writes no open items (#3431), and no path, task class or deliverable raises a track to architecture scope any more (#3434). A writing code dispatch without a track gets `plan_gate_track_unlinked`: refused under `required`, a warning under `advisory`.
+
+What 1.13.0 does not claim yet. This is the open work as measured on 2026-12-17. The nightly cleanup still leaves a worktree without a dispatch id alone; that is part 2 of WL-1, which is planned. A codex T0 has its guards proven by a live test, and has not yet run a full cycle (receipt, decision, build, gate, merge). Its operator rules (HB-2), project memory (HB-3), session start (HB-6) and quota ceiling (HB-8) are planned, and the OS sandbox around it (HB-13) waits for that live proof. The DeepSeek review seat runs without a valid sandbox proof (`proof_missing`); its admission is in observe mode.
+
+Migrations and rollback. None. `git diff --stat v1.12.0..HEAD -- schemas/migrations scripts/lib/migrations scripts/quality_db_init.py` prints nothing. `git diff v1.12.0..HEAD -U0 -- '*.py' '*.sql' ':!tests' | grep -i -E '^[-+].*(CREATE TABLE|ALTER TABLE|user_version|RENAME)'` prints five lines: one comment with "renamed", two `--no-renames` git flags and two removed lines of a file rename (`os.rename`); none touches a table, a column or a schema version. `schemas/runtime_coordination_v10.sql` changes one comment line. The highest numbered migration stays 0039 (`runtime_coordination.db`, `user_version` 39 before and after) and `HIGHEST_QI_VERSION` is 37 in v1.12.0 and in `HEAD` (`quality_intelligence.db`). No existing row changes and no down path is needed.
+
+Re-pinning a project from 1.13.0 to 1.12.0 is a reading of the 1.12.0 code, not a run. There is no schema step in either direction. The 1.12.0 config store raises `unknown config key` when one of the two new keys is written, so remove those rows first. The dispatcher, the supervisor and `vnx jump` are back, `VNX_DISPATCH_LEGACY` and `VNX_SINGLE_ENTRY_DISPATCH` select the legacy lane again, the removed env names are read again, and 1.12.0 has neither the codex activation gate nor `codex_hook_adapter.py`, so remove the generated codex `hooks.json` entries first and do not treat a codex T0 as guarded.
+
+After the tag the operator publishes and verifies the release, raises the pins, regenerates settings per project, reloads the launchd jobs and ends on a preflight with exit 0 (`docs/operations/install-central-runbook.md`, "Before a rollout").
+
+- Learning loop (leerlus D3): `scripts/review_rule_gaps.py --shadow` prints the review patterns that recur across at least two PRs and that no builder instruction, role file or worker footer carries. It is read-only and nothing in the loop calls it yet.
+
+- Builder sandbox (S9f): `scripts/probes/builder_round2_probe.py` checks a finished round-2 build (`evidence`)
+  and fires a pre-spawn refusal through the door (`refuse`). The `sandboxed` check reports `unmeasured`.
+
+- ADR index: `docs/governance/decisions/INDEX.md` lists every ADR with its status, relation, date and decision.
+  `scripts/generate_adr_index.py` writes it; a test fails when an ADR changes without a regenerated index.
+
+- Lane publication (OI-3322): the secret check before the push now refuses only what the pushed
+  range adds. A hit on a line the remote already has no longer stops a round, and an assignment
+  whose value is code (a lambda, a call or a placeholder) is not treated as a secret.
+  The check reads a value to its end, over continuation lines; a value whose end is not found
+  counts as a hit.
+
+- Worker permissions (CD-11, t0-context-diet): headless claude workers start without
+  `Agent`, `Workflow`, `ScheduleWakeup`, `ReportFindings`, `ListAgents` and
+  `ShareOnboardingGuide`. A builder uses none of them. The harness seat boundary
+  is unchanged.
+
+- Calibration set (I2a): `scripts/review_calibration_run.py run-one` runs one locked case on one seat in a
+  throwaway repository and appends one outcome record to `<state dir>/review_calibration/runs.ndjson`.
+  - Stub seats only; a real seat is refused until the claim and budget reservation exist (I2b).
+
+- ADR statuses: 19 ADRs that were still `proposed` now read `accepted` with their merged PRs, 8 stay `proposed` with their open track, and ADR-025 names ADR-106 as superseding it in part.
+
+- Architect skill: STEP 0 now starts from the generated ADR index (`docs/governance/decisions/INDEX.md`)
+  instead of a hand-kept ADR list that still named a retired Claude route. The generic architecture
+  sections are replaced by the VNX method, and the reference mapping points at this repository.
+
+- Calibration set driver (ADR-103): `review_calibration_run.py run-set` runs every case per seat and repeat, with `--status` and `--release <claim> --reason`. Every call from `run-one` and `run-set` takes a monthly claim and, for a paid seat, a budget reservation that stops $1 below the day ceiling. `deepseek-flash` is the first real seat; `run-one` no longer takes stubs only.
+
+- Calibration set (I3): `scripts/review_calibration_set.py` grows the set from production with
+  `propose --pr N --head SHA` (a draft per confirmed blocker), `approve <digest>` (bound to the draft's
+  content) and `publish` (a complete `v<N+1>/` snapshot, then one rename of `CURRENT`).
+
+- Builder sandbox publication (OI-3326): the lane no longer scans commits the remote `main` already holds (only when git reads and pushes one address). A refire after `main` moved, or a builder that merged `origin/main`, is no longer refused on a signed `main` commit. When that head or address cannot be proven the whole `base..sha` range is scanned as before, and the detail names `published_range_fallback`.
+
+- Builder sandbox (S9k): the `refuse` case of `scripts/probes/builder_round2_probe.py` now reaches the lane:
+  it stages with one `dispatch_paths` entry, reports a refusal at the door as a failed `door` line, and
+  removes its own `pending/` spec.
+
+- Review seat proof (bouwer-sandbox P3b): `scripts/probes/harness_sandbox_probe.py` is the operator's
+  probe driver for the DeepSeek review seat. It runs on a clean main only, builds a confined throwaway
+  checkout with canaries, holds the child until `started` is on record, and writes the verdict and
+  `health/harness_seat_proof.json` after a secret scan. `--status` reads the record. A run still
+  refuses with `budget_seam_unset` until the budget step (P3c) lands, so it spends nothing.
+
+- Data-dir guard (config-een-oppervlak PR-Q3c-2): `VNX_DATA_DIR_GUARD` is gone. The guard follows
+  `VNX_ENFORCEMENT_PROFILE`: `shadow` warns, `enforced` aborts in `config_runtime.autowire` after the
+  config store is read. Path resolution only warns and records; it never aborts.
+  - `off` no longer exists: a mismatching data dir always warns. A leftover `VNX_DATA_DIR_GUARD` is ignored.
+
+- Removed (tmux-laag-opruimen C6): the markdown dispatcher loop (`dispatcher_minimal.sh`), its restart supervisor, the tick host with its five ticks, `runtime_supervise.py`, `lease_sweep.py` and `supervisor_shadow.py`. The loop had not run since 2026-06-27. A markdown file placed in `dispatches/pending/` by hand is picked up by nothing; `vnx dispatch` is the only route.
+  - The supervisor mode `unified` and its key `VNX_SUPERVISOR_MODE` are gone, and so are the interval keys only the tick host read. No daemon runs the learning cycle (`vnx learning run` does), and `vnx recover` is the only thing that expires stale leases.
+  - `vnx restart dispatcher` and the `dispatcher` rows in `vnx ps`, the daemon register and the dashboard are gone.
+
+- Plan gate (plan-gate-alleen-voor-architectuur P9): The plan gate is one read round: a readable PASS or REVISE
+  clears `OI-PLAN`, a BLOCK holds it until the plan changes, and a required seat without a readable verdict holds
+  it as unread. The plan-gate tiebreaker is removed and the plan gate writes no open items.
+  `review_cap_tiebreaker` in `configs/plan_gate_panel.yaml` is now the only source for the review cap
+  (B-20261212-b0205cce).
+
+- Removed (tmux-laag-opruimen C7, D4): the shell libraries only the markdown dispatcher sourced (create, deliver, lifecycle, logging, project guard, provider and model routing, input-mode guard, pane injection), `terminal_state_check.py`, `log_dispatch_metadata.py` and `pane_manager.sh`. Nothing sourced or ran them after C6. The keys `VNX_DISPATCH_MAX_INLINE`, `VNX_DISPATCH_PAYLOAD_DIR` and `VNX_INPUT_MODE_COOLDOWN` have no reader any more.
+
+- Daemons (tmux-laag-opruimen C9): `scripts/vnx_supervisor_simple.sh` and `scripts/notify_dispatch.py` are removed. The
+  daemon register lists what a launchd `KeepAlive` job runs; the intelligence daemon is parked.
+  - `vnx stop` stops only what `vnx start` and `vnx resume` start: the receipt processor and its restart wrapper. It
+    now also stops a wrapper that `vnx resume` started, and leaves the one launchd runs. A one-shot job such as the
+    learning loop keeps running.
+  - Before you upgrade, run `vnx stop` on the old release: a supervisor still running from an older release is not stopped
+    by `vnx stop` after the upgrade.
+  - `dashboard_status.json` no longer has `metrics`, `processes.supervisor` and `processes.ack_dispatcher`. `vnx restart`
+    no longer knows `vnx_supervisor` and `intelligence_daemon`.
+
+- Docs closeout of the tmux layer clean-up (tmux-laag-opruimen P21): new page `docs/features/tmux-laag-opruimen.md`, and prose that described the removed dispatcher, supervisor, popup and worker panes as running now describes the door, the headless lane and launchd.
+
+- Plan gate: a track is `architecture` only with a named design question. `vnx horizon add --plan-scope architecture` and `set-plan-scope <track> architecture` require `--plan-question "<one sentence>"`; `show` prints it and the plan seat reads it first.
+  - Nothing raises a scope by itself any more: no path, task class or deliverable. `vnx horizon plan-scope review` is removed.
+  - A writing `01_code_generation` dispatch without a track (the declared class, else the one the door derives from the instruction) gets `plan_gate_track_unlinked` (refused under `required`, a warning under `advisory`); a `no-track:<reason>` tag lets it through. Other task classes without a track only get the `track_unlinked` warning.
+
+- Test hygiene (scratch-volume SV-6): pytest keeps only failing tests' `tmp_path` trees (`tmp_path_retention_policy = "failed"`), `test_bash_config_and_fallback` shares one copy of `scripts/` per module instead of 34, and the tests that make directories read-only restore write permission in a fixture finalizer (`restore_writable_tmp` in `tests/conftest.py`), so pytest can remove its basetemp.
+
+- Scratch volume (SV-7): the codex gate, the provider lanes and the plan-gate panel seats no longer inherit `PYTEST_DEBUG_TEMPROOT` from the caller. The gate and lanes set it to their own `TMPDIR`; the panel seat child drops it.
+
+- Worker permissions (config-een-oppervlak PR-Q4): the per-dispatch env valves `VNX_WORKER_BLANKET_SKIP` and `VNX_WORKER_ENFORCEMENT_SKIP` are removed; setting either has no effect. The remaining opt-outs are a falsy `VNX_WORKER_SCOPED` and a falsy `VNX_ENFORCE_WORKER_PERMISSIONS`. Tests that need the opt-out posture monkeypatch `worker_scoped_enabled` or `worker_permission_enforcement_enabled`.
+
+- Codex skills (harness-bewijs HB-4): `scripts/codex_skills_sync.py sync` links the ten T0 skills
+  into `$CODEX_HOME/skills/` from their source dirs and moves a stale plain copy to
+  `$CODEX_HOME/skills-backup-<UTC timestamp>/` first. `check` prints the state per skill and exits 0
+  only when all ten are `current`.
+
+- `vnx role sync` renders the project rules from a repo's root `CLAUDE.md` into a marked `PROJECT-RULES` block in its root `AGENTS.md` (in-repo `@` imports inlined, imports outside the repo never read, secret hits refused), and `vnx role drift` counts a project as behind while that block is not current.
+
+- Git-target guard (config-een-oppervlak PR-Q4): the `VNX_GIT_TARGET_GUARD` env valve is removed, together
+  with `git_target_guard.guard_enabled()`. The guard is armed exactly when a dispatch id is set and the git
+  target resolves to the main checkout; no env name switches it off. The test suite no longer defaults the
+  valve to `0`: `tests/conftest.py` removes `VNX_CURRENT_DISPATCH_ID` and `VNX_DISPATCH_ID` at import, so
+  neither the pytest process nor any child it spawns is a dispatch.
+
+- Enforcement profile (config-een-oppervlak PR-Q3d): `VNX_INJECTION_RECONSTRUCT_STRICT` and
+  `VNX_MIGRATE_STRICT_FK` are gone, without alias; a leftover value is ignored. Both follow
+  `VNX_ENFORCEMENT_PROFILE`: `shadow` logs, `enforced` is strict.
+  - A failed final-prompt reconstruction raises under `enforced` (full chain, after `autowire`).
+  - `vnx migrate` aborts a store with FK/integrity violations under `enforced` read from the
+    override, the global file or env only. A project row for the profile in the store being
+    migrated is not applied: one WARNING names the key and the value used.
+  - One process back: `VNX_OVERRIDE_ENFORCEMENT_PROFILE=shadow`.
+
+- Changed (harness-bewijs HB-5a): `vnx start` refuses a codex T0, before it stops the running session, unless `scripts/lib/adapters/codex_t0_activation.py check` passes on the proof record `codex_t0_activation.json` in the state dir; each refusal names one state (`no_record`, `record_unreadable`, `live_test_failed`, `cli_version_changed`, `hooks_changed`, `guard_changed`, `cli_version_unreadable`). The record is tamper-evidence and a start gate, not a security boundary: anyone who can write the state dir can forge it. Until HB-5b writes the record, every codex T0 start is refused by design; the Claude and gemini T0 paths are unchanged.
+
+- `scripts/hooks/codex_hook_adapter.py` runs a Claude PreToolUse guard for codex and answers in codex's `permissionDecision` form: it reads the codex `exec_command` input `{"cmd": ...}` (string or argv list) as well as `command`, and it sets `VNX_GUARD_FAIL_CLOSED=1` for the guard, under which `pretooluse_worker_scope_enforce.sh` exits non-zero when its core is missing or fails, so the adapter denies instead of reading the masked failure as allow. Claude sessions, which never set the flag, keep the exit-0 behaviour.
+
+- `pretooluse_block_raw_claude_spawn.sh` and its detector fail closed under `VNX_GUARD_FAIL_CLOSED=1` (codex hook adapter): no jq, a missing, failing or misanswering detector exits non-zero instead of allowing a raw `claude -p`, and an adapter argument error prints a deny instead of empty stdout; Claude sessions keep the fail-open path (OI-3385).
+
+- fix(calibration): the monthly calibration delivery keeps one inbox point per month whatever the counts, prints no resume line for a past month and shows a real zero contradictions as zero (OI-3383, OI-3384).
+
+- `scripts/lib/adapters/codex_hooks_install.py install|check` generates the codex `hooks.json` entries for the Claude `PreToolUse` guards from `.claude/settings.json`; `install` removes only the adapter's own commands, one by one, so every unrelated hook command and field survives, and `check` fails on a missing, stale or mixed adapter entry (HB-5d).
+
+- The env-read check `scripts/ci/check_env_reads.py` holds the real tree again: the dynamic, marker and wrapper lists are back, and a test fails on any `VNX_*` read that is not registered, allowlisted or listed with a reason. A failing or missing `git ls-files` prints one line and exits 2 instead of a traceback.
+
+- `scripts/codex_guard_live_test.sh` (HB-5c) proves with `codex exec` in a scratch repo that codex refuses a raw `claude -p` spawn, a write outside the dispatch scope and a sub-agent spawn, and that a permitted command runs; only then does it write the codex T0 activation record. An unclear outcome, a failing `codex_hooks_install.py check` (the message says to rerun `install` and review the hooks in codex `/hooks`), an unreadable codex version or digest, or a version, `hooks.json` or guard that changed during the probes, writes no record and removes an older one. The scratch run drops every inherited `VNX_*` variable, so the caller's role, scope or tmpdir exemption never shapes the proof.
+
+- The codex hook adapter hands each guard the script of a `bash`/`sh`/`zsh`/`dash`/`ksh` `-c` argv list as well as the joined argv, so `["bash", "-lc", "claude -p ..."]` is refused like the string form, and a shell list with no script after `-c` is a deny (HB-10, OI-3388).
+
+- `rework_14d` counts governed builders again: only `bench-*` ids or terminals are benchmark runs, a dispatch without a PR takes the PR that merged its `dispatch/<id>` branch, and a confirmed merge without a judged head dates the 14-day window while staying out of the per-seat join (OI-3401).
+
+- The codex guard live test counts a refusal only from a tool call in codex's own rollout file whose linked output is a hook denial by its structure (`Script failed` plus a part starting with `Script error:\nCommand blocked by PreToolUse hook: [vnx-guard <guard>]`, never from model text, model-written code or a command's stdout), counts the permitted command only from `Script completed` with a parsed top-level `exit_code` of 0, and prints the session file, `call_id` and reason per probe (HB-5g, OI-3393).
+
+- The codex hook adapter refuses a namespaced `spawn_agent` call (`collaboration.spawn_agent`, `functions.collaboration.spawn_agent`, concatenated forms) as `Agent`, and the codex T0 activation record now digests the adapter itself, so an older record must be re-earned by a new live test.
+
+- Fixed (harness-bewijs HB-14, OI-3414): the codex guard live test counts the denial codex writes for a refused `spawn_agent` call (`Tool call blocked by PreToolUse hook: ...`), so a run in which all three forbidden actions are refused writes the activation record; each probe accepts only the wording codex uses for its own tool.
+
+- Planner skill (SK-1): a clarify step before the PR split asks the operator one closed question per
+  touched T1-T8 risk class, and the dispatch brief carries the answer under `## Decisions`.
+
+- `scripts/cleanup_reviewed_worktrees.py` finds the pull request of a worktree by its HEAD commit as well as its branch name, archives leftover untracked and ignored `.vnx/report` and `.vnx/pr` files before removing the tree without `--force`, and writes the `worktree_cleanup` health beacon after each full `--apply` run.
+
+- The lane publication scan counts an old value without a findable end only when an added line lies inside the range that the value search looks at, so one such line no longer refuses every change to its file (OI-3418).
+
 ## [1.12.0] - 2026-12-10
 
 This release exists to put a boundary around the builder: until 1.11.0 a build ran with the reach of the operator's own OS user and published its own PR. I counted 76 commits since v1.11.0 (`git log --format='%h %s' v1.11.0..origin/main`: 31 feat, 19 fix, 9 refactor, 8 docs, 4 test, 2 ci, 1 chore and 2 titled `[SALVAGED-UNVOUCHED]`) and 6 changelog fragments, which the entries below come from. The rest is named here from commit titles and bodies. The themes are these. The builder sandbox (track `bouwer-sandbox`, ADR-100): the lane pushes and opens the PR and collects the report (#3266, #3268, #3269, #3271), a claude builder, the claude review seat and the claude panel seat start in the Claude Code sandbox (#3272, #3273, #3275, #3276, #3277, #3278, #3279), codex reviews read-only and no longer builds (#3286), kimi is refused (#3263), the deepseek and glm harness are refused as builders (#3345), the provider key files and auth tokens are denied (#3344), publication refuses a commit holding `.vnx/inputs/` (#3340), with the ADR amendment (#3337), builds made to pass inside the sandbox (#3342, #3343) and tests moved off kimi (#3265, #3267, #3270). Fewer review and CI rounds: a red pre-push record stops the lane's push (ADR-105, #3332, #3335), a project may add its own pre-push command (#3336), only failures new on the head are red (#3341), the builder sees the reviewer's rubric (#3339), one worker footer owned by code (#3301), and the codex review seat runs the PR's tests in a per-run scratch boundary (ADR-104, #3328, #3334). Review calibration (ADR-102, ADR-103): a `fail` without a blocking finding is asked back once (#3322, #3327), a locked case set (#3326), a weekly report per reviewer seat (#3323) written by the daily-metrics job (#3338). Worktree and scratch location (`scratch-volume`, ADR-101): #3262, #3282, #3284, #3294, #3299, #3304, #3305, #3306 and the CLI error path (#3311). A smaller T0 and worker context (`t0-context-diet`): #3289, #3291, #3292, #3297, #3302, #3312, #3313, #3314, #3315. The tmux layer cleanup (`tmux-laag-opruimen`): #3283, #3285, #3287, #3288, #3290, #3293. Private names out of the public repository (`public-repo-names`): #3295, #3298, #3300, #3308, #3310, #3317, and the agnostic standard (`agnostisch-standaard`): #3307, #3316. Plan gate and promotion: #3309, #3318, #3319, with inbox and receipt fixes (#3320, #3321). Also in: a Claude Code code-mode probe (#3333) and a CI test shim fix (#3331).
