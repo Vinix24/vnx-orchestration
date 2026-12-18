@@ -1,4 +1,6 @@
-"""Untracked and ignored lane files (``.vnx/report``, ``.vnx/pr``): measure, archive, take out, put back."""
+"""What a removal must take out of a tree first: the untracked and ignored lane files
+(``.vnx/report``, ``.vnx/pr``; measure, archive, take out, put back) and the untracked internal
+symlinks elsewhere (measure, take out, put back; never archived, their target never touched)."""
 
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 from pre_push_check import RECORD_IGNORED  # noqa: E402
 
 import vnx_paths  # noqa: E402
+from worktree_inventory import is_internal_symlink  # noqa: E402
 
 
 def _read(path: Path) -> bytes:
@@ -58,14 +61,27 @@ def _ignored(wt: Path) -> dict[str, str]:
     return files
 
 
-def measure(wt: Path) -> dict[str, str] | None:
-    """``{path: sha256}`` of the untracked and ignored lane files when nothing else is changed;
+def _link_text(path: Path) -> str:
+    try:
+        return os.readlink(path)
+    except OSError as exc:
+        raise LaneUnmeasurable(f"{path}: {type(exc).__name__}: {exc}") from exc
+
+
+def measure(wt: Path, repo_root: Path) -> dict[str, str] | None:
+    """``{path: sha256}`` of the untracked and ignored lane files, plus ``{path: link text}`` of
+    the untracked internal symlinks outside the lane directories, when nothing else is changed;
     ``None`` for any other change. Raises ``LaneUnmeasurable`` when git or a read fails."""
     files: dict[str, str] = {}
     for record in _git_names(wt, ["status", "--porcelain", "-z", "--untracked-files=all"]):
         name = os.fsdecode(record[3:])
-        if not record.startswith(b"?? ") or os.path.dirname(name) not in RECORD_IGNORED:
+        if not record.startswith(b"?? "):
             return None
+        if os.path.dirname(name) not in RECORD_IGNORED:
+            if not is_internal_symlink(wt / name, repo_root):
+                return None
+            files[name] = _link_text(wt / name)
+            continue
         try:
             files[name] = _sha(_read(wt / name))
         except OSError:  # vnx-silent-except: a symlink or unreadable untracked entry is "other change", the tree is dirty
@@ -115,17 +131,20 @@ def _store(base: Path, rel: str, data: bytes) -> str:
 
 
 class LaneFiles:
-    """The lane files the evidence saw in one tree, by path and sha256."""
+    """What the evidence saw in one tree: lane files by sha256, internal symlinks by link text."""
 
-    def __init__(self, wt: Path, files: dict[str, str]) -> None:
-        self.wt, self.files, self._saved = Path(wt), dict(files), {}
+    def __init__(self, wt: Path, seen: dict[str, str], repo_root: Path) -> None:
+        self.wt, self.repo_root, self._seen, self._saved = Path(wt), Path(repo_root), dict(seen), {}
+        # measure() records files only inside the lane directories and links only outside them
+        self.files = {rel: v for rel, v in seen.items() if os.path.dirname(rel) in RECORD_IGNORED}
+        self.links = {rel: v for rel, v in seen.items() if rel not in self.files}
 
     def proof(self) -> str:
         try:
-            same = measure(self.wt) == self.files
+            same = measure(self.wt, self.repo_root) == self._seen
         except LaneUnmeasurable as exc:
             return f"lane files not measurable: {exc}"
-        return "" if same else "changes are no longer exactly the evaluated lane files"
+        return "" if same else "changes are no longer exactly the evaluated lane files and symlinks"
 
     def archive(self, repo_root: Path) -> str:
         """``""`` once every file is in the archive or in ``unified_reports``; else the named refusal."""
@@ -145,8 +164,8 @@ class LaneFiles:
         return ""
 
     def remove(self, git_remove: Callable[[], "tuple[bool, str]"]) -> "tuple[bool, str]":
-        """Take the archived files out, run *git_remove* only if the lane directories then measure
-        empty; put the files back unless it succeeded."""
+        """Take the archived files and the links out, run *git_remove* only if the lane directories
+        then measure empty; put them back unless it succeeded."""
         taken: list[str] = []
         ok, detail = False, ""
         try:
@@ -154,6 +173,11 @@ class LaneFiles:
                 if _read(self.wt / rel) != data:
                     return False, f"{rel} changed after it was archived"
                 os.unlink(self.wt / rel)
+                taken.append(rel)
+            for rel, text in self.links.items():
+                if os.readlink(self.wt / rel) != text:  # raises when it is no longer a link
+                    return False, f"{rel} changed after the evaluation"
+                os.unlink(self.wt / rel)  # the link itself, never its target
                 taken.append(rel)
             detail = _late_refusal(self.wt)  # last step before git: it deletes ignored files
             if not detail:
@@ -168,8 +192,12 @@ class LaneFiles:
     def _put_back(self, rel: str) -> str:
         try:
             (self.wt / rel).parent.mkdir(parents=True, exist_ok=True)
-            with open(self.wt / rel, "xb") as fh:
-                fh.write(self._saved[rel])
+            if rel in self.links:
+                os.symlink(self.links[rel], self.wt / rel)
+            else:
+                with open(self.wt / rel, "xb") as fh:
+                    fh.write(self._saved[rel])
         except OSError as exc:
-            return f"; {rel} not put back ({exc}), its bytes are in the archive or unified_reports"
+            kept = f"it pointed to {self.links[rel]}" if rel in self.links else "its bytes are in the archive or unified_reports"
+            return f"; {rel} not put back ({exc}), {kept}"
         return ""
