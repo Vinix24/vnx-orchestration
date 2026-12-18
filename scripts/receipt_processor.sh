@@ -42,6 +42,9 @@ RP_PYTHON="$(vnx_hook_python "$VNX_BASE")"
 source "$SCRIPTS_DIR/singleton_enforcer.sh"
 if [ "${_RP_LIB_MODE:-0}" != "1" ]; then
     enforce_singleton "receipt_processor.sh"
+    # A signal ends the process (OI-3424); the singleton's trap would resume it.
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
 fi
 
 # Configuration (can be overridden by environment variables)
@@ -408,7 +411,7 @@ _ppr_process_rate_limited() {
     for report in "$@"; do
         if [ "$processed_count" -ge "$RATE_LIMIT" ]; then
             log "INFO" "Rate limit reached ($RATE_LIMIT/min), pausing..."
-            sleep 60
+            sleep 60 & wait $!   # a signal ends the wait at once
             processed_count=0
         fi
         if process_single_report "$report"; then
@@ -616,15 +619,39 @@ _poll_new_reports() {
     done
 }
 
+# One find per directory selects the recently modified reports into
+# _MNR_RECENT[], so old reports cost no process each. -mmin -11 is a coarse
+# superset on BSD and GNU find; the caller applies the exact 600 s limit.
+_mnr_find_recent_reports() {
+    local dir record rc
+    _MNR_RECENT=()
+    for dir in "$UNIFIED_REPORTS" "$HEADLESS_REPORTS"; do
+        # Absent only when the parent can be searched; else find reports why.
+        [ ! -e "$dir" ] && [ -x "$(dirname "$dir")" ] && continue
+        rc=""
+        while IFS= read -r -d '' record; do
+            case "$record" in
+                rc=*) rc="${record#rc=}" ;;
+                *) _MNR_RECENT+=("$record") ;;
+            esac
+        done < <(find -H "$dir" -mindepth 1 -maxdepth 1 -name '*.md' ! -name '.*' -mmin -11 -print0 2>>"$PROCESSING_LOG"
+                 printf 'rc=%s\0' "$?")
+        [ "$rc" = "0" ] || log "ERROR" "Startup catchup: find failed for $dir (rc=${rc:-unknown}); recent reports there may be missed"
+    done
+}
+
 # Process any reports from the last 10 minutes created while the processor was down.
 _mnr_startup_catchup() {
     local catchup_count=0
-    local now
+    local now report mtime
     now=$(date +%s)
-    for report in "$UNIFIED_REPORTS"/*.md "$HEADLESS_REPORTS"/*.md; do
+    _mnr_find_recent_reports
+    for report in ${_MNR_RECENT[@]+"${_MNR_RECENT[@]}"}; do
         [ -f "$report" ] || continue
-        local mtime
-        mtime=$(stat -f%m "$report" 2>/dev/null || stat -c%Y "$report" 2>/dev/null || echo 0)
+        if ! mtime=$(stat -c %Y "$report" 2>/dev/null || stat -f %m "$report" 2>/dev/null); then
+            log "ERROR" "Startup catchup: cannot get modification time for $(basename "$report")"
+            continue
+        fi
         local age_secs=$(( now - mtime ))
         if [ "$age_secs" -le 600 ] && should_process_report "$report"; then
             log "INFO" "Startup catchup: processing $( basename "$report" ) (age: ${age_secs}s)"
@@ -721,6 +748,8 @@ monitor_new_reports() {
     log "INFO" "Starting MONITOR mode - only new reports will be processed"
     date '+%Y%m%d-%H%M%S' > "$LAST_PROCESSED"
     _rp_apply_bootstrap_protection
+    # Before the scan: the dead predecessor's heartbeat still reads as valid.
+    _write_processor_heartbeat 0
     _mnr_startup_catchup
     _retry_pending_receipts
     _poll_new_reports
@@ -728,18 +757,27 @@ monitor_new_reports() {
 
 # Cleanup on exit - gracefully stop child processes (fswatch, subshells) to prevent orphans.
 # pkill -P sends SIGTERM (graceful), not SIGKILL — children get a chance to clean up.
+_rp_remove_own_pid_file() {
+    local file="$1" owner=""
+    # An unreadable or empty file is not proof of ownership: it stays.
+    { read -r owner < "$file"; } 2>/dev/null
+    [ "$owner" = "$$" ] || return 0
+    rm -f "$file" "$file.fingerprint"
+}
+
+# Singleton lock files are never removed: the flock lives on the inode, and the
+# kernel releases it when the process ends.
 cleanup() {
+    trap '' INT TERM   # a second signal must not cut the cleanup short
     log "INFO" "Shutting down receipt processor (PID: $$)..."
     pkill -TERM -P $$ 2>/dev/null || true
     sleep 0.5
     release_receipt_lock  # Ensure lock is released
-    rm -f "$PID_FILE"
+    _rp_remove_own_pid_file "$PID_FILE"
     rm -f "$FLOOD_LOCKFILE"  # Clear flood lock on clean shutdown
     rm -f "$STATE_DIR/.append_stderr.$$"  # Leftover append-stderr capture (rp_append.sh)
-    # Clean up singleton lock (and legacy fswatch FIFO if it exists)
-    rm -f "$STATE_DIR/.fswatch_fifo.$$"
-    rm -rf "$VNX_LOCKS_DIR/receipt_processor.sh.lock"
-    rm -f "$VNX_PIDS_DIR/receipt_processor.sh.pid" "$VNX_PIDS_DIR/receipt_processor.sh.pid.fingerprint"
+    rm -f "$STATE_DIR/.fswatch_fifo.$$"  # Legacy fswatch FIFO
+    _rp_remove_own_pid_file "$VNX_PIDS_DIR/receipt_processor.sh.pid"
 }
 
 # _RP_LIB_MODE=1 allows sourcing this script to load function definitions only,
@@ -749,7 +787,9 @@ if [ "${_RP_LIB_MODE:-0}" = "1" ]; then
     return 0 2>/dev/null || exit 0
 fi
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 # Main execution
 log "INFO" "Receipt Processor v4 starting (PID: $$)"

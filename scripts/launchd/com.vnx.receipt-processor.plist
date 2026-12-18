@@ -55,6 +55,8 @@
     exits 78 with one stderr line naming project, pin and the directory
     searched; there is no silent fallback. Undo: revert the commit and run
     `bash scripts/launchd/reload_plist.sh com.vnx.receipt-processor`.
+
+    ExitTimeOut 30: the supervisor gives its child 10 s before SIGKILL, so launchd must allow it longer than that.
   -->
   <key>ProgramArguments</key>
   <array>
@@ -63,6 +65,8 @@
     <string>${VNX_PROJECT_ID}</string>
     <string>scripts/receipt_processor_supervisor.sh</string>
   </array>
+  <key>ExitTimeOut</key>
+  <integer>30</integer>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
