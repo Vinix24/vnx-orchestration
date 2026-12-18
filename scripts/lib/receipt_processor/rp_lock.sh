@@ -14,9 +14,13 @@ acquire_receipt_lock() {
         log "ERROR" "Receipt write lock acquisition failed after 5s (held by another process)"
         return 1
     fi
+    _RECEIPT_LOCK_OWNER=$$
 }
 
-# Release receipt write lock
+# Release receipt write lock. Only the process that took it: flock -u on an
+# inherited fd 9 would release the lock of the process that handed it down.
 release_receipt_lock() {
+    [ "${_RECEIPT_LOCK_OWNER:-}" = "$$" ] || return 0
     flock -u $RECEIPT_LOCK_FD 2>/dev/null || true
+    _RECEIPT_LOCK_OWNER=""
 }
