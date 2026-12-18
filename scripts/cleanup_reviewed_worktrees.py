@@ -79,7 +79,9 @@ Releasing under a proof can never discard work: every commit the worktree
 holds is already durably recorded elsewhere (in main's history, in a PR, or
 on a branch kept by the reject rule), and a tree with no uncommitted change
 (an untracked symlink that resolves inside the repo is not a change) has
-nothing beyond those commits to lose.
+nothing beyond those commits to lose. Such a link outside ``.vnx/report`` and
+``.vnx/pr`` is unlinked right before the removal (its target is never touched),
+put back when the removal fails, and named with its link text in the report.
 
 Dry-run by default — this script only ever WRITES when called with
 ``--apply``. Even then it only touches ``git worktree``/``git branch``
@@ -248,6 +250,8 @@ class ReleaseResult:
     errors: list[str] = field(default_factory=list)
     # True only when a local branch was actually deleted after the removal.
     branch_deleted: bool = False
+    # ``{path: link text}`` of the internal symlinks a successful removal took out.
+    removed_links: dict[str, str] = field(default_factory=dict)
 
 
 def discover_candidates(repo_root: Path) -> list[Candidate]:
@@ -613,7 +617,7 @@ def evaluate_candidate(
     from worktree_lane_files import LaneUnmeasurable, measure
 
     try:
-        lane = measure(wt.path)
+        lane = measure(wt.path, repo_root)
     except LaneUnmeasurable as exc:  # ignored lane files may exist unseen: keep the tree
         return Verdict(False, f"lane_unmeasurable: {exc}", evaluated_head=wt.head_sha)
     if wt.lock_reason is None:
@@ -658,7 +662,6 @@ def remove_candidate(
     lane_files: dict[str, str] | None = None,
 ) -> ReleaseResult:
     """Remove *wt* through the one guard and report the guard's verdict.
-
     This sweep hands the guard the tree, the dispatch id and the HEAD sha the
     evidence evaluated; the guard decides nothing less than liveness,
     occupancy and HEAD. The branch is deleted only after a removal that
@@ -681,6 +684,7 @@ def remove_candidate(
     if refusal:
         return ReleaseResult(False, refusal.split(":", 1)[0], refusal, [])
     unlocked = False
+    lane = LaneFiles(wt.path, lane_files, repo_root) if lane_files is not None else None
 
     def before_remove(label: str) -> None:
         nonlocal unlocked
@@ -700,7 +704,7 @@ def remove_candidate(
             dry_run=dry_run,
             before_remove=before_remove,
             dirty_proof=dirty_proof,
-            lane=LaneFiles(wt.path, lane_files) if lane_files is not None else None,
+            lane=lane,
             kind=wt.kind,
         )
     except _LocationRefused as exc:  # a tree outside the roots or the git list is kept
@@ -719,7 +723,7 @@ def remove_candidate(
             errors.append(f"branch delete failed (worktree already removed): {(branch_delete.stderr or '').strip()}")
         else:
             branch_deleted = True
-    return ReleaseResult(result.removed, result.reason, result.detail, errors, branch_deleted)
+    return ReleaseResult(result.removed, result.reason, result.detail, errors, branch_deleted, lane.links if lane and result.removed else {})
 
 
 def _non_negative_int(text: str) -> int:
@@ -928,6 +932,8 @@ class WorktreeReportEntry(TypedDict):
     salvage_dir: NotRequired[str]
     salvage_artifacts: NotRequired[list[str]]
     salvage_verified: NotRequired[bool]
+    # only when a removal took internal symlinks out
+    removed_links: NotRequired[dict[str, str]]
 
 
 def resolve_project_id(repo_root: Path) -> tuple[str, str | None]:
@@ -1057,7 +1063,7 @@ def main(argv: list[str] | None = None) -> int:
             action = ""
             if entry["safe_to_release"]:
                 if args.apply:
-                    action = " -> RELEASED" if entry["released"] else f" -> GUARD HIELD TEGEN ({entry['guard_reason']}): {entry['guard_detail'] or entry['errors']}"
+                    action = f" -> RELEASED{_links_note(entry.get('removed_links', {}))}" if entry["released"] else f" -> GUARD HIELD TEGEN ({entry['guard_reason']}): {entry['guard_detail'] or entry['errors']}"
                 else:
                     action = f" (dry-run, guard: {entry['guard_reason'] or 'niet bereikt'})"
             print(f"  [{verdict_label}] {entry['dispatch_id'] or entry['kind']} ({entry['branch']}): {entry['reason']}{action}")
@@ -1116,6 +1122,10 @@ def compress_event_archive(repo_root: Path) -> None:
             print(f"cleanup_reviewed_worktrees: divergent paar blijft staan: {entry.path} {entry.gz_path}", file=sys.stderr)
 
 
+def _links_note(links: dict[str, str]) -> str:
+    return "".join(f"; symlink verwijderd: {rel} -> {text}" for rel, text in links.items())
+
+
 def _report_entry(wt: Candidate, verdict: Verdict) -> WorktreeReportEntry:
     return {
         "dispatch_id": wt.dispatch_dir_id,
@@ -1147,6 +1157,8 @@ def _finish_removal(
     entry["guard_detail"] = result.detail
     entry["released"] = result.released
     entry["errors"] = list(result.errors)
+    if result.removed_links:
+        entry["removed_links"] = dict(result.removed_links)
     if not result.released:
         return
     failure = emit_teardown_event(
