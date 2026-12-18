@@ -21,6 +21,8 @@ from .deep_analyzer import DeepAnalyzer
 
 # Deferral marker for a restricted session skipped because the run's --deep-budget was used up.
 DEFER_BUDGET = "budget"
+# analyze_session outcomes that leave the session queued: a restricted one and a no-lane one.
+DEFERRED_STATUSES = ("restricted_deferred", "deferred")
 from .generator import DigestGenerator
 from . import intelligence_bridge
 
@@ -150,7 +152,7 @@ class ConversationAnalyzer:
             deep_result = self.deep.analyze_session(jsonl_path, metrics, flags,
                                                     origin=origin)
             suggestions = self._tag_suggestions(deep_result, metrics, origin)
-            if deep_result is None and self.deep.last_status == "restricted_deferred":
+            if deep_result is None and self.deep.last_status in DEFERRED_STATUSES:
                 deferred_reason = self.deep.last_defer_reason
         elif (not deep_allowed and self.deep.should_deep_analyze(metrics, flags)
               and self.deep.would_route_restricted(jsonl_path, metrics, flags, origin)):
@@ -415,6 +417,7 @@ class ConversationAnalyzer:
         stats.deep_open_sessions = self.deep.deep_open_sessions
         stats.deep_restricted_claude = self.deep.deep_restricted_claude
         stats.deep_restricted_deferred = self.deep.deep_restricted_deferred
+        stats.deep_no_lane_deferred = self.deep.deep_no_lane_deferred
 
     def _process_restricted_backlog(self, stats: RunStats, deep_remaining: int) -> int:
         """Spend the restricted Claude budget on stored sessions that still lack a deep result.
@@ -461,7 +464,7 @@ class ConversationAnalyzer:
                                                         origin=origin)
                 deep_remaining -= self.deep.restricted_claude_calls - calls_before
                 if not deep_result:
-                    if self.deep.last_status == "restricted_deferred":
+                    if self.deep.last_status in DEFERRED_STATUSES:
                         self._store_deferral(metrics.session_id, self.deep.last_defer_reason)
                     continue
                 suggestions = self._tag_suggestions(deep_result, metrics, origin)
@@ -573,6 +576,8 @@ class ConversationAnalyzer:
             print(f"Deep Switched Off: {stats.deep_disabled_skips} (provider_switched_off)")
         print(f"Deep Restricted:   {stats.deep_restricted_claude} on Claude, "
               f"{stats.deep_restricted_deferred} deferred")
+        if stats.deep_no_lane_deferred:
+            print(f"Deep Deferred:     {stats.deep_no_lane_deferred} (no_eligible_lane)")
         if stats.sessions_by_origin:
             by_origin = ", ".join(f"{cls} x{n}" for cls, n in sorted(stats.sessions_by_origin.items()))
             print(f"Sessions by origin: {by_origin}")

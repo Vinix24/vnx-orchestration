@@ -638,7 +638,10 @@ class TestDeepAnalyzerCounter:
             "count as an attempt"
         )
         assert analyzer.deep_failures == 0
-        assert analyzer.deep_config_skips == 1
+        # An unusable Ollama is no eligible lane: deferred to the next run (PR-4b).
+        assert analyzer.deep_no_lane_deferred == 1
+        assert analyzer.last_status == "deferred"
+        assert analyzer.last_defer_reason == "no_eligible_lane"
 
     def test_missing_deepseek_key_fail_closes_the_nightly_exit_code(self):
         """D4e: a night where deepseek-harness was selected but had no key is a
@@ -748,7 +751,7 @@ class TestDeepAnalyzerStrategy:
         assert DHM == "deepseek-flash"
 
     def test_ollama_only_strategy_still_works(self):
-        """LLM_STRATEGY=ollama-only (default) still dispatches correctly (no regression)."""
+        """LLM_STRATEGY=ollama-only still dispatches correctly (no regression)."""
         import conversation_analyzer.deep_analyzer as da_module
         from conversation_analyzer.deep_analyzer import LLMOutcome
 
@@ -769,6 +772,7 @@ class TestDeepAnalyzerStrategy:
                               return_value=LLMOutcome("ok", text='{"suggestions":[]}')) as mock_ollama, \
                  patch.object(DeepAnalyzer, '_try_claude_max') as mock_claude, \
                  patch.object(DeepAnalyzer, '_try_deepseek_harness') as mock_harness, \
+                 patch.object(DeepAnalyzer, '_probe_ollama', return_value=True), \
                  patch.object(da_module, 'llm_strategy', return_value='ollama-only'):
 
                 result = analyzer.analyze_session(jsonl_path, metrics, flags)
