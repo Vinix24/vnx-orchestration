@@ -200,6 +200,7 @@ jobs:
           name: impact-shadow
           path: ${{ runner.temp }}/impact-shadow/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
       # OI-1420: state how much of the tree the sweep skips, non-fatally.
@@ -219,6 +220,7 @@ jobs:
           name: profile-a-evidence
           path: ${{ runner.temp }}/profile-a-evidence/
           if-no-files-found: warn
+          retention-days: 30
           overwrite: true
 
   # The blocking guards of Profile A, in every mode (light included), next to
@@ -480,6 +482,7 @@ jobs:
           name: ${{ github.job }}
           path: ${{ runner.temp }}/profile-a-evidence/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   profile-a-shard-2:

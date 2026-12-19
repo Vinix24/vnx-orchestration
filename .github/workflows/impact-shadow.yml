@@ -49,4 +49,5 @@ jobs:
           name: impact-shadow-job
           path: ${{ runner.temp }}/impact-shadow-job/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true

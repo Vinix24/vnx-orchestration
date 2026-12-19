@@ -80,6 +80,7 @@ jobs:
           name: vnx-serial-truth-evidence
           path: ${{ runner.temp }}/serial-truth-evidence/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   xdist-shape:
@@ -199,6 +200,7 @@ jobs:
           name: vnx-xdist-truth-evidence
           path: ${{ runner.temp }}/xdist-truth-evidence/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   # The shard jobs of vnx-ci.yml (&profile-a-shard-steps), same scripts; no light gate.
@@ -277,6 +279,7 @@ jobs:
           name: vnx-shard-truth-evidence-${{ matrix.k }}
           path: ${{ runner.temp }}/xdist-truth-evidence/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   parity:
@@ -534,6 +537,7 @@ jobs:
           name: vnx-serial-truth-${{ github.job }}-verdict
           path: ${{ runner.temp }}/nightly-parity/verdict/
           if-no-files-found: warn
+          retention-days: 7
           overwrite: true
 
   shard-parity:

@@ -2,7 +2,7 @@
 
 The live shadow only has red runs from the day it started.  The backtest takes the completed
 ``VNX CI`` pull_request runs, downloads their ``profile-a-evidence`` artifact (JUnit XML plus
-manifest, kept 90 days), rebuilds the five inputs of the selection from git (candidate, base,
+manifest, kept 30 days, so the backtest reaches back 30 days at most), rebuilds the five inputs of the selection from git (candidate, base,
 paths, selector version, graph version), runs TODAY's selector over the old tree and writes one
 ``impact_ledger/1`` line per attempt to ``state/impact_backtest.ndjson``.  The live ledger stays
 CI evidence only.

@@ -119,3 +119,4 @@ jobs:
           name: red-on-base-verdict
           path: red_on_base.json
           if-no-files-found: warn
+          retention-days: 7
