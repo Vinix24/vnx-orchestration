@@ -8,7 +8,7 @@ list holds the shadow job (the shape before the job moved) or when the run is no
 at once), otherwise from the newest run of workflow ``Impact shadow`` on the same head sha whose job record has
 the same base_sha and candidate_sha as the shadow record (``shadow_run_id`` and ``shadow_run_attempt`` stamp the
 pair; ADR-098).  A shadow run that is not completed, or absent while the VNX CI run is under two hours old, writes no
-line: the attempt is reported as ``shadow_run_pending`` and collected again next time.  GitHub deletes artifacts after 90 days; the ledger
+line: the attempt is reported as ``shadow_run_pending`` and collected again next time.  GitHub deletes the ``impact-shadow`` and ``impact-shadow-job`` artifacts after 7 days, so a collect that does not run within 7 days loses that attempt; the ledger
 is the evidence, the artifact only the way in.  ``report`` is pure over the ledger
 lines: what counted, what did not (by name), the reduced share, the misses of the
 reduced attempts, the red runs and the wall clock.
