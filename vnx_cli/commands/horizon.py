@@ -180,7 +180,7 @@ def _cmd_drift(args: Any) -> int:
 
 def _cmd_closeout(args: Any) -> int:
     pc = _require_planning_cli()
-    _prep(args)
+    _prep_repo(args)
     return pc.cmd_objective_closeout(args)
 
 

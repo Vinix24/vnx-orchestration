@@ -1,0 +1,1 @@
+- planning: `vnx objective closeout <track>` now also checks the linked pull requests (all `MERGED`) and `VNX CI` on main for the last merge commit, via `gh`, with `--repo-root`; a clean track exits 0 (CG-1b).

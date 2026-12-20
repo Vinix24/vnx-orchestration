@@ -405,25 +405,39 @@ def _detect_gh(repo_root: Path, gh_binary: Optional[str] = None) -> str:
         return "absent"
 
 
-def _gh_pr_view(
-    pr_number: int, repo_root: Path, timeout: int = 15, gh_binary: Optional[str] = None
-) -> Optional[Dict[str, Any]]:
-    """Call ``gh pr view <n> --json state,mergedAt``. Returns dict or None on error."""
+def _gh_json(
+    args: List[str], repo_root: Path, timeout: int = 20, gh_binary: Optional[str] = None
+) -> Optional[Any]:
+    """Run ``gh <args>`` and return the parsed JSON, or None on any failure.
+
+    None means "could not be read" (gh absent, non-zero exit, timeout, bad JSON);
+    callers must not read it as an empty answer.
+    """
     gh = gh_binary or _resolve_gh_binary()
     if not gh:
         return None
     try:
         result = subprocess.run(
-            [gh, "pr", "view", str(pr_number), "--json", "state,mergedAt"],
+            [gh, *args],
             capture_output=True, text=True, timeout=timeout,
             cwd=str(repo_root),
         )
         if result.returncode != 0:
             return None
-        data = json.loads(result.stdout or "{}")
-        return data if isinstance(data, dict) else None
+        return json.loads(result.stdout)
     except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
         return None
+
+
+def _gh_pr_view(
+    pr_number: int, repo_root: Path, timeout: int = 15, gh_binary: Optional[str] = None,
+    fields: str = "state,mergedAt",
+) -> Optional[Dict[str, Any]]:
+    """Call ``gh pr view <n> --json <fields>``. Returns dict or None on error."""
+    data = _gh_json(
+        ["pr", "view", str(pr_number), "--json", fields], repo_root, timeout, gh_binary,
+    )
+    return data if isinstance(data, dict) else None
 
 
 def _is_merged(pr_data: Optional[Dict[str, Any]]) -> bool:
