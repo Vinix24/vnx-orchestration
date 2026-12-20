@@ -126,6 +126,32 @@ def test_locked_store_gives_env_value_one_stderr_line_exit_zero(tmp_path, capfd,
         locker.close()
 
 
+def test_locked_store_guard_process_prints_exactly_one_stderr_line_with_the_cause(tmp_path):
+    root = _project(tmp_path, "proj-a", {WARN: "250000"})
+    db = root / ".vnx-data" / "state" / "runtime_coordination.db"
+    locker = sqlite3.connect(db, isolation_level=None)
+    locker.execute("PRAGMA journal_mode=DELETE")
+    locker.execute("BEGIN EXCLUSIVE")
+    try:
+        proc = _guard(root, _transcript(tmp_path, 260_000))
+    finally:
+        locker.execute("ROLLBACK")
+        locker.close()
+    lines = proc.stderr.splitlines()
+    assert proc.returncode == 0
+    assert len(lines) == 1, proc.stderr
+    assert "database is locked" in lines[0] and "OperationalError" in lines[0]
+
+
+def test_registry_logger_is_left_clean_after_thresholds(tmp_path):
+    import logging
+    root = _project(tmp_path, "proj-a", {})
+    logger = logging.getLogger("config_registry")
+    before = (list(logger.filters), logger.level, logger.propagate)
+    budget.thresholds(root)
+    assert (list(logger.filters), logger.level, logger.propagate) == before
+
+
 def test_corrupt_store_gives_default_and_exit_zero(tmp_path):
     root = _project(tmp_path, "proj-a", {})
     (root / ".vnx-data" / "state" / "runtime_coordination.db").write_bytes(b"not a database" * 50)

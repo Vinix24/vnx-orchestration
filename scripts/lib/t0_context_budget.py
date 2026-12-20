@@ -56,7 +56,9 @@ the band. Values that break warn < force < hard give the defaults for all three,
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -295,15 +297,44 @@ def _threshold(key: str, project_root: Optional[Path], notes: List[str]) -> int:
     return value
 
 
+class _CollectWarnings(logging.Filter):
+    """Filter on the registry's logger: keeps each record's text and lets none through."""
+
+    def __init__(self, sink: List[str]):
+        super().__init__()
+        self.sink = sink
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        self.sink.append(record.getMessage().removeprefix("config_registry: "))
+        return False
+
+
+@contextlib.contextmanager
+def _registry_warnings_into(sink: List[str]) -> Iterator[None]:
+    """For the duration of the block the registry's own warnings go to ``sink`` instead of stderr,
+    so the guard says everything in one line. The filter is removed afterwards; no level changes."""
+    logger = logging.getLogger(config_registry.__name__)
+    flt = _CollectWarnings(sink)
+    logger.addFilter(flt)
+    try:
+        yield
+    finally:
+        logger.removeFilter(flt)
+
+
 def thresholds(project_root: Optional[Path] = None) -> Thresholds:
     """The three bands for the project at ``project_root`` (the session's project, not the folder
     this file lives in). Without a root only override, global, env and default apply. Configured
     values that break warn < force < hard are replaced, all three, by the registry defaults.
     Everything worth saying goes to stderr as ONE line per call."""
     notes: List[str] = []
-    th = Thresholds(warn=_threshold(WARN_KEY, project_root, notes),
-                    force=_threshold(FORCE_KEY, project_root, notes),
-                    hard=_threshold(HARD_KEY, project_root, notes))
+    causes: List[str] = []
+    with _registry_warnings_into(causes):
+        th = Thresholds(warn=_threshold(WARN_KEY, project_root, notes),
+                        force=_threshold(FORCE_KEY, project_root, notes),
+                        hard=_threshold(HARD_KEY, project_root, notes))
+    if causes:
+        notes.append("cause: " + ", ".join(dict.fromkeys(causes)))
     if not th.warn < th.force < th.hard:
         th = Thresholds(*(int(config_registry.CONFIG_REGISTRY[k].default)
                           for k in (WARN_KEY, FORCE_KEY, HARD_KEY)))
