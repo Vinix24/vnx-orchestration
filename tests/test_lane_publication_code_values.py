@@ -42,6 +42,10 @@ NO_HIT = [
     "f(" + kw("max_tokens", "4096 ") + ")\n",
     "f(a, " + kw("sort_keys", "True") + ", " + kw("indent", "2") + ")\n",
     "f(\n    " + kw("max_tokens", "4096") + "\n)\n",
+    "obj.method(a, " + kw("sort_keys", "True") + ")\n",
+    'f(a, b={"x": 1}, ' + kw("max_tokens", "4096") + ")\n",
+    "g()(a, " + kw("max_tokens", "4096") + ")\n",
+    "f(a,\n  b=1,\n  " + kw("max_tokens", "4096") + ",\n)\n",
 ]
 STILL_HIT = [
     "connect(" + kw("api_key", '"VNX_REG" "hunter2"') + ")\n",
@@ -63,6 +67,13 @@ STILL_HIT = [
     "    " + kw(KEY, "1234") + "\n",
     "connect(" + kw(PASS.lower(), "12345678") + ")\n",
     "f(" + kw("secret_" + "key", "True") + ")\n",
+    'credentials = { user="alice", ' + kw("api_key", '"CORRECT_HORSE"') + ", enabled=true }\n",
+    'd = {"user": 1, ' + kw("api_key", '"CORRECT_HORSE"') + "}\n",
+    "x = [a, " + kw("api_key", '"CORRECT_HORSE"') + "]\n",
+    "x = (a, " + kw("api_key", "1") + ")\n",
+    "x = {a, " + kw("api_key", "1") + "}\n",
+    "hosts = [a, b,\n" + kw(KEY, "1234") + "\n",
+    "a = b,\n" + kw(KEY, "1234") + "\n",
 ]
 
 

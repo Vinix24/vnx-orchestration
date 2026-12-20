@@ -500,13 +500,41 @@ def _search_bound(text: str, breaks: "list[int]", start: int) -> int:
     return min(lines_end, start + VALUE_MAX_CHARS, len(text))
 
 
+def _innermost_open_bracket(text: str, name_start: int) -> int:
+    """Index of the innermost bracket still unclosed before *name_start*, or -1.
+
+    Scans backwards over ``()``, ``[]`` and ``{}`` and skips quoted strings, at most
+    ``VALUE_MAX_CHARS`` back. Nothing found in that reach means -1.
+    """
+    floor = max(0, name_start - VALUE_MAX_CHARS)
+    closers: "list[str]" = []
+    i = name_start - 1
+    while i >= floor:
+        char = text[i]
+        if char in "\"'`":
+            i = text.rfind(char, floor, i)  # the quote that opened this string
+            if i < 0:
+                return -1
+        elif char in _BRACKETS.values():
+            closers.append(char)
+        elif char in _BRACKETS:
+            if not closers:
+                return i
+            if closers.pop() != _BRACKETS[char]:
+                return -1
+        i -= 1
+    return -1
+
+
 def _is_keyword_argument(text: str, name_start: int, value_start: int) -> bool:
-    """A literal is code only as a keyword argument: ``(`` or ``,`` before the name, and no password or secret name."""
+    """A literal is code only inside a real call: the innermost open bracket is ``(`` right after a callee."""
     if re.search("PASSWORD|SECRET", text[name_start:value_start], re.IGNORECASE):
         return False
-    # Blanks and newlines before the name are skipped, so an argument on its own line of a call counts.
-    before = text[max(0, name_start - 200):name_start].rstrip()
-    return before[-1:] in ("(", ",")
+    paren = _innermost_open_bracket(text, name_start)
+    if paren < 0 or text[paren] != "(":
+        return False
+    callee = text[max(0, paren - VALUE_MAX_CHARS):paren].rstrip(" \t")[-1:]
+    return bool(callee) and (callee.isalnum() or callee in "_)]")
 
 
 def _is_code_value(text: str, start: int, end: int, name_start: int) -> bool:
