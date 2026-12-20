@@ -178,6 +178,12 @@ def _cmd_drift(args: Any) -> int:
     return pc.cmd_objective_drift(args)
 
 
+def _cmd_closeout(args: Any) -> int:
+    pc = _require_planning_cli()
+    _prep(args)
+    return pc.cmd_objective_closeout(args)
+
+
 def _cmd_reconcile(args: Any) -> int:
     pc = _require_planning_cli()
     _prep_repo(args)
@@ -275,6 +281,7 @@ _VERB_DISPATCH: dict[str, Callable[[Any], int]] = {
     "queue": _cmd_queue,
     "sync": _cmd_sync,
     "drift": _cmd_drift,
+    "closeout": _cmd_closeout,
     "reconcile": _cmd_reconcile,
     "reconcile-review": _cmd_reconcile_review,
     "reconcile-streak": _cmd_reconcile_streak,

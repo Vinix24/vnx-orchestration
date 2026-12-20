@@ -7,6 +7,7 @@ Delegated from `bin/vnx`:
   vnx objective queue [--objective <track_id>] [--all] [--json]
   vnx objective sync [--apply] [--roadmap PATH] [--json]
   vnx objective drift [--json]
+  vnx objective closeout <track_id> [--json]   (read-only: is the track complete? exit 0|1|2|3)
   vnx objective add <track_id> <title> <goal> --plan-scope architecture|light [--plan-question "..."]
   vnx objective set-plan-scope <track_id> architecture|light --reason "..." [--plan-question "..."]
   vnx deliverable add --objective <track_id> --output-kind <kind> --title "..."
@@ -547,6 +548,29 @@ def cmd_objective_show(args: argparse.Namespace) -> int:
         print("  open items : (none)")
     print()
     return 0
+
+
+def cmd_objective_closeout(args: argparse.Namespace) -> int:
+    """`objective closeout`: read-only completeness checks (CG-1a: deliverables, open items)."""
+    import track_closeout
+
+    state_dir = _resolve_state_dir(args.state_dir)
+    try:
+        result = track_closeout.run_closeout(
+            state_dir, args.project_id, args.track_id,
+        )
+    except (track_closeout.CloseoutError, sqlite3.Error, OSError) as exc:
+        # The store could not be read: unmeasured, never "unknown track" and never a pass.
+        print(f"objective closeout: store unreadable, nothing measured: {exc}", file=sys.stderr)
+        return track_closeout.EXIT_UNMEASURED
+    if result["exit_code"] == track_closeout.EXIT_UNKNOWN_TRACK:
+        print(f"objective closeout: unknown track {args.track_id!r} (project {args.project_id!r})",
+              file=sys.stderr)
+    elif args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(track_closeout.render_text(result))
+    return result["exit_code"]
 
 
 def cmd_objective_sync(args: argparse.Namespace) -> int:
@@ -7275,6 +7299,14 @@ def _add_objective_show_sync_drift_parsers(obj_sub, _common) -> None:
     _common(p_show)
     p_show.add_argument("track_id")
     p_show.set_defaults(func=cmd_objective_show)
+
+    p_closeout = obj_sub.add_parser(
+        "closeout",
+        help="read-only: is the track complete? PR and CI checks come with CG-1b and stay unmeasured, so exit 2 at best (exit 0|1|2|3)",
+    )
+    _common(p_closeout)
+    p_closeout.add_argument("track_id")
+    p_closeout.set_defaults(func=cmd_objective_closeout)
 
     p_sync = obj_sub.add_parser(
         "sync",
