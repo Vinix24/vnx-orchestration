@@ -109,7 +109,7 @@ def _build_parser() -> argparse.ArgumentParser:
     show.add_argument("--json", action="store_true", help="machine-readable output")
     verdict = sub.add_parser("cap-verdict", help="the tiebreaker at the B3 cap: one outcome for a capped PR")
     verdict.add_argument("--pr", type=int, required=True, help="GitHub PR number")
-    verdict.add_argument("--for-dispatch", default="", help="the dispatch that carries out a verkleinen")
+    verdict.add_argument("--for-dispatch", default="", help="the dispatch that carries out a verkleinen; it must not have run yet (a receipt or a finished row refuses with exit 2 and names the free round id <id>-rN)")
     verdict.add_argument("--data-dir", default=None, help="the project's .vnx-data (default: this project's)")
     verdict.add_argument("--json", action="store_true", help="machine-readable output")
     compare = sub.add_parser("delta-compare", help="the shadow delta measured against the full round (deltareview DR-5)")

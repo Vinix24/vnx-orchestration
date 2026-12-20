@@ -270,8 +270,9 @@ def vnx_dispatch_agent(args) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
 
-    # Generate a dispatch ID
-    dispatch_id = f"D-{uuid.uuid4().hex[:8]}"
+    # An explicit --dispatch-id (OI-3197) is claimed below, once the project is known.
+    explicit_id = (getattr(args, "dispatch_id", None) or "").strip()
+    dispatch_id = explicit_id or f"D-{uuid.uuid4().hex[:8]}"
 
     try:
         from subprocess_dispatch import deliver_with_recovery  # type: ignore[import]
@@ -340,10 +341,40 @@ def vnx_dispatch_agent(args) -> int:
     # door accepts project_id and prefers it when the caller knows it.
     project_id = _engine.derive_project_id(project_dir)
 
+    claimed = None
+    if explicit_id:
+        try:
+            from dispatch_bridge import claim_dispatch_id  # type: ignore[import]
+            claimed = claim_dispatch_id(explicit_id, project_id)
+        except ValueError as exc:
+            print(f"Error: --dispatch-id: {exc}", file=sys.stderr)
+            return 1
+
     print(f"Dispatching to agent '{agent}' (dispatch_id={dispatch_id}, project_id={project_id}) ...")
 
     # Route through the single-entry door, the only lane (ADR-106).
-    success = deliver_via_door(
+    try:
+        success = _fire(deliver_via_door, deliver_with_recovery, agent, instruction, model, dispatch_id, provider,
+                        project_id, deadline_seconds, allow_headless, headless_reason, base_ref, work_ref, pr_id)
+    finally:
+        if claimed is not None:
+            from dispatch_bridge import release_unstaged_claim  # type: ignore[import]
+            release_unstaged_claim(claimed)
+
+    status = "done" if success else "failed"
+    print(f"dispatch_id : {dispatch_id}")
+    print(f"status      : {status}")
+
+    if not success:
+        _print_failure(dispatch_id, project_id)
+
+    return 0 if success else 1
+
+
+def _fire(deliver_via_door, deliver_with_recovery, agent, instruction, model, dispatch_id, provider,
+          project_id, deadline_seconds, allow_headless, headless_reason, base_ref, work_ref, pr_id) -> bool:
+    """Hand the dispatch to the door; True when it exited 0."""
+    return deliver_via_door(
         lambda: deliver_with_recovery(
             terminal_id=agent,
             instruction=instruction,
@@ -366,20 +397,16 @@ def vnx_dispatch_agent(args) -> int:
         pr_id=pr_id,
     )
 
-    status = "done" if success else "failed"
-    print(f"dispatch_id : {dispatch_id}")
-    print(f"status      : {status}")
 
-    if not success:
-        classified_reason = _read_classified_failure_reason(dispatch_id, project_id)
-        if classified_reason:
-            print(f"\nDispatch failed: {classified_reason}", file=sys.stderr)
-        else:
-            print(
-                "\nDispatch failed. A common cause is a missing or unauthenticated worker CLI. "
-                "Run `vnx doctor` to check worker CLIs,\nand see the dispatch log under "
-                ".vnx-data/ for the classified failure reason.",
-                file=sys.stderr,
-            )
-
-    return 0 if success else 1
+def _print_failure(dispatch_id: str, project_id: str) -> None:
+    """The classified reason a dispatch failed, or the generic hint."""
+    classified_reason = _read_classified_failure_reason(dispatch_id, project_id)
+    if classified_reason:
+        print(f"\nDispatch failed: {classified_reason}", file=sys.stderr)
+    else:
+        print(
+            "\nDispatch failed. A common cause is a missing or unauthenticated worker CLI. "
+            "Run `vnx doctor` to check worker CLIs,\nand see the dispatch log under "
+            ".vnx-data/ for the classified failure reason.",
+            file=sys.stderr,
+        )

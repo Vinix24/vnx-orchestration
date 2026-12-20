@@ -2557,6 +2557,22 @@ def _capped_prs_on_branch(state_dir: Path, branch: str, dispatch_id: str = "") -
     ]
 
 
+def _granted_round_note(state_dir: Path, caps) -> str:
+    """For each capped PR with an open granted round, the dispatch id that round belongs to (OI-3197)."""
+    import review_cap_verdicts
+    import review_rounds
+
+    review_gates = state_dir / "review_gates"
+    ledger = review_rounds.read_ledger(review_rounds.ledger_path(review_gates))
+    project_id = review_rounds.store_project_id(review_gates)
+    notes = []
+    for cap in caps:
+        grant = review_cap_verdicts.door_grant(state_dir, cap, since=ledger.since(project_id, cap.pr_number))
+        if grant is not None and review_rounds.consumed_by(grant, cap.rounds) is None:
+            notes.append(f"PR #{cap.pr_number} has a granted round open for dispatch id {grant.dispatch_id}: fire exactly that id")
+    return "; ".join(notes)
+
+
 def _base_delivery_id(dispatch_id: str) -> str:
     """``dlv-abc`` for ``dlv-abc-r3``: the id without its round suffix; "" when unknown."""
     import schema_manifest
@@ -2720,6 +2736,11 @@ def _check_b3_cap_verdict(spec: DispatchSpec, *, state_dir: Path) -> Optional[Co
     if not capped:
         return None
     text = "; ".join(review_rounds.cap_refusal_text(cap, where=f"work_ref {work_ref}") for cap in capped)
+    try:
+        granted = _granted_round_note(state_dir, capped)
+    except review_rounds.RoundLedgerError:
+        granted = ""  # the hint is optional: the refusal itself already stands
+    text = f"{text}. {granted}" if granted else text
     reason = (os.environ.get(B3_OVERRIDE_REASON_ENV) or "").strip()
     if reason:
         logger.warning("[dispatch_cli] AUDIT b3-cap-override-applied work_ref=%s reason=%s", work_ref, reason)

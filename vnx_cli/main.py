@@ -579,6 +579,17 @@ def _register_dispatch_agent_subparser(subparsers: argparse.Action) -> None:
         ),
     )
     dispatch_parser.add_argument(
+        "--dispatch-id",
+        default=None,
+        dest="dispatch_id",
+        metavar="ID",
+        help=(
+            "fire under this id instead of a minted one, e.g. the round id a B3 cap "
+            "verdict granted (<parent>-rN). Refused when the id already has a pending "
+            "bundle, a dispatch row or a receipt (default: a fresh id)"
+        ),
+    )
+    dispatch_parser.add_argument(
         "--pr-id",
         default=None,
         dest="pr_id",

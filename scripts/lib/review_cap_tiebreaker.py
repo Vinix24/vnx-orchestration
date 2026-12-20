@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import subprocess
 import uuid
 from dataclasses import dataclass, field
@@ -41,6 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
+import dispatch_id_use
 import gate_status  # K3-2b: the ONE execution-id minter and format check
 import plan_gate_panel as pgp
 import plan_gate_tiebreaker as pgt
@@ -327,6 +329,21 @@ def _ledger_view(state_dir: Path, pr_number: int) -> Tuple[Tuple[review_rounds.R
     return ledger.for_pr(project_id, pr_number), ledger.since(project_id, pr_number), project_id
 
 
+def _refuse_used_dispatch(state_dir: Path, for_dispatch: str) -> None:
+    """A round cannot go to a dispatch that already ran: name the next free round id (OI-3199)."""
+    project_id = rcv.store_project_id(state_dir)
+    try:
+        used = dispatch_id_use.use_of(state_dir, project_id, for_dispatch, terminal_rows_only=True)
+        free = dispatch_id_use.next_free_round_id(state_dir, project_id, for_dispatch) if used else ""
+    except (OSError, sqlite3.Error) as exc:
+        raise CapTiebreakerError(f"cannot tell whether dispatch {for_dispatch} already ran: {exc}") from exc
+    if used:
+        raise CapTiebreakerError(
+            f"dispatch {for_dispatch} already ran ({used}), so it cannot carry an extra round: "
+            f"use --for-dispatch {free}"
+        )
+
+
 def decide(
     state_dir: Path, pr_number: int, *, for_dispatch: str = "", diff_stat: Optional[DiffStatFn] = None,
     dispatcher: Optional[DispatcherFn] = None, config: Optional[Dict[str, Any]] = None,
@@ -362,6 +379,7 @@ def decide(
             "--for-dispatch <dispatch-id> is required: a verkleinen binds its one extra round to the dispatch "
             "that carries out the intervention"
         )
+    _refuse_used_dispatch(state_dir, for_dispatch)
     stat = (diff_stat or pr_diff_stat)(pr_number)
     answer, model = ask(
         build_instruction(pr_number, step, cap, stat), step.allowed,

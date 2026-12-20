@@ -555,6 +555,42 @@ def _require_staging_id(dispatch_id: str) -> str:
     return dispatch_id
 
 
+def claim_dispatch_id(dispatch_id: str, project_id: str) -> Path:
+    """Claim a caller-chosen dispatch id: the pending bundle dir, created exclusively (OI-3197).
+
+    ``mkdir`` without ``exist_ok`` is atomic, so of two overlapping calls exactly one gets the
+    dir; ``stage_spec_bundle`` then fills the SAME dir. Refused (ValueError) when the id is
+    unsafe, already pending, or already has a receipt or a dispatch row. Anything unreadable
+    refuses too. The dir is the one the door's staging gate reads, so no second mechanism exists.
+    """
+    import dispatch_id_use  # noqa: PLC0415
+
+    staging_id = _require_staging_id(dispatch_id)
+    root = _data_dir(project_id).resolve()
+    pending = root / "dispatches" / "pending"
+    pending.mkdir(parents=True, exist_ok=True)
+    bundle_dir = pending / staging_id
+    try:
+        bundle_dir.mkdir()
+    except FileExistsError:
+        raise ValueError(f"dispatch id {dispatch_id} already has a pending bundle ({bundle_dir}); it is claimed") from None
+    try:
+        used = dispatch_id_use.use_of(root / "state", project_id, dispatch_id)
+    except (OSError, sqlite3.Error) as exc:
+        release_unstaged_claim(bundle_dir)
+        raise ValueError(f"cannot tell whether dispatch id {dispatch_id} was used: {exc}") from exc
+    if used:
+        release_unstaged_claim(bundle_dir)
+        raise ValueError(f"dispatch id {dispatch_id} was already used ({used}); pick another id")
+    return bundle_dir
+
+
+def release_unstaged_claim(bundle_dir: Path) -> None:
+    """Remove a claimed bundle dir that never got its ``dispatch-spec.json`` (an interrupted stage)."""
+    if bundle_dir.is_dir() and not (bundle_dir / "dispatch-spec.json").exists():
+        shutil.rmtree(bundle_dir)
+
+
 _DOC_STYLE_KEY = "VNX_DOC_STYLE_FILE"
 _DOC_STYLE_HEADING = "## Writing style (VNX_DOC_STYLE_FILE)"
 _DOC_TASK_CLASSES = frozenset({"04_documentation", "06_design"})
@@ -1126,6 +1162,9 @@ def _main_stage(argv: list) -> int:
     parser.add_argument("--origin-pr", default=None, dest="origin_pr", type=int)
     parser.add_argument("--round-cause", default=None, dest="round_cause")
     parser.add_argument("--data-dir", default=None, dest="data_dir", type=Path)
+    parser.add_argument("--base-ref", default="origin/main", dest="base_ref")
+    parser.add_argument("--work-ref", default=None, dest="work_ref")
+    parser.add_argument("--pr-id", default=None, dest="pr_id")
     args = parser.parse_args(argv)
 
     # Same trust-boundary bounds check the legacy CLI applies (single source of truth:
@@ -1168,6 +1207,9 @@ def _main_stage(argv: list) -> int:
             origin_pr=args.origin_pr,
             round_cause=args.round_cause,
             data_dir=args.data_dir,
+            base_ref=args.base_ref,
+            work_ref=args.work_ref,
+            pr_id=args.pr_id,
         )
     except (ValueError, OSError, TenantUnresolved) as exc:
         print(f"[dispatch_bridge stage] REJECT [staging-error]: {exc}", file=sys.stderr)
