@@ -27,11 +27,19 @@ Unavailable, malformed, and non-finite balances refuse the spawn.
 
 Analyzer, digest, receipt-classifier and Ollama settings resolve through `config_runtime`:
 override > project (for project-scoped keys) > global > environment > default.
-The analyzer strategy remains `ollama-only`; its plist still selects `deepseek-harness`
+The analyzer strategy defaults to `auto`; its plist still selects `deepseek-harness`
 unless a stored global value or override wins. Registered values are read when used.
 The nightly scripts use the repository's `vnx config get --raw`; an unavailable command
-logs a warning and uses `ollama-only`, an empty digest recipient or classifier off.
+logs a warning and skips the analysis and the digest email (exit 1); for the receipt classifier it reads off.
 SMTP stays on port 587 with the recipient as username; the password stays in env/keychain.
+`auto` tries per session `claude-max` (while the backlog is within the cost brake of 50 sessions
+and claude has not proved unavailable earlier in the run), then `ollama` (one preflight per run:
+`VNX_OLLAMA_HOST` reachable within 2 s, `VNX_OLLAMA_MODEL` in `/api/tags`, the provider switch
+allows family `local`). `auto` never picks DeepSeek. `ollama-only` gets the same preflight. A
+session with no eligible lane is deferred (`deep_deferred_reason = no_eligible_lane`): not an
+attempt, not a failure, queued for the next run, one WARNING per run naming each lane and why it
+dropped out, exit 0. Stored no-lane deferrals count in the backlog of the cost brake, and each
+Claude call that replays a deferred session, open or restricted, is charged to `--deep-budget`.
 Ollama model defaults remain consumer-specific: analyzer `qwen2.5-coder:14b`, adapter/router
 `gemma3:27b`, classifier `llama3.1:8b`. A configured model applies to all consumers.
 

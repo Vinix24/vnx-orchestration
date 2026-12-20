@@ -1178,7 +1178,7 @@ EXEMPT: Dict[str, str] = {
         "reachability probe (GET /v1/models): no model call",
     "scripts/lib/adapters/ollama_adapter.py:OllamaAdapter.reachability":
         "reachability probe (GET /api/tags): no model call",
-    "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._probe_ollama":
+    "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._fetch_ollama_tags":
         "reachability probe (GET /api/tags): no model call",
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._fetch_deepseek_balance":
         "balance probe (GET /user/balance): no model call",
