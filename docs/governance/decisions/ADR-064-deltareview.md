@@ -172,3 +172,105 @@ Het verandert geen code en geen gedrag. Het bouwt de tien leveringen DR-1 tot en
 - **Negatief:** de schaduw kost een extra codex-run per medium-vervolgronde totdat 20 paren geteld zijn.
 - **Negatief:** de deltaruns vragen eerst DR-3 (request-record op elk pad). Tot dan is de ouderketen niet te reconstrueren en blijft de schakelaar op `full`.
 - **Open:** mechanisme 2 (reuse-sleutel met ouderketen) wacht op `stack_parents`. Een stapel van PR's erft dus niets.
+
+## Amendment 2026-12-20 (dispatch dlv-e24d0ac0180f, track `b3-cap-round-reachable`, OI-3438): a granted PASS past the B3 cap survives a merge of main
+
+This amendment is in English (operator decision 2026-11-19). The text above stays as it is (ADR-079 § 83). It lifts one rule of "Wat gelijk blijft" ("the door inherits nothing in phase 1 and 2") for one case, under one switch, and builds on `changekind` (eis 2), the carry fields (eis 4) and shadow first (eis 10). It invents no parallel classification.
+
+### Case
+
+Mission-control #1601 (20-12): the codex seat was granted one round past the B3 cap (ADR-041 § 3) and PASSed on head `ebedc70c`. Mission-control requires an up-to-date branch (`strict: true`). Updating the branch merged main into it and moved the head. Measured on v1.13.0:
+
+- `review_rounds.round_granted_past_cap` is true only on the head of the verdict that consumed the grant, so on the new head codex is refused `b3_cap`;
+- `review_seat_evaluation.on_head` needs `commit_sha == head`, so the PASS of the old head is no evidence on the new one;
+- `gate_reanchor_cli.DIFF_DERIVED_HASH_GATES` holds only `glm_gate` and `kimi_gate`, so `gate_reanchor` refuses codex and deepseek;
+- a second `verkleinen` on one PR is refused (ADR-041 § 3).
+
+Only `--override-b3` got the PR merged. The tree reviewed was the tree merged, minus a merge of main that the evidence cannot see.
+
+### Decision 1. The route: carry, decided by the door on tree facts (option a)
+
+**Chosen (a): automatic carry.** A head that differs from the granted PASS head only by a merge of main, with an identical PR diff and no touch of the seat's input set, carries the PASS of the codex seat and of the deepseek seat. The carry is the carried line of eis 4 and 5, `verdict_origin: carried`, never a fresh PASS.
+
+**Rejected (b): re-run only the seats whose input set main touched, or one named operator command.**
+- A codex re-run on the new head is a second round past the cap. ADR-041 § 3 allows one granted round and refuses a second `verkleinen`; (b) would need that second grant, or another `--override-b3`, for a diff the seat already approved.
+- A named operator command is the override with a different name: a manual step that asserts "main changed nothing that matters" without proof. In the case the door can prove from git trees, a human assertion is weaker evidence than the proof, and mission-control hits it on every `strict: true` update.
+- (b) stays as the fallback when (a) refuses: see decision 4.
+
+**Also rejected: add codex and deepseek to `DIFF_DERIVED_HASH_GATES`.** `gate_reanchor` relocates a recorded contract hash that is derived from the full diff. A codex or deepseek verdict is not a diff-hash record; reanchoring it would mint a PASS on a head with no proof about that head.
+
+### Decision 2. Proof per seat, with provenance, fail-closed
+
+The carry is decided per seat, from the source line: the fresh PASS line of that seat that is on a head of this PR (for codex: the line that holds `granted_by`; `consumed_by`). A carried line is never a source (no chains): every carry proves against the original fresh PASS head, so a second update of the branch carries again from the same source.
+
+The proof is `review_changekind.classify_change(repo, base_ref, source_head, head, seat_input_set)` and nothing else:
+
+1. `TRIVIAL_REBASE` or `NO_CODE_CHANGE`. The tree rule of eis 2 holds: the source's own diff replayed with `git merge-tree` onto the new merge-base equals exactly `head^{tree}`. A merge of main that touched a file the PR also touches, or any conflict resolution, makes the replay differ: `REWORK`.
+2. The base move (what main brought) has an empty intersection with the seat's input set (`seat_input_set`: own diff plus depth-1 callers). An inert changelog fragment does not count (`is_inert`).
+3. No security path (`smart_router.security_path_kind`) in the changed paths or the base move, with `plan_scope_rule_version` on the line.
+4. Additionally, and only as a further necessary condition, the `git patch-id --stable` of `merge-base..head` is equal on both heads (`review_changekind.patch_id`). Equal patch-ids never prove a carry (a patch-id ignores hunk location); unequal ones always refuse it.
+5. The per-seat provenance that `review_carry_shadow.decide_carry` already validates: `carried_from` (source seat and old head), `carry_rule`, `carry_rule_version`, `source_patch_id`, `head_patch_id`, `security_paths_touched`, `plan_scope_rule_version`, plus the new head. Which PASS, which old head, which new head, which proof: all on the line.
+
+Refused, fail-closed, with the reason named (`CarryDecision.reason`): any input the proof cannot read (a git failure, an unreadable ledger, an unknown import edge, a path without a symbol provider, a conflict resolution in the merge, a security path, a missing or unknown `changekind`, a missing patch-id). `None`, empty and unknown values are never a carry. A takeover line is never a source (`source_is_takeover`), and a seat never carries another seat's PASS.
+
+Per seat means per seat: the input set of the codex seat and the input set of the deepseek seat are computed separately from the same function, and one seat can carry while the other refuses.
+
+### Decision 3. Single consumption, and an interrupted carry
+
+The ADR-041 lifecycle is unchanged: one granted round, consumed once, by the first codex-seat verdict on a qualified head. Carrying does not open a second round because:
+
+- a carried line has no `granted_by` and is not a round (eis 5): `cap_state`, `codex_rounds` and `consumed_by` do not see it, so the cap count and the consumption are exactly what they were;
+- the door counts a carried PASS past the cap only if its `carried_from` resolves to the one line that holds `granted_by` for a stored `verkleinen` verdict of this PR, and only on the head of the carry itself. It adds no grant and does not move the grant;
+- a carry never asks the codex seat for a run, so `_check_append` and the grant resolver are not asked either.
+
+An interrupted carry holds no half-accepted evidence:
+
+- the carry is one validated line, written in one append under the ledger lock (as `review_carry_shadow.book_carry`). A torn or invalid line fails `validate_carry` and the door ignores it as no evidence;
+- order is receipt first, then line (OI-2201, ADR-041 § 1): a crash between the two leaves a receipt and no line, and the next run of the same carry (idempotent on pr, seat, head and source) books the missing line from the receipt, without proving again from a moved world;
+- the door never decides on a line alone: it re-proves the carry on the exact head it is about to merge (`_do_merge(..., head_sha)`), so a head that moved after the carry is a new head with no carry;
+- the seats are independent: if the codex carry lands and the deepseek carry does not, the door names the seat that has no evidence and refuses. It never merges on one seat of two.
+
+### Decision 4. `strict: true` end to end
+
+Mission-control, from granted PASS to merged PR, without override:
+
+1. Codex PASS (the granted round, consumed) and deepseek PASS on head H0.
+2. The branch is updated with main (merge commit): head H1. Required checks are red or missing on H1 only because evidence is per head.
+3. The merge door (`pr_merge.merge_pr`) and the publisher of `vnx-gate/door` (`gate_recorder.publish_forge_check_run`) evaluate H1. For each seat without a fresh PASS on H1 they run decision 2 against that seat's source line. A carry that passes is booked (decision 3) and counts as that seat's evidence on H1; the door answer carries `verdict_origin: carried` and the provenance into the `pr_merged` receipt.
+4. `vnx-gate/door` is published green on H1; GitHub's up-to-date requirement is met by the same head the door evaluated; the merge goes with `head_sha = H1`.
+
+When main brought a real change into the seat's input set (or a security path, a conflict resolution, an unreadable fact), decision 2 refuses that seat with the reason (`input_set_touched`, `security_path`, `rebase_with_rework`, `cannot_prove`, `no_symbol_provider`) and the paths. The door then merges nothing on that seat. The grant is consumed and a second `verkleinen` is refused, so the remaining routes are the ones that exist today: a fresh round with `--override-b3 --reason` (recorded, as now), or the operator's decision. The amendment does not widen them. This is the honest limit: it removes the override for the case the door can prove, not for the case it cannot.
+
+### Decision 5. Activation and rollback
+
+Shadow first, one switch, per project, default off.
+
+- **Key:** `VNX_REVIEW_CARRY` in `config_registry` (category `gate`, `approval=True`), read per project like `VNX_REVIEW_SCOPE` (`config_registry.get_for_project`). Values `off` (default), `shadow`, `on`. Unset, empty, unknown and unreadable read as `off`; `on` without an approval id on the project's row reads as `off` (the pattern of `review_scope.active_review_scope`).
+- **In shadow** the door still demands a fresh PASS per seat and decides exactly as today. For every head that has a source line and no fresh PASS, it computes the decision of decision 2 and logs, in `review_gates/shadow/carry.ndjson`, the carried line it would have booked (`review_carry_shadow.book_carry`) or, in `review_gates/shadow/carry_refused.ndjson`, the refusal with seat, reason, source head, new head and paths. Neither file is read by the door, `read_ledger` or `codex_rounds`.
+- **Switch on** after the shadow log of mission-control holds at least three head moves from a merge of main, each decision checked by the operator against the PR (a would-carry where the diff really was equal, a refusal where main touched the input set), with zero disagreement. The operator sets the key with an approval id, as for `VNX_REVIEW_SCOPE`.
+- **Rollback:** set the key to `off`. No revert, no migration. The door ignores carried lines; nothing is rewritten (append-only); a PR with a carry that is not merged goes back to "fresh PASS per seat on the exact head", and a capped PR to `--override-b3`, as today.
+
+### Decision 6. What becomes obsolete
+
+With `on` and a provable carry:
+
+- the `--override-b3` use for "the head moved by an update of main under `strict: true`" (the #1601 case) and the reason text the operator typed for it;
+- the manual steps in the mission-control flow: re-requesting codex on the new head and getting `b3_cap`, trying `gate_reanchor` for codex or deepseek, and asking for a second `verkleinen`.
+
+Not obsolete: `--override-b3` itself, `gate_reanchor` for glm and kimi, the cap, the single grant. Nothing is removed from the code by this amendment.
+
+### Decision 7. The B3-3 build
+
+No code in this amendment. B3-3 is built after it is merged. It does not fit in 300 changed lines with tests, so it is three parts; each is safe alone because the key defaults to `off` and each part only adds behaviour behind it.
+
+| Part | Content | Estimate |
+|---|---|---|
+| B3-3.1 | `VNX_REVIEW_CARRY` in `config_registry` and `review_scope.active_review_carry` (fail-closed read, approval id for `on`) | about 90 |
+| B3-3.2 | Shadow: a `review_carry_door` helper that finds the source line per seat, runs `classify_change`, `decide_carry` and writes `carry.ndjson` or `carry_refused.ndjson`; called from the door and the publisher when the key is `shadow` | about 200 |
+| B3-3.3 | `on`: book the carried line (receipt, then line), `review_seat_evaluation` reads it as seat evidence on the head, past the cap only via `carried_from` to the `granted_by` line; `pr_merged` receipt carries the provenance | about 260 |
+
+Acceptance tests (each branch that passes gets one case each with the field missing, `None`, malformed and unknown, all staying a refusal):
+
+- B3-3.1: unset, empty, unknown, unreadable, `on` without approval id all read `off`; `shadow` and `on` with an id read as set.
+- B3-3.2: a merge of main outside the input set logs a would-carry; a main change in the input set, a security path, a conflict resolution, a path without a symbol provider and a git failure each log a refusal with its reason; the door decision and the rounds ledger are byte-identical with and without shadow.
+- B3-3.3: (1) mission-control case end to end: granted PASS on H0, merge of main, H1 merges with no override and the receipt holds the provenance; (2) the same with a main change in the input set: refused, no PASS counted; (3) the cap count and `consumed_by` are the same before and after the carry, and a second `verkleinen` is still refused; (4) a carry source that is a carried line, a takeover line, a FAIL or another seat's line is refused; (5) an invalid or torn carried line is no evidence; (6) a crash between receipt and line is repaired by the same command with no second line; (7) a carry on H1 does not count on H2; (8) one seat carrying and the other refusing refuses the merge; (9) key `off` ignores a booked carried line; (10) F1 to F5 of the audit report (eis 4 and 5).
