@@ -35,8 +35,19 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 | `reconcile` | Close/advance tracks against merged-PR evidence (`--apply` to write). |
 | `reconcile-review` | Record a post-run review verdict (`ok`/`false-candidate`) for a reconcile run in `reconcile_history.ndjson`. |
 | `reconcile-streak` | Report the auto-close streak (gates `VNX_AUTO_CLOSE`). |
+| `closeout` | Read-only check whether a track is complete, without a model: `vnx objective closeout <track> [--json]`. Each check is `pass`, `fail` or `unmeasured` (see "Closeout check"). Writes nothing. |
 | `close` | Advance a track's phase to done (human-gated transition). |
 | `reopen` | Reopen a closed track. |
+
+### Closeout check
+
+`vnx objective closeout <track> [--json]` (logic in `scripts/lib/track_closeout.py`) reads the store and `open_items.json`, writes nothing, and scopes every read by `project_id`.
+
+- `deliverables` passes when every deliverable is `completed`, or `withdrawn` with a reason (its `deliverable_withdrawn` event); a `failed`, `timed_out` or `dead_letter` row counts only when a later round `<id>-rK` or `<id>-<letter>` completed, and that round is named.
+- `open_items` passes when every item linked to the track, or created by one of its dispatches, is `done`, `wontfix`, `deferred` with a reason, or linked to another track that is not done.
+- `pull_requests` and `ci_on_main` come with CG-1b; until then both report `unmeasured` (`not built yet (CG-1b)`), so a track exits 2 at best and never 0.
+
+`unmeasured` also means a source could not be read (`open_items.json` absent) or nothing was recorded; it is never a pass. Exit codes: `0` all pass, `1` a `fail`, `2` no `fail` but something `unmeasured`, `3` unknown track in this project. An unreadable store is `2`, reason on stderr.
 
 ### Deliverable verbs
 

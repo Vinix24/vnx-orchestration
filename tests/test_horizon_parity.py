@@ -314,6 +314,7 @@ _OBJECTIVE_ARGV = {
     "queue": ["--objective", "delegate-track", "--all"],
     "sync": [],
     "drift": [],
+    "closeout": ["delegate-track"],
     "reconcile": [],
     "reconcile-review": ["run-123", "--reviewer", "tester", "--verdict", "ok"],
     "reconcile-streak": [],

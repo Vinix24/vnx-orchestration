@@ -730,6 +730,16 @@ def _register_objective_list_verb(subs: argparse.Action) -> None:
              "the 14-08 baseline of 76 — split plan-gate > dependency > other, each "
              "track counted once; --json lists every reason per track",
     )
+    _register_closeout_verb(subs)
+
+
+def _register_closeout_verb(subs: argparse.Action) -> None:
+    p_closeout = subs.add_parser(
+        "closeout",
+        help="read-only: is the track complete? PR and CI checks come with CG-1b and stay unmeasured, so exit 2 at best (exit 0|1|2|3)",
+    )
+    _common_horizon_args(p_closeout)
+    p_closeout.add_argument("track_id", metavar="TRACK_ID")
 
 
 def _register_objective_verbs(subs: argparse.Action) -> None:
