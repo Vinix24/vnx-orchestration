@@ -160,6 +160,29 @@ def test_ci_success_on_a_commit_that_does_not_contain_the_merge_does_not_pass(st
     assert ci["status"] == "fail" and "run 5" in _detail(ci)
 
 
+OLDER = "c" * 12 + "0003"
+
+
+def test_ci_exact_merge_success_passes_after_an_older_unavailable_comparison(state, monkeypatch):
+    _good_gh(monkeypatch, runs=[_run(OLDER, "success", 4, "2026-01-01T00:00:00Z"),
+                                _run(SHA, "success", 5, "2026-01-03T00:00:00Z")])
+    ci = _by_name(_closeout(state))["ci_on_main"]
+    assert ci["status"] == "pass" and "run 5" in _detail(ci)
+    assert _closeout(state)["exit_code"] == 0
+
+
+def test_ci_only_a_later_success_with_unavailable_comparison_is_unmeasured(state, monkeypatch):
+    _good_gh(monkeypatch, runs=[_run(LATER, "success", 6)])
+    assert _by_name(_closeout(state))["ci_on_main"]["status"] == "unmeasured"
+
+
+def test_ci_later_success_not_containing_the_merge_and_no_other_success_is_not_a_pass(state, monkeypatch):
+    _good_gh(monkeypatch, runs=[_run(SHA, "failure", 5), _run(LATER, "success", 6)],
+             compare={f"{SHA}...{LATER}": "diverged"})
+    ci = _by_name(_closeout(state))["ci_on_main"]
+    assert ci["status"] == "fail" and "run 5" in _detail(ci)
+
+
 def test_ci_failure_on_merge_commit_fails(state, monkeypatch):
     _good_gh(monkeypatch, runs=[_run(SHA, "failure", 5)])
     ci = _by_name(_closeout(state))["ci_on_main"]

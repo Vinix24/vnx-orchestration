@@ -250,14 +250,21 @@ def _ci_verdict(gh: _Github, pr: int, sha: str, runs: List[Dict[str, Any]]) -> F
     ref = sha[:10]
     ordered = sorted(runs, key=lambda r: str(r.get("createdAt") or ""))
     own = [r for r in ordered if r.get("headSha") == sha]
-    for run in (r for r in ordered if r.get("conclusion") == "success"):
+    successes = [r for r in ordered if r.get("conclusion") == "success"]
+    exact = next((r for r in successes if r.get("headSha") == sha), None)
+    if exact is not None:
+        return _finding(PASS, ref, f"{CI_WORKFLOW} success on the merge commit {sha[:10]}, "
+                        f"run {exact.get('databaseId')} (last merge: PR #{pr})")
+    unavailable = False
+    for run in successes:
         contained = _contains(gh, sha, str(run.get("headSha") or ""))
         if contained:
-            which = "the merge commit" if run.get("headSha") == sha else "a later main commit"
-            return _finding(PASS, ref, f"{CI_WORKFLOW} success on {which} {str(run['headSha'])[:10]}, "
+            return _finding(PASS, ref, f"{CI_WORKFLOW} success on a later main commit {str(run['headSha'])[:10]}, "
                             f"run {run.get('databaseId')} (last merge: PR #{pr})")
         if contained is None:
-            return _finding(UNMEASURED, ref, "GitHub could not say whether a later main commit contains it")
+            unavailable = True
+    if unavailable:
+        return _finding(UNMEASURED, ref, "GitHub could not say whether a later main commit contains it")
     if any(r.get("conclusion") not in ("success", None, "") for r in own):
         bad = next(r for r in own if r.get("conclusion") not in ("success", None, ""))
         return _finding(FAIL, ref, f"{CI_WORKFLOW} {bad.get('conclusion')} on the merge commit, "
