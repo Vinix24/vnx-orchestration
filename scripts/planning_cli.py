@@ -551,13 +551,14 @@ def cmd_objective_show(args: argparse.Namespace) -> int:
 
 
 def cmd_objective_closeout(args: argparse.Namespace) -> int:
-    """`objective closeout`: read-only completeness checks (CG-1a: deliverables, open items)."""
+    """`objective closeout`: four read-only checks on whether a track is complete (CG-1)."""
     import track_closeout
 
     state_dir = _resolve_state_dir(args.state_dir)
     try:
         result = track_closeout.run_closeout(
             state_dir, args.project_id, args.track_id,
+            repo_root=_resolve_repo_root(getattr(args, "repo_root", "")),
         )
     except (track_closeout.CloseoutError, sqlite3.Error, OSError) as exc:
         # The store could not be read: unmeasured, never "unknown track" and never a pass.
@@ -7302,10 +7303,12 @@ def _add_objective_show_sync_drift_parsers(obj_sub, _common) -> None:
 
     p_closeout = obj_sub.add_parser(
         "closeout",
-        help="read-only: is the track complete? PR and CI checks come with CG-1b and stay unmeasured, so exit 2 at best (exit 0|1|2|3)",
+        help="read-only: is the track complete? PRs, CI on main, open items, delivered work (exit 0|1|2|3)",
     )
     _common(p_closeout)
     p_closeout.add_argument("track_id")
+    p_closeout.add_argument("--repo-root", default="", dest="repo_root", metavar="PATH",
+                            help="git repo root for the gh lookups (default: auto-resolved)")
     p_closeout.set_defaults(func=cmd_objective_closeout)
 
     p_sync = obj_sub.add_parser(

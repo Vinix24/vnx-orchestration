@@ -1963,6 +1963,21 @@
                 "option_strings": [],
                 "required": true,
                 "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": "",
+                "dest": "repo_root",
+                "help": "git repo root for the gh lookups (default: auto-resolved)",
+                "metavar": "PATH",
+                "nargs": null,
+                "option_strings": [
+                  "--repo-root"
+                ],
+                "required": false,
+                "type": null
               }
             ],
             "aliases": [],

@@ -736,10 +736,14 @@ def _register_objective_list_verb(subs: argparse.Action) -> None:
 def _register_closeout_verb(subs: argparse.Action) -> None:
     p_closeout = subs.add_parser(
         "closeout",
-        help="read-only: is the track complete? PR and CI checks come with CG-1b and stay unmeasured, so exit 2 at best (exit 0|1|2|3)",
+        help="read-only: is the track complete? PRs, CI on main, open items, delivered work (exit 0|1|2|3)",
     )
     _common_horizon_args(p_closeout)
     p_closeout.add_argument("track_id", metavar="TRACK_ID")
+    p_closeout.add_argument(
+        "--repo-root", default="", dest="repo_root", metavar="PATH",
+        help="git repo root for the gh lookups (default: resolved --project-dir)",
+    )
 
 
 def _register_objective_verbs(subs: argparse.Action) -> None:
