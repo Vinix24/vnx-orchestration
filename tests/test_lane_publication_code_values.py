@@ -39,8 +39,15 @@ NO_HIT = [
     "f(" + kw("max_tokens", "4096") + ")\n",
     "f(a, " + kw("sort_keys", "True") + ")\n",
     "run(" + kw("key", '"VNX_REG"') + ")\n",
+    "f(" + kw("max_tokens", "4096 ") + ")\n",
+    "f(a, " + kw("sort_keys", "True") + ", " + kw("indent", "2") + ")\n",
+    "f(\n    " + kw("max_tokens", "4096") + "\n)\n",
 ]
 STILL_HIT = [
+    "connect(" + kw("api_key", '"VNX_REG" "hunter2"') + ")\n",
+    "f(" + kw("key", '"VNX_REG" + pw') + ")\n",
+    "f(" + kw("max_tokens", "4096 + secret") + ")\n",
+    "f(" + kw("key", '1 "x"') + ")\n",
     kw(KEY, "sk-" + "a" * 22) + "\n",
     kw(PASS, "hunter2") + "\n",
     kw("api_key", '"abcd1234efgh5678ijkl"') + "\n",

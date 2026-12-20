@@ -77,6 +77,8 @@ _QUOTED_SECRET_RE = re.compile(
 # lies between the match start and these bounds after the value's start, not anywhere in the file.
 VALUE_MAX_LINES = 50
 VALUE_MAX_CHARS = 4000
+# A literal is excused only as the complete argument value: blanks (a newline too), then "," or ")".
+_CLOSES_ARGUMENT_RE = re.compile(r"\s*[,)]")
 _OUTER_CLOSE_RE = re.compile(r"[,;:.)\]}|+]*(?:\s|$)")
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -502,8 +504,8 @@ def _is_keyword_argument(text: str, name_start: int, value_start: int) -> bool:
     """A literal is code only as a keyword argument: ``(`` or ``,`` before the name, and no password or secret name."""
     if re.search("PASSWORD|SECRET", text[name_start:value_start], re.IGNORECASE):
         return False
-    line_start = text.rfind("\n", 0, name_start) + 1
-    before = text[line_start:name_start].rstrip(" \t")
+    # Blanks and newlines before the name are skipped, so an argument on its own line of a call counts.
+    before = text[max(0, name_start - 200):name_start].rstrip()
     return before[-1:] in ("(", ",")
 
 
@@ -511,9 +513,11 @@ def _is_code_value(text: str, start: int, end: int, name_start: int) -> bool:
     code = _CODE_VALUE_RE.match(text, start)
     if not code or _QUOTED_SECRET_RE.search(text, start, end):
         return False
-    if code["lit"] and not _is_keyword_argument(text, name_start, start):
+    if code["lit"] and not (_is_keyword_argument(text, name_start, start)
+                            and _CLOSES_ARGUMENT_RE.match(text, code.end())):
         return False
-    return bool(code["call"]) or "\n" not in text[start:end].rstrip()
+    # A literal that closes its argument is complete, a newline before the closer included.
+    return bool(code["call"] or code["lit"]) or "\n" not in text[start:end].rstrip()
 
 
 def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
