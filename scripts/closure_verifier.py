@@ -2970,6 +2970,31 @@ def _count_matches_excluding_negations(patterns: Sequence[str], text: str) -> in
     return count
 
 
+# What gate_artifacts._format_findings_section structurally writes: a blocking
+# bullet STARTS with "- [BLOCKING]", an advisory bullet ENDS with
+# "(severity: <severity>)". The same words inside a message's text are quoted
+# prose, not a finding (OI-3445).
+_SECTION_BLOCKING_BULLET_RE = re.compile(r"^[ \t]*- \[BLOCKING\]", re.IGNORECASE)
+_SECTION_BLOCKING_SEVERITY_RE = re.compile(r"\(severity:\s*(?:blocking|error)\)\s*$", re.IGNORECASE)
+_SECTION_BLOCKING_COUNT_RE = re.compile(r"\A\s*Blocking count:[ \t]*(\d+)[ \t]*$", re.MULTILINE)
+
+
+def _count_findings_section_blocking(section: str) -> int:
+    """Blocking findings in a normalized ``## Findings`` section, read structurally.
+
+    One count per line that starts with ``- [BLOCKING]`` or ends with
+    ``(severity: blocking)`` / ``(severity: error)``. When the writer's
+    ``Blocking count: <n>`` line sits directly under the heading and disagrees
+    with that count, the larger of the two wins: a mismatch never hides a blocker.
+    """
+    structural = sum(
+        1 for line in section.splitlines()
+        if _SECTION_BLOCKING_BULLET_RE.match(line) or _SECTION_BLOCKING_SEVERITY_RE.search(line)
+    )
+    declared = _SECTION_BLOCKING_COUNT_RE.match(section)
+    return max(structural, int(declared.group(1))) if declared else structural
+
+
 def _count_report_blocking_indicators(content: str) -> int:
     """Count blocking-severity indicators in a gate report, on STRUCTURED
     evidence wherever it exists — never a loose word in prose (OI-1473).
@@ -2985,8 +3010,8 @@ def _count_report_blocking_indicators(content: str) -> int:
        severity ``blocking``/``error``. When a fence exists, it is
        authoritative — the count it produces is returned as-is, even 0.
     2. Secondary — the normalized ``## Findings`` section (see
-       ``_extract_normalized_findings_section``), scanned for structural
-       severity-field markers only (``_FINDINGS_SECTION_PATTERNS``). Also
+       ``_extract_normalized_findings_section``), read by what the writer
+       structurally writes (``_count_findings_section_blocking``). Also
        authoritative when present, even 0.
     3. Vangnet — neither of the above exists: a full-content prose scan
        (``_PROSE_FALLBACK_PATTERNS``) that skips any match preceded by a
@@ -3009,7 +3034,7 @@ def _count_report_blocking_indicators(content: str) -> int:
 
     findings_section = _extract_normalized_findings_section(filtered)
     if findings_section is not None:
-        return _count_matches_excluding_negations(_FINDINGS_SECTION_PATTERNS, findings_section)
+        return _count_findings_section_blocking(findings_section)
 
     return _count_matches_excluding_negations(_PROSE_FALLBACK_PATTERNS, filtered)
 
