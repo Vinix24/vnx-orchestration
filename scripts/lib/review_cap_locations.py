@@ -83,6 +83,9 @@ def round_findings(line: Any, result: Any, result_problem: str) -> Tuple[Optiona
     elif result["commit_sha"] == line.head_sha:
         got = _from_result(result)
         why = "" if got is not None else "unreadable"
+        if got is not None and len(got) != line.blocking_count:
+            why = f"result lists {len(got)} of {line.blocking_count} blockers"
+            got = None
     else:
         got, why = None, f"stale: result is for head {str(result['commit_sha'])[:12]}"
     if got is not None:

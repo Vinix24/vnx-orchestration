@@ -125,3 +125,26 @@ def test_location_in_message_is_masked(tmp_path):
     assert token not in brief
     results = _result(tmp_path, H3, [{"file_path": f"config/{token}.py", "line": 12, "message": "m"}])
     assert token not in _brief(_cap(_line(H3, 1)), results)
+
+
+def test_result_with_fewer_findings_than_count_stays_unknown(tmp_path):
+    results = _result(tmp_path, H3, [])
+    brief = _brief(_cap(_line(H3, 1)), results)
+    assert "locations unknown (result lists 0 of 1 blockers" in brief
+
+
+def test_result_short_of_count_falls_back_to_report(tmp_path):
+    report = tmp_path / "r.md"
+    report.write_text("- [BLOCKING] real.py:9 the one blocker\n")
+    results = _result(tmp_path, H3, [])
+    brief = _brief(_cap(_line(H3, 1, str(report))), results)
+    assert "real.py:9" in brief and "locations unknown" not in brief
+
+
+def test_result_with_every_blocker_is_used(tmp_path):
+    results = _result(tmp_path, H3, [
+        {"file_path": "a.py", "line": 1, "message": "x"},
+        {"file_path": "b.py", "line": 2, "message": "y"},
+    ])
+    brief = _brief(_cap(_line(H3, 2)), results)
+    assert "a.py:1" in brief and "b.py:2" in brief and "locations unknown" not in brief
