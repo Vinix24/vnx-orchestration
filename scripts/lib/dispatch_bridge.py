@@ -1172,6 +1172,32 @@ def _add_ref_args(parser) -> None:
     parser.add_argument("--pr-id", default=None, dest="pr_id")
 
 
+def _stage_instruction(args) -> tuple:
+    """``(instruction_text, 0)``, or ``("", rc)`` after printing why ``stage`` refuses its inputs."""
+    # Same trust-boundary bounds check the legacy CLI applies (single source of truth:
+    # dispatch_spec.DEADLINE_SECONDS_MIN/MAX).
+    if not (DEADLINE_SECONDS_MIN <= args.deadline_seconds <= DEADLINE_SECONDS_MAX):
+        print(
+            f"[dispatch_bridge stage] REJECT [bad-deadline]: --deadline "
+            f"{args.deadline_seconds} is out of range "
+            f"[{DEADLINE_SECONDS_MIN}, {DEADLINE_SECONDS_MAX}]",
+            file=sys.stderr,
+        )
+        return "", 2
+    try:
+        instruction_text = args.instruction_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(
+            f"[dispatch_bridge stage] cannot read --instruction {args.instruction_path}: {exc}",
+            file=sys.stderr,
+        )
+        return "", 2
+    if not instruction_text.strip():
+        print("[dispatch_bridge stage] empty instruction", file=sys.stderr)
+        return "", 2
+    return instruction_text, 0
+
+
 def _main_stage(argv: list) -> int:
     """``dispatch_bridge.py stage`` — stage a dispatch-spec.json bundle WITHOUT firing
     it; prints the spec file's absolute path on success (OI-1639).
@@ -1214,28 +1240,9 @@ def _main_stage(argv: list) -> int:
     parser.add_argument("--data-dir", default=None, dest="data_dir", type=Path)
     _add_ref_args(parser)
     args = parser.parse_args(argv)
-    # Same trust-boundary bounds check the legacy CLI applies (single source of truth:
-    # dispatch_spec.DEADLINE_SECONDS_MIN/MAX).
-    if not (DEADLINE_SECONDS_MIN <= args.deadline_seconds <= DEADLINE_SECONDS_MAX):
-        print(
-            f"[dispatch_bridge stage] REJECT [bad-deadline]: --deadline "
-            f"{args.deadline_seconds} is out of range "
-            f"[{DEADLINE_SECONDS_MIN}, {DEADLINE_SECONDS_MAX}]",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        instruction_text = args.instruction_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        print(
-            f"[dispatch_bridge stage] cannot read --instruction {args.instruction_path}: {exc}",
-            file=sys.stderr,
-        )
-        return 2
-    if not instruction_text.strip():
-        print("[dispatch_bridge stage] empty instruction", file=sys.stderr)
-        return 2
-
+    instruction_text, rc = _stage_instruction(args)
+    if rc:
+        return rc
     try:
         spec_file = stage_spec_bundle(
             instruction_text=instruction_text,

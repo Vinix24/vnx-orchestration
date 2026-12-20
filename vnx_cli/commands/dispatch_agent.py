@@ -200,6 +200,15 @@ def _release_claim(claimed) -> None:
         release_unstaged_claim(claimed)
 
 
+def _resolve_provider(explicit_model, agent_config, model) -> str:
+    """Explicit --model wins, then the agent config's provider, then the resolved model's; raises ValueError."""
+    if explicit_model:
+        return _infer_provider_for_model(explicit_model)
+    if agent_config is not None and agent_config.get("provider"):
+        return str(agent_config["provider"])
+    return _infer_provider_for_model(model)
+
+
 def vnx_dispatch_agent(args) -> int:
     agent = args.agent
     instruction = getattr(args, "instruction", None)
@@ -272,20 +281,11 @@ def vnx_dispatch_agent(args) -> int:
     #   3. Otherwise infer from the resolved (possibly default "sonnet") model.
     # A model that maps to no honorable provider hard-errors BEFORE dispatch instead of silently
     # coercing to claude.
-    if explicit_model:
-        try:
-            provider = _infer_provider_for_model(explicit_model)
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-    elif agent_config is not None and agent_config.get("provider"):
-        provider = str(agent_config["provider"])
-    else:
-        try:
-            provider = _infer_provider_for_model(model)
-        except ValueError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
+    try:
+        provider = _resolve_provider(explicit_model, agent_config, model)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     explicit_id = (getattr(args, "dispatch_id", None) or "").strip()
     dispatch_id = explicit_id or f"D-{uuid.uuid4().hex[:8]}"
     try:

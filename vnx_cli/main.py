@@ -495,10 +495,20 @@ def _register_preflight_subparser(subparsers: argparse.Action) -> None:
     preflight_parser.set_defaults(func=vnx_preflight)
 
 
-def _add_dispatch_id_arg(parser: argparse.ArgumentParser) -> None:
+def _add_fix_forward_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dispatch-id", default=None, dest="dispatch_id", metavar="ID",
         help="fire under this id (e.g. a granted cap round); refused when it has a bundle, row or receipt",
+    )
+    parser.add_argument(
+        "--pr-id",
+        default=None,
+        dest="pr_id",
+        metavar="PR_ID",
+        help=(
+            "existing PR this dispatch's fix-forward belongs to, so pr "
+            "enforcement never opens a second PR (default: unset)"
+        ),
     )
 
 
@@ -585,17 +595,7 @@ def _register_dispatch_agent_subparser(subparsers: argparse.Action) -> None:
             "lane's current new-branch behavior)"
         ),
     )
-    _add_dispatch_id_arg(dispatch_parser)
-    dispatch_parser.add_argument(
-        "--pr-id",
-        default=None,
-        dest="pr_id",
-        metavar="PR_ID",
-        help=(
-            "existing PR this dispatch's fix-forward belongs to, so pr "
-            "enforcement never opens a second PR (default: unset)"
-        ),
-    )
+    _add_fix_forward_args(dispatch_parser)
 
 
 def _register_track_subparser(subparsers: argparse.Action) -> None:

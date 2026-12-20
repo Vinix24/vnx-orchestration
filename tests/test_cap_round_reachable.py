@@ -107,9 +107,11 @@ class TestAStaleClaimIsTakenOver:
         assert _fire_twice(env, "dlv-gggggggggggg") == [0, 1]
         assert door_run == ["dlv-gggggggggggg"]
 
-    @pytest.mark.parametrize("mark", [str(os.getpid()), "not-a-pid", None])
+    @pytest.mark.parametrize("mark", ["live-pid", "not-a-pid", None], ids=["live-pid", "not-a-pid", "no-marker"])
     def test_a_live_claimer_an_unreadable_marker_or_a_fresh_unmarked_dir_is_kept(self, env, mark):
         import dispatch_bridge
+        if mark == "live-pid":
+            mark = str(os.getpid())
         _stale(env, "dlv-hhhhhhhhhhhh", mark)
         with pytest.raises(ValueError, match="pending bundle"):
             dispatch_bridge.claim_dispatch_id("dlv-hhhhhhhhhhhh", PID)
