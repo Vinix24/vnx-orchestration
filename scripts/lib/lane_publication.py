@@ -63,10 +63,13 @@ SCAN_MAX_OBJECT_BYTES = 5 * 1024 * 1024  # a larger blob or commit is refused, n
 # No code value is excused with a secret-shaped quoted literal in it.
 # "<secret>" needs no branch: the pattern itself never matches it.
 _NAME = r"[A-Za-z_]\w*"
+_SUBSCRIPT = r"""\[(?:'[^'\n]*'|"[^"\n]*"|\d+)\]"""
 _CODE_VALUE_RE = re.compile(
     rf"(?P<call>lambda(?=[ \t:*])|{_NAME}(?:\.{_NAME})*\()"
-    rf"|(?:\$?\{{{_NAME}(?:\.{_NAME})*(?:![rsa])?\}}|\${_NAME})"
-    r"""(?=(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
+    rf"|(?:(?P<d>\$)?\{{{_NAME}(?:\.{_NAME}|{_SUBSCRIPT})*(?:![rsa])?(?(d)|(?::[^{{}}\n]*)?)\}}|\${_NAME}"
+    r"|(?:True|False|None|[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?![\w.])"
+    r"""|(?P<q>["'`])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?P=q))"""
+    r"""(?=[,;:.)\]}|]*(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
 )
 _QUOTED_SECRET_RE = re.compile(
     r"""["'`]\s*(?=[^"'`\n]*\d)(?=[^"'`\n]*[A-Za-z])[A-Za-z0-9+/=_.-]{16,}\s*["'`]""")
