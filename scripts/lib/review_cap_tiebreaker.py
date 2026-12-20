@@ -45,6 +45,7 @@ import gate_status  # K3-2b: the ONE execution-id minter and format check
 import plan_gate_panel as pgp
 import plan_gate_tiebreaker as pgt
 import review_cap_verdicts as rcv
+import review_cap_locations as rcl
 import review_rounds
 from plan_gate_tiebreaker import TiebreakerNoAnswerError, TiebreakerParseError
 
@@ -141,17 +142,32 @@ def _disarm_fences(text: str) -> str:
     return pgt._disarm_fences(text).replace("```" + FENCE, "``` " + FENCE)
 
 
-def _blockers_block(cap: review_rounds.CapState) -> str:
-    rows = [
-        f"  round {index}: head {line.head_sha[:12]}, {line.verdict.upper()} with {line.blocking_count} blocker(s)"
-        + (" (the extra round)" if line.granted_by else "")
-        for index, line in enumerate(cap.rounds, start=1)
-    ]
-    return "\n".join(rows)
+def _blockers_block(cap: review_rounds.CapState, results_dir: Optional[Path] = None) -> str:
+    """One row per round; with ``results_dir`` each row lists the file and line of its blockers (B3-2)."""
+    result, problem = (None, "")
+    if results_dir is not None:
+        result, problem = rcl.load_result(results_dir, cap.pr_number)
+    rows, used = [], 0
+    for index, line in enumerate(cap.rounds, start=1):
+        head = (
+            f"  round {index}: head {line.head_sha[:12]}, {line.verdict.upper()} with {line.blocking_count} blocker(s)"
+            + (" (the extra round)" if line.granted_by else "")
+        )
+        rows.append(head)
+        if results_dir is not None:
+            found, why = rcl.round_findings(line, result, problem)
+            detail = rcl.locations_block([(line, found, why)], _disarm_fences)
+            if detail:
+                rows.append(detail)
+    text = "\n".join(rows)
+    if len(text) > rcl.MAX_BLOCK_CHARS:
+        text = text[: rcl.MAX_BLOCK_CHARS] + f"\n  ... {len(text) - rcl.MAX_BLOCK_CHARS} more characters not shown"
+    return text
 
 
 def build_instruction(
     pr_number: int, step: rcv.CapStep, cap: review_rounds.CapState, diff_stat: str,
+    results_dir: Optional[Path] = None,
 ) -> str:
     """The tiebreaker's brief: the rule, the blockers per head, the diff stat, the allowed outcomes.
 
@@ -162,11 +178,12 @@ def build_instruction(
     return (
         f"You are the tiebreaker at the B3 review cap of PR #{pr_number}. The cap rule is {step.rule}: "
         f"{_MEANING[step.rule]}. The review loop has stopped; you decide the next step, you do not review.\n\n"
-        f"Codex-seat blockers per head (round ledger):\n{_disarm_fences(_blockers_block(cap))}\n\n"
+        f"Codex-seat blockers per head (round ledger):\n{_disarm_fences(_blockers_block(cap, results_dir))}\n\n"
         f"Diff stat of the PR:\n{_disarm_fences(diff_stat)}\n\n"
         f"Choose exactly ONE outcome:\n{choices}\n\n"
         "Rules: never return findings or a list of problems. For verkleinen name exactly ONE intervention, "
-        "a single concrete change that makes the PR smaller. Answer with one fenced block and nothing after it:\n"
+        "a single concrete change that makes the PR smaller, and it must name the files that still carry open "
+        "blockers on the latest head, never files whose blockers were solved in an earlier round. Answer with one fenced block and nothing after it:\n"
         f"```{FENCE}\n"
         '{"outcome": "<one of the outcomes above>", "intervention": "<one intervention, or empty>", '
         '"rationale": "<one or two sentences>"}\n'
@@ -364,7 +381,7 @@ def decide(
         )
     stat = (diff_stat or pr_diff_stat)(pr_number)
     answer, model = ask(
-        build_instruction(pr_number, step, cap, stat), step.allowed,
+        build_instruction(pr_number, step, cap, stat, Path(state_dir) / "review_gates" / "results"), step.allowed,
         dispatcher=dispatcher, config=config, data_dir=data_dir,
     )
     status, verdict = rcv.record_verdict(state_dir, _asked(pr_number, step, answer, model, for_dispatch), since=since)
