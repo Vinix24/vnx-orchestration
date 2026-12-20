@@ -181,6 +181,25 @@ _DEADLINE_SECONDS_MIN = 300
 _DEADLINE_SECONDS_MAX = 14400
 
 
+def _claim_explicit_id(explicit_id: str, project_id: str):
+    """The claimed bundle dir of ``--dispatch-id`` (OI-3197); None without one, False when refused."""
+    if not explicit_id:
+        return None
+    from dispatch_bridge import claim_dispatch_id  # type: ignore[import]
+    try:
+        return claim_dispatch_id(explicit_id, project_id)
+    except ValueError as exc:
+        print(f"Error: --dispatch-id: {exc}", file=sys.stderr)
+        return False
+
+
+def _release_claim(claimed) -> None:
+    """Drop the claim once staged; a process that dies before this leaves one its retry takes over."""
+    if claimed:
+        from dispatch_bridge import release_unstaged_claim  # type: ignore[import]
+        release_unstaged_claim(claimed)
+
+
 def vnx_dispatch_agent(args) -> int:
     agent = args.agent
     instruction = getattr(args, "instruction", None)
@@ -218,7 +237,6 @@ def vnx_dispatch_agent(args) -> int:
     # for both editable checkouts and pip-installed wheels. Also required so
     # scripts/lib/agent_resolver.py can be imported in the pip package layout.
     _engine.ensure_engine_on_path()
-
     agent_config, agent_folders_on = _resolve_agent_config(agent, agent_claude_md, project_dir)
 
     # Resolve instruction: explicit arg > config default_instruction > legacy scan
@@ -228,7 +246,6 @@ def vnx_dispatch_agent(args) -> int:
         if not instruction:
             config_path = agent_claude_md.parent / "config.yaml"
             instruction = _read_default_instruction(config_path)
-
     if not instruction:
         print(
             f"Error: --instruction is required for agent '{agent}' "
@@ -269,10 +286,8 @@ def vnx_dispatch_agent(args) -> int:
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
-
-    # Generate a dispatch ID
-    dispatch_id = f"D-{uuid.uuid4().hex[:8]}"
-
+    explicit_id = (getattr(args, "dispatch_id", None) or "").strip()
+    dispatch_id = explicit_id or f"D-{uuid.uuid4().hex[:8]}"
     try:
         from subprocess_dispatch import deliver_with_recovery  # type: ignore[import]
         from dispatch_bridge import deliver_via_door  # type: ignore[import]
@@ -339,6 +354,9 @@ def vnx_dispatch_agent(args) -> int:
     # store (cross-project audit contamination; sales-copilot -> vnx-dev). The
     # door accepts project_id and prefers it when the caller knows it.
     project_id = _engine.derive_project_id(project_dir)
+    claimed = _claim_explicit_id(explicit_id, project_id)
+    if claimed is False:
+        return 1
 
     print(f"Dispatching to agent '{agent}' (dispatch_id={dispatch_id}, project_id={project_id}) ...")
 
@@ -365,6 +383,8 @@ def vnx_dispatch_agent(args) -> int:
         work_ref=work_ref,
         pr_id=pr_id,
     )
+
+    _release_claim(claimed)
 
     status = "done" if success else "failed"
     print(f"dispatch_id : {dispatch_id}")

@@ -33,9 +33,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import sys
+import time
+import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Optional
 
@@ -553,6 +556,83 @@ def _require_staging_id(dispatch_id: str) -> str:
             "stage a bundle with an unsafe directory name"
         )
     return dispatch_id
+
+
+_CLAIM_MARK = ".claim"
+
+
+def claim_dispatch_id(dispatch_id: str, project_id: str) -> Path:
+    """Claim a caller-chosen dispatch id: the pending bundle dir, created exclusively (OI-3197).
+
+    Of two overlapping calls exactly one gets the dir; ``stage_spec_bundle`` then fills the SAME
+    dir. ValueError when the id is unsafe, pending, used (receipt or row) or unreadable.
+    """
+    import dispatch_id_use  # noqa: PLC0415
+
+    root = _data_dir(project_id).resolve()
+    bundle_dir = root / "dispatches" / "pending" / _require_staging_id(dispatch_id)
+    bundle_dir.parent.mkdir(parents=True, exist_ok=True)
+    _claim_dir(bundle_dir, dispatch_id)
+    try:
+        used = dispatch_id_use.use_of(root / "state", project_id, dispatch_id)
+        problem = f"dispatch id {dispatch_id} was already used ({used}); pick another id" if used else None
+    except (OSError, sqlite3.Error) as exc:
+        problem = f"cannot tell whether dispatch id {dispatch_id} was used: {exc}"
+    if problem:
+        release_unstaged_claim(bundle_dir)
+        raise ValueError(problem)
+    return bundle_dir
+
+
+def _claimer_is_dead(bundle_dir: Path) -> bool:
+    """True when the claim marker names a gone process (unmarked: after 60 s)."""
+    try:
+        pid = int((bundle_dir / _CLAIM_MARK).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return time.time() - bundle_dir.stat().st_mtime > 60
+    except (OSError, ValueError):
+        return False  # an unreadable marker is not proof of death
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def _claim_dir(bundle_dir: Path, dispatch_id: str) -> None:
+    """Create the claim dir exclusively, or take over a dead claimer's dir that has no spec.
+
+    The takeover renames it away (one of two retries wins) and re-claims by the same ``mkdir``.
+    """
+    claimed = ValueError(f"dispatch id {dispatch_id} already has a pending bundle ({bundle_dir}); it is claimed")
+    for _ in range(2):
+        try:
+            bundle_dir.mkdir()
+        except FileExistsError:
+            if (bundle_dir / "dispatch-spec.json").exists() or not _claimer_is_dead(bundle_dir):
+                raise claimed from None
+            stale = bundle_dir.with_name(f".stale-{bundle_dir.name}-{uuid.uuid4().hex[:8]}")
+            try:
+                bundle_dir.rename(stale)
+            except OSError:
+                raise claimed from None
+            shutil.rmtree(stale)
+            continue
+        (bundle_dir / _CLAIM_MARK).write_text(str(os.getpid()), encoding="utf-8")
+        return
+    raise claimed
+
+
+def release_unstaged_claim(bundle_dir: Path) -> None:
+    """Remove a claimed bundle dir that never got its ``dispatch-spec.json``; else only drop the marker."""
+    if not bundle_dir.is_dir():
+        return
+    if (bundle_dir / "dispatch-spec.json").exists():
+        (bundle_dir / _CLAIM_MARK).unlink(missing_ok=True)
+    else:
+        shutil.rmtree(bundle_dir)
 
 
 _DOC_STYLE_KEY = "VNX_DOC_STYLE_FILE"
@@ -1085,6 +1165,13 @@ def main(argv: Optional[list] = None) -> int:
     return _main_legacy(raw_argv)
 
 
+def _add_ref_args(parser) -> None:
+    """The ref flags of ``stage``; they reach the spec as ``base_ref`` / ``work_ref`` / ``pr_id``."""
+    parser.add_argument("--base-ref", default="origin/main", dest="base_ref")
+    parser.add_argument("--work-ref", default=None, dest="work_ref")
+    parser.add_argument("--pr-id", default=None, dest="pr_id")
+
+
 def _main_stage(argv: list) -> int:
     """``dispatch_bridge.py stage`` — stage a dispatch-spec.json bundle WITHOUT firing
     it; prints the spec file's absolute path on success (OI-1639).
@@ -1096,7 +1183,6 @@ def _main_stage(argv: list) -> int:
     operator promotes into it.
     """
     import argparse  # noqa: PLC0415
-
     parser = argparse.ArgumentParser(
         prog="dispatch_bridge.py stage",
         description="Stage a dispatch-spec.json bundle without firing it (OI-1639).",
@@ -1126,8 +1212,8 @@ def _main_stage(argv: list) -> int:
     parser.add_argument("--origin-pr", default=None, dest="origin_pr", type=int)
     parser.add_argument("--round-cause", default=None, dest="round_cause")
     parser.add_argument("--data-dir", default=None, dest="data_dir", type=Path)
+    _add_ref_args(parser)
     args = parser.parse_args(argv)
-
     # Same trust-boundary bounds check the legacy CLI applies (single source of truth:
     # dispatch_spec.DEADLINE_SECONDS_MIN/MAX).
     if not (DEADLINE_SECONDS_MIN <= args.deadline_seconds <= DEADLINE_SECONDS_MAX):
@@ -1138,7 +1224,6 @@ def _main_stage(argv: list) -> int:
             file=sys.stderr,
         )
         return 2
-
     try:
         instruction_text = args.instruction_path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -1147,7 +1232,6 @@ def _main_stage(argv: list) -> int:
             file=sys.stderr,
         )
         return 2
-
     if not instruction_text.strip():
         print("[dispatch_bridge stage] empty instruction", file=sys.stderr)
         return 2
@@ -1168,6 +1252,7 @@ def _main_stage(argv: list) -> int:
             origin_pr=args.origin_pr,
             round_cause=args.round_cause,
             data_dir=args.data_dir,
+            base_ref=args.base_ref, work_ref=args.work_ref, pr_id=args.pr_id,
         )
     except (ValueError, OSError, TenantUnresolved) as exc:
         print(f"[dispatch_bridge stage] REJECT [staging-error]: {exc}", file=sys.stderr)

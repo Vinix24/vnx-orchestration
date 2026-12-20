@@ -1,0 +1,136 @@
+"""B3-1a (OI-3197): `dispatch-agent --dispatch-id` claims the id atomically; `stage` takes the ref flags."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from review_stack_support import BRANCH  # also puts scripts/ and scripts/lib on sys.path
+from test_r2a_cap_tiebreaker import PID, _clean_config_registry, env, model  # noqa: F401  (cap-suite fixtures)
+
+
+def _pending(env, name: str) -> Path:
+    return env["state_dir"].parent / "dispatches" / "pending" / name
+
+
+def _stale(env, name: str, mark) -> Path:
+    d = _pending(env, name)
+    d.mkdir(parents=True)
+    if mark is not None:
+        (d / ".claim").write_text(mark)
+    return d
+
+
+def _fire(root: Path, dispatch_id: str) -> int:
+    from vnx_cli import _engine
+    from vnx_cli.commands.dispatch_agent import vnx_dispatch_agent
+
+    args = Namespace(agent="backend-developer", instruction=None, model="sonnet", project_dir=str(root),
+                     deadline_seconds=None, dispatch_id=dispatch_id, base_ref=None, work_ref=BRANCH, pr_id="42")
+    with patch.object(_engine, "engine_root", return_value=root), \
+            patch.object(_engine, "derive_project_id", return_value=PID):
+        return vnx_dispatch_agent(args)
+
+
+def _fire_twice(env, dispatch_id: str) -> list:
+    barrier = threading.Barrier(2)
+    with ThreadPoolExecutor(2) as pool:
+        return sorted(pool.map(lambda _: (barrier.wait(), _fire(env["project_root"], dispatch_id))[1], range(2)))
+
+
+@pytest.fixture
+def door_run(env, monkeypatch):
+    import dispatch_cli  # the door's run step is replaced: it records each fire and books a receipt
+    fired = []
+
+    def run(spec_file, dry_run=False):
+        spec = json.loads(Path(spec_file).read_text(encoding="utf-8"))
+        fired.append(spec["dispatch_id"])
+        (env["state_dir"] / "t0_receipts.ndjson").write_text(json.dumps({"dispatch_id": spec["dispatch_id"]}) + "\n")
+        return 0
+
+    monkeypatch.setattr(dispatch_cli, "run_dispatch", run)
+    agent = env["project_root"] / "examples" / "backend-developer"
+    agent.mkdir(parents=True, exist_ok=True)
+    (agent / "CLAUDE.md").write_text("# agent")
+    (agent / "config.yaml").write_text('governance_profile: minimal\ndefault_instruction: "Say hi"\n')
+    return fired
+
+
+class TestDispatchIdIsClaimed:
+    def test_two_overlapping_fires_of_one_id_stage_exactly_once(self, env, door_run):
+        assert _fire_twice(env, "dlv-aaaaaaaaaaaa") == [0, 1]
+        assert door_run == ["dlv-aaaaaaaaaaaa"]
+
+    def test_an_interrupted_stage_leaves_no_bundle_and_a_retry_is_allowed(self, env, door_run, monkeypatch):
+        import dispatch_bridge
+        monkeypatch.setattr(dispatch_bridge, "atomic_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+        assert _fire(env["project_root"], "dlv-bbbbbbbbbbbb") == 1
+        assert not _pending(env, "dlv-bbbbbbbbbbbb").exists()
+        assert door_run == []
+
+    @pytest.mark.parametrize("bad", ["../x", "/abs/x", ""])
+    def test_an_unsafe_id_is_refused_by_the_claim(self, env, bad):
+        import dispatch_bridge
+        with pytest.raises(ValueError):
+            dispatch_bridge.claim_dispatch_id(bad, PID)
+
+    def test_an_id_with_a_row_or_a_pending_bundle_is_refused(self, env):
+        import dispatch_bridge
+        with sqlite3.connect(str(env["state_dir"] / "runtime_coordination.db")) as conn:
+            conn.execute("CREATE TABLE dispatches (project_id TEXT, dispatch_id TEXT, state TEXT)")
+            conn.execute("INSERT INTO dispatches VALUES (?, ?, 'running')", (PID, "dlv-cccccccccccc"))
+        with pytest.raises(ValueError, match="row running"):
+            dispatch_bridge.claim_dispatch_id("dlv-cccccccccccc", PID)
+        dispatch_bridge.claim_dispatch_id("dlv-dddddddddddd", PID)
+        with pytest.raises(ValueError, match="pending bundle"):
+            dispatch_bridge.claim_dispatch_id("dlv-dddddddddddd", PID)
+        assert dispatch_bridge.claim_dispatch_id("dlv-cccccccccccc-r2", PID).is_dir(), "a similar id is another id"
+
+    def test_an_unreadable_receipt_ledger_refuses_the_claim(self, env):
+        import dispatch_bridge
+        (env["state_dir"] / "t0_receipts.ndjson").mkdir()
+        with pytest.raises(ValueError, match="cannot tell"):
+            dispatch_bridge.claim_dispatch_id("dlv-eeeeeeeeeeee", PID)
+
+
+class TestAStaleClaimIsTakenOver:
+    def test_two_retries_over_a_claim_of_a_killed_call_stage_once(self, env, door_run):
+        _stale(env, "dlv-gggggggggggg", "99999999")
+        assert _fire_twice(env, "dlv-gggggggggggg") == [0, 1]
+        assert door_run == ["dlv-gggggggggggg"]
+
+    @pytest.mark.parametrize("mark", [str(os.getpid()), "not-a-pid", None])
+    def test_a_live_claimer_an_unreadable_marker_or_a_fresh_unmarked_dir_is_kept(self, env, mark):
+        import dispatch_bridge
+        _stale(env, "dlv-hhhhhhhhhhhh", mark)
+        with pytest.raises(ValueError, match="pending bundle"):
+            dispatch_bridge.claim_dispatch_id("dlv-hhhhhhhhhhhh", PID)
+
+    def test_a_dead_claim_with_a_spec_is_kept(self, env):
+        import dispatch_bridge
+        (_stale(env, "dlv-jjjjjjjjjjjj", "99999999") / "dispatch-spec.json").write_text("{}")
+        with pytest.raises(ValueError, match="pending bundle"):
+            dispatch_bridge.claim_dispatch_id("dlv-jjjjjjjjjjjj", PID)
+
+
+class TestStageTakesTheRefFlags:
+    def test_base_work_and_pr_reach_the_spec(self, tmp_path, monkeypatch):
+        import dispatch_bridge
+        monkeypatch.setenv("VNX_PROJECT_ID", "p1")
+        (tmp_path / "i.md").write_text("do it")
+        rc = dispatch_bridge.main([
+            "stage", "--instruction", str(tmp_path / "i.md"), "--dispatch-id", "dlv-ffffffffffff", "--role",
+            "backend-developer", "--slot", "T1", "--data-dir", str(tmp_path / "d"), "--base-ref", "origin/main",
+            "--work-ref", BRANCH, "--pr-id", "42",
+        ])
+        spec = json.loads((tmp_path / "d/dispatches/pending/dlv-ffffffffffff/dispatch-spec.json").read_text())
+
+        assert rc == 0 and (spec["base_ref"], spec["work_ref"], spec["pr_id"]) == ("origin/main", BRANCH, "42")
