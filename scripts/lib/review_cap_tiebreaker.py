@@ -142,27 +142,59 @@ def _disarm_fences(text: str) -> str:
     return pgt._disarm_fences(text).replace("```" + FENCE, "``` " + FENCE)
 
 
+def _round_chunk(
+    index: int, line: Any, result: Any, problem: str, with_locations: bool,
+) -> Tuple[str, list]:
+    """``(header, detail lines)`` of one round."""
+    head = (
+        f"  round {index}: head {line.head_sha[:12]}, {line.verdict.upper()} with {line.blocking_count} blocker(s)"
+        + (" (the extra round)" if line.granted_by else "")
+    )
+    if not with_locations:
+        return head, []
+    found, why = rcl.round_findings(line, result, problem)
+    detail = rcl.locations_block([(line, found, why)], _disarm_fences)
+    return head, detail.split("\n") if detail else []
+
+
+def _fit_latest(header: str, details: list, budget: int) -> str:
+    """The latest round in full; when it alone is over budget, its header and as many locations as fit."""
+    kept, used = [], len(header)
+    for position, detail in enumerate(details):
+        if used + 1 + len(detail) > budget:
+            kept.append(f"    ... {len(details) - position} more location lines not shown")
+            break
+        kept.append(detail)
+        used += 1 + len(detail)
+    return "\n".join([header, *kept])
+
+
 def _blockers_block(cap: review_rounds.CapState, results_dir: Optional[Path] = None) -> str:
-    """One row per round; with ``results_dir`` each row lists the file and line of its blockers (B3-2)."""
+    """One row per round; with ``results_dir`` each row lists the file and line of its blockers (B3-2).
+
+    The latest round is reserved first (header and every location), then earlier rounds fill the
+    rest from newest to oldest; the rounds left out are counted.
+    """
     result, problem = (None, "")
     if results_dir is not None:
         result, problem = rcl.load_result(results_dir, cap.pr_number)
-    rows, used = [], 0
-    for index, line in enumerate(cap.rounds, start=1):
-        head = (
-            f"  round {index}: head {line.head_sha[:12]}, {line.verdict.upper()} with {line.blocking_count} blocker(s)"
-            + (" (the extra round)" if line.granted_by else "")
-        )
-        rows.append(head)
-        if results_dir is not None:
-            found, why = rcl.round_findings(line, result, problem)
-            detail = rcl.locations_block([(line, found, why)], _disarm_fences)
-            if detail:
-                rows.append(detail)
-    text = "\n".join(rows)
-    if len(text) > rcl.MAX_BLOCK_CHARS:
-        text = text[: rcl.MAX_BLOCK_CHARS] + f"\n  ... {len(text) - rcl.MAX_BLOCK_CHARS} more characters not shown"
-    return text
+    chunks = [
+        _round_chunk(index, line, result, problem, results_dir is not None)
+        for index, line in enumerate(cap.rounds, start=1)
+    ]
+    if not chunks:
+        return ""
+    latest = _fit_latest(chunks[-1][0], chunks[-1][1], rcl.MAX_BLOCK_CHARS)
+    used, kept, omitted = len(latest), [], 0
+    for position in range(len(chunks) - 2, -1, -1):
+        text = "\n".join([chunks[position][0], *chunks[position][1]])
+        if used + 1 + len(text) > rcl.MAX_BLOCK_CHARS:
+            omitted = position + 1
+            break
+        kept.append(text)
+        used += 1 + len(text)
+    rows = ([f"  ... {omitted} earlier round(s) not shown"] if omitted else []) + kept[::-1] + [latest]
+    return "\n".join(rows)
 
 
 def build_instruction(

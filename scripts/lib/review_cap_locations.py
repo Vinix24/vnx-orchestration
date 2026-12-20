@@ -31,8 +31,13 @@ _BLOCKING_LINE_RE = re.compile(r"^- \[BLOCKING\] (.+)$", re.MULTILINE)
 Finding = Tuple[str, str]  # (location, masked message)
 
 
+def _masked(value: Any) -> str:
+    """Every structured field passes here before it is rendered: masked, one line."""
+    return " ".join(secret_patterns.mask(str(value)).split())
+
+
 def _one(message: Any) -> str:
-    return " ".join(secret_patterns.mask(str(message)).split())[:MESSAGE_CHARS]
+    return _masked(message)[:MESSAGE_CHARS]
 
 
 def _from_result(data: Any) -> Optional[List[Finding]]:
@@ -46,7 +51,7 @@ def _from_result(data: Any) -> Optional[List[Finding]]:
         path = str(item.get("file_path") or "").strip()
         line = item.get("line")
         where = f"{path}:{line}" if path and line not in (None, "", 0) else (path or "location not recorded")
-        out.append((where, _one(item.get("message", ""))))
+        out.append((_masked(where), _one(item.get("message", ""))))
     return out
 
 
@@ -61,8 +66,9 @@ def _from_report(path: str) -> Tuple[Optional[List[Finding]], str]:
         return None, "report unreadable"
     out: List[Finding] = []
     for message in _BLOCKING_LINE_RE.findall(text):
-        found = _LOCATION_RE.search(message)
-        out.append((found.group(0) if found else "location not recorded", _one(message)))
+        masked = _masked(message)  # the location is taken from the masked text, never the raw one
+        found = _LOCATION_RE.search(masked)
+        out.append((found.group(0) if found else "location not recorded", masked[:MESSAGE_CHARS]))
     return out, ""
 
 

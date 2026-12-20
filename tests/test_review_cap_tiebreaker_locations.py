@@ -100,8 +100,28 @@ def test_block_is_bounded(tmp_path):
     items = [{"file_path": "p" * 100 + str(i), "line": 1, "message": "m" * 300} for i in range(20)]
     cap = _cap(*[_line(H3, 20) for _ in range(4)])
     block = rct._blockers_block(cap, _result(tmp_path, H3, items))
-    assert len(block) < 4200 and "more characters not shown" in block
+    assert len(block) < 4200 and "not shown" in block and "round 4:" in block
 
 
 def test_without_results_dir_the_block_is_the_old_one():
     assert "locations" not in rct._blockers_block(_cap(_line(H3, 1)))
+
+
+def test_latest_round_survives_many_long_earlier_findings(tmp_path):
+    long_report = tmp_path / "long.md"
+    long_report.write_text("".join(f"- [BLOCKING] old/f{i}.py:{i + 1} {'x' * 300}\n" for i in range(20)))
+    results = _result(tmp_path, H3, [{"file_path": "newest.py", "line": 9, "message": "open"}])
+    cap = _cap(*[_line(f"{i:012x}0001", 20, str(long_report)) for i in range(1, 6)], _line(H3, 1))
+    block = rct._blockers_block(cap, results)
+    assert "round 6:" in block and "newest.py:9" in block
+    assert "earlier round(s) not shown" in block and len(block) <= 4200
+
+
+def test_location_in_message_is_masked(tmp_path):
+    token = "sk-" + "A1b2C3d4" * 4
+    report = tmp_path / "r.md"
+    report.write_text(f"- [BLOCKING] config/{token}.py:12 leaks\n")
+    brief = _brief(_cap(_line(H3, 1, str(report))), tmp_path / "none")
+    assert token not in brief
+    results = _result(tmp_path, H3, [{"file_path": f"config/{token}.py", "line": 12, "message": "m"}])
+    assert token not in _brief(_cap(_line(H3, 1)), results)
