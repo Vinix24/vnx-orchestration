@@ -50,7 +50,10 @@ A lower bound also carries a `note`.
 
 Thresholds live in the config registry (`scripts/lib/config_registry.py`, subsystem
 `t0-context-rotation`), so they follow the usual precedence (`VNX_OVERRIDE_*`, project config,
-env, default):
+env, default). The guard reads them for the project of the session (its
+`state/runtime_coordination.db` under the data root `vnx config set` writes for it, central `~/.vnx-data/<id>` included), not for the folder the hook file lives in. A store that is
+locked or unreadable gives the env value or the default with one stderr line. Values that break
+warn < force < hard give the defaults for all three, with a stderr line:
 
 | Key | Default | Band |
 |---|---|---|

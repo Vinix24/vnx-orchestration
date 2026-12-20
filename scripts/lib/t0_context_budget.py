@@ -36,30 +36,40 @@ An unreadable, empty, or usage-less transcript yields ``None``, never a crash an
 The transcript is read backwards in blocks, so a multi-megabyte transcript costs one or two
 block reads per hook call instead of a full parse.
 
-THRESHOLDS come from the config registry (``scripts/lib/config_registry.py``), so an operator
-can move them per project without a code change:
+THRESHOLDS are read through the config registry chain for the project the session belongs to
+(``hook_coverage.session_project_root``, not the folder this file lives in): ``VNX_OVERRIDE_*``,
+the project's ``project_config`` row (``<data root>/state/runtime_coordination.db``, written by
+``vnx config set``; the data root comes from ``vnx_paths.resolve_project_data_root``, so the central
+``~/.vnx-data/<id>`` layout counts), the global file, the env var, the registry default. The guard process never
+calls ``config_runtime.autowire`` (it would bind the store of the cwd or of ``VNX_STATE_DIR``), so
+this module opens the session project's store itself, read-only with a 0.25 s lock timeout:
 
     VNX_T0_ROTATE_WARN_TOKENS   400000  prepare the rotation
     VNX_T0_ROTATE_FORCE_TOKENS  500000  start nothing new, rotate at the next boundary
     VNX_T0_ROTATE_HARD_TOKENS   600000  rotate now, even with work in flight
 
-A value that does not parse as a positive integer falls back to that key's registry default,
-loudly on stderr, rather than disabling the band.
+A store that is missing is "no row". A store that is locked or unreadable gives the env value or
+the default with one stderr line; the guard never raises on it. A value that does not parse as a
+positive integer falls back to that key's registry default, loudly on stderr, rather than disabling
+the band. Values that break warn < force < hard give the defaults for all three, on stderr.
+``--compact-window`` follows the same values (project of the current directory).
 """
 from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Optional, Union
+from typing import List, Iterator, Optional, Union
 
 _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
 import config_registry
+import hook_coverage
 
 WARN_KEY = "VNX_T0_ROTATE_WARN_TOKENS"
 FORCE_KEY = "VNX_T0_ROTATE_FORCE_TOKENS"
@@ -213,23 +223,95 @@ def context_tokens(transcript_path: Union[str, Path, None]) -> Optional[int]:
     return measure(transcript_path).tokens
 
 
-def _threshold(key: str) -> int:
+_STORE_TIMEOUT_SECONDS = 0.25
+
+
+def _store_resolver(state_dir: Path):
+    """A raising project_config resolver over ``state_dir``: one short read-only connection, so a
+    locked store costs at most ``_STORE_TIMEOUT_SECONDS`` per key and is never mistaken for "no row".
+    A missing store file is "no row" (nothing to read), as in ``config_store_db.make_db_resolver``."""
+    import config_store_db
+
+    db = state_dir / "runtime_coordination.db"
+
+    def _resolver(project_id: Optional[str], key: str) -> Optional[str]:
+        if not project_id or not db.exists():
+            return None
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=_STORE_TIMEOUT_SECONDS)
+        try:
+            return config_store_db.read_config(conn, project_id, key, raise_on_error=True)
+        finally:
+            conn.close()
+    return _resolver
+
+
+def _project_store(project_root: Optional[Path]):
+    """``(project_id, resolver)`` of the session's project, or ``(None, None)`` without one.
+    The store is the one ``vnx config set`` writes for that project: the ordered data-root chain
+    of ``vnx_paths.resolve_project_data_root`` (override, ``VNX_DATA_HOME``, the central
+    ``~/.vnx-data/<id>``, the project-local ``.vnx-data``), anchored on the given project, never on
+    the cwd or on ``VNX_STATE_DIR``. A project id the chain refuses raises ``ValueError``."""
+    if project_root is None:
+        return None, None
+    pid = hook_coverage.project_id(project_root)
+    if not pid:
+        return None, None
+    from vnx_paths import resolve_project_data_root
+
+    return pid, _store_resolver(resolve_project_data_root(pid, project_root) / "state")
+
+
+def _read_value(key: str, project_root: Optional[Path], notes: List[str]) -> Optional[str]:
+    """The key through the registry chain for the session's project (override, project_config,
+    global, env, default). A store that cannot be read (locked, corrupt, unresolvable) appends the
+    key to ``notes`` and the read continues without that layer, so the env value or the default
+    applies."""
+    pid = resolver = None
+    try:
+        pid, resolver = _project_store(project_root)
+    except ValueError:
+        notes.append(f"project config of {hook_coverage.project_id(project_root)} unreadable, env value or default used")
+    if resolver is not None:
+        value, source = config_registry.resolve_with_source(
+            key, pid, resolver, use_default_resolver=False, strict_resolver=True)
+        if source not in config_registry.ERROR_SOURCES:
+            return value
+        notes.append(f"project config of {pid} unreadable, env value or default used")
+    layers = tuple(layer for layer in config_registry.CHAIN_LAYERS if layer != "project_config")
+    return config_registry.resolve_with_source(
+        key, use_default_resolver=False, layers=layers)[0]
+
+
+def _threshold(key: str, project_root: Optional[Path], notes: List[str]) -> int:
     default = int(config_registry.CONFIG_REGISTRY[key].default)
-    raw = config_registry.get(key)
+    raw = _read_value(key, project_root, notes)
     try:
         value = int(str(raw).strip())
     except (TypeError, ValueError):
         value = 0
     if value <= 0:
-        sys.stderr.write(
-            f"t0_context_budget: {key}={raw!r} is not a positive integer; using default {default}\n"
-        )
+        notes.append(f"{key}={raw!r} is not a positive integer, default {default} used")
         return default
     return value
 
 
-def thresholds() -> Thresholds:
-    return Thresholds(warn=_threshold(WARN_KEY), force=_threshold(FORCE_KEY), hard=_threshold(HARD_KEY))
+def thresholds(project_root: Optional[Path] = None) -> Thresholds:
+    """The three bands for the project at ``project_root`` (the session's project, not the folder
+    this file lives in). Without a root only override, global, env and default apply. Configured
+    values that break warn < force < hard are replaced, all three, by the registry defaults.
+    Everything worth saying goes to stderr as ONE line per call."""
+    notes: List[str] = []
+    th = Thresholds(warn=_threshold(WARN_KEY, project_root, notes),
+                    force=_threshold(FORCE_KEY, project_root, notes),
+                    hard=_threshold(HARD_KEY, project_root, notes))
+    if not th.warn < th.force < th.hard:
+        th = Thresholds(*(int(config_registry.CONFIG_REGISTRY[k].default)
+                          for k in (WARN_KEY, FORCE_KEY, HARD_KEY)))
+        notes.append("values break warn < force < hard, the defaults "
+                     f"{th.warn}/{th.force}/{th.hard} are used")
+    if notes:
+        sys.stderr.write("t0_context_budget: " + "; ".join(dict.fromkeys(notes)) + "\n")
+    return th
 
 
 def compact_window(th: Thresholds) -> int:
@@ -250,15 +332,20 @@ def level(tokens: Optional[int], th: Thresholds) -> str:
     return LEVEL_OK
 
 
+def _cli_root() -> Optional[Path]:
+    """The project of the shell that runs the CLI: the same resolution the guard uses."""
+    return hook_coverage.session_project_root(os.getcwd(), os.environ)
+
+
 def main(argv: Optional[list] = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
     if args == ["--compact-window"]:
-        sys.stdout.write(f"{compact_window(thresholds())}\n")
+        sys.stdout.write(f"{compact_window(thresholds(_cli_root()))}\n")
         return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
         sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window\n")
         return 2
-    th = thresholds()
+    th = thresholds(_cli_root())
     result = measure(args[0])
     out = {
         "tokens": result.tokens,

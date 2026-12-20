@@ -31,7 +31,7 @@ Time. A hook has 10 s. On its decision path the guard starts no subprocess: rule
 nearest ``.git`` instead of asking git, and the rotation state is resolved from the root rule 1
 found, whose ``.vnx-project-id`` is known to be readable.
 
-Bands (``scripts/lib/t0_context_budget.py``, thresholds from the config registry):
+Bands (``scripts/lib/t0_context_budget.py``, thresholds from the config registry, read for the session's project):
 
   < WARN              nothing.
   >= WARN   (400K)    UserPromptSubmit adds context: the size, "wind down, prepare the rotation".
@@ -339,7 +339,7 @@ def handle(payload: dict, env: Dict[str, str]) -> Optional[dict]:
         return None
     transcript_path = str(payload.get("transcript_path") or "")
     tokens = budget.context_tokens(transcript_path)
-    th = budget.thresholds()
+    th = budget.thresholds(root)
     level = budget.level(tokens, th)
     auto_compacted = (level in (budget.LEVEL_OK, budget.LEVEL_WARN)
                       and budget.has_auto_compact(transcript_path))
