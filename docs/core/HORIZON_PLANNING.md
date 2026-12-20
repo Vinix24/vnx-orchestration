@@ -35,8 +35,22 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 | `reconcile` | Close/advance tracks against merged-PR evidence (`--apply` to write). |
 | `reconcile-review` | Record a post-run review verdict (`ok`/`false-candidate`) for a reconcile run in `reconcile_history.ndjson`. |
 | `reconcile-streak` | Report the auto-close streak (gates `VNX_AUTO_CLOSE`). |
+| `closeout` | Read-only check whether a track is complete, without a model: `vnx objective closeout <track> [--json]`. Four checks, each `pass`, `fail` or `unmeasured`, one line per finding (see "Closeout check" below). Writes nothing. |
 | `close` | Advance a track's phase to done (human-gated transition). |
 | `reopen` | Reopen a closed track. |
+
+### Closeout check
+
+`vnx objective closeout <track> [--json]` (logic in `scripts/lib/track_closeout.py`) reads the store, `open_items.json` and GitHub, and writes no receipt, row or file. Every read is scoped by `project_id`.
+
+| Check | Passes when |
+|---|---|
+| `deliverables` | every deliverable is `completed`, or `withdrawn` with a reason (its `deliverable_withdrawn` event). A `failed`, `timed_out` or `dead_letter` row counts only when a later round `<id>-rK` or `<id>-<letter>` of the same deliverable completed; that round is named. |
+| `pull_requests` | every PR in the track's `pr_ref` is `MERGED`. |
+| `ci_on_main` | `VNX CI` has conclusion `success` on the last merge commit of the track, or on a later main commit that contains it; the commit and run id are named. |
+| `open_items` | every open item linked to the track, or created by one of its dispatches, is `done`, `wontfix`, `deferred` with a reason, or linked to another track that is not done. |
+
+`unmeasured` means a source could not be read (GitHub unreachable, `open_items.json` absent) or nothing was recorded (no deliverables, no linked PR); it is never a pass. Exit codes: `0` all pass, `1` at least one `fail`, `2` no `fail` but something `unmeasured`, `3` unknown track in this project. A store that cannot be read is `2`, with the reason on stderr.
 
 ### Deliverable verbs
 

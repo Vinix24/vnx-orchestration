@@ -1,0 +1,1 @@
+- planning: `vnx objective closeout <track> [--json]` checks without a model whether a track is complete: deliverables, linked PRs, `VNX CI` on main and open items, each `pass`, `fail` or `unmeasured`, read-only; exit 0, 1, 2 (something unmeasured) or 3 (unknown track) (CG-1).
