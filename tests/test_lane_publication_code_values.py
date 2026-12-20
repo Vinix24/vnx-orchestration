@@ -36,6 +36,9 @@ NO_HIT = [
     'log(f"' + kw(TOKEN, "{a." + TOKEN + ":>8}") + '")\n',
     'log(f"' + kw(TOKEN, "{d[0]}") + ' ok")\n',
     "run(" + kw("key", '"VNX_TOKEN_FILE"') + ")\n",
+    "f(" + kw("max_tokens", "4096") + ")\n",
+    "f(a, " + kw("sort_keys", "True") + ")\n",
+    "run(" + kw("key", '"VNX_REG"') + ")\n",
 ]
 STILL_HIT = [
     kw(KEY, "sk-" + "a" * 22) + "\n",
@@ -47,6 +50,12 @@ STILL_HIT = [
     kw("key", '"vnx_reg"') + "\n",
     kw("SECRET_" + "KEY", "1234abcd") + "\n",
     kw(TOKEN, "{" + TOKEN + "}x") + "\n",
+    kw(PASS, "12345678") + "\n",
+    kw(PASS, '"CORRECT_HORSE_BATTERY_STAPLE"') + "\n",
+    kw(KEY, "1234") + "\n",
+    "    " + kw(KEY, "1234") + "\n",
+    "connect(" + kw(PASS.lower(), "12345678") + ")\n",
+    "f(" + kw("secret_" + "key", "True") + ")\n",
 ]
 
 

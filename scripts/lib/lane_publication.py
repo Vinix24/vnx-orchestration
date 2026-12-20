@@ -67,8 +67,8 @@ _SUBSCRIPT = r"""\[(?:'[^'\n]*'|"[^"\n]*"|\d+)\]"""
 _CODE_VALUE_RE = re.compile(
     rf"(?P<call>lambda(?=[ \t:*])|{_NAME}(?:\.{_NAME})*\()"
     rf"|(?:(?P<d>\$)?\{{{_NAME}(?:\.{_NAME}|{_SUBSCRIPT})*(?:![rsa])?(?(d)|(?::[^{{}}\n]*)?)\}}|\${_NAME}"
-    r"|(?:True|False|None|[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?![\w.])"
-    r"""|(?P<q>["'`])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?P=q))"""
+    r"|(?P<lit>(?:True|False|None|[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?![\w.])"
+    r"""|(?P<q>["'`])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?P=q)))"""
     r"""(?=[,;:.)\]}|]*(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
 )
 _QUOTED_SECRET_RE = re.compile(
@@ -498,9 +498,20 @@ def _search_bound(text: str, breaks: "list[int]", start: int) -> int:
     return min(lines_end, start + VALUE_MAX_CHARS, len(text))
 
 
-def _is_code_value(text: str, start: int, end: int) -> bool:
+def _is_keyword_argument(text: str, name_start: int, value_start: int) -> bool:
+    """A literal is code only as a keyword argument: ``(`` or ``,`` before the name, and no password or secret name."""
+    if re.search("PASSWORD|SECRET", text[name_start:value_start], re.IGNORECASE):
+        return False
+    line_start = text.rfind("\n", 0, name_start) + 1
+    before = text[line_start:name_start].rstrip(" \t")
+    return before[-1:] in ("(", ",")
+
+
+def _is_code_value(text: str, start: int, end: int, name_start: int) -> bool:
     code = _CODE_VALUE_RE.match(text, start)
     if not code or _QUOTED_SECRET_RE.search(text, start, end):
+        return False
+    if code["lit"] and not _is_keyword_argument(text, name_start, start):
         return False
     return bool(code["call"]) or "\n" not in text[start:end].rstrip()
 
@@ -522,7 +533,7 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
             end = _value_end(text, match.end())
             if end is None:
                 end = _search_bound(text, breaks, match.end())
-            elif name == "secret_assignment" and _is_code_value(text, match.end(), end):
+            elif name == "secret_assignment" and _is_code_value(text, match.end(), end, match.start()):
                 return False
         if added is None:
             return True
