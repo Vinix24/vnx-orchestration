@@ -45,6 +45,7 @@ import gate_status  # K3-2b: the ONE execution-id minter and format check
 import plan_gate_panel as pgp
 import plan_gate_tiebreaker as pgt
 import review_cap_verdicts as rcv
+import review_cap_locations as rcl
 import review_rounds
 from plan_gate_tiebreaker import TiebreakerNoAnswerError, TiebreakerParseError
 
@@ -141,17 +142,64 @@ def _disarm_fences(text: str) -> str:
     return pgt._disarm_fences(text).replace("```" + FENCE, "``` " + FENCE)
 
 
-def _blockers_block(cap: review_rounds.CapState) -> str:
-    rows = [
+def _round_chunk(
+    index: int, line: Any, result: Any, problem: str, with_locations: bool,
+) -> Tuple[str, list]:
+    """``(header, detail lines)`` of one round."""
+    head = (
         f"  round {index}: head {line.head_sha[:12]}, {line.verdict.upper()} with {line.blocking_count} blocker(s)"
         + (" (the extra round)" if line.granted_by else "")
+    )
+    if not with_locations:
+        return head, []
+    found, why = rcl.round_findings(line, result, problem)
+    detail = rcl.locations_block([(line, found, why)], _disarm_fences)
+    return head, detail.split("\n") if detail else []
+
+
+def _fit_latest(header: str, details: list, budget: int) -> str:
+    """The latest round in full; when it alone is over budget, its header and as many locations as fit."""
+    kept, used = [], len(header)
+    for position, detail in enumerate(details):
+        if used + 1 + len(detail) > budget:
+            kept.append(f"    ... {len(details) - position} more location lines not shown")
+            break
+        kept.append(detail)
+        used += 1 + len(detail)
+    return "\n".join([header, *kept])
+
+
+def _blockers_block(cap: review_rounds.CapState, results_dir: Optional[Path] = None) -> str:
+    """One row per round; with ``results_dir`` each row lists the file and line of its blockers (B3-2).
+
+    The latest round is reserved first (header and every location), then earlier rounds fill the
+    rest from newest to oldest; the rounds left out are counted.
+    """
+    result, problem = (None, "")
+    if results_dir is not None:
+        result, problem = rcl.load_result(results_dir, cap.pr_number)
+    chunks = [
+        _round_chunk(index, line, result, problem, results_dir is not None)
         for index, line in enumerate(cap.rounds, start=1)
     ]
+    if not chunks:
+        return ""
+    latest = _fit_latest(chunks[-1][0], chunks[-1][1], rcl.MAX_BLOCK_CHARS)
+    used, kept, omitted = len(latest), [], 0
+    for position in range(len(chunks) - 2, -1, -1):
+        text = "\n".join([chunks[position][0], *chunks[position][1]])
+        if used + 1 + len(text) > rcl.MAX_BLOCK_CHARS:
+            omitted = position + 1
+            break
+        kept.append(text)
+        used += 1 + len(text)
+    rows = ([f"  ... {omitted} earlier round(s) not shown"] if omitted else []) + kept[::-1] + [latest]
     return "\n".join(rows)
 
 
 def build_instruction(
     pr_number: int, step: rcv.CapStep, cap: review_rounds.CapState, diff_stat: str,
+    results_dir: Optional[Path] = None,
 ) -> str:
     """The tiebreaker's brief: the rule, the blockers per head, the diff stat, the allowed outcomes.
 
@@ -162,11 +210,12 @@ def build_instruction(
     return (
         f"You are the tiebreaker at the B3 review cap of PR #{pr_number}. The cap rule is {step.rule}: "
         f"{_MEANING[step.rule]}. The review loop has stopped; you decide the next step, you do not review.\n\n"
-        f"Codex-seat blockers per head (round ledger):\n{_disarm_fences(_blockers_block(cap))}\n\n"
+        f"Codex-seat blockers per head (round ledger):\n{_disarm_fences(_blockers_block(cap, results_dir))}\n\n"
         f"Diff stat of the PR:\n{_disarm_fences(diff_stat)}\n\n"
         f"Choose exactly ONE outcome:\n{choices}\n\n"
         "Rules: never return findings or a list of problems. For verkleinen name exactly ONE intervention, "
-        "a single concrete change that makes the PR smaller. Answer with one fenced block and nothing after it:\n"
+        "a single concrete change that makes the PR smaller, and it must name the files that still carry open "
+        "blockers on the latest head, never files whose blockers were solved in an earlier round. Answer with one fenced block and nothing after it:\n"
         f"```{FENCE}\n"
         '{"outcome": "<one of the outcomes above>", "intervention": "<one intervention, or empty>", '
         '"rationale": "<one or two sentences>"}\n'
@@ -364,7 +413,7 @@ def decide(
         )
     stat = (diff_stat or pr_diff_stat)(pr_number)
     answer, model = ask(
-        build_instruction(pr_number, step, cap, stat), step.allowed,
+        build_instruction(pr_number, step, cap, stat, Path(state_dir) / "review_gates" / "results"), step.allowed,
         dispatcher=dispatcher, config=config, data_dir=data_dir,
     )
     status, verdict = rcv.record_verdict(state_dir, _asked(pr_number, step, answer, model, for_dispatch), since=since)
