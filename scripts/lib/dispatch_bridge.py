@@ -30,6 +30,8 @@ owns lane selection (claude→headless). No Anthropic SDK import.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import logging
@@ -601,27 +603,44 @@ def _claimer_is_dead(bundle_dir: Path) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def _claim_lock(bundle_dir: Path):
+    """Exclusive ``flock`` on ``.<id>.claim.lock`` beside the bundle dir, never renamed or deleted.
+
+    The lock lives next to the dir, not inside it: the takeover renames the dir away, so a lock
+    inside would follow the rename and a second caller would lock a different inode.
+    """
+    fd = os.open(bundle_dir.with_name(f".{bundle_dir.name}.claim.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the flock; the file stays
+
+
 def _claim_dir(bundle_dir: Path, dispatch_id: str) -> None:
     """Create the claim dir exclusively, or take over a dead claimer's dir that has no spec.
 
-    The takeover renames it away (one of two retries wins) and re-claims by the same ``mkdir``.
+    The whole sequence (check, rename, ``mkdir``, marker) runs under ``_claim_lock``, so of two
+    overlapping calls exactly one gets the dir and a live claimer's dir is never renamed.
     """
     claimed = ValueError(f"dispatch id {dispatch_id} already has a pending bundle ({bundle_dir}); it is claimed")
-    for _ in range(2):
-        try:
-            bundle_dir.mkdir()
-        except FileExistsError:
-            if (bundle_dir / "dispatch-spec.json").exists() or not _claimer_is_dead(bundle_dir):
-                raise claimed from None
-            stale = bundle_dir.with_name(f".stale-{bundle_dir.name}-{uuid.uuid4().hex[:8]}")
+    with _claim_lock(bundle_dir):
+        for _ in range(2):
             try:
-                bundle_dir.rename(stale)
-            except OSError:
-                raise claimed from None
-            shutil.rmtree(stale)
-            continue
-        (bundle_dir / _CLAIM_MARK).write_text(str(os.getpid()), encoding="utf-8")
-        return
+                bundle_dir.mkdir()
+            except FileExistsError:
+                if (bundle_dir / "dispatch-spec.json").exists() or not _claimer_is_dead(bundle_dir):
+                    raise claimed from None
+                stale = bundle_dir.with_name(f".stale-{bundle_dir.name}-{uuid.uuid4().hex[:8]}")
+                try:
+                    bundle_dir.rename(stale)
+                except OSError:
+                    raise claimed from None
+                shutil.rmtree(stale)
+                continue
+            (bundle_dir / _CLAIM_MARK).write_text(str(os.getpid()), encoding="utf-8")
+            return
     raise claimed
 
 
