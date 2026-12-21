@@ -26,9 +26,11 @@ import json
 import logging
 import os
 import re
+import io
 import stat
 import subprocess
 import tempfile
+import tokenize
 from bisect import bisect_left
 from contextlib import contextmanager
 import dataclasses
@@ -526,7 +528,42 @@ def _innermost_open_bracket(text: str, name_start: int) -> int:
     return -1
 
 
-def _is_keyword_argument(text: str, name_start: int, value_start: int) -> bool:
+class _CodeTokens:
+    """Offsets of the NAME and OP tokens of a text, tokenized at most once and only when asked.
+
+    A name or bracket inside a comment or a string is no token of that kind. Text that does not
+    tokenize has no offsets at all: a literal in it is never excused (fail closed).
+    """
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._offsets: "Optional[tuple[frozenset[int], frozenset[int]]]" = None
+        self._done = False
+
+    def _tokenize(self) -> "Optional[tuple[frozenset[int], frozenset[int]]]":
+        starts, at = [], 0
+        for line in self._text.split("\n"):
+            starts.append(at)
+            at += len(line) + 1
+        names: "set[int]" = set()
+        ops: "set[int]" = set()
+        try:
+            for tok in tokenize.generate_tokens(io.StringIO(self._text).readline):
+                kind = names if tok.type == tokenize.NAME else ops if tok.type == tokenize.OP else None
+                if kind is not None:
+                    kind.add(starts[tok.start[0] - 1] + tok.start[1])
+        except (tokenize.TokenError, SyntaxError, IndentationError, IndexError):
+            return None  # does not tokenize: no literal is excused
+        return frozenset(names), frozenset(ops)
+
+    def confirms(self, name_start: int, bracket: int) -> bool:
+        """True when *name_start* begins a NAME token and *bracket* is an OP token."""
+        if not self._done:
+            self._offsets, self._done = self._tokenize(), True
+        return self._offsets is not None and name_start in self._offsets[0] and bracket in self._offsets[1]
+
+
+def _is_keyword_argument(text: str, name_start: int, value_start: int, tokens: "_CodeTokens") -> bool:
     """A literal is code only inside a real call: the innermost open bracket is ``(`` right after a callee."""
     if re.search("PASSWORD|SECRET", text[name_start:value_start], re.IGNORECASE):
         return False
@@ -534,14 +571,14 @@ def _is_keyword_argument(text: str, name_start: int, value_start: int) -> bool:
     if paren < 0 or text[paren] != "(":
         return False
     callee = text[max(0, paren - VALUE_MAX_CHARS):paren].rstrip(" \t")[-1:]
-    return bool(callee) and (callee.isalnum() or callee in "_)]")
+    return bool(callee) and (callee.isalnum() or callee in "_)]") and tokens.confirms(name_start, paren)
 
 
-def _is_code_value(text: str, start: int, end: int, name_start: int) -> bool:
+def _is_code_value(text: str, start: int, end: int, name_start: int, tokens: "_CodeTokens") -> bool:
     code = _CODE_VALUE_RE.match(text, start)
     if not code or _QUOTED_SECRET_RE.search(text, start, end):
         return False
-    if code["lit"] and not (_is_keyword_argument(text, name_start, start)
+    if code["lit"] and not (_is_keyword_argument(text, name_start, start, tokens)
                             and _CLOSES_ARGUMENT_RE.match(text, code.end())):
         return False
     # A literal that closes its argument is complete, a newline before the closer included.
@@ -558,6 +595,7 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
     if added is not None and not added:
         return []
     breaks = [m.start() for m in re.finditer("\n", text)]
+    tokens = _CodeTokens(text)
 
     def counts(name: str, match: "re.Match[str]") -> bool:
         end = match.end()
@@ -565,7 +603,7 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
             end = _value_end(text, match.end())
             if end is None:
                 end = _search_bound(text, breaks, match.end())
-            elif name == "secret_assignment" and _is_code_value(text, match.end(), end, match.start()):
+            elif name == "secret_assignment" and _is_code_value(text, match.end(), end, match.start(), tokens):
                 return False
         if added is None:
             return True

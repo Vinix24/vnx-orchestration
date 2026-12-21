@@ -74,6 +74,10 @@ STILL_HIT = [
     "x = {a, " + kw("api_key", "1") + "}\n",
     "hosts = [a, b,\n" + kw(KEY, "1234") + "\n",
     "a = b,\n" + kw(KEY, "1234") + "\n",
+    "f(\n    # " + kw("api_key", "12345678") + ",\n)\n",
+    "f(\n    # " + kw("api_key", '"CORRECT_HORSE"') + ",\n)\n",
+    "x = 1  # f(\n" + kw("api_key", "12345678") + ",\n",
+    "f(\n    " + kw("api_key", "12345678") + ",\n",
 ]
 
 
