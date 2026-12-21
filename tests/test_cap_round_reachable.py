@@ -8,7 +8,6 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from argparse import Namespace
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -34,12 +33,18 @@ def _fire(root: Path, dispatch_id: str) -> int:
 
     args = Namespace(agent="backend-developer", instruction=None, model="sonnet", project_dir=str(root),
                      deadline_seconds=None, dispatch_id=dispatch_id, base_ref=None, work_ref=BRANCH, pr_id="42")
-    with patch.object(_engine, "engine_root", return_value=root), \
-            patch.object(_engine, "derive_project_id", return_value=PID):
-        return vnx_dispatch_agent(args)
+    return vnx_dispatch_agent(args)
 
 
-def _fire_twice(env, dispatch_id: str) -> list:
+def _patch_engine(monkeypatch, root: Path) -> None:
+    """Patch once, in the calling thread: a patch made inside two racing threads saves a mock as the original."""
+    from vnx_cli import _engine
+    monkeypatch.setattr(_engine, "derive_project_id", lambda *a, **k: PID)
+    monkeypatch.setattr(_engine, "engine_root", lambda *a, **k: root)
+
+
+def _fire_twice(env, dispatch_id: str, monkeypatch) -> list:
+    _patch_engine(monkeypatch, env["project_root"])
     barrier = threading.Barrier(2)
     with ThreadPoolExecutor(2) as pool:
         return sorted(pool.map(lambda _: (barrier.wait(), _fire(env["project_root"], dispatch_id))[1], range(2)))
@@ -65,13 +70,14 @@ def door_run(env, monkeypatch):
 
 
 class TestDispatchIdIsClaimed:
-    def test_two_overlapping_fires_of_one_id_stage_exactly_once(self, env, door_run):
-        assert _fire_twice(env, "dlv-aaaaaaaaaaaa") == [0, 1]
+    def test_two_overlapping_fires_of_one_id_stage_exactly_once(self, env, door_run, monkeypatch):
+        assert _fire_twice(env, "dlv-aaaaaaaaaaaa", monkeypatch) == [0, 1]
         assert door_run == ["dlv-aaaaaaaaaaaa"]
 
     def test_an_interrupted_stage_leaves_no_bundle_and_a_retry_is_allowed(self, env, door_run, monkeypatch):
         import dispatch_bridge
         monkeypatch.setattr(dispatch_bridge, "atomic_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+        _patch_engine(monkeypatch, env["project_root"])
         assert _fire(env["project_root"], "dlv-bbbbbbbbbbbb") == 1
         assert not _pending(env, "dlv-bbbbbbbbbbbb").exists()
         assert door_run == []
@@ -101,10 +107,19 @@ class TestDispatchIdIsClaimed:
             dispatch_bridge.claim_dispatch_id("dlv-eeeeeeeeeeee", PID)
 
 
+class TestThePatchDoesNotLeak:
+    def test_after_two_threaded_fires_the_engine_functions_are_the_originals(self, env, door_run):
+        from vnx_cli import _engine
+        original = (_engine.derive_project_id, _engine.engine_root)
+        with pytest.MonkeyPatch.context() as mp:
+            assert _fire_twice(env, "dlv-kkkkkkkkkkkk", mp) == [0, 1]
+        assert (_engine.derive_project_id, _engine.engine_root) == original
+
+
 class TestAStaleClaimIsTakenOver:
-    def test_two_retries_over_a_claim_of_a_killed_call_stage_once(self, env, door_run):
+    def test_two_retries_over_a_claim_of_a_killed_call_stage_once(self, env, door_run, monkeypatch):
         _stale(env, "dlv-gggggggggggg", "99999999")
-        assert _fire_twice(env, "dlv-gggggggggggg") == [0, 1]
+        assert _fire_twice(env, "dlv-gggggggggggg", monkeypatch) == [0, 1]
         assert door_run == ["dlv-gggggggggggg"]
 
     @pytest.mark.parametrize("mark", ["live-pid", "not-a-pid", None], ids=["live-pid", "not-a-pid", "no-marker"])
