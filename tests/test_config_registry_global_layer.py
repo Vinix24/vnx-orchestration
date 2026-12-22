@@ -124,7 +124,8 @@ _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is Fa
     "VNX_ENFORCEMENT_PROFILE", "VNX_DELIVERABLE_PREDECESSOR_MODE", "VNX_BLAST_RADIUS_MODE",  # the latter: ADR-096 §12 off|warn|refuse
     "VNX_SCOUT_PROVIDER", "VNX_ACCOUNT_DIRS",  # N7 enums; ADR-090 now wires the global account row
     "VNX_T0_PROMOTION_MANDATE",  # P8: off|signed|plan_gate_cleared
-    "VNX_HARNESS_SEAT_ADMISSION"}  # bouwer-sandbox P5a: observe|enforce
+    "VNX_HARNESS_SEAT_ADMISSION",  # bouwer-sandbox P5a: observe|enforce
+    "VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE"}  # ADR-115: global rows, now read-site wired
 
 
 def test_every_existing_key_has_scope_project_and_no_allowed_values():

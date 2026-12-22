@@ -1,0 +1,1 @@
+- config: `VNX_MSG_ENABLED`, `VNX_MSG_DIR` and `VNX_MSG_ROLES_FILE` are marked `read_site_wired=True`, one merge ahead of their readers, because the security path `config_registry.py` has a 300-line limit per PR. No default or behaviour changes.

@@ -28,6 +28,9 @@ ROWS = {
     "VNX_CODEX_INSTRUCTION_SOURCES": ("string", "", True),
 }
 
+# Read by agent_message_roles.py and agent_messages.py (ADR-115).
+WIRED = {"VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE"}
+
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
@@ -43,7 +46,7 @@ def test_row_has_the_declared_shape(key):
     entry = cr.CONFIG_REGISTRY[key]
     assert (entry.type, entry.default, entry.scope) == (type_, default, "global")
     assert entry.requires_approval is approval
-    assert entry.read_site_wired is False
+    assert entry.read_site_wired is (key in WIRED)
 
 
 def test_switches_are_off_the_doorbell_is_on_and_the_allow_list_is_empty():
