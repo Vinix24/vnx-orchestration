@@ -29,6 +29,7 @@ if command -v rg >/dev/null 2>&1; then
     --glob '!**/intelligence_import.py' \
     --glob '!**/vnx_install.py' \
     --glob '!**/slot/host_paths.py' \
+    --glob '!**/slot_client/vnx_heavy_run.py' \
     --glob '!**/commands/merge_preflight.sh' \
     --glob '!**/*.deprecated' \
     --glob '!**/*.log' \
@@ -59,6 +60,7 @@ else
     --exclude='intelligence_import.py' \
     --exclude='vnx_install.py' \
     --exclude='host_paths.py' \
+    --exclude='vnx_heavy_run.py' \
     --exclude='merge_preflight.sh' \
     --exclude='*.deprecated' \
     --exclude='*.log' \

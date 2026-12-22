@@ -29,7 +29,7 @@ FIELDS = {
             "waited_s", "wait_reason", "load1_start", "duration_s", "outcome", "exit_code", "signal", "cpu_s",
             "mem_peak_mb", "load1_max", "load1_end", "measure_ok")}
 PROFILES = ("gate", "migration", "test-round", "builder", "trial")
-ACCOUNTS = ("own", "salesminds")
+ACCOUNTS = ("own", "client")
 WAIT_REASONS = ("other_project", "load", "operating_turn", "own_project", "ci", "window", "operator", "unknown")
 OPTIONS = ("--project", "--workers", "--account", "--head", "--ready-since", "--wait-reason", "--log-dir")
 RESTORED = ("CPATH", "LIBRARY_PATH", "MANPATH", "SDKROOT", "DEVELOPER_DIR", "LC_CTYPE")
@@ -39,7 +39,7 @@ FIRST_SAMPLE_S, SAMPLE_EVERY_S, SAMPLE_TIMEOUT_S = 0.25, 5.0, 4.0
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # Fits the project pattern, but looks like a key: a known prefix, a long run, or a UUID.
 KEY_LIKE = re.compile(r"(?:sk|pk|rk|xox[a-z])-|[a-z0-9]{20}|[0-9a-f]{8}-[0-9a-f]{4}-")
-USAGE = ("usage: vnx-heavy-run <profile> --project <id> [--workers N] [--account own|salesminds] [--head <sha>] "
+USAGE = ("usage: vnx-heavy-run <profile> --project <id> [--workers N] [--account own|client] [--head <sha>] "
          "[--ready-since <epoch>] [--wait-reason <reason>] [--log-dir <dir>] -- <command...> | --check [--log-dir <dir>]")
 
 

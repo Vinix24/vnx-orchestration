@@ -1,5 +1,6 @@
 """vnx-heavy-run records a heavy run and never changes its outcome (ADR-062, record-only wrapper)."""
 import ast
+import importlib.util
 import json
 import os
 import signal
@@ -37,6 +38,24 @@ def with_ps(tmp_path, body):
     ps.chmod(0o755)
     copy.write_text(SCRIPT.read_text().replace('PS = "/bin/ps"', "PS = %r" % str(ps)))
     return copy
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_default_log_dir_is_the_darwin_store():
+    host_paths = load(SCRIPT.parents[1] / "lib" / "slot" / "host_paths.py")
+    assert load(SCRIPT).LOG_DIR == str(host_paths.default_paths("darwin")[0])
+
+
+@pytest.mark.parametrize("account", ["own", "client"])
+def test_known_accounts_are_recorded_as_given(tmp_path, account):
+    r = heavy(tmp_path, "true", opts=("--project", "vnx", "--account", account))
+    assert (r.returncode, r.stderr, [rec["account"] for rec in records(tmp_path)]) == (0, b"", [account] * 2)
 
 
 @pytest.mark.parametrize("code", [0, 1, 75, 78])
