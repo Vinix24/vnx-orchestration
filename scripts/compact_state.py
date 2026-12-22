@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fcntl
 import gzip
 import json
 import os
@@ -25,7 +26,7 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 from project_root import resolve_data_dir
 import dispatch_lifecycle as lifecycle
 import state_writer
-from ndjson_hash_chain import ChainedLedgerRefused, refuse_chained_locked, unchained_write
+from ndjson_hash_chain import ChainedLedgerRefused, ledger_lock_path, refuse_chained_locked
 
 INTELLIGENCE_ARCHIVE_MIN_MB = 50
 INTELLIGENCE_ARCHIVE_KEEP_DAYS = 7
@@ -250,10 +251,13 @@ def _receipts_refused(exc: ChainedLedgerRefused, *, dry_run: bool) -> int:
 
 
 def _compact_receipts_dry_run(live_file: Path, archive_file: Path) -> int:
-    """Describe the rotation without writing; a chained ledger is refused here too."""
+    """Describe the rotation without writing; an over-cap chained ledger is refused here too."""
     try:
-        with unchained_write(live_file):
+        with ledger_lock_path(live_file).open("a+") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             lines = live_file.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            if len(lines) > RECEIPTS_MAX_RECORDS:
+                refuse_chained_locked(live_file)
     except ChainedLedgerRefused as exc:
         return _receipts_refused(exc, dry_run=True)
     if len(lines) <= RECEIPTS_MAX_RECORDS:
@@ -289,8 +293,6 @@ def compact_receipts(state_dir: Path, *, dry_run: bool = False) -> int:
     try:
         def _rewrite(current_content: bytes) -> bytes:
             nonlocal archive_tmp, plan
-            # rewrite_locked's sentinel for t0_receipts.ndjson IS append_receipt.lock: held here.
-            refuse_chained_locked(live_file)
             current_lines = current_content.decode("utf-8", errors="replace").splitlines(keepends=True)
             if len(current_lines) <= RECEIPTS_MAX_RECORDS:
                 plan = {
@@ -299,6 +301,8 @@ def compact_receipts(state_dir: Path, *, dry_run: bool = False) -> int:
                 }
                 return current_content
 
+            # rewrite_locked's sentinel for t0_receipts.ndjson IS append_receipt.lock: held here.
+            refuse_chained_locked(live_file)
             if archive_file.exists():
                 plan = {
                     "action": "archive_exists",
