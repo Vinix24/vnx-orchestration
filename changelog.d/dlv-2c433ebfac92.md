@@ -1,0 +1,1 @@
+- feat(content): `content_class.provider_may_read` and `sender_may_declare_own` read the operator's message rules (`provider_class_rules`, `own_message_senders`) from the boundary file; no matching row means no, and a malformed key raises `BoundaryRuleError` without changing any other decision (ADR-115, MSG-2d).
