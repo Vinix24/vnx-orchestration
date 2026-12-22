@@ -4,6 +4,7 @@ Every secret-shaped sample is built from parts at runtime, so this file holds no
 """
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -46,6 +47,8 @@ NO_HIT = [
     'f(a, b={"x": 1}, ' + kw("max_tokens", "4096") + ")\n",
     "g()(a, " + kw("max_tokens", "4096") + ")\n",
     "f(a,\n  b=1,\n  " + kw("max_tokens", "4096") + ",\n)\n",
+    'f("é€", ' + kw("max_tokens", "4096") + ")\n",
+    'x = 1\r\nf("é", ' + kw("max_tokens", "4096") + ")\r\n",
 ]
 STILL_HIT = [
     "connect(" + kw("api_key", '"VNX_REG" "hunter2"') + ")\n",
@@ -78,6 +81,10 @@ STILL_HIT = [
     "f(\n    # " + kw("api_key", '"CORRECT_HORSE"') + ",\n)\n",
     "x = 1  # f(\n" + kw("api_key", "12345678") + ",\n",
     "f(\n    " + kw("api_key", "12345678") + ",\n",
+    "def connect(" + kw("api_key", "12345678") + "):\n    pass\n",
+    "async def connect(" + kw("api_key", "12345678") + "):\n    pass\n",
+    "f = lambda " + kw("api_key", "12345678") + ": 0\n",
+    "class C(Base, " + kw("api_key", "12345678") + "):\n    pass\n",
 ]
 
 
@@ -90,6 +97,17 @@ def test_code_values_do_not_count(line):
 @pytest.mark.parametrize("line", STILL_HIT)
 def test_secret_values_still_count(line):
     assert "secret_assignment" in lp._hit_names(line, None)
+
+
+@pytest.mark.parametrize("error", [SyntaxError, ValueError, RecursionError, MemoryError])
+def test_a_text_the_parser_rejects_excuses_no_literal(monkeypatch, error):
+    def refuse(*args, **kwargs):
+        raise error
+
+    with monkeypatch.context() as patch:  # undone before the assert: pytest parses source itself
+        patch.setattr(ast, "parse", refuse)
+        names = lp._hit_names("f(" + kw("max_tokens", "4096") + ")\n", None)
+    assert "secret_assignment" in names
 
 
 def _scan(env):
