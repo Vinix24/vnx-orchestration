@@ -1,7 +1,4 @@
-"""``reload_plist.sh`` says "Loaded:" only when launchd took the job.
-
-The real script runs with a tmp ``HOME`` and the recording ``launchctl`` stub.
-"""
+"""``reload_plist.sh`` says "Loaded:" only when launchd took the job (stubbed ``launchctl``)."""
 from __future__ import annotations
 
 import os

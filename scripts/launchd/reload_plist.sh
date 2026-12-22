@@ -282,9 +282,7 @@ _require_enabled
 _bootout_and_wait
 
 REPLACED=0
-if [ -f "$PLIST_DEST" ]; then
-    REPLACED=1
-fi
+[ ! -f "$PLIST_DEST" ] || REPLACED=1
 echo "Writing resolved plist to: $PLIST_DEST"
 printf '%s\n' "$RESOLVED" > "$PLIST_DEST"
 
