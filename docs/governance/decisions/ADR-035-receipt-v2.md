@@ -467,6 +467,8 @@ The job is added later in this track and writes no receipt. It selects the test 
 | `fails_on_head` | Fails on head. |
 | `skipped` | Not executed: skip marker, deselection, nothing collected. |
 | `incomplete` | No verdict could be measured: collection error outside the file itself, timeout, missing or unreadable XML, unrelated runtime exception. |
+| `new_parameter` | A parameter row that passes on head and that base cannot collect, while base collected the same test with another row. Not a failure, never satisfies a claim. |
+| `removed_parameter` | The mirror case: base collected the row, head does not, and head collected the same test with another row. Not a failure, never satisfies a claim. |
 
 A red-run claim is a line in the PR description that starts with a label from `report_body_contract.RED_RUN_LABELS`, followed by nodeids. A claimed nodeid whose verdict is not `behavior` fails the job. A verdict that could not be measured is `incomplete`, never `skipped` and never green, so a claim is checked against a measured verdict or it fails.
 

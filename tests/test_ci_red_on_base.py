@@ -100,7 +100,8 @@ def test_one_verdict_per_case_and_exit_zero(repo, tmp_path):
     assert verdicts["tests/test_skip.py::test_skipped"] == "skipped"
     assert verdict["false_claims"] == [] and verdict["no_test"] is False
     assert verdict["summary"] == {"behavior": 1, "error_on_base": 0, "not_behavior": 1, "green_on_base": 1,
-                                  "fails_on_head": 0, "skipped": 1, "incomplete": 0}
+                                  "fails_on_head": 0, "skipped": 1, "incomplete": 0,
+                                  "new_parameter": 0, "removed_parameter": 0}
 
 
 def test_fails_on_head_and_false_claim_exit_one(repo, tmp_path):
@@ -325,3 +326,73 @@ def test_a_deleted_conftest_under_a_symlinked_dir_is_refused(tmp_path):
     assert reasons["tests/test_a.py"].startswith("refused to delete tests/sub/conftest.py")
     assert "outside" in reasons["tests/test_a.py"]
     assert (outside / "conftest.py").read_text() == "OLD\n"
+
+
+def _rows_repo(root, base_rows, head_rows):
+    """A repo whose test is parametrized over ``ROWS`` in the code; each row is also its own test id."""
+    test = ("import pytest\nfrom tinypkg import ROWS\n\n\n@pytest.mark.parametrize('row', ROWS, ids=str)\n"
+            "def test_row(row):\n    assert row != 'bad'\n")
+    head = {"tinypkg/__init__.py": f"ROWS = {head_rows!r}\n", "tests/test_rows.py": test}
+    root.mkdir()
+    return _commit_all(root, {"tinypkg/__init__.py": f"ROWS = {base_rows!r}\n"}, head)
+
+
+ODD_ID = "x::y/[z]"
+ROW = "tests/test_rows.py::test_row"
+
+
+@pytest.mark.parametrize("base_rows, head_rows, row, verdict_name, code", [
+    (["a"], ["a", "b"], "b", "new_parameter", 0),
+    (["a", "b"], ["a"], "b", "removed_parameter", 0),
+    (["a"], ["a", "bad"], "bad", "fails_on_head", 1),
+    ([], ["a"], "a", "incomplete", 1),  # base has only the empty-set placeholder, no row
+    (["a]"], ["a]", ODD_ID], ODD_ID, "new_parameter", 0),
+    (["a]", ODD_ID], ["a]"], ODD_ID, "removed_parameter", 0),
+])
+def test_a_parameter_row_on_one_side_only(tmp_path, base_rows, head_rows, row, verdict_name, code):
+    done, verdict = _run(_rows_repo(tmp_path / "repo", base_rows, head_rows), tmp_path, ["tests/test_rows.py"])
+    assert done.returncode == code, done.stdout + done.stderr
+    assert {entry["nodeid"]: entry["verdict"] for entry in verdict["tests"]}[f"{ROW}[{row}]"] == verdict_name
+    assert verdict["summary"][verdict_name] == 1 and f"{verdict_name}=1" in done.stdout
+
+
+def test_a_claimed_new_row_is_a_false_claim(tmp_path):
+    repo = _rows_repo(tmp_path / "repo", ["a"], ["a", "b"])
+    done, verdict = _run(repo, tmp_path, ["tests/test_rows.py"], claims=[f"{ROW}[b]"])
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert verdict["false_claims"] == [f"{ROW}[b]"]
+
+
+def _side(rows, collection=(), problems=()):
+    """A ``Side`` that collected ``{nodeid: outcome kind or None for no JUnit result}``."""
+    key = rl.junit_key_function()
+    return rl.Side({key(n): rl.Outcome(kind) for n, kind in rows.items() if kind}, {key(n): n for n in rows},
+                   [(unit, rl.Outcome(kind)) for unit, kind in collection], list(problems))
+
+
+OLD_ROWS, NEW = {f"{ROW}[a]": "passed"}, f"{ROW}[b]"
+
+
+@pytest.mark.parametrize("lacking, having, expected", [
+    (_side(OLD_ROWS, problems=["no evidence"]), "passed", "incomplete"),
+    (_side(OLD_ROWS, collection=[("tests/test_rows.py", "collection_error")]), "passed", "not_behavior"),
+    (_side(OLD_ROWS, collection=[("tests", "collection_skipped")]), "passed", "incomplete"),
+    (_side(OLD_ROWS, collection=[("tests/test_rows.py", "unknown")]), "passed", "incomplete"),
+    (_side({}), "passed", "incomplete"),
+    (_side({f"{ROW}_other[a]": "passed", ROW: "passed"}), "passed", "incomplete"),
+    (_side(OLD_ROWS), None, "incomplete"), (_side(OLD_ROWS), "unknown", "incomplete"),
+    (_side(OLD_ROWS), "bogus", "incomplete"), (_side(OLD_ROWS), "skipped", "skipped"),
+    (_side(OLD_ROWS), "failed", "fails_on_head"), (_side(OLD_ROWS), "error", "fails_on_head"),
+])
+def test_a_one_sided_row_without_full_evidence_is_not_cleared(lacking, having, expected):
+    entries, _ = rl.compare(lacking, _side({**OLD_ROWS, NEW: having}), [])
+    assert {e["nodeid"]: e["verdict"] for e in entries}[NEW] == expected
+
+
+@pytest.mark.parametrize("nodeid, function", [
+    (f"{ROW}[{ODD_ID}]", ROW),
+    ("tests/a[1]/test_x.py::TestC::test_y[::[]]", "tests/a[1]/test_x.py::TestC::test_y"),
+    (ROW, None), ("tests/a[1]/test_x.py", None), (f"{ROW}[open", None),
+])
+def test_the_parameter_part_of_a_nodeid(nodeid, function):
+    assert rl.parametrized_function(nodeid) == function
