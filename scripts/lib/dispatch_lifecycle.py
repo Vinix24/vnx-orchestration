@@ -542,7 +542,7 @@ MODE_V3 = "v3"
 SPEC_DIRS = ("pending", "completed", "failed")  # where a staged bundle may sit
 LIVENESS_LIVE, LIVENESS_DEAD, LIVENESS_UNKNOWN = "live", "dead", "unknown"
 _LEDGER_TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-_THE_COUNTS = ("recovered", "abandoned", "live", "unknown_liveness", "lifecycle_off_in_flight", "in_flight")
+_THE_COUNTS = ("recovered", "abandoned", "live", "unknown_liveness", "lifecycle_off_in_flight", "in_flight", "legacy_ended")
 #: K-6b r4 (OI-2527/OI-2530): the two item kinds of one bounded sequence.
 KIND_INTENT, KIND_ATTEMPT = "intent", "attempt"
 _THE_KINDS = (KIND_INTENT, KIND_ATTEMPT)
@@ -570,6 +570,7 @@ class SweepResult:
     heartbeat_path: str = ""
     budget_exhausted: bool = False  # K-6b: a bounded run stopped early and left this much
     budget_left: int = 0
+    legacy_ended: int = 0  # DS-1: rows from before the start line, ended on the row only
 
 
 LifecycleKey = Tuple[str, str, int]
@@ -736,7 +737,11 @@ def in_flight_counts(state_dir: str | Path) -> Dict[str, Any]:
     unreadable = list(intent_errors) + list(flight_errors)
     try: _dispatch_row(Path(state_dir), "", "")  # no ids: no row wanted, only whether the store answers
     except AppendReceiptError as exc: unreadable.append(str(exc))
+    from dispatch_legacy_rows import legacy_candidates  # noqa: PLC0415
+    legacy, legacy_errors = legacy_candidates(Path(state_dir), None, datetime.now(timezone.utc))
+    unreadable += [e for e in legacy_errors if e not in unreadable]  # one broken store, one line
     return {"v3_in_flight": len(flights), "open_intents": len(intents), "lifecycle_off": off,
+            "legacy_ended": len(legacy), "legacy_rows": legacy,
             "v3_in_flight_lifecycle_off": len(flights) if off else 0, "unreadable": unreadable}
 
 
@@ -1005,7 +1010,27 @@ def _collect(state_dir: Path, project_id: Optional[str], now: datetime,
             collected["sources"].append(f"{attempt.dispatch_id}#{attempt.attempt}:{source}")
         if error:
             errors.append(error)
+    _end_legacy_rows(state_dir, project_id, now, budget_deadline, collected)
     return collected
+
+
+def _end_legacy_rows(state_dir: Path, project_id: Optional[str], now: datetime,
+                     budget_deadline: Optional[float], collected: Dict[str, Any]) -> None:
+    """DS-1: after the ``v3`` work, the rows that never got a start line."""
+    from dispatch_legacy_rows import end_legacy_row, legacy_candidates  # noqa: PLC0415
+
+    rows, errors = legacy_candidates(state_dir, project_id, now)
+    collected["errors"].extend(  # a broken store an attempt already reported is one error
+        e for e in errors if not any(e in known for known in collected["errors"]))
+    for taken, row in enumerate(rows):
+        if budget_deadline is not None and _monotonic() >= budget_deadline:
+            collected["budget_exhausted"] = True
+            collected["budget_left"] += len(rows) - taken
+            return
+        try:
+            collected["legacy_ended"] += end_legacy_row(state_dir, row)
+        except Exception as exc:  # vnx-silent-except: one refused row is reported and the others still end
+            collected["errors"].append(f"legacy {row['dispatch_id']}: {type(exc).__name__}: {exc}")
 
 
 def _heartbeat(state_dir: Path, collected: Optional[Dict[str, Any]], *, project_id: Optional[str],

@@ -38,8 +38,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        for name in ("v3_in_flight", "open_intents", "v3_in_flight_lifecycle_off"):
+        for name in ("v3_in_flight", "open_intents", "v3_in_flight_lifecycle_off", "legacy_ended"):
             print(f"{name}={report[name]}")
+        for row in report["legacy_rows"]:
+            print(f"legacy_row {row['project_id']} {row['dispatch_id']} state={row['state']} reason={row['reason']}")
         for problem in report["unreadable"]:
             print(f"unreadable: {problem}", file=sys.stderr)
     return EXIT_UNREADABLE if report["unreadable"] else EXIT_OK
