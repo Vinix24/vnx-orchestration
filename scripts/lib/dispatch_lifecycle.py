@@ -738,11 +738,10 @@ def in_flight_counts(state_dir: str | Path) -> Dict[str, Any]:
     try: _dispatch_row(Path(state_dir), "", "")  # no ids: no row wanted, only whether the store answers
     except AppendReceiptError as exc: unreadable.append(str(exc))
     from dispatch_legacy_rows import legacy_candidates  # noqa: PLC0415
-
     legacy, legacy_errors = legacy_candidates(Path(state_dir), None, datetime.now(timezone.utc))
     unreadable += [e for e in legacy_errors if e not in unreadable]  # one broken store, one line
-    return {"legacy_ended": len(legacy), "legacy_rows": [dict(row) for row in legacy],
-            "v3_in_flight": len(flights), "open_intents": len(intents), "lifecycle_off": off,
+    return {"v3_in_flight": len(flights), "open_intents": len(intents), "lifecycle_off": off,
+            "legacy_ended": len(legacy), "legacy_rows": legacy,
             "v3_in_flight_lifecycle_off": len(flights) if off else 0, "unreadable": unreadable}
 
 

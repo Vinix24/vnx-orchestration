@@ -3,45 +3,41 @@
 from __future__ import annotations
 
 import gzip
-import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import dispatch_lifecycle as lifecycle
-from append_receipt_internals.common import AppendReceiptError
-from coordination_db import STORE_ABSENT, db_path_from_state_dir, get_connection, store_state
+from append_receipt_internals.common import EXIT_IO_ERROR, AppendReceiptError
+from coordination_db import STORE_ABSENT, STORE_UNREADABLE, db_path_from_state_dir, get_connection, store_state
 from dispatch_worktree_isolation import claims_dir_for_state_dir, probe_occupancy
 from ndjson_io import TORN_TAIL_CLOSED, scan_ndjson_stream
 from runtime_state_machine import transition_dispatch
 
-LEGACY_STATES = ("delivering", "accepted", "running")
 REASON_LEGACY = "legacy_no_start_line"
-_SELECT = ("SELECT project_id, dispatch_id, state, updated_at FROM dispatches "
-           "WHERE state IN (?, ?, ?)")
+READ_BUSY_TIMEOUT_SECONDS = 0.25  # every sweep reads: never wait out a writer
+_SELECT = "SELECT project_id, dispatch_id, state, updated_at FROM dispatches WHERE state IN ('delivering', 'accepted', 'running')"
 
 
 def _old_enough(value: Any, now: datetime) -> bool:
     """Raises ``ValueError`` on a timestamp that does not parse: unknown is never old."""
     stamp = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    limit = lifecycle.FALLBACK_DEADLINE_SECONDS + lifecycle.ABANDON_GRACE_SECONDS
-    return now - stamp > timedelta(seconds=limit)
+    stamp = stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    return now - stamp > timedelta(seconds=lifecycle.FALLBACK_DEADLINE_SECONDS + lifecycle.ABANDON_GRACE_SECONDS)
 
 
 def _held(state_dir: Path, dispatch_id: str) -> bool:
     try:
-        return probe_occupancy(claims_dir_for_state_dir(state_dir), dispatch_id) not in (
-            "released", "absent")
+        return probe_occupancy(claims_dir_for_state_dir(state_dir), dispatch_id) not in ("released", "absent")
     except Exception:  # vnx-silent-except: unmeasurable counts as held, so the row stays in flight
         return True
 
 
 def _ledger_lines(state_dir: Path) -> Iterator[Dict[str, Any]]:
     """The rotated archives, then the live ledger. A read failure or interior damage raises."""
-    paths = sorted((state_dir / "archive").glob("t0_receipts*.ndjson.gz"))
-    for path in paths + [state_dir / lifecycle.LEDGER_FILENAME]:
+    for path in sorted((state_dir / "archive").glob("t0_receipts*.ndjson.gz")) + [state_dir / lifecycle.LEDGER_FILENAME]:
         with (gzip.open if path.suffix == ".gz" else open)(path, "rb") as handle:
             for number, raw, line, error, torn in scan_ndjson_stream(handle):
                 if error is not None and not torn and not raw.endswith(TORN_TAIL_CLOSED):
@@ -65,46 +61,47 @@ def _without_start_line(state_dir: Path, rows: List[Dict[str, Any]]) -> List[Dic
         elif event and line.get("status"):
             receipts[(dispatch_id, line.get("project_id") or None)] = f"{event}/{line['status']}"
     found = []
-    for row in rows:
-        did = row["dispatch_id"]
-        if did in started:
-            continue
+    for row in (row for row in rows if row["dispatch_id"] not in started):
         # A receipt that names another project is never this row's; old ones name none.
-        last = receipts.get((did, row["project_id"])) or receipts.get((did, None))
-        reason = f"{REASON_LEGACY}; last_receipt={last}" if last else REASON_LEGACY
-        found.append(dict(row, reason=reason))
+        last = receipts.get((row["dispatch_id"], row["project_id"])) or receipts.get((row["dispatch_id"], None))
+        found.append(dict(row, reason=f"{REASON_LEGACY}; last_receipt={last}" if last else REASON_LEGACY))
     return found
 
 
-def legacy_candidates(state_dir: Path, project_id: Optional[str], now: datetime
-                      ) -> Tuple[List[Dict[str, Any]], List[str]]:
+def _state_rows(db_path: Path) -> List[Dict[str, Any]]:
+    """One read-only attempt. A lock raises as it is; a broken store in the sweep's own words."""
+    try:
+        if store_state(db_path) == STORE_UNREADABLE:
+            raise sqlite3.DatabaseError("exists but is not a regular file")
+        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True,
+                                     timeout=READ_BUSY_TIMEOUT_SECONDS)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute(_SELECT)]
+    except sqlite3.Error as exc:
+        if "locked" in str(exc):
+            raise
+        raise AppendReceiptError("store_unreadable", EXIT_IO_ERROR, f"cannot read {db_path}: {exc}") from exc
+
+
+def legacy_candidates(state_dir: Path, project_id: Optional[str], now: datetime) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Read-only: the rows a sweep would end now, plus what could not be judged."""
-    state_dir = Path(state_dir)
     db_path = db_path_from_state_dir(state_dir)
-    if store_state(db_path) == STORE_ABSENT:
-        return [], []
+    if store_state(db_path) == STORE_ABSENT: return [], []
+    errors, old = [], []
     try:
-        lifecycle._dispatch_row(state_dir, "", "")  # the sweep's own words for a broken store
-    except AppendReceiptError as exc:
-        return [], [str(exc)]
-    errors: List[str] = []
-    old: List[Dict[str, Any]] = []
-    try:
-        with get_connection(state_dir) as conn:
-            rows = [dict(row) for row in conn.execute(_SELECT, LEGACY_STATES)]
-        for row in rows:
+        for row in _state_rows(db_path):
             if project_id not in (None, row["project_id"]):
                 continue
             try:
                 stale = _old_enough(row["updated_at"], now)
             except ValueError:
-                errors.append(f"legacy {row['dispatch_id']}: unreadable updated_at "
-                              f"{row['updated_at']!r}")
+                errors.append(f"legacy {row['dispatch_id']}: unreadable updated_at {row['updated_at']!r}")
                 continue
             if stale and not _held(state_dir, row["dispatch_id"]):
                 old.append(row)
         # A missing ledger raises here: its absence is no proof of a missing start line.
         return (_without_start_line(state_dir, old) if old else []), errors
+    except AppendReceiptError as exc: return [], [str(exc)]
     except Exception as exc:  # vnx-silent-except: returned as an error the sweep and the count command report
         return [], errors + [f"legacy rows not judged: {type(exc).__name__}: {exc}"]
 
@@ -113,15 +110,13 @@ def end_legacy_row(state_dir: Path, row: Dict[str, Any]) -> bool:
     """Move one row to ``timed_out``; False when it changed or its lock was taken meanwhile."""
     with get_connection(state_dir) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        current = conn.execute(
-            "SELECT state, updated_at FROM dispatches WHERE dispatch_id = ? AND project_id = ?",
-            (row["dispatch_id"], row["project_id"])).fetchone()
-        if (current is None or current["state"] != row["state"]
-                or current["updated_at"] != row["updated_at"]
+        current = conn.execute("SELECT state, updated_at FROM dispatches WHERE dispatch_id = ? AND project_id = ?",
+                               (row["dispatch_id"], row["project_id"])).fetchone()
+        if (current is None or (current["state"], current["updated_at"]) != (row["state"], row["updated_at"])
                 or _held(Path(state_dir), row["dispatch_id"])):
             conn.rollback()
             return False
-        transition_dispatch(conn, dispatch_id=row["dispatch_id"], to_state="timed_out",
-                            actor="sweep", reason=row["reason"], project_id=row["project_id"])
+        transition_dispatch(conn, dispatch_id=row["dispatch_id"], to_state="timed_out", actor="sweep",
+                            reason=row["reason"], project_id=row["project_id"])
         conn.commit()
     return True

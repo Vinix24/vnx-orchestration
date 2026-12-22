@@ -5,7 +5,6 @@
 without ``published_at``) and ``v3_in_flight_lifecycle_off`` — what the brake
 (``ledger_lifecycle`` off) refuses to close (K-5's Open Items). Exit 0 when both
 sources were read, 2 when one was not.
-``legacy_ended``/``legacy_rows`` (DS-1) are a dry run of the sweep.
 """
 
 from __future__ import annotations
@@ -39,12 +38,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        for name in ("v3_in_flight", "open_intents", "v3_in_flight_lifecycle_off",
-                     "legacy_ended"):
+        for name in ("v3_in_flight", "open_intents", "v3_in_flight_lifecycle_off", "legacy_ended"):
             print(f"{name}={report[name]}")
         for row in report["legacy_rows"]:
-            print(f"legacy_row {row['project_id']} {row['dispatch_id']} "
-                  f"state={row['state']} reason={row['reason']}")
+            print(f"legacy_row {row['project_id']} {row['dispatch_id']} state={row['state']} reason={row['reason']}")
         for problem in report["unreadable"]:
             print(f"unreadable: {problem}", file=sys.stderr)
     return EXIT_UNREADABLE if report["unreadable"] else EXIT_OK
