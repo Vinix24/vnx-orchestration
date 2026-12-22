@@ -18,10 +18,11 @@ import math
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Tuple
 
-from .host_paths import DEFAULT_POLICY_PATH, DEFAULT_STORE_DIR
+from .host_paths import UnsupportedPlatform, default_paths
 
 STORE_GROUP = "vnxslot"
 EXIT_INVALID = 78
@@ -41,14 +42,37 @@ class SlotError(Exception):
 
 
 def stat_path(path: Path) -> Dict[str, Any]:
-    """Default rights seam: uid, group name, mode bits and the ACL lines of ``ls -led``."""
+    """Default rights seam: uid, group name, mode bits and the ACL entries.
+
+    macOS: the ACL lines of ``ls -led``. Linux: the names of the ACL xattrs, marked
+    ``acl_kind: posix``. An ACL that cannot be read raises, it is never an empty ACL."""
     st = os.stat(path)
     try:
         group = grp.getgrgid(st.st_gid).gr_name
     except KeyError:
         group = str(st.st_gid)
+    rights = {"uid": st.st_uid, "group": group, "mode": st.st_mode & 0o7777}
+    if sys.platform == "linux":
+        acl = [n for n in os.listxattr(path) if n.startswith("system.") and "acl" in n]
+        return {**rights, "acl": "\n".join(acl), "acl_kind": "posix"}
     out = subprocess.run(["/bin/ls", "-led", str(path)], capture_output=True, text=True, check=True).stdout
-    return {"uid": st.st_uid, "group": group, "mode": st.st_mode & 0o7777, "acl": "\n".join(out.splitlines()[1:])}
+    return {**rights, "acl": "\n".join(out.splitlines()[1:])}
+
+
+def _posix_store_reasons(st: Dict[str, Any]) -> List[str]:
+    """Linux: setgid hands the group down and the module sets 0660 itself, so no ACL is allowed."""
+    mode, reasons = st.get("mode"), []
+    if not isinstance(mode, int) or mode & 0o2070 != 0o2070:
+        reasons.append("store_invalid: mode lacks setgid or group rwx (expected 2770)")
+    if st.get("acl") != "":
+        reasons.append("store_invalid: POSIX ACL present or unknown")
+    return reasons
+
+
+def _share_mode(fd: int) -> None:
+    """Make the lock 0660. Only its owner may chmod on Linux, so a right mode is left alone."""
+    if os.fstat(fd).st_mode & 0o777 != 0o660:
+        os.fchmod(fd, 0o660)
 
 
 def _int(v: Any, minimum: int) -> bool:
@@ -127,9 +151,33 @@ def _validate_state(s: Dict[str, Any]) -> None:
 
 
 class SlotStore:
-    def __init__(self, store_dir: Path = DEFAULT_STORE_DIR, policy_path: Path = DEFAULT_POLICY_PATH,
+    def __init__(self, store_dir: Path | None = None, policy_path: Path | None = None,
                  stat_fn: Callable[[Path], Dict[str, Any]] = stat_path) -> None:
+        if store_dir is None or policy_path is None:
+            try:
+                default_store, default_policy = default_paths()
+            except UnsupportedPlatform as exc:
+                raise SlotError("store_invalid", str(exc)) from exc
+            store_dir, policy_path = store_dir or default_store, policy_path or default_policy
         self.store_dir, self.policy_path, self._stat = Path(store_dir), Path(policy_path), stat_fn
+
+    def _missing_store(self) -> str | None:
+        """Linux only: the one line for a store the operator has not created yet."""
+        if sys.platform != "linux":
+            return None
+        try:
+            os.stat(self.store_dir)
+        except FileNotFoundError:
+            return (f"store_invalid: {self.store_dir} does not exist; the operator creates it once "
+                    f"with group {STORE_GROUP} and mode 2770 (ADR-062, Linux)")
+        except OSError:  # vnx-silent-except: it may exist; the rights checks read it again and refuse
+            return None
+        return None
+
+    def check_rights(self) -> List[str]:
+        """Store and policy rights together; a missing store on Linux is the only reason given."""
+        missing = self._missing_store()
+        return [missing] if missing else self.check_store() + self.check_policy()
 
     def _stats(self, code: str, *paths: Path) -> List[Dict[str, Any]]:
         try:
@@ -147,6 +195,8 @@ class SlotStore:
             reasons.append(f"store_invalid: group is {st.get('group')!r}, not {STORE_GROUP}")
         if not isinstance(st.get("mode"), int) or st["mode"] & 0o007:
             reasons.append("store_invalid: rights for others")
+        if st.get("acl_kind") == "posix":
+            return reasons + _posix_store_reasons(st)
         entries = [(ACL_LINE.match(ln), ln) for ln in acl.splitlines() if ln.strip()]
         if any(m is None for m, _ in entries):
             reasons.append("store_invalid: unparsable ACL line")
@@ -176,18 +226,26 @@ class SlotStore:
             reasons.append("policy_invalid: ACL entry present")
         return reasons
 
+    def _require_store(self) -> None:
+        missing = self._missing_store()
+        if missing:
+            raise SlotError("store_invalid", missing.removeprefix("store_invalid: "))
+
     def read_policy(self) -> Dict[str, Any]:
+        self._require_store()
         policy = _load(self.policy_path, "policy_invalid")
         _validate_policy(policy)
         return policy
 
     def read_state(self) -> Dict[str, Any]:
+        self._require_store()
         state = _load(self.store_dir / "state.json", "state_corrupt")
         _validate_state(state)
         return state
 
     def _guard(self) -> None:
-        reasons = self.check_store() + self.check_policy()
+        self._require_store()
+        reasons = self.check_rights()
         if reasons:
             raise SlotError(reasons[0].split(":")[0], "; ".join(reasons))
 
@@ -218,7 +276,7 @@ class SlotStore:
         self._guard()
         fd = os.open(self.store_dir / "ledger.lock", os.O_RDWR | os.O_CREAT, 0o660)
         try:
-            os.fchmod(fd, 0o660)
+            _share_mode(fd)
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
         finally:
@@ -245,7 +303,10 @@ class SlotStore:
                 "memory_recovery": {"blocked": False, "clean_buckets": []}})
 
     def doctor(self) -> Tuple[int, List[str]]:
-        reasons = self.check_store() + self.check_policy()
+        missing = self._missing_store()
+        if missing:
+            return EXIT_INVALID, [missing]
+        reasons = self.check_rights()
         for reader in (self.read_policy, self.read_state):
             try:
                 reader()

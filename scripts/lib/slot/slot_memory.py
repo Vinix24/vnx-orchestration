@@ -6,9 +6,10 @@ before it, and an absent ``policy`` key (RS-2 validates it) raises ``KeyError``.
 
 from __future__ import annotations
 
+import sys
 import time
 
-from process_tree_load import parse_swapusage, parse_vm_stat
+from process_tree_load import parse_meminfo, parse_swapusage, parse_vm_stat
 
 BUCKET_SECONDS = 30
 RETENTION_SECONDS = 600
@@ -151,26 +152,43 @@ def memory_refusal(waited_s: float, max_wait_s: float, reasons: list[str]) -> in
     return MEMORY_WAIT_EXIT
 
 
-def take_sample(run, now: float | None = None) -> dict:
+def _read_darwin(run) -> tuple[int, int] | None:
+    """``(swap used, compressor)`` bytes from ``sysctl vm.swapusage`` and ``vm_stat``."""
+    swap_text = run(["sysctl", "vm.swapusage"])
+    compressor_text = run(["vm_stat"])
+    if not isinstance(swap_text, str) or not isinstance(compressor_text, str):
+        return None
+    swap, compressor = parse_swapusage(swap_text), parse_vm_stat(compressor_text)
+    return None if swap is None or compressor is None else (swap, compressor)
+
+
+def _read_linux(run) -> tuple[int, int] | None:
+    """``(swap used, compressor)`` bytes from ``/proc/meminfo``."""
+    text = run(["cat", "/proc/meminfo"])
+    return parse_meminfo(text) if isinstance(text, str) else None
+
+
+_READERS = {"darwin": _read_darwin, "linux": _read_linux}
+
+
+def take_sample(run, now: float | None = None, platform: str | None = None) -> dict:
     """Measure swap and the compressor through ``run`` (argv -> stdout text).
 
-    The one impure seam: RS-6 injects the runner that starts ``sysctl
-    vm.swapusage`` and ``vm_stat``, and the parsers of ``process_tree_load``
-    read the text. A runner that raises, or text the parsers cannot read, gives
-    ``status: unavailable`` with null values — never 0.
+    The one impure seam: RS-6 injects the runner, the platform picks the commands and
+    the parsers of ``process_tree_load`` read the text. A runner that raises, text the
+    parsers cannot read, or a platform without a reader gives ``status: unavailable``
+    with null values — never 0.
     """
     measured_at = int(time.time() if now is None else now)
+    reader = _READERS.get(sys.platform if platform is None else platform)
     try:
-        swap_text = run(["sysctl", "vm.swapusage"])
-        compressor_text = run(["vm_stat"])
+        values = reader(run) if reader else None
     except Exception:  # vnx-silent-except: a failed runner is an unavailable measurement, never a value
-        swap_text = compressor_text = None
-    swap_bytes = parse_swapusage(swap_text) if isinstance(swap_text, str) else None
-    compressor_bytes = parse_vm_stat(compressor_text) if isinstance(compressor_text, str) else None
-    if swap_bytes is None or compressor_bytes is None:
+        values = None
+    if values is None:
         return {"measured_at": measured_at, "swap_used_mb": None,
                 "compressor_gb": None, "status": "unavailable"}
     return {"measured_at": measured_at,
-            "swap_used_mb": round(swap_bytes / 1024 ** 2, 3),
-            "compressor_gb": round(compressor_bytes / 1024 ** 3, 3),
+            "swap_used_mb": round(values[0] / 1024 ** 2, 3),
+            "compressor_gb": round(values[1] / 1024 ** 3, 3),
             "status": "ok"}

@@ -4,7 +4,7 @@ Text in, data out: this module never runs a command, touches the filesystem or
 parses arguments, so its tests need no live process. ``parse_ps``,
 ``build_tree``, ``classify_command``, ``sample_tree``, ``parse_swapusage``,
 ``parse_vm_stat``, ``_percentile`` and ``summarize`` are moved verbatim here
-from round 2; ``scripts/measure_process_tree_load.py`` (split 2, RS-1b) is
+from round 2 (``parse_meminfo`` is its Linux counterpart); ``scripts/measure_process_tree_load.py`` (split 2, RS-1b) is
 their caller and owns the sampler, the CLI and the exit codes.
 
 An unreadable value is ``None`` (null in the NDJSON sample), never ``0``.
@@ -108,6 +108,26 @@ def parse_vm_stat(text: str) -> int | None:
     if not page_size or not pages:
         return None
     return int(pages.group(1)) * int(page_size.group(1))
+
+
+def parse_meminfo(text: str) -> tuple[int, int] | None:
+    """``(swap used, compressor)`` bytes from Linux ``/proc/meminfo``, or None.
+
+    Both swap lines are required. No ``Zswap`` line means no compressor, a measured 0.
+    A wanted line that does not read as ``<number> kB`` makes the whole text unreadable.
+    """
+    values = {}
+    for name in ("SwapTotal", "SwapFree", "Zswap"):
+        line = re.search(rf"^{name}:(.*)$", text, re.MULTILINE)
+        if line is None:
+            continue
+        number = re.fullmatch(r"\s*([0-9]+) kB\s*", line.group(1))
+        if number is None:
+            return None
+        values[name] = int(number.group(1)) * 1024
+    if "SwapTotal" not in values or "SwapFree" not in values or values["SwapFree"] > values["SwapTotal"]:
+        return None
+    return values["SwapTotal"] - values["SwapFree"], values.get("Zswap", 0)
 
 
 def _percentile(values: list[float], fraction: float) -> float | None:

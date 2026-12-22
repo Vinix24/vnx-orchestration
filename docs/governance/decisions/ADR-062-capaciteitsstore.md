@@ -279,3 +279,20 @@ Fases 0–3 zijn pas klaar als de rev-3-acceptatiepunten per levering gemeten zi
 
 Slots kunnen de werkelijke last verkeerd schatten; daarom kalibratie en observe. Geheugendrempels kunnen te vaak blokkeren; daarom meetwaarden, herstel en bijstelling in beleid. Een runnerhook kan jobs stilzetten; daarom begrensde wacht, zichtbare weigering en rollback. Maandlogs groeien bewust mee in Time Machine.
 Open meetvragen blijven het echte SEO-slotgetal inclusief subprocessen buiten xdist, de geheugendrempels en de jobsessie/hookomgeving. SEO/MC bepalen hun omzettingsmoment; VNX verzorgt de bootstrap en `doctor` toetst. Dit ADR claimt geen gemeten activering.
+
+## Amendment 2026-12-22: the store on Linux (LX-4)
+
+**Paths.** On Linux the store is `/var/lib/vnx-slots` and the policy is `/etc/vnx/slots-policy/host.json`; macOS keeps both paths of decision 3. `/Users/Shared` does not exist on Linux, `/var/lib` is the FHS place for host-wide state and `/etc` the place for operator configuration. No environment variable chooses a path. Any other platform is refused (78) when the default path is used.
+
+**Memory.** Both numbers of decision 4 come from `/proc/meminfo`. Swap used is `SwapTotal` minus `SwapFree`. The compressor value is `Zswap`; a readable file without that line means there is no compressor, so 0.0 is a measured value. A file that cannot be read, that misses one of the two swap lines, or that holds a value that is no number gives an `unavailable` sample with nulls. The thresholds are unchanged and were chosen for macOS; calibration on Linux is open.
+
+**What the operator creates**, once, with the operator account in group `vnxslot` together with every other account that takes slots:
+
+| Path | Owner : group | Mode |
+|---|---|---|
+| `/var/lib/vnx-slots/` | operator : `vnxslot` | `2770` |
+| `/etc/vnx/` | `root` : `root` | `0755` |
+| `/etc/vnx/slots-policy/` | operator : any | `0755` |
+| `/etc/vnx/slots-policy/host.json` | operator : any | `0644` |
+
+**ACL.** Linux has no counterpart here of the inheritable group ACL of decision 3. The setgid bit hands the group down and the module sets `0660` on its files itself. So the rights check on Linux requires the setgid bit and group `rwx` on the store, and refuses any ACL (POSIX or NFSv4, read as `system.*acl*` extended attributes) on the store and on the policy. An ACL list that cannot be read is a refusal. The lock file is chmodded only when its mode is not `0660`, because on Linux only the owner may chmod.

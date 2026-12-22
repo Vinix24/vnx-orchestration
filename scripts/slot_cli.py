@@ -515,7 +515,7 @@ def cmd_status(ctx: Ctx, argv: List[str]) -> int:
     if argv:
         print(USAGE, file=sys.stderr)
         return EXIT_USAGE
-    reasons = ctx.store.check_store() + ctx.store.check_policy()
+    reasons = ctx.store.check_rights()
     if reasons:
         raise SlotError(reasons[0].split(":")[0], "; ".join(reasons))
     policy, state = ctx.store.read_policy(), ctx.store.read_state()
@@ -617,7 +617,11 @@ COMMANDS = {"acquire": cmd_acquire, "run": cmd_run, "release": cmd_release, "sta
 
 def main(argv: list, **seams: Any) -> int:
     """``seams`` (tests): ``store``, ``log`` and any ``Ctx`` field; the default store is the host store."""
-    store = seams.pop("store", None) or SlotStore()
+    try:
+        store = seams.pop("store", None) or SlotStore()
+    except SlotError as exc:
+        print(f"vnx slot: {exc}", file=sys.stderr)
+        return exc.exit_code
     if argv[:1] == ["doctor"]:
         code, reasons = store.doctor()
         for reason in reasons:

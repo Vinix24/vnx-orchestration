@@ -251,7 +251,7 @@ def test_take_sample_reads_both_commands_through_the_runner(mod):
         seen.append(argv)
         return SWAP_TEXT if argv[-1] == "vm.swapusage" else VM_STAT_TEXT
 
-    taken = mod.take_sample(run, now=1_000_020)
+    taken = mod.take_sample(run, now=1_000_020, platform="darwin")
     assert seen == [["sysctl", "vm.swapusage"], ["vm_stat"]]
     assert taken["status"] == "ok"
     assert taken["measured_at"] == 1_000_020

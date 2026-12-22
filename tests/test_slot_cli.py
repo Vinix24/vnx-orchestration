@@ -20,6 +20,7 @@ from slot import slot_activation
 from slot.slot_store import SlotStore
 
 ACL = " 0: group:vnxslot allow list,add_file,search,delete_child,file_inherit,directory_inherit"
+MEMINFO = "SwapTotal: 5242880 kB\nSwapFree: 5140480 kB\nZswap: 16384 kB\n"
 SWAP = "vm.swapusage: total = 5120.00M  used = 100.00M  free = 5020.00M  (encrypted)\n"
 VM_STAT = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages occupied by compressor: 1024.\n"
 DAY = 86400
@@ -57,7 +58,7 @@ def env(tmp_path):
 
 def cli(st, *argv, **seams):
     out = []
-    seams.setdefault("sample_runner", lambda a: SWAP if a[0] == "sysctl" else VM_STAT)
+    seams.setdefault("sample_runner", lambda a: {"sysctl": SWAP, "vm_stat": VM_STAT, "cat": MEMINFO}[a[0]])
     code = slot_cli.main(list(argv), store=st, out=out.append, **seams)
     return code, out
 
