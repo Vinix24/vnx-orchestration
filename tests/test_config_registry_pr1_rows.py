@@ -99,7 +99,7 @@ def test_terminal_provider_default_is_empty_and_comes_from_default(n):
 
 
 MAIN_CANONICAL = {
-    "governance-enforcement-stack": "VNX_GOVERNANCE_ENFORCED",
+    "governance-enforcement-stack": "VNX_CI_GATE_REQUIRED",
     "intelligence-self-learning-loop": "VNX_LEARNING_LOOP_ENABLED",
     "headless-dispatch-routing": "VNX_HEADLESS_ROUTING",
 }

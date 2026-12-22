@@ -37,7 +37,7 @@ def dirs(monkeypatch, tmp_path):
     monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
-    for var in ("VNX_CONSTRAINTS_STRICT", "VNX_UNIFIED_ENVELOPE", "VNX_UNIFIED_ENVELOPE_LANES",
+    for var in ("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "VNX_UNIFIED_ENVELOPE", "VNX_UNIFIED_ENVELOPE_LANES",
                 "VNX_SIGNED_DELEGATION", "VNX_SESSION_ID", "VNX_BENCH_SEED_MATERIALIZE"):
         monkeypatch.delenv(var, raising=False)
     return tmp_path
@@ -180,9 +180,9 @@ def test_main_constraints_missing_strict_and_lenient(main_env, monkeypatch, caps
     main_env[1].side_effect = FileNotFoundError("yaml")
     with patch.object(pd, "_dispatch_codex", return_value=5):
         assert pd.main(_argv()) == 5
-        monkeypatch.setenv("VNX_CONSTRAINTS_STRICT", "1")
+        monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
         assert pd.main(_argv()) == 1
-    assert "provider_constraints.yaml not found and VNX_CONSTRAINTS_STRICT=1" in capsys.readouterr().err
+    assert "provider_constraints.yaml not found and the enforcement profile" in capsys.readouterr().err
 
 
 def test_main_constraint_violation_refusal_receipt(main_env, capsys):

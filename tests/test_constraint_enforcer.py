@@ -427,8 +427,8 @@ class TestEdgeCases:
             ConstraintEnforcer(path=tmp_path / "nonexistent.yaml")
 
     def test_file_not_found_strict_mode_exits(self, tmp_path: Path, monkeypatch):
-        """VNX_CONSTRAINTS_STRICT=1 makes missing file a hard failure in dispatch."""
-        monkeypatch.setenv("VNX_CONSTRAINTS_STRICT", "1")
+        """The enforcer itself raises on a missing file; the profile decides in provider_dispatch."""
+        monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
         with pytest.raises(FileNotFoundError):
             ConstraintEnforcer(path=tmp_path / "nonexistent.yaml")
 
@@ -670,55 +670,41 @@ class TestDispatchViaMapping:
 
 
 class TestStrictModeDispatch:
-    """VNX_CONSTRAINTS_STRICT=1 makes missing constraints file a hard exit."""
+    """A missing constraints file follows the enforcement profile (ADR-087)."""
 
-    def test_strict_mode_returns_1_on_missing_file(self, monkeypatch, tmp_path):
-        import provider_dispatch
-
-        monkeypatch.setenv("VNX_CONSTRAINTS_STRICT", "1")
-        fake_path = tmp_path / "nonexistent.yaml"
-        import providers.constraint_enforcer as constraint_enforcer
-        monkeypatch.setattr(
-            "providers.constraint_enforcer._CONSTRAINTS_PATH", fake_path
-        )
-        monkeypatch.setattr(constraint_enforcer, "_CONSTRAINTS_PATH", fake_path)
-        monkeypatch.setattr(constraint_enforcer, "_enforcer", None)
-
-        result = provider_dispatch.main([
-            "--provider", "claude",
-            "--terminal-id", "T1",
-            "--dispatch-id", "test-strict",
-            "--instruction", "noop",
-            "--model", "sonnet",
-        ])
-        assert result == 1
-
-    @pytest.mark.skip(
-        reason="pre-existing: incompatible with the merged claude-via-door rejection (#895) — "
-        "provider_dispatch now refuses --provider claude (claude routes through the single-entry "
-        "door, not the provider lane), so this claude-through-provider_dispatch test can't reach "
-        "the constraint-loading path. Rewrite to a provider-lane provider in the WS5 test-cleanup."
-    )
-    def test_non_strict_mode_skips_on_missing_file(self, monkeypatch, tmp_path):
-        """Without strict mode, missing file is debug-logged and dispatch continues."""
+    @pytest.mark.parametrize("env, code", [
+        ({"VNX_ENFORCEMENT_PROFILE": "enforced"}, 1),
+        ({"VNX_ENFORCEMENT_PROFILE": "enforcd"}, 1),  # an unknown value reads as enforced
+        ({"VNX_ENFORCEMENT_PROFILE": "shadow"}, 5),
+        ({}, 5),
+        ({"VNX_ENFORCEMENT_PROFILE": "shadow", "VNX_CONSTRAINTS_STRICT": "1"}, 5),  # old variable: no effect
+        ({"VNX_ENFORCEMENT_PROFILE": "enforced", "VNX_OVERRIDE_ENFORCEMENT_PROFILE": "shadow"}, 5),
+    ])
+    def test_missing_file_follows_the_profile(self, monkeypatch, tmp_path, capsys, caplog, env, code):
         import provider_dispatch
         import providers.constraint_enforcer as constraint_enforcer
 
-        monkeypatch.delenv("VNX_CONSTRAINTS_STRICT", raising=False)
-        fake_path = tmp_path / "nonexistent.yaml"
-        monkeypatch.setattr(constraint_enforcer, "_CONSTRAINTS_PATH", fake_path)
+        monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path))  # no store: the environment decides
+        for var in ("VNX_ENFORCEMENT_PROFILE", "VNX_OVERRIDE_ENFORCEMENT_PROFILE", "VNX_CONSTRAINTS_STRICT"):
+            monkeypatch.delenv(var, raising=False)
+        for var, value in env.items():
+            monkeypatch.setenv(var, value)
+        monkeypatch.setattr(constraint_enforcer, "_CONSTRAINTS_PATH", tmp_path / "nonexistent.yaml")
         monkeypatch.setattr(constraint_enforcer, "_enforcer", None)
 
-        with patch("subprocess_dispatch.deliver_with_recovery", return_value=True), \
-             patch("subprocess_dispatch._extract_role_from_instruction", return_value=None):
+        with patch("env_loader.load_env"), patch("paid_lane_budget.enforce_daily_budget"), \
+             patch.object(provider_dispatch, "_provider_switch_refusal", return_value=None), \
+             patch.object(provider_dispatch, "_dispatch_codex", return_value=5) as handler, \
+             caplog.at_level("DEBUG", logger=provider_dispatch.logger.name):
             result = provider_dispatch.main([
-                "--provider", "claude",
-                "--terminal-id", "T1",
-                "--dispatch-id", "test-non-strict",
-                "--instruction", "noop",
-                "--model", "sonnet",
+                "--provider", "codex", "--terminal-id", "T1", "--dispatch-id", "test-profile",
+                "--instruction", "noop", "--model", "gpt-5",
             ])
-        assert result == 0
+        assert result == code
+        refused = code == 1
+        assert handler.called is not refused
+        assert ("(VNX_ENFORCEMENT_PROFILE) is enforced" in capsys.readouterr().err) is refused
+        assert ("provider_constraints.yaml not found - skipping enforcement" in caplog.text) is not refused
 
 
 class TestRegistryKeyNormalization:

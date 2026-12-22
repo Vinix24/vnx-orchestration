@@ -200,7 +200,6 @@ def test_config_registry_subsystems_have_status_and_description():
 # ---------------------------------------------------------------------------
 
 PR2_NEW_FLAGS = (
-    "VNX_GOVERNANCE_ENFORCED",
     "VNX_LEARNING_LOOP_ENABLED",
     "VNX_DREAM_SCHEDULER_ENABLED",
     "VNX_INJECTION_FEEDBACK_ENABLED",
@@ -222,7 +221,7 @@ def test_pr2_new_flags_exist_default_off():
 
 
 def test_pr2_approval_flags_require_approval():
-    for key in ("VNX_GOVERNANCE_ENFORCED", "VNX_HASH_CHAIN_REQUIRED", "VNX_ATTESTATION_REQUIRED"):
+    for key in ("VNX_HASH_CHAIN_REQUIRED", "VNX_ATTESTATION_REQUIRED"):
         assert cr.CONFIG_REGISTRY[key].requires_approval is True
 
 
@@ -242,7 +241,6 @@ def test_pr2_migration_system_is_read_only():
 
 def test_pr2_new_flags_have_correct_subsystem_and_status():
     expected = {
-        "VNX_GOVERNANCE_ENFORCED": ("governance-enforcement-stack", "PARK"),
         "VNX_LEARNING_LOOP_ENABLED": ("intelligence-self-learning-loop", "ACTIVATE"),
         "VNX_DREAM_SCHEDULER_ENABLED": ("dream-consolidation", "ACTIVATE"),
         "VNX_INJECTION_FEEDBACK_ENABLED": ("injection-effectiveness-eval-loop", "ACTIVATE"),
@@ -281,7 +279,7 @@ def test_pr2_registering_flags_does_not_change_effective_value_when_unset():
 #
 # Before this dispatch, the cockpit picked a subsystem's canonical flag by
 # taking whichever CONFIG_REGISTRY entry a dict iteration happened to visit
-# LAST. That let VNX_GOVERNANCE_ENFORCED (zero production read-sites) win
+# LAST. That let a flag with zero production read-sites win
 # over VNX_CI_GATE_REQUIRED (5 read-sites, hard-blocking) purely because it
 # was appended later in the file. These tests pin the replacement rule
 # against synthetic registries so the mechanism is tested in isolation from
@@ -344,12 +342,13 @@ def test_canonical_flags_excludes_unwired_entry_structurally():
     """read_site_wired=False excludes a candidate via its own property, not
     a name check -- with one wired + one unwired entry, the wired one wins
     with no cockpit_canonical marker needed at all (the unwired entry is
-    simply not in the running)."""
-    registry = {
-        "WIRED": _entry("WIRED", subsystem="sub", read_site_wired=True),
-        "UNWIRED": _entry("UNWIRED", subsystem="sub", read_site_wired=False),
-    }
-    assert cr.canonical_flags(registry) == {"sub": "WIRED"}
+    simply not in the running). Neither a later position nor a
+    cockpit_canonical marker brings an unwired flag back in."""
+    wired = _entry("WIRED", subsystem="sub", read_site_wired=True)
+    for marked in (False, True):
+        unwired = _entry("UNWIRED", subsystem="sub", read_site_wired=False, cockpit_canonical=marked)
+        assert cr.canonical_flags({"WIRED": wired, "UNWIRED": unwired}) == {"sub": "WIRED"}
+        assert cr.canonical_flags({"UNWIRED": unwired, "WIRED": wired}) == {"sub": "WIRED"}
 
 
 def test_canonical_flags_result_is_independent_of_dict_insertion_order():
@@ -359,7 +358,7 @@ def test_canonical_flags_result_is_independent_of_dict_insertion_order():
     dict order" -- reversing the order silently flipped the winner. This is
     exactly what nearly happened for real: a parallel PR adding
     VNX_DEFAULT_REVIEW_STACK to governance-enforcement-stack landed it BEFORE
-    the other three entries, so VNX_GOVERNANCE_ENFORCED stayed canonical only
+    the other three entries, so an unwired flag stayed canonical only
     because of where the new line was pasted -- had it landed after, the
     cockpit would have shown a comma-separated stack string as the whole
     afdwinglaag's "effective value".
@@ -393,10 +392,9 @@ def test_real_registry_canonical_flags_does_not_raise():
     assert result, "canonical_flags() returned nothing for the real registry"
 
 
-def test_real_registry_governance_stack_canonical_is_ci_gate_not_governance_enforced():
-    """The fix's actual behaviour change: VNX_CI_GATE_REQUIRED (5 read-sites,
-    hard-blocking) is now canonical for governance-enforcement-stack, not
-    VNX_GOVERNANCE_ENFORCED (0 read-sites)."""
+def test_real_registry_governance_stack_canonical_is_ci_gate():
+    """VNX_CI_GATE_REQUIRED (5 read-sites, hard-blocking) is canonical for
+    governance-enforcement-stack."""
     result = cr.canonical_flags()
     assert result["governance-enforcement-stack"] == "VNX_CI_GATE_REQUIRED"
 
@@ -414,11 +412,9 @@ def test_real_registry_other_multi_flag_subsystems_unchanged():
     assert result["smart-router-staging"] == "VNX_SMART_ROUTER_CANARY_PCT"
 
 
-def test_real_registry_governance_enforced_can_never_be_canonical():
-    entry = cr.CONFIG_REGISTRY["VNX_GOVERNANCE_ENFORCED"]
-    assert entry.read_site_wired is False
-    result = cr.canonical_flags()
-    assert result["governance-enforcement-stack"] != "VNX_GOVERNANCE_ENFORCED"
+def test_governance_enforced_is_gone_from_the_registry():
+    """It had no read site and changed no decision (config-een-oppervlak PR-Q3b)."""
+    assert "VNX_GOVERNANCE_ENFORCED" not in cr.CONFIG_REGISTRY
 
 
 # ---------------------------------------------------------------------------
@@ -498,24 +494,10 @@ def test_read_site_sweep_instrument_finds_known_hits_for_ci_gate_required():
     )
 
 
-def test_governance_enforced_read_site_wired_matches_measured_usage():
-    """Drift guard, symmetric in both directions (OI-1385 item 3): if
-    VNX_GOVERNANCE_ENFORCED ever gains a real production read-site,
-    read_site_wired must flip to True (else the cockpit stays blind to a
-    flag that now matters); if it stays at zero, read_site_wired must stay
-    False (else it could silently win canonical_flags() again)."""
-    hits = _production_read_sites("VNX_GOVERNANCE_ENFORCED")
-    entry = cr.CONFIG_REGISTRY["VNX_GOVERNANCE_ENFORCED"]
-    if hits:
-        assert entry.read_site_wired is True, (
-            f"VNX_GOVERNANCE_ENFORCED now has production read-site(s) {hits} -- flip "
-            "read_site_wired to True so it can become canonical again"
-        )
-    else:
-        assert entry.read_site_wired is False, (
-            "VNX_GOVERNANCE_ENFORCED has zero production read-sites but read_site_wired=True "
-            "-- it would wrongly become eligible as the subsystem's canonical cockpit flag"
-        )
+def test_read_site_sweep_reports_a_flag_without_production_readers_as_unwired():
+    """The other half of the instrument check: a name only tests mention gives no hit, so a
+    zero from the sweep can be told apart from a flag that is read."""
+    assert _production_read_sites("VNX_SYNTHETIC_FLAG_WITHOUT_READ_SITE") == []
 
 
 # ---------------------------------------------------------------------------

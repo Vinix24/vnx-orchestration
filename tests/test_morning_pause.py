@@ -143,6 +143,8 @@ def test_canonical_flags_unchanged_for_every_main_subsystem():
     # config-een-oppervlak PR-6v deletes this subsystem with VNX_PLAN_GATE_COMPLEX_ONLY on purpose
     removed = {"plan-gate-task-class-scope"}
     old = {e.subsystem: k for k, e in snap.CONFIG_REGISTRY.items() if e.subsystem and e.subsystem not in removed}
+    # config-een-oppervlak PR-Q3b deletes this stack's unwired flag; the row shows the wired one
+    old["governance-enforcement-stack"] = "VNX_CI_GATE_REQUIRED"
     now = _canonical_flags(cr)
     # every subsystem origin/main knows keeps its flag; a missing one shows as None
     assert {k: now.get(k) for k in old} == old
