@@ -508,6 +508,35 @@ def test_the_real_read_policy_closes_opens_and_scans(world):
     assert Path(sys.modules["agent_message_read_policy"].__file__).parent == LIB
 
 
+def test_update_asks_the_read_policy_again(world):
+    """The policy that closes after the ack refuses ``update`` too, for the holder and for the sender."""
+    (world.fakes / "agent_message_read_policy.py").unlink()
+    world.forget("agent_message_read_policy")
+    boundary = world.root / "home" / ".vnx" / "content_boundary.json"
+    boundary.parent.mkdir()
+    rule = json.dumps({"version": 1, "provider_class_rules": [
+        {"provider": "claude", "classes": ["own"], "projects": ["alpha"], "decision": "B-20261222-0a1b2c3d"}]})
+    boundary.write_text(rule)
+    mid, lost = world.send().message_id, world.send("k2").message_id
+    world.ack(mid)
+    world.ack(lost)
+    put(world.box, moved(lost, "taken", "unknown"))
+    for one, start, call in ((mid, "taken", lambda: world.update(mid, "done")),
+                             (lost, "unknown", lambda: world.update(lost, "new", "alpha", decision="B-20261222-0a1b2c3d"))):
+        boundary.unlink()
+        before = ledger(world.box)
+        assert "hello" not in str(refused("provider_closed", call))
+        assert ledger(world.box) == before and am.read_fold(world.box).messages[one].state == start
+        boundary.write_text(rule)
+        assert call().body == "hello"
+
+
+def test_update_on_a_message_with_a_lost_sent_line_is_transition_refused(world):
+    mid = "M-0123456789abcdef"
+    tear(world.box, '{"message_id": "%s", "event": "sent", "sche' % mid)
+    refused("transition_refused", lambda: world.update(mid, "done"))
+
+
 @pytest.mark.parametrize("answer", ["None", "True", "'Allow'", "'allow '", "['allow']", "'yes'", "1 / 0"])
 def test_only_the_exact_string_allow_allows(world, answer):
     mid = world.send().message_id

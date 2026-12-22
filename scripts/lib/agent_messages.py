@@ -612,6 +612,17 @@ def _check_read(message: Message, reader: Listener, book: Any) -> None:
         raise _ReadRefused(exc.code, f"{message.message_id} from {message.from_role}") from exc
 
 
+def _readable(fold: Fold, message_id: str, reader: Listener, book: Any) -> Message:
+    """The message, for a command that hands it back: it exists, its ``sent`` line is there and it may be read."""
+    message = fold.messages.get(message_id)
+    if message is None:
+        raise Refused("message_unknown")
+    if message.from_role is None:
+        raise Refused("transition_refused", "its sent line is lost; the sender sends again under a new key")
+    _check_read(message, reader, book)
+    return message
+
+
 def _switch_line(fold: Fold, now: datetime) -> List[dict]:
     """Decision 13: the first write that sees the switch on needs a fresh fixed runner and records it."""
     if fold.switched_on:
@@ -716,12 +727,7 @@ def ack(directory: Path, message_id: str, *, cwd: Path, now: datetime) -> Messag
         def build(fold: Fold) -> List[dict]:
             switch = _switch_line(fold, now)
             book, me = _party(cwd, fold)
-            message = fold.messages.get(message_id)
-            if message is None:
-                raise Refused("message_unknown")
-            if message.from_role is None:
-                raise Refused("transition_refused", "its sent line is lost; the sender sends again under a new key")
-            _check_read(message, me, book)
+            message = _readable(fold, message_id, me, book)
             if me.role == message.from_role and message.outcomes_unseen:
                 return switch + [_by("outcome_seen", message_id, me, about=a) for a in message.outcomes_unseen]
             if me.role == message.to_role and message.state in ("taken", "waiting"):
@@ -742,10 +748,8 @@ def update(directory: Path, message_id: str, *, cwd: Path, state: str, note: Opt
 
         def build(fold: Fold) -> List[dict]:
             switch = _switch_line(fold, now)
-            me = _party(cwd, fold)[1]
-            message = fold.messages.get(message_id)
-            if message is None:
-                raise Refused("message_unknown")
+            book, me = _party(cwd, fold)
+            message = _readable(fold, message_id, me, book)
             return switch + [_by("transition", message_id, me, **{"from": message.state}, to=state, note=note,
                                  cause="decision" if message.state == "unknown" else "update", decision=decision)]
         fold = transact(directory, build, now=now)[0]
