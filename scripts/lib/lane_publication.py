@@ -22,6 +22,7 @@ BILLING SAFETY: No Anthropic SDK. CLI-only (git/gh via subprocess).
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import os
@@ -63,10 +64,13 @@ SCAN_MAX_OBJECT_BYTES = 5 * 1024 * 1024  # a larger blob or commit is refused, n
 # No code value is excused with a secret-shaped quoted literal in it.
 # "<secret>" needs no branch: the pattern itself never matches it.
 _NAME = r"[A-Za-z_]\w*"
+_SUBSCRIPT = r"""\[(?:'[^'\n]*'|"[^"\n]*"|\d+)\]"""
 _CODE_VALUE_RE = re.compile(
     rf"(?P<call>lambda(?=[ \t:*])|{_NAME}(?:\.{_NAME})*\()"
-    rf"|(?:\$?\{{{_NAME}(?:\.{_NAME})*(?:![rsa])?\}}|\${_NAME})"
-    r"""(?=(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
+    rf"|(?:(?P<d>\$)?\{{{_NAME}(?:\.{_NAME}|{_SUBSCRIPT})*(?:![rsa])?(?(d)|(?::[^{{}}\n]*)?)\}}|\${_NAME}"
+    r"|(?P<lit>(?:True|False|None|[+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?![\w.])"
+    r"""|(?P<q>["'`])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?P=q)))"""
+    r"""(?=[,;:.)\]}|]*(?:\\[nrt])*["'`]?[,;:.)\]}|]*(?:\s|$))"""
 )
 _QUOTED_SECRET_RE = re.compile(
     r"""["'`]\s*(?=[^"'`\n]*\d)(?=[^"'`\n]*[A-Za-z])[A-Za-z0-9+/=_.-]{16,}\s*["'`]""")
@@ -74,6 +78,8 @@ _QUOTED_SECRET_RE = re.compile(
 # lies between the match start and these bounds after the value's start, not anywhere in the file.
 VALUE_MAX_LINES = 50
 VALUE_MAX_CHARS = 4000
+# A literal is excused only as the complete argument value: blanks (a newline too), then "," or ")".
+_CLOSES_ARGUMENT_RE = re.compile(r"\s*[,)]")
 _OUTER_CLOSE_RE = re.compile(r"[,;:.)\]}|+]*(?:\s|$)")
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _HUNK_RE = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -495,11 +501,57 @@ def _search_bound(text: str, breaks: "list[int]", start: int) -> int:
     return min(lines_end, start + VALUE_MAX_CHARS, len(text))
 
 
-def _is_code_value(text: str, start: int, end: int) -> bool:
+class _CallKeywords:
+    """``(name start, value start)`` of every keyword argument in a call, by Python's own parser.
+
+    Parsed at most once and only when asked. Text the parser rejects has no keyword argument at
+    all: a literal in it is never excused (fail closed). A definition, lambda or class keyword is
+    no ``ast.Call``.
+    """
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._offsets: "Optional[frozenset[tuple[int, int]]]" = None
+
+    def _parse(self) -> "frozenset[tuple[int, int]]":
+        try:
+            tree = ast.parse(self._text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return frozenset()  # not provably Python: no literal is excused
+        # The parser's own line breaks; its columns count UTF-8 bytes, the scan counts characters.
+        starts = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", self._text))]
+        lines = [self._text[a:b].encode("utf-8") for a, b in zip(starts, [*starts[1:], len(self._text)])]
+
+        def offset(line: int, column: int) -> int:
+            return starts[line - 1] + len(lines[line - 1][:column].decode("utf-8"))
+
+        return frozenset(
+            (offset(kw.lineno, kw.col_offset), offset(kw.value.lineno, kw.value.col_offset))
+            for node in ast.walk(tree) if isinstance(node, ast.Call)
+            for kw in node.keywords if kw.arg is not None)
+
+    def holds(self, name_start: int, value_start: int) -> bool:
+        if self._offsets is None:
+            self._offsets = self._parse()
+        return (name_start, value_start) in self._offsets
+
+
+def _is_keyword_argument(text: str, name_start: int, value_start: int, calls: "_CallKeywords") -> bool:
+    """A literal is code only as a keyword argument of a call; never under a password or secret name."""
+    if re.search("PASSWORD|SECRET", text[name_start:value_start], re.IGNORECASE):
+        return False
+    return calls.holds(name_start, value_start)
+
+
+def _is_code_value(text: str, start: int, end: int, name_start: int, calls: "_CallKeywords") -> bool:
     code = _CODE_VALUE_RE.match(text, start)
     if not code or _QUOTED_SECRET_RE.search(text, start, end):
         return False
-    return bool(code["call"]) or "\n" not in text[start:end].rstrip()
+    if code["lit"] and not (_is_keyword_argument(text, name_start, start, calls)
+                            and _CLOSES_ARGUMENT_RE.match(text, code.end())):
+        return False
+    # A literal that closes its argument is complete, a newline before the closer included.
+    return bool(code["call"] or code["lit"]) or "\n" not in text[start:end].rstrip()
 
 
 def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
@@ -512,6 +564,7 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
     if added is not None and not added:
         return []
     breaks = [m.start() for m in re.finditer("\n", text)]
+    calls = _CallKeywords(text)
 
     def counts(name: str, match: "re.Match[str]") -> bool:
         end = match.end()
@@ -519,7 +572,7 @@ def _hit_names(text: str, added: "Optional[set[int]]") -> "list[str]":
             end = _value_end(text, match.end())
             if end is None:
                 end = _search_bound(text, breaks, match.end())
-            elif name == "secret_assignment" and _is_code_value(text, match.end(), end):
+            elif name == "secret_assignment" and _is_code_value(text, match.end(), end, match.start(), calls):
                 return False
         if added is None:
             return True
