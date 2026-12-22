@@ -19,7 +19,6 @@
 # ~/Library/LaunchAgents/<resolved Label>.plist and reloads it with
 # `launchctl bootout` + `launchctl bootstrap` in gui/<uid>. A disabled label, or a
 # disabled state that cannot be read, stops the script before anything is written.
-# "Loaded:" means bootstrap and `launchctl print` both succeeded.
 #
 # OI-1509/OI-1510: the destination filename (and the Label launchd registers)
 # is derived from the TEMPLATE'S OWN resolved Label, never from the CLI <name>
