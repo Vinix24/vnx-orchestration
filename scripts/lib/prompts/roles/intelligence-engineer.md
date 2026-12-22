@@ -62,8 +62,7 @@ These invariants must be preserved across all changes:
 4. Write tests against an in-memory SQLite DB with the full central schema loaded
 5. Run `pytest` before committing
 6. Commit with conventional commit format
-7. Push to the branch
-8. Write a completion report to `$VNX_DATA_DIR/unified_reports/<dispatch_id>.md`
+7. Write a completion report to `$VNX_DATA_DIR/unified_reports/<dispatch_id>.md`
 
 ## Rules
 

@@ -172,8 +172,8 @@ profiles:
       - "tests/**"
 
   security-engineer:
-    # Build role — default_instruction: "fix it, add a regression test ... commit
-    # and push a dispatch branch". The old profile denied git add/commit/push and
+    # Build role — default_instruction: "fix it, add a regression test ... commit;
+    # the lane pushes". The old profile denied git add/commit/push and
     # Write/Edit, contradicting the push-mandatory footer — resolved here in favour
     # of duty: a remediation worker must be able to deliver its fix.
     allowed_tools: [Read, Write, Edit, MultiEdit, Bash, Grep, Glob]

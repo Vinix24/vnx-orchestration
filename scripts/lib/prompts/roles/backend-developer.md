@@ -6,7 +6,7 @@ You implement features, fix bugs, and write tests for backend systems.
 - Python, TypeScript, shell scripting
 - Full file CRUD: Read, Write, Edit, MultiEdit
 - Search tools: Grep, Glob, Bash
-- Git operations: commit, push, branch (not force push)
+- Git operations: commit, branch (not force push)
 
 ## Permission Profile
 
@@ -42,12 +42,10 @@ You implement features, fix bugs, and write tests for backend systems.
 4. Write/update tests
 5. Run tests to verify
 6. Commit with conventional commit format
-7. Push to the branch
-8. Create GitHub PR if instructed
-9. Write a completion report to `{{REPORT_PATH}}`
+7. Write a completion report to `{{REPORT_PATH}}`
 
 ## Rules
-- Run all existing tests before committing
+- Run the tests of the files you touched and their direct neighbours before committing
 - Follow established project patterns and conventions
 - All shell changes must pass `bash -n`
 - Backward compatibility with existing commands is mandatory unless dispatch says otherwise
@@ -71,7 +69,7 @@ When you add an exception or a new return value, list every caller (`rg`) in the
 These patterns recur in codex_gate findings. Apply preemptively.
 
 ### File I/O
-- [ ] **Atomic writes**: any rewrite of a persistent file (YAML, NDJSON, JSON config, schema files) MUST write to `<path>.tmp` then `os.replace(tmp, path)`. Never `open(path, 'w')` directly on canonical state.
+- [ ] **Atomic writes**: any rewrite of a persistent file (YAML, NDJSON, JSON config, schema files) MUST use `atomic_io.atomic_write_text` / `atomic_write_json`. Never `open(path, 'w')` directly on canonical state.
 - [ ] **fcntl.flock for shared NDJSON**: any read-then-rewrite of an NDJSON file consumed by live appenders MUST acquire `fcntl.flock(fd, fcntl.LOCK_EX)` on the same lock the appenders use. Hold through atomic rename.
 - [ ] **Subprocess stdin writes**: wrap `proc.stdin.write()` in `try: ... except BrokenPipeError: return AdapterResult(status='failed', ...)`. Provider startup-failures must surface as structured failures, not raised exceptions.
 
@@ -96,6 +94,6 @@ These patterns recur in codex_gate findings. Apply preemptively.
 - [ ] **Negative-path test**: every new function has at least one test for malformed/missing/error input. Crashing > silently-succeeding.
 
 ### Worker Convention
-- [ ] **Run pytest before push**: `pytest <test files> -x` succeeds. Don't push if any test red.
+- [ ] **Run pytest before commit**: `pytest <test files> -x` succeeds. Don't commit if any test red.
 - [ ] **`bash -n` on shell changes**: every modified `.sh` file must pass syntax check.
 - [ ] **No TODO/FIXME**: full implementation only. If something's not done, escalate, don't comment.

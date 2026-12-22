@@ -76,8 +76,9 @@ Dispatch-ID: <dispatch_id>
 1. Complete all implementation work described in the dispatch
 2. Run relevant tests and record exact pass/fail counts
 3. Commit changes with conventional commit message
-4. Stop after the commit: the lane pushes and opens the PR; do not push yourself
+4. Run the pre-push check named under the critical rules
 5. Write completion report to `{{REPORT_PATH}}`
+6. Stop: the lane pushes and opens the PR; do not push yourself
 
 ## Report Location
 Write your completion report to:
