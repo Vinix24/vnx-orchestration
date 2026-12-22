@@ -760,23 +760,30 @@ monitor_new_reports() {
 _rp_remove_own_pid_file() {
     local file="$1" owner=""
     # An unreadable or empty file is not proof of ownership: it stays.
-    { read -r owner < "$file"; } 2>/dev/null
+    if ! { read -r owner < "$file"; } 2>/dev/null; then
+        log "WARN" "Pid file $file is missing, empty or unreadable; left in place"
+        return 0
+    fi
     [ "$owner" = "$$" ] || return 0
-    rm -f "$file" "$file.fingerprint"
+    rm -f "$file" "$file.fingerprint" || log "WARN" "Could not remove pid file $file"
 }
 
 # Singleton lock files are never removed: the flock lives on the inode, and the
 # kernel releases it when the process ends.
 cleanup() {
+    # Under errexit a failing step would skip the rest and replace the exit status (OI-3454).
+    set +e
     trap '' INT TERM   # a second signal must not cut the cleanup short
     log "INFO" "Shutting down receipt processor (PID: $$)..."
     pkill -TERM -P $$ 2>/dev/null || true
     sleep 0.5
     release_receipt_lock  # Ensure lock is released
     _rp_remove_own_pid_file "$PID_FILE"
-    rm -f "$FLOOD_LOCKFILE"  # Clear flood lock on clean shutdown
-    rm -f "$STATE_DIR/.append_stderr.$$"  # Leftover append-stderr capture (rp_append.sh)
-    rm -f "$STATE_DIR/.fswatch_fifo.$$"  # Legacy fswatch FIFO
+    local leftover
+    # Flood lock, append-stderr capture (rp_append.sh), legacy fswatch FIFO
+    for leftover in "$FLOOD_LOCKFILE" "$STATE_DIR/.append_stderr.$$" "$STATE_DIR/.fswatch_fifo.$$"; do
+        rm -f "$leftover" || log "WARN" "Could not remove $leftover"
+    done
     _rp_remove_own_pid_file "$VNX_PIDS_DIR/receipt_processor.sh.pid"
 }
 

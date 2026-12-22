@@ -1,0 +1,1 @@
+- fix(receipt-processor): the shutdown cleanup runs to its end and keeps the signal exit code also under `set -e`, and it logs a missing, empty or unreadable pid file and a file it cannot remove (OI-3454).
