@@ -9,7 +9,6 @@
     substitutes ${VNX_HOME} and ${PATH}:
 
       bash scripts/launchd/reload_plist.sh com.vnx.producer-freshness-monitor
-      launchctl load -w ~/Library/LaunchAgents/com.vnx.producer-freshness-monitor.plist
 
     The sweep's own exit status is captured back into job_exits.ndjson by the
     launchd harvest inside the next run — the monitor's scheduling failures

@@ -200,7 +200,7 @@ class TestTheTemplate:
                 f"{engine}/scripts/launchd/vnx_pinned_launcher.sh", project, "scripts/cost_ledger_replay_job.py",
             ]
             assert data["EnvironmentVariables"]["VNX_PROJECT_ID"] == project
-        assert sum(1 for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("load")) == 2
+        assert sum(1 for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("bootstrap")) == 2
 
 
 # ---------------------------------------------------------------------------

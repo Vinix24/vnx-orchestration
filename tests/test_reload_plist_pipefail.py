@@ -24,6 +24,16 @@ PROJECT = "pipefail-test"
 # label on line 109, then ~90 KB of further lines (a pipe buffer is 64 KB)
 LIST_STUB = r"""#!/bin/bash
 case "$1" in
+  print-disabled)
+    printf 'disabled services = {\n\t"%s" => %s\n' "${STUB_DISABLED_LABEL:-com.example.other}" disabled
+    i=1
+    while [ "$i" -le 3000 ]; do
+      printf '\t"com.example.filler-agent-number-%05d" => enabled\n' "$i"
+      i=$((i + 1))
+    done
+    echo "}"
+    ;;
+  bootout) exit 3 ;;
   list)
     i=1
     while [ "$i" -le 3000 ]; do
@@ -71,23 +81,14 @@ def _engine(tmp_path: Path, home: Path) -> Path:
 class TestReloadPlist:
     LABEL = f"com.vnx.dashboard-generator.{PROJECT}"
 
-    def _go(self, tmp_path: Path, list_label: str) -> subprocess.CompletedProcess:
+    def test_disabled_label_early_in_a_long_print_disabled_is_refused(self, tmp_path: Path) -> None:
         home, env = _setup(tmp_path)
         engine = _engine(tmp_path, home)
-        env.update(VNX_HOME=str(engine), VNX_PROJECT_ID=PROJECT, STUB_LIST_LABEL=list_label)
-        return _run(["bash", str(LAUNCHD_DIR / "reload_plist.sh"), "com.vnx.dashboard-generator"], env)
-
-    def test_registered_label_early_in_a_long_list_is_success(self, tmp_path: Path) -> None:
-        result = self._go(tmp_path, self.LABEL)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert "OK: agent registered in launchctl" in result.stdout
-        assert "WARNING" not in result.stderr
-
-    def test_absent_label_is_a_failure_with_the_warning(self, tmp_path: Path) -> None:
-        result = self._go(tmp_path, "")
+        env.update(VNX_HOME=str(engine), VNX_PROJECT_ID=PROJECT, STUB_DISABLED_LABEL=self.LABEL)
+        result = _run(["bash", str(LAUNCHD_DIR / "reload_plist.sh"), "com.vnx.dashboard-generator"], env)
         assert result.returncode != 0
-        assert "WARNING: agent not found in launchctl list" in result.stderr
-        assert "OK: agent registered" not in result.stdout
+        assert f"{self.LABEL} is disabled" in result.stderr
+        assert list((home / "Library" / "LaunchAgents").iterdir()) == []
 
 
 class TestPlaceholderChecksSurviveSigpipe:

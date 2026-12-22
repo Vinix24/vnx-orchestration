@@ -52,7 +52,7 @@ def test_reload_uses_yaml_venv_for_every_python_call(host, tmp_path):
     assert "launchd_project_root.py" in recorded
     assert "import plistlib" in recorded
     assert (home / "Library/LaunchAgents" / f"{TEMPLATE}.{PROJECT}.plist").is_file()
-    assert "load " in log.read_text()
+    assert "bootstrap " in log.read_text()
 
 
 @pytest.mark.parametrize("existing", [False, True])

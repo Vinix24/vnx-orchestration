@@ -42,7 +42,7 @@ RELOAD = LAUNCHD_DIR / "reload_plist.sh"
 
 sys.path.insert(0, str(LAUNCHD_DIR))
 import launchd_project_scope as lps  # noqa: E402
-from launchd_test_support import register_engine  # noqa: E402
+from launchd_test_support import modern_verbs, register_engine  # noqa: E402
 
 
 def _load(path: Path) -> Dict[str, Any]:
@@ -184,8 +184,7 @@ class TestInstallableByReloadPlist:
         stub.write_text(
             "#!/bin/bash\n"
             'case "$1" in\n'
-            f'  load) basename "$2" .plist >> "{loaded}" ;;\n'
-            f'  list) while read -r label; do printf -- "-\\t0\\t%s\\n" "$label"; done < "{loaded}" ;;\n'
+            f'{modern_verbs(loaded)}'
             "esac\n"
             "exit 0\n",
             encoding="utf-8",

@@ -38,7 +38,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from launchd_test_support import interpreter_version, register_engine
+from launchd_test_support import interpreter_version, register_engine, modern_verbs
 
 REPO = Path(__file__).resolve().parent.parent
 LAUNCHD_DIR = REPO / "scripts" / "launchd"
@@ -137,8 +137,7 @@ def _install(root: Path, engine: Path) -> Dict[str, Any]:
     stub.write_text(
         "#!/bin/bash\n"
         'case "$1" in\n'
-        f'  load) basename "$2" .plist >> "{loaded}" ;;\n'
-        f'  list) while read -r label; do printf -- "-\\t0\\t%s\\n" "$label"; done < "{loaded}" ;;\n'
+        f'{modern_verbs(loaded)}'
         "esac\n"
         "exit 0\n",
         encoding="utf-8",
