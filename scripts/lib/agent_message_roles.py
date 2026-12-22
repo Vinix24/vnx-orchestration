@@ -290,6 +290,11 @@ def _decide(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: 
                                 f"{prior.account}, process {prior.pid}, generation {prior.generation})")
 
 
+def _require_account(role: Role, session: Session) -> None:
+    if session.account not in role.accounts:
+        raise _refused("account_not_allowed", f"account {session.account} may not hold {role.role}")
+
+
 @contextmanager
 def _recording(directory: Path, command: str, now: datetime) -> Iterator[List[Role]]:
     """A refusal inside is raised after its ``refused`` line is written in a second transaction."""
@@ -316,8 +321,7 @@ def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) 
         role = role_for(cwd, book)
         acting.append(role)
         session = current_session()
-        if session.account not in role.accounts:
-            raise _refused("account_not_allowed", f"account {session.account} may not hold {role.role}")
+        _require_account(role, session)
 
         def build(fold: "Fold") -> List[dict]:
             action, frees = _decide(fold, book, role, session, run_id)
@@ -340,6 +344,8 @@ def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Option
             raise _refused("role_unknown", "the role to release is not registered")
         acting.append(book.roles[name])
         session = current_session() if role is None else None
+        if session:
+            _require_account(book.roles[name], session)
         if (role, decision) != (None, None) and not _DECISION_RE.fullmatch(decision or ""):
             raise _refused("decision_missing", "releasing a named role needs a decision id B-<date>-<8 hex>")
 

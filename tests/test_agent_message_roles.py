@@ -218,6 +218,17 @@ def test_damage_account_ledger_failure_and_switch(box, monkeypatch):
     refuses("disabled", box.listen)
 
 
+def test_release_by_a_holder_whose_account_is_not_allowed_changes_nothing(box):
+    box.held(then=None)
+    for account in ("unknown", "sm"):
+        box.be("old", account=account)
+        refuses("account_not_allowed", box.release)
+        fold, last = _fold(box.dir), _lines(box.dir)[-1]
+        assert [fold.messages[i].state for i in LOST] == ["taken", "waiting"] and fold.listeners[T0].session == "old"
+        assert (last["event"], last["command"], last["reason"]) == ("refused", "release", "account_not_allowed")
+    assert box.release(T0, DECISION) == LOST
+
+
 def test_current_session_and_its_account(box, tmp_path, monkeypatch):
     for name in [n for n in os.environ if n.startswith(("CODEX_", "ANTHROPIC_", "CLAUDE"))]:
         monkeypatch.delenv(name)
