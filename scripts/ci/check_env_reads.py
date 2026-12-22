@@ -7,6 +7,9 @@ Track config-een-oppervlak, PR-9a. Over every git-tracked ``.py`` file outside `
 4. a name that is no literal or visible (own or from-imported) module constant fails unless
    its ``file:function`` is in ``env_read_dynamic.txt``;
 5. ``config_runtime.get*("VNX_X")`` with a literal name that is not a register key fails.
+Shell files (``*.sh`` and extensionless files with a shell shebang, outside ``tests/``) are
+scanned by ``env_reads_shell.py``; their Python goes through the layers above. Direct reads of a
+register key from a shell file are counted, not failed (PR-9c).
 A register key read from ``os.environ`` outside the register modules fails unless allowlisted.
 List files hold ``<key> <reason>`` lines; an absent marker, wrapper or dynamic list is empty. An allowlist name no tracked non-test file mentions is stale.
 """
@@ -17,17 +20,21 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 CI_DIR = Path(__file__).resolve().parent
 REGISTER_MODULES = frozenset({"scripts/lib/config_registry.py", "scripts/lib/config_runtime.py"})
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import env_reads_shell
+
 _NAME = re.compile(r"VNX_[A-Z][A-Z0-9_]*")
 _CONST = re.compile(r"_?[A-Z][A-Z0-9_]*")
 _OVERRIDE = "VNX_OVERRIDE_"
 _ENVIRON_GET = {"get", "setdefault", "pop"}
 _RUNTIME_GETS = {"get", "get_bool", "get_int", "get_float", "get_with_source"}
+_REGISTER_READ = "register key read from the environment; read it through config_runtime"
 _STALE_SKIP_PREFIXES = ("tests/", "docs/", "claudedocs/", "changelog.d/", "scripts/ci/env_read_")
 
 
@@ -56,6 +63,8 @@ class Config:
 class Report:
     findings: list
     stale: list
+    shell_register: int = 0
+    unparsed: list = field(default_factory=list)
 
 
 def _optional_list(path: Path) -> dict:  # only a path that is not there is empty; a dangling link still raises
@@ -253,7 +262,7 @@ def _check_literal(name: str, kind: str, node: ast.AST, rel: str, cfg: Config):
         layer = {"wrapper": 2, "mapping": 3}.get(kind, 1)
         yield Finding(rel, line, layer, name, "read of a name that is not in the register or on the allowlist")
     elif kind == "environ" and name in cfg.registry and name not in cfg.allowlist and rel not in REGISTER_MODULES:
-        yield Finding(rel, line, 1, name, "register key read from the environment; read it through config_runtime")
+        yield Finding(rel, line, 1, name, _REGISTER_READ)
 
 
 def _check_reads(tree: ast.AST, rel: str, cfg: Config, trees: dict):
@@ -305,6 +314,52 @@ def _mentioned_names(root: Path, files: list) -> set:
     return seen
 
 
+def _is_shell(root: Path, rel: str) -> bool:
+    if rel.startswith("tests/"):
+        return False
+    if rel.endswith(".sh"):
+        return True
+    if PurePosixPath(rel).suffix or (root / rel).is_dir():
+        return False
+    with (root / rel).open("rb") as handle:  # an unreadable file raises: no verdict
+        return bool(env_reads_shell.SHEBANG.match(handle.readline(200)))
+
+
+def _check_python_block(item, rel: str, cfg: Config, trees: dict, report: Report):
+    offset = item.line - 1
+    try:
+        found = check_source(item.value, rel, cfg, trees)
+    except (SyntaxError, ValueError):  # shell fills in values: fall back to the quoted names
+        report.unparsed.append(f"{rel}:{item.line}")
+        for match in re.finditer(r"""["'](VNX_[A-Z][A-Z0-9_]*)["']""", item.value):
+            if not _known(match[1], cfg):
+                line = item.line + item.value.count("\n", 0, match.start())
+                report.findings.append(Finding(rel, line, 1, match[1], "quoted name in unparsed Python is unknown"))
+        return
+    for finding in found:
+        if finding.message == _REGISTER_READ:
+            report.shell_register += 1
+        else:
+            report.findings.append(replace(finding, line=finding.line + offset))
+
+
+def check_shell(source: str, rel: str, cfg: Config, trees: dict, report: Report):
+    for item in env_reads_shell.scan(source):
+        if item.kind == "python":
+            _check_python_block(item, rel, cfg, trees, report)
+        elif item.kind == "lexfail":
+            report.findings.append(Finding(rel, item.line, 6, "<file>", f"shell text not understood: {item.value}"))
+        elif item.kind == "composed":
+            if f"{rel}:{item.function}" not in cfg.dynamic:
+                message = f"composed name; list {rel}:{item.function} in env_read_dynamic.txt"
+                report.findings.append(Finding(rel, item.line, 4, item.value, message))
+        elif not _known(item.value, cfg):
+            message = "read of a name that is not in the register or on the allowlist"
+            report.findings.append(Finding(rel, item.line, 6, item.value, message))
+        elif item.value in cfg.registry:
+            report.shell_register += 1
+
+
 def run(root: Path = ROOT, cfg: Config | None = None, files: list | None = None) -> Report:
     cfg = cfg or load_config()
     files = tracked_files(root) if files is None else files
@@ -312,7 +367,10 @@ def run(root: Path = ROOT, cfg: Config | None = None, files: list | None = None)
     trees = {rel: ast.parse(source, filename=rel) for rel, source in sources.items()}
     findings = [f for rel, source in sources.items() for f in check_source(source, rel, cfg, trees)]
     mentioned = _mentioned_names(root, files)
-    return Report(findings, sorted(n for n in cfg.allowlist if n not in mentioned))
+    report = Report(findings, sorted(n for n in cfg.allowlist if n not in mentioned))
+    for rel in (r for r in files if _is_shell(root, r)):
+        check_shell((root / rel).read_text(encoding="utf-8"), rel, cfg, trees, report)
+    return report
 
 
 def main() -> int:
@@ -323,6 +381,9 @@ def main() -> int:
         return 2
     for item in report.stale:
         print(f"notice: allowlist name {item} is read by no file any more; remove it")
+    for where in report.unparsed:
+        print(f"notice: {where}: Python block does not parse; only its quoted names were checked")
+    print(f"check_env_reads: {report.shell_register} direct register key read(s) in shell files (not failed)")
     for finding in report.findings:
         print(finding)
     print(f"check_env_reads: {len(report.findings)} finding(s), {len(report.stale)} stale allowlist name(s)")

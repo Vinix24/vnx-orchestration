@@ -184,3 +184,72 @@ VNX_REVIEW_PYTHON register key read from os.environ directly; the reader moves t
 VNX_TAGGER_PROVIDER register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
 VNX_WORKTREE_ROOT register key read from os.environ directly; the reader moves to config_runtime in a delivery of this track
 VNX_GUARD_FAIL_CLOSED intern: set by scripts/hooks/codex_hook_adapter.py for a guard run, read by the guard wrappers and the spawn detector
+# Shell reads (PR-9b)
+VNX_CANONICAL_ROOT_DEFAULT shell: set by the script or a file it sources, then read there
+VNX_HOME_DEFAULT shell: set by the script or a file it sources, then read there
+VNX_COMMANDS_DIR shell: set by the script or a file it sources, then read there
+VNX_CONFIG_DIR shell: set by the script or a file it sources, then read there
+VNX_CONFIG_FILE shell: set by the script or a file it sources, then read there
+VNX_ROOT shell: set by the script or a file it sources, then read there
+VNX_DIR shell: set by the script or a file it sources, then read there
+VNX_SKILLS shell: set by the script or a file it sources, then read there
+VNX_DATA shell: set by the script or a file it sources, then read there
+VNX_ORIGIN_FILE shell: set by the script or a file it sources, then read there
+VNX_ORIGIN_URL shell: set by the script or a file it sources, then read there
+VNX_VERSION_LOCK shell: set by the script or a file it sources, then read there
+VNX_REPO_URL shell: set by the script or a file it sources, then read there
+VNX_BRANCH shell: set by the script or a file it sources, then read there
+VNX_REGISTRY_DIR shell: set by the script or a file it sources, then read there
+VNX_REGISTRY_FILE shell: set by the script or a file it sources, then read there
+VNX_HELPER_END shell: set by the script or a file it sources, then read there
+VNX_HELPER_MARKER shell: set by the script or a file it sources, then read there
+VNX_SUGGEST_CMD shell: set by the script or a file it sources, then read there
+VNX_VARS shell: set by the script or a file it sources, then read there
+VNX_SCRIPTS_LIB shell: set by the script or a file it sources, then read there
+VNX_FLOCK_CONTENT shell: set by the script or a file it sources, then read there
+VNX_KILL_SCOPE shell: set by the script or a file it sources, then read there
+VNX_BOUNDED_GROUP_OUTCOME shell: set by the script or a file it sources, then read there
+VNX_BOUNDED_GROUP_STATUS shell: set by the script or a file it sources, then read there
+VNX_RUN_BOUNDED_REFUSED shell: set by the script or a file it sources, then read there
+VNX_LAUNCHD_GUARD_LABEL shell: set by the script or a file it sources, then read there
+VNX_RESUME_IN_PROGRESS shell: set by the script or a file it sources, then read there
+VNX_AGENT shell: operator or launcher setting read by a shell script, which holds the default
+VNX_AGGREGATOR_REPO_ROOT shell: operator or launcher setting read by a shell script, which holds the default
+VNX_AUTO_CLOSE shell: operator or launcher setting read by a shell script, which holds the default
+VNX_CONTEXT_ROTATION_ENABLED shell: operator or launcher setting read by a shell script, which holds the default
+VNX_DREAM_ENABLED shell: operator or launcher setting read by a shell script, which holds the default
+VNX_FEATURE_ID shell: operator or launcher setting read by a shell script, which holds the default
+VNX_MODE shell: operator or launcher setting read by a shell script, which holds the default
+VNX_OVERRIDE_WORKER_PUSH_MAIN shell: operator or launcher setting read by a shell script, which holds the default
+VNX_PROBE_OPERATOR shell: operator or launcher setting read by a shell script, which holds the default
+VNX_PROTECT_DRY_RUN shell: operator or launcher setting read by a shell script, which holds the default
+VNX_RUN_BOUNDED_DEADLINE shell: operator or launcher setting read by a shell script, which holds the default
+VNX_SKIP_DAEMON_SPAWN shell: operator or launcher setting read by a shell script, which holds the default
+VNX_SUPERVISOR_LOG_MAX_MB shell: operator or launcher setting read by a shell script, which holds the default
+VNX_T0_ROTATE_FOOTER_TIMEOUT shell: operator or launcher setting read by a shell script, which holds the default
+VNX_T0_ROTATE_GOAL_CONFIRM_TIMEOUT shell: operator or launcher setting read by a shell script, which holds the default
+VNX_T0_ROTATE_POLL_SECONDS shell: operator or launcher setting read by a shell script, which holds the default
+VNX_T0_ROTATE_SETTLE_SECONDS shell: operator or launcher setting read by a shell script, which holds the default
+VNX_T0_ROTATE_TURN_TIMEOUT shell: operator or launcher setting read by a shell script, which holds the default
+VNX_RECEIPT_PROCESSOR_BOOTSTRAP_MAX_AGE shell: operator or launcher setting read by a shell script, which holds the default
+VNX_CONFIRMATION_GRACE_SECONDS shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_FLOOD_LOCK_MAX_AGE shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_FLOOD_THRESHOLD shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_MAX_AGE_HOURS shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_MODEL shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_RATE_LIMIT shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_RECEIPT_DEADLETTER_DIR shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_RECEIPT_REJECTIONS_FILE shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_RECEIPT_RETRY_INTERVAL shell: optional tuning knob of a shell script with a default there; nothing in the repo sets it
+VNX_CI_SHARD shell: test seam of a shell script: a test or CI sets it
+VNX_CI_SHARD_SOURCE shell: test seam of a shell script: a test or CI sets it
+VNX_LAUNCHCTL_LIST_CMD shell: test seam of a shell script: a test or CI sets it
+VNX_LAUNCHD_GUARD_PLATFORM shell: test seam of a shell script: a test or CI sets it
+VNX_POLL_INTERVAL shell: test seam of a shell script: a test or CI sets it
+VNX_RECEIPT_DEADLETTER_THRESHOLD shell: test seam of a shell script: a test or CI sets it
+VNX_SUPERVISOR_BACKOFF_INIT shell: test seam of a shell script: a test or CI sets it
+VNX_SUPERVISOR_BACKOFF_MAX shell: test seam of a shell script: a test or CI sets it
+VNX_SUPERVISOR_BACKOFF_STABLE shell: test seam of a shell script: a test or CI sets it
+VNX_T0_ROTATE_CHUNK_PAUSE shell: test seam of a shell script: a test or CI sets it
+VNX_TRIPWIRE_HEARTBEAT_GLOB shell: test seam of a shell script: a test or CI sets it
+VNX_TRIPWIRE_MAX_AGE_MIN shell: test seam of a shell script: a test or CI sets it

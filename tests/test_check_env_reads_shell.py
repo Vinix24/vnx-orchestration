@@ -1,0 +1,92 @@
+"""Shell side of scripts/ci/check_env_reads.py (PR-9b)."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "ci"))
+
+import check_env_reads as cer
+
+
+def _cfg(**kwargs):
+    return cer.Config(registry=frozenset({"VNX_REGISTERED"}), **kwargs)
+
+
+def _run(tmp_path, text, name="s.sh", cfg=None):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    return cer.run(tmp_path, cfg or _cfg(), [name])
+
+
+@pytest.mark.parametrize("text", [
+    "echo $VNX_X", "echo ${VNX_X}", "a=${VNX_X:-d}", ": ${VNX_X:=d}", "a=${VNX_X:+d}", ": ${VNX_X:?d}",
+    "a=${VNX_X#p}", "a=${VNX_X%s}", "a=${VNX_X/a/b}", "a=${#VNX_X}", "a=${VNX_X[0]}", 'echo "v=$VNX_X"',
+    'echo "$(echo "$VNX_X")"', "a=${Y:-$VNX_X}", "echo `echo $VNX_X`", "a=$((VNX_X + 1))", "((VNX_X > 0))",
+    "cat <<EOF\n# '$VNX_X'\nEOF", "cat <<-EOF\n\t$VNX_X\n\tEOF", "VNX_X=1\necho $VNX_X",
+    "[[ -v VNX_X ]]", "printenv VNX_X",
+])
+def test_every_read_form_fails(tmp_path, text):
+    findings = _run(tmp_path, f"true\n{text}\n").findings
+    assert {f.name for f in findings} == {"VNX_X"}
+    assert all(f.path == "s.sh" and f.line >= 2 for f in findings)
+
+
+@pytest.mark.parametrize("text", [
+    "VNX_X=1", "export VNX_X", "export VNX_X=1", "unset VNX_X", "# $VNX_X", "true # $VNX_X",
+    "echo '$VNX_X'", "echo \\$VNX_X", "((VNX_X = 1))", "cat <<'EOF'\n$VNX_X\nEOF", "cat <<\\EOF\n$VNX_X\nEOF",
+])
+def test_non_reads_pass(tmp_path, text):
+    assert _run(tmp_path, f"{text}\n").findings == []
+
+
+@pytest.mark.parametrize("text", [
+    'python3 - <<\'PY\'\nimport os\nos.environ.get("VNX_NEW")\nPY\n',
+    '"$PY" - <<EOF\nimport os\nos.getenv("VNX_NEW")\nEOF\n',
+    'python3 -c \'import os; os.environ["VNX_NEW"]\'\n',
+    'x=$("$PYTHON" -c "import os; print(os.getenv(\\"VNX_NEW\\"))")\n',
+    "python3 - <<EOF\nx = $VALUE\ny = 'VNX_NEW'\nEOF\n",
+    "python3 -c \"x = $VALUE; y = 'VNX_NEW'\"\n",
+])
+def test_python_in_shell_fails_on_new_name(tmp_path, text):
+    assert {f.name for f in _run(tmp_path, text).findings} == {"VNX_NEW"}
+
+
+def test_unparsed_python_is_reported_and_register_reads_are_counted(tmp_path):
+    report = _run(tmp_path, "python3 - <<EOF\nx = $V\nEOF\necho $VNX_REGISTERED\n"
+                  "python3 -c 'import os; os.getenv(\"VNX_REGISTERED\")'\n")
+    assert (report.findings, report.unparsed, report.shell_register) == ([], ["s.sh:2"], 2)
+
+
+@pytest.mark.parametrize("text", [
+    'f() {\n  echo "${!name}"\n}\n', 'f() {\n  echo "${VNX_${x}}"\n}\n',
+    'f() {\n  eval "v=\\$VNX_${x}"\n}\n', 'f() {\n  printenv "VNX_$x"\n}\n',
+])
+def test_composed_name_needs_a_dynamic_entry(tmp_path, text):
+    assert [f.layer for f in _run(tmp_path, text).findings] == [4]
+    assert _run(tmp_path, text, cfg=_cfg(dynamic={"s.sh:f": "r"})).findings == []
+    assert _run(tmp_path, text, cfg=_cfg(dynamic={"s.sh:g": "r", "other.sh:f": "r"})).findings
+
+
+def test_array_keys_are_not_composed_and_listed_names_pass(tmp_path):
+    cfg = _cfg(allowlist={"VNX_X": "r"}, markers={"VNX_M": "r"})
+    assert _run(tmp_path, 'echo "${!arr[@]}" $VNX_X $VNX_M $VNX_OVERRIDE_REGISTERED\n', cfg=cfg).findings == []
+
+
+@pytest.mark.parametrize("text", ["echo 'open\n", 'echo "open\n', "cat <<EOF\nbody\n", "a=$(echo\n", "a=$'x\n"])
+def test_text_the_scanner_cannot_follow_fails(tmp_path, text):
+    assert _run(tmp_path, text).findings
+
+
+def test_shebang_file_without_extension_is_read(tmp_path):
+    assert _run(tmp_path, "#!/usr/bin/env bash\necho $VNX_NEW\n", name="tool").findings
+    assert not _run(tmp_path, "#!/usr/bin/env node\n$VNX_NEW\n", name="other").findings
+
+
+def test_tracked_file_that_cannot_be_read_raises(tmp_path):
+    with pytest.raises(OSError):
+        cer.run(tmp_path, _cfg(), ["gone"])
+
+
+def test_repository_passes():
+    report = cer.run()
+    assert [str(f) for f in report.findings] == []
