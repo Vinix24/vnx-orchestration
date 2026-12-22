@@ -4,6 +4,7 @@
 **Datum:** 2026-10-28
 **Besloten door:** T0 op 27-10 (OI-2371), op het operatorbesluit van 25-10 en op de tiebreaker `plan-tiebreak-fleet-release-and-rollout-5c594af1`. De besluiten zijn daar genomen en PR-2, PR-3, PR-6 en PR-7 hebben ze al gebouwd; dit ADR legt ze vast en heropent ze niet. Alle metingen en regelverwijzingen staan op main `12994639`.
 **Cross-refs:** plan `claudedocs/2026-10-24-nachtrun-golf-1-3/plannen/fleet-release-and-rollout.md` (revisie 1b, de secties "Besluiten", "Leveringen" en "Uitrol en terugdraaien"); OI-2371 (dit deliverable); OI-1663 (`PATH`); OI-2415 (een `VNX_HOME=`-toewijzing in de opdrachtregel); OI-2057 (settings-merge, PR-1 van deze track); ADR-030 (de plan-first-gate die het open punt achterliet); ADR-046 (de vorm van dit besluit).
+**Amendment (2026-12-22):** ADR-111 replaces three parts for jobs that start through the stub: "Geen pin: de gedeclareerde boom" in §1, the launcher path and `VNX_HOME` contract of §1 and §2, and the reload per release in §4 point 4.
 
 ## Context
 
