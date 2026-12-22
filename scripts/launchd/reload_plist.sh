@@ -16,7 +16,9 @@
 # Requires $VNX_HOME to be set, or derives from script location (scripts/launchd/ → repo root).
 # Substitutes ${VNX_HOME} (and, for per-project templates, ${VNX_PROJECT_ID}) in the
 # plist template, then writes the resolved plist to
-# ~/Library/LaunchAgents/<resolved Label>.plist and reloads via launchctl.
+# ~/Library/LaunchAgents/<resolved Label>.plist and reloads it with
+# `launchctl bootout` + `launchctl bootstrap` in gui/<uid>. A disabled label, or a
+# disabled state that cannot be read, stops the script before anything is written.
 #
 # OI-1509/OI-1510: the destination filename (and the Label launchd registers)
 # is derived from the TEMPLATE'S OWN resolved Label, never from the CLI <name>
@@ -24,7 +26,7 @@
 # ~/Library/LaunchAgents/<name>.plist regardless of what the template's Label
 # actually said — for a per-project template that meant two projects installing
 # the SAME template collided on the SAME destination file and the SAME launchd
-# Label: the second install's `launchctl unload` silently tore down the first
+# Label: the second install's `launchctl unload` (the verb used then) silently tore down the first
 # project's job before overwriting its file. A per-project template's Label
 # now carries ${VNX_PROJECT_ID}, so two projects resolve to two different
 # Labels and therefore two different destination files, and never touch each
@@ -41,7 +43,7 @@
 # its .vnx-project-id equals that id. An unregistered project exits non-zero naming the
 # project and the registry file, and nothing is written. VNX_HOME is never the fallback.
 #
-# Returns 0 on success, non-zero on failure.
+# Returns 0 on success, non-zero on failure (a refused bootstrap: its own exit code).
 
 set -euo pipefail
 
@@ -190,7 +192,7 @@ PLIST_DEST="$HOME/Library/LaunchAgents/${RESOLVED_LABEL}.plist"
 # com.vnx.gate-obligation-runner.plist's own comment) was ever run for this
 # project BEFORE this fix, that legacy file may still be sitting there,
 # still loaded, and this script does not know about it or touch it: it only
-# ever unloads/replaces whatever sits at the NEWLY resolved destination
+# ever boots out/replaces whatever sits at the NEWLY resolved destination
 # above. Left alone, a stale legacy job keeps running under its old, bare
 # Label indefinitely.
 LEGACY_PLIST_DEST="$HOME/Library/LaunchAgents/${TEMPLATE_NAME}.plist"
@@ -200,32 +202,92 @@ if [ "$LEGACY_PLIST_DEST" != "$PLIST_DEST" ] && [ -f "$LEGACY_PLIST_DEST" ]; the
     echo "  unload or remove the legacy file -- check its Label with" >&2
     echo "  'plutil -p $LEGACY_PLIST_DEST', and if it belongs to this project," >&2
     echo "  clean it up by hand:" >&2
-    echo "    launchctl unload \"$LEGACY_PLIST_DEST\"" >&2
+    echo "    launchctl bootout gui/$(id -u) \"$LEGACY_PLIST_DEST\"" >&2
     echo "    rm \"$LEGACY_PLIST_DEST\"" >&2
 fi
 
-# Unload existing agent if present (ignore errors — may not be loaded yet).
-# Unloading by DEST PATH, not by a guessed label: this only ever tears down
-# whatever job THIS destination file currently holds, which — now that the
-# destination is derived from the resolved Label — is always this project's
-# own prior instance, never another project's.
-if [ -f "$PLIST_DEST" ]; then
-    echo "Unloading existing agent: $RESOLVED_LABEL"
-    launchctl unload "$PLIST_DEST" 2>/dev/null || true
-fi
+DOMAIN="gui/$(id -u)"
+SERVICE="$DOMAIN/$RESOLVED_LABEL"
 
+# Only a complete print-disabled block with a known value for this exact label (or no
+# entry for it) reads as enabled; macOS prints "=> true" or "=> disabled".
+_require_enabled() {
+    local out rc=0 line state="" opened=0 closed=0
+    out="$(launchctl print-disabled "$DOMAIN" 2>&1)" || rc=$?
+    while IFS= read -r line; do
+        if [[ "$line" == *"disabled services = {"* ]]; then
+            opened=1
+        elif [ "$opened" -eq 1 ] && [ "$closed" -eq 0 ]; then
+            if [[ "$line" =~ ^[[:space:]]*\}[[:space:]]*$ ]]; then
+                closed=1
+            elif [[ "$line" == *"\"$RESOLVED_LABEL\" => "* ]]; then
+                state="${line##*=> }"
+            fi
+        fi
+    done <<<"$out"
+    case "$rc:$closed:$state" in
+        0:1:|0:1:false|0:1:enabled) return 0 ;;
+        0:1:true|0:1:disabled)
+            echo "ERROR: $RESOLVED_LABEL is disabled; nothing written or loaded." >&2
+            echo "  Operator step: launchctl enable $SERVICE  (then run this script again)" >&2
+            ;;
+        *)
+            echo "ERROR: cannot read whether $RESOLVED_LABEL is disabled (launchctl print-disabled $DOMAIN, exit $rc); nothing written or loaded." >&2
+            printf '%s\n' "$out" >&2
+            ;;
+    esac
+    exit 1
+}
+
+# Exit 3 / 113: no such job, so there is nothing to boot out. 36: still in progress,
+# which the wait below settles. The job counts as gone only when print says 3 / 113.
+_bootout_and_wait() {
+    local out rc=0 attempt
+    out="$(launchctl bootout "$SERVICE" 2>&1)" || rc=$?
+    case "$rc" in
+        0|36) ;;
+        3|113) return 0 ;;
+        *)
+            echo "ERROR: launchctl bootout $SERVICE failed (exit $rc), nothing written: $out" >&2
+            exit "$rc"
+            ;;
+    esac
+    for ((attempt = 0; attempt < 150; attempt++)); do
+        rc=0
+        out="$(launchctl print "$SERVICE" 2>&1)" || rc=$?
+        case "$rc" in
+            0) sleep 0.2 ;;
+            3|113) return 0 ;;
+            *)
+                echo "ERROR: cannot tell whether $SERVICE is gone (launchctl print exit $rc), nothing written: $out" >&2
+                exit 1
+                ;;
+        esac
+    done
+    echo "ERROR: $SERVICE is still loaded after bootout (waited 150 attempts), nothing written." >&2
+    exit 1
+}
+
+_load_failed() {
+    local rc="$1" step="$2" out="$3"
+    echo "ERROR: $step failed (exit $rc): $out" >&2
+    if [ "$REPLACED" -eq 1 ]; then
+        echo "ERROR: the old plist was replaced and the job did not load; not restored: $PLIST_DEST" >&2
+    fi
+    exit "$rc"
+}
+
+_require_enabled
+_bootout_and_wait
+
+REPLACED=0
+[ ! -f "$PLIST_DEST" ] || REPLACED=1
 echo "Writing resolved plist to: $PLIST_DEST"
 printf '%s\n' "$RESOLVED" > "$PLIST_DEST"
 
-launchctl load "$PLIST_DEST"
+LOAD_RC=0
+LOAD_OUT="$(launchctl bootstrap "$DOMAIN" "$PLIST_DEST" 2>&1)" || LOAD_RC=$?
+[ "$LOAD_RC" -eq 0 ] || _load_failed "$LOAD_RC" "launchctl bootstrap $DOMAIN $PLIST_DEST" "$LOAD_OUT"
+LOAD_OUT="$(launchctl print "$SERVICE" 2>&1)" || LOAD_RC=$?
+[ "$LOAD_RC" -eq 0 ] || _load_failed "$LOAD_RC" "launchctl print $SERVICE" "$LOAD_OUT"
 echo "Loaded: $RESOLVED_LABEL"
-
-# Verify the agent appears in launchctl list
-# Capture first: `launchctl list | grep -q` ends on 141 under pipefail (SIGPIPE) after a match.
-LOADED_AGENTS="$(launchctl list)"
-if grep -qF "$RESOLVED_LABEL" <<<"$LOADED_AGENTS"; then
-    echo "OK: agent registered in launchctl"
-else
-    echo "WARNING: agent not found in launchctl list — check $PLIST_DEST" >&2
-    exit 1
-fi

@@ -142,7 +142,7 @@ class TestA2UnregisteredCloneIsRefused:
 
         assert result.returncode == 0, result.stdout + result.stderr
         assert _plist(host, "alpha")["Label"] == f"{LABEL}.alpha"
-        assert "load" in host.log.read_text(encoding="utf-8")
+        assert "bootstrap" in host.log.read_text(encoding="utf-8")
 
 
 def _git(cwd: Path, *args: str) -> None:

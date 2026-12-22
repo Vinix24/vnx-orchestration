@@ -55,6 +55,25 @@ def make_central_engine(engine: Path, real_scripts: Optional[Path] = None) -> Pa
     return engine
 
 
+def modern_verbs(loaded: Path) -> str:
+    """``case`` arms for the verbs of ``reload_plist.sh``; ``loaded`` holds the loaded labels.
+
+    ``STUB_*`` variables in the environment select the failures.
+    """
+    return (
+        '  print-disabled) if [ -n "${STUB_DISABLED+x}" ]; then printf "%b" "$STUB_DISABLED"\n'
+        '    else printf "disabled services = {\\n}\\n"; fi\n'
+        '    exit "${STUB_DISABLED_RC:-0}" ;;\n'
+        f'  bootstrap) [ -z "${{STUB_BOOTSTRAP_RC:-}}" ] || {{ echo "Bootstrap failed: stub" >&2; exit "$STUB_BOOTSTRAP_RC"; }}\n'
+        f'    basename "$3" .plist >> "{loaded}" ;;\n'
+        f'  bootout) [ -z "${{STUB_BOOTOUT_RC:-}}" ] || exit "$STUB_BOOTOUT_RC"\n'
+        f'    grep -qxF "${{2##*/}}" "{loaded}" 2>/dev/null || exit 3\n'
+        f'    [ -n "${{STUB_STUCK:-}}" ] || {{ grep -vxF "${{2##*/}}" "{loaded}" > "{loaded}.new"; mv "{loaded}.new" "{loaded}"; }} ;;\n'
+        f'  print) grep -qxF "${{2##*/}}" "{loaded}" 2>/dev/null || exit 113\n'
+        '    exit "${STUB_PRINT_RC:-0}" ;;\n'
+    )
+
+
 def recording_launchctl(bin_dir: Path, monkeypatch, loaded_labels: Optional[list] = None) -> Path:
     """Put a recording launchctl stub first on PATH; return its call log.
 
@@ -72,6 +91,7 @@ def recording_launchctl(bin_dir: Path, monkeypatch, loaded_labels: Optional[list
         "#!/bin/bash\n"
         f'echo "$*" >> "{log}"\n'
         'case "$1" in\n'
+        f'{modern_verbs(loaded)}'
         f'  load) basename "${{@: -1}}" .plist >> "{loaded}" ;;\n'
         f'  list) while read -r label; do printf -- "-\\t0\\t%s\\n" "$label"; done < "{loaded}" ;;\n'
         "esac\n"

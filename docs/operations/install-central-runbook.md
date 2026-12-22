@@ -307,7 +307,12 @@ Four steps stay operator actions. VNX does not do them for you:
    the interpreter returned by `vnx_python.sh "$VNX_HOME"`, then `python3` on `PATH`.
    The first executable that passes `-c 'import yaml'` runs every reload Python call.
    If none works, reload exits before writing a plist or calling `launchctl`, with
-   one error line naming every rejected candidate and its reason. The shell-only
+   one error line naming every rejected candidate and its reason.
+   `reload_plist.sh` replaces the job with `launchctl bootout` and `launchctl bootstrap`
+   and prints `Loaded:` only when `launchctl print` then finds it. A disabled label (run
+   `launchctl enable gui/<uid>/<label>` first) or an unreadable `print-disabled` stops it
+   before anything is written. When the load fails after the plist was replaced, the script
+   names the plist and does not restore it. The shell-only
    `reload_conversation_analyzer.sh` needs no Python selection.
 4. **The T0 context guard at user level.** `vnx guard install --dry-run` lists the
    Claude accounts and prints the diff per settings file; `vnx guard install` registers
