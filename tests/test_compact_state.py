@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import datetime
+import fcntl
 import gzip
 import json
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,6 +21,7 @@ if str(_SCRIPTS_DIR / "lib") not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR / "lib"))
 
 import compact_state as cs
+import ndjson_hash_chain as nhc
 
 
 # ---------------------------------------------------------------------------
@@ -651,3 +655,104 @@ def _receipts_rotating_report(capsys: pytest.CaptureFixture[str]) -> dict:
     reports = [event for event in events if event.get("code") == "receipts_rotating"]
     assert len(reports) == 1, events
     return reports[0]
+
+
+# ---------------------------------------------------------------------------
+# HC-1 (OI-2977): the size limit is measured before a chained ledger is refused
+# ---------------------------------------------------------------------------
+
+def _chained_ledger(state: Path, lines: int) -> Path:
+    """A ``lines``-line ledger written by the repo's chain writer (marker included)."""
+    live = state / "t0_receipts.ndjson"
+    nhc.append_epoch_marker(live, 1)
+    for seq in range(lines - 1):
+        nhc.append_chained_entry(live, {"seq": seq, "event_type": "task_complete"})
+    return live
+
+
+def _events(stderr: str) -> list[dict]:
+    return [json.loads(raw) for raw in stderr.splitlines() if raw.startswith("{")]
+
+
+def _leftovers(state: Path) -> list[str]:
+    """Archives and staged temp files: nothing of either may exist after a skip or refusal."""
+    return [str(p) for p in state.rglob("*")
+            if p.name.startswith((".tmp", ".t0_receipts")) or p.suffix == ".gz"]
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry"])
+class TestReceiptsChainedLedger:
+    CAP = 5
+
+    def _run(self, tmp_path, monkeypatch, capsys, lines: int, dry_run: bool):
+        monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", self.CAP)
+        live = _chained_ledger(_setup_state(tmp_path), lines)
+        before = live.read_bytes()
+        rc = cs.compact_receipts(live.parent, dry_run=dry_run)
+        assert live.read_bytes() == before
+        assert _leftovers(live.parent) == []
+        return rc, _events(capsys.readouterr().err)
+
+    @pytest.mark.parametrize("lines", [CAP - 1, CAP], ids=["under", "at"])
+    def test_within_cap_is_a_success(self, tmp_path, monkeypatch, capsys, lines, dry_run) -> None:
+        rc, events = self._run(tmp_path, monkeypatch, capsys, lines, dry_run)
+        assert rc == 0
+        assert [(e["code"], e["reason"], e["line_count"]) for e in events] == [
+            ("receipts_skip", "within_cap", lines)]
+
+    def test_one_over_cap_is_refused(self, tmp_path, monkeypatch, capsys, dry_run) -> None:
+        rc, events = self._run(tmp_path, monkeypatch, capsys, self.CAP + 1, dry_run)
+        assert rc == 1
+        assert [e["code"] for e in events] == ["receipts_skip_chained_ledger"]
+
+    def test_refusal_comes_before_the_existing_archive(
+        self, tmp_path, monkeypatch, capsys, dry_run
+    ) -> None:
+        monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", self.CAP)
+        live = _chained_ledger(_setup_state(tmp_path), self.CAP + 1)
+        archive = cs._archive_path(live.parent, "t0_receipts")
+        archive.parent.mkdir()
+        archive.write_bytes(b"earlier")
+        before = live.read_bytes()
+        assert cs.compact_receipts(live.parent, dry_run=dry_run) == 1
+        assert [e["code"] for e in _events(capsys.readouterr().err)] == ["receipts_skip_chained_ledger"]
+        assert (live.read_bytes(), archive.read_bytes()) == (before, b"earlier")
+
+    def test_refusal_check_holds_the_append_lock(self, tmp_path, monkeypatch, capsys, dry_run) -> None:
+        real_refuse, held = cs.refuse_chained_locked, []
+
+        def _probe(path: Path) -> str:
+            with nhc.ledger_lock_path(path).open("a+") as fh:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held.append(True)
+                else:
+                    held.append(False)
+            return real_refuse(path)
+
+        monkeypatch.setattr(cs, "refuse_chained_locked", _probe)
+        rc, _ = self._run(tmp_path, monkeypatch, capsys, self.CAP + 1, dry_run)
+        assert (rc, held) == (1, [True])
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry"])
+@pytest.mark.parametrize("mode", ["receipts", "all"])
+@pytest.mark.parametrize("over", [0, 1], ids=["at_cap", "over_cap"])
+def test_nightly_entry_point_on_a_chained_ledger(tmp_path: Path, over: int, mode: str, dry_run: bool) -> None:
+    """The command the nightly cron runs, on a chained ledger at the shipped limit."""
+    live = _chained_ledger(_setup_state(tmp_path), cs.RECEIPTS_MAX_RECORDS + over)
+    before = live.read_bytes()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("VNX_", "PROJECT_ROOT"))}
+    env.update(VNX_DATA_DIR=str(tmp_path), VNX_DATA_DIR_EXPLICIT="1")
+    cmd = [sys.executable, str(_SCRIPTS_DIR / "compact_state.py"), "--mode", mode]
+    proc = subprocess.run(cmd + (["--dry-run"] if dry_run else []), env=env, capture_output=True, text=True)
+
+    events = _events(proc.stderr)
+    assert proc.returncode == over, proc.stderr
+    assert events[-1]["code"] == "compact_state_done" and events[-1]["exit_code"] == over
+    receipts = [e for e in events if e["code"].startswith("receipts_")]
+    expected = ("receipts_skip_chained_ledger", None) if over else ("receipts_skip", "within_cap")
+    assert [(e["code"], e.get("reason")) for e in receipts] == [expected]
+    assert live.read_bytes() == before
+    assert _leftovers(live.parent) == []
