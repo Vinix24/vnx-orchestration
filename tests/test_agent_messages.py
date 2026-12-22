@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import fcntl
+import importlib
 import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ LIB = Path(__file__).resolve().parent.parent / "scripts" / "lib"
 sys.path.insert(0, str(LIB))
 
 import agent_messages as am  # noqa: E402
+import config_global  # noqa: E402, F401  its import puts scripts/lib first on the path, so it goes before the fakes
 
 NOW = datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc)
 A, B = "alpha/t0", "beta/t0"
@@ -283,3 +286,369 @@ def test_a_confirmation_counts_for_its_message_only(box):
         fold = put(box, seen(mid, "line:3"))[0]
         assert [fold.rings[c] for c in claims] == ["rung"] * done + ["unverified"] * (2 - done)
         assert [fold.messages[m].outcomes_unseen for m in mids] == [()] * done + [("line:3",)] * (2 - done)
+
+
+FAKES = {
+    "agent_message_roles": '''
+import os
+from dataclasses import dataclass
+from pathlib import Path
+import agent_messages as am
+ROOT = Path(__file__).resolve().parent.parent
+@dataclass(frozen=True)
+class Role: role: str; dir: Path; accounts: frozenset; max_class: str
+@dataclass(frozen=True)
+class RoleBook: roles: dict; routes: frozenset
+@dataclass(frozen=True)
+class Session: session: str; harness: str; account: str; pid: int; pid_started: str
+def load_roles():
+    return RoleBook({f"{n}/t0": Role(f"{n}/t0", ROOT / n, frozenset({"vnx"}), "own") for n in ("alpha", "beta", "gamma")}, frozenset())
+def role_for(cwd, book):
+    for role in book.roles.values():
+        if role.dir == Path(cwd).resolve(): return role
+    raise am.Refused("role_unknown")
+def current_session():
+    return Session(os.environ["MSG_SESSION"], "claude_code", "vnx", 1, "x")
+def current_listener(fold, role, session):
+    held = fold.listeners.get(role)
+    if held is None: raise am.Refused("not_listener")
+    if held.session != session.session: raise am.Refused("generation_stale")
+    return held
+def _line(role, action, session, number, run_id=None):
+    return {"message_id": None, "event": "listener", "project_id": role.split("/")[0], "role": role, "action": action, "session": session.session,
+            "harness": "claude_code", "account": "vnx", "pid": 1, "pid_started": "x", "generation": number, "run_id": run_id, "decision": None}
+def listen(directory, *, cwd, run_id, now):
+    role = role_for(cwd, load_roles()).role
+    fold, _ = am.transact(directory, lambda f: [_line(role, "registered", current_session(), f.line_count + 1, run_id)], now=now)
+    return fold.listeners[role], ()
+def release(directory, *, cwd, role, decision, now):
+    role, ids = role_for(cwd, load_roles()).role, []
+    def build(fold):
+        me = current_listener(fold, role, current_session())
+        ids.extend(m.message_id for m in fold.messages.values() if m.to_role == role and m.state in ("taken", "waiting"))
+        gone = [{"message_id": i, "event": "transition", "project_id": role.split("/")[0], "from": fold.messages[i].state, "to": "unknown", "by_role": role,
+                 "session": me.session, "generation": me.generation, "cause": "release", "note": None, "decision": None} for i in ids]
+        return gone + [_line(role, "released", current_session(), fold.line_count + len(gone) + 1)]
+    am.transact(directory, build, now=now)
+    return tuple(ids)
+''',
+    "agent_message_policy": '''
+def effective_class(declared, sender_dir, texts): return declared
+def check_send(message, *, sender, book, sent_last_hour, rate_limit, cross_account):
+    return "rate_limited" if sent_last_hour >= rate_limit else "allow"
+''',
+    "agent_message_read_policy": '''
+def check_read(message, *, reader, book, cross_account): return "allow"
+def scan_secret(fields): return "secret_detected" if any("SECRET" in (v or "") for v in fields.values()) else "allow"
+''',
+    "agent_message_bell": '''
+from pathlib import Path
+def ring(directory, listener, *, timeout_s=10.0):
+    with open(Path(__file__).parent / "rings", "a") as f: f.write(listener.role + "\\n")
+    return "unverified", "none"
+''',
+    "agent_message_sweep": '''
+import agent_messages as am
+def runner_is_fresh(fold, *, now, fresh_s):
+    return fold.last_runner_sweep is not None and 0 <= (now - fold.last_runner_sweep).total_seconds() <= fresh_s
+def sweep(directory, *, runner, now):
+    am.transact(directory, lambda f: [{"message_id": None, "event": "sweep", "project_id": None, "runner": runner, "rung": 0, "reported": 0}], now=now)
+    return {"rung": 0, "reported": 0, "errors": []}
+''',
+}
+
+
+class World:
+    """Three roles in their own directories, the fakes on the path and the switch on."""
+
+    def __init__(self, root: Path, monkeypatch) -> None:
+        self.root, self.patch, self.box = root, monkeypatch, root / "home" / ".vnx-data" / "_messages"
+        self.fakes = root / "fakes"
+        self.fakes.mkdir(parents=True)
+        for name, text in FAKES.items():
+            (self.fakes / f"{name}.py").write_text(text)
+            self.forget(name)
+        for name in ("home", "alpha", "beta", "gamma"):
+            (root / name).mkdir()
+        monkeypatch.syspath_prepend(str(self.fakes))
+        for name in ("DOORBELL", "CROSS_ACCOUNT", "RATE_PER_HOUR", "SWEEP_FRESH_S"):  # the registry defaults count
+            monkeypatch.delenv(f"VNX_MSG_{name}", raising=False)
+        monkeypatch.delenv("VNX_GLOBAL_CONFIG_FILE", raising=False)
+        monkeypatch.setenv("HOME", str(root / "home"))
+        monkeypatch.setenv("VNX_MSG_ENABLED", "1")
+
+    def forget(self, module):
+        """Unload it now, and whatever a test imports under this name when the test ends."""
+        self.patch.setitem(sys.modules, module, None)
+        del sys.modules[module]
+
+    def start(self):
+        put(self.box, {"message_id": None, "event": "sweep", "project_id": None, "runner": "porter", "rung": 0, "reported": 0})
+        for name in ("alpha", "beta"):
+            count = am.read_fold(self.box).line_count
+            put(self.box, listener(f"{name}/t0", f"s-{name}", count + 1))
+        return self
+
+    def at(self, name):
+        self.patch.setenv("MSG_SESSION", f"s-{name}")
+        return self.root / name
+
+    def send(self, ident="k1", who="alpha", now=NOW, **over):
+        args = {"to_role": B, "kind": "request", "data_class": "own", "body": "hello", "ref": None, "reply_to": None, **over}
+        return am.send(self.box, cwd=self.at(who), now=now, **args, **{"idempotency_key": ident})
+
+    def ack(self, mid, who="beta"):
+        return am.ack(self.box, mid, cwd=self.at(who), now=NOW)
+
+    def update(self, mid, state, who="beta", note=None, decision=None):
+        return am.update(self.box, mid, cwd=self.at(who), state=state, note=note, decision=decision, now=NOW)
+
+    def rings(self):
+        path = self.fakes / "rings"
+        return path.read_text().split() if path.exists() else []
+
+    def fake(self, module, text):
+        (self.fakes / f"{module}.py").write_text(text)
+        self.forget(module)
+
+    def events(self):
+        return [json.loads(raw)["event"] for raw in ledger(self.box).splitlines()] if (self.box / am.LEDGER).exists() else []
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return World(tmp_path.resolve(), monkeypatch).start()
+
+
+def refused(code, call):
+    with pytest.raises(am.Refused) as err:
+        call()
+    assert err.value.code == code
+    return err.value
+
+
+def test_a_request_goes_round_and_each_side_gets_its_ring(world):
+    mid = world.send().message_id
+    assert world.ack(mid).state == "taken" and world.rings() == [B]
+    world.update(mid, "done", note="fixed in PR 1")
+    assert world.rings() == [B, A] and am.inbox(world.box, cwd=world.at("beta")) == ()
+    (item,) = am.inbox(world.box, cwd=world.at("alpha"))
+    assert (item["state"], item["history"][-1]["note"]) == ("done", "fixed in PR 1") and "not an instruction" in item["notice"]
+    assert world.ack(mid, "alpha").outcomes_unseen == () and am.inbox(world.box, cwd=world.at("alpha")) == ()
+    assert world.rings() == [B, A] and world.events().count("switch") == 1
+
+
+def test_the_same_key_is_the_same_message_only_with_the_same_content(world):
+    first, before = world.send(), ledger(world.box)
+    assert world.send().message_id == first.message_id and ledger(world.box) == before and world.rings() == [B]
+    refused("idempotency_conflict", lambda: world.send(body="other"))
+    assert world.events()[-1] == "refused" and b"other" not in ledger(world.box)
+
+
+def test_two_acks_at_once_give_one_holder(world):
+    mid, got = world.send().message_id, []
+    cwd = world.at("beta")
+
+    def take():
+        try:
+            got.append(am.ack(world.box, mid, cwd=cwd, now=NOW).state)
+        except am.Refused as exc:
+            got.append(f"{exc.code} {exc.detail}")
+    threads = [threading.Thread(target=take) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(got) == ["already_taken by beta/t0, session s-beta", "taken"]
+
+
+def test_unknown_is_left_only_by_the_sender_with_a_decision(world):
+    mid = world.send().message_id
+    world.ack(mid)
+    put(world.box, moved(mid, "taken", "unknown"))
+    refused("transition_refused", lambda: world.ack(mid))
+    refused("transition_refused", lambda: world.update(mid, "done"))
+    refused("decision_missing", lambda: world.update(mid, "new", "alpha"))
+    refused("field_invalid", lambda: world.update(mid, "new", "alpha", decision="yes"))
+    assert world.update(mid, "new", "alpha", decision="B-20261222-0a1b2c3d").state == "new" and world.rings() == [B, B]
+
+
+CASES = [("agent_message_roles", "roles_unavailable", "send"), ("agent_message_policy", "policy_unavailable", "send"),
+         ("agent_message_read_policy", "policy_unavailable", "send"), ("agent_message_roles", "roles_unavailable", "ack"),
+         ("agent_message_read_policy", "policy_unavailable", "ack"), ("agent_message_sweep", "sweep_stale", "send"),
+         ("agent_message_read_policy", "policy_unavailable", "show"), ("agent_message_roles", "roles_unavailable", "inbox")]
+
+
+@pytest.mark.parametrize("module, code, command", CASES)
+@pytest.mark.parametrize("text", ["raise ImportError('absent')", "def __getattr__(name): return lambda *a, **k: None",
+                                  "def __getattr__(name): return lambda *a, **k: 'yes'",
+                                  "def __getattr__(name): return lambda *a, **k: 1 / 0"])
+def test_an_absent_or_failing_lookup_refuses(world, module, code, command, text):
+    mid = None if module == "agent_message_sweep" else world.send().message_id
+    world.fake(module, text)
+    refused(code, {"send": lambda: world.send("k2"), "ack": lambda: world.ack(mid),
+                   "show": lambda: am.show(world.box, mid, cwd=world.at("beta")),
+                   "inbox": lambda: am.inbox(world.box, cwd=world.at("beta"))}[command])
+    assert world.events().count("sent") == (mid is not None) and "transition" not in world.events()
+
+
+def test_the_real_read_policy_closes_opens_and_scans(world):
+    """MSG-2c and MSG-2d as they are merged: no rule is closed, a row opens, a malformed key is unreadable."""
+    (world.fakes / "agent_message_read_policy.py").unlink()
+    world.forget("agent_message_read_policy")
+    mid = world.send().message_id
+    refused("secret_detected", lambda: world.send("k2", body="sk-" + "a" * 20))
+    refused("provider_closed", lambda: world.ack(mid))
+    assert am.inbox(world.box, cwd=world.at("beta")) == ({"message_id": mid, "from_role": A, "reason": "provider_closed"},)
+    boundary = world.root / "home" / ".vnx" / "content_boundary.json"
+    boundary.parent.mkdir()
+    boundary.write_text(json.dumps({"version": 1, "provider_class_rules": "x"}))
+    refused("boundary_unreadable", lambda: world.ack(mid))
+    boundary.write_text(json.dumps({"version": 1, "provider_class_rules": [
+        {"provider": "claude", "classes": ["own"], "projects": ["alpha"], "decision": "B-20261222-0a1b2c3d"}]}))
+    assert am.show(world.box, mid, cwd=world.at("beta"))["body"] == "hello" and world.ack(mid).state == "taken"
+    assert Path(sys.modules["agent_message_read_policy"].__file__).parent == LIB
+
+
+@pytest.mark.parametrize("answer", ["None", "True", "'Allow'", "'allow '", "['allow']", "'yes'", "1 / 0"])
+def test_only_the_exact_string_allow_allows(world, answer):
+    mid = world.send().message_id
+    changes = [("agent_message_policy", "check_send", lambda: world.send("k2")),
+               ("agent_message_read_policy", "check_read", lambda: world.ack(mid)),
+               ("agent_message_read_policy", "scan_secret", lambda: world.send("k2"))]
+    for module, name, call in changes:
+        world.fake(module, FAKES[module] + f"\ndef {name}(*a, **k): return {answer}\n")
+        refused("policy_unavailable", call)
+        world.fake(module, FAKES[module])
+    assert world.events().count("sent") == 1 and "transition" not in world.events()
+    assert world.ack(mid).state == "taken"
+
+
+def test_role_session_listener_and_policy_are_asked_under_the_ledger_lock(world):
+    """Each lookup answers only while another descriptor cannot get the lock."""
+    guard = (f"\nimport fcntl\ndef guarded(real):\n    def ask(*a, **k):\n        with open({str(world.box / am.LOCK)!r}) as handle:\n"
+             "            try: fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+             "            except BlockingIOError: return real(*a, **k)\n        raise RuntimeError('asked outside the lock')\n"
+             "    return ask\n")
+    for module, names in {"agent_message_roles": ("load_roles", "role_for", "current_session", "current_listener"),
+                          "agent_message_policy": ("check_send",), "agent_message_read_policy": ("check_read",)}.items():
+        world.fake(module, FAKES[module] + guard + "".join(f"{n} = guarded({n})\n" for n in names))
+    mid = world.send().message_id
+    assert world.ack(mid).state == "taken" and world.update(mid, "done").state == "done"
+
+
+def test_the_secret_scan_comes_before_the_classification(world):
+    world.fake("agent_message_policy", "def effective_class(*a): 1 / 0")
+    refused("secret_detected", lambda: world.send(body="a SECRET"))
+    refused("secret_detected", lambda: world.send("SECRET"))
+    refused("secret_detected", lambda: world.send(ref="SECRET"))
+    refused("policy_unavailable", world.send)
+
+
+def test_a_refused_ack_or_update_names_only_a_message_that_exists(world):
+    mid, absent = world.send().message_id, "M-0000000000000000"
+    for call, code, name in ((lambda: world.ack(absent), "message_unknown", None),
+                             (lambda: world.update(absent, "done"), "message_unknown", None),
+                             (lambda: world.update(mid, "done"), "transition_refused", mid)):
+        refused(code, call)
+        line = json.loads(ledger(world.box).splitlines()[-1])
+        assert (line["event"], line["reason"], line["message_id"], line["from_role"]) == ("refused", code, name, B)
+
+
+def test_a_withheld_message_shows_only_id_sender_and_reason_and_cannot_be_taken(world):
+    mid = world.send().message_id
+    world.fake("agent_message_read_policy", "def check_read(*a, **k): return 'provider_closed'")
+    before = ledger(world.box)
+    assert am.inbox(world.box, cwd=world.at("beta")) == ({"message_id": mid, "from_role": A, "reason": "provider_closed"},)
+    refused("provider_closed", lambda: world.ack(mid))
+    refused("provider_closed", lambda: am.show(world.box, mid, cwd=world.at("beta")))
+    assert ledger(world.box) == before
+
+
+def test_a_malformed_boundary_key_is_boundary_unreadable(world):
+    world.fake("content_class", "class BoundaryRuleError(Exception): pass")
+    world.fake("agent_message_policy", "import content_class\ndef effective_class(*a): raise content_class.BoundaryRuleError('x')")
+    refused("boundary_unreadable", world.send)
+
+
+@pytest.mark.parametrize("over, code", [
+    ({"body": "a SECRET"}, "secret_detected"), ({"data_class": "client"}, "class_not_enabled"),
+    ({"data_class": "private"}, "private_refused"), ({"reply_to": "M-0000000000000000"}, "message_unknown"),
+    ({"kind": "order"}, "field_invalid"), ({"who": "gamma"}, "not_listener")])
+def test_a_refused_send_leaves_one_line_without_text(world, over, code):
+    assert "SECRET" not in str(refused(code, lambda: world.send(**over)))
+    line = json.loads(ledger(world.box).splitlines()[-1])
+    assert (line["event"], line["reason"], line["to_role"]) == ("refused", code, B) and b"SECRET" not in ledger(world.box)
+    assert world.rings() == [] and "sent" not in world.events()
+
+
+def test_refusal_details_reply_rate_and_note(world):
+    refused("role_unknown", lambda: am.send(world.box, cwd=world.root, to_role="nobody/t0", kind="info", data_class="own",
+                                            body="", ref=None, reply_to=None, now=NOW, **{"idempotency_key": "k"}))
+    line = json.loads(ledger(world.box).splitlines()[-1])
+    assert (line["from_role"], line["to_role"], line["project_id"]) == (None, None, None)
+    mid = world.send().message_id
+    refused("field_invalid", lambda: world.send("k2", to_role="gamma/t0", reply_to=mid))
+    world.ack(mid)
+    refused("secret_detected", lambda: world.update(mid, "done", note="SECRET"))
+    refused("not_party", lambda: am._check_read(am.read_fold(world.box).messages[mid], am.Listener(
+        **{**vars(am.read_fold(world.box).listeners[A]), "role": "gamma/t0"}), None))
+    world.patch.setenv("VNX_MSG_RATE_PER_HOUR", "1")
+    refused("rate_limited", lambda: world.send("k3"))
+    assert world.send("k3", now=NOW + timedelta(hours=2)).state == "new"
+
+
+@pytest.mark.parametrize("bell, detail", [("raise ImportError('absent')", "command_missing"), ("1 / 0", "command_failed"),
+                                          ("def ring(*a, **k): 1 / 0", "command_failed"),
+                                          ("def ring(*a, **k): return 'rung', 'none'", "command_failed")])
+def test_a_failing_bell_leaves_the_line(world, bell, detail):
+    world.fake("agent_message_bell", bell)
+    assert world.send().state == "new"
+    last = json.loads(ledger(world.box).splitlines()[-1])
+    assert (last["event"], last["outcome"], last["detail"]) == ("ring", "failed", detail)
+
+
+def test_a_ring_that_cannot_be_claimed_does_not_undo_the_send(world):
+    def full(*args, **kwargs):
+        raise am.LedgerUnwritable("", "disk full")
+    world.patch.setattr(am, "claim_ring", full)
+    assert world.send().state == "new" and world.rings() == [] and world.events()[-1] == "sent"
+
+
+def test_no_ring_without_a_listener_with_the_doorbell_off_or_for_info(world):
+    world.send("k1", kind="info")
+    world.patch.setenv("VNX_MSG_DOORBELL", "0")
+    world.send("k2")
+    world.patch.setenv("VNX_MSG_DOORBELL", "1")
+    world.send("k3", to_role="gamma/t0")
+    assert world.rings() == [] and "ring_claimed" not in world.events()
+
+
+def test_an_unwritable_ledger_gives_no_line_and_no_ring(world):
+    before = ledger(world.box)
+    world.patch.setattr(am, "_append", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(am.LedgerUnwritable):
+        world.send()
+    assert ledger(world.box) == before and world.rings() == []
+
+
+def test_the_switch_off_writes_nothing_and_an_old_sweep_blocks_only_the_first_write(world):
+    refused("sweep_stale", lambda: world.send(now=NOW + timedelta(hours=1)))
+    mid = world.send().message_id
+    assert world.send("k2", now=NOW + timedelta(hours=1)).state == "new"
+    assert [e["reason"] for e in am.status(world.box, now=NOW + timedelta(hours=1))["errors"]] == ["sweep_stale"]
+    before = ledger(world.box)
+    world.patch.setenv("VNX_MSG_ENABLED", "0")
+    for call in (lambda: world.send("k3"), lambda: world.ack(mid), lambda: world.update(mid, "done")):
+        assert "VNX_MSG_ENABLED" in str(refused("disabled", call))
+    assert ledger(world.box) == before and len(am.inbox(world.box, cwd=world.at("beta"))) == 2
+    assert am.status(world.box, now=NOW)["errors"] == []
+
+
+@pytest.mark.parametrize("module", ["agent_message_roles", "agent_message_policy", "agent_message_read_policy",
+                                    "agent_message_bell", "agent_message_sweep"])
+def test_the_real_module_has_the_functions_of_the_contract(module):
+    if not (LIB / f"{module}.py").exists():  # of this checkout, not of another one on the path
+        pytest.skip(f"{module} is not merged yet")
+    names = {"agent_message_roles": ("load_roles", "role_for", "current_session", "current_listener", "listen", "release"),
+             "agent_message_policy": ("effective_class", "check_send"), "agent_message_sweep": ("sweep", "runner_is_fresh"),
+             "agent_message_read_policy": ("check_read", "scan_secret"), "agent_message_bell": ("ring",)}[module]
+    assert all(callable(getattr(importlib.import_module(module), name)) for name in names)
