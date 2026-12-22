@@ -26,8 +26,6 @@
 # This file is not part of the selection fingerprint: it never changes what
 # pytest selects, only whether a new skip is accepted.
 
-tests/test_agent_message_policy.py::test_real_exception_rows  # content_class.sender_may_declare_own (MSG-2d) not merged
-tests/test_agent_message_policy.py::test_real_records  # agent_messages (MSG-1) or agent_message_roles (MSG-2a) not merged
 tests/integration/test_codex_streaming.py::TestCodexLiveStreaming::test_all_events_have_tier_1  # codex binary not installed
 tests/integration/test_codex_streaming.py::TestCodexLiveStreaming::test_archive_populated_after_dispatch  # codex binary not installed
 tests/integration/test_codex_streaming.py::TestCodexLiveStreaming::test_execute_returns_done_status  # codex binary not installed
