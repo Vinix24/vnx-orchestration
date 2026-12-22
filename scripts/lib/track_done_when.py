@@ -1,8 +1,4 @@
-"""track_done_when.py — run the declared done-when commands of a track on current main (CG-2).
-
-A ``goal_state`` line ``check: `<command>` [expect: <text>]`` declares one. It runs without a
-shell, with a fresh environment, in a temporary worktree of ``origin/main``. Not a sandbox.
-"""
+"""Run a track's ``check: `<command>` [expect: <text>]`` lines on current main (CG-2). Not a sandbox."""
 
 from __future__ import annotations
 
@@ -26,19 +22,13 @@ TIMEOUT_KEY = "VNX_CLOSEOUT_COMMAND_TIMEOUT"
 _MAX_TIMEOUT = 7200
 _LINE = re.compile(r"^check:\s*`(.*?)`(?:\s+expect:\s*(\S.*?))?\s*$")
 _PROGRAMS = ("python3", "pytest", "git", "gh", "./bin/vnx", "bash")
-_ENV_KEPT = ("PATH", "HOME", "LANG", "TMPDIR",
-             "VNX_DATA_HOME", "VNX_DATA_DIR", "VNX_DATA_DIR_EXPLICIT")
-_TAIL_LINES = 20
+_ENV_KEPT = ("PATH", "HOME", "LANG", "TMPDIR", "VNX_DATA_HOME", "VNX_DATA_DIR", "VNX_DATA_DIR_EXPLICIT")
 
 
 def parse_checks(goal_state: Optional[str]) -> List[Tuple[str, Optional[str], bool]]:
     """``(command, expect, well_formed)`` per line that starts with ``check:``."""
-    found = []
-    for line in (goal_state or "").splitlines():
-        if line.startswith("check:"):
-            m = _LINE.match(line)
-            found.append((m.group(1), m.group(2), True) if m else (line, None, False))
-    return found
+    lines = [line for line in (goal_state or "").splitlines() if line.startswith("check:")]
+    return [(m[1], m[2], True) if (m := _LINE.match(line)) else (line, None, False) for line in lines]
 
 
 def refusal(command: str, worktree: Path) -> Optional[str]:
@@ -62,48 +52,33 @@ def refusal(command: str, worktree: Path) -> Optional[str]:
     return None
 
 
-def _child_env(worktree: Path, project_id: str) -> Dict[str, str]:
-    env = {k: os.environ[k] for k in _ENV_KEPT if k in os.environ}
-    env.update(VNX_HOME=str(worktree), VNX_PROJECT_ID=project_id)
-    return scrub_env(env, DEFAULT_SCRUB_KEY_PATTERNS)
-
-
-def _kill_group(proc: subprocess.Popen) -> None:
-    with contextlib.suppress(ProcessLookupError, PermissionError):  # the group is already gone
-        os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
-
-
-def run_command(command: str, expect: Optional[str], worktree: Path, project_id: str,
-                timeout: float) -> Dict[str, Any]:
+def run_command(command: str, expect: Optional[str], worktree: Path, project_id: str, timeout: float) -> Dict[str, Any]:
     """One finding: status, command, exit code, duration and the masked tail of the output."""
     result: Dict[str, Any] = {"status": "fail", "command": secret_patterns.mask(command),
                               "exit_code": None, "duration_s": 0.0, "output": []}
-    reason = refusal(command, worktree)
-    if reason:
+    if reason := refusal(command, worktree):
         return {**result, "detail": f"refused: {reason}: {result['command']}"}
+    env = {k: os.environ[k] for k in _ENV_KEPT if k in os.environ}
+    env = scrub_env({**env, "VNX_HOME": str(worktree), "VNX_PROJECT_ID": project_id}, DEFAULT_SCRUB_KEY_PATTERNS)
     started = time.monotonic()
     # Files, not pipes: a child that outlives the command cannot keep the read open.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            proc = subprocess.Popen(
-                shlex.split(command), cwd=str(worktree), env=_child_env(worktree, project_id),
-                stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
+            proc = subprocess.Popen(shlex.split(command), cwd=str(worktree), env=env,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
         except OSError as exc:
             return {**result, "detail": f"could not start: {exc}: {result['command']}"}
-        timed_out = False
         try:
-            proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=timeout)
+            timed_out = proc.returncode is None
         finally:
-            _kill_group(proc)
-        out.seek(0)
-        err.seek(0)
-        stdout, stderr = (f.read().decode("utf-8", errors="replace") for f in (out, err))
-    result["duration_s"] = round(time.monotonic() - started, 2)
-    result["exit_code"] = proc.returncode
-    result["output"] = secret_patterns.mask(f"{stdout}\n{stderr}".strip()).splitlines()[-_TAIL_LINES:]
+            with contextlib.suppress(ProcessLookupError, PermissionError):  # the group is already gone
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        stdout, stderr = ((f.seek(0), f.read().decode("utf-8", errors="replace"))[1] for f in (out, err))
+    result.update(duration_s=round(time.monotonic() - started, 2), exit_code=proc.returncode,
+                  output=secret_patterns.mask(f"{stdout}\n{stderr}".strip()).splitlines()[-20:])
     if timed_out:
         why = f"timeout after {timeout:g} s, process group stopped"
     elif proc.returncode != 0:
@@ -115,30 +90,19 @@ def run_command(command: str, expect: Optional[str], worktree: Path, project_id:
     return {**result, "detail": f"{why}: {result['command']}"}
 
 
-def _timeout(project_id: str, state_dir: Path) -> int:
-    value = int(str(config_registry.get_for_project(TIMEOUT_KEY, project_id, state_dir)))
-    if value > _MAX_TIMEOUT:
-        raise ValueError(f"{TIMEOUT_KEY} must be at most {_MAX_TIMEOUT}; got {value}")
-    return value
-
-
 def _finding(status: str, ref: str, detail: str) -> Dict[str, str]:
     return {"status": status, "id": ref, "detail": detail}
 
 
-def _run_in_worktree(checks: list, project_id: str, track_id: str, timeout: int,
-                     repo_root: Path) -> List[Dict[str, Any]]:
-    worktree = gate_worktree.create_gate_worktree(
-        branch="main", gate="closeout", identifier=track_id, project_root=repo_root)
+def _run_in_worktree(checks: list, project_id: str, track_id: str, timeout: int, repo_root: Path) -> List[Dict[str, Any]]:
+    worktree = gate_worktree.create_gate_worktree(branch="main", gate="closeout", identifier=track_id, project_root=repo_root)
     findings: List[Dict[str, Any]] = []
     try:
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(worktree), check=True,
                              capture_output=True, text=True, timeout=30).stdout.strip()
         for number, (command, expect, well_formed) in enumerate(checks, 1):
-            if well_formed:
-                finding = run_command(command, expect, worktree, project_id, timeout)
-            else:
-                finding = _finding("fail", "", f"malformed line: {secret_patterns.mask(command)}")
+            finding = (run_command(command, expect, worktree, project_id, timeout) if well_formed
+                       else _finding("fail", "", f"malformed line: {secret_patterns.mask(command)}"))
             finding.update(id=f"check-{number}", sha=sha)
             finding["detail"] += f" (main {sha[:10]})"
             findings.append(finding)
@@ -156,11 +120,12 @@ def done_when_findings(goal_state: Optional[str], *, run: bool, project_id: str,
     if not checks:
         return [_finding("unmeasured", "-", "the track declares no check: command")]
     if run is not True:
-        return [_finding("unmeasured", f"check-{n}",
-                         f"not run (needs --run-commands): {secret_patterns.mask(command)}")
+        return [_finding("unmeasured", f"check-{n}", f"not run (needs --run-commands): {secret_patterns.mask(command)}")
                 for n, (command, _, _) in enumerate(checks, 1)]
     try:
-        return _run_in_worktree(checks, project_id, track_id, _timeout(project_id, state_dir), repo_root)
-    except (gate_worktree.GateWorktreeError, subprocess.SubprocessError, OSError,
-            ValueError, RuntimeError) as exc:
+        timeout = int(str(config_registry.get_for_project(TIMEOUT_KEY, project_id, state_dir)))
+        if timeout > _MAX_TIMEOUT:
+            raise ValueError(f"{TIMEOUT_KEY} must be at most {_MAX_TIMEOUT}; got {timeout}")
+        return _run_in_worktree(checks, project_id, track_id, timeout, repo_root)
+    except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as exc:  # includes GateWorktreeError
         return [_finding("unmeasured", "-", secret_patterns.mask(f"commands could not be run: {exc}"))]

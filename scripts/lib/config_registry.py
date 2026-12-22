@@ -131,10 +131,9 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_CLOSEOUT_COMMAND_TIMEOUT": _e(
-        "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate",
-        "Seconds one declared check: command of `objective closeout --run-commands` may take "
+        "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
-        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+        subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_DISPATCH_TMP_ROOT": _e(
         "VNX_DISPATCH_TMP_ROOT", "string", "", "dispatch",
         "Root of the per-dispatch TMPDIR (ADR-101). May contain {project}; the dispatch directory is "

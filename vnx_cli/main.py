@@ -744,8 +744,7 @@ def _register_closeout_verb(subs: argparse.Action) -> None:
         "--repo-root", default="", dest="repo_root", metavar="PATH",
         help="git repo root for the gh lookups (default: resolved --project-dir)",
     )
-    p_closeout.add_argument("--run-commands", action="store_true", dest="run_commands",
-                            help="run the declared check: commands on current origin/main")
+    p_closeout.add_argument("--run-commands", action="store_true", dest="run_commands", help="run the declared check: commands on current origin/main")
 
 
 def _register_objective_verbs(subs: argparse.Action) -> None:

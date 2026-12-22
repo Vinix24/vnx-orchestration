@@ -15,14 +15,14 @@ import track_done_when as tdw  # noqa: E402
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,
-                          check=True, capture_output=True, text=True).stdout.strip()
+    command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args]
+    return subprocess.run(command, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
-    monkeypatch.delenv("VNX_WORKTREE_ROOT", raising=False)
-    monkeypatch.delenv(tdw.TIMEOUT_KEY, raising=False)
+    for name in ("VNX_WORKTREE_ROOT", tdw.TIMEOUT_KEY):
+        monkeypatch.delenv(name, raising=False)
     origin, clone = tmp_path / "origin", tmp_path / "clone"
     origin.mkdir()
     _git(origin, "init", "-q", "-b", "main")
@@ -34,8 +34,7 @@ def repo(tmp_path, monkeypatch):
 
 
 def _findings(repo: Path, goal: str, run: bool = True):
-    return tdw.done_when_findings(goal, run=run, project_id="proj-a", track_id="trk",
-                                  state_dir=repo, repo_root=repo)
+    return tdw.done_when_findings(goal, run=run, project_id="proj-a", track_id="trk", state_dir=repo, repo_root=repo)
 
 
 def test_pass_fail_expect_and_malformed_on_origin_main_and_worktree_removed(repo):
@@ -45,18 +44,16 @@ def test_pass_fail_expect_and_malformed_on_origin_main_and_worktree_removed(repo
     assert [f["status"] for f in found] == ["pass", "fail", "fail", "fail"]
     assert found[0]["sha"] == _git(repo, "rev-parse", "origin/main")
     assert found[0]["exit_code"] == 0 and found[0]["output"] == ["all good"]
-    assert _git(repo, "worktree", "list").count("\n") == 0
+    assert len(_git(repo, "worktree", "list").splitlines()) == 1
 
 
 @pytest.mark.parametrize("command", [
-    "git log | git log", "git log > x", "git status; git log", "git status && git log",
-    "git log 2>&1", "git log `id`", "git log $(id)", "rm -rf x", "bash -c 'id'",
-    "bash /etc/profile", "python3 'open", "",
+    "git log | git log", "git log > x", "git status; git log", "git status && git log", "git log 2>&1",
+    "git log `id`", "git log $(id)", "rm -rf x", "bash -c 'id'", "bash /etc/profile", "python3 'open", "",
 ])
 def test_refused_forms(tmp_path, command):
     found = tdw.run_command(command, None, tmp_path, "proj-a", 10)
-    assert found["status"] == "fail" and found["detail"].startswith("refused")
-    assert found["exit_code"] is None
+    assert found["status"] == "fail" and found["detail"].startswith("refused") and found["exit_code"] is None
 
 
 def test_timeout_stops_the_child_process_too(tmp_path):
@@ -71,22 +68,18 @@ def test_timeout_stops_the_child_process_too(tmp_path):
 
 
 def test_environment_has_no_keys_and_output_is_masked(tmp_path, monkeypatch):
-    monkeypatch.setenv("SOME_API_KEY", "leak")
-    monkeypatch.setenv("UNRELATED", "leak")
+    for name in ("SOME_API_KEY", "UNRELATED"):
+        monkeypatch.setenv(name, "leak")
     secret = "sk-" + "a" * 24
-    command = (f"python3 -c \"import os\nprint(os.getenv('SOME_API_KEY'), os.getenv('UNRELATED'), "
-               f"os.getenv('VNX_HOME'))\nprint('{secret}')\"")
+    command = f"python3 -c \"import os\nprint(*map(os.getenv, ['SOME_API_KEY', 'UNRELATED', 'VNX_HOME']))\nprint('{secret}')\""
     found = tdw.run_command(command, None, tmp_path, "proj-a", 10)
     assert found["output"] == [f"None None {tmp_path}", "<secret>"]
     assert secret not in str(found)
 
 
-def test_no_declared_command_is_unmeasured(repo):
+def test_without_a_declared_command_or_the_flag_nothing_starts(repo, tmp_path):
     for goal in (None, "", "prose only"):
         assert [f["status"] for f in _findings(repo, goal)] == ["unmeasured"]
-
-
-def test_without_the_flag_nothing_starts(repo, tmp_path):
     marker = tmp_path / "marker"
     found = _findings(repo, f"check: `python3 -c \"open('{marker}','w')\"`", run=False)
     assert found[0]["status"] == "unmeasured" and "python3" in found[0]["detail"]
@@ -105,6 +98,6 @@ def test_worktree_removed_after_a_raise_and_a_failed_fetch_is_unmeasured(repo, m
         raise OSError("boom")
     monkeypatch.setattr(tdw, "run_command", boom)
     assert _findings(repo, "check: `python3 ok.py`")[0]["status"] == "unmeasured"
-    assert _git(repo, "worktree", "list").count("\n") == 0
+    assert len(_git(repo, "worktree", "list").splitlines()) == 1
     _git(repo, "remote", "set-url", "origin", str(repo / "gone"))
     assert _findings(repo, "check: `python3 ok.py`")[0]["status"] == "unmeasured"

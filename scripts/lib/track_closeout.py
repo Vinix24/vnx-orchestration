@@ -358,9 +358,7 @@ def check_open_items(conn: sqlite3.Connection, state_dir: Path, project_id: str,
 
 
 # 5. done-when commands
-def check_done_when(
-    track: Dict[str, Any], state_dir: Path, project_id: str, repo_root: Optional[Path], run: bool,
-) -> Check:
+def check_done_when(track: Dict[str, Any], state_dir: Path, project_id: str, repo_root: Optional[Path], run: bool) -> Check:
     return _check("done_when", track_done_when.done_when_findings(
         track.get("goal_state"), run=run, project_id=project_id, track_id=str(track["track_id"]),
         state_dir=state_dir, repo_root=repo_root or objective_reconcile._resolve_effective_repo_root()))

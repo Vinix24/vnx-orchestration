@@ -7310,8 +7310,7 @@ def _add_objective_show_sync_drift_parsers(obj_sub, _common) -> None:
     p_closeout.add_argument("track_id")
     p_closeout.add_argument("--repo-root", default="", dest="repo_root", metavar="PATH",
                             help="git repo root for the gh lookups (default: auto-resolved)")
-    p_closeout.add_argument("--run-commands", action="store_true", dest="run_commands",
-                            help="run the declared check: commands on current origin/main")
+    p_closeout.add_argument("--run-commands", action="store_true", dest="run_commands", help="run the declared check: commands on current origin/main")
     p_closeout.set_defaults(func=cmd_objective_closeout)
 
     p_sync = obj_sub.add_parser(

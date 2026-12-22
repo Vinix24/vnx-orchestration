@@ -105,8 +105,7 @@ still open; a repair, docs, a decided removal or a small addition on an existing
      belongs in the track `goal_state`, numbered, one point per deliverable, each provable with a
      command. The build instruction of a dispatch is not the place for it: it lives outside
      horizon and is gone after the session. Declare a command that proves it on its own line,
-     starting with ``check: `<command>` `` (optionally ` expect: <text>`);
-     `vnx objective closeout <track> --run-commands` runs those lines on current main.
+     starting with ``check: `<command>` `` (optionally ` expect: <text>`); `vnx objective closeout <track> --run-commands` runs those lines on current main.
    - **A track closes only when every linked PR is `complete`** (`_delivery_hold` in
      `scripts/lib/track_reconciler.py`, OI-1098; OI-2274). One explicit `partial` holds the
      track. Keep slice PRs on `partial` while the track is open. When the last slice merges,
