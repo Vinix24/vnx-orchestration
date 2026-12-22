@@ -11,6 +11,7 @@ import pytest
 
 LIB = Path(__file__).resolve().parents[1] / "scripts" / "lib"
 LSTART = "Thu Nov 12 10:00:00 2026"
+MEMINFO = "SwapTotal: 5242880 kB\nSwapFree: 5140480 kB\nZswap: 16384 kB\n"
 SWAP = "vm.swapusage: total = 5120.00M  used = 100.00M  free = 5020.00M  (encrypted)\n"
 VM_STAT = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
            "Pages occupied by compressor:                 1024.\n")
@@ -69,7 +70,7 @@ class World:
         self.proc = proc or Proc()
         self.supervisor = sup.Supervisor(
             store, self.logs.append, clock=lambda: self.now, sleep=self.sleep, spawn=self.spawn,
-            ps=self.ps, sample_runner=lambda argv: SWAP if argv[0] == "sysctl" else VM_STAT,
+            ps=self.ps, sample_runner=lambda argv: {"sysctl": SWAP, "vm_stat": VM_STAT, "cat": MEMINFO}[argv[0]],
             getpid=lambda: 77, env=env or {}, interval=15)
 
     def sleep(self, seconds):
