@@ -1,8 +1,7 @@
 """Send policy for agent messages (ADR-115, decision 8): may this message be written at all?
 
 No writes, no configuration reads. ``effective_class`` settles the data class before the ledger lock,
-``check_send`` then answers in the order of the ADR table. Missing, malformed or raising is a refusal.
-"""
+``check_send`` then answers in the order of the ADR table. Missing, malformed or raising is a refusal."""
 
 from __future__ import annotations
 
@@ -107,8 +106,7 @@ def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_l
                rate_limit: int, cross_account: bool) -> str:
     """``"allow"``, or the first reason code that applies.
     ``message["data_class"]`` is the answer of ``effective_class``, never the bare declared class;
-    ``sent_last_hour`` counts the ``sent`` lines already in the ledger for this route.
-    """
+    ``sent_last_hour`` counts the ``sent`` lines already in the ledger for this route."""
     try:
         from_role, to_role, data_class = message["from_role"], message["to_role"], message["data_class"]
         if from_role not in book.roles or to_role not in book.roles:
