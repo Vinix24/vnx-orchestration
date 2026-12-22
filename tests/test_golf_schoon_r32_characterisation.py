@@ -39,7 +39,9 @@ _VALID = (
 
 @pytest.fixture()
 def dirs(tmp_path, monkeypatch):
-    monkeypatch.delenv("VNX_CONTRACT_VALIDATE", raising=False)
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path / "state"))  # no store: the environment decides
+    for var in ("VNX_ENFORCEMENT_PROFILE", "VNX_OVERRIDE_ENFORCEMENT_PROFILE", "VNX_CONTRACT_VALIDATE"):
+        monkeypatch.delenv(var, raising=False)
     data = tmp_path / "data"
     state = tmp_path / "state"
     data.mkdir()
@@ -142,18 +144,27 @@ def test_invalid_worker_report_synthesizes_shadow(dirs, caplog):
     assert order == [("emit", "synthesized"), ("receipt", CONTRACT_INVALID_STATUS, True, None)]
 
 
-def test_enforce_synthesized_stays_synthesized_strict(dirs, monkeypatch):
+def test_enforce_synthesized_stays_synthesized_strict(guard_consistent_data_dir, dirs, monkeypatch):
     data, state = dirs
-    monkeypatch.setenv("VNX_CONTRACT_VALIDATE", " Enforce ")
+    monkeypatch.setenv("VNX_ENFORCEMENT_PROFILE", "enforced")
     out, order = _run(_spec(data, state), raw=GovernRaw(receipt=None, duration_seconds=1.0))
     assert out.contract_status == "synthesized"
     assert out.permission_enforcement == "strict"
     assert order == [("emit", "synthesized"), ("receipt", CONTRACT_INVALID_STATUS, True, None)]
 
 
-def test_enforce_authored_violated_returns_early(dirs, monkeypatch):
+@pytest.mark.parametrize("env, refused", [
+    ({"VNX_ENFORCEMENT_PROFILE": "enforced"}, True),
+    ({"VNX_ENFORCEMENT_PROFILE": "enforcd"}, True),  # an unknown value reads as enforced
+    ({"VNX_ENFORCEMENT_PROFILE": "shadow"}, False),
+    ({}, False),
+    ({"VNX_ENFORCEMENT_PROFILE": "shadow", "VNX_CONTRACT_VALIDATE": "enforce"}, False),  # old variable: no effect
+    ({"VNX_ENFORCEMENT_PROFILE": "enforced", "VNX_OVERRIDE_ENFORCEMENT_PROFILE": "shadow"}, False),
+])
+def test_authored_violation_follows_the_profile(dirs, monkeypatch, caplog, env, refused):
     data, state = dirs
-    monkeypatch.setenv("VNX_CONTRACT_VALIDATE", "enforce")
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
     _write_central(data, _VALID)
     import report_body_contract as rbc
     real = rbc.validate_body
@@ -169,6 +180,12 @@ def test_enforce_authored_violated_returns_early(dirs, monkeypatch):
     with patch.object(rbc, "validate_body", side_effect=flaky):
         out, order = _run(_spec(data, state))
     assert out.contract_status == "violated"
+    assert f"flagging violated ({'enforcing' if refused else 'shadow'})" in caplog.text
+    if not refused:
+        assert out.permission_enforcement == "soft"
+        assert out.report_path == _central(data)
+        assert [step[0] for step in order] == ["emit", "receipt"]
+        return
     assert out.report_path is None
     assert out.permission_enforcement == "strict"
     assert out.error.startswith("contract_violated: missing=")

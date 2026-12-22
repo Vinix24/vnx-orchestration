@@ -94,7 +94,7 @@ def _run_govern(
     **spec_kwargs,
 ):
     """Drive the real govern() and return its outcome (synthesized lane path)."""
-    monkeypatch.delenv("VNX_CONTRACT_VALIDATE", raising=False)
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "shadow")
     for var in _CHAIN_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     for var, value in (env or {}).items():

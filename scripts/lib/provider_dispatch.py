@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 logger = logging.getLogger(__name__)
 
+import enforcement_profile
 from dispatch_identity import (  # single canonical sentinel (dispatch-20260804-190000)
     _IDENTITY_UNRESOLVED,
     normalize_role,
@@ -4204,8 +4205,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _check_constraints(args, provider)
     except FileNotFoundError:
-        if os.environ.get("VNX_CONSTRAINTS_STRICT") == "1":
-            print("provider_dispatch: provider_constraints.yaml not found and VNX_CONSTRAINTS_STRICT=1", file=sys.stderr)
+        if enforcement_profile.enforced():
+            print("provider_dispatch: provider_constraints.yaml not found and the enforcement profile (VNX_ENFORCEMENT_PROFILE) is enforced", file=sys.stderr)
             return 1
         logger.debug("provider_dispatch: provider_constraints.yaml not found - skipping enforcement")
     except Exception as exc:

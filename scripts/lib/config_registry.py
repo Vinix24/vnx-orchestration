@@ -574,11 +574,6 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "JUnit artifact name per attempt (ADR-097 section 2; owner M3b). Empty means test fields "
         "are unknown with junit_not_configured.", scope="project",
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
-    "VNX_CI_GATE_REQUIRED": _e(
-        "VNX_CI_GATE_REQUIRED", "bool", "1", "gate",
-        "Require the CI gate before merge.", approval=True,
-        subsystem="governance-enforcement-stack", status="ACTIVATE",
-        cockpit_canonical=True),
     "VNX_WIRING_GATE_REQUIRED": _e(
         "VNX_WIRING_GATE_REQUIRED", "bool", "0", "gate",
         "Require the wiring gate. Shadow mode (0) is a deliberate decision, not an "
@@ -638,17 +633,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "when it is older than this many whole days (and lsof finds nobody inside). "
         "A value that is not a whole number keeps the tree.",
         approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
-    "VNX_GOVERNANCE_ENFORCED": _e(
-        "VNX_GOVERNANCE_ENFORCED", "bool", "0", "gate",
-        "Governance-enforcement-stack master switch (display metadata only; no read-site "
-        "wired -- measured 23-08, OI-1385: sweep of the repo outside .git/.vnx-data finds "
-        "only the definition below, test files, and docs). read_site_wired=False so this "
-        "entry can never win canonical_flags() for its subsystem no matter where it sits "
-        "in this dict; VNX_CI_GATE_REQUIRED is the real, wired flag for "
-        "governance-enforcement-stack.",
-        approval=True,
-        subsystem="governance-enforcement-stack", status="PARK",
-        read_site_wired=False),
+    # A wired flag, not PR-2 metadata. Kept as the LAST governance-enforcement-stack entry: the
+    # ledger generator takes the last-inserted key, canonical_flags() the marked one, so both agree.
+    "VNX_CI_GATE_REQUIRED": _e(
+        "VNX_CI_GATE_REQUIRED", "bool", "1", "gate",
+        "Require the CI gate before merge.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE",
+        cockpit_canonical=True),
     "VNX_LEARNING_LOOP_ENABLED": _e(
         "VNX_LEARNING_LOOP_ENABLED", "bool", "0", "intelligence",
         "Daily pattern learning / skill refinement / confidence-update loop.",
@@ -908,10 +899,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     # LAST-INSERTED dict order, a separate, older implementation from this
     # module's own ``canonical_flags()`` below (which correctly honors
     # ``cockpit_canonical``, OI-1385). Making the ledger generator delegate too is the real fix,
-    # but it is NOT done here: governance-enforcement-stack already has its own
-    # pre-existing last-inserted-vs-cockpit_canonical mismatch (VNX_GOVERNANCE_ENFORCED
-    # vs VNX_CI_GATE_REQUIRED) that predates this dispatch, and switching the
-    # generator's selection algorithm would silently change that unrelated,
+    # but it was NOT done here: governance-enforcement-stack then had its own
+    # last-inserted-vs-cockpit_canonical mismatch (an unwired flag inserted after
+    # VNX_CI_GATE_REQUIRED) that predated that dispatch, and switching the
+    # generator's selection algorithm would have silently changed that unrelated,
     # already-committed row too. Ordering these three so last-inserted already
     # agrees with cockpit_canonical is the narrow fix that only touches this
     # new row.
@@ -1372,10 +1363,10 @@ def canonical_flags(registry: Optional[Dict[str, ConfigEntry]] = None) -> Dict[s
     """subsystem -> the one CONFIG_REGISTRY key shown as the cockpit row's canonical ``flag``.
 
     OI-1385: selection is EXPLICIT, not "whichever entry CONFIG_REGISTRY happens to iterate
-    last" — that insertion-order rule let a flag with zero production read-sites
-    (VNX_GOVERNANCE_ENFORCED) win over real, wired flags purely by dict placement, and the
-    cockpit showed its static "0" as the entire governance-enforcement-stack's afdwingniveau
-    while the real enforcement source (.vnx/governance_enforcement.yaml) ran mandatory checks.
+    last" — that insertion-order rule let a flag with zero production read-sites win over real,
+    wired flags purely by dict placement, and the cockpit showed its static "0" as the entire
+    governance-enforcement-stack's afdwingniveau while the real enforcement source
+    (.vnx/governance_enforcement.yaml) ran mandatory checks.
 
     Per subsystem:
       - entries with ``read_site_wired=False`` are never eligible (a structural exclusion via

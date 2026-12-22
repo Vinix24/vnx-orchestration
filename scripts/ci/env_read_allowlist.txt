@@ -131,8 +131,6 @@ VNX_CANONICAL_LEASE_ACTIVE Q1 (INV-1): is the runtime-core rollback still suppor
 # Pending decision Q2
 VNX_GEMINI_MAX_PROMPT_BYTES Q2 (INV-1): is Vertex routing a lane an outside user should have
 # Pending decision Q3: shadow to enforced
-VNX_CONSTRAINTS_STRICT Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
-VNX_CONTRACT_VALIDATE Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
 VNX_INJECTION_RECONSTRUCT_STRICT Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
 VNX_MIGRATE_STRICT_FK Q3 (INV-1, V4.3 Q-B): shadow-to-enforced promotion; PR-Q3d reads it through enforcement_profile
 # Pending decision Q4

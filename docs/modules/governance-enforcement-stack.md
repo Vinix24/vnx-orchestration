@@ -26,4 +26,4 @@ Without it a commit or PR could reach the base branch with no traceable origin, 
 
 ## Flag
 
-`VNX_GOVERNANCE_ENFORCED` — the ledger's master flag is display metadata only, with no enforcement read site.
+`VNX_CI_GATE_REQUIRED` — the ledger's flag for this stack: require the CI gate before merge. Whether the shadow-or-strict checks log or refuse follows `VNX_ENFORCEMENT_PROFILE` (`shadow` by default, or `enforced`; [ADR-087](../governance/decisions/ADR-087-een-configuratie-oppervlak.md)).

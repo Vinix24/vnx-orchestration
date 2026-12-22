@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+import enforcement_profile
 from worker_permissions import worker_permission_enforcement_enabled
 
 logger = logging.getLogger(__name__)
@@ -684,8 +685,8 @@ def _govern_frontmatter(
     """The schema-complete frontmatter the govern step stamps on its report.
 
     ``unified_report_v1.json`` requires 14 fields; partial frontmatter raises
-    SchemaViolation under ``VNX_SCHEMA_STRICT=1`` and blocks the atomic write,
-    leaving a stale placeholder on disk.
+    SchemaViolation when the enforcement profile is ``enforced`` and blocks the
+    atomic write, leaving a stale placeholder on disk.
 
     Key ORDER is part of the contract: ``governance_emit.emit_unified_report``
     serialises this dict with ``yaml.dump(..., sort_keys=False)``, so the
@@ -762,9 +763,8 @@ def _govern_impl(spec: GovernSpec, raw: GovernRaw, lane: str) -> GovernedOutcome
 
     dispatch_id = spec.dispatch_id
 
-    # Determine enforcement mode: tmux=shadow, subprocess=enforce (when flag on).
-    contract_validate = os.environ.get("VNX_CONTRACT_VALIDATE", "shadow").strip().lower()
-    enforce = contract_validate == "enforce"
+    # ADR-087: profile shadow logs an invalid body, profile enforced refuses an authored one.
+    enforce = enforcement_profile.enforced()
 
     # -- a. Check for worker-authored report ----------------------------------
     body: Optional[str] = None

@@ -346,7 +346,7 @@ def test_govern_deliberation_panelist_skips_standard_contract_validation(
     """A deliberation-panelist authored body — which by design lacks ## Changes/##
     Verification/## Open Items — must not be flagged 'violated' by the standard
     report-body contract, even in enforce mode."""
-    monkeypatch.setenv("VNX_CONTRACT_VALIDATE", "enforce")
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "enforced")
 
     reports_dir = tmp_data / "unified_reports"
     reports_dir.mkdir(parents=True)
