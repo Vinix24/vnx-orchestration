@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-12-22 (track `agent-messages`, MSG-0, dispatch `dlv-da8949f21191`). Accepted when it merges.
 **Date:** 2026-12-22
-**Decided by:** the design of track `agent-messages`; the operator put the track first on 2026-12-22. Two points wait for the operator: see `Open decisions`.
+**Decided by:** the design of track `agent-messages`; the operator put the track first on 2026-12-22 and decided the two open points and one exception the same day: see `Operator decisions of 22 December 2026`.
 **Cross-refs:** ADR-005 (append-only ledger), ADR-007 (`project_id`), ADR-063 (unknown is never zero), ADR-075 and ADR-090 (account slots), ADR-076 (operator queue), ADR-077 (decision ids), ADR-087 (configuration), ADR-100 (builder sandbox), ADR-104 (codex review seat). ADR-111 to ADR-114 are reserved by other work.
 
 **Deterministic or model.** Everything here is deterministic: a schema, a transition table, a fold, fixed reason codes, a pattern list for secrets. No model decides anything. The one model is the agent that reads a message, and only its `ack` counts as evidence that it did.
@@ -102,16 +102,32 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 | planned rotation with a valid run id | taken over, messages stay `taken` |
 | old process is dead | taken over; `taken` and `waiting` become `unknown` |
 | old listener alive or not provably dead, no run id | `role_held`, with the holder in the message |
-| run id used before, of another role or holder, or not found | `run_id_refused`. A run id counts once |
+| run id used before, of another role, holder or successor, or without a valid `takeover.json` | `run_id_refused`. A run id counts once |
 | `release` by the holder | released; `taken` and `waiting` become `unknown` |
 | `release --role <role> --decision <id>` (a Codex thread that no longer answers) | the same, with the decision id on the line |
 | old session writes after the takeover | `generation_stale` |
 
-`listen` runs in the SessionStart hook; for Codex the start package or the user runs it. `release` runs in SessionEnd, but not when the process lives on (`/clear`). In a planned rotation the new session takes over before the old one ends, so the old `release` is `generation_stale` and frees nothing. A run id is valid when the rotation state of the role's project holds that run and names the current holder's session; a record without that session id is not valid. The hook does nothing in a session that a dispatch lane started, so a builder never takes a role.
+`listen` runs in the SessionStart hook; for Codex the start package or the user runs it. `release` runs in SessionEnd, but not when the process lives on (`/clear`). In a planned rotation the new session takes over before the old one ends, so the old `release` is `generation_stale` and frees nothing. The hook does nothing in a session that a dispatch lane started, so a builder never takes a role.
+
+**The proof of a planned rotation is a file.** Before it opens the new window, the spawner writes `takeover.json` in the run directory of that rotation, atomically:
+
+```json
+{"run_id": "rotation-20261222-150000-4242", "role_dir": "/path/to/project", "from_session": "5b0e6c1a", "to_session": "c41d90aa"}
+```
+
+A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: a release moves the taken messages to `unknown`. Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
 
 **8. Two checks.** The check on send and the check on every read are separate, and the second one does not trust the first.
 
 *On send* the class is settled first. The sender declares it; `content_class.py` classifies the sender's directory and any path in `body`, `ref` and `note`. A client folder gives `client` and a personal folder `private`, and the sender cannot lower that. `own` and `fabric` folders give the declared class. An origin that classifies as `unknown` is `class_unknown`. There is no second list of client folders. **The first version accepts only `public` and `own`**; `client` is refused with `class_not_enabled` and `private` with `private_refused`. The secret scan runs before the write, so a secret reaches neither the ledger nor an error message.
+
+*A sender in a client folder.* The folder of `operating` lies under a client root, so without an exception that role can receive and never send. The operator decided that it may send `own` messages without client data (B-20261222-0b0cc0eb). When `content_class.sender_may_declare_own(directory)` returns exactly `True`, the directory of the sender counts as `own`. The rows stand in the boundary file of decision 9:
+
+```json
+{"own_message_senders": [{"dir": "/path/to/the/role", "decision": "B-20261222-0b0cc0eb"}]}
+```
+
+The match is exact on the resolved directory; a subfolder does not match. The exception covers only the directory of the sender: a client or personal path in `body`, `ref` or `note` still gives that class. An absent function, an exception or any other value means no exception, so the class of the folder stands.
 
 *On every read* (`inbox`, `show`, `ack`) the session that reads now is judged, with the account and harness of its listener line. When the check refuses, only the id, the sender and the reason code appear. The highest class per reader is the lowest of three: the `max_class` of the role, this ceiling, and the operator's rule of decision 9.
 
@@ -124,15 +140,15 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 
 `status` and everything sent to the operator hold no message text: only id, roles, kind, state and age. `inbox` shows the sender and class and marks the text as data from another agent. Routes: every `t0` role to `operating/t0` and back; any other route stands in the roles file.
 
-**9. Which provider may read which class is configuration.** It lives in `~/.vnx/content_boundary.json`, per provider, per class and per project, and `content_class.py` and `vnx msg` read the same rule:
+**9. Which provider may read which class is configuration.** It lives in `~/.vnx/content_boundary.json`, per provider, per class and per project. `content_class.py` is its only reader, and `vnx msg` asks that module:
 
 ```json
 {"provider_class_rules": [{"provider": "claude", "classes": ["public", "own"], "projects": ["vnx-dev"], "decision": "B-20261222-0a1b2c3d"}]}
 ```
 
-- `provider` is `claude`, `codex` or `deepseek`; `projects` names the `project_id` of the message. There is no wildcard.
-- **A missing rule means closed**, for every provider, Claude included. A missing or unreadable file, an unknown provider or class, or a malformed row closes everything (`boundary_unreadable`).
-- Only the operator widens it. Each change first gets a line in `~/.vnx/content_boundary_audit.ndjson` (`ts`, `actor`, `old`, `new`, `decision`) and then replaces the file atomically. The builds of that writer and reader are separate; until they land, no message text is shown to anyone and no message can be taken.
+- `provider` is `claude`, `codex` or `deepseek`; `projects` names the `project_id` of the message. There is no wildcard. These rows cover messages only and permit no other use of a provider.
+- **A missing rule means closed**, for every provider, Claude included. A missing or unreadable file, an unknown provider or class, or a malformed row of this key closes everything (`boundary_unreadable`).
+- Only the operator widens it. Each change first gets a line in `~/.vnx/content_boundary_audit.ndjson` (`ts`, `actor`, `old`, `new`, `decision`) and then replaces the file atomically. The same holds for `own_message_senders`. MSG-2d builds the reader; the writer is a separate build outside this contract. Until the reader is merged and the rows are in the file, no message text is shown to anyone and no message can be taken.
 
 **10. The doorbell.** Only `request` and `blocker` ring. The text is fixed: `Post for <role>: run "vnx msg inbox"`.
 
@@ -159,15 +175,28 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 
 The runner is the porter of the session manager, every 5 minutes. A temporary timer instead is a hard stop that the operator decides.
 
-## Open decisions
+## Operator decisions of 22 December 2026
 
-The operator has decided neither point. Until he answers, the strictest stand holds.
+**(a) One box for both accounts** (B-20261222-116c05ce). Client content goes into it only as a reference, never as text.
 
-**(a) One ledger for both accounts, or one per account.** Default: **messages do not cross accounts.** There is one file, but with `VNX_MSG_CROSS_ACCOUNT` off (scope `global`, needs approval) a send to a role that may run on another account than the sender's, and a read by another account than the sender's, is `account_crosses`. That behaves like one ledger per account. Two files would add no protection, because both accounts are the same macOS user.
+- `VNX_MSG_CROSS_ACCOUNT` (scope `global`, needs approval) keeps its default 0 in the code, because another installation has not decided this. On the operator's machine it goes to 1 when messages are turned on.
+- While it is 0, a send to a role that may run on another account than the sender's, and a read by another account than the sender's, is `account_crosses`. `client_crosses_account` applies whatever the key says.
+- Two files would add no protection, because both accounts are the same macOS user.
 
-**(b) Which data class may go to OpenAI and DeepSeek.** Default: **none.** No rule of decision 9 exists for `codex` or `deepseek`, so their sessions see only id, sender and reason code. The ceilings of decision 8 are the most this design can use, not a permission.
+**(b) Messages: Claude and Codex may read `public` and `own`; DeepSeek reads nothing** (B-20261222-9b71eea2). This becomes rows of `provider_class_rules` for `claude` and `codex`, and no row for `deepseek`. The ceiling table of decision 8 stays a ceiling and permits nothing by itself: a DeepSeek session sees only id, sender and reason code.
 
-This differs from today's code. `scripts/lib/content_class.py` already knows which folders hold client and personal content, and it lets restricted content go to Claude, codex and local models. So the dispatch door may send client content to codex, while `vnx msg` shows a Codex session nothing. **One answer must cover both**: it becomes rules in `content_boundary.json`, and the dispatch door and `vnx msg` follow the same rows.
+**(c) All other use of a provider** (B-20261222-116c05ce, B-20261222-73d93b13):
+
+| Content | Codex | DeepSeek |
+|---|---|---|
+| personal | never | never |
+| client projects | closed, except one project that the operator named in his own file | closed, with the same exception |
+| his own products, content and strategy | allowed | closed |
+| his own code, and public text | allowed | allowed |
+
+The rules stand in one file, the boundary file of decision 9. A missing rule is closed, and only the operator widens.
+
+**(c) is decided and not enforced at the dispatch door.** The door does not read `content_class.py` today, and that module still names codex as allowed for client and personal content. The enforcement is a separate build, not part of this contract. It needs rules of its own beside `provider_class_rules`, because (b) and (c) differ: DeepSeek may work on his own code and may read no message.
 
 ## What this does not do
 
@@ -178,16 +207,19 @@ This differs from today's code. `scripts/lib/content_class.py` already knows whi
 
 ## Build contract
 
-Six builds start at the same time from this section. Each owns one module; no two edit the same file.
+Nine builds work from this section. Each owns its own files; no two edit the same file.
 
 | Build | Module | Also owns |
 |---|---|---|
-| MSG-1 | `scripts/lib/agent_messages.py` | `bin/vnx`, `scripts/lib/vnx_mode.py`, `scripts/msg_cli.py` with every subcommand, all `VNX_MSG_*` rows in `scripts/lib/config_registry.py`, `docs/EXIT_CODES.md` |
+| MSG-1 | `scripts/lib/agent_messages.py` | `bin/vnx`, `scripts/lib/vnx_mode.py`, `scripts/msg_cli.py` with every subcommand, `docs/EXIT_CODES.md` |
 | MSG-2a | `scripts/lib/agent_message_roles.py` | - |
 | MSG-2b | `scripts/lib/agent_message_policy.py` | - |
 | MSG-2c | `scripts/lib/agent_message_read_policy.py` | - |
+| MSG-2d | `scripts/lib/content_class.py`: `provider_may_read` and `sender_may_declare_own` | no other module of this track |
+| MSG-2e | `scripts/t0_rotate_spawn.sh`: the writer of `takeover.json` | - |
 | MSG-3 | `scripts/lib/agent_message_bell.py` | the three hooks and their settings, the line in the T0 role. Session start may cost at most 200 ms more, measured before and after |
 | MSG-3b | `scripts/lib/agent_message_sweep.py` | the `msg:` ref in `scripts/lib/operator_queue_ask.py` |
+| MSG-K | `scripts/lib/config_registry.py`: all `VNX_MSG_*` rows | - |
 
 ### Ledger lines
 
@@ -237,7 +269,7 @@ The three `client_*` codes are reserved until the policy modules cover `client`.
 
 ### Settings
 
-All in `config_registry.py`, scope `global`: `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` 0, `VNX_MSG_DOORBELL` 1, `VNX_MSG_CROSS_ACCOUNT` 0, `VNX_MSG_RATE_PER_HOUR` 20 (`sent` lines per route), `VNX_MSG_RING_AFTER_S` 120, `VNX_MSG_RING_RETRIES` 2, `VNX_MSG_STALE_H` 24, `VNX_MSG_SWEEP_FRESH_S` 900. `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` and `VNX_MSG_CROSS_ACCOUNT` need approval. The registry leaves paths out as a rule; the two paths here are a named exception, so that one machine has one value. A value that does not parse is `config_invalid`.
+All in `config_registry.py`, scope `global`, added by MSG-K and only read by the other builds: `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` 0, `VNX_MSG_DOORBELL` 1, `VNX_MSG_CROSS_ACCOUNT` 0, `VNX_MSG_RATE_PER_HOUR` 20 (`sent` lines per route), `VNX_MSG_RING_AFTER_S` 120, `VNX_MSG_RING_RETRIES` 2, `VNX_MSG_STALE_H` 24, `VNX_MSG_SWEEP_FRESH_S` 900. `VNX_MSG_DIR`, `VNX_MSG_ROLES_FILE`, `VNX_MSG_ENABLED` and `VNX_MSG_CROSS_ACCOUNT` need approval. The registry leaves paths out as a rule; the two paths here are a named exception, so that one machine has one value. A value that does not parse is `config_invalid`.
 
 ### Functions
 
@@ -272,11 +304,15 @@ def current_listener(fold: Fold, role: str, session: Session) -> Listener  # Ref
 def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) -> tuple[Listener, tuple[str, ...]]  # and the ids that became unknown
 def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Optional[str], now: datetime) -> tuple[str, ...]  # those ids
 # agent_message_policy.py (MSG-2b)
-def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> str  # a data class, "class_unknown" or "boundary_unreadable"
+def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> str  # a data class, "class_unknown" or "boundary_unreadable"; sender_dir counts as own when sender_may_declare_own(sender_dir) is True
 def check_send(message: Mapping, *, sender: Listener, book: RoleBook, sent_last_hour: int, rate_limit: int, cross_account: bool) -> str
 # agent_message_read_policy.py (MSG-2c)
 def check_read(message: Message, *, reader: Listener, book: RoleBook, cross_account: bool) -> str
 def scan_secret(fields: Mapping[str, Optional[str]]) -> str    # "allow" or "secret_detected", with secret_patterns.find
+# content_class.py (MSG-2d)
+class BoundaryRuleError(Exception): ...                  # a malformed key in the boundary file
+def provider_may_read(provider: str, data_class: str, project_id: str) -> bool  # provider_class_rules
+def sender_may_declare_own(directory: Path) -> bool      # own_message_senders
 # agent_message_bell.py (MSG-3)
 def ring(directory: Path, listener: Listener, *, timeout_s: float = 10.0) -> tuple[str, str]  # (outcome, detail); never "rung", never raises
 # agent_message_sweep.py (MSG-3b)
@@ -287,15 +323,17 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 - **`transact` is the only writer.** It takes the exclusive lock (waits at most 10 s), folds, calls `build(fold)`, validates every returned line against this contract, appends them with one `O_APPEND` write and fsyncs. `build` returns lines without `schema`, `event_id` and `ts`; `transact` adds those. A `Refused` from `build` passes through with nothing written; the caller then writes its `refused` line in a second `transact`. `build` never calls the ledger, because the lock is not re-entrant. It raises `LedgerUnwritable` or `LedgerUnreadable`.
 - `fold.line_count` includes a torn last line, so a `listener` line at position `i` of the returned list has generation `line_count + i + 1`. The transitions to `unknown` come before the `listener` line. `last_line` holds the last readable listener per role, also when `listeners` no longer has it; `listen` compares with that one, so a lost holder does not free its messages.
 - `send`, `ack` and `update` resolve role, session, listener and policy inside `build`, so the check and the write share one lock. `effective_class` runs before the lock, and any answer of it that is not a data class is the refusal; `scan_secret` covers `body`, `ref`, `idempotency_key` and `note` before anything else is done with them.
-- **An absent or failing lookup refuses, never allows.** The core allows only on the exact string `"allow"`. An import error, an exception other than `Refused`, `None` or a string outside the reason codes is `roles_unavailable`, `listener_unavailable` or `policy_unavailable`. The same holds for `runner_is_fresh`: anything but `True` is `sweep_stale`.
+- **An absent or failing lookup refuses, never allows.** The core allows only on the exact string `"allow"`. An import error, an exception other than `Refused` and `BoundaryRuleError`, `None` or a string outside the reason codes is `roles_unavailable`, `listener_unavailable` or `policy_unavailable`. The same holds for `runner_is_fresh`: anything but `True` is `sweep_stale`.
 - An absent `ring` or one that fails never undoes a send: the message stands, the attempt is `failed`, and the exit code is 0. `msg_cli.py` rings for the ids that `listen` and `release` return.
-- `agent_messages.py` imports the other five only inside functions. They import only names of this contract from it and test against a stand-in with these signatures until MSG-1 is merged.
-- `check_read` asks `content_class.provider_may_read(provider: str, data_class: str, project_id: str) -> bool`, which the separate build of decision 9 adds. Absent, or anything but `True`, is `provider_closed`; an exception is `boundary_unreadable`.
+- `agent_messages.py` imports the other five `agent_message_*` modules and `content_class.py` only inside functions. Those five import only names of this contract from it and test against a stand-in with these signatures until MSG-1 is merged.
+- `check_read` asks `content_class.provider_may_read`. Absent, or anything but `True`, is `provider_closed`; an exception is `boundary_unreadable`. A malformed key raises `BoundaryRuleError`; when one reaches the core, the core maps it to `boundary_unreadable`, not to `policy_unavailable`. `effective_class` catches every exception of `sender_may_declare_own` itself: that means no exception for the sender, as decision 8 says.
 - For `current_session`, a Claude Code process with a redirected model endpoint is `deepseek_harness` only when that is positively known, else `unknown`. How a Codex shell learns its own thread id was not measured: MSG-2a measures it first, and until then a Codex session is `session_unknown`.
 
 ## Consequences
 
-- With the defaults, a message can be sent between roles on one account, but it can be read and taken only after the rule reader is built and the operator adds a rule for Claude.
+- With the defaults, a message can be sent between roles on one account, but it can be read and taken only after MSG-2d is merged and the rows of operator decision (b) are in the boundary file. Messages between the accounts also need `VNX_MSG_CROSS_ACCOUNT` 1.
+- Until the row for `operating` is in `own_message_senders`, that role can receive and not send.
+- Until MSG-2e is merged, every `listen` with a run id is `run_id_refused`, so a planned rotation does not carry the role over, and the `release` of the old session moves its taken messages to `unknown`.
 - A changed `asyncRewake` or `codex queue` costs only the bell; the sweep reports the missing `ack`.
 - One damaged line can move several messages to `unknown` and make sessions listen again. That is accepted: the other direction executes work twice.
 - `VNX_MSG_RATE_PER_HOUR` stops two agents that keep each other busy.
