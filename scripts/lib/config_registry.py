@@ -263,11 +263,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_ACCOUNT_DIRS", "string", "[]", "dispatch",
         "Claude account directories as a JSON list (ADR-090). The reader validates the content.",
         scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
-    # agent-messages MSG-K (ADR-115, Settings): keys only, the readers follow in later PRs.
+    # agent-messages MSG-K (ADR-115, Settings). ENABLED, DIR and ROLES_FILE are read by agent_message_roles.py
+    # and agent_messages.py; the other seven rows change with the PR that reads them.
     "VNX_MSG_ENABLED": _e(
         "VNX_MSG_ENABLED", "bool", "0", "dispatch",
         "Agent messages (`vnx msg`) on or off.",
-        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_MSG_DOORBELL": _e(
         "VNX_MSG_DOORBELL", "bool", "1", "dispatch",
         "Off stops only the bell; does nothing while VNX_MSG_ENABLED is off.",
@@ -279,11 +280,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_MSG_DIR": _e(
         "VNX_MSG_DIR", "string", "", "dispatch",
         "Directory of the message ledger; empty means ~/.vnx-data/_messages.",
-        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_MSG_ROLES_FILE": _e(
         "VNX_MSG_ROLES_FILE", "string", "", "dispatch",
         "Path of the roles file; empty means one t0 role per registered project.",
-        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_MSG_RING_AFTER_S": _e(
         "VNX_MSG_RING_AFTER_S", "integer", "120", "dispatch",
         "Seconds without an acknowledgement before the next ring.",
