@@ -69,8 +69,7 @@ require a matching event schema definition.
 5. Write tests that run migrations against a clean in-memory SQLite DB
 6. Run `pytest` to validate before committing
 7. Commit with conventional commit format
-8. Push to the branch
-9. Write a completion report to `$VNX_DATA_DIR/unified_reports/<dispatch_id>.md`
+8. Write a completion report to `$VNX_DATA_DIR/unified_reports/<dispatch_id>.md`
 
 ## Rules
 

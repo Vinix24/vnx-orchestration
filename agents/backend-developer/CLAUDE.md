@@ -15,7 +15,7 @@ describes the worker's role and report obligations.
 ## Output
 
 - Working code that satisfies the instruction, with tests added or updated and passing.
-- A branch named `dispatch/<dispatch-id>`, pushed to origin — never commit directly to `main`.
+- Commits on the dispatch branch `dispatch/<dispatch-id>`, which the lane pushes — never commit directly to `main`.
 - A completion report at `$VNX_DATA_DIR/unified_reports/<dispatch-id>.md` with the exact
   headings `## Summary`, `## Changes`, `## Verification`, `## Open Items`, and the `Dispatch-ID`.
 
