@@ -127,7 +127,7 @@ A run id is valid only when that file exists, `run_id` is the run asked for, `ro
 {"own_message_senders": [{"dir": "/path/to/the/role", "decision": "B-20261222-0b0cc0eb"}]}
 ```
 
-The match is exact on the resolved directory; a subfolder does not match. The exception covers only the directory of the sender: a client or personal path in `body`, `ref` or `note` still gives that class. An absent function, an exception or any other value means no exception, so the class of the folder stands.
+The match is exact on the resolved directory; a subfolder does not match. The exception covers only the directory of the sender: a client or personal path in `body`, `ref` or `note` still gives that class. A relative word below that directory counts as a path, whether or not the file exists, when its first component exists there or when it ends in a file suffix such as `.md`; any other relative word (`origin/main`, `1.13.0`) is prose, and a file elsewhere is named by its absolute path. An absent function, an exception or any other value means no exception, so the class of the folder stands.
 
 *On every read* (`inbox`, `show`, `ack`) the session that reads now is judged, with the account and harness of its listener line. When the check refuses, only the id, the sender and the reason code appear. The highest class per reader is the lowest of three: the `max_class` of the role, this ceiling, and the operator's rule of decision 9.
 

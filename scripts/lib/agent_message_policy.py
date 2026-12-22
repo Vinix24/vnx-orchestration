@@ -1,8 +1,7 @@
 """Send policy for agent messages (ADR-115, decision 8): may this message be written at all?
 
-Two decisions, no writes and no configuration reads. ``effective_class`` settles the data class
-before the ledger lock. ``check_send`` answers in the order of the ADR table; the core writes the
-``refused`` line from that code. Whatever is missing, malformed or raises is a refusal.
+No writes, no configuration reads. ``effective_class`` settles the data class before the ledger lock,
+``check_send`` then answers in the order of the ADR table. Missing, malformed or raising is a refusal.
 """
 
 from __future__ import annotations
@@ -17,14 +16,14 @@ if TYPE_CHECKING:
     from agent_messages import Listener
 
 _CLASS_RANK = {"public": 0, "own": 1, "client": 2, "private": 3}
-_CLASS_REFUSAL = {"boundary_unreadable": "boundary_unreadable", "private": "private_refused",
-                  "client": "class_not_enabled"}
+_REFUSAL = {"boundary_unreadable": "boundary_unreadable", "private": "private_refused", "client": "class_not_enabled"}
 _ACCOUNTS = frozenset({"vnx", "sm"})
 _HARNESSES = frozenset({"claude_code", "codex", "deepseek_harness"})
 _HOME_VAR = re.compile(r"\$(?:HOME\b|\{HOME\})")
 _URL = re.compile(r"https?://(?=[^/])[^\s'\"`<>()\[\]{},;|]*", re.IGNORECASE)
 _DELIMITERS = re.compile(r"[\s'\"`<>()\[\]{},;|=:]+")
 _SENTENCE_END = re.compile(r"[!?]+$|(?<![./])\.$")
+_FILE_SUFFIX = re.compile(r"\.[A-Za-z][A-Za-z0-9]{1,7}(?:#.*|[\W_]*)$")  # "plan.md", "plan.md#goal", never "1.13.0"
 
 
 def _paths_in(text: str) -> Set[str]:
@@ -44,6 +43,18 @@ def _may_declare_own(content_class: Any, sender_dir: Path) -> bool:
         return False
 
 
+def _names_a_path(base: str, word: str) -> bool:
+    """False for prose such as "origin/main": no file suffix, and nothing in ``base`` that it starts with."""
+    relative = os.path.normpath(word)
+    if _FILE_SUFFIX.search(os.path.basename(relative)):
+        return True
+    try:  # the first component exists whenever the whole target does; lexists() would hide a PermissionError
+        os.lstat(os.path.join(base, relative.partition("/")[0]))
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _classes(content_class: Any, boundary: Any, sender_dir: Path, texts: Sequence[str]) -> Set[str]:
     """The class of the sender's directory and of every path the texts name, as content_class calls them."""
     folder = content_class.classify_path(sender_dir, boundary).cls
@@ -58,17 +69,14 @@ def _classes(content_class: Any, boundary: Any, sender_dir: Path, texts: Sequenc
             expanded = os.path.expanduser(word)
             target = os.path.realpath(os.path.join(base, expanded))
             cls = content_class.classify_path(target, boundary).cls
-            # An excepted sender may write "origin/main", though it resolves below its own client folder.
             if not (excepted and cls == folder and not os.path.isabs(expanded)
-                    and target.startswith(base + os.sep) and not os.path.lexists(target)):
+                    and target.startswith(base + os.sep) and not _names_a_path(base, expanded)):
                 classes.add(cls)
     return classes
 
 
 def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> str:
-    """The class this message really has, or ``class_unknown`` / ``boundary_unreadable``.
-    ``texts`` are ``body``, ``ref`` and ``note`` (``None``: absent). The sender cannot lower its class.
-    """
+    """The real class of a message with these ``body``, ``ref`` and ``note`` (``None``: absent), or a refusal."""
     try:
         import content_class
         boundary = content_class.load_boundary()
@@ -98,9 +106,8 @@ def _route_allowed(from_role: str, to_role: str, book: "RoleBook") -> bool:
 def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_last_hour: int,
                rate_limit: int, cross_account: bool) -> str:
     """``"allow"``, or the first reason code that applies.
-    ``message["data_class"]`` is the answer of ``effective_class``, never the bare declared class.
+    ``message["data_class"]`` is the answer of ``effective_class``, never the bare declared class;
     ``sent_last_hour`` counts the ``sent`` lines already in the ledger for this route.
-    The ``client_*`` codes are reserved: ``class_not_enabled`` comes before them.
     """
     try:
         from_role, to_role, data_class = message["from_role"], message["to_role"], message["data_class"]
@@ -111,7 +118,7 @@ def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_l
         if not _route_allowed(from_role, to_role, book):
             return "route_denied"
         if data_class not in ("public", "own"):
-            return _CLASS_REFUSAL.get(data_class, "class_unknown")
+            return _REFUSAL.get(data_class, "class_unknown")
         receiver = book.roles[to_role]
         accounts = set(receiver.accounts)
         if not accounts or (accounts != {sender.account} and cross_account is not True):
