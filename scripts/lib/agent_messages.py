@@ -307,13 +307,14 @@ class _Folder:
         elif event == "transition":
             _check_transition(message, line)
             if line["cause"] == "ack":
-                self.confirmed.add(message.state_about)
+                self.confirmed.add((mid, message.state_about))
             self._arrive(message, line["to"], line["event_id"])
             self.history.setdefault(mid, []).append(line)
         elif event == "outcome_seen":
             if message is None or message.from_role not in (None, line["by_role"]):
                 raise Refused("field_invalid", "outcome_seen: by_role is not the sender")
-            self.confirmed.add(line["about"])
+            if line["about"] in message.outcomes_unseen:  # any other about confirms no ring
+                self.confirmed.add((mid, line["about"]))
             self.messages[mid] = replace(message, outcomes_unseen=tuple(
                 a for a in message.outcomes_unseen if a != line["about"]))
         elif event == "listener":
@@ -346,8 +347,8 @@ class _Folder:
             self.on = line["state"] == "on"
 
     def snapshot(self) -> Fold:
-        about = {claim: key[1] for key, claim in self.claims.items()}
-        rings = {claim: "rung" if outcome == "unverified" and about.get(claim) in self.confirmed else outcome
+        heard = {claim: key[:2] for key, claim in self.claims.items()}
+        rings = {claim: "rung" if outcome == "unverified" and heard.get(claim) in self.confirmed else outcome
                  for claim, outcome in self.rings.items()}
         views = [MappingProxyType(dict(m)) for m in (self.messages, self.listeners, self.last_line)]
         return Fold(*views, frozenset(self.run_ids), MappingProxyType(dict(self.claims)), MappingProxyType(rings),

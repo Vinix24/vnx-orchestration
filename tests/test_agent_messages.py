@@ -58,6 +58,17 @@ def in_state(directory, state, **over):
     return first["message_id"]
 
 
+def ring(directory, mid, about, role):
+    claim = am.claim_ring(directory, mid, about, 1, role, now=NOW)
+    am.record_ring(directory, mid, claim, "unverified", "none", now=NOW)
+    return claim
+
+
+def seen(mid, about):
+    return {"message_id": mid, "event": "outcome_seen", "project_id": "alpha", "about": about, "by_role": A,
+            "session": "sa", "generation": 1}
+
+
 def ledger(directory):
     return (directory / am.LEDGER).read_bytes()
 
@@ -111,13 +122,7 @@ def test_an_invalid_line_is_never_written(box, over):
     assert err.value.code == "field_invalid" and not (box / am.LEDGER).exists()
 
 
-def test_body_of_exactly_4_kb_and_the_worst_escaping_fit(box):
-    put(box, sent(body="é" * 2048), sent("k2", body="\x01" * 4096, ref="\x01" * 512))
-    fold = am.read_fold(box)
-    assert fold.line_count == 2 and not fold.damaged
-
-
-def test_modes_key_order_and_event_header(box):
+def test_modes_key_order_event_header_and_the_largest_bodies(box):
     old = os.umask(0)
     try:
         _, lines = put(box, sent())
@@ -127,6 +132,9 @@ def test_modes_key_order_and_event_header(box):
     raw = ledger(box).decode()
     assert raw.startswith('{"message_id":"M-') and list(json.loads(raw))[:5] == [
         "message_id", "event", "schema", "event_id", "ts"] and json.loads(raw) == lines[0]
+    put(box, sent("k2", body="é" * 2048), sent("k3", body="\x01" * 4096, ref="\x01" * 512))  # 4 KB, worst escaping
+    fold = am.read_fold(box)
+    assert fold.line_count == 3 and not fold.damaged
 
 
 def tear(directory, text):
@@ -194,9 +202,16 @@ def test_short_writes_are_continued_and_a_failed_write_is_no_success(box, monkey
         put(box, sent("k2"))
 
 
-def test_unreadable_is_never_empty(box, tmp_path, monkeypatch):
+def test_unreadable_is_never_empty_and_a_held_lock_is_unwritable(box, tmp_path, monkeypatch):
     assert am.read_fold(box) == am.Fold() and not box.exists()
     put(box, sent())
+    monkeypatch.setattr(am, "LOCK_WAIT_S", 0.1)
+    with open(box / am.LOCK) as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        with pytest.raises(am.LedgerUnwritable):
+            put(box, sent("k2"))
+        with pytest.raises(am.LedgerUnreadable):
+            am.read_fold(box)
     (box / am.LEDGER).rename(tmp_path / "elsewhere")
     (box / am.LEDGER).symlink_to(tmp_path / "elsewhere")
     for call in (lambda: am.read_fold(box), lambda: put(box, sent("k2"))):
@@ -206,17 +221,6 @@ def test_unreadable_is_never_empty(box, tmp_path, monkeypatch):
     (box / am.LEDGER).mkdir()
     with pytest.raises(am.LedgerUnreadable):
         am.read_fold(box)
-
-
-def test_a_lock_that_stays_held_is_unwritable(box, monkeypatch):
-    put(box, sent())
-    monkeypatch.setattr(am, "LOCK_WAIT_S", 0.1)
-    with open(box / am.LOCK) as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        with pytest.raises(am.LedgerUnwritable):
-            put(box, sent("k2"))
-        with pytest.raises(am.LedgerUnreadable):
-            am.read_fold(box)
 
 
 def test_twenty_processes_give_twenty_whole_lines(box):
@@ -235,8 +239,13 @@ def test_a_ring_is_claimed_once_and_rung_only_after_an_ack(box):
     claims = [am.claim_ring(box, mid, about, 1, B, now=NOW) for _ in range(2)]
     assert claims[0].startswith("E-") and claims[1] is None
     am.record_ring(box, mid, claims[0], "unverified", "none", now=NOW)
-    assert am.read_fold(box).rings == {claims[0]: "unverified"}
-    assert put(box, moved(mid, "new", "taken"))[0].rings == {claims[0]: "rung"}
+    assert put(box, seen(mid, about))[0].rings == {claims[0]: "unverified"}  # an outcome_seen is no ack
+    fold = put(box, moved(mid, "new", "taken"))[0]
+    assert fold.rings == {claims[0]: "rung"}
+    taken = fold.messages[mid].state_about
+    late = ring(box, mid, taken, B)
+    fold = put(box, seen(mid, taken))[0]  # ``taken`` never arrived as an outcome
+    assert fold.rings[late] == "unverified" and not fold.damaged
     for bad in (lambda: am.record_ring(box, mid, "E-0000000000000000", "failed", "none", now=NOW),
                 lambda: am.record_ring(box, mid, claims[0], "rung", "none", now=NOW),
                 lambda: am.claim_ring(box, mid, about, 4, B, now=NOW),
@@ -264,3 +273,13 @@ def test_an_unreadable_configuration_is_config_invalid(monkeypatch):
     monkeypatch.setattr(am.config_registry, "resolve_with_source", lambda key, **kw: (None, "global_config_error"))
     with pytest.raises(am.Refused, match="config_invalid"):
         am.msg_dir()
+
+
+def test_a_confirmation_counts_for_its_message_only(box):
+    mids = [in_state(box, "new"), in_state(box, "new", ident="k2")]
+    tear(box, "{\n")
+    claims = [ring(box, mid, "line:3", A) for mid in mids]
+    for done, mid in enumerate(mids, 1):
+        fold = put(box, seen(mid, "line:3"))[0]
+        assert [fold.rings[c] for c in claims] == ["rung"] * done + ["unverified"] * (2 - done)
+        assert [fold.messages[m].outcomes_unseen for m in mids] == [()] * done + [("line:3",)] * (2 - done)
