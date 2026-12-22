@@ -30,12 +30,17 @@ owns lane selection (claude→headless). No Anthropic SDK import.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import sys
+import time
+import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Optional
 
@@ -526,22 +531,29 @@ def policy_digest_for_role(role: str) -> Optional[str]:
         ) from exc
 
 
-def _make_bundle_dir(root: Path, staging_id: str) -> Path:
-    """Create ``<root>/dispatches/pending/<staging_id>``, refusing any symlink escape."""
+def _require_contained(root: Path, bundle_dir: Path) -> None:
+    """ValueError when ``pending`` resolves outside *root*, or *bundle_dir* outside ``pending``.
+
+    Runs before any mutation under ``pending``. ``resolve`` also follows a dangling symlink.
+    """
     pending = root / "dispatches" / "pending"
-    # anchor the pending root BEFORE writing (defense-in-depth vs symlink escape).
-    if pending.exists() and not pending.resolve().is_relative_to(root):
+    if not pending.resolve().is_relative_to(root):
         raise ValueError(
             f"refusing to stage: pending root {pending} resolves outside data root "
             f"{root} (symlink escape) — possible forged-promotion attempt"
         )
-    bundle_dir = pending / staging_id
-    bundle_dir.mkdir(parents=True, exist_ok=True)
-    # bundle_dir itself must resolve inside pending (catch a pre-planted symlinked id dir).
     if not bundle_dir.resolve().is_relative_to(pending.resolve()):
         raise ValueError(
             f"refusing to stage: bundle dir {bundle_dir} escapes pending root"
         )
+
+
+def _make_bundle_dir(root: Path, staging_id: str) -> Path:
+    """Create ``<root>/dispatches/pending/<staging_id>``, refusing any symlink escape."""
+    bundle_dir = root / "dispatches" / "pending" / staging_id
+    _require_contained(root, bundle_dir)
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    _require_contained(root, bundle_dir)
     return bundle_dir
 
 
@@ -553,6 +565,121 @@ def _require_staging_id(dispatch_id: str) -> str:
             "stage a bundle with an unsafe directory name"
         )
     return dispatch_id
+
+
+_CLAIM_MARK = ".claim"
+
+
+def claim_dispatch_id(dispatch_id: str, project_id: str) -> Path:
+    """Claim a caller-chosen dispatch id: the pending bundle dir, created exclusively (OI-3197).
+
+    Of two overlapping calls exactly one gets the dir; ``stage_spec_bundle`` then fills the SAME
+    dir. ValueError when the id is unsafe, pending, used (receipt or row) or unreadable.
+    """
+    import dispatch_id_use  # noqa: PLC0415
+
+    root = _data_dir(project_id).resolve()
+    bundle_dir = root / "dispatches" / "pending" / _require_staging_id(dispatch_id)
+    _require_contained(root, bundle_dir)
+    _require_contained(root, _claim_lock_path(bundle_dir))
+    bundle_dir.parent.mkdir(parents=True, exist_ok=True)
+    _claim_dir(root, bundle_dir, dispatch_id)
+    try:
+        used = dispatch_id_use.use_of(root / "state", project_id, dispatch_id)
+        problem = f"dispatch id {dispatch_id} was already used ({used}); pick another id" if used else None
+    except (OSError, sqlite3.Error) as exc:
+        problem = f"cannot tell whether dispatch id {dispatch_id} was used: {exc}"
+    if problem:
+        release_unstaged_claim(bundle_dir)
+        raise ValueError(problem)
+    return bundle_dir
+
+
+def _claimer_is_dead(bundle_dir: Path) -> bool:
+    """True when the claim marker names a gone process (unmarked: after 60 s)."""
+    try:
+        pid = int((bundle_dir / _CLAIM_MARK).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return time.time() - bundle_dir.stat().st_mtime > 60
+    except (OSError, ValueError):
+        return False  # an unreadable marker is not proof of death
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def _claim_lock_path(bundle_dir: Path) -> Path:
+    return bundle_dir.with_name(f".{bundle_dir.name}.claim.lock")
+
+
+@contextlib.contextmanager
+def _claim_lock(bundle_dir: Path):
+    """Exclusive ``flock`` on ``.<id>.claim.lock`` beside the bundle dir, never renamed or deleted.
+
+    The lock lives next to the dir, not inside it: the takeover renames the dir away, so a lock
+    inside would follow the rename and a second caller would lock a different inode.
+    """
+    fd = os.open(_claim_lock_path(bundle_dir), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the flock; the file stays
+
+
+def _claim_dir(root: Path, bundle_dir: Path, dispatch_id: str) -> None:
+    """Create the claim dir exclusively, or take over a dead claimer's dir that has no spec.
+
+    The whole sequence (check, rename, ``mkdir``, marker) runs under ``_claim_lock``, so of two
+    overlapping calls exactly one gets the dir and a live claimer's dir is never renamed.
+    """
+    claimed = ValueError(f"dispatch id {dispatch_id} already has a pending bundle ({bundle_dir}); it is claimed")
+    with _claim_lock(bundle_dir):
+        for _ in range(2):
+            try:
+                bundle_dir.mkdir()
+            except FileExistsError:
+                if (
+                    bundle_dir.is_symlink()  # never rename or delete a link
+                    or (bundle_dir / "dispatch-spec.json").exists()
+                    or not _claimer_is_dead(bundle_dir)
+                ):
+                    raise claimed from None
+                stale = bundle_dir.with_name(f".stale-{bundle_dir.name}-{uuid.uuid4().hex[:8]}")
+                _require_contained(root, bundle_dir)
+                try:
+                    bundle_dir.rename(stale)
+                except OSError:
+                    raise claimed from None
+                shutil.rmtree(stale)
+                continue
+            (bundle_dir / _CLAIM_MARK).write_text(str(os.getpid()), encoding="utf-8")
+            return
+    raise claimed
+
+
+def release_unstaged_claim(bundle_dir: Path) -> None:
+    """Remove a claimed bundle dir that never got its ``dispatch-spec.json``; else only drop the marker.
+
+    A symlinked or escaping dir is left alone with a warning, not raised: the caller releases after delivery.
+    """
+    if not bundle_dir.is_dir():
+        return
+    try:
+        if bundle_dir.is_symlink():
+            raise ValueError(f"bundle dir {bundle_dir} is a symlink")
+        _require_contained(bundle_dir.parents[2], bundle_dir)  # <root>/dispatches/pending/<id>
+    except ValueError as exc:
+        logger.warning("claim not released, nothing deleted: %s", exc)
+        return
+    if (bundle_dir / "dispatch-spec.json").exists():
+        (bundle_dir / _CLAIM_MARK).unlink(missing_ok=True)
+    else:
+        shutil.rmtree(bundle_dir)
 
 
 _DOC_STYLE_KEY = "VNX_DOC_STYLE_FILE"
@@ -1085,6 +1212,39 @@ def main(argv: Optional[list] = None) -> int:
     return _main_legacy(raw_argv)
 
 
+def _add_ref_args(parser) -> None:
+    """The ref flags of ``stage``; they reach the spec as ``base_ref`` / ``work_ref`` / ``pr_id``."""
+    parser.add_argument("--base-ref", default="origin/main", dest="base_ref")
+    parser.add_argument("--work-ref", default=None, dest="work_ref")
+    parser.add_argument("--pr-id", default=None, dest="pr_id")
+
+
+def _stage_instruction(args) -> tuple:
+    """``(instruction_text, 0)``, or ``("", rc)`` after printing why ``stage`` refuses its inputs."""
+    # Same trust-boundary bounds check the legacy CLI applies (single source of truth:
+    # dispatch_spec.DEADLINE_SECONDS_MIN/MAX).
+    if not (DEADLINE_SECONDS_MIN <= args.deadline_seconds <= DEADLINE_SECONDS_MAX):
+        print(
+            f"[dispatch_bridge stage] REJECT [bad-deadline]: --deadline "
+            f"{args.deadline_seconds} is out of range "
+            f"[{DEADLINE_SECONDS_MIN}, {DEADLINE_SECONDS_MAX}]",
+            file=sys.stderr,
+        )
+        return "", 2
+    try:
+        instruction_text = args.instruction_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(
+            f"[dispatch_bridge stage] cannot read --instruction {args.instruction_path}: {exc}",
+            file=sys.stderr,
+        )
+        return "", 2
+    if not instruction_text.strip():
+        print("[dispatch_bridge stage] empty instruction", file=sys.stderr)
+        return "", 2
+    return instruction_text, 0
+
+
 def _main_stage(argv: list) -> int:
     """``dispatch_bridge.py stage`` — stage a dispatch-spec.json bundle WITHOUT firing
     it; prints the spec file's absolute path on success (OI-1639).
@@ -1096,7 +1256,6 @@ def _main_stage(argv: list) -> int:
     operator promotes into it.
     """
     import argparse  # noqa: PLC0415
-
     parser = argparse.ArgumentParser(
         prog="dispatch_bridge.py stage",
         description="Stage a dispatch-spec.json bundle without firing it (OI-1639).",
@@ -1126,32 +1285,11 @@ def _main_stage(argv: list) -> int:
     parser.add_argument("--origin-pr", default=None, dest="origin_pr", type=int)
     parser.add_argument("--round-cause", default=None, dest="round_cause")
     parser.add_argument("--data-dir", default=None, dest="data_dir", type=Path)
+    _add_ref_args(parser)
     args = parser.parse_args(argv)
-
-    # Same trust-boundary bounds check the legacy CLI applies (single source of truth:
-    # dispatch_spec.DEADLINE_SECONDS_MIN/MAX).
-    if not (DEADLINE_SECONDS_MIN <= args.deadline_seconds <= DEADLINE_SECONDS_MAX):
-        print(
-            f"[dispatch_bridge stage] REJECT [bad-deadline]: --deadline "
-            f"{args.deadline_seconds} is out of range "
-            f"[{DEADLINE_SECONDS_MIN}, {DEADLINE_SECONDS_MAX}]",
-            file=sys.stderr,
-        )
-        return 2
-
-    try:
-        instruction_text = args.instruction_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        print(
-            f"[dispatch_bridge stage] cannot read --instruction {args.instruction_path}: {exc}",
-            file=sys.stderr,
-        )
-        return 2
-
-    if not instruction_text.strip():
-        print("[dispatch_bridge stage] empty instruction", file=sys.stderr)
-        return 2
-
+    instruction_text, rc = _stage_instruction(args)
+    if rc:
+        return rc
     try:
         spec_file = stage_spec_bundle(
             instruction_text=instruction_text,
@@ -1168,6 +1306,7 @@ def _main_stage(argv: list) -> int:
             origin_pr=args.origin_pr,
             round_cause=args.round_cause,
             data_dir=args.data_dir,
+            base_ref=args.base_ref, work_ref=args.work_ref, pr_id=args.pr_id,
         )
     except (ValueError, OSError, TenantUnresolved) as exc:
         print(f"[dispatch_bridge stage] REJECT [staging-error]: {exc}", file=sys.stderr)
