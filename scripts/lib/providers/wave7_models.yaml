@@ -72,28 +72,33 @@ providers:
             output_per_mtok: 25.00
         task_classes: ["coding-premium", "review", "analysis"]
       # The `sonnet` alias tracks what `claude -p --model sonnet` resolves to.
-      # Since CLI 2.1.284 (2026-09-28 ~22:00) that is claude-sonnet-5-5, measured
-      # from the `model` field of the init event in the event archive (last 86
-      # runs before the switch: claude-sonnet-5, after: claude-sonnet-5-5). Same
-      # id and price as the sonnet-5-5 entry below; `sonnet-5` stays registered
-      # for the 5-versus-5.5 comparison, like opus-5 next to opus-5-5.
+      # Measured 2026-12-22 from the `model` field of the init event of a run fired
+      # with `--model sonnet` (dispatch dlv-dfea4b93899a): claude-sonnet-5-6. Same
+      # id and price as the sonnet-5-6 entry below; `sonnet-5` and `sonnet-5-5`
+      # stay registered for the comparison. The 2026-09-29 price row is what the
+      # alias cost while it resolved to claude-sonnet-5-5.
       sonnet:
-        litellm_name: "anthropic/claude-sonnet-5-5"
+        litellm_name: "anthropic/claude-sonnet-5-6"
         cost_input_per_mtok: 2.00
         cost_output_per_mtok: 10.00
-        cost_cache_read_per_mtok: 0.20
+        cost_cache_read_per_mtok: 0.10
         max_tokens: 128000
         context_window: 1000000
         supports_streaming: true
         supports_tool_calls: true
-        price_source: "Anthropic first-party pricing and model overview (platform.claude.com/docs/en/about-claude/pricing, platform.claude.com/docs/en/about-claude/models/overview)"
-        price_checked_at: "2026-09-29"
+        price_source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+        price_checked_at: "2026-12-21"
         price_versions:
           - date: "2026-09-29"
             source: "Anthropic first-party pricing and model overview (platform.claude.com/docs/en/about-claude/pricing, platform.claude.com/docs/en/about-claude/models/overview)"
             input_per_mtok: 2.00
             output_per_mtok: 10.00
             cache_read_per_mtok: 0.20
+          - date: "2026-12-21"
+            source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+            input_per_mtok: 2.00
+            output_per_mtok: 10.00
+            cache_read_per_mtok: 0.10
         task_classes: ["coding", "review", "analysis"]
       haiku:
         litellm_name: "anthropic/claude-haiku-4-5-20251001"
@@ -143,10 +148,11 @@ providers:
             output_per_mtok: 10.00
         task_classes: ["coding", "review", "analysis"]
       # Sonnet 5.5 (dispatch-20260929-registry-sonnet-5-5): the alias `sonnet`
-      # resolves here since CLI 2.1.284. Facts from the official Anthropic model
+      # resolved here from CLI 2.1.284 until it moved to 5.6. Facts from the official Anthropic model
       # overview and pricing pages, fetched 2026-09-29: API id claude-sonnet-5-5,
       # 1M context, 128K max output, default effort high. Per Mtok: input 2.00,
-      # output 10.00, cache write 5m 2.50, cache write 1h 4.00, cache hit 0.20.
+      # output 10.00, cache write 5m 2.50, cache write 1h 4.00, cache hit 0.20
+      # (0.10 on the pricing page fetched 2026-12-21, the second price row).
       # Only the cache-hit price is modelled (cost_cache_read_per_mtok); the
       # registry has no cache-write attribute. sonnet-5 above stays for the
       # comparison of 5 against 5.5.
@@ -154,19 +160,45 @@ providers:
         litellm_name: "anthropic/claude-sonnet-5-5"
         cost_input_per_mtok: 2.00
         cost_output_per_mtok: 10.00
-        cost_cache_read_per_mtok: 0.20
+        cost_cache_read_per_mtok: 0.10
         max_tokens: 128000
         context_window: 1000000
         supports_streaming: true
         supports_tool_calls: true
-        price_source: "Anthropic first-party pricing and model overview (platform.claude.com/docs/en/about-claude/pricing, platform.claude.com/docs/en/about-claude/models/overview)"
-        price_checked_at: "2026-09-29"
+        price_source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+        price_checked_at: "2026-12-21"
         price_versions:
           - date: "2026-09-29"
             source: "Anthropic first-party pricing and model overview (platform.claude.com/docs/en/about-claude/pricing, platform.claude.com/docs/en/about-claude/models/overview)"
             input_per_mtok: 2.00
             output_per_mtok: 10.00
             cache_read_per_mtok: 0.20
+          - date: "2026-12-21"
+            source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+            input_per_mtok: 2.00
+            output_per_mtok: 10.00
+            cache_read_per_mtok: 0.10
+        task_classes: ["coding", "review", "analysis"]
+      # Sonnet 5.6: prices from the Anthropic pricing page, fetched 2026-12-21.
+      # max_tokens, context_window and the capability flags are carried over
+      # from the sonnet-5-5 entry and were not checked on that page.
+      sonnet-5-6:
+        litellm_name: "anthropic/claude-sonnet-5-6"
+        cost_input_per_mtok: 2.00
+        cost_output_per_mtok: 10.00
+        cost_cache_read_per_mtok: 0.10
+        max_tokens: 128000
+        context_window: 1000000
+        supports_streaming: true
+        supports_tool_calls: true
+        price_source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+        price_checked_at: "2026-12-21"
+        price_versions:
+          - date: "2026-12-21"
+            source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+            input_per_mtok: 2.00
+            output_per_mtok: 10.00
+            cache_read_per_mtok: 0.10
         task_classes: ["coding", "review", "analysis"]
       opus-5:
         litellm_name: "anthropic/claude-opus-5"
@@ -215,6 +247,27 @@ providers:
             source: "Anthropic first-party model table (cache 2026-06-24)"
             input_per_mtok: 4.00
             output_per_mtok: 20.00
+        task_classes: ["coding-premium", "review", "analysis"]
+      # Opus 5.6: prices from the Anthropic pricing page, fetched 2026-12-21.
+      # max_tokens, context_window and the capability flags are carried over
+      # from the opus-5-5 entry and were not checked on that page.
+      opus-5-6:
+        litellm_name: "anthropic/claude-opus-5-6"
+        cost_input_per_mtok: 4.00
+        cost_output_per_mtok: 20.00
+        cost_cache_read_per_mtok: 0.20
+        max_tokens: 128000
+        context_window: 1000000
+        supports_streaming: true
+        supports_tool_calls: true
+        price_source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+        price_checked_at: "2026-12-21"
+        price_versions:
+          - date: "2026-12-21"
+            source: "Anthropic first-party pricing page (platform.claude.com/docs/en/about-claude/pricing)"
+            input_per_mtok: 4.00
+            output_per_mtok: 20.00
+            cache_read_per_mtok: 0.20
         task_classes: ["coding-premium", "review", "analysis"]
       fable-5:
         litellm_name: "anthropic/claude-fable-5"

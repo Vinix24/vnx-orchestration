@@ -239,11 +239,12 @@ _PINNED_PRICES: dict[tuple[str, str], tuple[float, float]] = {
     ("anthropic", "opus"): (5.0, 25.0),
     ("anthropic", "opus-4-8"): (5.0, 25.0),
     ("anthropic", "opus-4-6"): (5.0, 25.0),
-    # dispatch-20260929-registry-sonnet-5-5: the alias follows claude -p, which
-    # resolves `sonnet` to claude-sonnet-5-5 since CLI 2.1.284. Source: Anthropic
-    # pricing + model overview pages, fetched 2026-09-29.
+    # The alias follows claude -p, which resolves `sonnet` to claude-sonnet-5-6
+    # (measured 2026-12-22). 5.6 prices: Anthropic pricing page, fetched 2026-12-21.
     ("anthropic", "sonnet"): (2.0, 10.0),
     ("anthropic", "sonnet-5-5"): (2.0, 10.0),
+    ("anthropic", "sonnet-5-6"): (2.0, 10.0),
+    ("anthropic", "opus-5-6"): (4.0, 20.0),
     ("anthropic", "haiku"): (1.0, 5.0),
     ("anthropic", "sonnet-5"): (2.0, 10.0),
     ("anthropic", "opus-5"): (5.0, 25.0),
@@ -309,6 +310,8 @@ _VERIFIED: set[tuple[str, str]] = {
     ("anthropic", "sonnet"),
     ("anthropic", "sonnet-5"),
     ("anthropic", "sonnet-5-5"),
+    ("anthropic", "sonnet-5-6"),
+    ("anthropic", "opus-5-6"),
     ("anthropic", "opus-5-5"),
     ("openai", "gpt-5.5"),
     ("openai", "gpt-6-astra"),

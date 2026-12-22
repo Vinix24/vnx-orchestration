@@ -434,7 +434,8 @@ class TestOneRunPerAttempt:
 
         assert record["billing"] == "subscription"
         assert record["cost_usd"] == 0.0
-        expected, _ = provider_costs.price_run("claude", "sonnet", [{"input": 4000, "output": 500, "cache_read": 10000}])
+        expected, _ = provider_costs.price_run("claude", "sonnet", [
+            {"input": 4000, "output": 500, "cache_read": 10000, "ts": "2026-10-21T09:01:00Z"}])
         assert record["api_equivalent_usd"] == expected
         assert record["role"] == "builder"
 

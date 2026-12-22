@@ -60,9 +60,9 @@ _AVG_OUTPUT_TOKENS = 2_000
 _ROUTING_MODEL_MAP: dict[str, tuple[str, str]] = {
     "claude-sonnet-4-6": ("anthropic", "sonnet"),
     "claude-sonnet-5": ("anthropic", "sonnet-5"),
-    # 2026-09-29 dispatch-20260929-registry-sonnet-5-5: the `sonnet` alias now
-    # resolves to claude-sonnet-5-5; sonnet-5 stays for the 5-vs-5.5 comparison.
+    # sonnet-5 and sonnet-5-5 stay next to 5.6 (the `sonnet` alias) for comparison.
     "claude-sonnet-5-5": ("anthropic", "sonnet-5-5"),
+    "claude-sonnet-5-6": ("anthropic", "sonnet-5-6"),
     "claude-opus-4-6": ("anthropic", "opus"),
     "claude-opus-4-7": ("anthropic", "opus"),
     "claude-opus-4-8": ("anthropic", "opus-4-8"),
@@ -70,6 +70,7 @@ _ROUTING_MODEL_MAP: dict[str, tuple[str, str]] = {
     # 2026-09-23 dispatch-20260923-model-defaults-sonnet-opus55: opus-5-5 added
     # alongside opus-5 so a smart_router decision on 5.5 is not cost-blind.
     "claude-opus-5-5": ("anthropic", "opus-5-5"),
+    "claude-opus-5-6": ("anthropic", "opus-5-6"),
     "claude-fable-5": ("anthropic", "fable-5"),
     "claude-haiku-4-5": ("anthropic", "haiku"),
     "deepseek-v4-flash": ("deepseek", "deepseek-v4-flash"),

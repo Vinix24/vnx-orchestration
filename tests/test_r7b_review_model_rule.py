@@ -157,7 +157,7 @@ class TestComparableModelName:
         assert model_normalizer.normalize_model_name("deepseek-v4-flash") == "deepseek-v4-flash"
 
     @pytest.mark.parametrize("alias,target", [
-        ("sonnet", "claude-sonnet-5-5"), ("sonnet", "sonnet-5-5"), ("sonnet", "anthropic/claude-sonnet-5-5"),
+        ("sonnet", "claude-sonnet-5-6"), ("sonnet", "sonnet-5-6"), ("sonnet", "anthropic/claude-sonnet-5-6"),
         ("opus", "claude-opus-4-8"), ("opus", "opus-4-8"),
         ("haiku", "haiku-4-5"), ("haiku", "claude-haiku-4-5"), ("haiku", "claude-haiku-4-5-20251001"),
         ("deepseek-v4-pro", "deepseek-v4-pro-default"), ("deepseek-v4-pro", "deepseek/deepseek-v4-pro"),
@@ -167,12 +167,12 @@ class TestComparableModelName:
         ("gpt-6-astra", "openai/gpt-6-astra"),
     ])
     def test_the_alias_families_compare_equal(self, alias, target):
-        """The codex finding on #2182: `sonnet` and `claude-sonnet-5-5` were `sonnet` and `sonnet-5-5`."""
+        """The codex finding on #2182: `sonnet` and the id it serves compared unequal."""
         served = model_normalizer.comparable_model_name(alias)
         assert served and served == model_normalizer.comparable_model_name(target)
 
     @pytest.mark.parametrize("one,other", [
-        ("sonnet", "sonnet-5"), ("opus", "opus-5-5"), ("opus-5", "opus-5-5"), ("sonnet", "opus"),
+        ("sonnet", "sonnet-5"), ("sonnet", "sonnet-5-5"), ("opus", "opus-5-5"), ("opus-5", "opus-5-5"), ("sonnet", "opus"),
         ("deepseek-flash", "deepseek-v4-pro"), ("kimi-k3", "kimi-k2-7"), ("glm-5.3", "glm-5.3-flash"),
     ])
     def test_different_serving_models_stay_apart(self, one, other):
@@ -335,19 +335,19 @@ class TestModelMatchHop:
         builder = _builder(tmp_path, "claude", "sonnet")
         assert review_vendor.vendor_match_hop("claude_gate", builder)["reason"] == "model_matches_builder"
 
-    def test_a_claude_sonnet_5_5_build_is_not_read_by_claude_gate_on_sonnet(self, tmp_path):
-        """Codex on #2182: the registry serves `sonnet` with claude-sonnet-5-5, so this is self-review."""
-        builder = _builder(tmp_path, "claude", "claude-sonnet-5-5")
+    def test_a_claude_sonnet_5_6_build_is_not_read_by_claude_gate_on_sonnet(self, tmp_path):
+        """Codex on #2182: the registry serves `sonnet` with claude-sonnet-5-6, so this is self-review."""
+        builder = _builder(tmp_path, "claude", "claude-sonnet-5-6")
         hop = review_vendor.vendor_match_hop("claude_gate", builder)
         assert hop is not None
         assert hop["reason"] == "model_matches_builder"
-        assert hop["builder_model"] == "claude-sonnet-5-5" and hop["reviewer_model"] == "sonnet"
-        assert "sonnet-5-5" in hop["detail"]
+        assert hop["builder_model"] == "claude-sonnet-5-6" and hop["reviewer_model"] == "sonnet"
+        assert "sonnet-5-6" in hop["detail"]
 
-    def test_a_placeholder_build_whose_receipt_resolved_sonnet_5_5_is_not_read_on_sonnet(self, tmp_path):
-        _receipt(tmp_path, "dlv-built", model="sonnet", model_resolved="sonnet-5-5")
+    def test_a_placeholder_build_whose_receipt_resolved_sonnet_5_6_is_not_read_on_sonnet(self, tmp_path):
+        _receipt(tmp_path, "dlv-built", model="sonnet", model_resolved="sonnet-5-6")
         builder = _builder(tmp_path, "claude", "default")
-        assert builder.effective_model == "sonnet-5-5"
+        assert builder.effective_model == "sonnet-5-6"
         assert review_vendor.vendor_match_hop("claude_gate", builder)["reason"] == "model_matches_builder"
 
     @pytest.mark.parametrize("provider,model,gate,env,reviewer", [
