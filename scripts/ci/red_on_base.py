@@ -10,6 +10,14 @@ plus a collection manifest (``pytest_collection_manifest``), keyed by
 failure on base: a failure record naming an ``AssertionError`` (or pytest's rewritten
 assert); any other exception on base is ``error_on_base`` and confirms no claim.
 
+A parameter row (``path::name[...]``) that one side collected and the other cannot have, because
+the parameter list lives in the code, is not missing evidence: ``new_parameter`` (passed on head,
+not collected on base) and ``removed_parameter`` (collected on base, not on head). It takes all of:
+neither side has a problem, no collection outcome covers the test on the side that lacks the row,
+that side did collect the same test function with another parameter row, and the other side has a
+JUnit outcome for the row. Such a new row that fails or errors on head is ``fails_on_head``, a
+skipped one ``skipped``. Anything else stays ``incomplete``.
+
 Exit codes: 1 on any ``fails_on_head``, ``incomplete`` or false claim (a claimed nodeid
 whose verdict is not ``behavior``), 0 otherwise, 2 on unusable input. Fail-closed:
 missing or unparsable evidence, a pytest run that did not complete (exit other than 0 or
@@ -39,8 +47,9 @@ sys.path.insert(0, str(SCRIPTS_CI))
 from check_xdist_parity import EvidenceError, junit_key_function, load_manifest
 
 VERDICTS = ("behavior", "error_on_base", "not_behavior", "green_on_base", "fails_on_head", "skipped",
-            "incomplete")
-(BEHAVIOR, ERROR_ON_BASE, NOT_BEHAVIOR, GREEN_ON_BASE, FAILS_ON_HEAD, SKIPPED, INCOMPLETE) = VERDICTS
+            "incomplete", "new_parameter", "removed_parameter")
+(BEHAVIOR, ERROR_ON_BASE, NOT_BEHAVIOR, GREEN_ON_BASE, FAILS_ON_HEAD, SKIPPED, INCOMPLETE,
+ NEW_PARAMETER, REMOVED_PARAMETER) = VERDICTS
 PASSED, FAILED, ERRORED = "passed", "failed", "error"
 COLLECTION_ERROR, COLLECTION_SKIPPED, MISSING, UNKNOWN = (
     "collection_error", "collection_skipped", "missing", "unknown")
@@ -140,6 +149,32 @@ def classify_verdict(base: Outcome, head: Outcome) -> str:
     if base.kind == FAILED:
         return BEHAVIOR if is_assertion_failure(base) else ERROR_ON_BASE
     return INCOMPLETE
+
+
+def parametrized_function(nodeid: str) -> str | None:
+    """The nodeid without its parameter part; ``None`` when it has none. A class or function name cannot
+    hold ``[``, so the first one after the path is the border, whatever the parameter id holds."""
+    path, separator, names = nodeid.partition("::")
+    name, bracket, _ = names.partition("[")
+    return path + separator + name if bracket and names.endswith("]") else None
+
+
+def parameter_row_verdict(nodeid: str, key: tuple, base: Side, head: Side) -> str:
+    """The verdict of a parameter row that exists on one side only (module docstring); ``""`` when the
+    evidence does not show that, which leaves the row to ``classify_verdict``."""
+    function = parametrized_function(nodeid)
+    if function is None or base.problems or head.problems or (key in base.nodeids) == (key in head.nodeids):
+        return ""
+    having, lacking = (head, base) if key in head.nodeids else (base, head)
+    if outcome_for(lacking, key, nodeid).kind != MISSING:  # a collection outcome covers the test
+        return ""
+    if not any(parametrized_function(other) == function and other != f"{function}[NOTSET]"  # empty list
+               for other in lacking.nodeids.values()):
+        return ""
+    kind = outcome_for(having, key, nodeid).kind
+    if having is base:
+        return REMOVED_PARAMETER if kind in (PASSED, FAILED, ERRORED, SKIPPED) else ""
+    return {PASSED: NEW_PARAMETER, FAILED: FAILS_ON_HEAD, ERRORED: FAILS_ON_HEAD, SKIPPED: SKIPPED}.get(kind, "")
 
 
 def read_junit(path: Path) -> dict:
@@ -275,7 +310,7 @@ def compare(base: Side, head: Side, claims: list) -> tuple:
     entries, false_claims = [], []
     for nodeid, item in sorted(pairs):
         base_outcome, head_outcome = outcome_for(base, item, nodeid), outcome_for(head, item, nodeid)
-        verdict = classify_verdict(base_outcome, head_outcome)
+        verdict = parameter_row_verdict(nodeid, item, base, head) or classify_verdict(base_outcome, head_outcome)
         entries.append({"nodeid": nodeid, "verdict": verdict, "base_outcome": base_outcome.kind,
                         "head_outcome": head_outcome.kind, "base_message": base_outcome.message or None})
         if item in claimed and verdict != BEHAVIOR:
