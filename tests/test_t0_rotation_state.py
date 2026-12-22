@@ -1500,3 +1500,61 @@ def test_kickoff_done_catch_up_resolves_the_handoff_from_any_folder(tmp_path, mo
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     assert rotation_state.main(["kickoff-done", "--run-dir", str(out), "--catch-up-done"]) == 0
+
+
+# ── takeover.json (MSG-2e) ───────────────────────────────────────────────────
+
+
+def _takeover(tmp_path, monkeypatch, *, flag="", env=None, marker=None) -> int:
+    sdir = tmp_path / "state"
+    sdir.mkdir(exist_ok=True)
+    (tmp_path / "run").mkdir(exist_ok=True)
+    monkeypatch.setenv("VNX_T0_ROTATION_STATE_DIR", str(sdir))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    if env is not None:
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", env)
+    if marker is not None:
+        rotation_state.pending_path(sdir, PANE).write_text(marker, encoding="utf-8")
+    return rotation_state.main([
+        "takeover", "--run-dir", str(tmp_path / "run"), "--role-dir", str(tmp_path),
+        "--to-session", "new-1", "--pane", PANE, "--session-id", flag])
+
+
+def _marked(session_id) -> str:
+    return json.dumps({"session_id": session_id})
+
+
+@pytest.mark.parametrize("sources", [
+    {"flag": "old-1"}, {"env": "old-1"}, {"marker": _marked("old-1")},
+    {"flag": "old-1", "env": "old-1", "marker": _marked("old-1")},
+])
+def test_takeover_takes_from_session_from_each_source(tmp_path, monkeypatch, sources):
+    assert _takeover(tmp_path, monkeypatch, **sources) == 0
+    data = json.loads((tmp_path / "run" / "takeover.json").read_text(encoding="utf-8"))
+    assert data["from_session"] == "old-1" and data["to_session"] == "new-1"
+
+
+@pytest.mark.parametrize("sources, why", [
+    ({}, "no session id"),
+    ({"flag": "a", "env": "b"}, "differ"),
+    ({"flag": "a", "marker": _marked("b")}, "differ"),
+    ({"env": "a", "marker": _marked("b")}, "differ"),
+    ({"env": "a", "marker": "{corrupt"}, "pending marker"),
+    ({"env": "a", "marker": "{}"}, "pending marker"),
+    ({"env": "a", "marker": _marked(None)}, "pending marker"),
+    ({"env": "a", "marker": _marked(7)}, "pending marker"),
+])
+def test_takeover_writes_nothing_without_one_certain_session(tmp_path, monkeypatch, capsys,
+                                                             sources, why):
+    assert _takeover(tmp_path, monkeypatch, **sources) == 1
+    assert not (tmp_path / "run" / "takeover.json").exists()
+    [line] = capsys.readouterr().err.splitlines()
+    assert why in line
+
+
+def test_takeover_refuses_an_existing_file_and_leaves_it(tmp_path, monkeypatch, capsys):
+    assert _takeover(tmp_path, monkeypatch, flag="old-1") == 0
+    before = (tmp_path / "run" / "takeover.json").read_bytes()
+    assert _takeover(tmp_path, monkeypatch, flag="old-2") == 1
+    assert (tmp_path / "run" / "takeover.json").read_bytes() == before
+    assert "already exists" in capsys.readouterr().err

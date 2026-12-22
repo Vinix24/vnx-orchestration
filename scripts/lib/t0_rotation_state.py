@@ -218,6 +218,58 @@ def pending_session_id(sdir: Path, pane: str) -> Optional[str]:
     return value if isinstance(value, str) and value else None
 
 
+# ── takeover (spawner -> message role) ──────────────────────────────────────
+
+TAKEOVER_FILE = "takeover.json"
+
+
+class TakeoverRefused(Exception):
+    """Why this run gets no takeover.json."""
+
+
+def _marker_session_id(sdir: Path, pane: str) -> Optional[str]:
+    """The pane's pending session id, None without a marker. A marker that is there but names no
+    session cannot rule out another predecessor, so it refuses."""
+    path = pending_path(sdir, pane)
+    if not pane or not os.path.lexists(path):
+        return None
+    value = (_read_json(path) or {}).get("session_id")
+    if not isinstance(value, str) or not value:
+        raise TakeoverRefused(f"the pending marker {path} is unreadable or names no session")
+    return value
+
+
+def takeover_from_session(sdir: Path, *, session_id: str, pane: str) -> str:
+    """The session that hands over: --session-id, CLAUDE_CODE_SESSION_ID and the pane's pending
+    marker, in that order. Every source that is present must name the same session."""
+    sources = [("--session-id", session_id),
+               ("CLAUDE_CODE_SESSION_ID", os.environ.get("CLAUDE_CODE_SESSION_ID")),
+               ("pending marker", _marker_session_id(sdir, pane))]
+    present = [(name, value) for name, value in sources if value]
+    if not present:
+        raise TakeoverRefused("no session id in --session-id, CLAUDE_CODE_SESSION_ID or the pending marker")
+    if len({value for _, value in present}) > 1:
+        raise TakeoverRefused("the session ids differ: " + ", ".join(f"{n}={v}" for n, v in present))
+    return present[0][1]
+
+
+def write_takeover(run_dir: Path, *, role_dir: Path, from_session: str, to_session: str) -> None:
+    """``<run_dir>/takeover.json``, once: an existing file is refused and stays as it is. The
+    file is mode 0600 (the mkstemp mode ``atomic_write_json`` keeps for a new file)."""
+    if not run_dir.is_dir():
+        raise TakeoverRefused(f"no run dir {run_dir}")
+    path = run_dir / TAKEOVER_FILE
+    with slot_lock(path):
+        if os.path.lexists(path):
+            raise TakeoverRefused(f"{path} already exists; a run hands over once")
+        atomic_write_json(path, {
+            "run_id": run_dir.name,
+            "role_dir": str(role_dir.resolve()),
+            "from_session": from_session,
+            "to_session": to_session,
+        })
+
+
 # ── latch (spawner -> hook) ──────────────────────────────────────────────────
 
 
@@ -1489,6 +1541,19 @@ def _cmd_latch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_takeover(args: argparse.Namespace) -> int:
+    try:
+        from_session = takeover_from_session(
+            state_dir(args.project_root), session_id=args.session_id, pane=args.pane)
+        write_takeover(Path(args.run_dir).resolve(), role_dir=Path(args.role_dir),
+                       from_session=from_session, to_session=args.to_session)
+    except (TakeoverRefused, OSError) as exc:
+        # One line: the spawner folds it into its own log line with the consequence.
+        sys.stderr.write(f"takeover: {_one_line(str(exc))}\n")
+        return 1
+    return 0
+
+
 def _cmd_run_dir(args: argparse.Namespace) -> int:
     """The absolute run dir of ``run_id``, from the resolved state dir. A run id that names a
     path instead of a run, or a run dir that does not exist, exits 1 and prints nothing."""
@@ -1692,6 +1757,17 @@ def _add_run_parsers(sub: Any) -> None:
     done.set_defaults(func=_cmd_kickoff_done)
 
 
+def _add_takeover_parser(sub: Any) -> None:
+    takeover = sub.add_parser("takeover", help="write takeover.json into a run dir, once")
+    takeover.add_argument("--run-dir", required=True)
+    takeover.add_argument("--role-dir", required=True, help="the folder the successor starts in")
+    takeover.add_argument("--to-session", required=True)
+    takeover.add_argument("--session-id", default="")
+    takeover.add_argument("--pane", default="")
+    takeover.add_argument("--project-root", default=None)
+    takeover.set_defaults(func=_cmd_takeover)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="T0 context-rotation shared state")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1700,6 +1776,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     _add_wrap_parsers(sub)
     _add_skip_parsers(sub)
     _add_run_parsers(sub)
+    _add_takeover_parser(sub)
 
     sdir = sub.add_parser("state-dir", help="print the rotation state dir")
     sdir.add_argument("--project-root", default=None)
