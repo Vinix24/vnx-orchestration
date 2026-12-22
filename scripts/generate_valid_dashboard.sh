@@ -48,7 +48,7 @@ get_lock_status() {
 
         if [ -d "$lock_file" ]; then
             local lock_age
-            lock_age=$(($(date +%s) - $(stat -f %m "$lock_file" 2>/dev/null || date +%s)))
+            lock_age=$(($(date +%s) - $(stat -c %Y "$lock_file" 2>/dev/null || stat -f %m "$lock_file" 2>/dev/null || date +%s)))
             locks_json+='"'track_$track'": {"locked": true, "age_seconds": '$lock_age', "cursor": '$cursor', "pending": '$lines'}, '
         else
             locks_json+='"'track_$track'": {"locked": false, "cursor": '$cursor', "pending": '$lines'}, '
