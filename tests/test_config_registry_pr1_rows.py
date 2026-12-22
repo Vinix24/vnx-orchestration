@@ -66,7 +66,11 @@ def test_row_has_the_declared_shape(key):
 
 def test_exactly_the_six_v21_keys_plus_account_dirs_are_global():
     expected = {"VNX_OLLAMA_HOST", "VNX_OLLAMA_MODEL", "VNX_ANALYZER_LLM", "VNX_ANALYZER_RESTRICTED_CLAUDE_CAP",
-                "VNX_DIGEST_EMAIL", "VNX_SMTP_HOST", "VNX_ACCOUNT_DIRS"}
+                "VNX_DIGEST_EMAIL", "VNX_SMTP_HOST", "VNX_ACCOUNT_DIRS",
+                "VNX_CODEX_INSTRUCTION_SOURCES", "VNX_MSG_ENABLED", "VNX_MSG_DOORBELL",
+                "VNX_MSG_CROSS_ACCOUNT", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE", "VNX_MSG_RING_AFTER_S",
+                "VNX_MSG_RING_RETRIES", "VNX_MSG_STALE_H", "VNX_MSG_SWEEP_FRESH_S",
+                "VNX_MSG_RATE_PER_HOUR"}
     assert {k for k, e in cr.CONFIG_REGISTRY.items() if e.scope == "global"} == expected
 
 

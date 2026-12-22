@@ -1,0 +1,1 @@
+- config: registry keys for `vnx msg` (`VNX_MSG_*`) and the codex instruction allow-list (`VNX_CODEX_INSTRUCTION_SOURCES`), all global scope. No reader yet.

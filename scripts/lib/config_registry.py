@@ -263,6 +263,51 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_ACCOUNT_DIRS", "string", "[]", "dispatch",
         "Claude account directories as a JSON list (ADR-090). The reader validates the content.",
         scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    # agent-messages MSG-K (ADR-115, Settings): keys only, the readers follow in later PRs.
+    "VNX_MSG_ENABLED": _e(
+        "VNX_MSG_ENABLED", "bool", "0", "dispatch",
+        "Agent messages (`vnx msg`) on or off.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_DOORBELL": _e(
+        "VNX_MSG_DOORBELL", "bool", "1", "dispatch",
+        "Off stops only the bell; does nothing while VNX_MSG_ENABLED is off.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_CROSS_ACCOUNT": _e(
+        "VNX_MSG_CROSS_ACCOUNT", "bool", "0", "dispatch",
+        "Messages between roles on different accounts; off until the operator decides.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_DIR": _e(
+        "VNX_MSG_DIR", "string", "", "dispatch",
+        "Directory of the message ledger; empty means ~/.vnx-data/_messages.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_ROLES_FILE": _e(
+        "VNX_MSG_ROLES_FILE", "string", "", "dispatch",
+        "Path of the roles file; empty means one t0 role per registered project.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_RING_AFTER_S": _e(
+        "VNX_MSG_RING_AFTER_S", "integer", "120", "dispatch",
+        "Seconds without an acknowledgement before the next ring.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_RING_RETRIES": _e(
+        "VNX_MSG_RING_RETRIES", "integer", "2", "dispatch",
+        "Repeated rings before the operator gets a report.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_STALE_H": _e(
+        "VNX_MSG_STALE_H", "integer", "24", "dispatch",
+        "Hours in `taken` or `waiting` before the operator gets a report.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_SWEEP_FRESH_S": _e(
+        "VNX_MSG_SWEEP_FRESH_S", "integer", "900", "dispatch",
+        "Age in seconds at which the last scheduled sweep counts as stale.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_RATE_PER_HOUR": _e(
+        "VNX_MSG_RATE_PER_HOUR", "integer", "20", "dispatch",
+        "`sent` lines per route per hour.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_CODEX_INSTRUCTION_SOURCES": _e(
+        "VNX_CODEX_INSTRUCTION_SOURCES", "string", "", "dispatch",
+        "Comma-separated globs of files under the Claude config dir that may be inlined in the codex rules. Everything listed is sent to OpenAI.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
 
     "VNX_SCOUT_PROVIDER": _e(
         "VNX_SCOUT_PROVIDER", "string", "deepseek", "intelligence",
