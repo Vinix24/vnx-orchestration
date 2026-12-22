@@ -1978,6 +1978,21 @@
                 ],
                 "required": false,
                 "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreTrueAction",
+                "const": true,
+                "default": false,
+                "dest": "run_commands",
+                "help": "run the declared check: commands on current origin/main",
+                "metavar": null,
+                "nargs": 0,
+                "option_strings": [
+                  "--run-commands"
+                ],
+                "required": false,
+                "type": null
               }
             ],
             "aliases": [],
