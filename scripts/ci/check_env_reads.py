@@ -340,7 +340,7 @@ def _check_python_block(item, rel: str, cfg: Config, trees: dict, report: Report
         if finding.message == _REGISTER_READ:
             report.shell_register += 1
         else:
-            report.findings.append(replace(finding, line=finding.line + offset))
+            report.findings.append(replace(finding, line=item.line if item.function == "flat" else finding.line + offset))
 
 
 def check_shell(source: str, rel: str, cfg: Config, trees: dict, report: Report):

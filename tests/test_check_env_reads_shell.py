@@ -90,3 +90,34 @@ def test_tracked_file_that_cannot_be_read_raises(tmp_path):
 def test_repository_passes():
     report = cer.run()
     assert [str(f) for f in report.findings] == []
+
+
+@pytest.mark.parametrize("text", [
+    "python3 -c $'import os; print(os.getenv(\"VNX_NEW\"))'", "python3 -c $\"import os; os.getenv('VNX_NEW')\"",
+    "python3 -c 'import os;'$'\\nos.getenv(\\'VNX\\x5fNEW\\')'", "python3 -c 'import os; os.getenv(\"'VNX_NEW'\")'",
+    "python3 -c'import os; os.getenv(\"VNX_NEW\")'", "x=`python3 -c 'import os; os.getenv(\"VNX_NEW\")'`",
+    "python3 -c \"import os; x='$(date +%s)'; os.getenv('VNX_NEW')\"", "cat <<EOF\n$VNX_\\\nNEW\nEOF",
+    "echo $VNX_\\\nNEW", "echo $\\\n{VNX_NEW}", "echo ${VNX_\\\nNEW}", "echo \"$VNX_\\\nNEW\"", "((VNX_\\\nNEW > 0))",
+    "python3 \\\n -c 'import os; os.getenv(\"VNX_NEW\")'", "python3 \\\n - <<'EOF'\nimport os; os.getenv('VNX_NEW')\nEOF",
+    "printenv VNX_\\\nNEW", "printenv $'VNX_NEW'", "printenv VNX_\"NEW\"", "[[ -v 'VNX_'NEW ]]", "test -v $\"VNX_\"\"NEW\"",
+])
+def test_quote_and_continuation_forms_are_read(tmp_path, text):
+    findings = _run(tmp_path, f"true\n{text}\n").findings
+    assert {f.name for f in findings} == {"VNX_NEW"}
+    assert findings[0].line == 2 + ("<<" in text) + text.startswith("python3 \\\n")
+
+
+@pytest.mark.parametrize("text", ["echo '$VNX_\\\nNEW'", "echo $'$VNX_\\\nNEW'", "cat <<'EOF'\n$VNX_\\\nNEW\nEOF",
+                                  "echo $VNX_\\\\\nNEW", "# c \\\necho VNX_NEW"])
+def test_text_the_shell_does_not_join_is_not_a_read(tmp_path, text):
+    assert "VNX_NEW" not in {f.name for f in _run(tmp_path, f"{text}\n").findings}
+
+
+def test_python_line_stays_after_a_continuation(tmp_path):
+    findings = _run(tmp_path, "python3 - <<EOF\nimport os\nx = 1 + \\\n 2\nos.getenv('VNX_NEW')\nEOF\n").findings
+    assert {f.line for f in findings} == {5}
+
+
+@pytest.mark.parametrize("escape", ["\\cA", "\\0", "\\x00", "\\UFFFFFFFF"])
+def test_ansi_escape_that_is_not_decoded_is_a_finding(tmp_path, escape):
+    assert [(f.layer, f.line) for f in _run(tmp_path, f"python3 -c $'x = 1 {escape}'\n").findings] == [(6, 1)]
