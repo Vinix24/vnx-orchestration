@@ -234,6 +234,10 @@ elif cmd == "new-window":
     ledger = os.environ.get("VNX_T0_ROTATION_RECEIPTS_FILE", "")
     held = open(ledger).read() if ledger and os.path.isfile(ledger) else ""
     open(os.path.join(stub, "ledger_at_new_window"), "w").write(held)
+    import glob
+    state = os.environ.get("VNX_T0_ROTATION_STATE_DIR", "")
+    found = glob.glob(os.path.join(state, "rotation-*", "takeover.json"))
+    open(os.path.join(stub, "takeover_at_new_window"), "w").write("\n".join(found))
     print("@7")
 elif cmd == "send-keys" and parse_send_keys(args)[1] == ["Enter"] and "l" not in parse_send_keys(args)[0]:
     st = load()
@@ -2166,3 +2170,42 @@ def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
     proc = _spawn(rig, env_extra={"VNX_PYTHON": str(broken)})
     assert "compact-window: t0_context_budget.py --compact-window failed" in proc.stderr
     assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000}
+
+
+# ── takeover.json: who handed the message role to whom (MSG-2e) ──────────────
+
+
+def _takeover(rig) -> dict:
+    return json.loads((_run_dir(rig) / "takeover.json").read_text(encoding="utf-8"))
+
+
+def test_takeover_file_names_both_sessions_before_the_window_opens(rig):
+    _handoff(rig, HANDOFF_BASE)
+    proc = _spawn(rig, env_extra={"CLAUDE_CODE_SESSION_ID": "env-old"})
+    assert proc.returncode == 0, proc.stderr
+    started_with = LAUNCH_TAIL_RE.search(_launch_line(rig)).group(1)
+    assert _takeover(rig) == {
+        "run_id": _run_dir(rig).name, "role_dir": str(rig["project"].resolve()),
+        "from_session": "env-old", "to_session": started_with,
+    }
+    path = _run_dir(rig) / "takeover.json"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert (rig["stub"] / "takeover_at_new_window").read_text() == str(path)
+
+
+def test_takeover_that_cannot_be_written_still_rotates(rig):
+    """The run dir is read-only for the takeover call alone."""
+    wrapper = rig["tmp"] / "bin" / "py-readonly-takeover"
+    wrapper.write_text(
+        f'#!/usr/bin/env bash\nif [ "$2" = takeover ]; then\n  chmod 500 "$4"\n'
+        f'  {shlex.quote(sys.executable)} "$@"; rc=$?\n  chmod 700 "$4"; exit $rc\nfi\n'
+        f'exec {shlex.quote(sys.executable)} "$@"\n')
+    wrapper.chmod(0o755)
+    _handoff(rig, HANDOFF_BASE)
+    proc = _spawn(rig, "--session-id", "old-1", env_extra={"VNX_PYTHON": str(wrapper)})
+    assert proc.returncode == 0, proc.stderr
+    assert not (_run_dir(rig) / "takeover.json").exists()
+    [line] = [l for l in proc.stderr.splitlines() if "no takeover.json" in l]
+    assert "cannot take over the message role by itself" in line
+    assert "Permission denied" in line
+    assert any(c[0] == "new-window" for c in _calls(rig))

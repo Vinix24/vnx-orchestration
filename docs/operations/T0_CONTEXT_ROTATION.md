@@ -621,6 +621,14 @@ The last stdout line is
 `new_window=@N old_window=@N goal_followup=0|1 run_dir=PATH close=on_delivery_confirmed start_dir=PATH`;
 `start_dir` is shell-quoted (`%q`) and is the last field.
 
+**Takeover proof.** Before the new window opens, the spawner runs
+`t0_rotation_state.py takeover`, which writes `takeover.json` in the run dir (mode 0600, once; an
+existing file is refused): `run_id`, `role_dir` (the resolved start folder), `from_session` and
+`to_session`. `from_session` is `--session-id`, `CLAUDE_CODE_SESSION_ID` or the pane's pending
+marker, in that order. No source, sources that differ, a marker that cannot be read or a failed
+write give no file and one log line: the successor cannot take over the message role by itself.
+The rotation goes on. It is the proof for the `vnx msg` role (ADR-115).
+
 Every run leaves `prompt.txt`, `first_step.txt`, `continuation.json` (`run_id`, `first_step`,
 `goal`, `handoff` as an absolute path), `goal.txt`, `goal_followup.log`, `delivery_job.sh`, `delivery_job.log` and
 `delivery.json` (later `kickoff_done.json`) in

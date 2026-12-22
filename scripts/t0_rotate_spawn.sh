@@ -468,6 +468,13 @@ if [ "$START_IN_T0" -eq 1 ]; then
   fi
 fi
 
+# Who hands over to whom (vnx msg, ADR-115), on record before the successor exists. Never stops
+# the rotation.
+takeover_err="$("$PYTHON" "$STATE_PY" takeover --run-dir "$RUN_DIR" --role-dir "$START_DIR" \
+    --to-session "$SUCCESSOR_UUID" --session-id "$SESSION_ID" --pane "$TMUX_PANE" \
+    --project-root "$PROJECT_ROOT" 2>&1)" \
+  || log "no takeover.json, the successor cannot take over the message role by itself (${takeover_err##*$'\n'})"
+
 # The T0 auto-compacts above the HARD band, so a rotation always fires first. A flag, not an env var:
 # it applies to this session only and is not inherited by the `claude -p` workers the T0 starts.
 compact_window="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --compact-window 2>/dev/null)" || compact_window=""
