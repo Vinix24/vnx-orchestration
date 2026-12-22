@@ -1,0 +1,246 @@
+"""Roles, one listener per role and takeover (ADR-115 decisions 6 and 7), on a ledger in tmp_path."""
+import importlib.util
+import json
+import os
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
+import agent_message_roles as roles
+import config_registry
+
+NOW = datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc)
+RUN, DECISION, T0 = "rotation-20261222-150000-4242", "B-20261222-0a1b2c3d", "operating/t0"
+REAL_SESSION, LOCK = roles.current_session, threading.Lock()
+LINK, LOST = RUN[:-1], ("M-takenrequest", "M-waitingblocker")
+
+
+class Refused(Exception):
+    code = property(lambda self: self.args[0])
+
+
+def _lines(directory):
+    return [json.loads(line) for line in (directory / "messages.ndjson").read_text().splitlines()]
+
+
+def _fold(directory):
+    lines = _lines(directory)
+    fold = SimpleNamespace(messages={}, listeners={}, last_line={}, run_ids=set(), line_count=len(lines))
+    for number, line in enumerate(lines, 1):
+        if line["event"] == "sent":
+            fold.messages[line["message_id"]] = SimpleNamespace(**line)
+        elif line["event"] == "transition":
+            fold.messages[line["message_id"]].state = line["to"]
+        elif line["event"] == "listener":
+            assert line["generation"] == number
+            fold.listeners[line["role"]] = fold.last_line[line["role"]] = SimpleNamespace(**line)
+            fold.run_ids.add(line["run_id"])
+        if line["event"] == "damaged" or line.get("action") == "released":
+            fold.listeners.clear()
+    return fold
+
+
+def _transact(directory, build, *, now):
+    with LOCK:
+        new = tuple(build(_fold(directory)))
+        time.sleep(0.02)  # a check outside this lock would let the second listener in
+        _post(directory, *new)
+        return _fold(directory), new
+
+
+def _post(directory, *rows):
+    with open(directory / "messages.ndjson", "a") as out:
+        out.writelines(json.dumps(row) + "\n" for row in rows)
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "agent_messages", SimpleNamespace(Refused=Refused, transact=_transact))
+    box = SimpleNamespace(dir=tmp_path, cwd=tmp_path / "op", other=tmp_path / "op" / "deep", procs={})
+    box.other.mkdir(parents=True), (tmp_path / "state" / RUN).mkdir(parents=True), _post(box.dir)
+    box.data = {"version": 1, "routes": [], "roles": [
+        {"role": T0, "dir": str(box.cwd), "accounts": ["vnx"], "max_class": "own"},
+        {"role": "programma/manager", "dir": str(box.other), "accounts": ["sm"], "max_class": "public"}]}
+    box.file, box.proof = tmp_path / "roles.json", tmp_path / "state" / RUN / "takeover.json"
+    box.file.write_text(json.dumps(box.data))
+    for key, value in (("VNX_OVERRIDE_MSG_ROLES_FILE", str(box.file)), ("VNX_OVERRIDE_MSG_ENABLED", "1"),
+                       ("VNX_T0_ROTATION_STATE_DIR", str(tmp_path / "state")), ("HOME", str(tmp_path))):
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(roles, "current_session", lambda: box.me)
+    monkeypatch.setattr(roles, "_probe", lambda pid: box.procs.get(pid, ("dead", None)))
+
+    def be(session, pid=1, harness="claude_code", account="vnx"):
+        box.procs.setdefault(pid, ("alive", "s1"))
+        box.me = roles.Session(session, harness, account, pid, "s1" if pid else None)
+        return box.me
+
+    def held(then="new", **old):  # "old" holds the role with a message in each state; then "new" starts
+        box.be("old", **old)
+        listener = box.listen()[0]
+        for state, kind in (("taken", "request"), ("waiting", "blocker"), ("new", "request"), ("taken", "info")):
+            _post(box.dir, {"message_id": f"M-{state}{kind}", "event": "sent", "to_role": T0, "kind": kind,
+                            "from_role": "programma/manager", "from_session": "x", "state": state})
+        box.be("new", pid=2) if then else None
+        return listener
+
+    box.be, box.held = be, held
+    box.prove = lambda **change: box.proof.write_text(json.dumps(
+        {"run_id": RUN, "role_dir": str(box.cwd), "from_session": "old", "to_session": "new", **change}))
+    box.listen = lambda run_id=None: roles.listen(box.dir, cwd=box.cwd, run_id=run_id, now=NOW)
+    box.release = lambda role=None, to=None: roles.release(box.dir, cwd=box.cwd, role=role, decision=to, now=NOW)
+    return box
+
+
+def refuses(code, call, *args, why=None):
+    with pytest.raises(Refused, match=why) as caught:
+        call(*args)
+    assert caught.value.code == code
+
+
+def test_longest_directory_wins_and_a_sibling_prefix_does_not_match(box, tmp_path):
+    book = roles.load_roles()
+    (tmp_path / "link").symlink_to(box.other)
+    assert roles.role_for(box.cwd / "x", book).role == T0
+    assert roles.role_for(tmp_path / "link" / "x", book).role == "programma/manager"
+    refuses("role_unknown", roles.role_for, tmp_path / "op-sibling", book)
+
+
+@pytest.mark.parametrize("change", [
+    {"version": 2}, {"version": True}, {"roles": []}, {"routes": None}, {"routes": [{"from": T0, "to": "no/such"}]},
+    {"role": "Bad"}, {"role": "programma/manager"}, {"dir": "rel"}, {"dir": None}, {"accounts": ["unknown"]},
+    {"accounts": []}, {"max_class": "secret"}, {"extra": 1}])
+def test_a_malformed_roles_file_is_refused(box, change):
+    (box.data if set(change) & {"version", "roles", "routes"} else box.data["roles"][0]).update(change)
+    box.file.write_text(json.dumps(box.data))
+    refuses("roles_invalid", roles.load_roles)
+
+
+def test_only_an_empty_key_gives_the_default_roles(box, tmp_path, monkeypatch):
+    for raw in (b"{", b"\xff", None):
+        box.file.unlink() if raw is None else box.file.write_bytes(raw)
+        refuses("roles_invalid", roles.load_roles)
+    monkeypatch.setenv("VNX_OVERRIDE_MSG_ROLES_FILE", "")
+    refuses("roles_invalid", roles.load_roles)  # no projects.json
+    (tmp_path / ".vnx").mkdir()
+    (tmp_path / ".vnx" / "projects.json").write_text('{"projects": [{"project_id": "abc", "path": "%s"}]}' % box.cwd)
+    assert roles.load_roles().roles == {"abc/t0": roles.Role("abc/t0", box.cwd.resolve(), frozenset({"vnx"}), "own")}
+    monkeypatch.setattr(config_registry, "resolve_with_source", lambda *a, **k: (None, "global_config_error"))
+    refuses("roles_invalid", roles.load_roles)
+
+
+def test_clear_and_a_planned_rotation_keep_the_taken_messages(box):
+    first = box.held(then=None)
+    assert box.listen() == (first, ()) and first.generation == 1  # same session, same process: no line
+    box.be("cleared")
+    cleared, lost = box.listen()
+    assert (cleared.action, cleared.generation, lost) == ("renewed", 6, ())
+    box.prove(from_session="cleared")
+    box.be("new", pid=2)
+    taken, lost = box.listen(RUN)
+    assert (taken.action, taken.run_id, lost) == ("taken_over", RUN, ()) and box.listen(RUN)[0] == taken
+    box.be("stranger", pid=3)
+    refuses("not_listener", box.release)
+    box.be("cleared")
+    refuses("generation_stale", box.release)
+    assert _fold(box.dir).messages[LOST[0]].state == "taken"
+    box.be("new", pid=2)
+    assert box.release() == LOST
+    box.be("cleared"), box.listen(), box.be("new", pid=2)
+    refuses("run_id_refused", box.listen, RUN, why="used before")
+
+
+@pytest.mark.parametrize("process,dead", [(("dead", None), True), (("alive", "later"), True),
+                                          (("alive", "s1"), False), (("unknown", None), False), (("alive", None), False)])
+def test_only_a_process_that_is_provably_gone_loses_the_role(box, process, dead):
+    box.held()
+    box.procs[1] = process
+    if dead:
+        listener, lost = box.listen()
+        assert (listener.action, listener.generation, lost) == ("taken_over", 8, LOST)
+        assert [m.state for m in _fold(box.dir).messages.values()] == ["unknown", "unknown", "new", "taken"]
+    else:
+        refuses("role_held", box.listen, why="session old")
+        assert _lines(box.dir)[-1].items() >= {"event": "refused", "reason": "role_held", "from_role": T0}.items()
+
+
+@pytest.mark.parametrize("run,change", [
+    (RUN, None), ("", {}), ("../" + RUN, {}), (LINK, {"run_id": LINK}), (RUN, {"run_id": LINK}), (RUN, {"role_dir": "deep"}),
+    (RUN, {"role_dir": "."}), (RUN, {"from_session": "x"}), (RUN, {"to_session": "x"}), (RUN, {"from_session": None})])
+def test_a_run_id_without_matching_proof_is_refused(box, run, change):
+    box.held()
+    box.proof.parent.with_name(LINK).symlink_to(box.proof.parent)
+    if change is not None:
+        box.prove(**{k: str(box.other) if v == "deep" else v for k, v in change.items()})
+    refuses("run_id_refused", box.listen, run, why="Repair the rotation")
+
+
+def test_two_simultaneous_listeners_give_one_holder(box, monkeypatch):
+    sessions = [box.be("s1"), box.be("s2", pid=2)]
+    monkeypatch.setattr(roles, "current_session", sessions.pop)
+    with ThreadPoolExecutor(2) as pool:
+        failures = [call.exception() for call in [pool.submit(box.listen), pool.submit(box.listen)]]
+    assert sorted(getattr(failure, "code", "holds") for failure in failures) == ["holds", "role_held"]
+
+
+def test_a_codex_listener_lives_until_it_is_released_with_a_decision(box):
+    box.held(then=None, pid=None, harness="codex")
+    assert box.listen()[0].generation == 1
+    box.be("new", pid=2)
+    refuses("role_held", box.listen)
+    for decision in (None, "B-1", DECISION + "\n"):
+        refuses("decision_missing", box.release, T0, decision)
+    refuses("role_unknown", box.release, "no/such", DECISION)
+    assert box.release(T0, DECISION) == LOST and _lines(box.dir)[-1]["decision"] == DECISION
+    refuses("not_listener", box.release, T0, DECISION)
+    assert box.listen()[0].action == "registered" and box.release() == ()
+
+
+def test_damage_account_ledger_failure_and_switch(box, monkeypatch):
+    box.held()
+    _post(box.dir, {"event": "damaged"})
+    refuses("role_held", box.listen)
+    box.be("old")
+    refuses("generation_stale", box.release)
+    assert box.listen()[0].action == "renewed" and _fold(box.dir).messages[LOST[0]].state == "taken"
+    box.be("old", account="unknown")
+    refuses("account_not_allowed", box.listen)
+    monkeypatch.setattr(sys.modules["agent_messages"], "transact", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        box.listen()
+    monkeypatch.setenv("VNX_OVERRIDE_MSG_ENABLED", "0")
+    refuses("disabled", box.listen)
+
+
+def test_current_session_and_its_account(box, tmp_path, monkeypatch):
+    for name in [n for n in os.environ if n.startswith(("CODEX_", "ANTHROPIC_", "CLAUDE"))]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "abc")
+    refuses("session_unknown", REAL_SESSION)
+    monkeypatch.setenv("CLAUDE_PID", "7")
+    for box.procs[7] in (("dead", None), ("unknown", None), ("alive", None)):
+        refuses("session_unknown", REAL_SESSION)
+    box.procs[7] = ("alive", "s1")
+    assert REAL_SESSION() == roles.Session("abc", "claude_code", "vnx", 7, "s1")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "b"))
+    for mapping, slot in (('[{"map": "~/b", "slot": "sm"}]', "sm"), ("[]", "unknown"), ("{", "unknown")):
+        monkeypatch.setenv("VNX_OVERRIDE_ACCOUNT_DIRS", mapping)
+        assert REAL_SESSION().account == slot
+    for url, harness in (("http://localhost:1", "unknown"), ("https://api.deepseek.com/anthropic", "deepseek_harness")):
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
+        assert REAL_SESSION().harness == harness
+    monkeypatch.setenv("CODEX_THREAD_ID", "t1")
+    refuses("session_unknown", REAL_SESSION)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("agent_messages") is None, reason="agent_messages (MSG-1) is absent")
+def test_listen_and_release_on_the_real_ledger(box, monkeypatch):
+    monkeypatch.delitem(sys.modules, "agent_messages")
+    box.be("old")
+    assert (box.listen()[0].generation, box.release()) == (1, ())
