@@ -172,6 +172,86 @@ class TestAStaleClaimIsTakenOver:
             dispatch_bridge.claim_dispatch_id("dlv-jjjjjjjjjjjj", PID)
 
 
+def _old_unmarked_dir(parent: Path, name: str) -> Path:
+    d = parent / name
+    d.mkdir(parents=True)
+    (d / "keep.txt").write_text("precious")
+    old = time.time() - 3600
+    os.utime(d, (old, old))
+    return d
+
+
+def _linked_pending(env, outside: Path) -> Path:
+    pending = _pending(env, "x").parent
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    if pending.exists():
+        pending.rmdir()
+    pending.symlink_to(outside, target_is_directory=True)
+    return pending
+
+
+class TestContainmentPrecedesEveryClaimMutation:
+    def test_a_pending_root_linked_outside_is_refused_and_nothing_there_changes(self, env, tmp_path):
+        import dispatch_bridge
+        victim = _old_unmarked_dir(tmp_path / "outside", "dlv-mmmmmmmmmmmm")
+        _linked_pending(env, victim.parent)
+        with pytest.raises(ValueError, match="resolves outside data root"):
+            dispatch_bridge.claim_dispatch_id(victim.name, PID)
+        assert (victim / "keep.txt").read_text() == "precious"
+        assert os.listdir(victim.parent) == [victim.name], "no lock file, no rename"
+
+    def test_a_bundle_dir_linked_outside_is_refused(self, env, tmp_path):
+        import dispatch_bridge
+        victim = _old_unmarked_dir(tmp_path / "outside", "target")
+        link = _pending(env, "dlv-nnnnnnnnnnnn")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(victim, target_is_directory=True)
+        with pytest.raises(ValueError, match="escapes pending root"):
+            dispatch_bridge.claim_dispatch_id(link.name, PID)
+        assert link.is_symlink() and os.listdir(victim) == ["keep.txt"]
+
+    def test_a_bundle_dir_linked_inside_pending_is_not_taken_over(self, env):
+        import dispatch_bridge
+        other = _old_unmarked_dir(_pending(env, "x").parent, "dlv-oooooooooooo")
+        link = other.with_name("dlv-pppppppppppp")
+        link.symlink_to(other, target_is_directory=True)
+        with pytest.raises(ValueError, match="pending bundle"):
+            dispatch_bridge.claim_dispatch_id(link.name, PID)
+        assert link.is_symlink() and (other / "keep.txt").exists()
+
+    def test_a_lock_file_linked_outside_is_refused(self, env, tmp_path):
+        import dispatch_bridge
+        pending = _pending(env, "x").parent
+        pending.mkdir(parents=True, exist_ok=True)
+        (pending / ".dlv-qqqqqqqqqqqq.claim.lock").symlink_to(tmp_path / "planted")
+        with pytest.raises(ValueError, match="escapes pending root"):
+            dispatch_bridge.claim_dispatch_id("dlv-qqqqqqqqqqqq", PID)
+        assert not (tmp_path / "planted").exists()
+
+    @pytest.mark.parametrize("spec", [False, True], ids=["unstaged", "with-spec"])
+    def test_release_of_a_linked_bundle_dir_deletes_nothing(self, env, tmp_path, caplog, spec):
+        import dispatch_bridge
+        victim = _old_unmarked_dir(tmp_path / "outside", "target")
+        (victim / ".claim").write_text("1")
+        if spec:
+            (victim / "dispatch-spec.json").write_text("{}")
+        before = sorted(os.listdir(victim))
+        link = _pending(env, "dlv-rrrrrrrrrrrr")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(victim, target_is_directory=True)
+        dispatch_bridge.release_unstaged_claim(link)
+        assert link.is_symlink() and sorted(os.listdir(victim)) == before
+        assert "nothing deleted" in caplog.text
+
+    def test_release_under_a_pending_root_linked_outside_deletes_nothing(self, env, tmp_path, caplog):
+        import dispatch_bridge
+        victim = _old_unmarked_dir(tmp_path / "outside", "dlv-ssssssssssss")
+        pending = _linked_pending(env, victim.parent)
+        dispatch_bridge.release_unstaged_claim(env["state_dir"].parent.resolve() / "dispatches/pending" / victim.name)
+        assert (victim / "keep.txt").exists()
+        assert "nothing deleted" in caplog.text
+
+
 class TestStageTakesTheRefFlags:
     def test_base_work_and_pr_reach_the_spec(self, tmp_path, monkeypatch):
         import dispatch_bridge
