@@ -58,7 +58,7 @@ def run_command(command: str, expect: Optional[str], worktree: Path, project_id:
                               "exit_code": None, "duration_s": 0.0, "output": []}
     if reason := refusal(command, worktree):
         return {**result, "detail": f"refused: {reason}: {result['command']}"}
-    env = {k: os.environ[k] for k in _ENV_KEPT if k in os.environ}
+    env = {k: v for k, v in os.environ.items() if k in _ENV_KEPT}
     env = scrub_env({**env, "VNX_HOME": str(worktree), "VNX_PROJECT_ID": project_id}, DEFAULT_SCRUB_KEY_PATTERNS)
     started = time.monotonic()
     # Files, not pipes: a child that outlives the command cannot keep the read open.
