@@ -16,7 +16,15 @@ an operator file, ``~/.vnx/content_boundary.json`` (version 1)::
     }
 
 The last two keys (optional) add slug parts the steering source refuses and project ids the
-cohort queries measure.
+cohort queries measure. Two more optional keys hold the operator's rules for agent messages
+(ADR-115) and nothing else::
+
+    "provider_class_rules": [{"provider": "claude", "classes": ["public", "own"],
+                              "projects": ["proj-a"], "decision": "B-20261222-0a1b2c3d"}]
+    "own_message_senders": [{"dir": "~/some/folder", "decision": "B-20261222-0a1b2c3d"}]
+
+Without a matching row the answer is no. A malformed one of these two keys closes that key
+(``BoundaryRuleError``) and leaves every other field as it was.
 
 Restricted content (class ``client`` or ``personal``) may go to Claude, codex and local models.
 It never goes to GLM, DeepSeek, kimi or any litellm/openrouter lane. A project listed in
@@ -38,9 +46,10 @@ import re
 import stat
 import sys
 import threading
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +88,11 @@ SRC_MARKER_UNREADABLE = "marker_unreadable"
 SRC_TEXT_PATH = "text_path"
 SRC_CANARY = "canary"
 
+# Agent messages (ADR-115). These data classes are not the origin classes above.
+MESSAGE_PROVIDERS: FrozenSet[str] = frozenset({"claude", "codex", "deepseek"})
+MESSAGE_CLASSES: FrozenSet[str] = frozenset({"public", "own", "client", "private"})
+_DECISION_RE = re.compile(r"B-[0-9]{8}-[0-9a-f]{8}")
+
 _CANARY_RE = re.compile(r"^[A-Za-z0-9]{16,}$")
 _GLOB_CHARS = "*?["
 # A path in free text ends at whitespace or a quote/bracket/punctuation delimiter.
@@ -92,6 +106,17 @@ class Origin:
     cls: str
     project_id: Optional[str] = None
     source: str = SRC_NONE
+
+
+class BoundaryRuleError(Exception):
+    """A malformed message rule key. Names the key and the row, never a path or a value."""
+
+
+@dataclass(frozen=True)
+class ProviderClassRule:
+    provider: str
+    classes: Tuple[str, ...]
+    projects: Tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -108,6 +133,10 @@ class Boundary:
     cohort_projects: Tuple[str, ...] = ()
     reason: str = ""
     source_path: Optional[Path] = None
+    provider_class_rules: Tuple[ProviderClassRule, ...] = ()
+    provider_class_rules_error: str = ""
+    own_message_senders: Tuple[Path, ...] = ()
+    own_message_senders_error: str = ""
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -139,6 +168,65 @@ def _string_list(data: dict, key: str) -> Tuple[str, ...]:
         return tuple(raw)
     print(f"warning: {key} in the content boundary file is not a list of strings; ignored", file=sys.stderr)
     return ()
+
+
+def _is_string_list(raw: object) -> bool:
+    return isinstance(raw, list) and bool(raw) and all(isinstance(i, str) and i.strip() for i in raw)
+
+
+def _has_fields(row: object, fields: Set[str]) -> bool:
+    """Exactly these fields, and a decision id of the operator among them."""
+    return (isinstance(row, dict) and set(row) == fields and isinstance(row["decision"], str)
+            and _DECISION_RE.fullmatch(row["decision"]) is not None)
+
+
+def _provider_class_row(row: object) -> Optional[ProviderClassRule]:
+    """The rule in one row; None when the row is malformed."""
+    if not _has_fields(row, {"provider", "classes", "projects", "decision"}):
+        return None
+    provider, classes, projects = row["provider"], row["classes"], row["projects"]
+    if not isinstance(provider, str) or provider not in MESSAGE_PROVIDERS:
+        return None
+    if not _is_string_list(classes) or not MESSAGE_CLASSES.issuperset(classes):
+        return None
+    if not _is_string_list(projects):
+        return None
+    return ProviderClassRule(provider, tuple(classes), tuple(projects))
+
+
+def _own_sender_row(row: object) -> Optional[Path]:
+    """The resolved directory in one row; None when malformed. A relative ``dir`` is malformed:
+    it would name another folder for every working directory."""
+    if not _has_fields(row, {"dir", "decision"}) or not isinstance(row["dir"], str):
+        return None
+    try:
+        return _real(row["dir"]) if os.path.isabs(os.path.expanduser(row["dir"])) else None
+    except ValueError:  # a NUL or a lone surrogate: no path, so the row is malformed
+        return None
+
+
+def _rule_rows(data: dict, key: str, parse: Callable[[object], object]) -> Tuple[tuple, str]:
+    """Parsed rows and an empty error, or no rows and the error that closes the key. Rows count from 1."""
+    if key not in data:
+        return (), ""
+    raw = data[key]
+    if not isinstance(raw, list) or not raw:
+        return (), f"{key} is malformed: not a list with rows"
+    rows = tuple(parse(row) for row in raw)
+    if None in rows:
+        return (), f"{key} is malformed: row {rows.index(None) + 1}"
+    return rows, ""
+
+
+def _message_rule_fields(data: dict) -> Dict[str, object]:
+    rules, rules_error = _rule_rows(data, "provider_class_rules", _provider_class_row)
+    senders, senders_error = _rule_rows(data, "own_message_senders", _own_sender_row)
+    personal = data.get("personal_roots", [])
+    if senders and personal != [] and not _is_string_list(personal):
+        # ``_roots`` drops what it cannot read, so a personal folder could pass as an ordinary one.
+        senders, senders_error = (), "own_message_senders is closed: personal_roots is malformed"
+    return {"provider_class_rules": rules, "provider_class_rules_error": rules_error,
+            "own_message_senders": senders, "own_message_senders_error": senders_error}
 
 
 def _read_canary_token(token_file: Optional[Path]) -> Optional[str]:
@@ -192,6 +280,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         forbidden_slug_parts=_string_list(data, "forbidden_slug_parts"),
         cohort_projects=_string_list(data, "cohort_projects"),
         source_path=boundary_path,
+        **_message_rule_fields(data),
     )
 
 
@@ -206,6 +295,36 @@ def allowed_exception_providers(project_id: Optional[str],
 
 def _under(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
+
+
+def provider_may_read(provider: str, data_class: str, project_id: str, *,
+                      boundary: Optional[Boundary] = None) -> bool:
+    """True only when one row names this provider, class and project. Malformed: ``BoundaryRuleError``."""
+    b = boundary if boundary is not None else load_boundary()
+    if b.provider_class_rules_error:
+        raise BoundaryRuleError(b.provider_class_rules_error)
+    return b.configured and any(
+        rule.provider == provider and data_class in rule.classes and project_id in rule.projects
+        for rule in b.provider_class_rules)
+
+
+def _folded(path: Path) -> Path:
+    """For a refusal only: on a case-insensitive volume two spellings are one folder."""
+    return Path(unicodedata.normalize("NFC", str(path)).casefold())
+
+
+def sender_may_declare_own(directory: Path, *, boundary: Optional[Boundary] = None) -> bool:
+    """True only when the resolved directory is exactly the ``dir`` of a row, outside every
+    personal root. A malformed key raises ``BoundaryRuleError``."""
+    b = boundary if boundary is not None else load_boundary()
+    if b.own_message_senders_error:
+        raise BoundaryRuleError(b.own_message_senders_error)
+    if not b.configured or not isinstance(directory, Path):
+        return False
+    resolved = _real(directory)
+    if any(_under(_folded(resolved), _folded(root)) for root in b.personal_roots):
+        return False
+    return resolved in b.own_message_senders
 
 
 @dataclass(frozen=True)
