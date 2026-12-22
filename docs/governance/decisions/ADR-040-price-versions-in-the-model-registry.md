@@ -57,3 +57,16 @@ DeepSeek and OpenRouter prices are recorded as measured on 2026-09-14 (`provider
 - **Stricter — an unpriced model is explicit.** Where the rate-table fallback produced `None` that downstream could read as `$0`, `price_run` returns `unavailable:no_price:<model>`. A model dropped from the registry (or a lane the registry does not curate, such as `litellm:openrouter`'s gpt-4o-mini) surfaces as unpriced instead of free.
 - **The introduced risk — a table caller breaks.** Any caller that still reaches for the removed rate-table symbols fails at import time, which is the point: the removal is enforced by the language, not by convention. The blast radius was enumerated and each caller migrated in the same change.
 - **The introduced risk — two price surfaces.** Keeping the flat pair alongside `price_versions` is a deliberate transitional read surface for raw YAML consumers, and it re-introduces the possibility of drift. It is bounded by the drift test, which fails the moment the flat pair and the latest version disagree.
+
+## Amendment (2026-12-22): the run date picks the version
+
+`price_run` applied the latest version to every run, so a new row also repriced
+older runs that were priced afterwards (a backfill). It now applies the version in
+force on the UTC date of the segment's `ts`, or of its `priced_at` (the ledger
+passes the run's `occurred_from`). A segment with neither takes the latest; a run
+older than the first row takes the first row. `price_run` also resolves the model
+strictly: an unregistered id gives `cost_usd=None`, one warning naming it, and
+never the price of the family key it starts with.
+
+The live flat-field path in `provider_dispatch._compute_cost` does not yet apply
+the strict resolution.

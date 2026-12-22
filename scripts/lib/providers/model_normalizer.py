@@ -19,11 +19,13 @@ provider-prefix-stripped forms of the last two:
   claude-opus-5                 -> opus-5
   claude-sonnet-5               -> sonnet-5
   claude-sonnet-5-5             -> sonnet-5-5
+  claude-sonnet-5-6             -> sonnet-5-6
+  claude-opus-5-6               -> opus-5-6
   claude-sonnet-4-6             -> sonnet-4-6
   claude-fable-5                -> fable-5
 
 ``comparable_model_name()`` goes one step further, to the model that answers
-the name (``sonnet`` and ``claude-sonnet-5-5`` are one model), for the review
+the name (``sonnet`` and ``claude-sonnet-5-6`` are one model), for the review
 rule that a reviewer never runs the builder's model.
 
 Unknown/unmapped strings pass through unchanged — the caller decides how to
@@ -260,7 +262,7 @@ def comparable_model_name(model: Optional[str]) -> str:
     ``deepseek-v4-flash`` is ``deepseek-flash``), else the id it is called with
     (``litellm_name`` without its routing prefix, else ``cli_model_arg``). Keys
     answered by the same model are one model: ``sonnet`` and
-    ``claude-sonnet-5-5`` are both ``sonnet-5-5``, ``opus`` is ``opus-4-8``.
+    ``claude-sonnet-5-6`` are both ``sonnet-5-6``, ``opus`` is ``opus-4-8``.
 
     Empty, never guessed, for a name that is no registry key or alias, for a key
     whose entries name nothing that answers it (``kimi-default``), and for a key

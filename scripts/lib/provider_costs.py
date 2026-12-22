@@ -74,6 +74,68 @@ def registry_key_for_provider(provider: str) -> str | None:
     return registry_key or None
 
 
+def _as_utc(ts: object) -> datetime:
+    """A timestamp as a datetime, in UTC when it carries a zone. An unreadable one raises ValueError."""
+    dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    return dt.astimezone(timezone.utc) if dt.tzinfo is not None else dt
+
+
+def _registered_versions(provider: str, model: str) -> list | None:
+    """The price versions of a registered ``model``; ``None``, with one warning naming it, otherwise.
+
+    Identity is strict (``resolve_model_identity``): an unregistered id such as
+    ``claude-sonnet-9-9`` never takes the price of the family key it starts with.
+    """
+    from providers import provider_registry  # noqa: PLC0415 — lazy, cycle-safe
+
+    registry_key = registry_key_for_provider(provider)
+    versions = None
+    if registry_key:
+        try:
+            key = provider_registry.resolve_model_identity(registry_key, model)
+            versions = provider_registry.resolve_price_versions(registry_key, key)
+        except provider_registry.RegistryLookupError:  # vnx-silent-except: warned below, cost stays unknown
+            versions = None
+    if not versions:
+        logger.warning(
+            "price_run: no registered price for model %r (provider %r); cost is unknown", model, provider,
+        )
+    return versions
+
+
+def _version_for(versions: list, segment: dict):
+    """The price version in force when the segment ran (ADR-040).
+
+    The segment's ``ts``, else its ``priced_at``; a segment with neither is a run
+    priced now and takes the latest. A run older than the first version takes the
+    first, the oldest price the registry knows.
+    """
+    moment = segment.get("ts") or segment.get("priced_at")
+    if moment is None:
+        return versions[-1]
+    day = _as_utc(moment).date().isoformat()
+    in_force = [version for version in versions if version.date <= day]
+    return in_force[-1] if in_force else versions[0]
+
+
+def _segment_cost(version, segment: dict) -> float:
+    """USD for one segment at ``version``'s rates, off-peak when the version has that split."""
+    has_split = (
+        version.off_peak_input_per_mtok is not None
+        and version.off_peak_output_per_mtok is not None
+    )
+    off_peak = has_split and not _segment_is_peak(segment, has_split)
+    in_rate = version.off_peak_input_per_mtok if off_peak else version.input_per_mtok
+    out_rate = version.off_peak_output_per_mtok if off_peak else version.output_per_mtok
+    cost = (int(segment.get("input") or 0) / 1_000_000) * in_rate
+    cost += (int(segment.get("output") or 0) / 1_000_000) * out_rate
+    if version.cache_read_per_mtok:
+        cost += (int(segment.get("cache_read") or 0) / 1_000_000) * version.cache_read_per_mtok
+    if version.cache_write_per_mtok:
+        cost += (int(segment.get("cache_write") or 0) / 1_000_000) * version.cache_write_per_mtok
+    return cost
+
+
 def _is_peak(ts: object) -> bool:
     """Classify a timestamp against the DeepSeek peak window (ADR-040).
 
@@ -81,12 +143,7 @@ def _is_peak(ts: object) -> bool:
     rest and bills at half the peak rate. A weekend or an out-of-window weekday
     hour is off-peak.
     """
-    if isinstance(ts, datetime):
-        dt = ts
-    else:
-        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc)
+    dt = _as_utc(ts)
     if dt.weekday() >= 5:  # Saturday / Sunday
         return False
     hour = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
@@ -115,8 +172,8 @@ def price_run(provider: str, model: str, segments) -> tuple[float | None, str]:
     """Price one run, split into segments at a price boundary (ADR-040).
 
     The single entry point for pricing. Resolves ``(provider, model)`` against
-    the model registry and applies the latest dated price version per segment,
-    so a run that crosses a price boundary (DeepSeek's peak window) is priced
+    the model registry and applies per segment the dated price version in force
+    at its ``ts`` or ``priced_at`` (the latest without one), so a run that crosses a price boundary (DeepSeek's peak window) is priced
     with two rates.
 
     Args:
@@ -131,53 +188,29 @@ def price_run(provider: str, model: str, segments) -> tuple[float | None, str]:
             (all optional, default 0) — and optionally a rate-class selector
             ``peak`` (bool) or ``ts`` (datetime / ISO-8601) for providers with
             a peak/off-peak split. A segment with neither defaults to peak.
+            ``priced_at`` dates a segment without setting its rate class.
 
     Returns:
         ``(cost_usd, cost_source)``. ``cost_usd`` is the total USD cost, or
-        ``None`` when the model has no price. ``cost_source`` is a provenance
+        ``None`` when the model is not registered or has no price
+        (one warning names it). ``cost_source`` is a provenance
         string: ``"<model>@<version-date>"`` for a priced run, or
         ``"unavailable:no_price:<model>"`` for a model without a price — never
         a silent 0.
     """
-    from providers import provider_registry  # noqa: PLC0415 — lazy, cycle-safe
-
-    registry_key = registry_key_for_provider(provider)
-    if not registry_key:
-        return None, f"unavailable:no_price:{model}"
-
-    versions = provider_registry.resolve_price_versions(registry_key, model)
+    versions = _registered_versions(provider, model)
     if not versions:
         return None, f"unavailable:no_price:{model}"
 
-    version = versions[-1]  # latest by date
-    has_split = (
-        version.off_peak_input_per_mtok is not None
-        and version.off_peak_output_per_mtok is not None
-    )
-
-    total = 0.0
+    total, applied = 0.0, []
     for segment in segments or []:
         if not isinstance(segment, dict):
             continue
-        peak = _segment_is_peak(segment, has_split)
-        in_rate = (
-            version.off_peak_input_per_mtok if (has_split and not peak) else version.input_per_mtok
-        )
-        out_rate = (
-            version.off_peak_output_per_mtok if (has_split and not peak) else version.output_per_mtok
-        )
-        in_t = int(segment.get("input") or 0)
-        out_t = int(segment.get("output") or 0)
-        cache_read_t = int(segment.get("cache_read") or 0)
-        cache_write_t = int(segment.get("cache_write") or 0)
-        total += (in_t / 1_000_000) * in_rate
-        total += (out_t / 1_000_000) * out_rate
-        if version.cache_read_per_mtok:
-            total += (cache_read_t / 1_000_000) * version.cache_read_per_mtok
-        if version.cache_write_per_mtok:
-            total += (cache_write_t / 1_000_000) * version.cache_write_per_mtok
+        version = _version_for(versions, segment)
+        applied.append(version.date)
+        total += _segment_cost(version, segment)
 
-    return round(total, 8), f"{model}@{version.date}"
+    return round(total, 8), f"{model}@{max(applied, default=versions[-1].date)}"
 
 
 def _make_record_id(

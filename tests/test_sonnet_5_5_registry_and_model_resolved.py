@@ -5,10 +5,9 @@ Dispatch 20260929-registry-sonnet-5-5.
 Two facts pinned here:
 
 1. The registry knows Sonnet 5.5. Since CLI 2.1.284 (2026-09-28 ~22:00) the alias
-   ``sonnet`` in ``claude -p --model sonnet`` resolves to ``claude-sonnet-5-5``;
-   the registry alias and the ``sonnet-5-5`` entry carry that id and the
-   first-party price (2.00 / 10.00, cache hit 0.20). ``sonnet-5`` stays for the
-   comparison of 5 against 5.5.
+   ``sonnet`` resolved to ``claude-sonnet-5-5`` until it moved to 5.6; the
+   ``sonnet-5-5`` entry carries the first-party price (2.00 / 10.00, cache hit
+   0.10). ``sonnet-5`` stays for the comparison of 5 against 5.5.
 
 2. A receipt records the model that actually ran. The receipt's ``model`` keeps
    the REQUESTED value (``sonnet``); the init event of the claude stream carries
@@ -56,16 +55,16 @@ def anthropic_models():
     return provider_registry.load()["anthropic"].models
 
 
-@pytest.mark.parametrize("key", ["sonnet", "sonnet-5-5"])
-def test_sonnet_alias_and_5_5_resolve_to_claude_sonnet_5_5(anthropic_models, key):
+@pytest.mark.parametrize("key, model_id", [("sonnet", "claude-sonnet-5-6"), ("sonnet-5-5", "claude-sonnet-5-5")])
+def test_sonnet_alias_is_5_6_and_5_5_keeps_its_own_entry(anthropic_models, key, model_id):
     entry = anthropic_models.get(key)
     assert entry is not None, f"registry has no anthropic/{key} entry"
-    assert entry.litellm_name == "anthropic/claude-sonnet-5-5"
+    assert entry.litellm_name == f"anthropic/{model_id}"
     assert (entry.cost_input_per_mtok, entry.cost_output_per_mtok) == (2.00, 10.00)
-    assert entry.cost_cache_read_per_mtok == 0.20
+    assert entry.cost_cache_read_per_mtok == 0.10
     assert entry.max_tokens == 128000
     assert entry.context_window == 1000000
-    assert entry.price_checked_at == "2026-09-29"
+    assert entry.price_checked_at == "2026-12-21"
     assert entry.price_source.startswith("Anthropic first-party")
     assert "platform.claude.com/docs/en/about-claude/pricing" in entry.price_source
 
@@ -78,8 +77,9 @@ def test_sonnet_5_stays_claude_sonnet_5_for_the_comparison(anthropic_models):
 
 def test_cost_lookup_prices_the_alias_with_cache_hit_rate():
     pricing = _load_pricing_from_registry("claude", "sonnet")
-    assert pricing == {"input": 2.00, "output": 10.00, "cache_read": 0.20}
+    assert pricing == {"input": 2.00, "output": 10.00, "cache_read": 0.10}
     assert _load_pricing_from_registry("claude", "claude-sonnet-5-5") == pricing
+    assert _load_pricing_from_registry("claude", "claude-sonnet-5-6") == pricing
 
 
 def test_cost_loader_maps_claude_sonnet_5_5_to_its_own_key():

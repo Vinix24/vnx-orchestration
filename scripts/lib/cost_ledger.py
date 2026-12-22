@@ -614,7 +614,8 @@ def _price(run: RunCost, model: str, tokens: Mapping[str, Optional[int]], segmen
     if any(tokens[name] is None for name in _billable_fields(run.provider, model)):
         amount, source = None, f"{_UNAVAILABLE}usage_unknown"
     else:
-        priced = [_price_segment(segment) for segment in (segments or [{"tokens": tokens}])]
+        priced = [{**_price_segment(segment), "priced_at": run.occurred_from}
+                  for segment in (segments or [{"tokens": tokens}])]
         amount, raw_source = provider_costs.price_run(run.provider, model, priced)
         source = raw_source if amount is None else _PRICE_TABLE + (raw_source.rsplit("@", 1)[1] or "undated")
     if run.billing == "metered":
