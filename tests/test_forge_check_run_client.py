@@ -65,6 +65,12 @@ def _allow_real_publish_check_run_call(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(fcr.TEST_POST_OPT_IN_ENV, "1")
 
 
+@pytest.fixture(autouse=True)
+def _keychain_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests cover the macOS keychain source, also on the Linux runner."""
+    monkeypatch.setattr(fcr, "_platform", lambda: "darwin")
+
+
 @pytest.fixture(scope="module")
 def rsa_keypair() -> Tuple[str, str]:
     """A throwaway RSA keypair as (private PEM, public PEM)."""

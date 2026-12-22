@@ -96,6 +96,21 @@ ForgeKeychainError: keychain-item vnx-gate-app-key bestaat niet: security: SecKe
 
 Na deze stap moet `keychain OK` verschijnen.
 
+### Linux: two protected files instead of the keychain (ADR-110)
+
+macOS uses only the keychain above. Linux reads only these two files; no environment variable changes that. Run this as the user that runs the merge door, with `HOME` set to that user's home from the password database:
+
+```bash
+mkdir -p ~/.config/vnx/gate-app
+chmod 700 ~/.config/vnx/gate-app
+install -m 600 /path/to/vnx-gate.pem ~/.config/vnx/gate-app/private-key.pem
+install -m 600 /dev/null ~/.config/vnx/gate-app/installation-id
+echo "<installation-id>" > ~/.config/vnx/gate-app/installation-id
+rm /path/to/vnx-gate.pem
+```
+
+A symlink, a different owner or wider permissions are refused, and the message names the repair command. The test command below works on Linux too.
+
 ## 3. app_id in de YAML **[operator via PR]**
 
 **Gedaan** — beschreven omdat de stap herhaald moet worden als de App ooit opnieuw wordt aangemaakt (§8). #1808 voegde een nieuw top-level blok toe aan `scripts/forge/branch_protection.yaml`, dat inmiddels het echte App ID draagt:

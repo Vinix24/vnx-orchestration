@@ -22,6 +22,8 @@ Three secrets, three sources:
   private key (PEM)               macOS keychain, item ``vnx-gate-app-key``.
   installation id                 macOS keychain, item ``vnx-gate-installation-id``.
 
+On Linux both come from protected files instead (ADR-110, forge_credential_file).
+
 The private key does not come back as a PEM. ``security find-generic-password
 -w`` refuses to print a secret containing newlines and prints its raw bytes as
 a hex dump instead — silently, with nothing in the output saying so. Measured
@@ -74,6 +76,7 @@ _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
+import forge_credential_file as credential_file  # noqa: E402
 from chain_origin_anchor import _owner_repo_from_remote  # noqa: E402
 from forge_protection_drift import PROTECTION_YAML_RELATIVE_PATH  # noqa: E402
 
@@ -356,12 +359,38 @@ def _decode_hex_secret(value: str, service: str, what: str) -> str:
     return decoded.strip()
 
 
+def _platform() -> str:
+    """``sys.platform``, as one seam that selects the credential source."""
+    return sys.platform
+
+
+#: Keychain item -> file name under ``~/.config/vnx/gate-app`` on Linux.
+_LINUX_FILE_NAMES = {
+    KEYCHAIN_PRIVATE_KEY_SERVICE: "private-key.pem",
+    KEYCHAIN_INSTALLATION_ID_SERVICE: "installation-id",
+}
+
+
+def _read_non_macos_secret(service: str) -> str:
+    if _platform() != "linux":
+        raise ForgeKeychainError(
+            f"no credential source for platform {_platform()!r}: macOS (keychain) and Linux "
+            f"(files) are supported. Runbook: {RUNBOOK_PATH}"
+        )
+    try:
+        return credential_file.read_credential(_LINUX_FILE_NAMES[service])
+    except credential_file.CredentialFileError as exc:
+        raise ForgeKeychainError(str(exc)) from None
+
+
 def _read_keychain_secret(service: str, what: str) -> str:
     """Return the keychain secret for ``service``, or raise.
 
     Never returns "" — see the module docstring for why the soft-fail pattern
     in ``send_digest_email`` is the wrong shape here.
     """
+    if _platform() != "darwin":
+        return _read_non_macos_secret(service)
     account = os.environ.get("USER", "")
     argv = ["security", "find-generic-password", "-s", service, "-a", account, "-w"]
     hint = _recovery_hint(service, what)
@@ -425,6 +454,9 @@ def read_installation_id() -> str:
     """
     value = _read_keychain_secret(KEYCHAIN_INSTALLATION_ID_SERVICE, "installation-id")
     if not value.isdigit():
+        if _platform() == "linux":  # no excerpt: the file may hold the PEM by mistake
+            path = credential_file.credential_path(_LINUX_FILE_NAMES[KEYCHAIN_INSTALLATION_ID_SERVICE])
+            raise ForgeKeychainError(str(credential_file.refusal(path, "is not a number")))
         raise ForgeKeychainError(
             f"keychain-item {KEYCHAIN_INSTALLATION_ID_SERVICE} is geen getal ({value[:40]!r}). "
             f"{_recovery_hint(KEYCHAIN_INSTALLATION_ID_SERVICE, 'installation-id')}"
