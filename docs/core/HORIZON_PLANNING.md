@@ -41,12 +41,13 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 
 ### Closeout check
 
-`vnx objective closeout <track> [--json]` (logic in `scripts/lib/track_closeout.py`) reads the store, `open_items.json` and GitHub (`gh`, `--repo-root` names the repository), writes nothing, and scopes every read by `project_id`.
+`vnx objective closeout <track> [--json]` (logic in `scripts/lib/track_closeout.py`) reads the store, `open_items.json` and GitHub (`gh`, `--repo-root` names the repository), writes nothing to the store, and scopes every read by `project_id`.
 
 - `deliverables` passes when every deliverable is `completed`, or `withdrawn` with a reason (its `deliverable_withdrawn` event); a `failed`, `timed_out` or `dead_letter` row counts only when a later round `<id>-rK` or `<id>-<letter>` completed, and that round is named.
 - `open_items` passes when every item linked to the track, or created by one of its dispatches, is `done`, `wontfix`, `deferred` with a reason, or linked to another track that is not done.
 - `pull_requests` passes when every PR in the track's `pr_ref` is `MERGED`; a PR that is open or closed unmerged fails, and one GitHub cannot return is `unmeasured`.
 - `ci_on_main` passes when `VNX CI` has conclusion `success` on the track's last merge commit, or on a later main commit that contains it; the commit and run id are named. A `failure` on the merge commit with no later containing success fails.
+- `done_when` runs the `goal_state` lines ``check: `<command>` [expect: <text>]`` with `--run-commands`, in a temporary worktree of the fetched `origin/main`: exit code 0 (and the text in stdout) passes. No shell, no pipe or redirect, first word `python3`, `pytest`, `git`, `gh`, `./bin/vnx` or `bash <script in the tree>`, limit `VNX_CLOSEOUT_COMMAND_TIMEOUT`. Without the flag, or with no declared line, it is `unmeasured` and starts nothing. The commands are trusted input: the allowlist is not a sandbox.
 
 `unmeasured` also means a source could not be read (GitHub unreachable, `open_items.json` absent) or nothing was recorded; it is never a pass. Exit codes: `0` all pass, `1` a `fail`, `2` no `fail` but something `unmeasured`, `3` unknown track in this project. An unreadable store is `2`, reason on stderr.
 

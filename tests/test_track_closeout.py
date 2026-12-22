@@ -137,8 +137,8 @@ def _detail(check: Dict[str, Any]) -> str:
 def test_clean_track_passes_with_exit_0(state, monkeypatch):
     _good_gh(monkeypatch)
     result = _closeout(state)
-    assert [c["status"] for c in result["checks"]] == ["pass"] * 4
-    assert result["exit_code"] == 0
+    assert [c["status"] for c in result["checks"]] == ["pass"] * 4 + ["unmeasured"]
+    assert result["exit_code"] == 2
 
 
 def test_ci_pass_names_the_commit_used(state, monkeypatch):
@@ -168,7 +168,7 @@ def test_ci_exact_merge_success_passes_after_an_older_unavailable_comparison(sta
                                 _run(SHA, "success", 5, "2026-01-03T00:00:00Z")])
     ci = _by_name(_closeout(state))["ci_on_main"]
     assert ci["status"] == "pass" and "run 5" in _detail(ci)
-    assert _closeout(state)["exit_code"] == 0
+    assert _closeout(state)["exit_code"] == 2
 
 
 def test_ci_only_a_later_success_with_unavailable_comparison_is_unmeasured(state, monkeypatch):
@@ -337,7 +337,7 @@ def test_same_track_id_in_another_project_does_not_leak(state):
     _dispatch(state, "dlv-x", "failed", output_ref="pr:dlv-x", project="proj-b")
     _items(state, [{"id": "OI-1", "status": "done", "origin_dispatch_id": "dlv-1"},
                    {"id": "OI-3", "status": "open", "origin_dispatch_id": "dlv-x"}])
-    assert [c["status"] for c in _closeout(state)["checks"]] == ["pass"] * 4
+    assert [c["status"] for c in _closeout(state)["checks"]] == ["pass"] * 4 + ["unmeasured"]
     assert _closeout(state, project="proj-c")["exit_code"] == 3
 
 
@@ -391,11 +391,11 @@ def test_store_with_a_live_wal_is_not_touched(state):
 
 def test_cli_text_json_and_exit_codes(state, capsys):
     base = ["objective", "closeout", TRACK, "--project-id", PROJECT, "--state-dir", str(state)]
-    assert planning_cli.main(base) == 0
+    assert planning_cli.main(base) == 2
     out = capsys.readouterr().out
-    assert "deliverables" in out and "dlv-1" in out and "exit 0" in out
-    assert planning_cli.main(base + ["--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["exit_code"] == 0
+    assert "deliverables" in out and "dlv-1" in out and "exit 2" in out
+    assert planning_cli.main(base + ["--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["exit_code"] == 2
     assert planning_cli.main(["objective", "closeout", "nope", "--project-id", PROJECT,
                               "--state-dir", str(state)]) == 3
     assert planning_cli.main(["objective", "closeout", TRACK, "--project-id", PROJECT,

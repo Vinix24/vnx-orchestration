@@ -7,7 +7,7 @@ Delegated from `bin/vnx`:
   vnx objective queue [--objective <track_id>] [--all] [--json]
   vnx objective sync [--apply] [--roadmap PATH] [--json]
   vnx objective drift [--json]
-  vnx objective closeout <track_id> [--json]   (read-only: is the track complete? exit 0|1|2|3)
+  vnx objective closeout <track_id> [--json] [--run-commands]   (is the track complete? exit 0|1|2|3)
   vnx objective add <track_id> <title> <goal> --plan-scope architecture|light [--plan-question "..."]
   vnx objective set-plan-scope <track_id> architecture|light --reason "..." [--plan-question "..."]
   vnx deliverable add --objective <track_id> --output-kind <kind> --title "..."
@@ -551,7 +551,7 @@ def cmd_objective_show(args: argparse.Namespace) -> int:
 
 
 def cmd_objective_closeout(args: argparse.Namespace) -> int:
-    """`objective closeout`: four read-only checks on whether a track is complete (CG-1)."""
+    """`objective closeout`: five checks on whether a track is complete (CG-1, CG-2)."""
     import track_closeout
 
     state_dir = _resolve_state_dir(args.state_dir)
@@ -559,6 +559,7 @@ def cmd_objective_closeout(args: argparse.Namespace) -> int:
         result = track_closeout.run_closeout(
             state_dir, args.project_id, args.track_id,
             repo_root=_resolve_repo_root(getattr(args, "repo_root", "")),
+            run_commands=getattr(args, "run_commands", False),
         )
     except (track_closeout.CloseoutError, sqlite3.Error, OSError) as exc:
         # The store could not be read: unmeasured, never "unknown track" and never a pass.
@@ -7309,6 +7310,8 @@ def _add_objective_show_sync_drift_parsers(obj_sub, _common) -> None:
     p_closeout.add_argument("track_id")
     p_closeout.add_argument("--repo-root", default="", dest="repo_root", metavar="PATH",
                             help="git repo root for the gh lookups (default: auto-resolved)")
+    p_closeout.add_argument("--run-commands", action="store_true", dest="run_commands",
+                            help="run the declared check: commands on current origin/main")
     p_closeout.set_defaults(func=cmd_objective_closeout)
 
     p_sync = obj_sub.add_parser(
