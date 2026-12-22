@@ -296,3 +296,11 @@ Open meetvragen blijven het echte SEO-slotgetal inclusief subprocessen buiten xd
 | `/etc/vnx/slots-policy/host.json` | operator : any | `0644` |
 
 **ACL.** Linux has no counterpart here of the inheritable group ACL of decision 3. The setgid bit hands the group down and the module sets `0660` on its files itself. So the rights check on Linux requires the setgid bit and group `rwx` on the store, and refuses any ACL (POSIX or NFSv4, read as `system.*acl*` extended attributes) on the store and on the policy. An ACL list that cannot be read is a refusal. The lock file is chmodded only when its mode is not `0660`, because on Linux only the owner may chmod.
+
+## Amendment 2026-12-22: `vnx-heavy-run`, a record-only wrapper (A1)
+
+**What.** `scripts/slot_client/vnx_heavy_run.py` runs one heavy command unchanged and appends a `start` and an `end` line to `runs-YYYY-MM.ndjson` in `/Users/Shared/vnx-slots`. It takes no lease, asks no store and knows no policy. The store, its states and its rules in this ADR do not change. A recording fault is a notice on stderr and never another exit code.
+
+**Fields.** Both lines: `v`, `event`, `run_id`, `at`, `project`, `profile`, `account`, `workers`, `head`, `ready_since`, `waited_s`, `wait_reason`, `load1_start`. The `end` line also: `duration_s`, `outcome`, `exit_code`, `signal`, `cpu_s`, `mem_peak_mb`, `load1_max`, `load1_end`, `measure_ok`. A value that was not measured is null, never 0.
+
+**No free text.** Three projects and two accounts share the log, and a command line, a path or an error text can hold a secret or a client name. Each field is a number, a value from a fixed list or a checked short id; a refused value becomes `unknown` or null and is not echoed.
