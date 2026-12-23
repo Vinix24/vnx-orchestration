@@ -61,8 +61,7 @@ def _forms(arg: str) -> Iterator[str]:
         yield from (arg[start:] for start in range(2, len(arg)))
 
 
-def _target(path: str) -> Optional[str]:
-    """The real path of what is there, ``None`` when nothing is. What cannot be read raises."""
+def _target(path: str) -> Optional[str]:  # the real path of what is there, ``None`` when nothing is; else it raises
     try:
         return os.path.realpath(path, strict=True)
     except OSError as exc:
@@ -96,10 +95,11 @@ def _walk_is_free(todo: list[str], boundary: content_class.Boundary, deadline: f
         if (key := ((there := os.stat(folder := todo.pop())).st_dev, there.st_ino)) in seen:
             continue
         seen.add(key)
+        if not _path_is_free(folder, boundary):
+            return False
         with os.scandir(folder) as entries:
             for entry in entries:
-                if not time.monotonic() < deadline or (  # in this form a NaN refuses
-                        entry.name == content_class.PROJECT_MARKER and not _path_is_free(folder, boundary)):
+                if not time.monotonic() < deadline:  # in this form a NaN refuses
                     return False
                 if entry.is_dir(follow_symlinks=False):
                     todo.append(entry.path)
@@ -130,8 +130,7 @@ def path_refusal(root: Path, scope_ref: str, items: Sequence[Mapping], *, timeou
             return code
         for item in items:
             argv = [""] if set(item) == {"id"} else item["argv"]
-            limit = min(timeout_s, item.get("timeout_s", timeout_s))
-            if type(argv) is not list or not _args_are_free(root, argv[1:], boundary, limit):
+            if type(argv) is not list or not _args_are_free(root, argv[1:], boundary, min(timeout_s, item.get("timeout_s", timeout_s))):
                 return code
     except Exception:
         return code

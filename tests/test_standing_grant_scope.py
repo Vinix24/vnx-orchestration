@@ -40,14 +40,12 @@ def test_the_command_line_of_a_measurement(argv, code):
     ("id", [GONE, None, 7, True, "", "-x", "--refire", "a b", "a\n", "../a", ["a"]]),
     ("argv", [GONE, None, "wc docs", [], {}, ("wc",), ["wc", None], ["wc", 1], [["wc"]], ["wc", "a\0b"]]),
     ("times", [GONE, None, "1", True, 1.0, 0, -1, float("nan")]),
-    ("timeout_s", [GONE, None, "30", True, 30.0, 0, 601, float("inf")]),
-    ("shell", [None, True]),  # a field that no item has
+    ("timeout_s", [GONE, None, "30", True, 30.0, 0, 601, float("inf")]), ("shell", [None, True]),  # no item has a shell
 ])
 def test_a_bad_field_is_input_invalid(field, bad):
     for value in bad:
         assert sgs.items_refusal(MEASURE, [item("df", **{field: value})]) == "input_invalid", value
-        if field == "id":
-            assert sgs.items_refusal(PLAN, [{} if value is GONE else {"id": value}]) == "input_invalid", value
+        assert field != "id" or sgs.items_refusal(PLAN, [{} if value is GONE else {"id": value}]) == "input_invalid", value
 
 
 def test_the_table_the_limits_the_list_and_the_action():
@@ -63,7 +61,7 @@ def test_the_table_the_limits_the_list_and_the_action():
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     base = tmp_path.resolve()
-    for name in ("home/.vnx", "project/docs/sub", "Klanten/zeta/in", "Prive/log", "free/deep/x"):
+    for name in ("home/.vnx", "project/docs/sub/in", "Klanten/zeta/in", "Prive/log", "free/deep/x"):
         (base / name).mkdir(parents=True)
     (base / "project/docs/a.md").write_text("word\n")
     monkeypatch.setenv("HOME", str(base / "home"))
@@ -91,15 +89,16 @@ def test_ordinary_paths_pass_loops_end_and_a_broken_link_is_skipped(world):
 
 @pytest.mark.parametrize("target", ["Klanten", "Klanten/zeta/in", "Prive/log", "KLANTEN/Zeta", "prive", "Klanten/gone", ""])
 def test_a_restricted_root_is_refused_in_every_form(world, target):
-    path = f"{world}/{target}".rstrip("/")
-    (world / "project/link").symlink_to(path)
+    (world / "project/link").symlink_to(path := f"{world}/{target}".rstrip("/"))
     for arg in (path, f"--file={path}", f"-f{path}", f"-rf{path}", f"-f../{target}", f"../{target}", "link", "link/.",
                 "--file=link", "-flink", "-rflink", f"x={path}", f"a|{world}/Prive/x"):
         assert refusal(world, arg) == refusal(world, scope=arg) == "restricted_path", arg
 
 
-def test_a_client_marker_below_a_folder(world):
-    (world / "project/docs/sub/.vnx-project-id").write_text("zeta-engine\n")
+@pytest.mark.parametrize("marked, folder", [(True, "sub"), (False, "sub"), (False, "sub/in")])
+def test_a_client_below_a_folder(world, marked, folder):
+    entry = json.dumps({"projects": [{"path": f"{world}/project/docs/{folder}", "project_id": "zeta-engine"}]})
+    (world / ("project/docs/sub/.vnx-project-id" if marked else "home/.vnx/projects.json")).write_text("zeta-engine" if marked else entry)
     assert refusal(world, "docs") is None
     bound(world, client_project_ids=["zeta-engine"])
     assert (refusal(world, "docs"), refusal(world, "docs/a.md")) == ("restricted_path", None)
