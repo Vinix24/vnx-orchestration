@@ -1,7 +1,7 @@
-"""Send policy for agent messages (ADR-115, decision 8): may this message be written at all?
+"""Send policy for agent messages (ADR-115, decision 8). No writes, no configuration reads.
 
-No writes, no configuration reads. ``effective_class`` settles the data class before the ledger lock,
-``check_send`` then answers in the order of the ADR table. Missing, malformed or raising is a refusal."""
+``effective_class`` settles the data class before the ledger lock, ``check_send`` then answers in the
+order of the ADR table. Missing, malformed or raising is a refusal."""
 
 from __future__ import annotations
 
@@ -16,8 +16,7 @@ if TYPE_CHECKING:
 
 _CLASS_RANK = {"public": 0, "own": 1, "client": 2, "private": 3}
 _REFUSAL = {"boundary_unreadable": "boundary_unreadable", "private": "private_refused", "client": "class_not_enabled"}
-_ACCOUNTS = frozenset({"vnx", "sm"})
-_HARNESSES = frozenset({"claude_code", "codex", "deepseek_harness"})
+_ACCOUNTS, _HARNESSES = frozenset({"vnx", "sm"}), frozenset({"claude_code", "codex", "deepseek_harness"})
 _HOME_VAR = re.compile(r"\$(?:HOME\b|\{HOME\})")
 _URL = re.compile(r"https?://(?=[^/])[^\s'\"`<>()\[\]{},;|]*", re.IGNORECASE)
 _DELIMITERS = re.compile(r"[\s'\"`<>()\[\]{},;|=:]+")
@@ -42,16 +41,18 @@ def _may_declare_own(content_class: Any, sender_dir: Path) -> bool:
         return False
 
 
-def _names_a_path(base: str, word: str) -> bool:
-    """False for prose such as "origin/main": no file suffix, and nothing in ``base`` that it starts with."""
-    relative = os.path.normpath(word)
-    if _FILE_SUFFIX.search(os.path.basename(relative)):
-        return True
-    try:  # the first component exists whenever the whole target does; lexists() would hide a PermissionError
-        os.lstat(os.path.join(base, relative.partition("/")[0]))
+def _exists(base: str, name: str) -> bool:
+    try:  # lexists() would hide a PermissionError
+        os.lstat(os.path.join(base, name))
     except FileNotFoundError:
         return False
     return True
+
+
+def _names_a_path(base: str, word: str) -> bool:
+    """False for prose such as "origin/main": no file suffix, and nothing in ``base`` that it starts with."""
+    relative = os.path.normpath(word)
+    return bool(_FILE_SUFFIX.search(os.path.basename(relative))) or _exists(base, relative.partition("/")[0])
 
 
 def _classes(content_class: Any, boundary: Any, sender_dir: Path, texts: Sequence[str]) -> Set[str]:
@@ -61,6 +62,9 @@ def _classes(content_class: Any, boundary: Any, sender_dir: Path, texts: Sequenc
     base = os.path.realpath(sender_dir)
     classes = {content_class.OWN if excepted else folder}
     for text in (text for text in texts if text is not None):
+        name = text.strip()  # as a whole the name of an entry: a reference; longer than a name can be: prose
+        if 0 < len(name.encode()) <= 255 and not re.search(r"[/\r\n]", name) and _exists(base, name):
+            classes.add(content_class.classify_path(os.path.join(base, name), boundary).cls)
         plain = _HOME_VAR.sub("~", text).replace("\\ ", " ")
         if (named := content_class.classify_text(plain, boundary)) is not None:
             classes.add(named.cls)
@@ -96,16 +100,14 @@ def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> st
 
 def _route_allowed(from_role: str, to_role: str, book: "RoleBook") -> bool:
     """Every t0 to operating and back; any other route, also to itself, stands in the roles file."""
-    if (from_role, to_role) in book.routes:
-        return True
     both_t0 = all(role.partition("/")[2] == "t0" for role in (from_role, to_role))
-    return both_t0 and from_role != to_role and "operating/t0" in (from_role, to_role)
+    return (from_role, to_role) in book.routes or (
+        both_t0 and from_role != to_role and "operating/t0" in (from_role, to_role))
 
 
 def check_send(message: Mapping, *, sender: "Listener", book: "RoleBook", sent_last_hour: int,
                rate_limit: int, cross_account: bool) -> str:
-    """``"allow"``, or the first reason code that applies.
-    ``message["data_class"]`` is the answer of ``effective_class``, never the bare declared class;
+    """``"allow"``, or the first reason code. ``message["data_class"]`` is the answer of ``effective_class``;
     ``sent_last_hour`` counts the ``sent`` lines already in the ledger for this route."""
     try:
         from_role, to_role, data_class = message["from_role"], message["to_role"], message["data_class"]

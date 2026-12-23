@@ -61,8 +61,7 @@ def test_one_answer_in_the_order_of_the_table(case, expected):
     assert _check(**case) == expected
 
 
-def _fake_core_send(ledger, now):
-    """Stand-in for the core: counts `sent` lines, then writes `sent` or `refused`."""
+def _fake_core_send(ledger, now):  # stand-in for the core: counts `sent` lines, then writes `sent` or `refused`
     recent = [line for line in map(json.loads, ledger.read_text().splitlines()) if line["event"] == "sent"
               and now - datetime.fromisoformat(line["ts"]) < timedelta(hours=1)]
     answer = _check(count=len(recent), limit=2)
@@ -83,10 +82,9 @@ def world(tmp_path, monkeypatch):
     home = (tmp_path / "home").resolve()
     dirs = {"own": home / "notes", "fabric": home / "dev/proj", "client": home / "work/clients/acme",
             "operating": home / "work/clients/operating", "personal": home / "Personal"}
-    for directory in dirs.values():
-        directory.mkdir(parents=True)
+    for path in (*dirs.values(), *map(dirs["operating"].joinpath, ("sub.d", "customer", "customer acme", "tests"))):
+        path.mkdir(parents=True)
     (dirs["fabric"] / ".vnx-project-id").write_text("proj\n")
-    (dirs["operating"] / "sub.d").mkdir()
     (dirs["operating"] / "broken").symlink_to("gone")
     (dirs["own"] / "link").symlink_to(dirs["client"])
     boundary = tmp_path / "boundary.json"
@@ -108,22 +106,27 @@ def _except_sender(monkeypatch, answer):
     ("client", "own", "hi", "client"), ("client", "private", "hi", "private"), ("personal", "public", "hi", "private"),
     ("own", "secret", "hi", "class_unknown"), ("own", None, "hi", "class_unknown"), ("link", "own", "hi", "client"),
     *(("own", "own", text, "client") for text in ("see ~/work/clients/acme/x.md", "see $HOME/work/clients.",
-      "(file://{home}/work/clients)", "../work/clients/acme/plan.md", "link/plan.md")),
+      "(file://{home}/work/clients)", "../work/clients/acme/plan.md", "link/plan.md", "link")),
     *(("own", "own", text, "private") for text in ("--file=${HOME}/Personal", "**{home}/Personal**")),
     *(("own", "own", text, "class_unknown") for text in ("see /nowhere/x", "bad /a\0b", 7)),
     *(("own", "own", text, "own") for text in ("{home}/dev/proj/a.py", "and/or https://example.com/a/b, yes / no")),
     # The operator's exception covers the folder of the sender, never a path in the text.
     *(("operating", "own", text, "client") for text in (
         "drafts/customer-plan.md", "customer-plan.md", "customer-plan.md#goal", "customer-plan.md...", "sub.d/plan",
-        "x/../sub.d", "scripts/pr_merge.py", "./broken", "../acme/plan", "..", "~/work/clients/operating/x")),
-    *(("operating", "own", text, "own") for text in ("origin/main", "and/or", "version 1.13.0", "{home}/dev/proj/a.py")),
+        "x/../sub.d", "scripts/pr_merge.py", "./broken", "../acme/plan", "..", "~/work/clients/operating/x",
+        "customer", " customer ", "customer acme", "broken")),
+    *(("operating", "own", text, "own") for text in ("origin/main", "and/or", "version 1.13.0", "{home}/dev/proj/a.py",
+        # A bare word in a sentence stays prose, or every message about "tests" or "scripts" would be refused.
+        "the tests are green", "customer first", "absent", "", "\u00e9" * 200)),
+    *(pytest.param("operating", "own", body, "own", id=f"long{len(body)}") for body in ("x" * 5000, "a line\n" * 800)),
     ("operating", "client", "hi", "client"), ("operating", "own", "~/Personal/x", "private"),
-    ("operating", "own", "x" * 300 + "/y", "class_unknown"),  # the check itself fails: name too long
+    *(("operating", "own", text, "class_unknown") for text in ("x" * 300 + "/y", "a\0b")),  # the check itself fails
 ])
 def test_effective_class(world, monkeypatch, folder, declared, text, expected):
     _except_sender(monkeypatch, folder == "operating")
     text = text.replace("{home}", str(world.home)) if isinstance(text, str) else text
-    assert policy.effective_class(declared, getattr(world, folder), ["fine", text]) == expected
+    for texts in ([text], ["fine", text]):
+        assert policy.effective_class(declared, getattr(world, folder), texts) == expected
 
 
 @pytest.mark.parametrize("answer", [False, 1, None, RuntimeError("x"), "absent"])
