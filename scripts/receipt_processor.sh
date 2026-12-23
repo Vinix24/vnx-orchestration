@@ -404,6 +404,22 @@ _run_receipt_converter_scan() {
     return 0
 }
 
+# Contract checks of report_ingested lines (V-5). A first run starts where the ledger ended before this process booked.
+_RP_END_START=$(wc -c 2>/dev/null < "$RECEIPT_FILE") || _RP_END_START=""
+_RP_END_WARNED=""  # the reasons logged since the last good scan
+_psr_run_end_hooks() {
+    local output level text
+    if ! output=$("$RP_PYTHON" "$SCRIPT_DIR/lib/receipt_end_hooks.py" "$STATE_DIR/receipt_end_hooks.json" "$SCRIPTS_DIR/verify_claims.py" "$_RP_END_START" 2>&1); then
+        output="${output##*$'\n'}"
+        [[ "$_RP_END_WARNED" == *"|$output|"* ]] || { _RP_END_WARNED+="|$output|"; log "WARN" "Contract checks held: $output"; }
+        return 0
+    fi
+    _RP_END_START="" _RP_END_WARNED=""
+    while IFS=$'\x1f' read -r level text <&3; do
+        [ -z "$level" ] || log "$level" "$text"
+    done 3<<< "$output"
+}
+
 # Process reports (passed as "$@") with rate limiting and watermark update.
 _ppr_process_rate_limited() {
     local processed_count=0
@@ -585,6 +601,7 @@ _poll_new_reports_cycle() {
             fi
         fi
     done
+    _psr_run_end_hooks || log "WARN" "Contract check scan failed (non-fatal)"
     log_too_old_cycle_summary
     # Update watermark once after the full sweep with the maximum mtime seen.
     if [ "$_SPR_POLL_UNSCANNABLE" -eq 0 ] && [ "$_poll_max_mtime" -gt 0 ]; then
@@ -816,6 +833,7 @@ case "$MODE" in
     manual)
         log "INFO" "MANUAL mode - processing pending reports once"
         process_pending_reports
+        _psr_run_end_hooks || log "WARN" "Contract check scan failed (non-fatal)"
         log "INFO" "Manual processing complete"
         ;;
     *)
