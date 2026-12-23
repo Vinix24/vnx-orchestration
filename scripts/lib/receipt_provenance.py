@@ -886,8 +886,7 @@ def reconcile_commit_provenance(
                 dispatch_ids = [tokens.legacy_dispatch]
             if not dispatch_ids:
                 continue
-            seen_ids: Set[str] = set()
-            dispatch_ids = [d for d in dispatch_ids if not (d in seen_ids or seen_ids.add(d))]
+            dispatch_ids = list(dict.fromkeys(dispatch_ids))  # dedup, order kept
             # Extracted before the register call (not after) so the registry
             # row itself carries pr_number — the append-time path can never
             # supply it (the PR doesn't exist yet when the receipt is
@@ -962,7 +961,8 @@ def reconcile_commit_provenance(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("failed to commit/close quality_intelligence db: %s", exc)
 
-    # ``linked`` counts register_provenance_link calls that did not raise; it says nothing about whether those writes survive ``conn``'s eventual
+    # ``linked`` counts calls to register_provenance_link that did not raise —
+    # it says nothing about whether those writes survive ``conn``'s eventual
     # close(). ``conn`` is caller-owned (see the ``state_conn_borrowed`` guard
     # above): this function never commits it, so at this point sqlite3's
     # implicit transaction is still open for every write ``linked`` counts.
