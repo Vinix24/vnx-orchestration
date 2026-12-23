@@ -46,9 +46,9 @@ def box(tmp_path, monkeypatch):
     base = tmp_path.resolve()
     box = SimpleNamespace(base=base, root=base / "project", state=base / "state", ledger=base / "state" / sg.LEDGER)
     box.messages, box.boundary, box.roles = base / "home/.vnx-data/_messages", base / "boundary.json", base / "roles.json"
-    for folder in (box.root / "docs", box.root / "up", box.state, box.messages, base / "Klanten/zeta"):
+    for folder in (box.root / "docs", box.root / "up", box.root / "a/b", box.state, box.messages, base / "Klanten/zeta/b"):
         folder.mkdir(parents=True)
-    for name in ("docs/plan.md", FAKE, LONG):
+    for name in ("docs/plan.md", "a/b/plan.md", FAKE, LONG):
         (box.root / name).write_text("plan\n")
     for name, target in (("out.md", box.roles), ("in.md", "docs/plan.md"), ("fake.md", FAKE), ("up/in", base / "Klanten/zeta")):
         (box.root / name).symlink_to(target)
@@ -134,8 +134,7 @@ def test_propose_writes_one_exact_line_and_only_once(box, over):
     ("secret_detected", {**TASK, "items": [{"id": FAKE}]}), ("secret_detected", {"scope_ref": "fake.md"}),  # where it leads to
     ("restricted_path", {"scope_ref": "../Klanten/zeta"}), ("program_not_allowed", {"items": [{**ITEM, "argv": ["git"]}]}),
     *(("restricted_path", {"items": [{**ITEM, "argv": ["wc", arg]}]}) for arg in ("../Klanten/zeta", "--x=../Klanten", "up")),
-    *(("input_invalid", {"scope_ref": bad}) for bad in (
-        "docs", "gone.md", "out.md", "../roles.json", "docs/../docs/plan.md", "pipe", None, 7)),
+    *(("input_invalid", {"scope_ref": v}) for v in ("docs", "gone", "out.md", "../roles.json", "docs/../docs/plan.md", "pipe", 7, None)),
     *(("input_invalid", {"expires_at": bad}) for bad in (NOW + 30 * DAY + DAY / 86400, NOW, NOW - DAY, datetime(2027, 1, 1), "x")),
     *(("input_invalid", {"now": bad}) for bad in (datetime(2026, 12, 23), None, datetime.max.replace(tzinfo=timezone(-DAY / 2)))),
     *(("input_invalid", over) for over in ({"items": None}, {"max_uses": 4}, {"max_uses": None}, {"project_id": None},
@@ -143,16 +142,6 @@ def test_propose_writes_one_exact_line_and_only_once(box, over):
 def test_propose_refuses_and_writes_nothing(box, code, over):
     text = refused(box, code, **over)
     assert "github_token" in text or code != "secret_detected"
-
-
-def test_a_check_that_cannot_run_refuses(box, monkeypatch):
-    refused(box, "input_invalid", scope_ref=str(box.root / "docs/plan.md"))  # absolute, also inside the root
-    assert "question" in refused(box, "input_invalid", scope_ref=LONG)
-    for damage in (lambda: box.boundary.write_text("{"), box.boundary.unlink):
-        damage()
-        refused(box, "boundary_unreadable")
-    monkeypatch.setattr(sg.secret_patterns, "find", lambda text: 1 / 0)
-    refused(box, "input_invalid")
 
 
 def test_a_point_that_this_ledger_does_not_know(box):
@@ -167,3 +156,25 @@ def test_a_point_that_this_ledger_does_not_know(box):
     assert "inbox" in refused(box, "ledger_unreadable", sg.Refused)
     box.ledger.write_bytes(whole)
     assert propose(box) == made and box.ledger.read_bytes() == whole  # a proposal that stands needs no inbox
+
+
+@pytest.mark.parametrize("folder, below", [("a/b", "plan.md"), ("a", "b/plan.md")])
+def test_a_check_that_cannot_run_and_a_folder_swapped_for_a_link_refuse(box, monkeypatch, folder, below):
+    check, digest = sg._refuse, hashlib.sha256(secret := b"figures of zeta\n").hexdigest()
+    (box.base / "Klanten/zeta" / below).write_bytes(secret)
+
+    def swap(*rules):  # runs after the path is resolved and before the file is opened
+        if rules[0][1] == "not a path below the root" and not (box.root / folder).is_symlink():
+            (box.root / folder).rename(box.base / "moved"), (box.root / folder).symlink_to(box.base / "Klanten/zeta")
+        check(*rules)
+
+    monkeypatch.setattr(sg, "_refuse", swap)
+    assert digest not in refused(box, "input_invalid", scope_ref="a/b/plan.md") and (box.root / folder).is_symlink()
+    assert not any(hidden in one.read_bytes() for one in box.state.iterdir() for hidden in (secret, digest.encode()))
+    refused(box, "input_invalid", scope_ref=str(box.root / "docs/plan.md"))  # absolute, also inside the root
+    assert "question" in refused(box, "input_invalid", scope_ref=LONG)
+    for damage in (lambda: box.boundary.write_text("{"), box.boundary.unlink):
+        damage()
+        refused(box, "boundary_unreadable")
+    monkeypatch.setattr(sg.secret_patterns, "find", lambda text: 1 / 0)
+    refused(box, "input_invalid")

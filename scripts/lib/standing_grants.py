@@ -22,6 +22,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, 
 
 import agent_message_roles as roles
 import agent_messages as am
+import agent_skill_materialize as skills
 import config_registry
 import config_store_db
 import operator_queue as oq
@@ -30,8 +31,7 @@ import standing_grant_scope as scope
 
 LEDGER, LOCK = "standing_grants.ndjson", "standing_grants.ndjson.lock"
 LOCK_WAIT_S, QUESTION_MAX = 10.0, 200
-TIMEOUT_MAX_S = 600
-ENABLED, DAYS = "VNX_STANDING_GRANTS_ENABLED", ("VNX_STANDING_GRANTS_DEFAULT_DAYS", "VNX_STANDING_GRANTS_MAX_DAYS")
+TIMEOUT_MAX_S, DAYS = 600, ("VNX_STANDING_GRANTS_DEFAULT_DAYS", "VNX_STANDING_GRANTS_MAX_DAYS")
 START_DOUBT_S = 60  # `ps` and the clock may differ this much on the start of one process
 SCHEMA, PROPOSAL_SCHEMA = "standing_grant/1", "standing_grant_proposal/1"
 PLAN_TASK, MEASUREMENT = "next_plan_task", "read_only_measurement"
@@ -508,9 +508,7 @@ def _granted_fields(fold: Fold, lines: List[Tuple[Dict[str, Any], datetime]], no
             "recorded_by": _masked(answer["vastgelegd_door"])}
 
 
-def _setting(key: str, project_id: str, state_dir: Path) -> Optional[str]:
-    """The approved project row, else the default; None when that cannot be read. No env, override or global layer:
-    a process sets those, so an agent could turn grants on (ADR-116, decision 9)."""
+def _setting(key: str, project_id: str, state_dir: Path) -> Optional[str]:  # row or default only: a process sets env (ADR-116 d.9)
     try:
         value, source = config_registry.resolve_with_source(
             key, project_id, config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True),
@@ -520,13 +518,11 @@ def _setting(key: str, project_id: str, state_dir: Path) -> Optional[str]:
         return None
 
 
-def enabled(project_id: str, state_dir: Path) -> bool:
-    """True only for the exact text ``1``; every doubt is False."""
-    return _setting(ENABLED, project_id, state_dir) == "1"
+def enabled(project_id: str, state_dir: Path) -> bool:  # True only for the exact text `1`; every doubt is False.
+    return _setting("VNX_STANDING_GRANTS_ENABLED", project_id, state_dir) == "1"
 
 
-def caller(cwd: Path) -> Tuple[str, str]:
-    """(role, session) when this session is the listener of the role of ``cwd``."""
+def caller(cwd: Path) -> Tuple[str, str]:  # (role, session) when this session is the listener of the role of `cwd`.
     try:
         role = roles.role_for(cwd, roles.load_roles()).role
         return role, roles.current_listener(am.read_fold(am.msg_dir()), role, roles.current_session()).session
@@ -534,14 +530,12 @@ def caller(cwd: Path) -> Tuple[str, str]:
         raise Refused("role_unknown") from None
 
 
-def check_paths(root: Path, scope_ref: str, items: Sequence[Mapping[str, Any]]) -> None:
-    """The path check of decision 8, with the walk below folders."""
+def check_paths(root: Path, scope_ref: str, items: Sequence[Mapping[str, Any]]) -> None:  # decision 8, with the folder walk
     if (code := scope.path_refusal(root, scope_ref, items, timeout_s=TIMEOUT_MAX_S)) is not None:
         raise InputRefused(code)
 
 
-def _whole_seconds(name: str, value: Any) -> datetime:
-    """The time in UTC without its fraction."""
+def _whole_seconds(name: str, value: Any) -> datetime:  # The time in UTC without its fraction.
     try:
         _refuse((value.utcoffset() is None, "no timezone"))
         return value.astimezone(timezone.utc).replace(microsecond=0)
@@ -570,15 +564,13 @@ def _refuse_secrets(*texts: Any) -> None:
         raise InputRefused("secret_detected", found[0])
 
 
-def _scope_file(root: Path, scope_ref: str) -> Tuple[str, str]:
-    """The real path below ``root`` and the sha256 of a regular file; an absolute path or ``..`` is refused."""
+def _scope_file(root: Path, scope_ref: str) -> Tuple[str, str]:  # (path below root, sha256); no absolute or `..`
     try:
         real = ((base := Path(root).resolve(strict=True)) / scope_ref).resolve(strict=True)
         _refuse((os.path.isabs(scope_ref) or ".." in scope_ref.split("/"), "not a path below the root"))
-        with open(real, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as handle:
-            _refuse((not stat.S_ISREG(os.fstat(handle.fileno()).st_mode), "not a regular file"))
-            return real.relative_to(base).as_posix(), hashlib.sha256(handle.read()).hexdigest()
-    except (OSError, ValueError, RuntimeError):
+        data = skills._read_below_worktree(base, (below := real.relative_to(base)).parts)  # follows no link
+        return below.as_posix(), hashlib.sha256(data).hexdigest()
+    except Exception:  # the reader has its own error type; no text of any error goes on
         raise InputRefused("input_invalid", "scope_ref is not a readable file inside the project") from None
 
 
