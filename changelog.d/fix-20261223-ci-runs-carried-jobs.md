@@ -1,0 +1,1 @@
+- daily-metrics: a job carried over from an earlier attempt no longer makes a rerun attempt unreadable (OI-3508).

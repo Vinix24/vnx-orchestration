@@ -670,3 +670,102 @@ def test_a_failed_read_is_not_hidden_by_an_unusable_answer_of_the_same_attempt(
     assert any(issue.startswith(f"{reason}: ") and "/runs/7/attempts/2" in issue for issue in result["issues"])
     assert reason in {s["reason"] for s in result["skipped_attempts"]}
     assert result["unreadable_count"] == len(unreadable) and result["unreadable_attempts"] == unreadable
+
+
+# OI-3508: "re-run failed jobs" carries the other jobs into the new attempt. They get a new
+# id and created_at, but keep the times of the attempt they ran in. Times as GitHub gave them.
+def rerun_job(id, created, start, end, conclusion="success"):
+    stamps = {"created_at": created, "started_at": start, "completed_at": end}
+    return dict(id=id, name=f"job-{id}", conclusion=conclusion, run_attempt=2,
+                **{key: f"2026-12-12T{value}Z" for key, value in stamps.items()})
+
+
+AGAIN = rerun_job(1, "14:35:23", "14:35:24", "14:47:26")
+LINT = rerun_job(2, "14:35:23", "14:21:27", "14:22:00")
+SHARD = rerun_job(3, "14:35:29", "14:21:26", "14:31:53")
+RERUN = {"run_attempt": 2, "run_started_at": "2026-12-12T14:35:21Z"}
+
+
+def collect_rerun(writer, tmp_path, jobs):
+    """Both attempts of one rerun; the second answers with ``jobs``."""
+    rows = {number: dict(run_row(number), created_at="2026-12-12T14:21:20Z",
+                         run_started_at=f"2026-12-12T{start}Z", updated_at=f"2026-12-12T{end}Z")
+            for number, start, end in ((1, "14:21:20", "14:35:00"), (2, "14:35:21", "14:47:30"))}
+    first = [rerun_job(number, "14:21:21", "14:21:30", "14:22:00") for number in (11, 12)]
+
+    def override(args, count):
+        endpoint = args[2]
+        number = 2 if "/attempts/2" in endpoint else 1
+        if "/jobs?" in endpoint:
+            batch = jobs if number == 2 else first
+            return 0, json.dumps({"total_count": len(batch), "jobs": batch}), ""
+        if "/attempts/" in endpoint:
+            return 0, json.dumps(rows[number]), ""
+        return None
+
+    runner, _ = transport([rows[2]], override=override)
+    result = writer.write_runs("vnx-dev", date(2026, 12, 12), date(2026, 12, 13),
+                               now=datetime(2026, 12, 14, 4, tzinfo=timezone.utc),
+                               project_root=tmp_path, state_dir=tmp_path / "state", runner=runner)
+    return result, writer.existing_records(tmp_path / "state/ci_runs.ndjson")
+
+
+def second_attempt(records):
+    return next(record for key, record in records.items() if key[3] == 2)
+
+
+def test_carried_over_jobs_leave_the_attempt_readable(writer, tmp_path):
+    result, records = collect_rerun(writer, tmp_path, [AGAIN, LINT, SHARD])
+    record = second_attempt(records)
+    assert record["queue_seconds"]["value"] == 3
+    assert record["critical_path_job"]["value"] == {"id": 1, "name": "job-1"}
+    assert result["coverage"] == "complete" and result["unreadable_count"] == 0
+
+
+def test_carried_over_job_never_wins_the_critical_path(writer):
+    ending_with_the_attempt = rerun_job(9, "14:35:21", "14:00:00", "14:35:21")
+    short = rerun_job(1, "14:35:23", "14:35:24", "14:35:25")
+    queue, critical = writer.job_fields(RERUN, [short, ending_with_the_attempt], "s", None)
+    assert queue["value"] == 3 and critical["value"]["id"] == 1
+
+
+@pytest.mark.parametrize("row,change", [
+    (dict(RERUN, run_attempt=1), {}),
+    (dict(RERUN, run_attempt=None), {}),
+    (dict(RERUN, run_attempt="2"), {}),
+    (RERUN, {"completed_at": "2026-12-12T14:35:22Z"}),
+    (RERUN, {"completed_at": "2026-12-12T14:21:00Z"}),
+    (RERUN, {"created_at": "2026-12-12T14:35:20Z"}),
+    (RERUN, {"created_at": None}),
+    (RERUN, {"created_at": ""}),
+    (RERUN, {"created_at": "nonsense"}),
+    (RERUN, {"created_at": {}}),
+    (RERUN, {"created_at": "MISSING"}),
+])
+def test_contradiction_stays_source_invalid(writer, row, change):
+    early = {key: value for key, value in dict(LINT, **change).items() if value != "MISSING"}
+    queue, critical = writer.job_fields(row, [AGAIN, early], "s", None)
+    assert queue["unknown_reason"] == "source_invalid"
+    # A job that ends before it starts is also a broken duration; the others keep a valid one.
+    if change.get("completed_at") == "2026-12-12T14:21:00Z":
+        assert critical["unknown_reason"] == "source_invalid"
+
+
+def test_attempt_of_only_carried_over_jobs_is_source_missing(writer):
+    for field in writer.job_fields(RERUN, [LINT, SHARD], "s", None):
+        assert field["value"] is None and field["unknown_reason"] == "source_missing"
+
+
+@pytest.mark.parametrize("bad,reason", [(None, "source_missing"), ("alien", "source_invalid")])
+def test_carried_over_job_conclusion_is_still_checked(writer, bad, reason):
+    for field in writer.job_fields(RERUN, [AGAIN, dict(LINT, conclusion=bad)], "s", None):
+        assert field["value"] is None and field["unknown_reason"] == reason
+
+
+def test_old_source_invalid_record_gets_its_successor(writer, tmp_path):
+    undated = {key: value for key, value in LINT.items() if key != "created_at"}
+    _, records = collect_rerun(writer, tmp_path, [AGAIN, undated])
+    assert second_attempt(records)["queue_seconds"]["unknown_reason"] == "source_invalid"
+    result, records = collect_rerun(writer, tmp_path, [AGAIN, LINT, SHARD])
+    assert result["written"] == 1
+    assert second_attempt(records)["queue_seconds"]["value"] == 3

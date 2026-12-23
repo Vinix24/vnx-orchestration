@@ -27,6 +27,10 @@ and `unreadable_attempts`. The beacon stays `ok` with `reason: null` up to
 `incomplete` either way, so the attempt metrics of that window stay unknown. A run list that
 is not proven, a rate limit, a spent budget, a failed read (`source_missing`) and a stored
 head that contradicts the run always fail.
+A rerun of failed jobs carries the other jobs into the new attempt with their old times
+(created at or after the attempt's start, completed at or before it). They count for neither
+`queue_seconds` nor `critical_path_job` and do not make the attempt unreadable; when no job
+with a time is left, both are `source_missing`.
 `health/ci_runs.json` under the data root (the parent of `--state-dir` when overridden)
 and a stderr JSON line report coverage, calls, skipped
 attempts and failures. Incomplete coverage has `population_total: null`. Writer
