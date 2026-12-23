@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "ci"))
 
 import check_env_reads as cer
+import env_reads_shell
 
 
 def _cfg(**kwargs):
@@ -121,3 +122,51 @@ def test_python_line_stays_after_a_continuation(tmp_path):
 @pytest.mark.parametrize("escape", ["\\cA", "\\0", "\\x00", "\\UFFFFFFFF"])
 def test_ansi_escape_that_is_not_decoded_is_a_finding(tmp_path, escape):
     assert [(f.layer, f.line) for f in _run(tmp_path, f"python3 -c $'x = 1 {escape}'\n").findings] == [(6, 1)]
+
+
+@pytest.mark.parametrize("text", [
+    "printenv VNX_REGISTERED VNX_NEW", "printenv -- VNX_NEW", "printenv -0 VNX_NEW", "printenv --null VNX_NEW",
+    "printenv VNX_REGISTERED 'VNX_NEW'", "printenv \"$x\" \"VNX_\"NEW", "printenv VNX_REGISTERED \\\n VNX_NEW",
+    "x=`printenv VNX_NEW`"])
+def test_every_printenv_operand_is_read(tmp_path, text):
+    assert [(f.layer, f.name, f.line) for f in _run(tmp_path, f"{text}\n").findings] == [(6, "VNX_NEW", 1)]
+
+
+@pytest.mark.parametrize("end", [";", " |", " &&", "\n", " >", " 2>/dev/null;", " <", " #", ")", "`"])
+def test_printenv_operands_stop_at_the_end_of_the_command(tmp_path, end):
+    assert _run(tmp_path, f"{ {')': '(', '`': '`'}.get(end, '')}printenv VNX_REGISTERED{end} VNX_NEW=1\n").findings == []
+
+
+@pytest.mark.parametrize("text", ["echo $VNX_\\\nREGISTERED\nVNX_NEW=1", "echo \"$VNX_\\\nREGISTERED\"\nVNX_NEW=1",
+                                  "# c \\\nprintenv VNX_REGISTERED"])
+def test_a_line_end_that_is_not_escaped_stays_a_boundary(tmp_path, text):
+    report = _run(tmp_path, f"{text}\n")
+    assert ([str(f) for f in report.findings], report.shell_register) == ([], 1)
+
+
+class _Counted(str):
+    """A text that counts the characters which its slices and counts visit."""
+    visited = 0
+    def __getitem__(self, key):
+        part = super().__getitem__(key)
+        _Counted.visited += len(part)
+        return part
+    def count(self, *args):
+        _Counted.visited += args[2] - args[1] if len(args) == 3 else len(self)
+        return super().count(*args)
+
+
+def _cost(lines: int):  # steps and characters for one logical line of ``lines`` continuation lines
+    text, steps, previous = _Counted('echo "$VNX_REGISTERED" \\\n' * lines + "done\n"), [], sys.getprofile()
+    _Counted.visited = 0
+    sys.setprofile(lambda *_: steps.append(None))
+    try:
+        assert len(env_reads_shell.scan(text)) == lines
+    finally:
+        sys.setprofile(previous)
+    return len(steps), _Counted.visited
+
+
+def test_scan_cost_grows_with_the_text_not_with_its_square():
+    (steps, chars), (steps_4, chars_4) = _cost(50), _cost(200)
+    assert steps_4 < 8 * steps and chars_4 < 8 * chars  # linear is 4, quadratic is 16

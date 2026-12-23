@@ -3,22 +3,25 @@
 ``scan(text)`` yields ``(kind, line, value, function)``: ``read`` (value is the name), ``composed``
 (a name built at run time), ``python`` (source of a heredoc or ``-c`` word) and ``lexfail``
 (the file could not be followed to its end, so there is no verdict on it).
-Not followed: a command word split by quotes, ``eval``, variable or substituted Python, a split heredoc delimiter.
+Not followed: a command word split by quotes, ``eval``, variable or substituted Python, a split heredoc delimiter,
+``printenv`` operands after a substitution with a space, ``(`` or backtick.
 """
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from typing import NamedTuple
 
 SHEBANG = re.compile(rb"#!.*\b(?:ba|da|z|k)?sh\b")
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _NAME = re.compile(r"VNX_[A-Z0-9_]*[A-Z0-9]_*")
-_UNIT = re.compile(r"\\.|[^\n]", re.S)  # one character, or a backslash with what it escapes
+_UNIT = re.compile(r"\\.|.", re.S)  # one character, or a backslash with what it escapes
 _PART = re.compile(r"""\$'((?:\\.|[^'\\])*)'|\$?"([^"$`\\]*)("?)|'([^']*)'|\\?(\w+)""")
 _ANSI = re.compile(r"\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|.)", re.S)
 _ESCAPES = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([A-Za-z_]\w*)\3")
-_TEST = re.compile(r"(?:printenv|\[\[?[ \t]+(?:![ \t]+)?-v|test[ \t]+-v)[ \t]+")
+_TEST = re.compile(r"(?:(printenv)|\[\[?[ \t]+(?:![ \t]+)?-v|test[ \t]+-v)[ \t]+")
+_OPERAND = re.compile(r"""[ \t]*(?!#)((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s;|&<>()`'"\\])+)""")
 _BARE = re.compile(r"(?<![\w$])VNX_\w+(?![\w$])(?!\s*=(?!=))")
 _PYTHON = r"(?:\bpython[\d.]*|\$\{?\w*(?:PY|py)\w*\}?)"
 _DASH_C = re.compile(_PYTHON + r"[\"']?[^|;&\n]*\s-[A-Za-z]*c[ \t]*$")
@@ -74,16 +77,29 @@ def _unescape(raw: str, chars: str) -> str:
     return re.sub(rf"\\([{chars}\n])|\n", one, raw)
 
 
-def _view(text: str, i: int):
-    """``(view, pos, raw)``: the line at ``i`` without the continuations; ``raw`` maps an index back."""
+def _escaped(text: str, k: int) -> bool:
+    """Whether an odd number of backslashes stands before ``text[k]``."""
+    n = k
+    while n > 0 and text[n - 1] == "\\":
+        n -= 1
+    return (k - n) % 2 == 1
+
+
+def _logical(text: str, i: int):
+    """``(start, end, view, index)``; ``index`` maps a joined ``view`` back, None: ``view`` is ``text``."""
+    start = text.rfind("\n", 0, i)
+    while start >= 0 and _escaped(text, start):
+        start = text.rfind("\n", 0, start)
     end = text.find("\n", i)
-    if end < 1 or text[end - 1] != "\\":
-        return text, i, lambda j: j
-    units = [m for m in _UNIT.finditer(text, i) if m[0] != "\\\n"]
+    while end >= 0 and _escaped(text, end):
+        end = text.find("\n", end + 1)
+    start, end = start + 1, len(text) if end < 0 else end
+    if text.find("\\\n", start, end + 1) < 0:
+        return start, end, text, None
+    units = [m for m in _UNIT.finditer(text, start, end + 1) if m[0] != "\\\n"]
     index = [k for m in units for k in range(*m.span())]
     index.append(index[-1] + 1 if index else len(text))
-    before = text[i - 1:i]
-    return before + "".join(m[0] for m in units), len(before), lambda j: index[j - len(before)]
+    return start, end, "".join(m[0] for m in units), index
 
 
 class _Scanner:
@@ -92,12 +108,23 @@ class _Scanner:
         self.stack, self.items, self.heredocs = [mode], [], []
         self.word = None  # [start, parts] of the ``python -c`` word that is being read
         self.depth = 0  # the stack depth of that word; deeper text belongs to a substitution
+        self.newlines = [m.start() for m in re.finditer("\n", text)]
+        self.logical = (0, -1, text, None)  # the logical line that was joined last, in this scan only
+
+    def view(self, i: int):
+        """``(view, lo, pos, raw)``: the logical line of ``i``, where it starts and where ``i`` is."""
+        if not self.logical[0] <= i <= self.logical[1]:
+            self.logical = _logical(self.text, i)
+        start, _, view, index = self.logical
+        if index is None:
+            return view, start, i, lambda j: j
+        return view, 0, bisect_left(index, i), index.__getitem__
 
     def in_word(self) -> bool:
         return self.word is not None and len(self.stack) == self.depth
 
     def line(self, i: int) -> int:
-        return self.base + self.text.count("\n", 0, i)
+        return self.base + bisect_left(self.newlines, i)
 
     def emit(self, kind: str, i: int, value: str = ""):
         line = self.line(i)
@@ -107,7 +134,7 @@ class _Scanner:
         return next(s for s in reversed(self.stack) if s != "param") in ("dq", "heredoc")
 
     def dollar(self, i: int) -> int:
-        text, p, raw = _view(self.text, i)
+        text, _, p, raw = self.view(i)
         if text.startswith("$((", p):
             self.stack.append("arith")
             return raw(p + 3)
@@ -158,7 +185,14 @@ class _Scanner:
             if double is not None and not closed:
                 break
         if name := re.match(r"VNX_\w*", word):
-            self.emit("composed" if text[pos:pos + 1] in ("$", "`") else "read", i, name.group())
+            composed = text[pos:pos + 1] in (("$",) if self.stack[-1] == "tick" else ("$", "`"))
+            self.emit("composed" if composed else "read", i, name.group())
+
+    def operands(self, i: int, text: str, pos: int):
+        """Every operand of ``printenv``, up to the end of the command. Options name no ``VNX_``."""
+        while found := _OPERAND.match(text, pos):
+            self.test_word(i, text, found.start(1))
+            pos = found.end()
 
     def fail(self, i: int) -> int:
         self.emit("lexfail", i, "unterminated quote or heredoc")
@@ -191,7 +225,7 @@ class _Scanner:
         if self.in_word() and top in ("code", "paren", "tick") and c in " \t\n;|&)<>`":
             self.end_word()
         if c == "\\":
-            view, pos, _ = _view(text, i + 1)
+            view, _, pos, _ = self.view(i + 1)
             eval_name = re.compile(r"\$\{?VNX_(?:\w*_)?\$").match(view, pos)
             if eval_name:
                 self.emit("composed", i, eval_name.group())
@@ -235,13 +269,19 @@ class _Scanner:
 
     def open_word(self, i: int):
         if not self.word and self.stack[-1] in ("code", "paren", "tick"):
-            if _DASH_C.search(self.text[:i].replace("\\\n", "").rsplit("\n", 1)[-1]):
+            view, lo, pos, _ = self.view(i)
+            flag = pos
+            while flag > lo and view[flag - 1] in " \t":
+                flag -= 1
+            if view[flag - 1:flag] == "c" and _DASH_C.search(view, lo, pos):
                 self.word, self.depth, self.flat = [i, []], len(self.stack), ""
 
     def command(self, i: int) -> int:
         """Comments, parentheses, arithmetic and heredocs: only outside quotes and ``${...}``."""
         top, c = self.stack[-1], self.text[i]
-        text, p, raw = _view(self.text, i)
+        if c == "\n" and top != "arith":  # a line end is not part of the next line, also after a comment
+            return self.bodies(i + 1) if self.heredocs else i + 1
+        text, lo, p, raw = self.view(i)
         if top == "arith":
             found = _BARE.match(text, p)
             if found:
@@ -253,13 +293,11 @@ class _Scanner:
         elif c == "#" and (i == 0 or self.text[i - 1] in " \t\n;&|()"):
             end = self.text.find("\n", i)
             return len(self.text) if end < 0 else end
-        elif c == "\n" and self.heredocs:
-            return self.bodies(i + 1)
         elif text.startswith("<<<", p):
             return raw(p + 3)
         elif found := _HEREDOC.match(text, p):
             dash, slash, quote, tag = found.groups()
-            opener = self.text[:i].replace("\\\n", "").rsplit("\n", 1)[-1] + text[p:].split("\n", 1)[0]
+            opener = text[lo:self.logical[1] if self.logical[3] is None else len(text)]
             python = bool(_FEEDS_PYTHON.search(opener)) or tag.startswith("PY")
             self.heredocs.append((dash, slash or quote, tag, python))
             return raw(found.end())
@@ -267,7 +305,7 @@ class _Scanner:
             self.stack.append("arith")
             return raw(p + 2)
         elif found := _TEST.match(text, p):
-            self.test_word(i, text, found.end())
+            (self.operands if found[1] else self.test_word)(i, text, found.end())
             return raw(found.end())
         if c == "(":
             self.stack.append("paren")
