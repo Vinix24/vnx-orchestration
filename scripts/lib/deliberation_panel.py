@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import panel_leg_cost
+import review_content_check
 from panel_leg_cost import LegBooker
 from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES
 
@@ -1110,7 +1111,10 @@ def _first_ok(
     the ones skipped, because a refused or dead seat was paid for too."""
     last = "[empty]"
     unmeasured_fallback: Optional[str] = None
+    refused = False
     for provider, model in seats:
+        if refused and not review_content_check.is_inside(provider):
+            continue  # content one outside provider may not get goes to no other one by itself
         did = f"{did_prefix}-{provider}-{uuid.uuid4().hex[:6]}"
         raised = False
         resolved_model = ""
@@ -1119,6 +1123,7 @@ def _first_ok(
             resolved_model = _seat_model(model)
             out = dispatcher(provider, resolved_model, prompt, did)
         except Exception as exc:  # noqa: BLE001
+            refused = refused or review_content_check.REJECT_CODE in str(exc)
             out = f"[dispatch error {provider}: {exc!r}]"
             raised = True
         ended = _utcnow()

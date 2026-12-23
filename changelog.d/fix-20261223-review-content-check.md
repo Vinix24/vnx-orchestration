@@ -1,0 +1,1 @@
+- Review gates, the plan gate and the panel check the project and the text before an outside provider starts: client and personal content is refused with `content_class_provider`, and a content boundary file that cannot be used refuses every provider except Claude and local models.

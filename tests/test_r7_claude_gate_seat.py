@@ -494,27 +494,29 @@ def test_a_successful_completion_with_a_pass_still_passes_the_runner(pr_repo, fa
 def test_gate_runner_builds_the_claude_lane_for_claude_gate_and_the_panel_lane_otherwise(monkeypatch, tmp_path):
     import gate_runner
     import plan_gate_panel
+    from content_boundary_pin import pin_boundary
 
+    pin_boundary(monkeypatch, tmp_path / "none.json")
     built = []
     monkeypatch.setattr(
         claude_gate_lane, "make_claude_gate_dispatcher",
-        lambda data_dir, **kw: built.append(("claude", kw)) or "claude-dispatcher",
+        lambda data_dir, **kw: built.append(("claude", kw)) or (lambda *call: ("claude", call)),
     )
     monkeypatch.setattr(
         plan_gate_panel, "_make_default_dispatcher",
-        lambda data_dir, timeout, **kw: built.append(("panel", kw)) or "panel-dispatcher",
+        lambda data_dir, timeout, **kw: built.append(("panel", kw)) or (lambda *call: ("panel", call)),
     )
-    payload = {}
+    payload, sent = {}, ("claude", "m", "prompt", "d-1")
     assert gate_runner._build_harness_lane_dispatcher(
         GATE, tmp_path, "origin/feat/x", payload, "prompt", project_root=tmp_path,
-    ) == "claude-dispatcher"
+    )(*sent) == ("claude", sent)
     assert built[-1] == ("claude", {
         "base_ref": "origin/feat/x", "total_deadline_seconds": payload["timeout_seconds"],
         "project_root": tmp_path,
     })
     assert gate_runner._build_harness_lane_dispatcher(
         "deepseek_gate", tmp_path, "origin/feat/x", {}, "prompt",
-    ) == "panel-dispatcher"
+    )(*sent) == ("panel", sent)
 
 
 # ---------------------------------------------------------------------------
