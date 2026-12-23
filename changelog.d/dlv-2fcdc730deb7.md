@@ -1,0 +1,1 @@
+- feat(merge): `scripts/merge_replay.py --refusals <folder>` gives every saved refusal and one constructed case per cause to two versions of the merge door, for all nine preflight gates. A refusal that the new version lets through is `looser`, a gate or refusal without a proven case is `not_proven`; both end with exit 1 (AB-R2, part 2).
