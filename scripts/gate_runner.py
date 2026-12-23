@@ -39,8 +39,9 @@ from failure_classification import find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
 from codex_review_argv import (
-    codex_review_argv_prefix, default_scratch_parent, make_review_scratch, remove_review_scratch,
+    codex_review_argv_prefix, default_scratch_parent, make_review_scratch, remove_review_scratch, require_read_deny,
 )
+from review_read_deny import REASON as READ_DENY_REASON, ReadDenyUnavailable
 import provider_costs
 import provider_switch
 import gate_dispatch_table
@@ -101,10 +102,9 @@ _REVIEWER_VERDICT_TEMPLATE = (
 # looked up as if it did. Kept as a module-level name because tests and readers expect it.
 GATE_BINARIES: Dict[str, str] = dict(_rec._GATE_BINARIES)
 
-# Gate type → CLI args for review execution
+# Gate type → CLI args for review execution; codex_gate's depend on the cwd: ``_build_gate_cmd``
 GATE_CLI_ARGS: Dict[str, List[str]] = {
     "gemini_review": ["--output-format", "json"],
-    "codex_gate": codex_review_argv_prefix()[1:],
     "claude_github_optional": [],
 }
 
@@ -1959,11 +1959,11 @@ class GateRunner:
     # gate_runner.os.read, gate_runner.select.select, gate_runner.os.getpgid
 
     def _build_gate_cmd(self, gate: str, binary: str, request_payload: Dict[str, Any],
-                        scratch: Optional[Path] = None) -> List[str]:
+                        scratch: Optional[Path] = None, cwd: Optional[Path] = None) -> List[str]:
         """Build CLI command list with model selection for the given gate."""
         cli_args = list(GATE_CLI_ARGS.get(gate, []))
-        if gate == "codex_gate" and scratch is not None:  # ADR-104: swaps the read-only prefix
-            cli_args = codex_review_argv_prefix(scratch)[1:]
+        if gate == "codex_gate":  # ADR-104: a scratch swaps the read-only prefix
+            cli_args = codex_review_argv_prefix(scratch, cwd=cwd)[1:]
         if gate == "gemini_review":
             model = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro")
             cli_args = ["--model", model] + cli_args
@@ -2089,6 +2089,8 @@ class GateRunner:
         try:
             return self._run_with_stall_detection(
                 gate=gate, request_payload=request_payload, cwd=cwd, scratch=scratch, **spawn)
+        except ReadDenyUnavailable as exc:  # no verdict: codex never started
+            return _unlaunched_codex_result(READ_DENY_REASON, exc)
         finally:
             remove_review_scratch(scratch)
 
@@ -2118,8 +2120,7 @@ class GateRunner:
         """
         if not _rec.gate_never_switched(gate):
             provider_switch.require(gate, consumer=_SWITCH_CONSUMER, project_id=_rec.switch_project_id(self._state_dir))
-        cmd = (self._build_gate_cmd(gate, binary, request_payload, scratch=scratch) if scratch is not None
-               else self._build_gate_cmd(gate, binary, request_payload))
+        cmd = self._build_gate_cmd(gate, binary, request_payload, scratch=scratch, cwd=cwd)
         # OI-2591: only the codex seat gets one, and only to name the interpreter
         # that runs the PR's tests; every other gate inherits as before (env=None).
         # The run's one resolution (kept on the request since the prompt was built); no probe here.
@@ -2131,6 +2132,8 @@ class GateRunner:
             from envelope_adapters_claude import PYTEST_TEMPROOT_ENV  # SV-7: pytest's tmp_path follows the scratch
             spawn_env = {**(spawn_env if spawn_env is not None else os.environ),
                          "TMPDIR": str(scratch), PYTEST_TEMPROOT_ENV: str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
+        if gate == "codex_gate":
+            require_read_deny(cmd, cwd, spawn_env)
         start = time.monotonic()
         try:
             proc = subprocess.Popen(
