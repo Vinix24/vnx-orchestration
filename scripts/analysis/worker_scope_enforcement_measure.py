@@ -52,11 +52,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 WRITE_ACCESS = frozenset({"read_write", "write", "create"})
 
-# The resolve_worker_profile fallback warning fires per unknown role (legacy
-# role names like technical-writer/test-engineer); it is informative but noisy
-# across 347 dispatches. Keep stderr clean — the JSON summary is the deliverable.
-logging.getLogger("worker_permissions").setLevel(logging.CRITICAL)
-
 # Import the hook's own matchers so the measurement replays the real decision.
 _LIB = REPO_ROOT / "scripts" / "lib"
 if str(_LIB) not in sys.path:
@@ -389,4 +384,9 @@ def _print_examples(blocked_examples: "list[dict]", role_outside_examples: "list
         print(f"  {did}")
 
 if __name__ == "__main__":
+    # The resolve_worker_profile fallback warning fires per unknown role (legacy
+    # role names like technical-writer/test-engineer); it is informative but noisy
+    # across 347 dispatches. Keep stderr clean — the JSON summary is the deliverable.
+    # Set for the program only: an import must not change the process's logging.
+    logging.getLogger("worker_permissions").setLevel(logging.CRITICAL)
     sys.exit(main(sys.argv[1:]))

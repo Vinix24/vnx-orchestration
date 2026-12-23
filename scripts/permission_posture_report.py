@@ -579,7 +579,6 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parser().parse_args(argv)
-    logging.getLogger("worker_permissions").setLevel(logging.ERROR)
     if args.projects:
         return _main_projects(args)
     try:
@@ -604,4 +603,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    # Set for the program only: a level set in main() would outlive the call in a test process.
+    logging.getLogger("worker_permissions").setLevel(logging.ERROR)
     sys.exit(main())
