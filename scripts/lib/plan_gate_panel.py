@@ -72,6 +72,7 @@ import event_store
 import final_answer_verdict
 import gate_status  # K3-2b: the ONE execution-id minter and format check
 import provider_switch
+import review_content_check
 
 # GE-5a / ADR-046 §4: the dispatcher wiring and the report reader are the one
 # GovernedLane adapter (governed_lane.py) the review gates share. Imported back
@@ -2418,7 +2419,7 @@ def _run_seat(
         )
         # OI-1066: a no-verdict seat (lane timed out / governance-synthesized) is
         # retryable too — the lane may deliver on a fresh dispatch id.
-        if is_scoring(result):
+        if is_scoring(result) or review_content_check.REJECT_CODE in result.error:  # a refused seat is not run again
             break
         # R6: a seat whose run the final-answer fallback refused is not re-extracted.
         if (result.seat_status == SEAT_PROSE_NO_FENCE and reextractions_left > 0

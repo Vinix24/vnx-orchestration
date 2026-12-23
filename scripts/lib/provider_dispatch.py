@@ -38,6 +38,7 @@ from dispatch_identity import (  # single canonical sentinel (dispatch-20260804-
     _IDENTITY_UNRESOLVED,
     normalize_role,
 )
+import review_content_check
 from dispatch_spec import _validate_skill_slug
 from fail_closed_evidence import (
     FailClosedBlockError,
@@ -336,7 +337,7 @@ def _enrich_instruction(args: argparse.Namespace) -> str:
     turns it into a ``deliver_failed`` receipt and exit 1.
     """
     if os.environ.get("VNX_BENCH_EQUAL_CONTEXT") == "1":
-        return args.instruction
+        return _content_checked(args, args.instruction)
 
     role = getattr(args, "role", None)
 
@@ -411,7 +412,16 @@ def _enrich_instruction(args: argparse.Namespace) -> str:
         raw_instruction=args.instruction,
     )
 
-    return enriched
+    return _content_checked(args, enriched)
+
+
+def _content_checked(args: argparse.Namespace, text: str) -> str:
+    """``text`` when the lane's provider may get it, else ``ContentRefused``; litellm is judged on the model it calls."""
+    model = vars(args).get("_litellm_model")
+    review_content_check.require(
+        f"litellm:{model}" if model else getattr(args, "provider", None), text, state_dir=_resolve_state_dir(),
+        kind=review_content_check.DIFF if getattr(args, "role", None) == "review-gate" else None)
+    return text
 
 
 def _verify_role_application(final_prompt: str, args: argparse.Namespace):
@@ -2266,7 +2276,7 @@ def _refuse_switched_off(args: argparse.Namespace, provider: str, decision: Any)
     import provider_switch
 
     detail = decision.detail()
-    print(f"provider_dispatch: REJECT [{provider_switch.REASON_SWITCHED_OFF}]: {detail}", file=sys.stderr)
+    print(f"provider_dispatch: REJECT [{decision.refusal_reason}]: {detail}", file=sys.stderr)
     try:
         _emit_refusal_receipt(args, provider, getattr(args, "model", None) or "unknown", detail)
     except Exception as _ref_exc:
@@ -3433,7 +3443,7 @@ def _dispatch_litellm(args: argparse.Namespace) -> int:
     if required_key and not os.environ.get(required_key):
         return _litellm_missing_key_refusal(args, base_sub, required_key)
 
-    model = _litellm_resolve_model(args, base_sub, model_alias)
+    model = args._litellm_model = _litellm_resolve_model(args, base_sub, model_alias)
     lane_key = _build_lane_key(base_sub, model_alias)
     _tool_call_shape = _litellm_lane_tool_call_shape(lane_key)
 
@@ -4200,6 +4210,10 @@ def main(argv: list[str] | None = None) -> int:
     switch_refusal = _provider_switch_refusal(args, provider)
     if switch_refusal is not None:
         return switch_refusal
+    try:
+        _content_checked(args, args.instruction)
+    except review_content_check.ContentRefused as refused:
+        return _refuse_switched_off(args, provider, refused.decision)
 
     # PR-ROUTE-1: enforce provider constraints before any handler runs.
     try:

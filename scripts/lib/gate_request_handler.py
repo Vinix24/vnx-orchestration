@@ -20,6 +20,7 @@ from dispatch_spec import REGISTERED_GATE_NAMES, RETIRED_GATE_NAMES, retired_gat
 from review_contract import ReviewContract
 from gemini_prompt_renderer import render_gemini_prompt
 from gate_recorder import (
+    CONTENT_CLASS_REASON,
     LANE_UNSANDBOXED_REASON,
     PROVIDER_SWITCHED_OFF_REASON,
     QUOTA_REFUSAL_REASON,
@@ -960,7 +961,7 @@ class GateRequestHandlerMixin:
                                      Dispatch normally.
         """
         status = result.get("status", "")
-        if status in ("not_executable", "unavailable") and result.get("reason") in (PROVIDER_SWITCHED_OFF_REASON, LANE_UNSANDBOXED_REASON):
+        if status in ("not_executable", "unavailable") and result.get("reason") in (PROVIDER_SWITCHED_OFF_REASON, LANE_UNSANDBOXED_REASON, CONTENT_CLASS_REASON):
             return "switched_off"
         if status == "not_executable":
             # A code-not-shipped refusal is not a provider outage -- taking

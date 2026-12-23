@@ -50,6 +50,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{base / 'bin'}:/usr/bin:/bin")
     monkeypatch.chdir(base / "out")
     pin_boundary(monkeypatch, base / "boundary.json")
+    monkeypatch.setattr(gate_runner.review_content_check, "require", lambda *a, **k: None)  # its tests: test_review_content_check.py
     return base
 
 

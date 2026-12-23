@@ -147,6 +147,7 @@ def resolve_gate_provider(gate: str) -> Optional[Tuple[str, str]]:
 # exhaustion check reads as quota, credit or auth.
 PROVIDER_SWITCHED_OFF_REASON = provider_switch.REASON_SWITCHED_OFF
 LANE_UNSANDBOXED_REASON = provider_switch.REASON_LANE_UNSANDBOXED
+CONTENT_CLASS_REASON = "content_class_provider"  # the content check refused the start: booked like the two above
 
 
 def switch_project_id(state_dir: Optional[Path]) -> Optional[str]:
@@ -1080,6 +1081,7 @@ NON_VERDICT_NOT_EXECUTABLE_REASONS: frozenset = frozenset({
     "gate_not_subprocess_routable",
     PROVIDER_SWITCHED_OFF_REASON,
     LANE_UNSANDBOXED_REASON,
+    CONTENT_CLASS_REASON,
 })
 
 
@@ -1135,6 +1137,7 @@ RUNNER_REFUSAL_NOT_EXECUTABLE_REASONS: frozenset = frozenset({
     "unsupported_gate_type",
     PROVIDER_SWITCHED_OFF_REASON,
     LANE_UNSANDBOXED_REASON,
+    CONTENT_CLASS_REASON,
 })
 
 

@@ -44,6 +44,7 @@ from codex_review_argv import (
 )
 from review_read_deny import REASON as READ_DENY_REASON, ReadDenyUnavailable
 import provider_costs
+import review_content_check
 import provider_switch
 import gate_dispatch_table
 import review_delta_shadow
@@ -737,9 +738,13 @@ def _build_harness_lane_dispatcher(
     request_payload["timeout_seconds"] = timeouts["total_deadline_seconds"]
     registered = _rec.resolve_gate_provider(gate)
     lane = registered[1] if registered is not None else None
-    return gate_dispatch_table.build_dispatcher(
+    dispatch = gate_dispatch_table.build_dispatcher(
         gate, lane, data_dir, base_ref, timeouts, project_root,
     )
+    def checked(provider: str, model: str, instruction: str, dispatch_id: str) -> str:  # the re-ask passes here too
+        review_content_check.require(gate, instruction, kind=review_content_check.DIFF, state_dir=data_dir / "state", project_root=project_root)
+        return dispatch(provider, model, instruction, dispatch_id)
+    return checked
 
 
 def _harness_lane_reask(dispatcher: Any, gate: str, provider: str, model: str, prompt: str, dispatch_id: str) -> str:
@@ -843,6 +848,8 @@ def _switch_refusal_detail(
     never by ``str()``: for a ``CalledProcessError`` that is the whole argv, the
     diff under review included (OI-2066).
     """
+    if isinstance(dispatch_exc, provider_switch.ProviderDisabledError):  # refused in this process, before the lane
+        return dispatch_exc.decision.detail()
     if dispatch_exc is not None:
         exit_code = _dispatch_exit_code(dispatch_exc)
         if exit_code != provider_switch.EXIT_PROVIDER_SWITCHED_OFF:
@@ -1352,7 +1359,7 @@ class GateRunner:
         )
         return self._not_executable(
             gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
-            reason=reason, reason_detail=detail,
+            reason=_rec.CONTENT_CLASS_REASON if f"{_rec.CONTENT_CLASS_REASON}:" in detail else reason, reason_detail=detail,
         )
 
     def _resolve_prompt(
@@ -2122,13 +2129,14 @@ class GateRunner:
         """
         if not _rec.gate_never_switched(gate):
             provider_switch.require(gate, consumer=_SWITCH_CONSUMER, project_id=_rec.switch_project_id(self._state_dir))
-        cmd = self._build_gate_cmd(gate, binary, request_payload, scratch=scratch, cwd=cwd)
         # OI-2591: only the codex seat gets one, and only to name the interpreter
         # that runs the PR's tests; every other gate inherits as before (env=None).
         # The run's one resolution (kept on the request since the prompt was built); no probe here.
         interpreter = _run_interpreter(request_payload, self._project_root)[0] if gate == "codex_gate" else None
         if cwd and prompt:
             prompt = _fill_worktree_token(prompt, cwd, request_payload.get(WORKTREE_TOKEN_FIELD))
+        review_content_check.require(gate, prompt, kind=review_content_check.DIFF, state_dir=self._state_dir, project_root=self._project_root)
+        cmd = self._build_gate_cmd(gate, binary, request_payload, scratch=scratch, cwd=cwd)
         spawn_env = None if not interpreter else {**os.environ, "VNX_REVIEW_PYTHON": interpreter}
         if scratch is not None:  # ADR-104: TMPDIR is the scratch; no bytecode in the checkout
             from envelope_adapters_claude import PYTEST_TEMPROOT_ENV  # SV-7: pytest's tmp_path follows the scratch

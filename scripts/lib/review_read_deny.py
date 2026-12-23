@@ -52,7 +52,9 @@ def checked_boundary(*, absent_ok: bool = False) -> tuple[dict | None, tuple[Pat
         if path.is_symlink() or (path.parent.is_symlink() and not path.parent.exists()):
             raise ReadDenyUnavailable("the boundary file is a dangling symlink") from None
         return None, (), ()
-    except (OSError, ValueError, RecursionError):
+    except (json.JSONDecodeError, RecursionError):
+        raise ReadDenyUnavailable("the boundary file is not valid JSON") from None
+    except (OSError, ValueError):
         raise ReadDenyUnavailable("the boundary file cannot be read") from None
     if not isinstance(data, dict) or data.get("version") != content_class.BOUNDARY_VERSION:
         raise ReadDenyUnavailable("the boundary file has an unsupported version")
