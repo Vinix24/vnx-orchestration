@@ -6,6 +6,48 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-24
+
+When the content boundary (`~/.vnx/content_boundary.json`) names restricted roots, the DeepSeek and GLM review seats now start with read deny rules for them too; the Codex seat has had a proven deny since 1.13.1. The new optional key `review_read_deny` names files or folders per project; every outside review seat starts with a deny for those of its own project. For DeepSeek and GLM the deny is a set of permission rules of Claude Code on its three read tools, not an operating system sandbox. The tests prove that the rules are in the start command. No live run has measured yet that the model is refused, so keep these two seats away from work where a leak would matter.
+
+This is a patch on 1.13.1 with eight pull requests: #3526, #3545, #3548, #3554, #3559, #3560, #3561 and #3569, plus twelve lines of #3534.
+
+What changes:
+
+A Codex review with a read deny can no longer read the private folders of the home directory, the folders with credentials, the names list of the commit check, or the temp folder that all Claude Code sessions of one user share. A review of a checkout inside that temp folder is refused as `read_deny_unavailable`.
+
+A builder can no longer write or delete in the folders of other sessions below that shared temp folder. It still reads there.
+
+A malformed `review_read_deny`, or a project that cannot be named while the key holds files, refuses the start of the review: a Codex review as `read_deny_unavailable`, a DeepSeek or GLM seat as `lane_unsandboxed` with `read_deny_unavailable` in the error text.
+
+On macOS every path that a DeepSeek or GLM seat is denied is written in both spellings, `/<path>` and `/System/Volumes/Data/<path>`. The deny rules of a builder get both spellings too. The class of a folder no longer depends on which of the two spellings a path or a text uses.
+
+An older pass of the seat probe no longer counts; an older fail or revoke stays in force until a reset. The proof holds per project. The probe itself starts again on macOS 27.
+
+Why #3526 and the twelve lines of #3534 are in a patch: #3545 builds on the check of the boundary file from #3534, and without #3526 the seat probe does not start on macOS 27.
+
+What stays the same: without a boundary file, or with one that denies nothing, a Codex review carries no read deny, also not for the private folders, as in 1.13.1. There is one new optional key in the boundary file, no new configuration key and no migration.
+
+What it does not do: a reviewer still sees everything the diff holds, and Codex can still read the git objects of the checkout under review. A session that you start yourself, outside a VNX review, is not covered.
+
+To go back, pin 1.13.1 again. No store needs a step. A boundary file that holds `review_read_deny` keeps working there; 1.13.1 ignores the key.
+
+- The seat probe's outer sandbox profile allows reading the root directory itself, so processes start under it on macOS 27 (ADR-100 amendment 2026-12-23).
+
+- Seat probe: the refusal that Glob and Grep give on a denied path (`Permission to read <path> has been denied.`) now counts as `refused` instead of `unknown`.
+
+- review: the DeepSeek and GLM review seats get a read deny for the restricted roots, and every outside review seat (codex too) one for the project files of the optional boundary key `review_read_deny`; a malformed key refuses the start.
+
+- review: the read deny for restricted roots, credential paths and project files names every path in both macOS spellings (`/<path>` and `/System/Volumes/Data/<path>`), for a harness seat and for a builder; the seat probe has three steps for it and an older proof no longer counts.
+
+- content boundary: on macOS a path or a boundary root behind `/System/Volumes/Data` gets the same class as its short spelling, so the restricted roots hold in both.
+
+- review: an outside review seat may not read the private folders of the home directory (now with `~/Library/Messages` and `~/Library/Mail`) or the shared temp folder; codex gets these rows when the content boundary file denies something, and a checkout in the shared temp folder is refused as `read_deny_unavailable`. The seat's boundary digest changes, so its live proof must be taken again.
+
+- fix(sandbox): a builder and a panel seat can no longer write or delete in the folders of other sessions below the shared temp folder that Claude Code adds to every sandbox; the live probe checks both.
+
+- review: read deny for the names list in every outside review seat; a builder still reads it, and a list that may not be read now stops the commit check. The seat's boundary digest changes, so its live proof must be taken again.
+
 ## [1.13.1] - 2026-12-23
 
 When the content boundary (`~/.vnx/content_boundary.json`) names restricted roots, every Codex review start carries a read deny for them. One `codex sandbox` run proves the deny right before the start; a deny that cannot be built or proven refuses the start as `read_deny_unavailable`. The deny binds what Codex runs inside its own sandbox. Other review seats do not carry it in this release. Every Codex review also starts without MCP servers, apps and plugins, proven with `codex mcp list` right before the start. A server that is still enabled, or a listing that cannot be used, refuses the start as `connectors_not_closed`.

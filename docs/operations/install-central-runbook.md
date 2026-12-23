@@ -325,6 +325,11 @@ column change. What a re-pin to 1.12.0 does is in the "Migrations and rollback" 
 of the [1.13.0 section of the CHANGELOG](../../CHANGELOG.md); that paragraph is the source
 and is not copied here.
 
+### Migrations in release v1.13.2
+
+Release 1.13.2 migrates no store: no migration and no new configuration key. The boundary file
+has one new optional key, `review_read_deny`. Going back to 1.13.1 needs no step in a store.
+
 ### Migrations in release v1.13.1
 
 Release 1.13.1 migrates no store: no migration, and no new or changed configuration key.
