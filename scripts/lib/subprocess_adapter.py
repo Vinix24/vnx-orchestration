@@ -289,11 +289,11 @@ CANCEL_POLL_SECONDS = 10.0  # ADR-112 decision 5: a cancel request is asked for 
 
 
 class _CancelPoll:
-    """The waits of one read, cut into intervals to ask for a cancel; ``request`` is the one it stopped on."""
+    """The waits of one read, cut into intervals to ask for a cancel; ``ended`` once a request ended the read."""
 
     def __init__(self, adapter: "SubprocessAdapter", terminal_id: str, ask: Callable) -> None:
         self._adapter, self._terminal_id, self._ask = adapter, terminal_id, ask
-        self._due, self._warned, self.request = 0.0, False, None
+        self._due, self._warned, self.ended = 0.0, False, False
         adapter.cancelled.pop(terminal_id, None)
 
     def _asked(self) -> Optional[Dict[str, Any]]:
@@ -311,11 +311,13 @@ class _CancelPoll:
         end = time.monotonic() + seconds
         while True:
             request = self._asked()
-            # A builder that already exited keeps its own outcome: its last output is read first.
-            if request and (process.poll() is None or not select.select([process.stdout], [], [], 0)[0]):
-                self.request = self._adapter.cancelled[self._terminal_id] = request
-                self._adapter.stop(self._terminal_id)  # its own flag, never the timeout flag
-                return False
+            if request:
+                running = process.poll() is None  # exited: it keeps its outcome, output first, a held pipe just closes
+                if running or not select.select([process.stdout], [], [], 0)[0]:
+                    if running: self._adapter.cancelled[self._terminal_id] = request
+                    self._adapter.stop(self._terminal_id)  # its own flag, never the timeout flag
+                    self.ended = True
+                    return False
             left = max(0.0, end - time.monotonic())
             step = min(left, max(0.0, self._due - time.monotonic()))
             if select.select([process.stdout], [], [], step)[0]: return True
@@ -975,7 +977,7 @@ class SubprocessAdapter:
 
             remaining = min(chunk_timeout, total_deadline - elapsed)
             ready = poll.wait(process, remaining) if poll else select.select([fd], [], [], remaining)[0]
-            if poll and poll.request: break
+            if poll and poll.ended: break
 
             if not ready:
                 # OI-2066: a wait the deadline cut short ended AT the deadline.
