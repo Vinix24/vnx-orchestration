@@ -299,6 +299,8 @@ def test_a_project_silences_only_the_events_it_names_the_hook_for(home, kept):
 @pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
 def test_unreadable_project_settings_fail_only_the_user_level_in_a_role_folder(home, name):
     (home / "project/.claude").mkdir()
+    shutil.copy(ROOT / ".claude" / "settings.json", home / "project/.claude" / name)
+    silent(home, "project")
     (home / "project/.claude" / name).write_text("{")
     silent(home, "project", VNX_MSG_ENABLED="0")
     assert user(home, "SessionStart") == (1, "", "[vnx msg] doorbell start failed: project_settings_unreadable\n")
@@ -333,7 +335,7 @@ def test_both_levels_acting_on_one_call_does_no_harm(home):
     (home / "project/.claude").mkdir()
     (home / "project/.claude/settings.json").write_text(json.dumps({"hooks": hooks}))
     started = user(home, "SessionStart", source="startup")  # the matcher does not let the project hook run here
-    assert started[0] == 0 and len(listeners(home)) == 1
+    assert started[::2] == (0, "") and len(listeners(home)) == 1
     assert json.loads(started[1])["hookSpecificOutput"]["watchPaths"] == [str(bell.bell_path(messages_dir(home), ROLE))]
     assert run(home, "start", {"source": "resume"}).returncode == 0 and len(listeners(home)) == 1
     assert (home / "calls").read_text() == "msg listen\n"  # the user-level call went through ``vnx msg``
