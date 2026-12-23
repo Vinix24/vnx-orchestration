@@ -283,13 +283,13 @@ _psr_verify_contract() {
 # zeroes the injection-effectiveness measurement, so failures log at WARN with
 # the captured stderr instead of vanishing behind 2>/dev/null.
 _psr_record_adoption() {
-    local dispatch_id="$1" terminal="$2" report_path="$3" event_type="$4" status="${5:-}" attempt="${6:-}"
+    local dispatch_id="$1" terminal="$2" report_path="$3" event_type="$4" status="${5:-}"
     # Same predicate as the contract hook: legacy task_complete unchanged, a
     # dispatch_finished only on a success (ADR-045 §2).
     [ -n "$dispatch_id" ] && rp_is_completion_hook "$event_type" "$status" || return 0
     local adoption_output adoption_rc
     adoption_output=$(python3 "$SCRIPTS_DIR/gather_intelligence.py" record-adoption \
-        "$dispatch_id" "${terminal:-unknown}" "$report_path" ${attempt:+"$attempt"} 2>&1)
+        "$dispatch_id" "${terminal:-unknown}" "$report_path" 2>&1)
     adoption_rc=$?
     if [ $adoption_rc -ne 0 ]; then
         log "WARN" "Pattern adoption recording failed for dispatch=$dispatch_id (rc=$adoption_rc): $(echo "$adoption_output" | tail -1 | head -c 200)"

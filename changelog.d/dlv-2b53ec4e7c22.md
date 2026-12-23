@@ -1,1 +1,1 @@
-- fix(receipts): the contract check and the pattern adoption run again for a dispatch with lifecycle lines: they wait for a successful end line of the same attempt, at most once per attempt.
+- fix(receipts): the contract check runs again for a dispatch with lifecycle lines: it waits for a successful end line of the same attempt, is done once per attempt, and is tried at most five times after an error. The pattern adoption stays off for these dispatches until a next change.
