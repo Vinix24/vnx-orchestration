@@ -1,4 +1,4 @@
-"""AO-P: personal content reaches only Claude and local models, at the door and right before the start."""
+"""AO-P and AO-1b: the content rules hold at the door and right before every envelope start."""
 import json
 from dataclasses import replace
 from pathlib import PurePosixPath
@@ -92,7 +92,7 @@ def test_the_door_refuses_and_the_corrected_dispatch_fires(case, switch_file, st
 
 
 @pytest.mark.parametrize("lane, base_url, via, refused", [
-    ("plan", None, "text", True), ("codex", None, "text", True), ("plan", None, "raises", True), ("codex", None, "root", True),
+    *((lane, None, via, True) for lane in ("plan", "codex") for via in ("text", "root", "path", "raises", "unresolved")),
     *((lane, url, via, bool(url)) for lane in ("claude-subprocess", "headless") for url in (None, DEEPSEEK)
       for via in ("text", "root", "path", "unresolved") if url or (lane, via) != ("headless", "unresolved")),  # its worktree needs a root
     ("headless", "https://proxy.example", "text", True), ("headless", "https://api.anthropic.com", "text", False)])
@@ -129,11 +129,51 @@ def test_the_envelope_checks_prompt_project_and_paths(lane, base_url, via, refus
                 plan = replace(plan, dispatch_paths=(DispatchPath(PurePosixPath(name)),) if via == "path" else ())
                 result = (env.run_envelope_headless_plan if lane == "headless" else env.run_envelope_plan)(
                     plan, issue_permit(plan), state_dir=state, data_dir=data)
-        if refused and name == "Personal":
+        if refused and (name == "Personal" or via != "unresolved"):  # only the first round breaks the root
             [receipt] = receipts(state)
             assert receipt["status"] == "failure" and receipt["failure_class"] == "content_class_provider"
             assert result.returncode == 1 and calls == [] and not created.called
             said = result.error + caplog.text + json.dumps(receipt) + result.report_path.read_text()
-            assert SECRET not in said and "diary" not in said
+            assert SECRET not in said and "diary" not in said and (via in ("raises", "unresolved") or f"class={name.lower()} " in result.error)
         else:
             assert calls.pop().endswith(added) and calls == []
+
+
+@pytest.mark.parametrize("base_url, project, added, opened, setting, starts, warnings", [
+    (DEEPSEEK, "loose", "", None, "observe", True, 1), (DEEPSEEK, "loose", "", None, "refuse", False, 0),
+    (DEEPSEEK, "loose", "", "deepseek", "refuse", True, 0), (DEEPSEEK, "loose", "", "claude", "refuse", False, 0),
+    ("https://proxy.example", "loose", "", "claude", "observe", False, 0), ("http://localhost:11434", "loose", "", None, "refuse", False, 0),
+    (DEEPSEEK, "vnx-dev", "", "deepseek", "refuse", True, 0), (DEEPSEEK, "vnx-dev", "see ~/Client/a.md", "deepseek", "refuse", False, 0)])
+def test_the_rules_hold_for_a_redirected_claude_start(base_url, project, added, opened, setting, starts, warnings, boundary, tmp_path, monkeypatch, caplog):
+    rules = {"provider_work_rules": [{"provider": opened, "classes": ["own"], "decision": "B-20261222-0a1b2c3d"}]} if opened else {}
+    boundary.write_text(json.dumps({**json.loads(boundary.read_text()), **rules}))
+    (tmp_path / "repo").mkdir()
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
+    monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", setting)
+    adapter, created = MagicMock(side_effect=RuntimeError("started")), MagicMock(return_value=tmp_path / "wt")
+    monkeypatch.setattr(env.ClaudeSubprocessAdapter, "run", adapter)
+    monkeypatch.setattr(isolation, "create_dispatch_worktree", created)
+    monkeypatch.setattr(isolation, "remove_dispatch_worktree", MagicMock())
+    monkeypatch.setattr(isolation, "resolve_consumer_project_root", lambda: tmp_path / "repo")
+    monkeypatch.setattr(env, "_prepare", lambda spec: f"{spec.instruction}\n{added}")
+    plan = replace(_make_claude_plan(tmp_path), project_id=project)
+    env.run_envelope_headless_plan(plan, issue_permit(plan), state_dir=tmp_path / "state", data_dir=tmp_path / "data")
+    [receipt] = receipts(tmp_path / "state")
+    assert adapter.called is created.called is starts and (receipt["failure_class"] == "content_class_provider") is not starts
+    assert caplog.text.count("content_class_observed: ") == warnings and not list(tmp_path.rglob("content_class_observed.ndjson"))
+
+
+def test_a_redirect_is_judged_by_the_family_of_its_host(monkeypatch):
+    import provider_switch as ps
+    hosts = [(host, "sonnet") for host in (*ps._HOSTS, "api.moonshot.ai", *(f"localhost:{port}" for port in ps._PORTS), "proxy.example")]
+    seen = set()
+    for host, model in (*hosts, *(("openrouter.ai", m) for m in (*(f"{maker}/m" for maker in ps._OPENROUTER_MAKERS), "gemma-4b-local"))):
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://{host}")
+        receiver = env._prompt_receiver("claude-subprocess", model)
+        assert (receiver in content_class.PERSONAL_PROVIDERS) is (host == "api.anthropic.com")
+        if host == "proxy.example":
+            assert content_class._family(receiver) is None
+        else:
+            seen.add(family := ps.family_of_host(host, model=model))
+            assert ps.family_of(receiver) == family
+    assert seen == {*ps.SWITCHABLE_FAMILIES, "claude", "codex"}

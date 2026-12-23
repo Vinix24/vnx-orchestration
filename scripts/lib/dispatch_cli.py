@@ -800,7 +800,7 @@ def _record_content_observed(plan: "ExecutionPlan", project_id: Optional[str], s
 
 
 def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str], observed: Any = None) -> Optional[Reject]:
-    """Which provider may get this work (ADR-117). The envelope checks ``personal`` again on the final prompt."""
+    """Which provider may get this work (ADR-117). The envelope asks the same again on the final prompt."""
     from content_class import content_paths, work_refusal
     text, root, paths = None, None, []
     try:

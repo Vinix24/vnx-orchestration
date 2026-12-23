@@ -218,6 +218,34 @@
       "symbol": "run_envelope_plan"
     },
     {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 154,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 154,
+      "mechanism": "monkeypatch",
+      "module_target": "dispatch_envelope",
+      "symbol": "ClaudeSubprocessAdapter.run"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 160,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "run_envelope_headless_plan"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 172,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_prompt_receiver"
+    },
+    {
       "file": "tests/test_d1_reviewer_no_injection.py",
       "line": 43,
       "mechanism": "direct-call",
