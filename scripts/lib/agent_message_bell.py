@@ -6,7 +6,7 @@ a ring lost there is the sweep: no ``ack`` rings again, then a point in ``vnx in
 """
 from __future__ import annotations
 
-import contextlib, json, os, re, subprocess, sys, time  # noqa: E401
+import json, os, re, subprocess, sys, time  # noqa: E401
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -76,27 +76,45 @@ def _msg(args: list, cwd: str) -> tuple[int, str]:
     return done.returncode, done.stderr
 
 
+def _proves(path: Path, session: str) -> bool:
+    try:
+        if not 0 <= time.time() - path.stat().st_mtime <= 3600:
+            return False
+        proof = json.loads(path.read_text(encoding="utf-8"))
+        named = proof["to_session"]
+    except (FileNotFoundError, NotADirectoryError):
+        return False  # no proof here, or it disappeared after the directory was listed
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HookFailed("rotation_proof_unreadable") from exc
+    if not isinstance(named, str) or not named or (named == session and proof.get("run_id") != path.parent.name):
+        raise HookFailed("rotation_proof_unreadable")
+    return named == session
+
+
 def _rotation_run_id(cwd: str, session: str):
-    """The run id of the takeover.json of the last hour that names this session, when there is exactly one."""
+    """The run id of the one takeover.json of the last hour that names this session, or ``None``. A failure raises, so
+    no ``listen`` moves taken messages to ``unknown``; the user can run ``vnx msg listen --run-id <id>`` by hand."""
     import t0_rotation_state
 
-    found = []
-    for path in t0_rotation_state.state_dir(cwd).glob("rotation-*/takeover.json"):
-        try:
-            proof = json.loads(path.read_text(encoding="utf-8"))
-            recent = 0 <= time.time() - path.stat().st_mtime <= 3600
-        except (OSError, ValueError):
-            continue  # an unreadable proof is no match; listen then decides without a run id
-        if recent and isinstance(proof, dict) and proof.get("to_session") == session \
-                and proof.get("run_id") == path.parent.name:
-            found.append(path.parent.name)
-    return found[0] if len(found) == 1 else None
+    try:
+        state = t0_rotation_state.state_dir(cwd)
+    except RuntimeError:
+        return None  # no project id: a role directory need not be a VNX project
+    try:  # not glob: it hides a directory that cannot be read
+        runs = [run for run in state.iterdir() if run.name.startswith("rotation-")]
+    except FileNotFoundError:
+        return None
+    found = [run.name for run in runs if _proves(run / "takeover.json", session)]
+    if len(found) > 1:
+        raise HookFailed("rotation_proof_ambiguous")
+    return found[0] if found else None
 
 
-def _reason(err: str) -> str:
-    """The reason code of a refused ``vnx msg``: the first word of its stderr."""
+def _reason(status: int, err: str) -> str:
+    """The reason code of a failed ``vnx msg``: by exit code for the ledger, else the first word of stderr."""
     word = (err.split() or [""])[0].rstrip(":")
-    return word if _CODE.fullmatch(word) else "listener_unavailable"
+    code = word if _CODE.fullmatch(word) else "listener_unavailable"
+    return {4: "ledger_not_written", 5: "ledger_unreadable"}.get(status, code)
 
 
 def _switch(key: str) -> bool:
@@ -115,11 +133,9 @@ def _start(cwd: str, session: str) -> None:
         if refusal.code != "role_unknown":
             raise
         return  # a directory without a role has no doorbell
-    run_id = None
-    with contextlib.suppress(Exception):  # vnx-silent-except: no readable run directory means no run id
-        run_id = _rotation_run_id(cwd, session)
+    run_id = _rotation_run_id(cwd, session)
     status, err = _msg(["listen", *(["--run-id", run_id] if run_id else [])], cwd)
-    code = _reason(err) if status else "listener_unavailable"
+    code = _reason(status, err) if status else "listener_unavailable"
     if status == 0:
         for directory, held in _held(session):
             if held == role:
@@ -146,7 +162,7 @@ def hook(event: str, stream) -> int:
     elif event == "end" and payload.get("reason") != "clear" and _held(session):
         status, err = _msg(["release"], cwd)
         if status:
-            raise HookFailed(_reason(err))
+            raise HookFailed(_reason(status, err))
     elif event == "changed" and isinstance(payload.get("file_path"), str):
         changed = Path(payload["file_path"]).resolve()
         for directory, role in _held(session):
