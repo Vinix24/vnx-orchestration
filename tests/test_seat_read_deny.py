@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from test_claude_sandbox_wiring import _flag_entries, _seat, seat_home  # noqa: F401  seat_home is a fixture
-from test_review_read_deny import bound, cra, log, profile_argv, refuses, rrd, start_all, world  # noqa: F401
+from test_review_read_deny import bound, cra, log, private_rows, profile_argv, refuses, rrd, start_all, world  # noqa: F401
 import claude_sandbox
 from provider_spawns import harness_config_dir
 
@@ -42,6 +42,7 @@ def paths(world, cwd="out", project=None):
     """The denied paths of a harness seat beyond the credential paths, each proven on all three tools."""
     rules = claude_sandbox.seat_deny_rules(world / cwd, project)
     credentials = claude_sandbox._path_rules(("Read", "Grep", "Glob"), claude_sandbox.deny_read_paths())
+    credentials += claude_sandbox._path_rules(("Read", "Grep", "Glob"), [str(p) for p in rrd.shared_temp_folder()])
     assert rules[:len(credentials)] == credentials
     found = {rule[len("Read(/"):-1] for rule in rules[len(credentials):] if rule.startswith("Read(") and "/**" not in rule}
     assert set(rules[len(credentials):]) == {f"{t}(/{p}{s})" for p in found for t in ("Read", "Grep", "Glob") for s in ("", "/**")}
@@ -56,6 +57,32 @@ def test_roots_and_project_files_on_the_three_tools_and_in_the_argv(seat, monkey
     for lane in ("deepseek", "glm"):
         _, argv = _seat(lane, seat / "out")
         assert set(claude_sandbox.seat_deny_rules(seat / "out", None)) <= set(_flag_entries(argv, "--disallowedTools"))
+
+
+@pytest.mark.parametrize("boundary", [False, True])
+def test_the_shared_temp_folder_is_denied_to_a_seat_and_not_to_a_builder(seat, monkeypatch, boundary):
+    shared = [str(seat / name) for name in ("private-tmp/claude-1", "tmp/claude-1")]
+    monkeypatch.setattr(rrd, "shared_temp_folder", lambda: tuple(map(Path, shared)))
+    if boundary:
+        bound(seat)
+    wanted = {f"{tool}(/{path}{end})" for path in shared for tool in ("Read", "Grep", "Glob") for end in ("", "/**")}
+    assert wanted <= set(claude_sandbox.seat_deny_rules(seat / "out", None))
+    monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
+    monkeypatch.delenv("VNX_DISPATCH_TMP_ROOT", raising=False)
+    block = claude_sandbox.build_sandbox(seat / "out", "d-1").settings["sandbox"]["filesystem"]
+    assert block["denyRead"] and not set(shared) & set(block["denyRead"])
+    monkeypatch.setattr(rrd, "shared_temp_folder", lambda: (seat / "out",))
+    refuses(claude_sandbox.seat_deny_rules, seat / "out", None, kind="the checkout is in the shared temp folder")
+
+
+def test_a_checkout_below_a_private_folder_stays_readable_for_a_text_seat(seat):
+    data = Path.home() / ".vnx-data"
+    subprocess.run(["git", "-C", str(seat / "Clïents/a"), "worktree", "add", "-q", "--detach", str(data / "p/wt")], check=True)
+    (data / "p/other").mkdir()
+    (data / "ledger").write_text("x")
+    rules = claude_sandbox.seat_deny_rules(data / "p/wt", None)
+    assert {f"Read(/{data}/{name}/**)" for name in ("ledger", "p/other")} <= set(rules)
+    assert not {f"Read(/{path}/**)" for path in (data, data / "p", data / "p/wt")} & set(rules)
 
 
 @pytest.mark.parametrize("cwd", ["Clïents/a/sub", "Clïents/a/trees/wt"])
@@ -153,9 +180,10 @@ def test_a_proof_without_the_second_spelling_is_not_a_proof_of_these_rules(seat,
     (FILES["proj-a"], [], True), (GONE, [], True), (GONE, [], False), (GONE, ["Personal"], True)])
 def test_every_codex_start_denies_the_project_files_and_proves_it(seat, monkeypatch, names, roots, enforced):
     bound(seat, client_roots=[], personal_roots=[str(seat / r) for r in roots], review_read_deny={**FILES, "proj-a": names})
+    monkeypatch.setenv("HOME", str(seat / "none"))  # no private folder: only the rows of the boundary file can be there
     monkeypatch.setenv("FAKE_CHECK", CHECK.format(0 if enforced else 0o700))
     assert start_all(seat) == [None if enforced else f"{rrd.REASON}: the check did not prove the read deny (exit 4)"] * 4
-    denied = {str(seat / r) for r in roots} | {f"{seat}/out/{name}" for name in names}
+    denied = {*private_rows(), *(str(seat / r) for r in roots)} | {f"{seat}/out/{name}" for name in names}
     there = {path for path in denied if os.path.exists(path)}
     assert [argv[0] for argv in log(seat)] == (["sandbox", "exec"] if enforced else ["sandbox"]) * 4  # the last has a scratch
     for argv in log(seat):
@@ -167,6 +195,7 @@ def test_every_codex_start_denies_the_project_files_and_proves_it(seat, monkeypa
 def test_a_canary_replaces_no_unreadable_file_and_its_failure_is_a_refusal(seat, monkeypatch):
     bound(seat, client_roots=[], personal_roots=[], review_read_deny={"proj-a": GONE})
     monkeypatch.setattr("tempfile.tempdir", str(seat / "none"))
+    monkeypatch.setenv("HOME", str(seat / "none"))
     refuses(cra.require_read_deny, profile_argv(seat), seat / "out", kind="the canary could not be made or removed")
     (seat / "out/gone").touch(0)
     refuses(cra.require_read_deny, profile_argv(seat), seat / "out", kind="no denied root can be used for the check")

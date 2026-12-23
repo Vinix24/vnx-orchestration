@@ -1279,6 +1279,7 @@ def _codex_review_scratch_in_tmp(request, tmp_path_factory, monkeypatch):  # ADR
         module = sys.modules.get(name)
         if module is not None and hasattr(module, "default_scratch_parent"):
             monkeypatch.setattr(module, "default_scratch_parent", lambda project_id, _p=parent: _p)
+    monkeypatch.setattr("review_read_deny.shared_temp_folder", lambda: (parent / "shared-temp",))  # tmp_path can be in the real one
     if request.path.name != "test_codex_seat_connectors.py":  # that file has its own codex; CI has none
         import codex_review_argv
         monkeypatch.setattr(codex_review_argv, "_mcp_servers", lambda argv, cwd, env: {})

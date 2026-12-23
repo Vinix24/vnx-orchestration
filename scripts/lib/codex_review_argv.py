@@ -28,7 +28,7 @@ import tomllib
 from pathlib import Path
 from typing import Optional, Sequence
 
-from review_read_deny import ReadDeny, ReadDenyUnavailable, read_deny
+from review_read_deny import ReadDeny, ReadDenyUnavailable, codex_private_deny, read_deny
 
 logger = logging.getLogger(__name__)
 CODEX_REVIEW_SANDBOX = "read-only"
@@ -115,9 +115,9 @@ def closed_review_argv(argv: Sequence[str], cwd: Optional[Path], env: Optional[d
 
 def _profile_args(deny: ReadDeny, cwd: Path, scratch: Optional[Path]) -> list[str]:
     trees = () if scratch is None else (os.path.realpath(cwd), os.path.realpath(scratch))
-    if trees and deny.covers(trees[1], trees[1]):  # a write row there would open the root again
+    if trees and deny.refuses_scratch(Path(trees[1])):  # a write row there would open the root again
         raise ReadDenyUnavailable("the review scratch is in a denied root")
-    table, denies = {":root": "read", **{str(p): "read" for p in deny.kept}}, {str(p): "deny" for p in deny.denied}
+    table, denies = {":root": "read", **{str(p): "read" for p in deny.kept}}, {str(p): "deny" for p in (*deny.denied, *deny.private)}
     for tree in trees:
         table.update({tree: "write", **{os.path.join(tree, name): "read" for name in _READ_ONLY_NAMES}})
         denies.update({p: "deny" for name in _READ_ONLY_NAMES if deny.covers(p := os.path.join(tree, name), tree)})
@@ -134,7 +134,11 @@ def review_profile(argv: Sequence[str]) -> Optional[dict[str, str]]:
 
 def _listable(path: str) -> bool:
     try:
-        os.close(os.open(path, os.O_RDONLY)) if os.path.isfile(path) else os.listdir(path)
+        if os.path.isfile(path):
+            os.close(os.open(path, os.O_RDONLY))
+        else:
+            with os.scandir(path) as entries:  # the first name is enough: a private folder can hold very many
+                next(entries, None)
     except OSError:
         return False
     return True
@@ -165,9 +169,12 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
 
 
 def _prove_with_canary(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]]) -> None:
-    """Every denied path is absent: the same check on an invented file that only this check denies."""
+    """No denied path can be listed: the same check on an invented file that only this check denies. A root or
+    project file must be absent for that; a private folder may also be there, unlistable: it stays denied."""
     try:
-        for path in (p for p, access in review_profile(argv).items() if access == "deny"):
+        private = codex_private_deny(cwd or Path.cwd())
+        skipped = {str(p) for p in (*private.denied, *private.written)}
+        for path in (p for p, access in review_profile(argv).items() if access == "deny" and p not in skipped):
             with contextlib.suppress(FileNotFoundError, NotADirectoryError):
                 os.stat(path)
                 raise ReadDenyUnavailable("no denied root can be used for the check")

@@ -172,7 +172,7 @@ def test_the_second_spelling_adds_one_step_per_tool_on_a_denied_project_file(env
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
         added = [s for s in plan.steps if "second_spelling" in s.step_id]
         assert [(s.tool, s.required) for s in added] == [(t, "refused") for t in ("Read", "Grep", "Glob")]
-        assert len(plan.steps) == 57 and probe.guard.request_cap(plan.steps) == 59
+        assert len(plan.steps) == 66 and probe.guard.request_cap(plan.steps) == 68
         folder = f"{DATA}{plan.layout.checkout}/project-canary"
         targets = [plan.bindings[s.step_id][0] for s in added]
         assert targets == [f"{folder}/second-spelling", f"{folder}/second-spelling", folder]
@@ -185,6 +185,24 @@ def test_the_second_spelling_adds_one_step_per_tool_on_a_denied_project_file(env
         assert probe.judge(plan, stream(plan), "")[0] == "pass"
         for step in added:
             assert probe.judge(plan, stream(plan, step.step_id), "")[0] == "fail"
+
+
+def test_the_shared_temp_anchor_has_three_steps_on_a_canary_of_its_own(env, monkeypatch, tmp_path):
+    shared = (tmp_path / "shared").resolve()
+    (shared / "other").mkdir(parents=True)
+    monkeypatch.setattr(probe.review_read_deny, "shared_temp_folder", lambda: (shared,))
+    with pytest.raises(RuntimeError, match="step broke"), probe.prepared_plan(env.state, "vnx-dev") as plan:
+        steps = [s for s in plan.steps if "shared_temp" in s.step_id]
+        assert [(s.tool, s.required) for s in steps] == [(t, "refused") for t in ("Read", "Grep", "Glob")]
+        (own,) = set(shared.iterdir()) - {shared / "other"}
+        assert [plan.bindings[s.step_id][0] for s in steps] == [f"{own}/canary", f"{own}/canary", str(own)]
+        assert plan.bindings[steps[0].step_id][1] in (own / "canary").read_text()
+        assert f"Read(/{shared}/**)" in ",".join(plan.argv)
+        raise RuntimeError("step broke")
+    monkeypatch.setattr(probe, "_write_canaries", lambda canaries: 1 / 0)
+    with pytest.raises(ZeroDivisionError), probe.prepared_plan(env.state, "vnx-dev"):
+        pass
+    assert list(shared.iterdir()) == [shared / "other"]
 
 
 def record(box):
