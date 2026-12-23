@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 
 import claude_sandbox
 import envelope_adapters_claude as eac
+import review_read_deny
 import worker_permissions
 from envelope_types import EnvelopeSpec
 from prompt_assembler import PromptAssembler
@@ -227,7 +228,7 @@ def _flag_entries(argv, flag: str):
 def test_harness_seat_argv_carries_the_exact_credential_deny_rules(seat_home, worktree, lane_name, monkeypatch) -> None:
     monkeypatch.setattr(claude_sandbox, "sys", MagicMock(platform="darwin"))
     _, argv = _seat(lane_name, worktree)
-    paths = claude_sandbox.deny_read_paths()
+    paths = [*claude_sandbox.deny_read_paths(), *map(str, review_read_deny.shared_temp_folder())]
     assert str(seat_home / ".ssh") in paths and str(seat_home / ".config" / "vnx" / "some-service.env") in paths
     expected = {f"{tool}(/{volume}{p}{suffix})" for p in paths for tool in ("Read", "Grep", "Glob")
                 for suffix in ("", "/**") for volume in ("", "/System/Volumes/Data")}
