@@ -338,23 +338,27 @@ def build_report(state_dir: Path, project_root: Path, project_id: str, minimum: 
             "verdict": "flip-allowed" if allowed else "blocked", "flip_ready": allowed}
 
 
+def _read_profiles(path: Path) -> Any:
+    profiles = pp.load_role_profiles(path)
+    if not all(isinstance(role, str) for role in profiles):
+        raise pp.PermissionPolicyRefused("a role name is not a string", "source-malformed")
+    for role, raw in profiles.items():
+        pp.check_profile_entry(role, raw)
+    return profiles
+
+
 def _role_fields(profiles: Any, role: str) -> Dict[str, Any]:
     """The resolved fields of *role*: its entry, or the code-worker fallback when it has no tools."""
     raw = profiles.get(role)
-    pp.check_profile_entry(role, raw)
     source = raw if raw and raw.get("allowed_tools") else vars(wp.default_code_worker_profile())
     return {key: source.get(key, []) for key in pp.PROFILE_KEYS}
 
 
 def _compare(project: str, root: Path, path: Path) -> Tuple[pp.Widening, ...]:
-    shipped, own = pp.load_role_profiles(BASELINE_YAML), pp.load_role_profiles(path)
-    if not all(isinstance(role, str) for role in own):
-        raise pp.PermissionPolicyRefused("a role name is not a string", "source-malformed")
-    found: List[pp.Widening] = []
-    for role in sorted(set(shipped) | set(own)):  # a role the project file dropped falls back too
-        found += pp.find_widenings(_role_fields(own, role), _role_fields(shipped, role),
-                                   project=project, role=role, project_root=root)
-    return tuple(found)
+    shipped, own = _read_profiles(BASELINE_YAML), _read_profiles(path)
+    roles = sorted(set(shipped) | set(own))  # a role the project file dropped falls back too
+    return tuple(w for role in roles for w in pp.find_widenings(
+        _role_fields(own, role), _role_fields(shipped, role), project=project, role=role, project_root=root))
 
 
 def _inspect(project: str, root: Path) -> Tuple[str, str, Tuple[pp.Widening, ...]]:
@@ -372,16 +376,13 @@ def _inspect(project: str, root: Path) -> Tuple[str, str, Tuple[pp.Widening, ...
         if not path.is_file():  # broken symlink, directory, or a FIFO that would block the read
             return "unreadable", "not_a_regular_file", ()
         found = _compare(project, root, path)
-    except pp.PermissionPolicyRefused as exc:
-        return "unreadable", exc.reason, ()
-    except Exception as exc:  # reported as unreadable by type name only: the message may quote the file
-        return "unreadable", type(exc).__name__, ()
+    except Exception as exc:  # reported by reason or type name only: the message may quote the file
+        return "unreadable", exc.reason if isinstance(exc, pp.PermissionPolicyRefused) else type(exc).__name__, ()
     return ("widened" if found else "clean"), "compared", found
 
 
 def project_widening(project: str, root: Path) -> Tuple[str, Tuple[pp.Widening, ...]]:
-    status, _, found = _inspect(project, root)
-    return status, found
+    return _inspect(project, root)[0::2]
 
 
 def _safe(value: str) -> str:
@@ -414,8 +415,8 @@ def _registry_rows(registry: Path) -> List[Tuple[str, Optional[Path]]]:
 
 def projects_report(registry: Path) -> Dict[str, Any]:
     try:
-        for role in (shipped := pp.load_role_profiles(BASELINE_YAML)):
-            _role_fields(shipped, role)
+        if not _read_profiles(BASELINE_YAML):
+            raise pp.PermissionPolicyRefused("the baseline has no role", "source-empty")
     except pp.PermissionPolicyRefused as exc:
         raise InputError(f"baseline cannot be read ({exc.reason})") from exc
     projects = []
@@ -423,8 +424,7 @@ def projects_report(registry: Path) -> Dict[str, Any]:
         status, basis, found = ("not_scanned", "unusable_registry_row", ()) if root is None else _inspect(project, root)
         projects.append({"project": _safe(project), "status": status, "basis": basis, "widenings": [
             {"role": _safe(w.role), "key": w.key, "value": _safe(w.value)} for w in found]})
-    statuses = {row["status"] for row in projects}
-    return {"total": next(s for s, _ in _WORST if s in statuses), "projects": projects}
+    return {"total": next(s for s, _ in _WORST if any(r["status"] == s for r in projects)), "projects": projects}
 
 
 def _main_projects(args: argparse.Namespace) -> int:

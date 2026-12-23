@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import worker_permissions as wp
 
 BASE = {"allowed_tools": ["Read", "Edit"], "denied_tools": ["WebFetch"], "bash_allow_patterns": ["git*"],
         "bash_deny_patterns": ["rm -rf*"], "file_write_scope": ["scripts/**"], "mcp_servers": []}
+BAD = ["", "a: [", "- a\n", "profiles: {dev: []}", "profiles: {1: {}}"]
 
 
 def found(tmp_path, **change):
@@ -27,9 +29,8 @@ def found(tmp_path, **change):
 @pytest.mark.parametrize("key,value,want", [
     ("allowed_tools", ["Read", "Edit", "Bash"], "Bash"), ("bash_allow_patterns", ["git*", "gh*"], "gh*"),
     ("mcp_servers", ["db"], "db"), ("denied_tools", [], "WebFetch"), ("bash_deny_patterns", ["x"], "rm -rf*"),
-    ("file_write_scope", ["/etc/**"], "/etc/**"), ("file_write_scope", ["~/x"], "~/x"),
+    ("file_write_scope", ["/etc/**"], "/etc/**"), ("file_write_scope", ["~/x"], "~/x"), ("file_write_scope", [], ""),
     ("file_write_scope", ["a/../../x"], "a/../../x"), ("file_write_scope", ["**/*.py"], "**/*.py"),
-    ("file_write_scope", [], ""),
 ])
 def test_widening(tmp_path, key, value, want):
     assert found(tmp_path, **{key: value}) == [(key, want)]
@@ -75,8 +76,7 @@ def run(tmp_path, capsys, rows, *extra):
 
 
 def test_missing_deny_and_project_only_role(tmp_path):
-    fallback = wp.default_code_worker_profile()
-    same = {k: getattr(fallback, k) for k in pp.PROFILE_KEYS}
+    same = {k: getattr(wp.default_code_worker_profile(), k) for k in pp.PROFILE_KEYS}
     root = project(tmp_path, "a", {"dev": {**BASE, "bash_deny_patterns": []}, "own": same})
     status, rows = ppr.project_widening("a", root)
     assert (status, [(w.role, w.value) for w in rows]) == ("widened", [("dev", "rm -rf*")])
@@ -85,9 +85,16 @@ def test_missing_deny_and_project_only_role(tmp_path):
     assert [(w.role, w.value) for w in ppr.project_widening("b", root)[1]] == [("own", "WebFetch")]
 
 
-@pytest.mark.parametrize("text", ["", "a: [", "- a\n", "profiles: {dev: []}", "profiles: {1: {}}"])
+@pytest.mark.parametrize("text", BAD)
 def test_bad_file_is_unreadable(tmp_path, text):
     assert ppr.project_widening("a", project(tmp_path, "a", text=text)) == ("unreadable", ())
+
+
+@pytest.mark.parametrize("text", BAD + ["profiles: {}", None])  # None: no baseline file
+def test_bad_baseline_is_unreadable(tmp_path, capsys, text):
+    ppr.BASELINE_YAML.unlink() if text is None else ppr.BASELINE_YAML.write_text(text)
+    code, out = run(tmp_path, capsys, [("a", project(tmp_path, "a"))])
+    assert code == 2 and re.fullmatch(r"error: baseline cannot be read \([a-z-]+\)\ntotal: unreadable\n", out)
 
 
 def test_outcomes_and_total(tmp_path, monkeypatch, capsys):
