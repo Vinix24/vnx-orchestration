@@ -111,9 +111,9 @@ def _extract_contract_section(content: str) -> Optional[str]:
 
 
 def _extract_dispatch_id(content: str) -> str:
-    """Extract dispatch ID from the Manager Block."""
-    match = re.search(r"^Dispatch-ID:\s*(.+?)\s*$", content, re.MULTILINE)
-    return match.group(1).strip() if match else ""
+    """The dispatch ID of the ``Dispatch-ID:`` line alone, without what follows it."""
+    match = re.search(r"^Dispatch-ID:[ \t]*([A-Za-z0-9][A-Za-z0-9_.\-]*)", content, re.MULTILINE)
+    return match.group(1).rstrip(".") if match else ""
 
 
 def _parse_claim_line(line: str, line_number: int) -> Optional[Claim]:
@@ -181,18 +181,40 @@ def parse_contract_from_file(dispatch_path: Path) -> ContractBlock:
     return block
 
 
+#: Where the door leaves the bundle ``<folder>/<id>/instruction.md``, in order of
+#: precedence: ``dispatch_bridge.stage_spec_bundle`` writes ``pending/``, the bundle
+#: settle moves it to ``completed/`` or ``failed/``, ``dispatch_cleanup`` also to
+#: ``abandoned/``.
+_DOOR_FOLDERS = ("pending", "completed", "failed", "abandoned")
+#: Where the older flat ``<folder>/<id>.md`` files live (pr_queue_manager, daemon).
+_FLAT_FOLDERS = ("active", "completed", "staging", "pending")
+
+
+def is_dispatch_name(dispatch_id: str) -> bool:
+    """True when the id is a single file name: not empty, no separator, no ``..``."""
+    return bool(dispatch_id) and not any(part in dispatch_id for part in ("/", "\\", "..", "\0"))
+
+
 def find_dispatch_for_receipt(
     dispatch_id: str, dispatch_dir: Path
 ) -> Optional[Path]:
-    """Locate the dispatch file for a given dispatch ID.
+    """Locate the instruction of exactly this dispatch ID.
 
-    Searches active/ and completed/ subdirectories.
+    The door's ``<folder>/<id>/instruction.md`` (``_DOOR_FOLDERS``) wins over an
+    older ``<folder>/<id>.md`` (``_FLAT_FOLDERS``), because the door is the only
+    dispatch path now. Within a form the first folder wins: ``pending/`` holds the
+    newest staging of a re-used id. A settle suffix (``<id>-2``) is another name
+    and is not matched. A path that resolves to anything but its own place under
+    the folder (a symlink) is not followed. An ``OSError`` other than absence
+    propagates: unreadable is not "not there".
     """
-    for subdir in ("active", "completed", "staging", "pending"):
-        candidate_dir = dispatch_dir / subdir
-        if not candidate_dir.is_dir():
-            continue
-        for md_file in candidate_dir.glob("*.md"):
-            if dispatch_id in md_file.name:
-                return md_file
+    if not is_dispatch_name(dispatch_id):
+        return None
+    candidates = [(folder, Path(dispatch_id, "instruction.md")) for folder in _DOOR_FOLDERS]
+    candidates += [(folder, Path(f"{dispatch_id}.md")) for folder in _FLAT_FOLDERS]
+    for folder, relative in candidates:
+        base = dispatch_dir / folder
+        resolved = (base / relative).resolve()
+        if resolved == base.resolve() / relative and resolved.is_file():
+            return resolved
     return None
