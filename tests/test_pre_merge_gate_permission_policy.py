@@ -63,6 +63,7 @@ def repo(tmp_path, monkeypatch):
     root = tmp_path / "repo"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
+    monkeypatch.setattr("hook_coverage.is_fabric_root", lambda *_: True)  # not about AO-4: nothing is compared
     _write_sources(root, _profiles())
     root_sha = _commit(root, "base")
     return root, root_sha
@@ -277,6 +278,7 @@ def repo_without_agents(tmp_path, monkeypatch):
     root = tmp_path / "repo-noagents"
     root.mkdir()
     _git(root, "init", "-q", "-b", "main")
+    monkeypatch.setattr("hook_coverage.is_fabric_root", lambda *_: True)
     (root / ".vnx").mkdir()
     (root / YAML_PATH).write_text(_profiles())
     return root, _commit(root, "base without agents")

@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple, Optional, Sequence
@@ -295,3 +296,47 @@ def find_widenings(
         found += [("file_write_scope", v) for v in _norm(scope)
                   if (shipped == _FALLBACK_SCOPE or v not in shipped) and _leaves_root(v, project_root)]
     return tuple(Widening(project, role, key, value) for key, value in found)
+
+
+def load_permission_exceptions(path: Optional[Path] = None) -> frozenset[Widening]:
+    """The operator's exception rows. A missing file is none; any other fault refuses, naming only its kind."""
+    def refused(kind: str) -> PermissionPolicyRefused:
+        return PermissionPolicyRefused(f"permission exceptions unusable: {kind}", "permission-exceptions-unreadable")
+
+    try:
+        path = path or Path.home() / ".vnx" / "permission_exceptions.json"
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO opens at once instead of waiting
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise refused("not a regular file")
+            data = json.loads(handle.read().decode("utf-8"))
+    except FileNotFoundError:
+        if any(p.is_symlink() and not os.path.exists(p) for p in (path, path.parent)):
+            raise refused("dangling symlink") from None
+        return frozenset()
+    except (OSError, ValueError, RuntimeError) as exc:  # RuntimeError: no home, or JSON nested too deep
+        raise exc if isinstance(exc, PermissionPolicyRefused) else refused(type(exc).__name__) from None
+    if (not isinstance(data, dict) or set(data) != {"version", "exceptions"} or not isinstance(data["exceptions"], list)
+            or type(data["version"]) is not int or data["version"] != 1):  # type: True == 1
+        raise refused("wrong top-level shape or version")
+    for row in data["exceptions"]:
+        if not isinstance(row, dict) or set(row) != {*Widening._fields, "decision"} or not all(
+                isinstance(v, str) and (v.strip() or k == "value") for k, v in row.items()):
+            raise refused("a row with a missing, extra, empty or non-string field")
+    return frozenset(Widening(*(row[f] for f in Widening._fields)) for row in data["exceptions"])
+
+
+def without_widenings(
+    fields: Mapping[str, Sequence[str]], baseline: Mapping[str, Sequence[str]], widenings: Iterable[Widening],
+) -> dict[str, list[str]]:
+    """*fields* with every one of *widenings* undone; an emptied write scope becomes the baseline's."""
+    undo, result = {(w.key, w.value) for w in widenings}, {}
+    for key in sorted(PROFILE_KEYS):
+        own, shipped = list(fields.get(key, [])), baseline.get(key, [])
+        if key in ("denied_tools", "bash_deny_patterns"):
+            result[key] = own + [v for v in shipped if (key, v) in undo and v not in own]
+        else:
+            result[key] = [v for v in own if (key, v) not in undo]
+    if not result["file_write_scope"] and any(key == "file_write_scope" for key, _ in undo):
+        result["file_write_scope"] = list(baseline.get("file_write_scope", []))
+    return result
