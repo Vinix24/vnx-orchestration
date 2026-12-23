@@ -86,11 +86,13 @@ def test_deny_rules_use_absolute_double_slash_read_and_edit_only(worktree: Path)
 
 
 @pytest.mark.parametrize("platform,volumes", [("darwin", ("", "/System/Volumes/Data")), ("linux", ("",))])
-def test_builder_rules_hold_for_both_spellings_and_the_sandbox_block_stays(worktree: Path, monkeypatch, platform, volumes) -> None:
+def test_builder_rules_hold_for_both_spellings_and_the_sandbox_block_stays(
+        worktree: Path, tmp_path: Path, monkeypatch, platform, volumes) -> None:
     monkeypatch.setattr(claude_sandbox, "sys", SimpleNamespace(platform=platform))
-    sb = build_sandbox(worktree, "d-1", home=Path("/home/u"))
+    home = tmp_path.resolve() / "home"  # not /home: macOS resolves that one to the second spelling
+    sb = build_sandbox(worktree, "d-1", home=home)
     denied = sb.settings["sandbox"]["filesystem"]["denyRead"]
-    assert denied == deny_read_paths(Path("/home/u")) and "/home/u/.ssh" in denied
+    assert denied == deny_read_paths(home) and str(home / ".ssh") in denied
     assert set(sb.deny_rules) == {f"{tool}(/{volume}{p}{suffix})" for p in denied for tool in ("Read", "Edit")
                                   for suffix in ("", "/**") for volume in volumes}
 
