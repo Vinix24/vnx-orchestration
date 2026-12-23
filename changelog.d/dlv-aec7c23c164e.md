@@ -1,0 +1,1 @@
+- feat(doctor): `vnx doctor` has a row `health:beacons` that names every health beacon whose producer stopped, and the door audit replaces the old verdict of a project outside the audit with a fresh `not_enrolled` beacon (OI-3398, OI-3500).

@@ -28,6 +28,8 @@ installed com.vnx.ledger-health.* labels, one `--report-only --json` subprocess 
 (that project's cwd and VNX_* paths). A project in one list only is a finding, one without
 path or repo or with a failing child is `unmeasurable`. `--project <id>` narrows; an unknown
 id is exit 2 (`onbekend project: <id>`). Exit = maximum severity; an empty enumeration is 2.
+A project whose branch_protection.yaml does not name `vnx-gate/door` is `not_enrolled`: it gets a
+fresh `ok` door_audit beacon with that outcome, so an older verdict does not stay (not on --dry-run).
 
 --reconcile-open-permits (deur D7c): reads every OPEN PR (not the merged ones) and the
 `vnx-gate/door` runs on its head. A run of the door App that is older than --permit-ttl
@@ -982,6 +984,21 @@ def _door_required(root: Path) -> Tuple[Optional[bool], str]:
     return False, f"{path} op main bevat {DOOR_CHECK_NAME} niet"
 
 
+def _answer_not_enrolled(project_id: str, root: Path, why: str, dry_run: bool) -> Tuple[str, int, int, str]:
+    """Replace the project's last audit verdict with a fresh ``ok`` beacon that says it is outside the audit (OI-3500).
+
+    A project without a store has no verdict to replace, and none is created for it. A beacon that
+    cannot be written leaves the old verdict standing: ``publication_failed``, exit 2.
+    """
+    try:
+        data_dir = _project_data_dir(project_id, root)
+        if data_dir.is_dir() and not dry_run:
+            _heartbeat_audit(data_dir / "state", "ok", {"outcome": "not_enrolled", "reason": why})
+    except Exception as exc:
+        return "publication_failed", EXIT_UNKNOWN, 0, f"{why}; beacon not written: {exc}"
+    return "not_enrolled", EXIT_OK, 0, why
+
+
 def _run_child(project: Dict[str, Any], since: Optional[str], permit_ttl: int = PERMIT_TTL_MINUTES,
                dry_run: bool = False) -> Tuple[str, int, int, str]:
     """Run `--report-only --reconcile-open-permits --json` for one project. Returns (outcome, exit, gaps, reason); never raises."""
@@ -997,7 +1014,7 @@ def _run_child(project: Dict[str, Any], since: Optional[str], permit_ttl: int = 
     if required is None:
         return "unmeasurable", EXIT_UNKNOWN, 0, why
     if not required:
-        return "not_enrolled", EXIT_OK, 0, why
+        return _answer_not_enrolled(pid, root, why, dry_run)
     try:
         data_dir = _project_data_dir(pid, root)
         cmd = [sys.executable, str(Path(__file__).resolve()), "--report-only", "--reconcile-open-permits",

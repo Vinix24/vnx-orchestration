@@ -7,6 +7,7 @@ import json
 import plistlib
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -18,6 +19,7 @@ sys.path.insert(0, str(VNX_ROOT / "scripts" / "lib"))
 
 import backfill_pr_merged_receipts as bf
 from forge_protection_drift import YamlFetchResult
+from health_beacon import all_beacons
 
 
 _REAL_YAML = (VNX_ROOT / "scripts" / "forge" / "branch_protection.yaml").read_text()
@@ -262,3 +264,49 @@ def test_fleet_exit_is_zero_with_not_enrolled_and_clean_rows(fleet, capsys, tmp_
     rows = _rows(capsys)
     assert rows["alpha"]["outcome"] == "clean" and rows["beta"]["outcome"] == "not_enrolled"
     assert len(fleet["calls"]) == 1
+
+
+def _old_failing_beacon(tmp_path: Path, pid: str) -> Path:
+    path = tmp_path / "datahome" / pid / "health" / "door_audit.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"component": "door_audit", "last_run_ts": int(time.time()) - 44 * 86400,
+                                "status": "fail", "details": {"outcome": "gaps"},
+                                "expected_interval_seconds": 2 * 86400}))
+    return path
+
+
+def test_not_enrolled_project_gets_a_fresh_beacon_over_its_old_verdict(fleet, capsys, tmp_path):
+    fleet["setup"]([_project(tmp_path, "alpha"), _project(tmp_path, "alpha-2")], {"alpha", "alpha-2"})
+    path, other = _old_failing_beacon(tmp_path, "alpha"), _old_failing_beacon(tmp_path, "alpha-2")
+    before = other.read_bytes()
+    assert all_beacons(path.parent.parent)["door_audit"]["health"] == "stale"
+    fleet["door"] = lambda root, ref: ("p", _yaml(NO_DOOR_YAML))
+    assert _run(fleet, "--project", "alpha") == 0
+    beacon = all_beacons(path.parent.parent)["door_audit"]
+    assert (beacon["health"], beacon["status"], beacon["expected_interval_seconds"]) == ("ok", "ok", 2 * 86400)
+    assert beacon["details"]["outcome"] == "not_enrolled"
+    assert "bevat vnx-gate/door niet" in beacon["details"]["reason"]
+    assert other.read_bytes() == before
+
+
+@pytest.mark.parametrize("fetched,extra,rc", [
+    (_yaml(error="gh: boom"), (), 2), (_yaml("checks: [unclosed"), (), 2), (_yaml(None), (), 2),
+    (_yaml(NO_DOOR_YAML), ("--dry-run",), 0),
+])
+def test_unreadable_declaration_and_dry_run_leave_the_old_beacon_alone(fleet, tmp_path, fetched, extra, rc):
+    fleet["setup"]([_project(tmp_path, "alpha")], {"alpha"})
+    path = _old_failing_beacon(tmp_path, "alpha")
+    before = path.read_bytes()
+    fleet["door"] = lambda root, ref: ("p", fetched)
+    assert _run(fleet, *extra) == rc
+    assert path.read_bytes() == before
+
+
+def test_not_enrolled_beacon_that_cannot_be_written_is_exit_2(fleet, capsys, tmp_path):
+    fleet["setup"]([_project(tmp_path, "alpha")], {"alpha"})
+    (tmp_path / "datahome" / "alpha").mkdir(parents=True)
+    (tmp_path / "datahome" / "alpha" / "health").write_text("a file where the folder belongs")
+    fleet["door"] = lambda root, ref: ("p", _yaml(NO_DOOR_YAML))
+    assert _run(fleet) == 2
+    row = _rows(capsys)["alpha"]
+    assert row["outcome"] == "publication_failed" and "beacon not written" in row["reason"]
