@@ -216,7 +216,7 @@ def test_layer_one_resolves_no_project_for_a_codex_gate(env, popen, monkeypatch)
     def no_decision(*args, **kwargs):
         raise AssertionError("the switch was consulted for a codex gate")
 
-    def reached(self, gate, binary, request_payload):
+    def reached(self, gate, binary, request_payload, **kwargs):
         raise _ReachedTheCommand(gate)
 
     monkeypatch.setattr(provider_switch, "decide", no_decision)

@@ -55,11 +55,38 @@
           {
             "type": "command",
             "command": "bash -c 'ROOT=$(git rev-parse --show-toplevel 2>/dev/null) && python3 \"$ROOT/scripts/build_current_state.py\" 2>/dev/null && python3 \"$ROOT/scripts/build_doc_indexes.py\" 2>/dev/null; exit 0'"
+          },
+          {
+            "type": "command",
+            "command": "bash -c 'f=\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" end'",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'f=\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" changed'",
+            "asyncRewake": true,
+            "timeout": 10
           }
         ]
       }
     ],
     "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'f=\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" start'",
+            "timeout": 10
+          }
+        ]
+      },
       {
         "matcher": "",
         "hooks": [

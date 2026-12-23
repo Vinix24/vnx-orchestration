@@ -488,7 +488,7 @@ def test_request_reviews_reads_the_class_against_the_prs_own_base(tmp_path, monk
 # ---------------------------------------------------------------------------
 
 _ADDED_GATE_MERGE = [
-    "scripts/gate_runner.py", "scripts/gate_obligation_runner.py", "scripts/lib/gate_executor.py",
+    "scripts/gate_obligation_runner.py", "scripts/lib/gate_executor.py",
     "scripts/review_gate_manager.py", "scripts/closure_verifier.py", "scripts/ci/xdist_parity_history.py",
     "scripts/ci/check_xdist_parity.py", "scripts/ci/record_xdist_parity_verdict.py", "scripts/review_rounds_cli.py",
     "scripts/codex_final_gate.py", "scripts/kimi_gate.py", "scripts/glm_gate.py", "scripts/cleanup_orphan_gates.py",

@@ -677,3 +677,11 @@ def test_tmux_max_concurrent_description_names_stored_over_env_precedence():
     assert "still wins over this" not in desc
     assert "A stored value beats the env var" in desc
     assert "VNX_OVERRIDE_TMUX_MAX_CONCURRENT beats both" in desc
+
+
+def test_t0_rotate_effort_is_an_enum_with_default_xhigh():
+    entry = cr.CONFIG_REGISTRY["VNX_T0_ROTATE_EFFORT"]
+    assert entry.default == "xhigh" and cr.get("VNX_T0_ROTATE_EFFORT") == "xhigh"
+    assert entry.type == "enum"
+    assert entry.allowed_values == ("low", "medium", "high", "xhigh", "max")
+    assert cr.canonical_flags()["t0-context-rotation"] == "VNX_T0_ROTATE_FORCE_TOKENS"

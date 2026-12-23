@@ -21,3 +21,20 @@ With `exclude_tmpdir_env_var=false` the operator's own `$TMPDIR` is writable, so
 
 ## Consequences
 Compared with read-only the reviewer gains writing in the scratch and in the gate's own throwaway checkout of the PR head; its `.git`, the main checkout, `$HOME` and `/tmp` stay refused. Reading is not wider. **Still open:** `~/.codex/auth.json` stays readable, as under read-only. The PR's tests are now executed code on the operator's account; an escape from the sandbox inherits everything. They can rewrite the checkout, including the gate's `AGENTS.md`, and the ADR-102 re-ask runs in that same checkout. Since OI-3226 the gate records a sha256 (or absence) of each instruction file and does not re-ask when one differs: the calibration books `refused:instructions_changed` and the first run's result stands. The argv has not started a real review yet. OI-3215 closes only when a real codex review after the merge shows a report that runs pytest without "No usable temporary directory".
+
+## Amendment 23 December 2026: read deny for restricted roots
+When the content boundary file names roots, a codex review starts with a permission profile instead of `--sandbox`. The write boundary is the same, the network stays off, and every root of the file is on `deny`. With no root to deny the argv is unchanged.
+
+- **Proof before each start.** `codex_review_argv.require_read_deny` does one `codex sandbox` run with that profile, right before the start, with the same cwd and environment. A deny that cannot be built or is not proven starts nothing: the run ends as `read_deny_unavailable`, without a verdict.
+- **Why the profile is on the command line with `-c`.** In codex 0.177.0 `default_permissions` from `-c` wins over a `sandbox_mode` in the user's config file, while a profile in a config file loses to it. Next to `--sandbox` a profile is ignored, so the two are never combined.
+- **Not covered.** Git objects of the checkout itself stay readable. MCP servers and connectors have their own controls.
+
+Decision 2 is unchanged.
+
+## Amendment 23 December 2026 (2): no MCP servers, apps and plugins
+An MCP server is a process that codex starts beside its sandbox, so neither the write boundary nor the read deny binds it. A reviewer needs none, so every codex review start carries `--disable plugins`, `--disable apps`, a `projects` override that marks the checkout untrusted, and `mcp_servers.<name>.enabled=false` for each server codex lists.
+
+- **Proof before each start.** `codex_review_argv.closed_review_argv` reads the names with `codex mcp list --json`, lists again with the exact options of the start, and then calls `require_read_deny`. An enabled server or an unusable listing starts nothing: `connectors_not_closed`, without a verdict. The built argv holds a key codex refuses to start on; only this function removes it.
+- **Measured, codex-cli 0.177.0, no model call, in a temporary `CODEX_HOME`.** The options leave no server enabled, also not one from the checkout's `.codex/config.toml`, in a linked worktree and in a subdirectory. The user's `hooks.json` stays loaded and keeps its trust; hooks of the checkout and of plugins do not load.
+- **What the review loses.** codex loads no `AGENTS.md` from an untrusted checkout, so the gate's own file is not read, and neither is one from the pull request. The review prompt carries the same rules.
+- **Limit.** This covers a review start, not a codex session a person opens. `codex mcp list` does not show app connectors: for those the proof is the option itself. No real review has run with these options yet.

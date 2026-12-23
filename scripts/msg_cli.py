@@ -136,10 +136,19 @@ def _show(args, now) -> int:
 
 
 def _status(args, now) -> int:
-    data = am.status(am.msg_dir(), now=now)
+    directory = am.msg_dir()
+    try:
+        data = am.status(directory, now=now)
+    except am.LedgerUnreadable:
+        if args.json:  # ``null``, so nobody takes an unreadable ledger for an empty box
+            error = {"line": None, "message_id": None, "reason": "ledger_unreadable"}
+            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, enabled=am.enabled_setting()), "")
+        raise  # exit 5 with the cause on stderr
     lines = [" ".join(f"{state}={n}" for state, n in data["counts"].items())]
     lines += [f"{m['message_id']} {m['state']} {m['kind']} {m['from_role']} -> {m['to_role']} age={m['age_s']}s"
               for m in data["messages"]]
+    lines.append("messages are " + {True: "on", False: "off", None: "unknown"}[data["enabled"]])
+    lines += [f"{role} {value}" for role, value in data["listeners"].items()]
     _out(args, data, "\n".join(lines))
     for error in data["errors"]:
         where = f"line {error['line']}: " if error["line"] else ""

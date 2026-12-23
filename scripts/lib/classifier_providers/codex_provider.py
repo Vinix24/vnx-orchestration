@@ -8,6 +8,9 @@ import subprocess
 import time
 from typing import Optional
 
+from codex_review_argv import closed_review_argv, codex_review_argv_prefix
+from review_read_deny import ReadDenyUnavailable
+
 from .base import ClassifierProvider, ClassifierResult, parse_json_block
 
 _DEFAULT_TIMEOUT = 120
@@ -41,9 +44,9 @@ class CodexProvider(ClassifierProvider):
         return shutil.which("codex") is not None
 
     def classify(self, prompt: str, _max_tokens: int = 1500) -> ClassifierResult:
-        cmd = ["codex", "exec", "--json"]
         start = time.monotonic()
         try:
+            cmd = closed_review_argv(codex_review_argv_prefix(cwd=None), None)
             proc = subprocess.run(
                 cmd,
                 input=prompt,
@@ -51,6 +54,8 @@ class CodexProvider(ClassifierProvider):
                 text=True,
                 timeout=self.timeout_seconds,
             )
+        except ReadDenyUnavailable as exc:
+            return ClassifierResult("", None, 0.0, int((time.monotonic() - start) * 1000), self.name, error=str(exc))
         except FileNotFoundError as exc:
             return ClassifierResult(
                 raw_response="",
@@ -60,14 +65,14 @@ class CodexProvider(ClassifierProvider):
                 provider=self.name,
                 error=f"codex CLI not found: {exc}",
             )
-        except subprocess.TimeoutExpired as exc:
+        except subprocess.TimeoutExpired:  # its text holds the argv, so the paths and servers in it
             return ClassifierResult(
                 raw_response="",
                 parsed_json=None,
                 cost_usd=0.0,
                 latency_ms=int((time.monotonic() - start) * 1000),
                 provider=self.name,
-                error=f"timeout after {self.timeout_seconds}s: {exc}",
+                error=f"timeout after {self.timeout_seconds}s",
             )
         latency_ms = int((time.monotonic() - start) * 1000)
         if proc.returncode != 0:

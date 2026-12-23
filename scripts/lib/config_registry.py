@@ -558,6 +558,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "refused as lane_unsandboxed. enforce without the takeover hop of P5b drops the second review seat "
         "on security PRs. An unknown value reads as observe, with a warning.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "enforce")),
+    "VNX_CONTENT_CLASS_OWN": _e(
+        "VNX_CONTENT_CLASS_OWN", "string", "observe", "gate",
+        "ADR-117: work of class own, fabric or unknown without a rule in provider_work_rules: observe (default) warns, adds a "
+        "line to content_class_observed.ndjson on a fire and goes on; refuse, and any unreadable or unknown value, "
+        "refuses it. It never opens personal or client content.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "refuse")),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "
@@ -859,6 +865,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "T0 context size (tokens) at which the guard demands the rotation now, even with work "
         "in flight; the handoff carries that work over.",
         approval=True,
+        subsystem="t0-context-rotation", status="ACTIVATE"),
+    "VNX_T0_ROTATE_EFFORT": _e(
+        "VNX_T0_ROTATE_EFFORT", "enum", "xhigh", "dispatch",
+        "Effort level (claude --effort) of the T0 that a context rotation starts. An unreadable or "
+        "unknown value gives xhigh with a warning.",
+        allowed_values=("low", "medium", "high", "xhigh", "max"),
         subsystem="t0-context-rotation", status="ACTIVATE"),
     # FORCE last: vnx_cli/commands/subsystems.py picks the last-inserted flag per subsystem
     # for the ledger row, config_registry.canonical_flags() the marked one; both say FORCE.

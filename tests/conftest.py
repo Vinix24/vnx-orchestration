@@ -54,6 +54,27 @@ _VNX_SUBSYSTEM_DIRS = {
 # pytest started.
 # Per-module (_fsr_migration_module_isolation) and per-test (_vnx_data_dir_isolation)
 # fixtures re-pin to tighter tmp dirs; this is the fallback floor.
+def align_temp_root() -> None:
+    """Make ``tempfile.gettempdir()`` the root that pytest puts ``tmp_path`` in.
+
+    A claude builder's sandbox keeps ``TMPDIR=/tmp/claude-<uid>`` while the lane moves
+    ``PYTEST_DEBUG_TEMPROOT`` to the dispatch TMPDIR. The "a test writes only under the temp
+    dir" guards in product code then refuse every ``tmp_path``. ``TMPDIR`` moves too, so a
+    subprocess of a test agrees. A root that is relative, missing, or holds or lies in
+    ``~/.vnx-data`` changes nothing, and the guards stay as strict as they were.
+    """
+    raw = os.environ.get("PYTEST_DEBUG_TEMPROOT", "")
+    if not os.path.isabs(raw) or not os.path.isdir(raw):
+        return
+    root, store = Path(raw).resolve(), (Path.home() / ".vnx-data").resolve()
+    if root.is_relative_to(store) or store.is_relative_to(root):
+        return
+    current = Path(tempfile.gettempdir()).resolve()
+    if not root.is_relative_to(current):
+        os.environ["TMPDIR"] = tempfile.tempdir = str(root)
+
+
+align_temp_root()
 _CONFTEST_ISOLATION_TMP = tempfile.mkdtemp(prefix="vnx_conftest_")
 os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
 os.environ["VNX_DATA_DIR"] = _CONFTEST_ISOLATION_TMP
@@ -1246,12 +1267,21 @@ def approve_learning_persist(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):  # ADR-104: not in the real home
+def _codex_review_scratch_in_tmp(request, tmp_path_factory, monkeypatch):  # ADR-104: not in the real home
     parent = tmp_path_factory.mktemp("review-scratch")
+    if request.path.name != "test_env_reads_n1a_constants.py":  # that file asserts the real default path
+        import content_class  # the machine's own boundary file reads as absent; a test's own HOME still counts
+        real = content_class.default_boundary_path
+        machine = real()
+        monkeypatch.setattr(content_class, "default_boundary_path",
+                            lambda: parent / "no-boundary.json" if real() == machine else real())
     for name in ("codex_review_argv", "gate_runner"):
         module = sys.modules.get(name)
         if module is not None and hasattr(module, "default_scratch_parent"):
             monkeypatch.setattr(module, "default_scratch_parent", lambda project_id, _p=parent: _p)
+    if request.path.name != "test_codex_seat_connectors.py":  # that file has its own codex; CI has none
+        import codex_review_argv
+        monkeypatch.setattr(codex_review_argv, "_mcp_servers", lambda argv, cwd, env: {})
 
 
 @pytest.fixture(autouse=True)

@@ -971,6 +971,31 @@ _SECURITY_PREFIXES: tuple[tuple[str, str], ...] = (
     ("scripts/lib/provider_spawns/", "provider-spawns"),
     (".claude/settings", "claude-settings"),
     (".github/workflows/", "ci-workflows"),
+    # DK3: the four areas where the second reviewer caught security faults. Exact
+    # files, chosen by what the code does; a neighbour that only measures stays out.
+    # The gate prompt: PR text enters the reviewer's prompt here.
+    ("scripts/gate_runner.py", "gate-prompt"),
+    ("scripts/lib/gate_prompt.py", "gate-prompt"),
+    ("scripts/lib/gate_prompt_files.py", "gate-prompt"),
+    ("scripts/lib/gate_calibration.py", "gate-prompt"),
+    ("scripts/lib/governed_lane.py", "gate-prompt"),
+    # The delta review: separates findings and paths from the instructions.
+    ("scripts/lib/review_delta.py", "delta-fence"),
+    ("scripts/lib/review_delta_decide.py", "delta-fence"),
+    ("scripts/lib/review_delta_shadow.py", "delta-fence"),
+    # The sandbox probe files whose name does not say "sandbox".
+    ("scripts/probes/harness_probe.sb", "sandbox-module"),
+    ("scripts/probes/harness_probe_guard.py", "sandbox-module"),
+    ("scripts/probes/builder_round2_probe.py", "sandbox-module"),
+    # The inbox: text from a channel, another project or a person comes in.
+    ("scripts/lib/inbound_inbox.py", "inbox-import"),
+    ("scripts/inbox_cli.py", "inbox-import"),
+    ("scripts/lib/operator_queue.py", "inbox-import"),
+    ("scripts/lib/operator_queue_ask.py", "inbox-import"),
+    ("scripts/lib/operator_queue_dream_analyzer.py", "inbox-import"),
+    ("scripts/lib/operator_queue_grant.py", "inbox-import"),
+    ("scripts/lib/operator_queue_inbox.py", "inbox-import"),
+    ("scripts/lib/operator_queue_steering_verdict.py", "inbox-import"),
 )
 # A directory named hooks anywhere in the path (hooks/, .claude/hooks/, ...).
 _SECURITY_DIR_NAMES: tuple[tuple[str, str], ...] = (("hooks", "hooks"),)

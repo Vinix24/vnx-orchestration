@@ -125,6 +125,8 @@ _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is Fa
     "VNX_SCOUT_PROVIDER", "VNX_ACCOUNT_DIRS",  # N7 enums; ADR-090 now wires the global account row
     "VNX_T0_PROMOTION_MANDATE",  # P8: off|signed|plan_gate_cleared
     "VNX_HARNESS_SEAT_ADMISSION",  # bouwer-sandbox P5a: observe|enforce
+    "VNX_CONTENT_CLASS_OWN",  # ADR-117: observe|refuse
+    "VNX_T0_ROTATE_EFFORT",  # rotation: low|medium|high|xhigh|max
     "VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE"}  # ADR-115: global rows, now read-site wired
 
 

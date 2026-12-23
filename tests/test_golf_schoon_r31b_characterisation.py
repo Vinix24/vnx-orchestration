@@ -113,7 +113,7 @@ def test_success_order_kwargs_and_result(tmp_path):
     trace = _Trace(tmp_path)
     plan = _plan(tmp_path)
     res = _run(tmp_path, trace, plan=plan, role="backend-developer", base_sha=" deadbeef ")
-    assert trace.names() == ["prepare", "integrity", "budget", "root", "create_wt", "remote_head",
+    assert trace.names() == ["prepare", "integrity", "budget", "root", "root", "create_wt", "remote_head",
                              "spawned_at", "run", "phantom", "push_pr", "govern",
                              "finalize_lane_exit", "remove_wt", "archive"]
     assert trace.call("budget")[1:] == (("codex",), {"state_dir": tmp_path / "state"})
@@ -188,7 +188,7 @@ def test_worktree_failure_governs_a_refusal(tmp_path, caplog):
         res = _run(tmp_path, trace)
     expected = (f"isolation required (require_worktree) but worktree creation failed for {DID}: "
                 "no git — aborting; no shared-checkout fallback")
-    assert trace.names() == ["prepare", "integrity", "budget", "root", "create_wt", "govern",
+    assert trace.names() == ["prepare", "integrity", "budget", "root", "root", "create_wt", "govern",
                              "finalize_exit"]
     assert f"run_envelope_plan: {expected}" in caplog.text
     failed = trace.call("govern")[1][1]

@@ -25,8 +25,8 @@
 #   3. Opens a new window next to the current one, with the current window's name. A T0-folder
 #      start first types a plain `cd -- <folder>` and reads the new pane's folder: another folder
 #      closes the window (exit 5) before claude exists, so nothing runs in the successor. Only
-#      then it types `claude --model opus` (plus `--remote-control "<name>"` when this session is
-#      bridged, and CLAUDE_ROLE=orchestrator plus CLAUDE_CONFIG_DIR when set: tmux does not carry a bare export into the pane),
+#      then it types `claude --model opus --effort <level>` (VNX_T0_ROTATE_EFFORT, default xhigh;
+#      plus `--remote-control "<name>"` when this session is bridged, and CLAUDE_ROLE=orchestrator plus CLAUDE_CONFIG_DIR when set: tmux does not carry a bare export into the pane),
 #      then `--session-id <uuid>` (generated here) and the first message `/kickoff rotatie
 #      <run_id>` as the positional prompt argument. The first message is never typed into the TUI
 #      input box: a redraw during startup (Remote Control connecting) wiped everything typed so
@@ -483,7 +483,17 @@ case "$compact_window" in
     log "compact-window: t0_context_budget.py --compact-window failed (got '${compact_window}'); launching with 700000"
     compact_window=700000 ;;
 esac
-launch="claude --model opus --settings '{\"autoCompactWindow\":$compact_window}'"
+# The effort level Claude Code saves belongs to one model version, so it is passed explicitly: a
+# new version behind the `opus` alias would otherwise start on its own default. The value goes into
+# a typed shell line, so only an allowed word passes. The helper prints its own warning.
+effort="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --effort)" || effort=""
+case "$effort" in
+  low|medium|high|xhigh|max) ;;
+  *)
+    log "WARNING: VNX_T0_ROTATE_EFFORT: t0_context_budget.py --effort failed; launching with xhigh"
+    effort=xhigh ;;
+esac
+launch="claude --model opus --effort $effort --settings '{\"autoCompactWindow\":$compact_window}'"
 case "$RC_MODE" in
   on) launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;
   auto) [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;

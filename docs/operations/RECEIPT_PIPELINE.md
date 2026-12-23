@@ -232,6 +232,13 @@ another receipt. After that they return to `ok`; the history stays in
 with the same rule (`details.recent_rejected` names the reports holding the
 alarm), so the two never disagree about the same scan.
 
+The converter beacon is also `fail` when the scan itself left a report without
+a receipt: `details.error_count > 0` (including a report that cannot be read),
+or `details.retried_malformed_count > 0` (a malformed report still in the
+scanned directory), whatever else was booked. It returns to `ok` on the first
+scan without them, unless one of the other conditions holds.
+`details.errors` names the errored reports.
+
 `scripts/restore_stranded_reports.py` recovers reports still lying in
 `unified_reports/` (those stranded before the quarantine existed). It does not
 read `receipt_deadletter/`. It restores them ONLY when a real model can be

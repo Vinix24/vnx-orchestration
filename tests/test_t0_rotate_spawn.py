@@ -560,6 +560,7 @@ def _launch(rig) -> str:
     """The typed launch line without its start arguments and the --settings window flag (pinned
     by the auto-compact window tests below): what is left is the old launch line."""
     line = LAUNCH_TAIL_RE.sub("", _launch_line(rig)).replace(ROLE_EXPORT, "", 1)
+    line = line.replace(" --effort xhigh", "", 1)  # pinned by the effort tests below
     return SETTINGS_FLAG_RE.sub("", line, count=1)
 
 
@@ -2209,3 +2210,53 @@ def test_takeover_that_cannot_be_written_still_rotates(rig):
     assert "cannot take over the message role by itself" in line
     assert "Permission denied" in line
     assert any(c[0] == "new-window" for c in _calls(rig))
+
+
+# ── the effort level of the successor (dispatch 20261222-t0-rotate-effort) ──
+
+EFFORT_KEY = "VNX_T0_ROTATE_EFFORT"
+
+
+def _effort_spawn(rig, env_extra: Dict[str, str] = None):
+    _handoff(rig, HANDOFF_BASE)
+    proc = _spawn(rig, env_extra={"CLAUDE_CODE_BRIDGE_SESSION_ID": "bridge-1", **(env_extra or {})})
+    assert proc.returncode == 0, proc.stderr
+    return proc, shlex.split(_launch_line(rig))
+
+
+def _assert_effort(argv: List[str], level: str) -> None:
+    assert argv.count("--effort") == 1 and argv[argv.index("--effort") + 1] == level
+    assert argv[argv.index("--model") + 1] == "opus"
+    assert json.loads(argv[argv.index("--settings") + 1])["autoCompactWindow"] > 0
+    assert argv[argv.index("--remote-control") + 1] == WINDOW_NAME
+
+
+def test_the_launch_line_carries_effort_xhigh_by_default(rig):
+    proc, argv = _effort_spawn(rig)
+    _assert_effort(argv, "xhigh")
+    assert EFFORT_KEY not in proc.stderr
+
+
+@pytest.mark.parametrize("level", ["low", "medium", "high", "max"])
+def test_an_allowed_effort_value_is_used(rig, level):
+    proc, argv = _effort_spawn(rig, {EFFORT_KEY: level})
+    _assert_effort(argv, level)
+    assert EFFORT_KEY not in proc.stderr
+
+
+@pytest.mark.parametrize("raw", ["turbo", "high; true", "$(true)", "high\nmax", "HIGH", ""])
+def test_an_unknown_effort_value_gives_xhigh_and_one_warning(rig, raw):
+    proc, argv = _effort_spawn(rig, {EFFORT_KEY: raw})
+    _assert_effort(argv, "xhigh")
+    assert sum(EFFORT_KEY in line for line in proc.stderr.splitlines()) == 1, proc.stderr
+    if raw:
+        assert raw not in _launch_line(rig)
+
+
+def test_an_unreadable_global_config_gives_xhigh_and_one_warning(rig):
+    config = rig["tmp"] / "home" / ".vnx" / "config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text("{not json", encoding="utf-8")
+    proc, argv = _effort_spawn(rig, {EFFORT_KEY: "low"})
+    _assert_effort(argv, "xhigh")
+    assert sum(EFFORT_KEY in line for line in proc.stderr.splitlines()) == 1, proc.stderr

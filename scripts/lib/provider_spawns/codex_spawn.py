@@ -32,9 +32,13 @@ if _LIB_DIR not in sys.path:
 
 from _streaming_drainer import StreamingDrainerMixin, coerce_chunk_stall  # noqa: E402
 from canonical_event import CanonicalEvent  # noqa: E402
+from codex_review_argv import (  # noqa: E402
+    PROFILE_FS_KEY, closed_review_argv, codex_review_argv_prefix, review_profile, without_marker,
+)
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env  # noqa: E402
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
+from review_read_deny import ReadDenyUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -365,27 +369,34 @@ def _codex_policy_record(
 ) -> Dict[str, Any]:
     """The codex layer-0/layer-1 record, shaped like the P3 material record plus the two layers.
 
-    ``fs`` and ``sandbox`` are the mode of the ``--sandbox <mode>`` flag that
-    :func:`_build_cmd` always puts on the argv. An argv without the flag raises ``ValueError``,
-    as does an unknown lane.
+    ``fs`` and ``sandbox`` are the mode of the ``--sandbox <mode>`` flag, or the same mode read from
+    the read-deny profile; then ``denied_roots`` counts the roots and no path of them is recorded.
+    An argv with neither raises ``ValueError``, as does an unknown lane.
     """
     import permission_harness_map as phm
 
+    profile = review_profile(cmd)
+    denied = list((profile or {}).values()).count("deny")
+    flags = [f"{PROFILE_FS_KEY}=<{denied} denied roots>" if a.startswith(f"{PROFILE_FS_KEY}=") else a for a in cmd[2:]]
     record = phm.material_record(
-        "codex", None if digest == _POLICY_ABSENT else digest, cmd[2:], dispatch_id,
+        "codex", None if digest == _POLICY_ABSENT else digest, flags, dispatch_id,
     )
     if not record["lane_known"]:
         raise ValueError("codex lane is not in the capability matrix")
     record["terminal_id"] = terminal_id
     if digest == _POLICY_ABSENT:
         record["policy_state"] = _POLICY_ABSENT
-    if "--sandbox" not in cmd:
-        raise ValueError("codex argv carries no --sandbox flag")
-    mode = cmd[cmd.index("--sandbox") + 1]
+    if "--sandbox" in cmd:
+        mode = cmd[cmd.index("--sandbox") + 1]
+    elif denied:
+        mode = "workspace-write" if "write" in profile.values() else "read-only"
+    else:
+        raise ValueError("codex argv carries no --sandbox flag and no read-deny profile")
     record["layer0"] = {
         "git_boundary": "worktree" if cwd else "none",
         "sandbox": mode,
         "cwd": str(cwd) if cwd else None,
+        **({"denied_roots": denied} if profile is not None else {}),
     }
     record["layer1"] = {
         "fs": mode,
@@ -410,7 +421,7 @@ def _write_codex_policy_record(
         from provider_spawns.kimi_spawn import _policy_digest
 
         digest = _policy_digest(extra_env)
-        record = _codex_policy_record(_build_cmd(model), cwd, digest, dispatch_id, terminal_id)
+        record = _codex_policy_record(without_marker(_build_cmd(model, cwd)), cwd, digest, dispatch_id, terminal_id)
         atomic_write_json(
             Path(data_dir) / "state" / "permission_records" / f"{terminal_id}_{dispatch_id}.json",
             record,
@@ -430,17 +441,13 @@ def _launch_recorded_codex_proc(
     return proc, early_result
 
 
-def _build_cmd(model: Optional[str]) -> list:
-    """Build the codex exec argv.
+def _build_cmd(model: Optional[str], cwd: Optional[Any] = None) -> list:
+    """Build the codex exec argv for a start in ``cwd`` (None: this process's).
 
-    The argv always carries ``--sandbox read-only`` (ADR-100 decision 4): the command-line flag
-    wins over ``sandbox_mode`` in the operator's config. A codex build spec never reaches this
-    spawn, because the door refuses it as ``lane_unsandboxed``.
+    Always the read-only review form (ADR-100 decision 4): ``--sandbox read-only``, or the read-deny
+    profile. A codex build spec never reaches this spawn: the door refuses it as ``lane_unsandboxed``.
     """
-    return [
-        "codex", "exec", "--json", "--sandbox", "read-only",
-        "--model", _resolve_codex_model(model),
-    ]
+    return [*codex_review_argv_prefix(cwd=cwd), "--model", _resolve_codex_model(model)]
 
 
 # ---------------------------------------------------------------------------
@@ -527,9 +534,11 @@ def _launch_codex_proc(
     registry gives no model (OI-2062).
     """
     try:
-        cmd = _build_cmd(model)
+        cmd = _build_cmd(model, cwd)
     except provider_registry.CodexModelResolutionError as exc:
         return None, _launch_failure(1, f"codex_model_unresolved: {exc}")
+    except ReadDenyUnavailable as exc:
+        return None, _launch_failure(1, str(exc))
     # OI-1619: codex is a real worker subprocess (untrusted-model-driven) — the
     # parent env must be scrubbed of secrets before it crosses into it. This lane
     # Popens directly (no SubprocessAdapter to route the scrub through), so the
@@ -538,6 +547,7 @@ def _launch_codex_proc(
     cwd_str = str(cwd) if cwd is not None else None
 
     try:
+        cmd = closed_review_argv(cmd, cwd, env)
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -547,6 +557,8 @@ def _launch_codex_proc(
             cwd=cwd_str,
             start_new_session=True,
         )
+    except ReadDenyUnavailable as exc:
+        return None, _launch_failure(1, str(exc))
     except FileNotFoundError as e:
         return None, _launch_failure(127, f"codex binary not found: {e}")
     except OSError as exc:

@@ -46,8 +46,11 @@ from permission_policy import (
     PermissionPolicyRefused,
     check_profile_entry,
     compose_policy,
+    find_widenings,
     load_isolation,
+    load_permission_exceptions,
     load_role_profiles,
+    without_widenings,
 )
 from mcp_server_config import (
     global_mcp_config_path,
@@ -142,6 +145,8 @@ BUILDER_UNUSED_TOOLS = (
 # must not run; scripts/kimi_deny_git_stash.py reads this tuple, never a copy.
 WORKER_SHELL_DENIED_PATTERNS = ("git stash",)
 
+BASELINE_YAML = Path(__file__).resolve().parents[2] / ".vnx" / "worker_permissions.yaml"  # without a project file
+
 
 def _resolve_permissions_yaml() -> Path:
     """Resolve worker_permissions.yaml with project-override-first priority.
@@ -159,7 +164,7 @@ def _resolve_permissions_yaml() -> Path:
                 return candidate
 
     # Priority 2: sibling resolution (works in dev-mode and embedded installs)
-    sibling = Path(__file__).resolve().parents[2] / ".vnx" / "worker_permissions.yaml"
+    sibling = BASELINE_YAML
     if sibling.exists():
         return sibling
 
@@ -497,12 +502,73 @@ def _strict_role_entry(role: str, yaml_path: Path | None) -> None:
     check_profile_entry(role, load_role_profiles(path).get(role))
 
 
+def _source(yaml_path: Path | None, project: Optional[str], project_root: Path | None) -> tuple:
+    """``(path, root, project)``; root None: the caller named its own file, nothing is compared (ADR-117)."""
+    path = yaml_path if yaml_path is not None else _resolve_permissions_yaml()
+    named = project_root is None and yaml_path is not None and project is None
+    return path, None if named else project_root or path.parent.parent, project
+
+
+def project_checkout(root: Path) -> "tuple[Path, str]":
+    """The main checkout of *root* (ADR-117: never a dispatch worktree) and its project id, ``""`` without one."""
+    import hook_coverage
+    from worktree_discovery import main_checkout_of_worktree
+    checkout = main_checkout_of_worktree(root) or Path(root)
+    return checkout, hook_coverage.project_id(checkout) or ""
+
+
+def _baseline_fields(role: str) -> dict:
+    """What *role* gets from the shipped file; a baseline that proves nothing refuses."""
+    try:
+        profiles = load_role_profiles(BASELINE_YAML)
+        if not profiles:
+            raise PermissionPolicyRefused("it has no role", "source-empty")
+        raw = profiles.get(role)
+        check_profile_entry(role, raw)
+    except PermissionPolicyRefused as exc:
+        raise PermissionPolicyRefused(f"shipped permission baseline: {exc}", exc.reason) from exc
+    return vars(PermissionProfile(role, **raw) if raw and raw.get("allowed_tools") else default_code_worker_profile())
+
+
+def _warn_ignored(widening: tuple) -> None:
+    from secret_patterns import mask
+    try:
+        shown = [mask(v.encode("utf-8", "backslashreplace").decode("utf-8")) for v in widening]
+    except Exception:  # vnx-silent-except: a failed mask shows a fixed text, never the input
+        shown = ["<unmaskable>"] * 4
+    logger.warning("worker_permissions: project widening ignored, no operator exception: "
+                   "project %r role %r key %r value %r", *shown)
+
+
+def _drop_widenings(profile: PermissionProfile, role: str, source: tuple) -> None:
+    """Undo in *profile* what a project's file gives beyond the baseline without an operator row (ADR-117)."""
+    import hook_coverage
+    path, root, project = source
+    if (root is None or os.path.realpath(path) == os.path.realpath(BASELINE_YAML)
+            or hook_coverage.is_fabric_root(root, os.environ)):
+        return
+    root, own_id = project_checkout(root)
+    fields, baseline = vars(profile), _baseline_fields(role)
+    try:
+        found = find_widenings(fields, baseline, project=project or own_id, role=role, project_root=root)
+    except (OSError, ValueError) as exc:  # a path the system cannot resolve, such as one with a NUL
+        raise PermissionPolicyRefused(
+            f"file_write_scope of role {role!r} cannot be compared: {type(exc).__name__}", "source-malformed") from exc
+    if found:
+        ignored = sorted(set(found) - load_permission_exceptions())
+        for widening in ignored:
+            _warn_ignored(widening)
+        for key, values in without_widenings(fields, baseline, ignored).items():
+            setattr(profile, key, values)
+
+
 def _with_policy(
-    profile: PermissionProfile, role: Optional[str], agents_dir: Path | None
+    profile: PermissionProfile, role: Optional[str], agents_dir: Path | None, source: tuple | None
 ) -> PermissionProfile:
-    """Attach the PermissionPolicy and its digest; refuses rather than defaulting."""
+    """Drop project widenings, then attach the PermissionPolicy and its digest; refuses rather than defaulting."""
     isolation = None
     if role and role != _IDENTITY_UNRESOLVED:
+        _drop_widenings(profile, role, source)
         isolation = load_isolation(
             role, agents_dir if agents_dir is not None else _resolve_agents_dir()
         )
@@ -528,6 +594,7 @@ def resolve_worker_profile(
     role: Optional[str],
     yaml_path: Path | None = None,
     agents_dir: Path | None = None,
+    *, project: Optional[str] = None, project_root: Path | None = None,
 ) -> PermissionProfile:
     """Resolve a PermissionProfile for *role*, falling back to the code-worker default.
 
@@ -541,9 +608,7 @@ def resolve_worker_profile(
     ``is_fallback=True``. The fallback is restrictive vs blanket-skip (no MCP,
     WebSearch/WebFetch denied, acceptEdits); the change is visibility, so a role
     with no usable profile can no longer hide inside a permissive-looking
-    default. ``load_permissions`` already logs its own warning for a missing
-    profile; this second warning records the resolve-time decision (fallback
-    taken) which load_permissions alone cannot convey. The fallback profile
+    default. The fallback profile
     carries a depth-limited file_write_scope (FALLBACK_FILE_WRITE_SCOPE) —
     genuine restriction on the write dimension, not an empty allow-all. The
     report obligation is exempted at the hook layer so a worker can always
@@ -572,6 +637,7 @@ def resolve_worker_profile(
     passing it into scope-arg resolution. It is handled first, ahead of the
     truthy-``role`` branch, and falls back exactly like ``None``.
     """
+    source = _source(yaml_path, project, project_root) if role else None
     if role == _IDENTITY_UNRESOLVED:
         logger.warning(
             "resolve_worker_profile: role is the %r sentinel (no role was "
@@ -581,10 +647,10 @@ def resolve_worker_profile(
             _IDENTITY_UNRESOLVED,
         )
     elif role:
-        _strict_role_entry(role, yaml_path)
-        profile = load_permissions(role, yaml_path)
+        _strict_role_entry(role, source[0])
+        profile = load_permissions(role, source[0])
         if profile.allowed_tools:
-            return _with_policy(profile, role, agents_dir)
+            return _with_policy(profile, role, agents_dir, source)
         agents_roles = _agents_registry_roles(agents_dir)
         if agents_roles is not None and role not in agents_roles:
             message = (
@@ -612,7 +678,7 @@ def resolve_worker_profile(
             "resolve_worker_profile: role is None — resolving to the restrictive "
             "code-worker fallback (is_fallback=True)."
         )
-    return _with_policy(default_code_worker_profile(), role, agents_dir)
+    return _with_policy(default_code_worker_profile(), role, agents_dir, source)
 
 
 def role_grants_write(role: Optional[str], yaml_path: Path | None = None) -> bool:

@@ -80,12 +80,14 @@ def _track(env, *phases):
 
 @pytest.mark.parametrize("ref,kind", [("dlv:d1", "dlv"), ("oi:OI-12", "oi"), ("track:t1:active", "track"),
                                        ("config:review.scope", "config"), ("verdict:v-1", "verdict"),
-                                       ("antwoord:0123456789ab", "antwoord")])
+                                       ("antwoord:0123456789ab", "antwoord"),
+                                       ("msg:M-0123456789abcdef:no_ack", "msg")])
 def test_each_form_parses(ref, kind):
     assert qa.parse_ref(ref)[0] == kind
 
 
-@pytest.mark.parametrize("ref", ["dlv", "oi:", "track:x", "pr:0", "free text"])
+@pytest.mark.parametrize("ref", ["dlv", "oi:", "track:x", "pr:0", "free text",
+                                 "msg:M-0123456789abcdef:late", "msg:M-01:stale"])
 def test_malformed_refs_are_refused_and_the_cli_exits_2_writing_nothing(env, capsys, ref):
     with pytest.raises(qa.RefRefused, match=r"dlv:<id>.*antwoord:<hash>"):
         qa.parse_ref(ref)

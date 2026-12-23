@@ -155,6 +155,69 @@
       "symbol": "_lane_publish"
     },
     {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 17,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_worker_extra_env"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 99,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 101,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 101,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "CodexAdapter"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 101,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "ProviderAdapter"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 116,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 118,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "run_envelope"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 120,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "run_envelope_headless_plan"
+    },
+    {
+      "file": "tests/test_content_class_personal_door.py",
+      "line": 120,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "run_envelope_plan"
+    },
+    {
       "file": "tests/test_d1_reviewer_no_injection.py",
       "line": 43,
       "mechanism": "direct-call",

@@ -571,3 +571,52 @@ def test_the_cause_is_judged_per_red_step_and_per_new_failure(tmp_path, monkeypa
     repo = _based_repo(tmp_path, monkeypatch, {}, files)
     rec = _record_run(repo, tmp_path)[1]
     assert (rec["verdict"], rec["cause"]) == ("red", cause), rec["lines"]
+
+
+# --- reason c: the dotted origin of an import ----------------------------------------------------
+
+def _selects(tmp_path, path, text, package=True):
+    files = {"tests/test_t.py": text, path: ""}
+    if package:
+        files[f"{path.rsplit('/', 1)[0]}/__init__.py"] = ""
+    return "tests/test_t.py" in pps.select_tests(_tests_tree(tmp_path, files), [path])
+
+
+@pytest.mark.parametrize("text", [
+    "from vnx_cli.main import x\n",
+    "from vnx_cli import main\n",
+    "import vnx_cli.main\n",
+    "X = 'vnx_cli.main'\n",
+    "X = 'python -m vnx_cli.main'\n",
+    "from . import main\n",
+    "from .main import x\n",
+])
+def test_reason_c_selects_on_a_fitting_origin(tmp_path, text):
+    assert _selects(tmp_path, "vnx_cli/main.py", text)
+
+
+@pytest.mark.parametrize("text", [
+    "from other import main\n",
+    "from other.thing import main\n",
+    "X = 'main'\n",
+    "X = 'other_vnx_cli.main'\n",
+    "import importlib\nimportlib.import_module('os')\nX = 'main'\n",
+])
+def test_reason_c_ignores_a_name_from_elsewhere(tmp_path, text):
+    assert not _selects(tmp_path, "vnx_cli/main.py", text)
+
+
+@pytest.mark.parametrize("text", ["import name\n", "from scripts.lib import name\n", "X = 'name'\n"])
+def test_reason_c_selects_a_module_outside_a_package(tmp_path, text):
+    assert _selects(tmp_path, "scripts/lib/name.py", text, package=False)
+
+
+@pytest.mark.parametrize("text", [
+    "def (:\nfrom vnx_cli import main\n",
+    "import importlib\nm = 'main'\nimportlib.import_module(f'vnx_cli.{m}')\n",
+    "import importlib\nimportlib.import_module(NAME)\nX = 'main'\n",
+    "import importlib\nimportlib.import_module('.main', package=PKG)\nX = 'main'\n",
+    "__import__('vnx_cli', fromlist=['main'])\n",
+])
+def test_reason_c_keeps_a_test_whose_origin_cannot_be_read(tmp_path, text):
+    assert _selects(tmp_path, "vnx_cli/main.py", text)

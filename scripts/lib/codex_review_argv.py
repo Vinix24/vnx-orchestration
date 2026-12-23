@@ -6,6 +6,12 @@ on the command line because the operator's ``~/.codex/config.toml`` may set a wi
 
 The gate seat runs the PR's tests and pytest needs a writable temp directory: ADR-104 gives it
 one, a fresh per-run scratch next to the cwd. Only ``codex_review_argv_prefix(scratch)`` builds ``workspace-write``.
+
+Read deny for restricted roots: when the boundary file names roots, a permission profile REPLACES
+``--sandbox`` (codex ignores a profile next to that flag) and ``require_read_deny`` proves it before the start.
+
+An MCP server runs beside that sandbox, so a review has none: no plugins, no apps, no project config, every
+server off. The prefix cannot start by itself; ``closed_review_argv`` proves both and returns the argv that can.
 """
 from __future__ import annotations
 
@@ -13,10 +19,15 @@ import errno
 import json
 import logging
 import os
+import re
 import shutil
+import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import Optional, Sequence
+
+from review_read_deny import ReadDeny, ReadDenyUnavailable, read_deny
 
 logger = logging.getLogger(__name__)
 CODEX_REVIEW_SANDBOX = "read-only"
@@ -26,22 +37,153 @@ _CLOSED_KEYS = (
     "sandbox_workspace_write.exclude_slash_tmp=true",
     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
 )
+_PROFILE = "vnx-review"
+PROFILE_FS_KEY = f"permissions.{_PROFILE}.filesystem"
+_READ_ONLY_NAMES = (".git", ".codex", ".agents", ".aws")  # what workspace-write protects by itself
+_CHECK_TIMEOUT = 10
+_CHECK_PROVEN = 42  # no exit code of codex, sh or ls, so only a check that ran to its end gives it
+_CHECK = ('/bin/ls "$1" >/dev/null || exit 3; shift; '
+          f'for root; do /bin/ls "$root/" >/dev/null && exit 4; done; exit {_CHECK_PROVEN}')
+
+CONNECTORS_REASON = "connectors_not_closed"
+_LIST_TIMEOUT = 30
+# codex refuses to start on this key, because no such server is configured. Only closed_review_argv removes it.
+UNPROVEN = "mcp_servers.vnx_unproven.enabled=false"
 
 
-def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
+class ConnectorsNotClosed(ReadDenyUnavailable):
+    """The review may not start. Names the kind of problem, never a server, a path or output of codex."""
+    def __init__(self, kind: str) -> None:
+        RuntimeError.__init__(self, f"{CONNECTORS_REASON}: {kind}")
+
+
+def _closed_args(cwd: Path) -> list[str]:
+    """No plugins, no apps, and the checkout untrusted, so codex skips the ``.codex`` folder in it."""
+    here = Path(os.path.realpath(cwd))
+    top = next((p for p in (here, *here.parents) if os.path.lexists(p / ".git")), here)
+    rows = ",".join(f'{json.dumps(str(p), ensure_ascii=False)}={{trust_level="untrusted"}}'
+                    for p in dict.fromkeys((top, here)))
+    return ["--disable", "plugins", "--disable", "apps", "-c", f"projects={{{rows}}}", "-c", UNPROVEN]
+
+
+def without_marker(argv: Sequence[str]) -> list[str]:
+    """``argv`` without the ``UNPROVEN`` option; an argv that lacks it was not built here."""
+    if UNPROVEN not in argv:
+        raise ConnectorsNotClosed("the argv was not built for a review")
+    at = list(argv).index(UNPROVEN)
+    return [*argv[:at - 1], *argv[at + 1:]]
+
+
+def _mcp_servers(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]]) -> dict[str, bool]:
+    """Server name to enabled, as codex lists them with the config options of ``argv``; no model call."""
+    options = [p for flag, value in zip(argv, argv[1:]) if flag in ("-c", "--disable", "--enable") for p in (flag, value)]
+    try:
+        with tempfile.TemporaryFile() as out:  # a file: a child that holds a pipe outlives the timeout
+            done = subprocess.run([argv[0], "mcp", "list", "--json", *options], cwd=cwd, env=env, stdout=out,
+                                  timeout=_LIST_TIMEOUT, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            out.seek(0)
+            rows = json.load(out) if done.returncode == 0 else None
+    except FileNotFoundError:
+        raise  # no codex: nothing can start, and each caller already reports a missing binary
+    except subprocess.TimeoutExpired:
+        raise ConnectorsNotClosed("the server listing timed out") from None
+    except (OSError, ValueError, RecursionError):
+        raise ConnectorsNotClosed("the server listing could not be run or is not JSON") from None
+    if done.returncode != 0:
+        raise ConnectorsNotClosed(f"the server listing failed (exit {done.returncode})")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and isinstance(row.get("name"), str)
+                                             and isinstance(row.get("enabled"), bool) for row in rows):
+        raise ConnectorsNotClosed("the server listing has an unknown shape")
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]+", row["name"]) for row in rows):
+        raise ConnectorsNotClosed("a server has a name that cannot be turned off")
+    on = {row["name"] for row in rows if row["enabled"]}  # a name listed twice: enabled wins
+    return {row["name"]: row["name"] in on for row in rows}
+
+
+def closed_review_argv(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]] = None) -> list[str]:
+    """The argv to start, from one of ``codex_review_argv_prefix`` plus the caller's options. Call it right before
+    each start, with its cwd and env: it turns every server off, proves that, and proves the read deny."""
+    argv = without_marker(argv)
+    for name in _mcp_servers(argv, cwd, env):
+        argv += ["-c", f"mcp_servers.{name}.enabled=false"]
+    if any(_mcp_servers(argv, cwd, env).values()):
+        raise ConnectorsNotClosed("a server is still enabled")
+    require_read_deny(argv, cwd, env)
+    return argv
+
+
+def _profile_args(deny: ReadDeny, cwd: Path, scratch: Optional[Path]) -> list[str]:
+    trees = () if scratch is None else (os.path.realpath(cwd), os.path.realpath(scratch))
+    if trees and deny.covers(trees[1], trees[1]):  # a write row there would open the root again
+        raise ReadDenyUnavailable("the review scratch is in a denied root")
+    table, denies = {":root": "read", **{str(p): "read" for p in deny.kept}}, {str(p): "deny" for p in deny.denied}
+    for tree in trees:
+        table.update({tree: "write", **{os.path.join(tree, name): "read" for name in _READ_ONLY_NAMES}})
+        denies.update({p: "deny" for name in _READ_ONLY_NAMES if deny.covers(p := os.path.join(tree, name), tree)})
+    rows = ",".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(a)}" for p, a in (table | denies).items())
+    return ["-c", f'default_permissions="{_PROFILE}"', "-c", f"{PROFILE_FS_KEY}={{{rows}}}",
+            "-c", f"permissions.{_PROFILE}.network={{enabled=false}}"]
+
+
+def review_profile(argv: Sequence[str]) -> Optional[dict[str, str]]:
+    """Path to access of the read-deny profile in ``argv``; None without a profile."""
+    return next((tomllib.loads(arg)["permissions"][_PROFILE]["filesystem"]
+                 for arg in argv if arg.startswith(f"{PROFILE_FS_KEY}=")), None)
+
+
+def _listable(path: str) -> bool:
+    try:
+        os.listdir(path)
+    except OSError:
+        return False
+    return True
+
+
+def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]] = None) -> None:
+    """Call right before each start, with its cwd and env. Without a profile there is nothing to prove.
+    Else one ``codex sandbox`` run, no model: the cwd lists and no denied root does, or ``ReadDenyUnavailable``."""
+    profile = review_profile(argv)
+    if profile is None:
+        return
+    # A root this process cannot list proves nothing: it would fail without the profile too.
+    roots = [path for path, access in profile.items() if access == "deny" and _listable(path)]
+    if not roots:
+        raise ReadDenyUnavailable("no denied root can be used for the check")
+    here = os.path.realpath(cwd or Path.cwd())
+    config = [part for flag, value in zip(argv, argv[1:]) if flag == "-c" for part in (flag, value)]
+    try:
+        done = subprocess.run([argv[0], "sandbox", *config, "--", "/bin/sh", "-c", _CHECK, "check", here, *roots],
+                              cwd=here, env=env, timeout=_CHECK_TIMEOUT, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # a held pipe outlives the timeout
+    except subprocess.TimeoutExpired:
+        raise ReadDenyUnavailable("the check timed out") from None
+    except (OSError, ValueError):
+        raise ReadDenyUnavailable("codex could not be started for the check") from None
+    if done.returncode != _CHECK_PROVEN:
+        raise ReadDenyUnavailable(f"the check did not prove the read deny (exit {done.returncode})")
+
+
+def codex_review_argv_prefix(scratch: Optional[Path] = None, *, cwd: Optional[Path]) -> list[str]:
     """No ``scratch``: ``--sandbox read-only``. With one (from ``make_review_scratch``):
     ``workspace-write`` with it as extra writable root, network and both temp exclusions closed. The cwd
-    stays the caller's and is writable too, so the caller must spawn in a throwaway checkout."""
-    if scratch is None:
-        return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX]
-    path = Path(scratch)
-    if not path.is_absolute() or path.is_symlink() or not path.is_dir():
+    stays the caller's and is writable too, so the caller must spawn in a throwaway checkout.
+
+    ``cwd`` is where codex will start (None: this process's). Roots to deny: the profile instead of the flag.
+    The result holds ``UNPROVEN`` and does not start: pass it through ``closed_review_argv``."""
+    deny = read_deny(cwd or Path.cwd())
+    closed = _closed_args(cwd or Path.cwd())
+    if scratch is None and not deny.denied:
+        return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX, *closed]
+    path = None if scratch is None else Path(scratch)
+    if path and (not path.is_absolute() or path.is_symlink() or not path.is_dir()):
         raise ValueError(f"codex review scratch must be an existing absolute plain directory: {scratch!r}")
+    if deny.denied:
+        return ["codex", "exec", "--json", *_profile_args(deny, cwd or Path.cwd(), path), *closed]
     argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX]
     root = json.dumps(str(path), ensure_ascii=False)  # a TOML basic string
     for key in (f"sandbox_workspace_write.writable_roots=[{root}]", *_CLOSED_KEYS):
         argv += ["-c", key]
-    return argv
+    return argv + closed
 
 
 def default_scratch_parent(project_id: Optional[str]) -> Path:

@@ -64,7 +64,7 @@ def test_codex_record_is_the_read_only_route(tmp_path, launch):
 
 
 def test_cmd_byte_identical_to_origin_main():
-    assert codex_spawn._build_cmd("gpt-test") == [
+    assert (cmd := codex_spawn._build_cmd("gpt-test"))[:5] + cmd[-2:] == [
         "codex", "exec", "--json", "--sandbox", "read-only", "--model", "gpt-test",
     ]
 

@@ -307,6 +307,8 @@ def role_for(cwd, book):
     for role in book.roles.values():
         if role.dir == Path(cwd).resolve(): return role
     raise am.Refused("role_unknown")
+def listener_states(fold, book):
+    return {role: "listening" if role in fold.listeners else "none" for role in book.roles}
 def current_session():
     return Session(os.environ["MSG_SESSION"], "claude_code", "vnx", 1, "x")
 def current_listener(fold, role, session):
@@ -596,6 +598,18 @@ def test_a_malformed_boundary_key_is_boundary_unreadable(world):
     world.fake("content_class", "class BoundaryRuleError(Exception): pass")
     world.fake("agent_message_policy", "import content_class\ndef effective_class(*a): raise content_class.BoundaryRuleError('x')")
     refused("boundary_unreadable", world.send)
+
+
+def test_a_malformed_root_list_sends_nothing_and_says_what_to_repair(world):
+    boundary = world.root / "home" / ".vnx" / "content_boundary.json"
+    boundary.parent.mkdir()
+    boundary.write_text(json.dumps({"version": 1, "client_roots": "invented-folder"}))
+    (world.fakes / "agent_message_policy.py").unlink()
+    world.forget("agent_message_policy")
+    world.patch.setattr(importlib.import_module("content_class"), "default_boundary_path", lambda: boundary)
+    message = str(refused("boundary_unreadable", world.send))
+    assert "malformed key" in message and "invented-folder" not in message
+    assert not am.read_fold(world.box).messages and b"hello" not in ledger(world.box)
 
 
 @pytest.mark.parametrize("over, code", [
