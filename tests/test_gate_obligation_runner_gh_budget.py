@@ -1156,3 +1156,98 @@ def test_live_confirmations_stop_at_the_cap_and_the_rest_are_deferred(
     assert summary["pending_after"] == n - capacity
     deferred = [outcome for outcome in summary["outcomes"] if outcome.get("deferred")]
     assert len(deferred) == n - capacity, deferred
+
+
+# ---------------------------------------------------------------------------
+# OI-2459: the contradiction report books nothing and reads the snapshot
+# ---------------------------------------------------------------------------
+
+
+def _retired_store(root: Path, monkeypatch, fake_gh: _FakeGh, n: int, **overrides: Any) -> Path:
+    """N retired obligations of merged PRs that each have decided evidence."""
+    monkeypatch.setattr(subprocess, "run", _REAL_SUBPROCESS_RUN)
+    state_dir = _make_state_dir(root)
+    for index, dispatch_id in enumerate(_dispatch_ids(n)):
+        path = register_obligation(
+            state_dir, dispatch_id=dispatch_id, gate=GATE, project_id="vnx-dev",
+            pr_number=2000 + index,
+        )
+        update_obligation(path, status=runner.STATUS_RETIRED, reason=runner.REASON_PR_CLOSED)
+        _seed_decided_evidence(
+            state_dir, dispatch_id=dispatch_id, pr_number=2000 + index,
+            commit_sha=f"{index:08x}" * 5,
+        )
+    fixtures = _booking_fixtures(n)
+    for row in fixtures["pr_snapshot"]:
+        row["state"] = "MERGED"
+    fake_gh.fixtures({**fixtures, **overrides})
+    fake_gh.reset()
+    _patch_runner(monkeypatch, _FakeReviewGateManager(state_dir))
+    return state_dir
+
+
+def test_contradiction_report_reads_heads_from_the_snapshot(tmp_path, monkeypatch, fake_gh):
+    state_dir = _retired_store(tmp_path, monkeypatch, fake_gh, 30)
+
+    summary = runner.run(state_dir, write=False)
+
+    assert fake_gh.counts().get("pr_view_headRefOid", 0) == 0, fake_gh.counts()
+    found = summary["terminal_evidence_contradictions"]
+    assert sorted(row["dispatch_id"] for row in found) == _dispatch_ids(30)
+    assert summary["terminal_evidence_contradictions_unchecked"] == 0
+
+
+def test_a_pr_missing_from_the_snapshot_is_read_live(tmp_path, monkeypatch, fake_gh):
+    state_dir = _retired_store(tmp_path, monkeypatch, fake_gh, 2, pr_snapshot=[])
+
+    summary = runner.run(state_dir, write=False)
+
+    assert fake_gh.counts().get("pr_view_headRefOid", 0) == 2, fake_gh.counts()
+    assert summary["terminal_evidence_contradiction_count"] == 2
+    assert summary["terminal_evidence_contradictions_unchecked"] == 0
+
+
+@pytest.mark.parametrize("cap, pr_view", [(0, None), (20, {})], ids=["budget", "read-fails"])
+def test_a_head_without_an_answer_is_counted_as_unchecked(
+    tmp_path, monkeypatch, fake_gh, capsys, cap, pr_view,
+):
+    overrides: Dict[str, Any] = {"pr_snapshot": []}
+    if pr_view is not None:
+        overrides["pr_view"] = pr_view
+    state_dir = _retired_store(tmp_path, monkeypatch, fake_gh, 2, **overrides)
+    budget_class = runner._FallbackBudget
+    monkeypatch.setattr(
+        runner, "_FallbackBudget",
+        lambda limit=cap, label="fallback": budget_class(limit=limit, label=label),
+    )
+
+    runner.main(["--state-dir", str(state_dir), "--no-write"])
+    text = capsys.readouterr().out
+    summary = runner.run(state_dir, write=False)
+
+    assert summary["terminal_evidence_contradiction_count"] == 0
+    assert summary["terminal_evidence_contradictions_unchecked"] == 2
+    assert "terminal_evidence_contradictions=0 unchecked=2 " in text
+
+
+def test_contradiction_report_with_a_failed_snapshot_reads_live(tmp_path, monkeypatch, fake_gh):
+    state_dir = _retired_store(tmp_path, monkeypatch, fake_gh, 2, pr_snapshot=None)
+
+    summary = runner.run(state_dir, write=False)
+
+    assert fake_gh.counts().get("pr_view_headRefOid", 0) == 2, fake_gh.counts()
+    assert summary["terminal_evidence_contradiction_count"] == 2
+    assert summary["terminal_evidence_contradictions_unchecked"] == 0
+
+
+def test_a_booking_on_the_snapshot_head_still_confirms_live_once(tmp_path, monkeypatch, fake_gh):
+    dispatch_id = "20261223-oi2459-booking-confirms"
+    tick = _open_evidence_tick(
+        tmp_path, monkeypatch, fake_gh,
+        dispatch_id=dispatch_id, pr_number=62003,
+        fixtures=_evidence_fixtures(dispatch_id, 62003, snapshot_head=HEAD_A, live_head=HEAD_A),
+        evidence_sha=HEAD_A,
+    )
+
+    assert tick["record"]["status"] == runner.STATUS_FULFILLED, tick["record"]
+    assert tick["counts"].get("pr_view_headRefOid", 0) == 1, tick["counts"]
