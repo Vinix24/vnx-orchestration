@@ -196,6 +196,18 @@ def elapsed(start, end):
         return None, "source_invalid"
     return (last - first).total_seconds(), None
 
+def carried_over(row, job):
+    """True only on full proof: a rerun made this job anew, but it ran before the rerun began."""
+    attempt = row.get("run_attempt")
+    if not positive(attempt) or attempt == 1:
+        return False
+    stamps = [parse_timestamp(value) for value in (row.get("run_started_at"), job.get("created_at"),
+                                                   job.get("started_at"), job.get("completed_at"))]
+    if any(stamp is None for stamp in stamps):
+        return False
+    begun, created, started, completed = stamps
+    return created >= begun and started <= completed <= begun
+
 def job_fields(row, jobs, source, error):
     starts, terminal, qerror, cerror = [], [], error, error
     for job in jobs:
@@ -203,6 +215,8 @@ def job_fields(row, jobs, source, error):
         valid_conclusion = isinstance(conclusion, str) and conclusion in CONCLUSIONS
         if not valid_conclusion:
             qerror = cerror = "source_missing" if conclusion in (None, "") else "source_invalid"
+        if carried_over(row, job):
+            continue  # Its times belong to an earlier attempt, not to this one.
         start = job.get("started_at")
         if conclusion == "skipped" and start in (None, ""):
             continue
