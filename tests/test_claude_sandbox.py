@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,7 +94,9 @@ def test_builder_rules_hold_for_both_spellings_and_the_sandbox_block_stays(
     sb = build_sandbox(worktree, "d-1", home=home)
     denied = sb.settings["sandbox"]["filesystem"]["denyRead"]
     assert denied == deny_read_paths(home) and str(home / ".ssh") in denied
-    assert set(sb.deny_rules) == {f"{tool}(/{volume}{p}{suffix})" for p in denied for tool in ("Read", "Edit")
+    pairs = [*((tool, p) for p in denied for tool in ("Read", "Edit")),
+             *(("Edit", str(claude_sandbox.shared_temp_dir() / name)) for name in ("-*", "s"))]
+    assert set(sb.deny_rules) == {f"{tool}(/{volume}{p}{suffix})" for tool, p in pairs
                                   for suffix in ("", "/**") for volume in volumes}
 
 
@@ -326,3 +329,25 @@ def test_auth_tokens_denied_without_parent_env(worktree: Path, monkeypatch, name
     monkeypatch.delenv(name, raising=False)
     entries = build_sandbox(worktree, "d-1").settings["sandbox"]["credentials"]["envVars"]
     assert {"name": name, "mode": "deny"} in entries
+
+
+def test_shared_temp_dir_is_the_real_path_of_the_users_folder(monkeypatch) -> None:
+    monkeypatch.setattr(os, "getuid", lambda: 4242)
+    assert claude_sandbox.shared_temp_dir() == Path(os.path.realpath("/tmp")) / "claude-4242"
+
+
+@pytest.mark.parametrize("stands", [(), ("-work-a", "-x),Read(y", "s", "bash-edit-diff")])
+@pytest.mark.parametrize("seat", [False, True])
+def test_folders_of_other_sessions_are_denied_by_pattern(
+        worktree: Path, tmp_path: Path, monkeypatch, seat: bool, stands: tuple) -> None:
+    shared = tmp_path.resolve() / "claude-4242"
+    for name in stands:
+        (shared / name).mkdir(parents=True)
+    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: shared)
+    sb = build_sandbox(worktree, "d-1", **({"allow_write": [worktree]} if seat else {}))
+    expected = [f"{shared}/-*", f"{shared}/-*/**", f"{shared}/s"]
+    argv_settings = _only_settings(apply_to_argv(["--settings", "{}"], sb))
+    assert argv_settings["sandbox"]["filesystem"]["denyWrite"] == expected
+    for folder in (f"{shared}/-*", f"{shared}/s"):
+        assert {f"Edit(/{folder})", f"Edit(/{folder}/**)"} <= set(sb.deny_rules)
+    assert not any(r.startswith("Read(") and str(shared) in r for r in sb.deny_rules)

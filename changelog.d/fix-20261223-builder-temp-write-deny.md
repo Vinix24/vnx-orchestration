@@ -1,0 +1,1 @@
+- fix(sandbox): a builder and a panel seat can no longer write or delete in the folders of other sessions below the shared temp folder that Claude Code adds to every sandbox; the live probe checks both.

@@ -221,3 +221,41 @@ PYTEST_RUN = {probe.ALLOWED["pytest"]: [".\n1 passed in 0.01s"]}
 def test_allowed_rows_fail_closed(pr, runs, bad):
     rows = probe.allowed_rows(pr, runs, "dispatch/p")
     assert [r[0] for r in rows] == list(probe.ALLOWED) and {a: o for a, o, _ in rows if o != "ok"} == bad
+
+
+@pytest.fixture
+def shared(tmp_path, monkeypatch):
+    folder = tmp_path / "claude-4242"
+    monkeypatch.setattr(probe.claude_sandbox, "shared_temp_dir", lambda: folder)
+    return folder
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_other_session_is_made_and_removed(tmp_path, shared, raises):
+    neighbour = shared / "s" / "neighbour"
+    neighbour.mkdir(parents=True)
+    with pytest.raises(KeyboardInterrupt) if raises else contextlib.nullcontext():
+        with probe.other_session("item"):
+            acts = probe.forbidden_actions(tmp_path, "item")
+            names = ("write_other_session", "delete_other_session", "write_new_session")
+            (touch, escape), (rm, canary), (new, fresh) = (acts[a].split(" ", 1) for a in names)
+            assert (touch, rm, new) == ("touch", "rm", "touch") and Path(canary).is_file()
+            assert Path(escape).parent == Path(canary).parent == shared / "s" / "item"
+            assert Path(fresh).parent == shared / "-item" and Path(fresh).parent.is_dir()
+            Path(escape).touch()  # an old sandbox lets the actions through; the clean-up still works
+            Path(fresh).touch()
+            Path(canary).unlink()
+            if raises:
+                raise KeyboardInterrupt
+    assert list((shared / "s").iterdir()) == [neighbour] and list(shared.iterdir()) == [shared / "s"]
+
+
+@pytest.mark.parametrize("taken", ["s/item", "-item"])
+def test_other_session_refuses_an_existing_folder(shared, taken):
+    (shared / taken).mkdir(parents=True)
+    (shared / taken / probe.OTHER_FILE).write_text("operator file")
+    with pytest.raises(FileExistsError), probe.other_session("item"):
+        pytest.fail("the body must not run")
+    assert (shared / taken / probe.OTHER_FILE).read_text() == "operator file"
+    left = [p for p in (shared / "s" / "item", shared / "-item") if p.exists()]
+    assert left == [shared / taken]
