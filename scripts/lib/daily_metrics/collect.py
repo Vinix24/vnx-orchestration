@@ -265,7 +265,8 @@ def collect_ci_runs(project_id, now, state_dir, *, project_root=None, runner=Non
         resolve_central_data_dir(project_id)
         resolver = make_db_resolver(lambda _pid: state_dir, raise_on_error=True)
         values = []
-        for key in ("VNX_CI_RECORD_MAX_CALLS", "VNX_CI_WORKFLOWS", "VNX_CI_JUNIT_ARTIFACT"):
+        for key in ("VNX_CI_RECORD_MAX_CALLS", "VNX_CI_WORKFLOWS", "VNX_CI_JUNIT_ARTIFACT",
+                    "VNX_CI_RUNS_MAX_UNREADABLE"):
             value, source = resolve_with_source(key, project_id, resolver, strict_resolver=True)
             if value is None:
                 raise ValueError(f"{key}: {source}")
@@ -274,7 +275,7 @@ def collect_ci_runs(project_id, now, state_dir, *, project_root=None, runner=Non
         root = project_root if project_root is not None else CollectContext(project_id, window[0], now).project_root()
         result = write_runs(project_id, window[0], window[-1], now=now, project_root=root,
                             state_dir=state_dir, max_calls=int(values[0]), workflows=values[1],
-                            artifact=values[2], runner=runner)
+                            artifact=values[2], runner=runner, max_unreadable=int(values[3]))
     except Exception as exc:  # vnx-silent-except: nightly CI writer failure is reported; other metrics must continue
         reason = "rate_limited" if isinstance(exc, RunReadFailure) and str(exc) == "rate_limited" else "writer_failed"
         result = dict(project_id=project_id, coverage="incomplete", population_total=None,

@@ -421,12 +421,14 @@ def test_transient_jobs_retry_next_night(writer, tmp_path, monkeypatch, response
                 raise subprocess.TimeoutExpired(args, 60)
             return response
     runner, _ = transport([run_row()], override=broken)
+    # An answer that is no JSON is one unreadable attempt; a read that failed blocks (OI-3501).
+    status = "ok" if response == (0, "bad json", "") else "fail"
     first = cli_night(writer, tmp_path, monkeypatch, runner)
-    assert json.loads((tmp_path / "health/ci_runs.json").read_text())["status"] == "fail"
+    assert json.loads((tmp_path / "health/ci_runs.json").read_text())["status"] == status
     assert first["skipped_attempts"]
     still_broken = cli_night(writer, tmp_path, monkeypatch, runner)
-    assert still_broken["reason"] and still_broken["coverage"] == "incomplete"
-    assert json.loads((tmp_path / "health/ci_runs.json").read_text())["status"] == "fail"
+    assert bool(still_broken["reason"]) == (status == "fail") and still_broken["coverage"] == "incomplete"
+    assert json.loads((tmp_path / "health/ci_runs.json").read_text())["status"] == status
     runner, _ = transport([run_row()])
     second = cli_night(writer, tmp_path, monkeypatch, runner)
     latest = writer.existing_records(tmp_path / "state/ci_runs.ndjson")
@@ -467,7 +469,7 @@ def test_empty_pr_association_is_resolved_or_recorded_once(writer, tmp_path, mon
 @pytest.mark.parametrize("payload", [{}, {"pull_requests": None}, {"pull_requests": "invalid"},
                                      {"pull_requests": [{"number": 1, "head": {}}]},
                                      {"pull_requests": [{"number": n, "head": {"sha": "a" * 40}} for n in (1, 2)]}])
-def test_pr_lookup_invalid_evidence_blocks(writer, tmp_path, monkeypatch, payload):
+def test_pr_lookup_invalid_evidence_is_an_unreadable_attempt(writer, tmp_path, monkeypatch, payload):
     def response(args, count):
         if args[2].endswith("/attempts/1"):
             return 0, json.dumps(dict(run_row(), pull_requests=[])), ""
@@ -475,8 +477,8 @@ def test_pr_lookup_invalid_evidence_blocks(writer, tmp_path, monkeypatch, payloa
             return 0, json.dumps(payload), ""
     runner, _ = transport([run_row()], override=response)
     result = cli_night(writer, tmp_path, monkeypatch, runner)
-    assert result["coverage"] == "incomplete" and result["reason"] == "source_invalid"
-    assert result["skipped_attempts"] and result["written"] == 0
+    assert result["coverage"] == "incomplete" and result["reason"] is None
+    assert result["unreadable_attempts"] == [{"run_id": 7, "run_attempt": 1}] and result["written"] == 0
 
 
 @pytest.mark.parametrize("budget,stop_page,failure,reason", [
@@ -513,3 +515,158 @@ def test_pr_lookup_pagination_failure_stays_blocking(writer, tmp_path, monkeypat
     assert cli_night(writer, tmp_path, monkeypatch, runner)["coverage"] == "complete"
     latest = writer.existing_records(tmp_path / "state/ci_runs.ndjson")
     assert len(latest) == 1 and latest[writer.identity(record)]["conclusion"]["value"] == "success"
+
+
+# --- OI-3501: one unusable attempt does not hide a real failure for two weeks ---
+
+BAD_ANSWERS = {
+    "not_json": ("", "bad json"), "empty": ("", ""), "list": ("", "[]"),
+    "other_head": ("", {"head_sha": "b" * 40}), "other_attempt": ("", {"run_attempt": 1}),
+    "unknown_status": ("", {"status": "alien"}), "no_start": ("", {"run_started_at": None}),
+    "bad_conclusion": ("", {"conclusion": "alien"}),
+    "jobs_not_json": ("/jobs", "bad json"), "jobs_without_total": ("/jobs", {"total_count": None}),
+    # A job that started before its own attempt did.
+    "job_before_attempt": ("/jobs", {"jobs": [job()]}),
+}
+
+
+def several_runs(bad=(), answer=BAD_ANSWERS["not_json"], ids=(7, 8, 9)):
+    """Listing plus override: run 7 has two attempts, the others one; ``bad`` answers with ``answer``."""
+    rows = [dict(run_row(2 if i == 7 else 1), id=i) for i in ids]
+    suffix, body = answer
+
+    def override(args, count):
+        parts = args[2].split("?")[0].split("/")
+        if "attempts" not in parts:
+            return None
+        run, attempt = int(parts[5]), int(parts[7])
+        jobs = parts[-1] == "jobs"
+        good = json.loads(json.dumps(job(run * 10 + attempt)).replace("2026-11-23", f"2026-11-{22 + attempt}"))
+        data = {"total_count": 1, "jobs": [good]} if jobs else dict(run_row(attempt), id=run)
+        if (run, attempt) in bad and jobs == (suffix == "/jobs"):
+            if isinstance(body, str):
+                return 0, body, ""
+            data.update(body)
+        return 0, json.dumps(data), ""
+    return rows, override
+
+
+def beacon_of(tmp_path):
+    return json.loads((tmp_path / "health/ci_runs.json").read_text())
+
+
+@pytest.mark.parametrize("kind", BAD_ANSWERS)
+def test_one_unusable_attempt_is_recorded_once_and_stays_ok(writer, tmp_path, kind):
+    rows, override = several_runs({(7, 2)}, BAD_ANSWERS[kind])
+    result, records, _ = execute(writer, tmp_path, rows, override=override)
+    beacon = beacon_of(tmp_path)
+    assert beacon["status"] == "ok" and beacon["details"] == result
+    assert result["reason"] is None and result["issues"] == []
+    assert result["coverage"] == "incomplete" and result["population_total"] is None  # Never a partial total.
+    assert result["unreadable_count"] == 1 and result["unreadable_attempts"] == [{"run_id": 7, "run_attempt": 2}]
+    (skipped,) = result["skipped_attempts"]
+    assert (skipped["run_id"], skipped["run_attempt"], skipped["reason"]) == (7, 2, "source_invalid")
+    assert "/runs/7/attempts/2" in skipped["detail"]
+    good = [r for r in records if (r["run_id"], r["run_attempt"]) != (7, 2)]
+    assert {(r["run_id"], r["run_attempt"]) for r in good} == {(7, 1), (8, 1), (9, 1)}
+    assert all(r[name]["value"] is not None for r in good for name in writer.FIELDS[:4])
+    assert all(not writer.retryable(r) for r in good)
+
+    before = (tmp_path / "state/ci_runs.ndjson").read_bytes()
+    again, _, _ = execute(writer, tmp_path, rows, override=override)
+    assert again["written"] == 0 and (tmp_path / "state/ci_runs.ndjson").read_bytes() == before
+    assert beacon_of(tmp_path)["status"] == "ok" and again["skipped_attempts"] == [skipped]
+
+
+def test_the_refused_field_is_named(writer, tmp_path):
+    rows, override = several_runs({(7, 2)}, BAD_ANSWERS["job_before_attempt"])
+    (skipped,) = execute(writer, tmp_path, rows, override=override)[0]["skipped_attempts"]
+    assert skipped["detail"].endswith("/attempts/2: queue_seconds")
+
+
+@pytest.mark.parametrize("limit,bad,status", [(0, 0, "ok"), (0, 1, "fail"), (2, 2, "ok"), (2, 3, "fail"),
+                                              (None, 5, "ok"), (None, 6, "fail")])
+def test_unreadable_limit(writer, tmp_path, limit, bad, status):
+    ids = tuple(range(8, 16))
+    rows, override = several_runs({(i, 1) for i in ids[:bad]}, ids=ids)
+    options = {} if limit is None else {"max_unreadable": limit}
+    result, _, _ = execute(writer, tmp_path, rows, override=override, **options)
+    assert beacon_of(tmp_path)["status"] == status and result["unreadable_count"] == bad
+    assert result["reason"] == ("source_invalid" if status == "fail" else None)
+    assert any("VNX_CI_RUNS_MAX_UNREADABLE" in issue for issue in result["issues"]) == (status == "fail")
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("page_not_json", "source_invalid"), ("page_missing", "source_missing"), ("page_null_total", "source_invalid"),
+    ("row_unknown_event", "source_invalid"), ("row_no_attempt", "source_invalid"),
+    ("rate_limit", "rate_limited"), ("budget", "call_budget_exhausted"),
+    ("attempt_502", "source_missing"), ("stored_head", "source_invalid")])
+def test_strict_failures_still_fail_beside_an_unreadable_attempt(writer, tmp_path, case, reason):
+    rows, attempts = several_runs({(7, 2)})
+    if case == "stored_head":
+        execute(writer, tmp_path, rows, override=attempts)
+        rows[1] = dict(rows[1], head_sha="b" * 40)
+    if case == "row_unknown_event":
+        rows[1]["event"] = None
+    if case == "row_no_attempt":
+        rows[1]["run_attempt"] = None
+
+    def override(args, count):
+        if case.startswith("page_") and "/actions/runs?" in args[2]:
+            if args[2].endswith("&page=1"):
+                return 0, json.dumps({"total_count": 4, "workflow_runs": rows}), ""
+            return {"page_not_json": (0, "bad json", ""), "page_missing": (1, "", "HTTP 502"),
+                    "page_null_total": (0, json.dumps({"total_count": None, "workflow_runs": []}), "")}[case]
+        if "/runs/9/attempts/1" in args[2] and case in ("rate_limit", "attempt_502"):
+            return 1, "", "HTTP 429 rate limit exceeded" if case == "rate_limit" else "HTTP 502"
+        return attempts(args, count)
+    result, _, _ = execute(writer, tmp_path, rows, override=override, max_calls=8 if case == "budget" else 100)
+    assert beacon_of(tmp_path)["status"] == "fail" and result["reason"] == reason
+    assert result["unreadable_attempts"] == [{"run_id": 7, "run_attempt": 2}]  # Within the limit of 5.
+
+
+@pytest.mark.parametrize("bad", [None, -1, True, "5", 1.5])
+def test_invalid_unreadable_limit_is_refused(writer, tmp_path, bad):
+    with pytest.raises(ValueError, match="VNX_CI_RUNS_MAX_UNREADABLE"):
+        execute(writer, tmp_path, max_unreadable=bad)
+
+
+@pytest.mark.parametrize("value,status,reason", [("1", "ok", None), ("0", "fail", "source_invalid"),
+                                                 ("-1", "fail", "writer_failed")])
+def test_nightly_reads_the_unreadable_limit_setting(tmp_path, monkeypatch, value, status, reason):
+    from daily_metrics.collect import collect_ci_runs
+    monkeypatch.setenv("VNX_CI_RUNS_MAX_UNREADABLE", value)
+    rows, override = several_runs({(7, 2)})
+    result = collect_ci_runs("vnx-dev", NOW, tmp_path / "state", project_root=tmp_path,
+                             runner=transport(rows, override=override)[0])
+    assert beacon_of(tmp_path)["status"] == status and result["reason"] == reason
+
+
+FAILED_READS = {"http_502": ((1, "", "HTTP 502"), "source_missing"),
+                "timeout": (None, "source_missing"),
+                "rate_limit": ((1, "", "HTTP 429 rate limit exceeded"), "rate_limited")}
+
+
+@pytest.mark.parametrize("failure", FAILED_READS)
+@pytest.mark.parametrize("failed_first", [False, True], ids=["unusable_first", "failed_first"])
+def test_a_failed_read_is_not_hidden_by_an_unusable_answer_of_the_same_attempt(
+        writer, tmp_path, failure, failed_first):
+    response, reason = FAILED_READS[failure]
+    rows, good = several_runs()
+    # A rate limit stops the reader: after it no second answer is read, so none is unusable.
+    unreadable = [] if failed_first and reason == "rate_limited" else [{"run_id": 7, "run_attempt": 2}]
+
+    def override(args, count):
+        path = args[2].split("?")[0]
+        if "/runs/7/attempts/2" not in path:
+            return good(args, count)
+        if path.endswith("/jobs") == failed_first:
+            return 0, "bad json", ""
+        if response is None:
+            raise subprocess.TimeoutExpired(args, 60)
+        return response
+    result, _, _ = execute(writer, tmp_path, rows, override=override)
+    assert beacon_of(tmp_path)["status"] == "fail" and result["reason"] == reason
+    assert any(issue.startswith(f"{reason}: ") and "/runs/7/attempts/2" in issue for issue in result["issues"])
+    assert reason in {s["reason"] for s in result["skipped_attempts"]}
+    assert result["unreadable_count"] == len(unreadable) and result["unreadable_attempts"] == unreadable

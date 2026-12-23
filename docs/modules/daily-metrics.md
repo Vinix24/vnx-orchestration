@@ -18,7 +18,15 @@ before the next attempt. Unread ranges still make coverage incomplete, even when
 all identified window attempts were collected. `VNX_CI_WORKFLOWS` is a
 comma-separated exact-name filter; empty selects all PR workflows. Each earlier
 attempt is read separately. A stopped read cannot establish an earlier attempt's
-timestamp/status: these unresolved attempts are named in beacon issues, never guessed.
+timestamp/status: these unresolved attempts are named in the beacon, never guessed.
+An attempt GitHub answers with something the writer cannot use (`source_invalid`: no JSON
+object, a contradictory identity, an invalid timestamp, job list or PR association) is listed
+once in `skipped_attempts` with run, attempt, reason and `detail`, and in `unreadable_count`
+and `unreadable_attempts`. The beacon stays `ok` with `reason: null` up to
+`VNX_CI_RUNS_MAX_UNREADABLE` of them (default 5) and fails above it. Coverage stays
+`incomplete` either way, so the attempt metrics of that window stay unknown. A run list that
+is not proven, a rate limit, a spent budget, a failed read (`source_missing`) and a stored
+head that contradicts the run always fail.
 `health/ci_runs.json` under the data root (the parent of `--state-dir` when overridden)
 and a stderr JSON line report coverage, calls, skipped
 attempts and failures. Incomplete coverage has `population_total: null`. Writer
@@ -53,7 +61,8 @@ in the beacon details names each unknown test field written or rebuilt that nigh
 identified completed attempts, including when the stop occurs during the PR lookup
 after the attempt and its jobs were read. Unresolved Actions fields (including transient read
 failures and records written by the earlier writer) are retried inside the catch-up
-window; they remain issues/skipped attempts with a failing beacon until resolved.
+window; they remain issues/skipped attempts until resolved, with a failing beacon unless
+they are unreadable attempts within the limit above.
 Lines remain immutable, but one complete Actions observation may supersede an
 unresolved observation with the same repository/project/run/attempt identity. The test
 reasons `source_missing`, `source_invalid`, `junit_unreadable` and
@@ -66,11 +75,11 @@ writers hold its exclusive lock across validation, deduplication and append, inc
 short writes. A corrupt/partial existing line blocks further appends visibly.
 When GitHub omits a PR association, the writer paginates the commit-associated PR
 endpoint and accepts only one exact head-SHA match. This also covers fork and deleted
-branches without guessing from branch names. Failed, malformed or ambiguous lookups
-remain blocking and are retried. A complete lookup without a match records `pr_id: null`
+branches without guessing from branch names. Failed lookups remain blocking; malformed or
+ambiguous ones make the attempt unreadable. Both are retried. A complete lookup without a match records `pr_id: null`
 with `pr_id_unknown_reason: source_missing` once; that unknown alone does not fail
-coverage because the four-part attempt identity is proven. Malformed associations
-remain blocking. Unknown observations outside the catch-up window remain unknown;
+coverage because the four-part attempt identity is proven. A malformed association
+makes the attempt unreadable. Unknown observations outside the catch-up window remain unknown;
 collecting their settled window explicitly is required to retry them.
 
 ## CI attempt metrics (ADR-097 section 4)

@@ -70,6 +70,8 @@ M3a also introduces `VNX_CI_RECORD_MAX_CALLS`, a framework collection budget per
 
 On a rate limit, stop further calls, write a complete unknown record for each identified skipped attempt with `rate_limited`, and write a beacon line naming the project, reason, skipped attempts and coverage. Reaching the call ceiling does the same with `call_budget_exhausted`. Never append a half record: all six field wrappers must be present and validated before a line is written. If discovery stopped before all attempt identities were known, report the population as incomplete in the beacon; do not invent attempts or publish the enumerated subset as the total. Ordinary absent JUnit may coexist with known timing fields in a complete record.
 
+**Amendment (OI-3501).** `VNX_CI_RUNS_MAX_UNREADABLE` (default 5, project scope), also a framework limit and not an adapter key, bounds the attempts GitHub answers unusably (`source_invalid`). Up to that number the attempts are named in the beacon and the beacon is `ok`; coverage stays `incomplete`, so no partial population is published as a total. Above it, and for an unproven run list, a rate limit, an exhausted budget, a failed read (`source_missing`) or a stored head that contradicts the run, the beacon fails.
+
 M8 inventories local gate evidence in seocrawler-v2 and mission-control. M9 maps it into the same record and field semantics, or emits `local_gate_unmapped` per unavailable field. A missing local log is not evidence of green CI, and a GitHub run is not silently substituted for the real local gate.
 
 ### 4. Metrics, attribution and proposals (M4a, M4b)

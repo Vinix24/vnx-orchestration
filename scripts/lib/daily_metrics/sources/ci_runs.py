@@ -256,6 +256,45 @@ def make_record(project, repo, row, now, source, jobs, error, artifact, tests=No
     validate_record(record)
     return record
 
+def note_failure(issues, skipped, run_id, attempt, reason, detail):
+    """Record one attempt's failed read: an unusable answer once as unreadable, all else as an issue.
+
+    Only the exact ``source_invalid`` (GitHub answered, the answer cannot be used) may be set
+    aside, and ``summarize`` bounds how many. Every other reason stays a blocking issue.
+    """
+    if reason != "source_invalid":
+        issues.append(f"{reason}: {detail}")
+        skipped.append({"run_id": run_id, "run_attempt": attempt, "reason": reason})
+    elif not any((s["run_id"], s["run_attempt"], s["reason"]) == (run_id, attempt, reason) for s in skipped):
+        skipped.append({"run_id": run_id, "run_attempt": attempt, "reason": reason, "detail": detail})
+
+def note_record(issues, skipped, record, source):
+    """Name the Actions fields of a written record that stayed unknown."""
+    refused = {name: record[name]["unknown_reason"] for name in FIELDS[:4]}
+    if record["pr_id_unknown_reason"] == "source_invalid":
+        refused["pr_id"] = "source_invalid"
+    for reason in REASON_PRIORITY:
+        names = [name for name, value in refused.items() if value == reason]
+        if names and reason == "source_invalid":
+            note_failure(issues, skipped, record["run_id"], record["run_attempt"], reason,
+                         f"{source}: {', '.join(names)}")
+        elif names:
+            issues.append(f"{reason}: {source}")
+
+def summarize(issues, skipped, stopped, max_unreadable):
+    """Coverage fields of the beacon; more unreadable attempts than the limit is a blocking issue."""
+    unreadable = [{"run_id": s["run_id"], "run_attempt": s["run_attempt"]}
+                  for s in skipped if s["reason"] == "source_invalid"]
+    if len(unreadable) > max_unreadable:
+        issues.append(f"source_invalid: {len(unreadable)} unreadable attempts exceed "
+                      f"VNX_CI_RUNS_MAX_UNREADABLE={max_unreadable}")
+    reasons = ({issue.split(":", 1)[0] for issue in issues} | {stopped}
+               | {s["reason"] for s in skipped if s["reason"] != "source_invalid"})
+    return dict(coverage="incomplete" if issues or unreadable else "complete", issues=issues,
+                skipped_attempts=skipped, unreadable_count=len(unreadable),
+                unreadable_attempts=unreadable, max_unreadable=max_unreadable,
+                reason=next((reason for reason in REASON_PRIORITY if reason in reasons), None))
+
 def discover_attempts(reader, project, repo, rows, first, last, workflows, issues, skipped, existing):
     """Yield attempts individually so each job read precedes the next attempt read."""
     for row in rows:
@@ -293,8 +332,7 @@ def discover_attempts(reader, project, repo, rows, first, last, workflows, issue
                 attempt = reader.read(["api", source])
             except RunReadFailure as exc:
                 read_error = str(exc)
-                issues.append(f"{exc}: {source}")
-                skipped.append({"run_id": row["id"], "run_attempt": number, "reason": read_error})
+                note_failure(issues, skipped, row["id"], number, read_error, source)
                 # Only the latest listing has attempt-specific envelope evidence.
                 if number != count:
                     continue
@@ -306,11 +344,13 @@ def discover_attempts(reader, project, repo, rows, first, last, workflows, issue
                     or not isinstance(repository, dict) or repository.get("full_name") != repo
                     or attempt.get("event") != "pull_request"
                     or not isinstance(attempt.get("status"), str) or attempt["status"] not in STATUSES):
-                issues.append(f"source_invalid: contradictory attempt {source}")
+                note_failure(issues, skipped, row["id"], number, "source_invalid",
+                             f"contradictory attempt {source}")
                 continue
             stamp = parse_timestamp(attempt.get("run_started_at"))
             if stamp is None:
-                issues.append(f"source_invalid: attempt timestamp {source}")
+                note_failure(issues, skipped, row["id"], number, "source_invalid",
+                             f"attempt timestamp {source}")
             elif attempt["status"] == "completed" and first <= stamp.date() <= last:
                 yield attempt, source, read_error
 
@@ -357,8 +397,10 @@ def unknown_tests(record):
             if record[name]["unknown_reason"] not in (None, "junit_not_configured")]
 
 def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=None,
-               max_calls=1000, workflows="", artifact="", runner=None):
+               max_calls=1000, workflows="", artifact="", runner=None, max_unreadable=5):
     """Collect a settled window with one budget. Return coverage and persist its beacon."""
+    if type(max_unreadable) is not int or max_unreadable < 0:
+        raise ValueError("VNX_CI_RUNS_MAX_UNREADABLE must be an integer >= 0")
     central = resolve_central_data_dir(project_id)
     state = Path(state_dir) if state_dir is not None else central / "state"
     if now.utcoffset() is None or from_day > to_day or not days.is_settled(to_day, now):
@@ -386,23 +428,23 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
         if source is None:
             continue  # Already validated in the ledger, which append_records rechecks under EX.
         endpoint = f"repos/{repo}/actions/runs/{row['id']}/attempts/{row['run_attempt']}/jobs"
+        calls = reader.calls
         jobs, error = reader.pages(endpoint, "jobs")
-        if error and read_error is None:
-            skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error})
+        # A failed call or a new reason; a stopped reader only repeats the reason already noted.
+        if error and (reader.calls > calls or error != read_error):
+            note_failure(issues, skipped, row["id"], row["run_attempt"], error, endpoint)
         try:
             if not read_error and not error:
                 row = resolve_pr(reader, repo, row)
         except RunReadFailure as exc:
             error = str(exc)
-            issues.append(f"{exc}: {source}: PR association")
-            skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error})
+            note_failure(issues, skipped, row["id"], row["run_attempt"], error, f"{source}: PR association")
             if error not in STOP_REASONS:
                 continue
         tests, stop = read_tests(None if read_error or error in STOP_REASONS else junit, row)
         if stop:
             error = stop
-            issues.append(f"{stop}: {source}: JUnit")
-            skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": stop})
+            note_failure(issues, skipped, row["id"], row["run_attempt"], stop, f"{source}: JUnit")
         try:
             record = make_record(project_id, repo, row, now, source, jobs, read_error or error, artifact, tests)
             if read_error:
@@ -410,19 +452,14 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
                     record[name] = wrapper(record[name]["source"], reason=read_error)
             records.append(record)
             junit_unknown.extend(unknown_tests(record))
-            reasons = {record[name]["unknown_reason"] for name in FIELDS[:4]}
-            if record["pr_id_unknown_reason"] == "source_invalid":
-                reasons.add("source_invalid")
-            issues.extend(f"{reason}: {source}" for reason in REASON_PRIORITY if reason in reasons)
+            note_record(issues, skipped, record, source)
         except ValueError as exc:
-            issues.append(f"source_invalid: {source}: {exc}")
-    reasons = {issue.split(":", 1)[0] for issue in issues} | {s["reason"] for s in skipped} | {reader.stopped}
-    result = dict(project_id=project_id, coverage="incomplete" if issues else "complete",
-                  population_total=None if issues else identified, identified_attempts=identified,
-                  range=[from_day.isoformat(), to_day.isoformat()], issues=issues,
-                  calls=reader.calls, budget=max_calls, skipped_attempts=skipped,
-                  junit_unknown=junit_unknown,
-                  reason=next((reason for reason in REASON_PRIORITY if reason in reasons), None))
+            note_failure(issues, skipped, row["id"], row["run_attempt"], "source_invalid", f"{source}: {exc}")
+    result = dict(project_id=project_id, identified_attempts=identified,
+                  range=[from_day.isoformat(), to_day.isoformat()], calls=reader.calls,
+                  budget=max_calls, junit_unknown=junit_unknown,
+                  **summarize(issues, skipped, reader.stopped, max_unreadable))
+    result["population_total"] = identified if result["coverage"] == "complete" else None
     result["written"] = append_records(state / "ci_runs.ndjson", records)
     HealthBeacon(state.parent, "ci_runs", 36 * 3600).heartbeat_strict("fail" if result["reason"] else "ok", result)
     return result

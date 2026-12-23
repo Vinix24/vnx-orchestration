@@ -18,6 +18,7 @@ ROWS = {
     "VNX_CI_WORKFLOWS": ("string", "", "M3a"),
     BUDGET: ("integer", "1000", "M3a"),
     "VNX_CI_JUNIT_ARTIFACT": ("string", "", "M3b"),
+    "VNX_CI_RUNS_MAX_UNREADABLE": ("integer", "5", "OI-3501"),
 }
 INVALID = ("0", "-1", "abc", "", "1.5", "NaN", "Infinity", "1e3")
 
