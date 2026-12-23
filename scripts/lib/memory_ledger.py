@@ -88,6 +88,12 @@ def _encodings(root: Path) -> Tuple[str, str]:
     return text.replace("/", "-"), re.sub(r"[/._]", "-", text)
 
 
+def _short_encoding(project_dir: str) -> str:
+    """The boundary holds its roots in the short macOS spelling; a session may have run in the second one."""
+    import content_class
+    return re.sub(r"^(?:-System-Volumes-Data)+(?=-)", "", project_dir, flags=re.I) if content_class._MACOS else project_dir
+
+
 def _boundary_refusal(resolved: Path, project_id: str, boundary: Any) -> Optional[str]:
     if boundary is None or not getattr(boundary, "configured", False):
         return None
@@ -102,7 +108,7 @@ def _boundary_refusal(resolved: Path, project_id: str, boundary: Any) -> Optiona
     project_dir = relative.parts[0]  # the encoded project the folder belongs to, at any depth
     for root in tuple(boundary.client_roots) + tuple(boundary.personal_roots):
         for enc in _encodings(root):
-            if project_dir == enc or project_dir.startswith(enc + "-"):
+            if any(name == enc or name.startswith(enc + "-") for name in (project_dir, _short_encoding(project_dir))):
                 return "folder lies under a client or personal root"
     return None
 
