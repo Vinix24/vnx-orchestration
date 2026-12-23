@@ -97,3 +97,4 @@ tests/test_harness_sandbox_containment.py::test_host_cat_refuses_sentinels_and_r
 tests/test_harness_sandbox_containment.py::test_host_claude_version_runs_under_profile  # host_sandbox: needs a macOS host outside any sandbox (CI has none)
 tests/test_harness_sandbox_containment.py::test_host_lists_root_but_not_home  # host_sandbox: needs a macOS host outside any sandbox (CI has none)
 tests/test_review_read_deny.py::test_host_real_codex_sandbox_proves_the_deny  # host_sandbox: needs codex on a macOS host outside any sandbox (CI has none)
+tests/test_codex_seat_connectors.py::test_host_real_codex_lists_no_enabled_server  # host_sandbox: needs codex on a macOS host (CI has none)

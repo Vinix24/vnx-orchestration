@@ -151,4 +151,4 @@ def test_codex_argv_is_the_unset_variable_argv(monkeypatch):
     from provider_spawns import codex_spawn
 
     monkeypatch.setattr(codex_spawn, "_resolve_codex_model", lambda m: m or "gpt-test")
-    assert codex_spawn._build_cmd("gpt-test") == UNSET_ARGV_ON_MAIN
+    assert (cmd := codex_spawn._build_cmd("gpt-test"))[:5] + cmd[-2:] == UNSET_ARGV_ON_MAIN

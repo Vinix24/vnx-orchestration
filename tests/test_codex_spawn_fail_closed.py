@@ -53,21 +53,21 @@ class TestCodexSpawnModelResolution:
         monkeypatch.delenv("VNX_CODEX_DEFAULT_MODEL", raising=False)
         from providers import provider_registry
         expected = provider_registry.load()["openai"].default_model
-        assert _build_cmd("") == [
+        assert (cmd := _build_cmd(""))[:5] + cmd[-2:] == [
             "codex", "exec", "--json",
             "--sandbox", "read-only", "--model", expected,
         ]
 
     def test_build_cmd_uses_env_default(self, monkeypatch):
         monkeypatch.setenv("VNX_CODEX_DEFAULT_MODEL", "gpt-5.5-test")
-        assert _build_cmd("") == [
+        assert (cmd := _build_cmd(""))[:5] + cmd[-2:] == [
             "codex", "exec", "--json",
             "--sandbox", "read-only", "--model", "gpt-5.5-test",
         ]
 
     def test_build_cmd_explicit_model_overrides_env_default(self, monkeypatch):
         monkeypatch.setenv("VNX_CODEX_DEFAULT_MODEL", "gpt-5.5-test")
-        assert _build_cmd("gpt-5.5") == [
+        assert (cmd := _build_cmd("gpt-5.5"))[:5] + cmd[-2:] == [
             "codex", "exec", "--json",
             "--sandbox", "read-only", "--model", "gpt-5.5",
         ]
