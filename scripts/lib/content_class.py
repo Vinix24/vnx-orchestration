@@ -34,6 +34,10 @@ restrictive class comes from that project id alone.
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
 exception: callers decide what unconfigured means (the analyzer treats every session as
 restricted).
+
+A restricted root counts in any capitals, in NFC and in NFD, and in a text also as the boundary
+file writes it and behind ``~/``, ``$HOME/`` or ``${HOME}/``. The text check still does not see a
+glob, a name broken over two lines, or a symlink that the boundary file does not name.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ import sys
 import threading
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
@@ -94,9 +99,9 @@ MESSAGE_CLASSES: FrozenSet[str] = frozenset({"public", "own", "client", "private
 _DECISION_RE = re.compile(r"B-[0-9]{8}-[0-9a-f]{8}")
 
 _CANARY_RE = re.compile(r"^[A-Za-z0-9]{16,}$")
-_GLOB_CHARS = "*?["
-# A path in free text ends at whitespace or a quote/bracket/punctuation delimiter.
-_PATH_TAIL = r"""([^\s'"`<>()\[\]{},;|]+)"""
+# A path in free text ends at whitespace or a quote/bracket/punctuation delimiter. What follows a
+# root is concrete when it is not empty and its first component holds no glob character.
+_CONCRETE_TAIL = r"""(?![^\s'"`<>()\[\]{},;|/]*[*?])[^\s'"`<>()\[\]{},;|]"""
 
 
 @dataclass(frozen=True)
@@ -124,6 +129,8 @@ class Boundary:
     configured: bool
     client_roots: Tuple[Path, ...] = ()
     personal_roots: Tuple[Path, ...] = ()
+    # (class, path) per restricted root as the file writes it: ``~`` expanded, symlinks not resolved.
+    written_roots: Tuple[Tuple[str, Path], ...] = ()
     client_project_ids: FrozenSet[str] = frozenset()
     provider_exceptions: Dict[str, FrozenSet[str]] = field(default_factory=dict)
     canary_token_file: Optional[Path] = None
@@ -159,6 +166,17 @@ def _roots(raw: object) -> Tuple[Path, ...]:
     if not isinstance(raw, list):
         return ()
     return tuple(_real(item) for item in raw if isinstance(item, str) and item.strip())
+
+
+def _written_roots(data: dict) -> Tuple[Tuple[str, Path], ...]:
+    """The roots of ``_roots`` in the spelling of the file. A relative one names no fixed folder."""
+    written = []
+    for cls, key in ((PERSONAL, "personal_roots"), (CLIENT, "client_roots")):
+        raw = data.get(key)
+        for item in raw if isinstance(raw, list) else ():
+            if isinstance(item, str) and os.path.isabs(os.path.expanduser(item)):
+                written.append((cls, Path(os.path.expanduser(item))))
+    return tuple(written)
 
 
 def _string_list(data: dict, key: str) -> Tuple[str, ...]:
@@ -271,6 +289,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         configured=True,
         client_roots=_roots(data.get("client_roots")),
         personal_roots=_roots(data.get("personal_roots")),
+        written_roots=_written_roots(data),
         client_project_ids=frozenset(i for i in ids if isinstance(i, str)) if isinstance(ids, list)
         else frozenset(),
         provider_exceptions=exceptions,
@@ -309,7 +328,7 @@ def provider_may_read(provider: str, data_class: str, project_id: str, *,
 
 
 def _folded(path: Path) -> Path:
-    """For a refusal only: on a case-insensitive volume two spellings are one folder."""
+    """For a stricter answer only, never to grant: on a case-insensitive volume two spellings are one folder."""
     return Path(unicodedata.normalize("NFC", str(path)).casefold())
 
 
@@ -467,13 +486,15 @@ def _marker_id(path: Path) -> _Marker:
         current = current.parent
 
 
-def _registry_ids(path: Path, registry_path: Optional[os.PathLike]) -> List[str]:
+def _registry_ids(path: Path, registry_path: Optional[os.PathLike], *,
+                  folded: bool = False) -> List[str]:
     """Ids of the registered checkouts at the deepest level that contains ``path``.
 
     Tolerant like the gate runner's reader. The deepest checkout decides (path components of
     the realpath, never file order), so a nested project outranks a broad one listed before it.
     Several entries on that same path are all returned, in file order. An entry without a usable
-    id contributes ``""``. No containing entry: an empty list.
+    id contributes ``""``. No containing entry: an empty list. ``folded`` compares through
+    ``_folded``; the caller may use that answer only to find a client project.
     """
     reg = Path(registry_path).expanduser() if registry_path else Path.home() / ".vnx" / "projects.json"
     try:
@@ -491,7 +512,7 @@ def _registry_ids(path: Path, registry_path: Optional[os.PathLike]) -> List[str]
         if not isinstance(raw, str) or not raw.strip():
             continue
         root = _real(raw)
-        if not _under(path, root):
+        if not (_under(_folded(path), _folded(root)) if folded else _under(path, root)):
             continue
         depth = len(root.parts)
         pid = entry.get("project_id")
@@ -513,15 +534,19 @@ def classify_path(path: Optional[os.PathLike], boundary: Boundary,
     an unreadable marker gives ``unknown`` with source ``marker_unreadable``; the walk stops
     there, so the result is never ``fabric`` or ``own`` on the word of a parent directory.
     Either way one WARNING names the directory.
+
+    The roots are compared folded. So is the registry, after its exact answer and only to find a
+    client project: that answer keeps source ``registry``, so no provider exception applies to it.
     """
     if path is None or not str(path).strip():
         return Origin(UNKNOWN, None, SRC_NONE)
     resolved = _real(path)
 
+    folded = _folded(resolved)
     root: Optional[Tuple[str, str]] = None
-    if any(_under(resolved, r) for r in boundary.personal_roots):
+    if any(_under(folded, _folded(r)) for r in boundary.personal_roots):
         root = (PERSONAL, SRC_PERSONAL_ROOT)
-    elif any(_under(resolved, r) for r in boundary.client_roots):
+    elif any(_under(folded, _folded(r)) for r in boundary.client_roots):
         root = (CLIENT, SRC_CLIENT_ROOT)
 
     found = _marker_id(resolved)
@@ -544,10 +569,13 @@ def classify_path(path: Optional[os.PathLike], boundary: Boundary,
         return Origin(FABRIC, marker, SRC_MARKER)
 
     registered = _registry_ids(resolved, registry_path)
+    for pid in registered:
+        if pid in boundary.client_project_ids:
+            return Origin(CLIENT, pid, SRC_CLIENT_PROJECT_ID)
+    for pid in _registry_ids(resolved, registry_path, folded=True):
+        if pid in boundary.client_project_ids:
+            return Origin(CLIENT, pid, SRC_REGISTRY)
     if registered:
-        for pid in registered:
-            if pid in boundary.client_project_ids:
-                return Origin(CLIENT, pid, SRC_CLIENT_PROJECT_ID)
         return Origin(FABRIC, registered[0] or None, SRC_REGISTRY)
 
     home = _home()
@@ -556,15 +584,49 @@ def classify_path(path: Optional[os.PathLike], boundary: Boundary,
     return Origin(UNKNOWN, None, SRC_NONE)
 
 
-def _root_patterns(boundary: Boundary) -> Iterable[Tuple[str, re.Pattern]]:
-    home = _home()
-    for cls, roots in ((PERSONAL, boundary.personal_roots), (CLIENT, boundary.client_roots)):
-        for root in roots:
-            forms = {str(root)}
-            if home in root.parents:
-                forms.add("~/" + str(root.relative_to(home)))
-            for form in forms:
-                yield cls, re.compile(re.escape(form) + "/" + _PATH_TAIL)
+def _any_form(name: str) -> str:
+    """Regex for a name as given and, per character, composed, decomposed or casefolded."""
+    if name.isascii():
+        return re.escape(name)
+    chars = "".join(
+        "(?:" + "|".join(re.escape(f) for f in (c, unicodedata.normalize("NFD", c), c.casefold())) + ")"
+        for c in unicodedata.normalize("NFC", name))
+    return f"(?:{re.escape(name)}|{chars})"
+
+
+def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...]) -> Optional[re.Pattern]:
+    """One pattern for every spelling of these roots, each with a concrete path below it.
+
+    It starts at a literal ``/``, which keeps the scan of a whole transcript fast: the part below
+    the home directory is looked for first, and only then what stands before that slash.
+    """
+    below: Set[str] = set()
+    outside: Set[str] = set()
+    before = {"~", "$HOME", "${HOME}"}
+    for root in roots:
+        inside = False
+        for home in homes:
+            if _under(_folded(root), _folded(home)):
+                inside, depth = True, len(home.parts)
+                # Without its last slash: a home directory ``/`` leaves an empty prefix.
+                before.update(str(h).rstrip("/") for h in (home, Path(*root.parts[:depth])))
+                below.add("".join(_any_form(part) + "/" for part in root.parts[depth:]))
+        if not inside:
+            outside.add("".join(_any_form(part) + "/" for part in root.parts[1:]))
+    branches = [f"(?:{form}){_CONCRETE_TAIL}" for form in sorted(outside)]
+    if below:
+        forms = {unicodedata.normalize(f, b) for b in before for f in ("NFC", "NFD")} | before
+        behind = "|".join(f"(?<={re.escape(form)}/)" for form in sorted(forms))
+        branches.append(f"(?=(?:{'|'.join(sorted(below))}){_CONCRETE_TAIL})(?:{behind})")
+    return re.compile(f"/(?:{'|'.join(branches)})", re.IGNORECASE) if branches else None
+
+
+@lru_cache(maxsize=16)
+def _root_patterns(personal: Tuple[Path, ...], client: Tuple[Path, ...],
+                   homes: Tuple[Path, ...]) -> Tuple[Tuple[str, re.Pattern], ...]:
+    """(class, pattern), the most restrictive class first. A class without roots has no pattern."""
+    pairs = ((PERSONAL, _root_regex(personal, homes)), (CLIENT, _root_regex(client, homes)))
+    return tuple((cls, pattern) for cls, pattern in pairs if pattern is not None)
 
 
 def classify_text(text: Optional[str], boundary: Boundary) -> Optional[Origin]:
@@ -578,15 +640,13 @@ def classify_text(text: Optional[str], boundary: Boundary) -> Optional[Origin]:
     token = boundary.canary_token
     if token and token in text:
         return Origin(PERSONAL, None, SRC_CANARY)
-    best: Optional[Origin] = None
-    for cls, pattern in _root_patterns(boundary):
-        for match in pattern.finditer(text):
-            tail = match.group(1)
-            if any(c in tail.split("/")[0] for c in _GLOB_CHARS):
-                continue
-            hit = Origin(cls, None, SRC_TEXT_PATH)
-            best = hit if best is None else most_restrictive_origin(best, hit)
-    return best
+    written = boundary.written_roots
+    personal = (*boundary.personal_roots, *(path for cls, path in written if cls == PERSONAL))
+    client = (*boundary.client_roots, *(path for cls, path in written if cls == CLIENT))
+    for cls, pattern in _root_patterns(personal, client, (_home(), Path.home())):
+        if pattern.search(text):
+            return Origin(cls, None, SRC_TEXT_PATH)
+    return None
 
 
 def most_restrictive(classes: Iterable[Optional[str]]) -> str:
