@@ -104,7 +104,7 @@ The path check counts after the lookup of an earlier claim, so a recorded outcom
 | 1 | unexpected error; nothing may be assumed |
 | 2 | wrong input; the codes of `propose` and `accept` below, and `not_startable` |
 | 3, 5, 6 | refused, as in the table |
-| 4 | the ledger could not be written or locked. Before the claim nothing ran; after it the use stays open |
+| 4 | `ledger_unwritable`: the ledger could not be written or locked. Before the claim nothing ran; after it the use stays open |
 | 7 | the use ended as `failed` |
 | 8 | `in_progress` |
 | 9 | `unknown` |
