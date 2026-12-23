@@ -26,13 +26,11 @@ cohort queries measure. Two more optional keys hold the operator's rules for age
 Without a matching row the answer is no. A malformed one of these two keys closes that key
 (``BoundaryRuleError``) and leaves every other field as it was.
 
-The dispatch door and the envelope, right before the start, give ``personal`` only to Claude and local models
-(``personal_refusal``). ``client`` follows in AO-1a, starts outside the envelope in AO-1b. Known limits: the text
-check finds a written path, not personal facts without one; what a worker reads is the sandbox's work.
-The analyzer may send restricted content (``client``, ``personal``) to Claude, codex and local models.
-It never goes to GLM, DeepSeek, kimi or any litellm/openrouter lane. A project listed in
-``provider_exceptions`` widens the allowed providers, but only for content whose most
-restrictive class comes from that project id alone.
+The dispatch door asks ``work_refusal`` (ADR-117). Claude and local models get everything. For any other provider, codex included,
+no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``provider_exceptions``); the rest needs a row in
+``provider_work_rules`` (``provider``, ``classes``, ``decision``) or ``VNX_CONTENT_CLASS_OWN=observe``. The envelope checks
+``personal`` only (``personal_refusal``); the rest is AO-1b. Known limits: a fact without a path, and what a worker reads (sandbox).
+The analyzer sends restricted content to Claude only, or to DeepSeek by an exception for the project id that alone gave the class.
 
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
 exception: callers decide what unconfigured means (the analyzer treats every session as
@@ -55,7 +53,7 @@ import sys
 import threading
 import unicodedata
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, Iterable, Iterator, List, Literal, Optional, Set, Tuple
 
@@ -97,6 +95,7 @@ SRC_NONE = "none"
 SRC_MARKER_UNREADABLE = "marker_unreadable"
 SRC_TEXT_PATH = "text_path"
 SRC_CANARY = "canary"
+SRC_PROJECT_ID = "project_id"
 
 # The only providers that may get personal content; every other string is an outside provider.
 PERSONAL_PROVIDERS: FrozenSet[str] = frozenset({"claude", "local-gemma"})
@@ -153,7 +152,8 @@ class Boundary:
     provider_class_rules_error: str = ""
     own_message_senders: Tuple[Path, ...] = ()
     own_message_senders_error: str = ""
-    # ``unusable``: the file is there, but a personal folder in it may be missing from this object.
+    provider_work_rules: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+    # ``unusable``: the file is there, but a root, a client id or a work rule in it may be missing here.
     file_state: Literal["good", "missing", "unusable"] = "good"
 
 
@@ -221,6 +221,15 @@ def _provider_class_row(row: object) -> Optional[ProviderClassRule]:
     if not _is_string_list(projects):
         return None
     return ProviderClassRule(provider, tuple(classes), tuple(projects))
+
+
+def _provider_work_row(row: object) -> Optional[Tuple[str, Tuple[str, ...]]]:
+    """(family, classes) of one row; None when the row is malformed."""
+    from provider_switch import CLAUDE, CODEX, SWITCHABLE_FAMILIES
+    if not _has_fields(row, {"provider", "classes", "decision"}) or not _is_string_list(row["classes"]):
+        return None
+    known = row["provider"] in (CLAUDE, CODEX, *SWITCHABLE_FAMILIES) and {OWN, FABRIC}.issuperset(row["classes"])
+    return (row["provider"], tuple(row["classes"])) if known else None
 
 
 def _own_sender_row(row: object) -> Optional[Path]:
@@ -301,7 +310,9 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
     armed_in = tuple(_real(p) for p in armed if isinstance(p, str) and p.strip()) \
         if isinstance(armed, list) else ()
     ids = data.get("client_project_ids")
-    personal = data.get("personal_roots", [])
+    work_rules, work_error = _rule_rows(data, "provider_work_rules", _provider_work_row)
+    usable = not work_error and all(data.get(key, []) == [] or _is_string_list(data[key])
+                                    for key in ("personal_roots", "client_roots", "client_project_ids"))
 
     return Boundary(
         configured=True,
@@ -317,7 +328,8 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         forbidden_slug_parts=_string_list(data, "forbidden_slug_parts"),
         cohort_projects=_string_list(data, "cohort_projects"),
         source_path=boundary_path,
-        file_state="good" if personal == [] or _is_string_list(personal) else "unusable",
+        file_state="good" if usable else "unusable",
+        provider_work_rules=work_rules,
         **_message_rule_fields(data),
     )
 
@@ -544,7 +556,7 @@ def _registry_ids(path: Path, registry_path: Optional[os.PathLike], *,
 
 
 def classify_path(path: Optional[os.PathLike], boundary: Boundary,
-                  registry_path: Optional[os.PathLike] = None) -> Origin:
+                  registry_path: Optional[os.PathLike] = None, *, quiet: bool = False) -> Origin:
     """Class of the place work comes from. Compares path components, never string prefixes.
 
     The personal and client roots are compared first: that reads no file and decides the class
@@ -552,7 +564,7 @@ def classify_path(path: Optional[os.PathLike], boundary: Boundary,
     only fills ``project_id``, and an unreadable marker leaves that ``None``. Outside the roots
     an unreadable marker gives ``unknown`` with source ``marker_unreadable``; the walk stops
     there, so the result is never ``fabric`` or ``own`` on the word of a parent directory.
-    Either way one WARNING names the directory.
+    Either way one WARNING names the directory, unless ``quiet``.
 
     The roots are compared folded. So is the registry, after its exact answer and only to find a
     client project: that answer keeps source ``registry``, so no provider exception applies to it.
@@ -571,11 +583,13 @@ def classify_path(path: Optional[os.PathLike], boundary: Boundary,
     found = _marker_id(resolved)
     marker = found.project_id
     if root is not None:
-        if found.unreadable_dir is not None:
+        if found.unreadable_dir is not None and not quiet:
             logger.warning("content_class: project marker in %s unreadable (%s); class stays %s "
                            "from the root, project id left empty",
                            found.unreadable_dir, found.reason, root[0])
         return Origin(root[0], marker, root[1])
+    if found.unreadable_dir is not None and quiet:
+        return Origin(UNKNOWN, None, SRC_MARKER_UNREADABLE)
     if found.unreadable_dir is not None:
         logger.warning("content_class: project marker in %s unreadable (%s); classified %s (%s), "
                        "no parent directory consulted",
@@ -701,6 +715,14 @@ def content_paths(dispatch_paths: Iterable) -> Iterator[Path]:
         yield root / (_parse_dispatch_path_entry(entry)[0] if isinstance(entry, str) else entry.path)
 
 
+def _text_origins(text: str, boundary: Boundary) -> Iterator[Origin]:
+    """What the text names as written, then folded: a root in another spelling is still that root."""
+    folded = replace(boundary, personal_roots=tuple(_folded(r) for r in boundary.personal_roots),
+                     client_roots=tuple(_folded(r) for r in boundary.client_roots))
+    folded_text = unicodedata.normalize("NFC", text.replace("~/", f"{_home()}/")).casefold()
+    yield from filter(None, (classify_text(text, boundary), classify_text(folded_text, folded)))
+
+
 def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Boundary) -> Optional[str]:
     """Where personal content is, or why undecidable, or None. Not ``classify_path`` (logs dirs). Keep both text passes."""
     global _unconfigured_notice_given
@@ -716,12 +738,17 @@ def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Bound
         return "boundary_file_unusable"
     if any(_under(_folded(_real(path)), _folded(root)) for path in paths for root in boundary.personal_roots):
         return SRC_PERSONAL_ROOT
-    folded = replace(boundary, personal_roots=tuple(_folded(r) for r in boundary.personal_roots))
-    folded_text = unicodedata.normalize("NFC", text.replace("~/", f"{_home()}/")).casefold()
-    for origin in (classify_text(text, boundary), classify_text(folded_text, folded)):
-        if origin is not None and origin.cls == PERSONAL:
-            return origin.source
-    return None
+    return next((o.source for o in _text_origins(text, boundary) if o.cls == PERSONAL), None)
+
+
+def _content_line(cls: str, provider: object, project_id: Optional[str], source: str, advice: str,
+                  label: str = "content_class_provider") -> str:
+    """One masked line without the text or the path; a fixed line when masking fails."""
+    try:
+        return secret_patterns.mask(f"{label}: class={cls} provider={provider or 'none'} "
+                                    f"project={project_id or 'unresolved'} source={source}: {advice}")
+    except Exception:  # vnx-silent-except: the fixed line still refuses or warns, without unmasked input
+        return f"{label}: the reason could not be masked and is left out"
 
 
 def personal_refusal(provider: str, *, text: Optional[str], paths: Iterable[os.PathLike] = (),
@@ -735,7 +762,86 @@ def personal_refusal(provider: str, *, text: Optional[str], paths: Iterable[os.P
         source = f"check_failed:{type(exc).__name__}"
     if source is None: return None
     cls = PERSONAL if source in (SRC_PERSONAL_ROOT, SRC_TEXT_PATH, SRC_CANARY) else UNKNOWN
-    return secret_patterns.mask(
-        f"content_class_provider: class={cls} provider={provider or 'none'} "
-        f"project={project_id or 'unresolved'} source={source}: "
-        "personal content goes only to Claude or a local model; use one of those")
+    return _content_line(cls, provider, project_id, source,
+                         "personal content goes only to Claude or a local model; use one of those")
+
+
+def _family(identifier: object) -> Optional[str]:
+    """The provider family; None for an identifier the map does not know and for ``auto``: both stay closed."""
+    import provider_switch
+    try:
+        family = provider_switch.family_of(identifier)
+    except provider_switch.UnknownProviderError:
+        return None
+    return None if family == provider_switch.UNRESOLVED else family
+
+
+def _work_origins(text: str, project_id: Optional[str], root: Optional[Path], paths: List[Path], boundary: Boundary) -> List[Origin]:
+    """Every signal: the id, the root, each path, the text. ``fabric`` only for an id in the registry."""
+    registry = Path.home() / ".vnx" / "projects.json"  # absent: no id is registered; one that cannot be read raises, which refuses
+    raw = registry.read_text(encoding="utf-8") if os.path.lexists(registry) else '{"projects": []}'
+    registered = {entry.get("project_id") for entry in json.loads(raw)["projects"]} - {None, ""}
+    by_id = Origin(FABRIC if project_id else UNKNOWN, project_id, SRC_PROJECT_ID)
+    if project_id in boundary.client_project_ids:
+        by_id = Origin(CLIENT, project_id, SRC_CLIENT_PROJECT_ID)
+    found = [by_id, *(classify_path(place, boundary, quiet=True) for place in (root, *paths)), *_text_origins(text, boundary)]
+    return [replace(o, cls=OWN) if o.cls == FABRIC and o.project_id not in registered else o for o in found]
+
+
+def _own_work_refused(project_id: Optional[str]) -> bool:
+    """False only when ``VNX_CONTENT_CLASS_OWN`` reads as exactly ``observe``."""
+    import config_registry
+    import config_runtime
+    strict = config_runtime.strict_resolver() if config_runtime.autowire() else None
+    if strict is None and getattr(config_runtime.wire_status(), "cause", None) == "resolver_failed":
+        return True
+    resolver, wired_project = strict or (None, None)
+    return config_registry.resolve_with_source("VNX_CONTENT_CLASS_OWN", project_id or wired_project, resolver,
+                                               use_default_resolver=False, strict_resolver=True)[0] != "observe"
+
+
+def _decide_work(provider: str, text: str, project_id: Optional[str], root: Optional[Path], paths: Iterable,
+                 boundary: Boundary, observed: Optional[Callable[[str, str], None]]) -> Optional[str]:
+    family = _family(provider)
+    if family == "tooling":  # calls no model
+        return None
+    from worker_permissions import _parse_dispatch_path_entry
+    named = [Path(_parse_dispatch_path_entry(e)[0] if isinstance(e, str) else e).expanduser() for e in paths]
+    if root is None and not all(path.is_absolute() for path in named):
+        raise ValueError("a relative path without a project root")
+    places = [Path(root or "/") / path for path in named]
+    judged = places if root is None else [root, *places]
+    refusal = personal_refusal(provider, text=text, paths=judged, boundary=boundary, project_id=project_id)
+    if refusal is not None or boundary.file_state == "missing":
+        return refusal
+    origins = _work_origins(text, project_id, root, places, boundary)
+    closed = origins if family is None else [o for o in origins if o.cls in DISPATCH_RESTRICTED and not any(
+        _family(name) == family and exception_applies(o, name, boundary)
+        for name in allowed_exception_providers(o.project_id, boundary))]
+    origin = most_restrictive_origin(*(closed or origins))
+    say = partial(_content_line, origin.cls, provider, project_id, origin.source)
+    if closed:
+        return say("closed for this provider; use Claude or a local model; for a review seat the operator chooses another reviewer")
+    if origin.cls == CLIENT or any(name == family and origin.cls in classes for name, classes in boundary.provider_work_rules):
+        return None
+    if _own_work_refused(project_id):
+        return say("no rule opens this for this provider; use Claude or a local model, or ask the operator for a rule")
+    logger.warning("%s", say("no rule for this provider; let through by VNX_CONTENT_CLASS_OWN=observe", "content_class_observed"))
+    if observed is not None:
+        observed(origin.cls, origin.source)
+    return None
+
+
+def work_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path],
+                 paths: Iterable = (), boundary: Optional[Boundary] = None,
+                 observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
+    """Why ``provider`` may not get this work (ADR-117), masked, or None. Never raises: what cannot be decided is refused.
+    ``observed`` gets class and source when ``observe`` lets work without a rule through."""
+    if isinstance(provider, str) and provider in PERSONAL_PROVIDERS:
+        return None
+    try:
+        return _decide_work(provider, text, project_id, project_root, paths,
+                            boundary if boundary is not None else load_boundary(), observed)
+    except Exception as exc:  # fail closed: a check that cannot decide refuses, whatever the setting
+        return _content_line(UNKNOWN, provider, project_id, f"check_failed:{type(exc).__name__}",
+                             "the content could not be checked; use Claude or a local model")
