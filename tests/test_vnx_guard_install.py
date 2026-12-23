@@ -738,10 +738,10 @@ def test_the_pip_cli_routes_guard_to_the_same_script(home):
          "import sys, pathlib; import vnx_cli.main as m; "
          f"root = pathlib.Path({str(REPO_ROOT)!r}).resolve(); "
          "assert root in pathlib.Path(m.__file__).resolve().parents, m.__file__; "
-         "sys.argv = ['vnx', 'guard', 'install', '--dry-run']; sys.exit(m.main())"],
+         "sys.argv = ['vnx', 'guard', 'install', '--bell', 'off', '--dry-run']; sys.exit(m.main())"],
         capture_output=True, text=True, env=env, cwd=REPO_ROOT, timeout=120)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "nothing was written" in proc.stdout
+    assert "nothing was written" in proc.stdout and "unchanged" in proc.stdout  # off adds no guard
 
 
 def test_guard_without_a_subcommand_prints_usage_and_fails(home):
@@ -749,3 +749,34 @@ def test_guard_without_a_subcommand_prints_usage_and_fails(home):
                           capture_output=True, text=True, env={**os.environ, "HOME": str(home)},
                           timeout=60)
     assert proc.returncode == 1 and "usage" in proc.stderr.lower()
+
+
+def _bell(home, bell, dry_run=False):
+    return gi.run_install(home=home, config_dirs=[], dry_run=dry_run, out=io.StringIO(), bell=bell)
+
+
+def test_the_bell_entries_have_the_shape_of_the_project_settings():
+    project = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
+    for event, group in gi.BELL.groups:
+        (own,) = [{**g, "hooks": [h]} for g in project[event] for h in g["hooks"] if gi.BELL_HOOK in h["command"]]
+        own["hooks"][0]["command"] = group["hooks"][0]["command"]
+        assert group == own, event
+
+
+def test_bell_on_twice_then_off_gives_back_every_byte(home):
+    mine = {**OPERATOR_SETTINGS["hooks"], "SessionEnd": [{"hooks": [{"type": "command", "command": "echo bye"}]}]}
+    paths = [_account(home, name, {**OPERATOR_SETTINGS, "hooks": mine}) / "settings.json" for name in (".claude", ".claude-b")]
+    (_account(home, ".claude-login", settings=None) / ".claude.json").write_text("{}", encoding="utf-8")
+    assert _bell(home, "off") == 0 and _files(home / ".claude-login") == [".claude.json"]
+    assert _bell(home, "on") == 1, "the hook file is not in current"
+    assert _install(home)[0] == 0
+    before = [p.read_bytes() for p in paths]
+    hook = _make_current(home) / gi.BELL_HOOK
+    hook.write_text("", encoding="utf-8")
+    assert _bell(home, "on", dry_run=True) == 0 and [p.read_bytes() for p in paths] == before
+    assert _bell(home, "on") == 0
+    installed = [p.read_bytes() for p in paths]
+    assert all(set(gi.entry_states(json.loads(b), gi.BELL).values()) == {gi.STATE_OK} for b in installed)
+    assert _bell(home, "on") == 0 and _install(home)[0] == 0 and [p.read_bytes() for p in paths] == installed
+    hook.unlink()
+    assert _bell(home, "off") == 0 and [p.read_bytes() for p in paths] == before
