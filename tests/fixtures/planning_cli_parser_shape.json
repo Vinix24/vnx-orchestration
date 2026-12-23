@@ -3157,6 +3157,21 @@
               },
               {
                 "choices": null,
+                "class": "_StoreTrueAction",
+                "const": true,
+                "default": false,
+                "dest": "report_only",
+                "help": "the dispatch could only write its report",
+                "metavar": null,
+                "nargs": 0,
+                "option_strings": [
+                  "--report-only"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "choices": null,
                 "class": "_StoreAction",
                 "const": null,
                 "default": "",

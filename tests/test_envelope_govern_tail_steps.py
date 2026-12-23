@@ -266,7 +266,8 @@ class TestInlinePhantomGuard:
         assert captured["base_sha"] is None
         assert captured["context"].role == "backend-developer"
         assert captured["context"].status == "success"
-        assert captured["context"].read_only is None
+        assert captured["context"].read_only is False
+        assert captured["context"].missing_report is None
 
     def test_token_sum_is_none_when_no_tokens_were_spent(
         self, spec, consumer_root, monkeypatch,
