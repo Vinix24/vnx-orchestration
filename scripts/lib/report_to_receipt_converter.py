@@ -2546,8 +2546,7 @@ def scan_and_convert(
     rejected_details, error_details, stuck = [], [], []
 
     for reports_dir in reports_dirs:
-        if not isinstance(reports_dir, Path):
-            reports_dir = Path(reports_dir)
+        reports_dir = Path(reports_dir)
         if not reports_dir.is_dir():
             continue
         for report_path in sorted(reports_dir.glob("*.md")):
