@@ -9,6 +9,8 @@ A message exists when its line is in `~/.vnx-data/_messages/messages.ndjson` (ap
 
 ## Commands
 
+`vnx msg` is the same command from `bin/vnx` and from the installed `vnx`.
+
 Run them in the directory of your role. `status`, `sweep` and `release --role` need no role and give the same result from
 any directory; the mode of a project (`vnx init`) does not limit `vnx msg`. Every command takes `--json`.
 
