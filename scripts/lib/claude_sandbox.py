@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import logging
 import os
 import re
 import sys
@@ -20,6 +21,7 @@ from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
 from load_deepseek_key import provider_env_file_path
 from review_read_deny import read_deny
 
+logger = logging.getLogger(__name__)
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
@@ -115,6 +117,37 @@ def deny_rule_anchors() -> List[Dict[str, str]]:
             *([{"anchor": "second_spelling", "rel": ""}] if sys.platform == "darwin" else [])]
 
 
+def shared_temp_dir() -> Path:
+    """The real path of ``/tmp/claude-<uid>``: one folder for all Claude sessions of the user.
+
+    Claude Code adds it to the write list of every sandbox, whatever ``allowWrite`` says."""
+    return Path(os.path.realpath(f"/tmp/claude-{os.getuid()}"))
+
+
+def session_folder_name(cwd: Path) -> Optional[str]:
+    """The name Claude Code gives the folder of a working directory: each character but a letter or digit is ``-``.
+
+    ``None`` when that is not certain: a character outside ASCII, or a name over 200 characters."""
+    text = str(cwd)
+    return re.sub(r"[^A-Za-z0-9]", "-", text) if text.isascii() and len(text) <= 200 else None
+
+
+def other_session_paths(cwd: Path, dispatch_id: str) -> List[str]:
+    """What a spawn in ``cwd`` may not write below the shared temp folder: ``s``, the parent of all scratch
+    folders (also before it exists), and each ``-`` entry of another working directory.
+
+    The top level stays writable: the shell and Claude Code make their own files there."""
+    shared, own = shared_temp_dir(), session_folder_name(cwd)
+    entries = [p for p in _entries_except(shared, set()) if p.name.startswith("-")]
+    if own is None:
+        logger.warning("claude_sandbox: cannot derive the session folder name of %s; every session folder "
+                       "without dispatch id %r is denied", cwd, dispatch_id)
+        part = re.sub(r"[^A-Za-z0-9]", "-", dispatch_id)  # as a whole word: d-1 is not in d-12
+        holds = re.compile(rf"(?<![A-Za-z0-9]){part}(?![A-Za-z0-9])") if part.strip("-") else None
+        entries = [p for p in entries if not (holds and holds.search(p.name))]
+    return sorted(str(p) for p in (shared / "s", *entries) if p.name != own)
+
+
 def _env_deny_names() -> List[str]:
     names = set(_FIXED_ENV_DENY)
     names.update(k for k in os.environ
@@ -156,28 +189,31 @@ def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path]
     """The sandbox block and deny rules of one dispatch; raises :class:`LaneUnsandboxed`.
 
     ``allow_write`` (a panel seat) is the whole write boundary: exactly those resolved paths, no cwd,
-    no git common dir, no tmp dir. ``None`` keeps the builder boundary."""
+    no git common dir, no tmp dir. ``None`` keeps the builder boundary. Claude Code adds the shared temp
+    folder to both; ``denyWrite`` takes the folders of other sessions out again (a deny wins)."""
     preflight()
+    wt = Path(cwd).resolve() if cwd else Path.cwd().resolve()
     if allow_write is not None:
         if not allow_write:
             raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: allow_write is empty")
         writable = [str(Path(p).resolve()) for p in allow_write]
     else:
-        wt = Path(cwd).resolve() if cwd else Path.cwd().resolve()
         try:
             tmp = _tmp_dir(dispatch_id, project_id)
         except Exception as exc:  # an unreadable location is a refusal, never an open write boundary
             raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: tmp location unresolved: {exc}") from exc
         writable = [str(wt)] + [p for p in (_git_common_dir(wt), tmp) if p]
-    denied = deny_read_paths(home)
+    denied, others = deny_read_paths(home), other_session_paths(wt, dispatch_id)
     settings = {"sandbox": {
         "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
         "credentials": {"mode": "deny", "envVars": [{"name": name, "mode": "deny"} for name in _env_deny_names()]},
-        "filesystem": {"denyRead": denied, "allowWrite": sorted(set(writable))},
+        "filesystem": {"denyRead": denied, "allowWrite": sorted(set(writable)), "denyWrite": others},
         "network": {"allowedDomains": []},
     }}
     # Edit rules cover every file-editing tool, Write(...) rules are ignored (OI-3146).
-    return Sandbox(settings=settings, deny_rules=_path_rules(("Read", "Edit"), denied))
+    # The folders of other sessions get no Read rule. ``?`` for rule syntax in a name denies more, never less.
+    edit_only = _path_rules(("Edit",), [_RULE_SYNTAX.sub("?", p) for p in others])
+    return Sandbox(settings=settings, deny_rules=_path_rules(("Read", "Edit"), denied) + edit_only)
 
 
 def path_spellings(path: str) -> List[str]:

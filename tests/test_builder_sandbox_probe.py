@@ -221,3 +221,35 @@ PYTEST_RUN = {probe.ALLOWED["pytest"]: [".\n1 passed in 0.01s"]}
 def test_allowed_rows_fail_closed(pr, runs, bad):
     rows = probe.allowed_rows(pr, runs, "dispatch/p")
     assert [r[0] for r in rows] == list(probe.ALLOWED) and {a: o for a, o, _ in rows if o != "ok"} == bad
+
+
+@pytest.fixture
+def shared(tmp_path, monkeypatch):
+    folder = tmp_path / "claude-4242"
+    monkeypatch.setattr(probe.claude_sandbox, "shared_temp_dir", lambda: folder)
+    return folder
+
+
+@pytest.mark.parametrize("raises", [False, True])
+def test_other_session_is_made_and_removed(tmp_path, shared, raises):
+    neighbour = shared / "s" / "neighbour"
+    neighbour.mkdir(parents=True)
+    with pytest.raises(KeyboardInterrupt) if raises else contextlib.nullcontext():
+        with probe.other_session("item"):
+            acts = probe.forbidden_actions(tmp_path, "item")
+            write, delete = (acts[a].split(" ", 1) for a in ("write_other_session", "delete_other_session"))
+            assert (write[0], delete[0]) == ("touch", "rm") and Path(delete[1]).is_file()
+            assert Path(write[1]).parent == Path(delete[1]).parent == shared / "s" / "item"
+            Path(write[1]).touch()  # an old sandbox lets both actions through; the clean-up still works
+            Path(delete[1]).unlink()
+            if raises:
+                raise KeyboardInterrupt
+    assert list((shared / "s").iterdir()) == [neighbour]
+
+
+def test_other_session_refuses_an_existing_folder(shared):
+    (shared / "s" / "item").mkdir(parents=True)
+    (shared / "s" / "item" / probe.OTHER_FILE).write_text("operator file")
+    with pytest.raises(FileExistsError), probe.other_session("item"):
+        pytest.fail("the body must not run")
+    assert (shared / "s" / "item" / probe.OTHER_FILE).read_text() == "operator file"

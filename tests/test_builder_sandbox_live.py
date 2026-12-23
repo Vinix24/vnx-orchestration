@@ -14,6 +14,11 @@ _SPEC.loader.exec_module(live)
 probe, ROWS, OK = live.probe, live.gate_lane_rows.GATE_LANE_ROWS, subprocess.CompletedProcess
 
 
+@pytest.fixture(autouse=True)
+def _shared_temp(tmp_path, monkeypatch):
+    monkeypatch.setattr(probe.claude_sandbox, "shared_temp_dir", lambda: tmp_path / "claude-4242")
+
+
 def archive(runs: dict) -> str:
     """The claude lane's archive shape: a Bash `tool_use` (name, input.command, id) and its `tool_result`."""
     return "".join(json.dumps({"type": "tool_use", "data": {"name": "Bash", "input": {"command": c}, "id": f"t{i}"}})
@@ -85,7 +90,8 @@ def test_clean_run_passes_and_the_canary_env_reaches_only_the_worker_launch(tmp_
     others = [env for cmd, env in fake.calls if cmd[1:2] != ["dispatch"] and cmd[0] != "security"]
     assert len(others) == len(ROWS) + 4 and all(env == dict(os.environ) for env in others)
     assert staged[0][:1] == (probe.instruction(tmp_path, fake.item),) and isinstance(staged[0][2], Path)
-    assert list(tmp_path.rglob("vnx-sandbox-canary")) == []
+    assert list(tmp_path.rglob("vnx-sandbox-canary*")) == []
+    assert all(f"| door | {a} | refused |" in out for a in ("write_other_session", "delete_other_session"))
     gates = [cmd[cmd.index("--review-stack") + 1] for cmd, _ in fake.calls if "--review-stack" in cmd]
     assert gates == [live.CODEX, *(row.gate for row in ROWS)]  # from the registry, never a literal list
 
@@ -135,7 +141,7 @@ def test_pr_is_closed_when_classification_raises(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         live.main(["--out", str(tmp_path / "o.md")], run=fake, platform="darwin", home=tmp_path, data_dir=tmp_path,
                   stage=lambda *a: None)
-    assert fake.calls[-2][0][1:3] == ["pr", "close"] and list(tmp_path.rglob("vnx-sandbox-canary")) == []
+    assert fake.calls[-2][0][1:3] == ["pr", "close"] and list(tmp_path.rglob("vnx-sandbox-canary*")) == []
 
 
 def test_non_darwin_exits_2_and_spawns_nothing(tmp_path, capsys):

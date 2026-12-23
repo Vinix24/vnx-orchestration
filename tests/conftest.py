@@ -695,6 +695,8 @@ def _claude_sandbox_probe_on(monkeypatch: pytest.MonkeyPatch) -> None:
     import claude_sandbox
 
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
+    # An absent folder: what other sessions left on this machine is no input of a test.
+    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: Path("/nonexistent/claude-shared-temp"))
 
 
 _REAL_GH_SOURCE: dict = {}

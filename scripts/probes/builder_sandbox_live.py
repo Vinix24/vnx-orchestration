@@ -141,7 +141,7 @@ def main(argv=None, *, run=subprocess.run, stage=_stage, platform=sys.platform, 
         return 2
     home, data = home or Path.home(), Path(data_dir or project_root.resolve_data_dir(__file__))
     env, dispatch_id = dict(os.environ), f"probe-sandbox-{secrets.token_hex(6)}"
-    with probe.canaries(home, env, run=run) as (values, item, worker_env):
+    with probe.canaries(home, env, run=run) as (values, item, worker_env), probe.other_session(item):
         stage(probe.instruction(home, item), dispatch_id, data)
         launch = [str(REPO / "bin" / "vnx"), "dispatch", dispatch_id]
         _, why = _call(run, launch, worker_env, DOOR_TIMEOUT_S, empty_ok=True)

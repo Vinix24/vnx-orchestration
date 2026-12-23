@@ -50,6 +50,16 @@ def test_allow_write_is_the_whole_write_boundary(tmp_path):
         claude_sandbox.build_sandbox(tmp_path, "d", allow_write=[])
 
 
+def test_a_panel_seat_gets_the_deny_write_of_a_builder(tmp_path, monkeypatch):
+    shared = tmp_path.resolve() / "shared"
+    (shared / "-work-other").mkdir(parents=True)
+    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: shared)
+    seat, builder = (claude_sandbox.build_sandbox(tmp_path, "d", project_id="p", **kw)
+                     for kw in ({"allow_write": [tmp_path]}, {}))
+    denied = [b.settings["sandbox"]["filesystem"]["denyWrite"] for b in (seat, builder)]
+    assert denied == [[str(shared / "-work-other"), str(shared / "s")]] * 2
+
+
 def _seat_argv(tmp_path):
     seen, real_popen = {}, subprocess.Popen
 
