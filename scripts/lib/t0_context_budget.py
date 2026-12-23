@@ -76,6 +76,7 @@ import hook_coverage
 WARN_KEY = "VNX_T0_ROTATE_WARN_TOKENS"
 FORCE_KEY = "VNX_T0_ROTATE_FORCE_TOKENS"
 HARD_KEY = "VNX_T0_ROTATE_HARD_TOKENS"
+EFFORT_KEY = "VNX_T0_ROTATE_EFFORT"
 
 LEVEL_OK = "ok"
 LEVEL_WARN = "warn"
@@ -350,6 +351,24 @@ def compact_window(th: Thresholds) -> int:
     return th.hard + COMPACT_MARGIN_TOKENS
 
 
+def effort(project_root: Optional[Path] = None) -> str:
+    """``--effort`` level for the successor T0. A value outside the allowed list, or a layer that
+    cannot be read, gives the registry default with one stderr line."""
+    entry = config_registry.CONFIG_REGISTRY[EFFORT_KEY]
+    notes: List[str] = []
+    causes: List[str] = []
+    with _registry_warnings_into(causes):
+        raw = _read_value(EFFORT_KEY, project_root, notes)
+    value = (raw or "").strip()
+    if value not in entry.allowed_values:
+        notes.append(f"value {raw!r} is not one of {'/'.join(entry.allowed_values)}")
+    if notes or causes:
+        sys.stderr.write(f"t0_context_budget: {EFFORT_KEY}: {'; '.join(dict.fromkeys(notes + causes))}; "
+                         f"{entry.default} used\n")
+        return entry.default
+    return value
+
+
 def level(tokens: Optional[int], th: Thresholds) -> str:
     """Rotation band for ``tokens``. Unmeasurable (None) is always ``ok``: never act on no data."""
     if tokens is None:
@@ -373,8 +392,11 @@ def main(argv: Optional[list] = None) -> int:
     if args == ["--compact-window"]:
         sys.stdout.write(f"{compact_window(thresholds(_cli_root()))}\n")
         return 0
+    if args == ["--effort"]:
+        sys.stdout.write(f"{effort(_cli_root())}\n")
+        return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
-        sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window\n")
+        sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window | --effort\n")
         return 2
     th = thresholds(_cli_root())
     result = measure(args[0])

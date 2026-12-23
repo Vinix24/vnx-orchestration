@@ -860,6 +860,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "in flight; the handoff carries that work over.",
         approval=True,
         subsystem="t0-context-rotation", status="ACTIVATE"),
+    "VNX_T0_ROTATE_EFFORT": _e(
+        "VNX_T0_ROTATE_EFFORT", "enum", "xhigh", "dispatch",
+        "Effort level (claude --effort) of the T0 that a context rotation starts. An unreadable or "
+        "unknown value gives xhigh with a warning.",
+        allowed_values=("low", "medium", "high", "xhigh", "max"),
+        subsystem="t0-context-rotation", status="ACTIVATE"),
     # FORCE last: vnx_cli/commands/subsystems.py picks the last-inserted flag per subsystem
     # for the ledger row, config_registry.canonical_flags() the marked one; both say FORCE.
     "VNX_T0_ROTATE_FORCE_TOKENS": _e(
