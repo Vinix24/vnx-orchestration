@@ -76,17 +76,21 @@ def _entries_except(directory: Path, keep: Set[Path], unlisted_ok: bool = False)
     return found
 
 
+def _names_list_paths(home: Path) -> Set[Path]:
+    """The private-names list, also when absent: its default place and the override, each as written and by its real path."""
+    override = os.environ.get("VNX_PRIVATE_NAMES_FILE")
+    named = {home / ".config" / "vnx" / "private-names.txt"}
+    if override:
+        named.add(Path(os.path.abspath(os.path.expanduser(override))))
+    return named | {Path(os.path.realpath(path)) for path in named}
+
+
 def _vnx_secret_paths(home: Path, unlisted_ok: bool = False) -> Set[str]:
     """The secret files of ``~/.config/vnx`` and the provider env file, each also symlink-resolved.
 
-    The directory itself stays open: ``scripts/ci/private_names.py`` reads its list there and on
-    Python 3.14+ reports a denied list as missing, which skips the scan with exit 0."""
+    The directory itself stays open: the commit check of a builder (``scripts/ci/private_names.py``) reads its list there."""
     config = home / ".config" / "vnx"
-    names = os.environ.get("VNX_PRIVATE_NAMES_FILE")
-    keep = {config / "private-names.txt"}
-    if names:
-        keep.add(Path(os.path.abspath(os.path.expanduser(names))))
-    keep |= {Path(os.path.realpath(k)) for k in keep}
+    keep = _names_list_paths(home)
     listed = {str(p) for entry in _entries_except(config, keep, unlisted_ok)
               for p in (entry, Path(os.path.realpath(entry))) if p not in keep}
     # Named too, so they are denied before they exist; these win over the names-list exception.
@@ -96,7 +100,9 @@ def _vnx_secret_paths(home: Path, unlisted_ok: bool = False) -> Set[str]:
 
 
 def deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -> List[str]:
-    """The private paths of a builder and of every review seat of an outside provider: the one list."""
+    """The private paths of a builder and of every review seat of an outside provider: the one list.
+
+    A seat is denied one thing more, see :func:`seat_deny_read_paths`."""
     home = Path(home) if home else Path.home()
     # Every Claude config location in the home directory (accounts via the glob). ~/.claude.json
     # is named so it is denied before it exists too (a first login during the run).
@@ -107,15 +113,24 @@ def deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -
     return sorted({str(p) for p in paths} | _vnx_secret_paths(home, unlisted_ok))
 
 
+def seat_deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -> List[str]:
+    """:func:`deny_read_paths` plus the one thing a builder needs and a seat does not: the private-names list.
+
+    A seat commits nothing, and what it reads goes to its provider."""
+    names = _names_list_paths(Path(home) if home else Path.home())
+    return sorted({*deny_read_paths(home, unlisted_ok=unlisted_ok), *map(str, names)})
+
+
 def deny_rule_anchors() -> List[Dict[str, str]]:
     """The paths of :func:`seat_deny_rules` as ``{anchor, rel}`` rules, equal on every HOME and boundary file.
 
     ``second_spelling`` (macOS only, as the rules) stands for all of them again, spelled the other way."""
-    rels = (*HOME_DENY_RELS, ".claude*", ".config/vnx/* except private-names.txt",
+    rels = (*HOME_DENY_RELS, ".claude*", ".config/vnx/*", ".config/vnx/private-names.txt",
             ".config/vnx/provider-usage.env")
     return [*({"anchor": "home", "rel": rel} for rel in rels),
             {"anchor": "restricted_roots", "rel": ""}, {"anchor": "project_files", "rel": ""},
             {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""},
+            {"anchor": "private_names_file", "rel": ""},
             {"anchor": "shared_temp", "rel": ""},
             *([{"anchor": "second_spelling", "rel": ""}] if sys.platform == "darwin" else [])]
 
@@ -227,9 +242,9 @@ def _path_rules(tools: Sequence[str], paths: Sequence[str]) -> List[str]:
 
 
 def seat_deny_rules(cwd: Path, project_id: Optional[str], home: Optional[Path] = None) -> List[str]:
-    """The deny rules of a seat without the sandbox (ADR-100 A3, A8) on its three read tools: the builder's path list,
+    """The deny rules of a seat without the sandbox (ADR-100 A3, A8) on its three read tools: the builder's path list, the names list,
     the shared temp folder, the restricted roots and the project files. ``?`` replaces rule syntax: that denies more, never less."""
-    listed = deny_read_paths(home)
+    listed = seat_deny_read_paths(home)
     private = private_deny(cwd, listed).seat_paths()  # a folder that holds the checkout: the entries beside the way to it
     paths = [*(path for path in listed if path in private), *private, *read_deny(cwd, project_id).seat_paths()]
     return _path_rules(SEAT_READ_TOOLS, list(dict.fromkeys(_RULE_SYNTAX.sub("?", path) for path in paths)))

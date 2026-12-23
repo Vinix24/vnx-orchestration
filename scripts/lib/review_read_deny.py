@@ -165,7 +165,7 @@ def shared_temp_folder() -> tuple[Path, ...]:
 
 
 def private_deny(cwd: Path, folders: Sequence[str]) -> ReadDeny:
-    """``folders`` (``claude_sandbox.deny_read_paths``) and the shared temp folder, for a seat in ``cwd``."""
+    """``folders`` (``claude_sandbox.seat_deny_read_paths``) and the shared temp folder, for a seat in ``cwd``."""
     here, shared = Path(os.path.realpath(cwd)), shared_temp_folder()
     checkout = _checkout(here)
     if any(_within(path, shared[0]) for path in (here, *checkout)):
@@ -178,7 +178,7 @@ def private_deny(cwd: Path, folders: Sequence[str]) -> ReadDeny:
 def codex_private_deny(cwd: Path) -> ReadDeny:
     """The same for codex, where a folder that cannot be listed is denied as a whole instead of a refusal."""
     import claude_sandbox  # noqa: PLC0415  it imports this module
-    return private_deny(cwd, claude_sandbox.deny_read_paths(unlisted_ok=True))
+    return private_deny(cwd, claude_sandbox.seat_deny_read_paths(unlisted_ok=True))
 
 
 def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
