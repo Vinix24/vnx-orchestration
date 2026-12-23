@@ -427,7 +427,7 @@ def require_restricted(cli_args: List[str]) -> None:
         raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}:restricted_missing: harness seat argv lacks {RESTRICTED_FLAG}")
 
 
-def harness_seat_args(cli_args: List[str]) -> Tuple[List[str], Optional[Any]]:
+def harness_seat_args(cli_args: List[str], cwd: Optional[Any], project_id: Optional[str]) -> Tuple[List[str], Optional[Any]]:
     """``(argv with the deny rules and ``--restricted``, None)``, or ``([], refused spawn result)``.
 
     ``--bare`` seats run without the Claude Code sandbox (ADR-100 A3), so every harness
@@ -436,7 +436,7 @@ def harness_seat_args(cli_args: List[str]) -> Tuple[List[str], Optional[Any]]:
     ``--restricted``, is a refusal the caller returns in place of ``spawn_claude``.
     """
     try:
-        rules = seat_deny_rules()
+        rules = seat_deny_rules(Path(cwd if cwd is not None else os.getcwd()), project_id)
         merged = _with_restricted(_with_seat_deny_rules(cli_args, rules), seat_boundary_template())
         require_seat_deny_rules(merged, rules)
         require_restricted(merged)

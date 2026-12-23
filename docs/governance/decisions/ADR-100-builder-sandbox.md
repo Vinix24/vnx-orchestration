@@ -153,3 +153,7 @@ A8 adds to A3. The DeepSeek review seat (`deepseek_gate`) is the only harness ro
 ## Amendment 2026-12-23 (A8.3: the root directory)
 
 The profile of A8.3 also allows reading the root directory itself (`(literal "/")`). On macOS 27 dyld opens `/` while it looks for the shared cache, and without this every process under the profile aborts before `main`. It shows the names directly under `/`; nothing below them becomes readable through this rule.
+
+## Amendment 2026-12-23 (A8.1: what the second layer covers)
+
+The second layer of A8.1 also covers the restricted roots of the operator's boundary file and the project files of its optional key `review_read_deny` (`{"<project id>": ["relative/path"]}`, from the git top level of the checkout). A checkout inside a client root stays readable: the entries beside the way to it are denied, as they are at the start. The codex profile denies the same project files. A malformed key, or a project that cannot be named while the key holds files, refuses the start. The digest gets one anchor for each of the two, without a value. Limit: a reviewer still sees such a file when it is part of the diff, and codex can still read it from the git objects of the checkout.
