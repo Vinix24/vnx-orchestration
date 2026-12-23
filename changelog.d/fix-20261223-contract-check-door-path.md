@@ -1,0 +1,1 @@
+- The contract check finds the instruction of a door dispatch (`<folder>/<id>/instruction.md`), matches the dispatch id exactly and reads the id alone from the `Dispatch-ID:` line (OI-3509).
