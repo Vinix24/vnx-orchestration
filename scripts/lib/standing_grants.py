@@ -15,17 +15,23 @@ import stat
 import sys
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+import agent_message_roles as roles
 import agent_messages as am
+import config_registry
+import config_store_db
 import operator_queue as oq
 import secret_patterns
+import standing_grant_scope as scope
 
 LEDGER, LOCK = "standing_grants.ndjson", "standing_grants.ndjson.lock"
 LOCK_WAIT_S, QUESTION_MAX = 10.0, 200
+TIMEOUT_MAX_S = 600
+ENABLED, DAYS = "VNX_STANDING_GRANTS_ENABLED", ("VNX_STANDING_GRANTS_DEFAULT_DAYS", "VNX_STANDING_GRANTS_MAX_DAYS")
 START_DOUBT_S = 60  # `ps` and the clock may differ this much on the start of one process
 SCHEMA, PROPOSAL_SCHEMA = "standing_grant/1", "standing_grant_proposal/1"
 PLAN_TASK, MEASUREMENT = "next_plan_task", "read_only_measurement"
@@ -147,7 +153,7 @@ _PROPOSAL: Dict[str, Check] = {
     "items": lambda v: isinstance(v, list) and bool(v), "expires_at": _is_ts, "max_uses": am._int(1)}
 _ITEM: Dict[str, Dict[str, Check]] = {
     PLAN_TASK: {"id": _is_id},
-    MEASUREMENT: {"id": _is_id, "times": am._int(1), "timeout_s": am._int(1, 600),
+    MEASUREMENT: {"id": _is_id, "times": am._int(1), "timeout_s": am._int(1, TIMEOUT_MAX_S),
                   "argv": lambda v: isinstance(v, list) and all(map(_any_text, v)) and bool(v) and v[0] != ""}}
 _HEADER: Dict[str, Check] = {"event": _some_text, "project_id": am._is_project, "schema": am._one(SCHEMA), "ts": _is_ts}
 _FIELDS: Dict[str, Dict[str, Check]] = {
@@ -456,6 +462,7 @@ def _transact(state_dir: Path, project_id: str, build: Callable[[Fold], Optional
 
 
 _GRANT_REF = am._rx(r"grant:[0-9a-f]{64}")
+_is_days = am._rx(r"[1-9][0-9]{0,8}")
 
 
 def _masked(text: Any) -> str:
@@ -466,11 +473,11 @@ def _masked(text: Any) -> str:
         return "the text could not be masked"
 
 
-def _inbox(state_dir: Path, project_id: str, point_id: str) -> List[Tuple[Dict[str, Any], datetime]]:
+def _inbox(state_dir: Path, project_id: str, value: str, name: str = "point_id") -> List[Tuple[Dict[str, Any], datetime]]:
     """The inbox lines of one point in file order, each with its time in UTC. Any doubt is ``ledger_unreadable``."""
     try:
         return [(line, oq.parse_ts(line["ts"]).astimezone(timezone.utc))
-                for line in oq.read_lines(project_id, state_dir=state_dir) if line.get("point_id") == point_id]
+                for line in oq.read_lines(project_id, state_dir=state_dir) if line.get(name) == value]
     except Exception as exc:  # its text can hold a path, so only the type goes on
         raise Refused("ledger_unreadable", f"inbox: {type(exc).__name__}") from None
 
@@ -499,6 +506,110 @@ def _granted_fields(fold: Fold, lines: List[Tuple[Dict[str, Any], datetime]], no
         raise Refused("expired")
     return {"proposal_sha256": proposal.proposal_sha256, "answered_at": answered.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "recorded_by": _masked(answer["vastgelegd_door"])}
+
+
+def _setting(key: str, project_id: str, state_dir: Path) -> Optional[str]:
+    """The approved project row, else the default; None when that cannot be read. No env, override or global layer:
+    a process sets those, so an agent could turn grants on (ADR-116, decision 9)."""
+    try:
+        value, source = config_registry.resolve_with_source(
+            key, project_id, config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True),
+            strict_resolver=True, layers=("project_config", "default"))
+        return None if source.endswith("_error") else value
+    except Exception:  # vnx-silent-except: None is off for the switch and config_invalid for a number
+        return None
+
+
+def enabled(project_id: str, state_dir: Path) -> bool:
+    """True only for the exact text ``1``; every doubt is False."""
+    return _setting(ENABLED, project_id, state_dir) == "1"
+
+
+def caller(cwd: Path) -> Tuple[str, str]:
+    """(role, session) when this session is the listener of the role of ``cwd``."""
+    try:
+        role = roles.role_for(cwd, roles.load_roles()).role
+        return role, roles.current_listener(am.read_fold(am.msg_dir()), role, roles.current_session()).session
+    except Exception:  # its text can hold a path or a role
+        raise Refused("role_unknown") from None
+
+
+def check_paths(root: Path, scope_ref: str, items: Sequence[Mapping[str, Any]]) -> None:
+    """The path check of decision 8, with the walk below folders."""
+    if (code := scope.path_refusal(root, scope_ref, items, timeout_s=TIMEOUT_MAX_S)) is not None:
+        raise InputRefused(code)
+
+
+def _whole_seconds(name: str, value: Any) -> datetime:
+    """The time in UTC without its fraction."""
+    try:
+        _refuse((value.utcoffset() is None, "no timezone"))
+        return value.astimezone(timezone.utc).replace(microsecond=0)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise InputRefused("input_invalid", f"{name} is not a time with a timezone") from None
+
+
+def _end(project_id: str, state_dir: Path, expires_at: Optional[datetime], now: datetime) -> str:
+    try:  # a number that is left out makes the unpacking a ValueError
+        standard, last = (now + timedelta(days=int(one)) for key in DAYS if _is_days(one := _setting(key, project_id, state_dir)))
+        _refuse((standard > last, "the default is above the limit"))
+    except (ValueError, OverflowError):
+        raise InputRefused("config_invalid", " or ".join(DAYS)) from None
+    end = standard if expires_at is None else _whole_seconds("expires_at", expires_at)
+    if not now < end <= last:
+        raise InputRefused("input_invalid", "expires_at is not after now, or too far ahead")
+    return end.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _refuse_secrets(*texts: Any) -> None:
+    try:
+        found = [name for text in texts for name in secret_patterns.find(text)]
+    except Exception:  # not text, or the check itself failed
+        raise InputRefused("input_invalid", "a text could not be checked for secrets") from None
+    if found:
+        raise InputRefused("secret_detected", found[0])
+
+
+def _scope_file(root: Path, scope_ref: str) -> Tuple[str, str]:
+    """The real path below ``root`` and the sha256 of a regular file; an absolute path or ``..`` is refused."""
+    try:
+        real = ((base := Path(root).resolve(strict=True)) / scope_ref).resolve(strict=True)
+        _refuse((os.path.isabs(scope_ref) or ".." in scope_ref.split("/"), "not a path below the root"))
+        with open(real, "rb", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as handle:
+            _refuse((not stat.S_ISREG(os.fstat(handle.fileno()).st_mode), "not a regular file"))
+            return real.relative_to(base).as_posix(), hashlib.sha256(handle.read()).hexdigest()
+    except (OSError, ValueError, RuntimeError):
+        raise InputRefused("input_invalid", "scope_ref is not a readable file inside the project") from None
+
+
+def propose(state_dir: Path, *, project_id: str, holder_role: str, action: str, scope_ref: str,
+            items: Sequence[Mapping[str, Any]], max_uses: int, expires_at: Optional[datetime], root: Path, cwd: Path,
+            now: datetime) -> Proposal:
+    """Write one ``proposed`` line; the same proposal is returned as it stands. It opens no point in the inbox."""
+    role, _ = caller(cwd)
+    if (code := scope.items_refusal(action, items)) is not None:
+        raise InputRefused(code)
+    now = _whole_seconds("now", now)
+    _refuse_secrets(project_id, holder_role, action, scope_ref, role,
+                    *(text for item in items for text in (item["id"], *item.get("argv", ()))))
+    end = _end(project_id, state_dir, expires_at, now)
+    check_paths(root, scope_ref, items)
+    real, digest = _scope_file(root, scope_ref)
+    _refuse_secrets(real)  # a link can lead to another name
+    body = json.loads(canonical({
+        "schema": PROPOSAL_SCHEMA, "project_id": project_id, "holder_role": holder_role, "action": action, "items": items,
+        "scope_ref": real, "scope_sha256": digest, "expires_at": end, "max_uses": max_uses}))
+    sha = proposal_sha256(body)
+    question(Proposal(**body, proposal_sha256=sha, proposed_by=role, ts=""))  # too long: refused before the write
+
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        if sha in fold.proposals:
+            return None
+        if _inbox(state_dir, project_id, f"grant:{sha}", "ref"):
+            raise InputRefused("point_exists")
+        return {"event": "proposed", "proposal": body, "proposal_sha256": sha, "proposed_by": role}
+
+    return _transact(state_dir, project_id, build, now=now)[0].proposals[sha]
 
 
 def accept(state_dir: Path, project_id: str, point_id: str, *, accepted_by: Optional[str], now: datetime) -> Grant:
