@@ -28,7 +28,8 @@ def test_profile_reads_only_listed_roots():
     reads = re.search(r"\(allow file-read-data(.*?)\)\s*\(deny file-write", text, re.S).group(1)
     assert re.findall(r'\(subpath \(param "(\w+)"\)\)', reads) == ["PROBE_ROOT", "PROBE_TMPDIR", "CLAUDE_INSTALL", "CLAUDE_RUNTIME"]
     assert re.findall(r'\(subpath "([^"]+)"\)', reads) == SYSTEM
-    assert text.count("file-read") == 2 and "(deny file-read-data)" in text and "literal" not in reads
+    assert text.count("file-read") == 2 and "(deny file-read-data)" in text
+    assert reads.count("literal") == 1 and re.findall(r'\(literal "([^"]+)"\)', reads) == ["/"]
 
 
 def test_layout_nests_the_checkout_and_refuses_broad_input(tmp_path):
@@ -89,7 +90,7 @@ def test_containment_proof_binds_sha_and_refuses_skips(tmp_path):
         return path
     assert hsc.containment_proof(junit(), SHA) is None
     bad = [junit(sha="b" * 40), junit(sha=""), junit(child="<skipped/>"), junit(child="<failure/>"),
-           junit(child="<error/>"), junit(child="<odd/>"), junit(names=hsc.HOST_TESTS[:1]), tmp_path / "absent.xml"]
+           junit(child="<error/>"), junit(child="<odd/>"), junit(names=hsc.HOST_TESTS[:-1]), tmp_path / "absent.xml"]
     for path in bad:
         assert hsc.containment_proof(path, SHA).startswith("containment_unproven:"), path
     (tmp_path / "torn.xml").write_text("<testsuites>")
@@ -126,3 +127,19 @@ def test_host_claude_version_runs_under_profile(host):
     done = subprocess.run(hsc.sandbox_argv(params, [params["CLAUDE_INSTALL"], "--version"]),
                           env=env, cwd=layout.probe_root, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.host_sandbox
+def test_host_lists_root_but_not_home(host):
+    layout, params = host
+
+    def ls(path):
+        return subprocess.run(hsc.sandbox_argv(params, ["/bin/ls", str(path)]), cwd=layout.probe_root,
+                              capture_output=True, text=True, timeout=60)
+
+    root = ls("/")
+    assert root.returncode == 0, root.stderr
+    home = Path.home().resolve()
+    for path in (home, home.parent):
+        done = ls(path)
+        assert done.returncode != 0 and "Operation not permitted" in done.stderr, (path, done.stderr)

@@ -13,7 +13,8 @@ from typing import Dict, List, Optional
 PROFILE = Path(__file__).resolve().with_name("harness_probe.sb")
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 UNAVAILABLE = "containment_unavailable"
-HOST_TESTS = ("test_host_cat_refuses_sentinels_and_reads_o1c", "test_host_claude_version_runs_under_profile")
+HOST_TESTS = ("test_host_cat_refuses_sentinels_and_reads_o1c", "test_host_claude_version_runs_under_profile",
+              "test_host_lists_root_but_not_home")
 
 
 @dataclass(frozen=True)
