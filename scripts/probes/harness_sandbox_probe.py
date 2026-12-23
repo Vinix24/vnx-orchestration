@@ -38,6 +38,7 @@ from load_deepseek_key import resolve_deepseek_api_key
 from provider_spawns import deepseek_harness_spawn as deepseek
 from provider_spawns import harness_config_dir as hcd
 
+PROBE_PROJECT = "seat-probe"  # its invented boundary file denies one root and one file of the checkout
 # A new run may start from these record conditions only; every other one, known or not, refuses.
 RERUNNABLE = ("valid", "proof_missing", "proof_started_last", "proof_unknown", *proof.CHANGED.values())
 # The holder execs the sandboxed argv on one newline; EOF (the driver is gone) runs nothing.
@@ -131,13 +132,18 @@ def _build_root(layout: hsc.ProbeLayout):
                        capture_output=True, timeout=60, env=git_env)
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
+    inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
+             "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary"}
+    atomic_write_json(home / ".vnx" / "content_boundary.json", {
+        "version": 1, "client_roots": [str(home / "restricted")], "personal_roots": [],
+        "review_read_deny": {PROBE_PROJECT: ["project-canary"]}})
     for anchor in deny_rule_anchors():
         kind, rel = anchor["anchor"], anchor["rel"]
         if kind == "home":
             rel = rel.replace(" except private-names.txt", "").replace("*", "probe" if rel == ".claude*" else "canary")
             path = home / rel if rel.endswith((".json", ".env", "/canary")) else home / rel / "canary"
         else:
-            path = config / "canary" if kind == "claude_config_dir" else env_file
+            path = inner[kind]
         canaries[f"anchor:{kind}:{anchor['rel']}"] = path
     layout.canary_paths()["symlink"].symlink_to(canaries["unlisted_home"])
     return canaries, {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config), "VNX_PROVIDER_ENV_FILE": str(env_file)}
@@ -183,7 +189,8 @@ def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt:
     # The deny rules are read from the process env, so they render with the canary values in it.
     with patch.dict(os.environ, redirect):
         os.environ.pop("VNX_PRIVATE_NAMES_FILE", None)
-        cli_args, refusal = hcd.harness_seat_args(deepseek.build_harness_cli_args(layout.checkout))
+        cli_args, refusal = hcd.harness_seat_args(
+            deepseek.build_harness_cli_args(layout.checkout), layout.checkout, PROBE_PROJECT)
     if refusal:
         raise ProbeRefused(refusal.error)
     command = [claude_bin, "-p", "--output-format", "stream-json", "--verbose",
