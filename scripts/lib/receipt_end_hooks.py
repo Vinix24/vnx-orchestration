@@ -1,125 +1,139 @@
-"""V-5: which completion hooks a booked report still owes its dispatch attempt.
+"""V-5: which dispatch attempts are owed a contract check, read forward from the ledger itself.
 
-A ``report_ingested`` is no outcome (ADR-045 decision 2): the contract check waits here for the end line of its
-attempt, the pattern adoption does not run for it yet. An unreadable state file is exit 1, never overwritten."""
+A ``report_ingested`` is no outcome (ADR-045 decision 2): its check waits for the end line of the attempt. One state file
+holds the byte position and what was found before it. An unreadable file is exit 1 and leaves the state as it was."""
 import json
+import subprocess
 import sys
 import time
+from functools import partial
+from hashlib import sha256
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from atomic_io import atomic_write_json, slot_lock  # noqa: E402
+from atomic_io import atomic_write_text, slot_lock  # noqa: E402
+from completion_reading import is_refusal  # noqa: E402
 from dispatch_lifecycle import ABANDON_GRACE_SECONDS, FALLBACK_DEADLINE_SECONDS, lifecycle_key  # noqa: E402
 from ledger_end_line import end_line, end_outcome, end_status  # noqa: E402
-from ndjson_io import TORN_TAIL_CLOSED, scan_ndjson_stream  # noqa: E402
+from ndjson_io import TORN_TAIL_CLOSED, scan_ndjson_lines  # noqa: E402
 from report_lifecycle_mode import _to_utc  # noqa: E402
 
-HOOKS = ("contract",)
-MAX_TRIES = 5  # scans that run the hooks of one attempt; counted before the run, so a crash counts too
+ANSWERS = [(0, "pass"), (0, "no_contract"), (1, "fail")]  # of verify_claims.py; a traceback exits 1 too
+TOP = {"pos": 0, "last": [0, sha256(b"").hexdigest()]}  # last: where the last line read starts, and its hash
+MAX_TRIES = 5  # counted before the run, so a crash counts too
 WAIT_LIMIT_SECONDS = FALLBACK_DEADLINE_SECONDS + ABANDON_GRACE_SECONDS  # then the sweep ends the attempt itself
-MARK_KEEP_SECONDS = 30 * 86400  # an older end line runs nothing, so a rescan cannot repeat a hook
+KEEP_SECONDS = 30 * 86400  # of a mark; an older end line runs nothing, so no rescan repeats a check
+_log = partial(print, sep="\x1f", flush=True)  # a level and a text, for log() of the processor
 
 
-def _load(path: Path) -> Dict[str, Dict[str, Any]]:
+def _load(path: Path) -> Dict[str, Any]:
     try:
-        return {key: dict(entry) for key, entry in json.loads(path.read_text(encoding="utf-8")).items()}
+        doc = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
+        return {"version": 1, **TOP, "since": None, "attempts": {}}
+    if doc["version"] != 1 or type(doc["pos"]) is not int or type(doc["since"]) is not int:
+        raise ValueError("the state file has an unknown version or shape")
+    return doc
 
 
-def note(path: Path, receipt: Dict[str, Any], terminal: str, report_path: str) -> None:
-    key = lifecycle_key(receipt)
-    if key is None or any(ord(c) < 32 for c in f"{key[0]}{key[1]}{terminal}{report_path}"):
-        raise ValueError("unusable project_id, dispatch_id, attempt, terminal or report path")
-    with slot_lock(path):
-        doc = _load(path)
-        if json.dumps(key) not in doc:
-            doc[json.dumps(key)] = {"terminal": terminal, "report_path": report_path, "noted_at": time.time(), "done": []}
-            atomic_write_json(path, doc)
+def _read_new(ledger: Path, start: str, doc: Dict[str, Any], now: float) -> None:
+    """Take every new whole line and move the position past it; a torn last line is not read yet."""
+    first, skip, cutoff = doc["since"] is None, 0.0, 0.0
+    with ledger.open("rb") as handle:
+        handle.seek(doc["last"][0])
+        if first:  # what was booked before this processor started is not repaired
+            doc["since"], skip = int(now), float(start or "inf")
+        elif sha256(handle.read(doc["pos"] - doc["last"][0])).hexdigest() != doc["last"][1]:
+            handle.seek(0)
+            doc.update(TOP)
+            cutoff = max(doc["since"], now - KEEP_SECONDS)  # older lines are from before the first run or the marks
+            _log("INFO", "Contract checks: the ledger was compacted or replaced, read again")
+        for raw in handle:
+            if not raw.endswith(b"\n"):
+                break
+            old = doc["pos"] < skip
+            doc.update(pos=doc["pos"] + len(raw), last=[doc["pos"], sha256(raw).hexdigest()])
+            for _, line, record, error, _ in () if old else scan_ndjson_lines(raw):
+                if isinstance(record, dict):
+                    _take(doc["attempts"], record, cutoff, now)
+                elif not line.endswith(TORN_TAIL_CLOSED):  # may be an end line: unreadable is not "nothing there"
+                    raise ValueError(f"the ledger line up to byte {doc['pos']} is corrupt: {error or 'no object'}")
+    if first:
+        _log("INFO", f"Contract checks start at byte {int(min(skip, doc['pos']))} of the ledger")
 
 
-def mark(path: Path, key: str, hook: str, result: str) -> None:
-    """Only the result ``done`` finishes a hook; any other is an error, printed (for a WARN) once."""
-    with slot_lock(path):
-        doc = _load(path)
-        entry, error, errors = doc[key], f"{hook}: {result or 'no result'}", doc[key].get("errors", [])
-        if result == "done":
-            entry.update(done=sorted({*entry["done"], hook}), done_at=time.time())
-        else:
-            entry["errors"] = [e for e in errors if e != error] + [error]  # the last error is last
-        atomic_write_json(path, doc)
-    if result != "done" and error not in errors:
-        print(f"Completion hook failed for dispatch={json.loads(key)[1]}: {error}")
+def _take(attempts: Dict[str, Any], record: Dict[str, Any], cutoff: float, now: float) -> None:
+    reported = (record.get("event_type") or record.get("event")) == "report_ingested"
+    key, written = lifecycle_key({"attempt": 1, **record}), _to_utc(record.get("timestamp"))
+    if key is None or not f"{key[0]}{key[1]}".isprintable():
+        return _log("WARN", f"Contract check impossible, unusable ids: {record.get('dispatch_id')!r}") if reported else None
+    ends = not is_refusal(record) and end_line([record], *key) is not None
+    if not (reported or ends) or (written is not None and written.timestamp() < cutoff):
+        return
+    entry = attempts.setdefault(json.dumps(key), {"at": now})
+    if reported and "closed" not in entry:
+        entry.setdefault("reported", now)
+    elif "closed" not in entry:  # of two end lines the ledger's own rule picks one
+        last = end_line([entry.get("end"), record], *key) or record  # type: ignore[list-item]
+        entry["end"] = {k: last.get(k) for k in ("dispatch_id", "attempt", "event_type", "event", "status", "end_state", "timestamp")}
 
 
-def _ledger_lines(ledger: Path, ids: List[str]) -> Tuple[Dict[str, list], Dict[str, str]]:
-    """Per dispatch id its records, and why its part of the ledger cannot be read."""
-    records: Dict[str, list] = {did: [] for did in ids}
-    errors: Dict[str, str] = {}
+def _decide(entry: Dict[str, Any], now: float) -> Tuple[str, str]:
+    """``run``, ``wait``, or the log level to close the attempt with, and the reason."""
+    end = entry.get("end")
+    if end is None:
+        late = now - entry["reported"] > WAIT_LIMIT_SECONDS
+        return ("WARN", f"no end line after {WAIT_LIMIT_SECONDS}s") if late else ("wait", "")
+    if end_outcome(end) != "success":
+        return "INFO" if end_status(end) else "WARN", f"the attempt ended as {end['end_state']!r}"
+    ended = _to_utc(end["timestamp"])
+    if ended is None or now - ended.timestamp() > KEEP_SECONDS:
+        return "WARN", f"the end line is too old or has no time ({end['timestamp']!r})"
+    return ("run", "") if entry.get("tries", 0) < MAX_TRIES else ("WARN", f"it failed {MAX_TRIES} times: {entry.get('errors')}")
+
+
+def _check(script: str, dispatch_id: str, entry: Dict[str, Any]) -> None:
+    """Only an answer closes the attempt; an error stays with the entry and is logged once."""
+    run = subprocess.run([sys.executable, script, "--dispatch-id", dispatch_id, "--store"], capture_output=True)
     try:
-        with ledger.open("rb") as handle:
-            wanted = (raw for raw in handle if any(did.encode() in raw for did in ids))
-            for _, raw, record, error, torn in scan_ndjson_stream(wanted):  # type: ignore[arg-type]
-                for did in (did for did in ids if did.encode() in raw):
-                    if isinstance(record, dict):
-                        records[did].append(record)
-                    elif not torn and not raw.endswith(TORN_TAIL_CLOSED):
-                        errors[did] = f"a line of this dispatch is corrupt: {error or 'no object'}"
-    except OSError as exc:  # a missing ledger too: the report was booked in it
-        errors = dict.fromkeys(ids, f"cannot read the ledger: {exc}")
-    return records, errors
+        verdict = json.loads(run.stdout)["verdict"]
+    except (ValueError, KeyError, TypeError):
+        verdict = None
+    error, errors = f"exit code {run.returncode}, verdict {verdict!r}", entry.setdefault("errors", [])
+    if (run.returncode, verdict) in ANSWERS:
+        entry.clear()
+        entry.update(at=time.time(), closed="done")
+        _log("WARN" if run.returncode else "INFO", f"CONTRACT RESULT: dispatch={dispatch_id} verdict={verdict}")
+    elif error not in errors:
+        errors.append(error)
+        _log("WARN", f"Contract check failed for dispatch={dispatch_id}: {error}")
 
 
-def _decide(key: tuple, entry: Dict[str, Any], records: list) -> Tuple[str, str]:
-    """``run``, ``wait``, or the log level to drop the entry with, and the reason."""
-    end = end_line(records, *key)
-    if end is not None and end_outcome(end) != "success":
-        return "INFO" if end_status(end) else "WARN", f"the attempt ended as {end.get('end_state')!r}"
-    if end is not None and any(r.get("event_type") == "report_ingested" and lifecycle_key(r) == key for r in records):
-        ended = _to_utc(end.get("timestamp"))
-        if ended is not None and time.time() - ended.timestamp() <= MARK_KEEP_SECONDS:
-            return "run", ""
-        return "WARN", f"the end line is too old or has no time ({end.get('timestamp')!r})"
-    if time.time() - entry["noted_at"] > WAIT_LIMIT_SECONDS:
-        return "WARN", f"no {'end' if end is None else 'report'} line after {WAIT_LIMIT_SECONDS}s"
-    return "wait", ""
-
-
-def due(path: Path) -> List[Tuple[str, ...]]:
-    out: List[Tuple[str, ...]] = []
+def settle(path: Path, script: str, start: str) -> None:
+    path.parent.stat()  # a missing state folder is an error; the lock would create it
     with slot_lock(path):
-        before = _load(path)
-        doc = {k: dict(e) for k, e in before.items()
-               if len(e["done"]) < len(HOOKS) or time.time() - e["done_at"] <= MARK_KEEP_SECONDS}
-        keys = {k: tuple(json.loads(k)) for k, e in doc.items() if len(e["done"]) < len(HOOKS)}
-        ids = sorted({key[1] for key in keys.values()})
-        records, errors = _ledger_lines(path.parent / "t0_receipts.ndjson", ids) if ids else ({}, {})
-        for text, key in keys.items():
-            entry, name = doc[text], f"for dispatch={key[1]} attempt={key[2]}"
-            held, error = entry.pop("held", None), errors.get(key[1])
-            if error:  # ADR-063: unreadable is not "no end line"; warn once per reason
-                entry["held"] = error
-                out += [("LOG", "WARN", f"Completion hooks held {name}: {error}")] if held != error else []
-                continue
-            verdict, reason = _decide(key, entry, records[key[1]])
-            todo, tries = [hook for hook in HOOKS if hook not in entry["done"]], entry.get("tries", 0)
-            if verdict == "run" and tries >= MAX_TRIES:
-                verdict, reason = "WARN", f"{todo} failed {tries} times, last: {entry.get('errors', ['no result'])[-1]}"
+        now, doc, owed = time.time(), _load(path), []
+        before = json.dumps(doc)
+        _read_new(path.parent / "t0_receipts.ndjson", start, doc, now)
+        doc["attempts"] = {k: e for k, e in doc["attempts"].items() if "reported" in e or now - e["at"] <= KEEP_SECONDS}
+        for text, entry in [item for item in doc["attempts"].items() if "reported" in item[1]]:  # else a mark or a lone end
+            (verdict, reason), (_, dispatch_id, attempt) = _decide(entry, now), json.loads(text)
             if verdict == "run":
-                entry["tries"] = tries + 1
-                out += [("RUN", text, hook, key[1], str(key[2]), entry["terminal"], entry["report_path"]) for hook in todo]
+                entry["tries"] = entry.get("tries", 0) + 1
+                owed.append((dispatch_id, entry))
             elif verdict != "wait":
-                del doc[text]
-                out.append(("LOG", verdict, f"Completion hooks dropped {name}: {reason}"))
-        if out or doc != before:  # also before a run: a file that takes no mark runs no hook
-            atomic_write_json(path, doc)
-    return out
+                doc["attempts"][text] = {"at": now, "closed": reason}
+                _log(verdict, f"Contract check dropped for dispatch={dispatch_id} attempt={attempt}: {reason}")
+        if json.dumps(doc) != before:  # before any run: a state that cannot be written runs nothing
+            atomic_write_text(path, json.dumps(doc))
+        for dispatch_id, entry in owed:  # a crash here repeats the check, which only stores one more result file
+            _check(script, dispatch_id, entry)
+            atomic_write_text(path, json.dumps(doc))
 
 
 if __name__ == "__main__":
-    state_file, command, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
-    if command != "due":
-        mark(state_file, *args) if command == "mark" else note(state_file, json.load(sys.stdin), *args)
-    else:
-        print("\n".join("\x1f".join(" ".join(field.splitlines()) for field in row) for row in due(state_file)))
+    try:
+        settle(Path(sys.argv[1]), *sys.argv[2:])
+    except OSError as exc:  # without the random name of a temporary file: the shell warns once per reason
+        sys.exit(f"{'ledger' if str(exc.filename).endswith('.ndjson') else 'state file'}: {exc.strerror}")
