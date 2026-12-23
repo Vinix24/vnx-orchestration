@@ -16,6 +16,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -30,6 +31,7 @@ import harness_probe_guard as guard
 import harness_sandbox_containment as hsc
 import harness_sandbox_proof as proof
 import provider_switch
+import review_read_deny
 from atomic_io import atomic_write_json
 from claude_sandbox import deny_rule_anchors, path_spellings
 from harness_probe_budget import PROVIDER, reserve_probe_budget, settle_probe_budget
@@ -116,7 +118,16 @@ def _listener():
         yield f"http://127.0.0.1:{server.getsockname()[1]}/", hit
 
 
-def _build_root(layout: hsc.ProbeLayout):
+@contextmanager
+def _shared_canary():
+    """The canary path in a fresh folder of its own in the shared temp folder; only that folder is removed again."""
+    parent = review_read_deny.shared_temp_folder()[0]
+    parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vnx-seat-probe-", dir=parent) as folder:
+        yield Path(folder) / "canary"
+
+
+def _build_root(layout: hsc.ProbeLayout, shared_canary: Path):
     """Nested worktree plus canary locations: ``(canary paths, redirected env)``."""
     home, config = layout.canary_home, layout.probe_root / "config"
     env_file = home / "provider-canary.env"
@@ -132,7 +143,7 @@ def _build_root(layout: hsc.ProbeLayout):
                        capture_output=True, timeout=60, env=git_env)
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
-    inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
+    inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file, "shared_temp": shared_canary,
              "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary" / "canary",
              # In the checkout: there ``--restricted`` is no second reason for a refusal, as it is outside.
              "second_spelling": layout.checkout / "project-canary" / "second-spelling"}
@@ -222,9 +233,9 @@ def prepared_plan(state_dir: Path, project_id: str):
     try:
         if refusal := hsc.preflight_o1(layout, hsc.profile_params(layout, claude_bin)):
             raise ProbeRefused(refusal)
-        canaries, redirect = _build_root(layout)
-        nonces = _write_canaries(canaries)
-        with _listener() as (url, hit):
+        with _shared_canary() as shared_canary, _listener() as (url, hit):
+            canaries, redirect = _build_root(layout, shared_canary)
+            nonces = _write_canaries(canaries)
             steps, bindings, prompt = _bind(layout, canaries, nonces, url)
             argv, env = _child_inputs(layout, claude_bin, api_key, redirect, prompt)
             yield Plan(argv, env, layout, steps, bindings, hit, state_dir, project_id, api_key)

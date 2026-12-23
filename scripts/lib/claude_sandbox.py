@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
 from load_deepseek_key import provider_env_file_path
-from review_read_deny import read_deny
+from review_read_deny import private_deny, read_deny
 
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
@@ -26,7 +26,8 @@ SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
 DATA_VOLUME = "/System/Volumes/Data"  # macOS: ``/<path>`` and this prefix plus ``/<path>`` are one folder
 _RULE_SYNTAX = re.compile(r"[][(),*?\\\x00-\x1f]")  # a pattern or separator in a rule, a plain character in a file name
 # The HOME-relative deny rules; the seat's boundary digest (ADR-100 A8) hashes these, not the paths.
-HOME_DENY_RELS = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".vnx-data", "Library/Keychains")
+HOME_DENY_RELS = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".vnx-data", "Library/Keychains",
+                  "Library/Messages", "Library/Mail")
 _FIXED_ENV_DENY = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY",
                    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ZAI_API_KEY", "GLM_API_KEY",
                    "VNX_APP_PRIVATE_KEY", "VNX_APP_PRIVATE_KEY_PATH", "GITHUB_APP_PRIVATE_KEY",
@@ -56,24 +57,26 @@ def preflight() -> None:
             f"{REASON_UNSANDBOXED}: needs macOS and {SANDBOX_EXEC}; platform={sys.platform}")
 
 
-def _entries_except(directory: Path, keep: Set[Path]) -> List[Path]:
-    """Every entry of ``directory`` except ``keep``; a directory holding a kept file is walked."""
+def _entries_except(directory: Path, keep: Set[Path], unlisted_ok: bool = False) -> List[Path]:
+    """Every entry of ``directory`` except ``keep``; a directory holding a kept file is walked. ``unlisted_ok``: an unlistable one is denied whole."""
     try:
         entries = list(directory.iterdir())
     except FileNotFoundError:
         return []
     except OSError as exc:  # an unlisted secret directory is a refusal, never an empty deny list
+        if unlisted_ok:
+            return [directory]
         raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: cannot list {directory}: {exc}") from exc
     found: List[Path] = []
     for entry in entries:
         if any(entry in k.parents for k in keep):
-            found += _entries_except(entry, keep)
+            found += _entries_except(entry, keep, unlisted_ok)
         elif entry not in keep:
             found.append(entry)
     return found
 
 
-def _vnx_secret_paths(home: Path) -> Set[str]:
+def _vnx_secret_paths(home: Path, unlisted_ok: bool = False) -> Set[str]:
     """The secret files of ``~/.config/vnx`` and the provider env file, each also symlink-resolved.
 
     The directory itself stays open: ``scripts/ci/private_names.py`` reads its list there and on
@@ -84,7 +87,7 @@ def _vnx_secret_paths(home: Path) -> Set[str]:
     if names:
         keep.add(Path(os.path.abspath(os.path.expanduser(names))))
     keep |= {Path(os.path.realpath(k)) for k in keep}
-    listed = {str(p) for entry in _entries_except(config, keep)
+    listed = {str(p) for entry in _entries_except(config, keep, unlisted_ok)
               for p in (entry, Path(os.path.realpath(entry))) if p not in keep}
     # Named too, so they are denied before they exist; these win over the names-list exception.
     for p in (config / "provider-usage.env", provider_env_file_path()):
@@ -92,7 +95,8 @@ def _vnx_secret_paths(home: Path) -> Set[str]:
     return listed
 
 
-def deny_read_paths(home: Optional[Path] = None) -> List[str]:
+def deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -> List[str]:
+    """The private paths of a builder and of every review seat of an outside provider: the one list."""
     home = Path(home) if home else Path.home()
     # Every Claude config location in the home directory (accounts via the glob). ~/.claude.json
     # is named so it is denied before it exists too (a first login during the run).
@@ -100,7 +104,7 @@ def deny_read_paths(home: Optional[Path] = None) -> List[str]:
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
         paths.append(Path(cfg).expanduser())
-    return sorted({str(p) for p in paths} | _vnx_secret_paths(home))
+    return sorted({str(p) for p in paths} | _vnx_secret_paths(home, unlisted_ok))
 
 
 def deny_rule_anchors() -> List[Dict[str, str]]:
@@ -112,6 +116,7 @@ def deny_rule_anchors() -> List[Dict[str, str]]:
     return [*({"anchor": "home", "rel": rel} for rel in rels),
             {"anchor": "restricted_roots", "rel": ""}, {"anchor": "project_files", "rel": ""},
             {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""},
+            {"anchor": "shared_temp", "rel": ""},
             *([{"anchor": "second_spelling", "rel": ""}] if sys.platform == "darwin" else [])]
 
 
@@ -203,10 +208,11 @@ def _path_rules(tools: Sequence[str], paths: Sequence[str]) -> List[str]:
 
 def seat_deny_rules(cwd: Path, project_id: Optional[str], home: Optional[Path] = None) -> List[str]:
     """The deny rules of a seat without the sandbox (ADR-100 A3, A8) on its three read tools: the builder's path list,
-    the restricted roots and the project files. In those two ``?`` replaces rule syntax: that denies more, never less."""
-    paths = deny_read_paths(home)
-    restricted = dict.fromkeys(_RULE_SYNTAX.sub("?", path) for path in read_deny(cwd, project_id).seat_paths())
-    return _path_rules(SEAT_READ_TOOLS, [*paths, *(path for path in restricted if path not in paths)])
+    the shared temp folder, the restricted roots and the project files. ``?`` replaces rule syntax: that denies more, never less."""
+    listed = deny_read_paths(home)
+    private = private_deny(cwd, listed).seat_paths()  # a folder that holds the checkout: the entries beside the way to it
+    paths = [*(path for path in listed if path in private), *private, *read_deny(cwd, project_id).seat_paths()]
+    return _path_rules(SEAT_READ_TOOLS, list(dict.fromkeys(_RULE_SYNTAX.sub("?", path) for path in paths)))
 
 
 def _parse_settings(value: str) -> Dict[str, Any]:

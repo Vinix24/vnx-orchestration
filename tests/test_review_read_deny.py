@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import functools
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "scripts" / "lib")]
 
+import claude_sandbox
 import codex_review_argv as cra
 import codex_wrapper
 import gate_runner
@@ -26,6 +28,7 @@ from content_boundary_pin import pin_boundary
 from gate_recorder import EXECUTION_FAILURE_REASONS
 from provider_spawns import codex_spawn
 
+SHARED_TEMP_FOLDER = rrd.shared_temp_folder  # conftest pins an invented one per test
 READ_ONLY = ["exec", "--json", "--sandbox", "read-only"]
 MODEL = ["--model", "gpt-test"]
 
@@ -34,7 +37,7 @@ MODEL = ["--model", "gpt-test"]
 def world(tmp_path, monkeypatch):
     """Client and personal root, checkouts in and out of them, and a ``codex`` that logs its argv."""
     base = tmp_path.resolve()
-    for name in ("Clïents/a/sub", "Clïents/plain", "Personal/p", "out/.aws", "bin"):
+    for name in ("Clïents/a/sub", "Clïents/plain", "Personal/p", "out/.aws", "bin", "user"):
         (base / name).mkdir(parents=True)
     (base / "link").symlink_to(base / "Personal/p")
     for repo in ("Clïents/a", "Personal/p", "out"):
@@ -48,6 +51,10 @@ def world(tmp_path, monkeypatch):
                      'if sys.argv[1] == "sandbox": exec(os.environ.get("FAKE_CHECK", "sys.exit(42)"))\n')
     codex.chmod(0o755)
     monkeypatch.setenv("PATH", f"{base / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(base / "user"))
+    monkeypatch.setenv("VNX_PROVIDER_ENV_FILE", str(base / "user/provider.env"))
+    for name in ("CLAUDE_CONFIG_DIR", "VNX_PRIVATE_NAMES_FILE"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(base / "out")
     pin_boundary(monkeypatch, base / "boundary.json")
     return base
@@ -60,6 +67,11 @@ def bound(world, text=None, **changes):
 
 def profile_argv(world, cwd="out", scratch=None):
     return ["codex", "exec", "--json", *cra._profile_args(rrd.read_deny(world / cwd), world / cwd, scratch)]
+
+
+def private_rows():  # the deny rows every profile has next to those of the boundary file
+    deny = rrd.codex_private_deny(Path.cwd())
+    return {str(path): "deny" for path in (*deny.denied, *deny.written)}
 
 
 def refuses(call, *args, kind="[^/]+"):  # so no message holds a path
@@ -129,7 +141,7 @@ def test_profile_table_is_exact_and_goes_into_the_check(world):
     for scratch, writes in ((None, {}), (world / "bin", {**writable, **closed})):
         argv = profile_argv(world, scratch=scratch)
         assert argv[4] == 'default_permissions="vnx-review"' and tomllib.loads(argv[6])[
-            "permissions"]["vnx-review"]["filesystem"] == {":root": "read", **denied, **writes}
+            "permissions"]["vnx-review"]["filesystem"] == {":root": "read", **denied, **private_rows(), **writes}
         assert argv[-1] == "permissions.vnx-review.network={enabled=false}" and "--sandbox" not in argv
         cra.require_read_deny(argv, world / "out")
         assert json.loads((world / "log").read_text().splitlines()[-1])[:8] == ["sandbox", *argv[3:], "--"]
@@ -227,7 +239,7 @@ def test_roots_replace_the_sandbox_flag_in_every_start(world):
         table = tomllib.loads(raw)["permissions"]["vnx-review"]["filesystem"]
         assert table[":root"] == "read"
         assert {p for p, a in table.items() if a == "deny"} == {
-            str(world / "Clïents"), str(odd), str(world / "Personal")}
+            str(world / "Clïents"), str(odd), str(world / "Personal"), *private_rows()}
         writable = [p for p, a in table.items() if a == "write"]
         if index < 6:
             assert writable == []
@@ -258,7 +270,7 @@ def test_policy_record_names_no_root(world):
     for scratch, mode in ((None, "read-only"), (world / "bin", "workspace-write")):
         cmd = cra.codex_review_argv_prefix(scratch, cwd=world / "out")
         record = codex_spawn._codex_policy_record(cmd, None, "a" * 8, "d-1", "T1")
-        assert (record["layer0"]["sandbox"], record["layer0"]["denied_roots"]) == (mode, 2)
+        assert (record["layer0"]["sandbox"], record["layer0"]["denied_roots"]) == (mode, 2 + len(private_rows()))
         assert "Personal" not in json.dumps(record)
 
 
@@ -287,27 +299,97 @@ def test_no_other_place_builds_a_codex_argv():
     assert len(users) == 5 and all("closed_review_argv(" in p.read_text() for p in users)
 
 
+def test_the_profile_denies_the_shared_list_and_the_shared_temp_folder(world):
+    bound(world)
+    (world / "real").mkdir()
+    (world / "user/.claude-other").symlink_to(world / "real")
+    rows = cra.review_profile(profile_argv(world, scratch=world / "bin"))
+    names = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".claude-other", ".vnx-data", "Library/Keychains",
+             "Library/Messages", "Library/Mail", ".config/vnx/provider-usage.env", "provider.env")
+    expected = {*(str(world / "user" / name) for name in names), str(world / "real"), str(rrd.shared_temp_folder()[0])}
+    assert set(claude_sandbox.deny_read_paths()) < expected == set(private_rows())
+    assert {rows[path] for path in expected} == {"deny"}
+
+
+def test_the_shared_temp_folder_in_both_spellings():
+    name = f"/tmp/claude-{os.getuid()}"
+    assert set(map(str, SHARED_TEMP_FOLDER())) == {name, os.path.realpath(name)}
+
+
+def test_a_checkout_and_a_scratch_below_a_private_folder_keep_their_rows(world):
+    bound(world)
+    data = world / "user/.vnx-data"
+    for path in (data / "p/scratch", data / "repo", data / "plain"):
+        path.mkdir(parents=True)
+    git = ["git", "-C", str(data / "repo"), "-c", "user.name=t", "-c", "user.email=t@t"]
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"], ["worktree", "add", "-q", str(data / "p/wt")]):
+        subprocess.run([*git, *args], check=True)
+    (data / "p/wt/.aws").symlink_to(data / "plain")
+    rows = cra.review_profile(argv := profile_argv(world, data / "p/wt", data / "p/scratch"))
+    access = {"p/wt": "write", "repo/.git": "read", "p/scratch": "write", "p/wt/.git": "read", "p/wt/.aws": "deny"}
+    assert {name: rows[str(data / name)] for name in access} == access and rows[str(data)] == "deny"
+    assert cra.review_profile(profile_argv(world, data / "p/wt"))[str(data / "p/wt")] == "read"
+    cra.require_read_deny(argv, data / "p/wt")
+    assert str(data) in log(world)[-1]
+    refuses(profile_argv, world, data / "plain", kind="the working directory is no checkout strictly below its private folder")
+    refuses(profile_argv, world, "out", data, kind="the review scratch is in a denied root")
+
+
+def test_a_checkout_in_the_shared_temp_folder_refuses(world, monkeypatch):
+    bound(world)
+    monkeypatch.setattr(rrd, "shared_temp_folder", lambda: (world / "out",))
+    assert set(start_all(world)) == {"read_deny_unavailable: the checkout is in the shared temp folder"} and log(world) == []
+
+
+@pytest.mark.parametrize("roots", [["Personal"], ["gone"]])
+def test_an_unlistable_private_folder_is_denied_and_does_not_refuse(world, monkeypatch, roots):
+    bound(world, client_roots=[], personal_roots=[str(world / r) for r in roots])
+    real, closed = os.scandir, [world / "user" / name for name in (".ssh", ".config/vnx")]
+    for path in closed:
+        path.mkdir(parents=True)
+
+    def scandir(path="."):
+        if not isinstance(path, int) and Path(path) in closed:
+            raise PermissionError("denied")
+        return real(path)
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(os, "listdir", lambda path=".": [entry.name for entry in scandir(path)])
+    rows = cra.review_profile(argv := profile_argv(world))
+    assert [rows[str(path)] for path in closed] == ["deny", "deny"]
+    cra.require_read_deny(argv, world / "out")
+    assert not {str(path) for path in closed} & set(log(world)[-1])
+
+
 @pytest.mark.host_sandbox
 def test_host_real_codex_sandbox_proves_the_deny(world, monkeypatch):
+    home, shared = world / "user", world / "shared-temp"
     monkeypatch.undo()
+    env = dict(os.environ)  # codex keeps its own home; only the denied folders are invented
     if sys.platform != "darwin" or not shutil.which("codex") or subprocess.run(
             ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]).returncode:
         pytest.skip("host_sandbox: needs codex on a macOS host outside any sandbox")
     pin_boundary(monkeypatch, world / "boundary.json")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(rrd, "shared_temp_folder", lambda: (shared,))
+    for folder in (shared, home / ".ssh", home / ".vnx-data"):
+        folder.mkdir()
+    subprocess.run(["git", "-C", str(world / "Clïents/a"), "worktree", "add", "-q", "--detach", str(home / ".vnx-data/wt")], check=True)
     bound(world)
     out, links = world / "Clïents/a", (".aws", ".agents")
     for name, to in zip(links, ("Personal", "Personal/p")):
         (out / name).symlink_to(world / to)
-    for cwd, scratch in (("out", None), ("Clïents/a", world / "bin")):
+    for cwd, scratch in (("out", None), ("user/.vnx-data/wt", None), ("Clïents/a", world / "bin")):
         argv = profile_argv(world, cwd, scratch)
-        cra.require_read_deny(argv, world / cwd)  # raises nothing, also with the two link rows
+        cra.require_read_deny(argv, world / cwd, env)  # raises nothing, also with the two link rows
 
         def listed(target, *opened):  # with the deny of each opened row turned into read
             args = [functools.reduce(lambda a, p: a.replace(f'"{p}"="deny"', f'"{p}"="read"'), opened, a) for a in argv[3:]]
             assert (args == argv[3:]) == (not opened)
-            return subprocess.run(["codex", "sandbox", *args, "--", "/bin/ls", f"{target}/"], cwd=world / cwd).returncode == 0
+            return subprocess.run(["codex", "sandbox", *args, "--", "/bin/ls", f"{target}/"], cwd=world / cwd, env=env).returncode == 0
 
-        assert listed(world / "Personal", world / "Personal")  # the deny is what refuses, nothing else
+        for folder in (shared, home / ".ssh", home / ".vnx-data"):
+            assert (listed(folder), listed(folder, folder)) == (False, True)
+        assert listed(world / cwd) and listed(world / "Personal", world / "Personal")  # the deny is what refuses, nothing else
     rows = [out / name for name in links]
     assert [listed(row) for row in rows] == [False, False]
     assert [listed(row, *rows) for row in rows] == [True, True]

@@ -6,6 +6,7 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 from project_scope import ENV_VAR
 from secret_patterns import mask
@@ -28,10 +29,17 @@ class ReadDeny:
     written: tuple[Path, ...] = ()  # the roots, first in ``denied``, as the boundary file writes them
     files: tuple[Path, ...] = ()  # the project files, also absent ones: as named and by their real path
     top: Path | None = None
+    private: tuple[Path, ...] = ()  # private folders and the shared temp folder: codex rows, never in ``seat_paths``
 
     def covers(self, path: str, tree: str) -> bool:  # by its real path; free: inside a tree strictly below that root
         real, top = Path(os.path.realpath(path)), Path(tree)
-        return any(_within(real, r) and not (_within(top, r, True) and _within(real, top, True)) for r in self.denied)
+        return any(_within(real, r) and not (_within(top, r, True) and _within(real, top, True)) for r in (*self.denied, *self.private))
+
+    def refuses_scratch(self, scratch: Path) -> bool:
+        """A restricted root holds no scratch; a private folder may, strictly below itself."""
+        real = Path(os.path.realpath(scratch))
+        return any(_within(real, r) for r in self.denied) or any(
+            _within(real, r) and not _within(real, r, True) for r in self.private)
 
     def seat_paths(self) -> list[str]:
         """What a seat with text rules may not read; a root that holds the checkout as the entries beside the way to it."""
@@ -139,8 +147,43 @@ def _project_files(cwd: Path, names: list[str], checkout: tuple[Path, ...]) -> t
     return tuple(dict.fromkeys(places))
 
 
+def _kept(here: Path, checkout: tuple[Path, ...], roots: Sequence[Path], kind: str) -> tuple[Path, ...]:
+    """The checkout paths below ``roots``. A root is wider than one checkout: keeping it, or its own repository, would open it."""
+    for root in roots:
+        if _within(here, root) and not (checkout and _within(checkout[0], root, strictly=True)):
+            raise ReadDenyUnavailable(f"the working directory is no checkout strictly below its {kind}")
+        if checkout and _within(checkout[1], root) and not _within(
+                checkout[1].parent if checkout[1].name == ".git" else checkout[1], root, strictly=True):
+            raise ReadDenyUnavailable(f"the repository is not strictly below its {kind}")
+    return tuple(p for p in checkout if any(_within(p, root) for root in roots))
+
+
+def shared_temp_folder() -> tuple[Path, ...]:
+    """The temp folder all Claude Code sessions of this user share: its real path, then as written with ``/tmp``."""
+    written = Path("/tmp") / f"claude-{os.getuid()}"
+    return tuple(dict.fromkeys((Path(os.path.realpath(written)), written)))
+
+
+def private_deny(cwd: Path, folders: Sequence[str]) -> ReadDeny:
+    """``folders`` (``claude_sandbox.deny_read_paths``) and the shared temp folder, for a seat in ``cwd``."""
+    here, shared = Path(os.path.realpath(cwd)), shared_temp_folder()
+    checkout = _checkout(here)
+    if any(_within(path, shared[0]) for path in (here, *checkout)):
+        raise ReadDenyUnavailable("the checkout is in the shared temp folder")
+    written = tuple(Path(os.path.abspath(path)) for path in (*folders, *shared))
+    real = tuple(Path(os.path.realpath(path)) for path in written)
+    return ReadDeny(real, _kept(here, checkout, real, "private folder"), written, top=checkout[0] if checkout else None)
+
+
+def codex_private_deny(cwd: Path) -> ReadDeny:
+    """The same for codex, where a folder that cannot be listed is denied as a whole instead of a refusal."""
+    import claude_sandbox  # noqa: PLC0415  it imports this module
+    return private_deny(cwd, claude_sandbox.deny_read_paths(unlisted_ok=True))
+
+
 def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
-    """What a review seat in ``cwd`` may not read, and the checkout under review that stays readable."""
+    """What a review seat in ``cwd`` may not read, and the checkout under review that stays readable.
+    Empty, private folders too, when the boundary file denies nothing: codex then starts with its ``--sandbox`` flag."""
     data, client, personal = checked_boundary()
     lists = _file_lists(data)
     if not client and not personal and not any(lists.values()):
@@ -149,15 +192,11 @@ def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
     checkout = _checkout(here)
     if any(_within(path, root) for path in (here, *checkout) for root in personal):
         raise ReadDenyUnavailable("the checkout is under a personal root")
-    for root in client:  # a root is wider than one checkout: keeping it, or its own repository, would open it
-        if _within(here, root) and not (checkout and _within(checkout[0], root, strictly=True)):
-            raise ReadDenyUnavailable("the working directory is no checkout strictly below its client root")
-        if checkout and _within(checkout[1], root) and not _within(
-                checkout[1].parent if checkout[1].name == ".git" else checkout[1], root, strictly=True):
-            raise ReadDenyUnavailable("the repository is not strictly below its client root")
+    kept = _kept(here, checkout, client, "client root")
     names = lists.get(_project(project_id, checkout), []) if any(lists.values()) else []
     files = _project_files(cwd, names, checkout) if names else ()
+    private = codex_private_deny(cwd)
     return ReadDeny((*client, *personal, *files),  # absent ones too: a test can make the file after the start
-        tuple(p for p in checkout if any(_within(p, root) for root in client)),
+        tuple(dict.fromkeys((*kept, *private.kept))),
         tuple(Path(os.path.expanduser(item)) for key in ("client_roots", "personal_roots") for item in data[key]),
-        files, checkout[0] if checkout else None)
+        files, checkout[0] if checkout else None, tuple(dict.fromkeys((*private.denied, *private.written))))
