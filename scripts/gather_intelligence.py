@@ -29,6 +29,7 @@ if str(LIB_DIR) not in sys.path:
 
 from agent_directory_loader import load_agent_directory as _load_agent_directory
 from pattern_activation import injectable_clause
+from ndjson_io import read_ndjson
 from project_scope import resolve_stamp_project_id
 
 EXIT_OK = 0
@@ -474,6 +475,21 @@ class T0IntelligenceGatherer:
         }
         self._append_usage_event(event)
 
+    # (attempt, pattern ids already logged for it) while record_adoption_once runs.
+    _adoption_scope: Optional[Tuple[int, set]] = None
+
+    def record_adoption_once(self, dispatch_id: str, terminal: str, report_path: str,
+                             attempt: str) -> Dict[str, Any]:
+        """``record_adoption_from_receipt``, repeatable per attempt (V-5): a logged event means
+        counted. An unreadable log raises: without it a repeat could count twice."""
+        key = ("adoption", dispatch_id, int(attempt))
+        self._adoption_scope = (key[2], {
+            rec.get("pattern_id") for rec in read_ndjson(self._usage_log_path()) if isinstance(rec, dict)
+            and (rec.get("event_type"), rec.get("dispatch_id"), rec.get("attempt")) == key})
+        result = self.record_adoption_from_receipt(dispatch_id, terminal, report_path)
+        self._adoption_scope = None
+        return result
+
     def record_pattern_adoption(self, pattern_id: str, terminal: str, dispatch_id: str) -> None:
         """Record that an agent adopted a pattern (edited a file the pattern references).
 
@@ -486,6 +502,10 @@ class T0IntelligenceGatherer:
             "terminal": terminal,
             "dispatch_id": dispatch_id or "",
         }
+        if self._adoption_scope is not None:
+            event["attempt"], logged = self._adoption_scope
+            if pattern_id in logged:
+                return
         self._append_usage_event(event)
 
         if not self.quality_db:
@@ -2241,10 +2261,8 @@ def main():
             if len(argv) < 4:
                 emit_json({"error": "Usage: record-adoption <dispatch_id> <terminal> <report_path>"})
                 return EXIT_VALIDATION
-            dispatch_id_arg = argv[1]
-            terminal_arg = argv[2]
-            report_path_arg = argv[3]
-            result = gatherer.record_adoption_from_receipt(dispatch_id_arg, terminal_arg, report_path_arg)
+            record = gatherer.record_adoption_once if argv[4:] else gatherer.record_adoption_from_receipt
+            result = record(*argv[1:5])
             if human:
                 emit_human(f"Adoptions recorded: {result['adoptions']}/{result['checked']}")
             else:

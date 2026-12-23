@@ -132,6 +132,9 @@ source "$RP_LIB/rp_dispatch.sh"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/receipt_processor/rp_delivery.sh
 source "$RP_LIB/rp_delivery.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/receipt_processor/rp_end_hooks.sh
+source "$RP_LIB/rp_end_hooks.sh"
 
 # ─── Main orchestrator ───────────────────────────────────────────────────────
 
@@ -280,13 +283,13 @@ _psr_verify_contract() {
 # zeroes the injection-effectiveness measurement, so failures log at WARN with
 # the captured stderr instead of vanishing behind 2>/dev/null.
 _psr_record_adoption() {
-    local dispatch_id="$1" terminal="$2" report_path="$3" event_type="$4" status="${5:-}"
+    local dispatch_id="$1" terminal="$2" report_path="$3" event_type="$4" status="${5:-}" attempt="${6:-}"
     # Same predicate as the contract hook: legacy task_complete unchanged, a
     # dispatch_finished only on a success (ADR-045 §2).
     [ -n "$dispatch_id" ] && rp_is_completion_hook "$event_type" "$status" || return 0
     local adoption_output adoption_rc
     adoption_output=$(python3 "$SCRIPTS_DIR/gather_intelligence.py" record-adoption \
-        "$dispatch_id" "${terminal:-unknown}" "$report_path" 2>&1)
+        "$dispatch_id" "${terminal:-unknown}" "$report_path" ${attempt:+"$attempt"} 2>&1)
     adoption_rc=$?
     if [ $adoption_rc -ne 0 ]; then
         log "WARN" "Pattern adoption recording failed for dispatch=$dispatch_id (rc=$adoption_rc): $(echo "$adoption_output" | tail -1 | head -c 200)"
@@ -308,6 +311,7 @@ process_single_report() {
     receipt_json="$(_psr_parse_receipt_json "$report_path" "$report_name")" || return 1
     receipt_json=$(_hydrate_receipt_identity "$receipt_json" "$terminal")
 
+    _psr_note_end_hooks "$receipt_json" "$terminal" "$report_path"
     append_and_track_receipt "$report_path" "$report_name" "$receipt_json"
     local append_rc=$?
     [ $append_rc -eq 1 ] && return 1
@@ -585,6 +589,7 @@ _poll_new_reports_cycle() {
             fi
         fi
     done
+    _psr_run_end_hooks || log "WARN" "Completion hooks scan failed (non-fatal)"  # || keeps errexit out of the hooks
     log_too_old_cycle_summary
     # Update watermark once after the full sweep with the maximum mtime seen.
     if [ "$_SPR_POLL_UNSCANNABLE" -eq 0 ] && [ "$_poll_max_mtime" -gt 0 ]; then
@@ -816,6 +821,7 @@ case "$MODE" in
     manual)
         log "INFO" "MANUAL mode - processing pending reports once"
         process_pending_reports
+        _psr_run_end_hooks || log "WARN" "Completion hooks scan failed (non-fatal)"
         log "INFO" "Manual processing complete"
         ;;
     *)

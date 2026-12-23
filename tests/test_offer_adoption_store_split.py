@@ -236,6 +236,16 @@ class TestAdoptionUpdateVisibility(_Base):
         )
 
 
+class TestAdoptionRepeat(_Base):
+    def test_a_repeat_for_the_same_attempt_counts_once(self) -> None:
+        self.g.quality_db.execute("INSERT INTO pattern_usage (pattern_id, used_count) VALUES ('p1', 0)")
+        self.ndjson_path.write_text('{"event_type":"offer","dispatch_id":"d-5","pattern_id":"p1","file_path":"a/b.py"}\n')
+        self.report_path.write_text("Changed a/b.py\n")
+        for attempt, count in (("1", 1), ("1", 1), ("2", 2)):
+            self.g.record_adoption_once("d-5", "T1", str(self.report_path), attempt)
+            self.assertEqual(self._used_count("p1"), count)
+
+
 class TestAdoptionKeySpace(_Base):
     """The adoption UPDATE must match the live pattern_id space, not only hash."""
 
