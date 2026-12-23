@@ -640,3 +640,33 @@ def test_nightly_reads_the_unreadable_limit_setting(tmp_path, monkeypatch, value
     result = collect_ci_runs("vnx-dev", NOW, tmp_path / "state", project_root=tmp_path,
                              runner=transport(rows, override=override)[0])
     assert beacon_of(tmp_path)["status"] == status and result["reason"] == reason
+
+
+FAILED_READS = {"http_502": ((1, "", "HTTP 502"), "source_missing"),
+                "timeout": (None, "source_missing"),
+                "rate_limit": ((1, "", "HTTP 429 rate limit exceeded"), "rate_limited")}
+
+
+@pytest.mark.parametrize("failure", FAILED_READS)
+@pytest.mark.parametrize("failed_first", [False, True], ids=["unusable_first", "failed_first"])
+def test_a_failed_read_is_not_hidden_by_an_unusable_answer_of_the_same_attempt(
+        writer, tmp_path, failure, failed_first):
+    response, reason = FAILED_READS[failure]
+    rows, good = several_runs()
+    # A rate limit stops the reader: after it no second answer is read, so none is unusable.
+    unreadable = [] if failed_first and reason == "rate_limited" else [{"run_id": 7, "run_attempt": 2}]
+
+    def override(args, count):
+        path = args[2].split("?")[0]
+        if "/runs/7/attempts/2" not in path:
+            return good(args, count)
+        if path.endswith("/jobs") == failed_first:
+            return 0, "bad json", ""
+        if response is None:
+            raise subprocess.TimeoutExpired(args, 60)
+        return response
+    result, _, _ = execute(writer, tmp_path, rows, override=override)
+    assert beacon_of(tmp_path)["status"] == "fail" and result["reason"] == reason
+    assert any(issue.startswith(f"{reason}: ") and "/runs/7/attempts/2" in issue for issue in result["issues"])
+    assert reason in {s["reason"] for s in result["skipped_attempts"]}
+    assert result["unreadable_count"] == len(unreadable) and result["unreadable_attempts"] == unreadable

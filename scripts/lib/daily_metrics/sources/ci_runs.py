@@ -428,10 +428,11 @@ def write_runs(project_id, from_day, to_day, *, now, project_root, state_dir=Non
         if source is None:
             continue  # Already validated in the ledger, which append_records rechecks under EX.
         endpoint = f"repos/{repo}/actions/runs/{row['id']}/attempts/{row['run_attempt']}/jobs"
+        calls = reader.calls
         jobs, error = reader.pages(endpoint, "jobs")
-        if error and read_error is None:
-            skipped.append({"run_id": row["id"], "run_attempt": row["run_attempt"], "reason": error,
-                            "detail": endpoint})
+        # A failed call or a new reason; a stopped reader only repeats the reason already noted.
+        if error and (reader.calls > calls or error != read_error):
+            note_failure(issues, skipped, row["id"], row["run_attempt"], error, endpoint)
         try:
             if not read_error and not error:
                 row = resolve_pr(reader, repo, row)
