@@ -1,4 +1,4 @@
-"""Send policy for agent messages (ADR-115, decision 8). No writes, no configuration reads.
+"""Send policy for agent messages (ADR-115, decision 8). No writes.
 
 ``effective_class`` settles the data class before the ledger lock, ``check_send`` then answers in the order of the
 ADR table. Missing, malformed or raising is a refusal."""
@@ -96,12 +96,22 @@ def _classes(content_class: Any, boundary: Any, sender_dir: Path, texts: Sequenc
     return classes
 
 
+def _lists_are_sound() -> bool:
+    """False for an absent file or a malformed ``client_project_ids``; raises for what the read deny refuses."""
+    import review_read_deny
+    data = review_read_deny.checked_boundary(absent_ok=True)[0]
+    if data is None:
+        return False
+    ids = data.get("client_project_ids", [])
+    return isinstance(ids, list) and all(isinstance(item, str) and item.strip() for item in ids)
+
+
 def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> str:
     """The real class of a message with these ``body``, ``ref`` and ``note`` (``None``: absent), or a refusal."""
     try:
         import content_class
         boundary = content_class.load_boundary()
-        if boundary.configured is not True:
+        if boundary.configured is not True or not _lists_are_sound():
             return "boundary_unreadable"
     except Exception:
         return "boundary_unreadable"

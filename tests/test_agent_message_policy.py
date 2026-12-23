@@ -132,9 +132,28 @@ def test_a_folder_boundary_or_classifier_that_fails_refuses(world, monkeypatch):
     for content in ("{broken", '{"version": 2}', None):
         world.boundary.unlink() if content is None else world.boundary.write_text(content)
         assert policy.effective_class("own", world.operating, []) == "boundary_unreadable"
+    world.boundary.write_text('{"version": 1}')
     monkeypatch.setattr(content_class, "load_boundary", lambda: SimpleNamespace(configured=True))
     assert policy.effective_class("own", world.own, []) == "class_unknown"
     monkeypatch.setitem(sys.modules, "content_class", None)
+    assert policy.effective_class("own", world.own, []) == "boundary_unreadable"
+
+
+@pytest.mark.parametrize("key", ["client_roots", "personal_roots", "client_project_ids"])
+@pytest.mark.parametrize("value", ["shape", ["shape", ""], ["shape", 7], None])
+def test_a_malformed_list_in_the_boundary_refuses_every_message(world, key, value):
+    world.boundary.write_text(json.dumps({**json.loads(world.boundary.read_text()), key: value}))
+    for text in ("hi", "see ~/work/clients/acme/x.md"):
+        assert policy.effective_class("own", world.own, [text]) == "boundary_unreadable"
+
+
+def test_an_absent_key_is_allowed(world):
+    world.boundary.write_text('{"version": 1}')
+    assert policy.effective_class("own", world.own, ["see ~/work/clients/acme/x.md"]) == "own"
+
+
+def test_a_check_of_the_boundary_that_fails_refuses(world, monkeypatch):
+    monkeypatch.setitem(sys.modules, "review_read_deny", None)
     assert policy.effective_class("own", world.own, []) == "boundary_unreadable"
 
 

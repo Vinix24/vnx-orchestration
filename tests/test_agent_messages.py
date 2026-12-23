@@ -598,6 +598,18 @@ def test_a_malformed_boundary_key_is_boundary_unreadable(world):
     refused("boundary_unreadable", world.send)
 
 
+def test_a_malformed_root_list_sends_nothing_and_says_what_to_repair(world):
+    boundary = world.root / "home" / ".vnx" / "content_boundary.json"
+    boundary.parent.mkdir()
+    boundary.write_text(json.dumps({"version": 1, "client_roots": "invented-folder"}))
+    (world.fakes / "agent_message_policy.py").unlink()
+    world.forget("agent_message_policy")
+    world.patch.setattr(importlib.import_module("content_class"), "default_boundary_path", lambda: boundary)
+    message = str(refused("boundary_unreadable", world.send))
+    assert "malformed key" in message and "invented-folder" not in message
+    assert not am.read_fold(world.box).messages and b"hello" not in ledger(world.box)
+
+
 @pytest.mark.parametrize("over, code", [
     ({"body": "a SECRET"}, "secret_detected"), ({"data_class": "client"}, "class_not_enabled"),
     ({"data_class": "private"}, "private_refused"), ({"reply_to": "M-0000000000000000"}, "message_unknown"),

@@ -572,7 +572,9 @@ def _scan(fields: Mapping[str, Optional[str]]) -> None:
 def _settle_class(declared: str, cwd: Path, texts: Sequence[Optional[str]]) -> str:
     answer = _call("policy_unavailable", SEND_CODES, "agent_message_policy", "effective_class", declared, Path(cwd),
                    [t for t in texts if t])
-    if answer in ("class_unknown", "boundary_unreadable"):
+    if answer == "boundary_unreadable":
+        raise Refused(answer, "the content boundary file is missing, unreadable or has a malformed key")
+    if answer == "class_unknown":
         raise Refused(answer)
     if not FIELDS["sent"]["data_class"](answer):
         raise Refused("policy_unavailable", "effective_class gave no data class")
