@@ -14,7 +14,8 @@ one-line result:
   tests          pytest on the selected test files (xdist -n 4 when importable).
                  Selection reasons: a touched test file; b neighbour by name
                  (tests/test_<stem>.py, tests/test_<stem>_*.py); c a test that imports
-                 the module; d a test that names the file as a string, builds its
+                 the module (the dotted origin must fit; a bare string only outside a
+                 package; an origin that cannot be read stays selected); d a test that names the file as a string, builds its
                  directory from path segments, or globs/walks a directory holding it.
                  Failures are rerun on the merge base: the step is green only when every
                  failing node id also fails there (recorded as `pre_existing`).
@@ -181,25 +182,46 @@ def _globbed_chains(tree: ast.AST) -> list[str]:
     return out
 
 
+def _import_origins(node: ast.Import | ast.ImportFrom) -> list[tuple[str, str]]:
+    """``(module, name)`` per imported alias; ``import a.b`` has no name, ``from . import x`` no module."""
+    if isinstance(node, ast.Import):
+        return [(a.name, "") for a in node.names]
+    return [(node.module or "", a.name) for a in node.names]
+
+
+def _is_unreadable_import(node: ast.AST) -> bool:
+    """A dynamic import whose module the source does not spell out in full."""
+    if not isinstance(node, ast.Call):
+        return False
+    called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+    if called not in {"import_module", "__import__", "importorskip"}:
+        return False
+    first = node.args[0] if node.args else None
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)) or first.value.startswith("."):
+        return True
+    return called == "__import__" and (len(node.args) > 3 or any(k.arg == "fromlist" for k in node.keywords))
+
+
 def test_facts(text: str) -> dict:
     """Static facts about one test file: literals, imports, path chains, glob use."""
-    facts = {"literals": [], "imports": set(), "chains": [], "path_chains": [], "globbed": []}
+    facts = {"literals": [], "imports": set(), "chains": [], "path_chains": [], "globbed": [],
+             "unparsed": False, "unreadable_import": False}
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         facts["literals"] = [text]  # unparseable: fall back to plain text, never skip it
+        facts["unparsed"] = True
         return facts
     facts["globbed"] = _globbed_chains(tree)
     inner = {id(n.left) for n in ast.walk(tree) if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)}
     # A chain only put on sys.path is an import root, not a read: kept apart, used with a glob.
     on_path = {id(sub) for n in ast.walk(tree) if _is_sys_path_call(n) for a in n.args for sub in ast.walk(a)}
+    facts["unreadable_import"] = any(_is_unreadable_import(n) for n in ast.walk(tree))
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             facts["literals"].append(node.value)
-        elif isinstance(node, ast.Import):
-            facts["imports"].update(a.name.split(".")[-1] for a in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            facts["imports"].update([(node.module or "").split(".")[-1]] + [a.name for a in node.names])
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            facts["imports"].update(_import_origins(node))
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div) and id(node) not in inner:
             runs = _const_runs(_flatten_div(node))
             facts["path_chains" if id(node) in on_path else "chains"].extend(runs)
@@ -231,7 +253,24 @@ def _reason_d(facts: dict, path: str) -> str | None:
     return None
 
 
-def reasons_for(path: str, test: str, facts: dict) -> list[str]:
+def _imports_module(path: str, facts: dict, in_package: bool) -> bool:
+    """Reason c: the test imports the module at ``path``, or nothing shows that it does not."""
+    stem, parent = Path(path).stem, Path(path).parent.name
+    if facts["unparsed"]:
+        return any(re.search(rf"\b{re.escape(stem)}\b", lit) for lit in facts["literals"])
+    for module, name in facts["imports"]:
+        last = module.split(".")[-1]
+        # no module part (``from . import x``): only the name is there to match on
+        if last == stem or (name == stem and (not module or last == parent)):
+            return True
+    dotted = re.compile(rf"(?<![\w-]){re.escape(parent)}\.{re.escape(stem)}$")
+    if parent and any(dotted.search(lit) for lit in facts["literals"]):
+        return True
+    bare_counts = not in_package or facts["unreadable_import"]
+    return bare_counts and stem in facts["literals"]
+
+
+def reasons_for(path: str, test: str, facts: dict, in_package: bool) -> list[str]:
     out = []
     stem = Path(path).stem
     if path == test:
@@ -240,7 +279,7 @@ def reasons_for(path: str, test: str, facts: dict) -> list[str]:
     if path.endswith(".py") and not path.startswith("tests/"):
         if name == f"test_{stem}.py" or (name.startswith(f"test_{stem}_") and name.endswith(".py")):
             out.append("b: neighbour by name")
-        if stem in facts["imports"] or any(f"{stem}" == lit for lit in facts["literals"]):
+        if _imports_module(path, facts, in_package):
             out.append("c: imports module")
     d = _reason_d(facts, path)
     if d:
@@ -250,6 +289,7 @@ def reasons_for(path: str, test: str, facts: dict) -> list[str]:
 
 def select_tests(repo: Path, touched: list[str]) -> dict[str, list[str]]:
     selected: dict[str, list[str]] = {}
+    in_package = {path: (repo / path).parent.joinpath("__init__.py").is_file() for path in touched}
     tests = sorted(p.relative_to(repo).as_posix() for p in (repo / "tests").rglob("test_*.py"))
     for test in tests:
         try:
@@ -258,7 +298,7 @@ def select_tests(repo: Path, touched: list[str]) -> dict[str, list[str]]:
             selected[test] = ["d: unreadable, selected to stay blocking"]
             continue
         for path in touched:
-            for reason in reasons_for(path, test, facts):
+            for reason in reasons_for(path, test, facts, in_package[path]):
                 selected.setdefault(test, []).append(f"{reason} [{path}]")
     return selected
 
