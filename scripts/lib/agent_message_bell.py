@@ -6,7 +6,7 @@ a ring lost there is the sweep: no ``ack`` rings again, then a point in ``vnx in
 """
 from __future__ import annotations
 
-import json, os, re, subprocess, sys, time  # noqa: E401
+import io, json, os, re, subprocess, sys, time  # noqa: E401
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -147,13 +147,53 @@ def _start(cwd: str, session: str) -> None:
     print(f"[vnx msg] {role}: {code}{missing}. This session does not hold the role and gets no ring.")
 
 
-def hook(event: str, stream) -> int:
+def _project_rings(folder: str, word: str) -> bool:
+    """Whether it is certain that the project's own settings run the hook with ``word`` for this call."""
+    import guard_install as gi
+    try:
+        trees = [gi.read_settings(Path(folder, ".claude", name))[1].get("hooks", {})
+                 for name in ("settings.json", "settings.local.json")]
+    except gi.GuardInstallError as exc:
+        raise HookFailed("project_settings_unreadable") from exc
+    called = re.compile(rf"""(?:\.sh|\$\w+|\$\{{\w+\}})["']?\s+{word}(?![\w-])""")  # after the file or its variable
+    known = {"type", "command", "timeout", "asyncRewake", "statusMessage"}  # another field, as `if`, may stop a hook
+    return any(gi.BELL_HOOK in (line := str(entry.get("command"))) and called.search(line) and not gi.is_bell_hook(entry)
+               and entry.get("type") == "command" and set(entry) <= known
+               and (word != "changed" or entry.get("asyncRewake") is True)  # without it the ring wakes nobody
+               for event, said in gi.BELL_EVENTS if said == word for tree in trees for group in tree.get(event, [])
+               if group.get("matcher", "") in ("", "*") for entry in group.get("hooks", []))
+
+
+def _user_level(stream):
+    """The payload again when a user-level call may act; until the folder is that of a role, nothing is reported."""
+    try:
+        import agent_message_roles as roles
+        import config_registry
+        raw = stream.read()
+        try:
+            cwd = json.loads(raw).get("cwd") or os.getcwd()
+        except (ValueError, AttributeError):
+            cwd = os.getcwd()  # in the folder of a role, ``hook`` reports the broken payload
+        named, _ = config_registry.resolve_with_source(roles.ROLES_FILE_KEY, strict_resolver=True)
+        if not named or not named.strip():
+            return None  # the default roles are for `vnx msg`, not for a hook that runs everywhere
+        roles.role_for(Path(cwd), roles.load_roles())
+    except Exception:  # vnx-silent-except: no proof of a role folder, and there a report is a leak; see vnx msg status
+        return None
+    return io.StringIO(raw)
+
+
+def hook(event: str, stream, user: bool = False) -> int:
+    if user and (stream := _user_level(stream)) is None:
+        return 0
     # The switches come before stdin: with messages off, nothing about the input can fail.
     if os.environ.get("VNX_DISPATCH_ID") or not _switch("VNX_MSG_ENABLED") \
             or (event == "changed" and not _switch("VNX_MSG_DOORBELL")):
         return 0
     payload = json.load(stream)
     session, cwd = payload.get("session_id"), payload.get("cwd") or os.getcwd()
+    if user and _project_rings(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, event):
+        return 0
     if not isinstance(session, str) or not session or os.environ.get("CLAUDE_CODE_SESSION_ID", session) != session:
         return 0
     os.environ["CLAUDE_CODE_SESSION_ID"] = session
@@ -161,7 +201,7 @@ def hook(event: str, stream) -> int:
         _start(cwd, session)
     elif event == "end" and payload.get("reason") != "clear" and _held(session):
         status, err = _msg(["release"], cwd)
-        if status:
+        if status and _held(session):  # holds nothing now: the other call released first
             raise HookFailed(_reason(status, err))
     elif event == "changed" and isinstance(payload.get("file_path"), str):
         changed = Path(payload["file_path"]).resolve()
@@ -175,7 +215,7 @@ def hook(event: str, stream) -> int:
 def main(argv: list) -> int:
     event = argv[0] if argv and argv[0] in ("start", "end", "changed") else "unknown"
     try:
-        return hook(event, sys.stdin)
+        return hook(event, sys.stdin, user=argv[1:] == ["user"])
     except Exception as exc:  # reported below; never the text of the exception, it can hold a path
         code = getattr(exc, "code", None)
         what = code if isinstance(code, str) and _CODE.fullmatch(code) else type(exc).__name__

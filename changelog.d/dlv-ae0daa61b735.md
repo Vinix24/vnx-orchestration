@@ -1,0 +1,1 @@
+- feat(msg): the doorbell hooks that `vnx guard install --bell on` registers act only in the folders of the roles file, and stop when the project itself surely runs the hook.
