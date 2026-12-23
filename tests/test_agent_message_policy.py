@@ -162,6 +162,19 @@ def test_real_exception_rows(world):
     assert [policy.effective_class("own", who, []) for who in (world.operating, world.client)] == ["own", "client"]
 
 
+@pytest.mark.parametrize("prefix", ["/System/Volumes/Data", "/system/volumes/DATA"])
+def test_the_second_macos_spelling_is_refused_as_the_first(world, monkeypatch, prefix):
+    monkeypatch.setattr(content_class, "_MACOS", True, raising=False)
+    for spelled in ("", prefix):
+        for name, expected in (("client", "client"), ("personal", "private"), ("own", "own"), ("operating", "own")):
+            folder = Path(f"{spelled}{getattr(world, name)}")
+            assert policy.effective_class("own", folder, ["hi"]) == expected
+            for text, named in ((world.client, "client"), (world.personal, "private")):
+                worst = "private" if "private" in (expected, named) else named
+                for body in (f"see {spelled}{text}/plan.md", f"{spelled}{text}"):
+                    assert policy.effective_class("own", folder, [body]) == worst
+
+
 def test_real_records():
     records, core = map(pytest.importorskip, ("agent_message_roles", "agent_messages"))  # MSG-2a and MSG-1
     message = {"from_role": "vnx-dev/t0", "to_role": "operating/t0", "data_class": "own"}

@@ -447,3 +447,83 @@ def test_a_home_directory_that_is_the_filesystem_root_still_matches(monkeypatch)
     by_hand = cc.Boundary(configured=True, personal_roots=(Path("/srv-x/Diary"),))
     for text in ("/srv-x/Diary/a", "/SRV-X/diary/a", "~/srv-x/diary/a"):
         assert cc.classify_text(text, by_hand).cls == cc.PERSONAL
+
+
+# --- the second macOS spelling of a path --------------------------------------------------------
+
+DATA = "/System/Volumes/Data"
+PREFIXES = [DATA, DATA.upper(), DATA.lower(), DATA * 2]
+
+
+@pytest.fixture
+def macos(monkeypatch):
+    monkeypatch.setattr(cc, "_MACOS", True, raising=False)
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_every_class_is_the_same_in_the_second_spelling(world, macos, prefix):
+    home = world["home"]
+    for path, cls in [
+        (world["client"] / "acme", cc.CLIENT), (world["client"] / "gone" / "deep", cc.CLIENT),
+        (world["personal"] / "health", cc.PERSONAL), (world["personal"] / "gone", cc.PERSONAL),
+        (home / "dev" / "pa-engine", cc.CLIENT), (home / "dev" / "pa-registered" / "gone", cc.CLIENT),
+        (home / "dev" / "proj-a" / "src", cc.FABRIC), (home / "dev" / "plain", cc.FABRIC),
+        (home / "notes", cc.OWN), (home, cc.UNKNOWN), (Path("/nowhere/x"), cc.UNKNOWN), (Path("/"), cc.UNKNOWN),
+    ]:
+        first = _classify(world, path)
+        assert first.cls == cls, path
+        assert _classify(world, f"{prefix}{path}") == first, path
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_a_boundary_registry_and_home_in_the_second_spelling_are_the_same(world, macos, monkeypatch, prefix):
+    data = json.loads(world["boundary_file"].read_text())
+    for key in ("client_roots", "personal_roots"):
+        data[key] = [prefix + os.path.expanduser(root) for root in data[key]]
+    world["boundary_file"].write_text(json.dumps(data))
+    world["registry"].write_text(json.dumps({"projects": [
+        {"project_id": "client-a-engine", "path": f"{prefix}{world['home']}/dev/pa-registered"}]}))
+    monkeypatch.setenv("HOME", f"{prefix}{world['home']}")
+    boundary = world["boundary"] = cc.load_boundary(world["boundary_file"])
+    for name, cls in [("BUSINESS/clients", cc.CLIENT), ("Personal", cc.PERSONAL), ("dev/pa-registered", cc.CLIENT),
+                      ("notes", cc.OWN)]:
+        path = f"{world['home']}/{name}/x/plan.md"
+        assert _classify(world, path).cls == cls
+        if cls != cc.OWN and name != "dev/pa-registered":
+            for text in (path, prefix + path, path.upper(), f"~/{name}/x/plan.md"):
+                assert cc.classify_text(f"read {text} now", boundary).cls == cls, text
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_a_text_in_the_second_spelling_names_the_root(world, macos, prefix):
+    for root, cls in ((world["client"], cc.CLIENT), (world["personal"], cc.PERSONAL)):
+        for text in (f"read {prefix}{root}/x/a.md", f'cat "{prefix}{str(root).upper()}/x"'):
+            assert cc.classify_text(text, world["boundary"]).cls == cls
+            assert {o.cls for o in cc._text_origins(text, world["boundary"])} == {cls}
+    assert cc.classify_text(f"read {prefix}{world['home']}/notes/a.md", world["boundary"]) is None
+
+
+def test_a_written_symlink_root_in_the_second_spelling_is_found_in_the_first(office, macos, tmp_path):
+    file = tmp_path / "second.json"
+    file.write_text(json.dumps({"version": 1, "client_roots": [f"{DATA}{office['home']}/Desktop/OFFICE/x"]}))
+    assert cc.classify_text(f"see {office['home']}/Desktop/OFFICE/x/a.md", cc.load_boundary(file)).cls == cc.CLIENT
+
+
+def test_a_link_to_its_own_second_spelling_ends(world, macos):
+    link = world["client"] / "round"
+    link.symlink_to(f"{DATA}{link}")
+    assert _classify(world, link).cls == cc.CLIENT
+
+
+def test_only_the_whole_prefix_at_the_start_counts(world, macos):
+    for path in ("/System/Volumes/Data2", "/System/Volumes", "/x/System/Volumes/Data"):
+        assert _classify(world, f"{path}{world['client']}/acme").cls == cc.UNKNOWN
+
+
+def test_on_another_host_the_second_spelling_is_an_ordinary_folder(world, monkeypatch):
+    path = Path(f"{DATA}/srv-x/clients/a")  # on no disk, so a Mac gives the same answer as Linux
+    boundary = cc.Boundary(configured=True, client_roots=(Path("/srv-x/clients"),))
+    for macos, real, cls in ((False, path, cc.UNKNOWN), (True, Path("/srv-x/clients/a"), cc.CLIENT)):
+        monkeypatch.setattr(cc, "_MACOS", macos, raising=False)
+        assert cc._real(path) == real
+        assert cc.classify_path(path, boundary, world["registry"]).cls == cls
