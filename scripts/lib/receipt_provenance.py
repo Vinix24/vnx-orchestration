@@ -504,6 +504,67 @@ def _extract_pr_number(message: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
+_TRAIN_TITLE_RE = re.compile(r"train: #(\d+) at ([0-9a-f]{12})")
+
+
+def _git_stdout(repo_root: "str | Path", *args: str) -> Optional[str]:
+    """Stdout of one git call, or None (with one warning) when it failed or timed out."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), *args], capture_output=True, text=True, timeout=20,
+        )
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError) as exc:
+        logger.warning("merge train scan: git %s failed: %s", args[0], exc)
+        return None
+    if result.returncode != 0:
+        logger.warning("merge train scan: git %s failed: %s", args[0], result.stderr.strip())
+        return None
+    return result.stdout
+
+
+def _train_pr_numbers(repo_root: "str | Path", max_commits: int) -> Dict[str, int]:
+    r"""Map full commit id -> PR number for the commits a merge train brought in.
+
+    A train merge has the first message line ``^train: #(\d+) at ([0-9a-f]{12})$``,
+    exactly two parents, and the 12 characters start its second parent (the reviewed
+    head). Its members are the commits reachable from the second parent and not from
+    the first. A commit on the first-parent line of HEAD is main's own and is never a
+    member; when two train merges claim a commit, the older merge wins.
+    """
+    log = _git_stdout(repo_root, "log", f"-{int(max_commits)}", "--merges", "--topo-order",
+                      "--format=%H%x1f%P%x1f%B%x1e")
+    trains = []
+    for entry in (log or "").split("\x1e"):
+        if not entry.strip():
+            continue
+        sha, parents_field, body = entry.strip().split("\x1f", 2)
+        title = _TRAIN_TITLE_RE.fullmatch(body.split("\n", 1)[0])
+        if not title:
+            continue
+        parents = parents_field.split()
+        if len(parents) != 2:
+            logger.warning("merge train scan: %s ignored: %d parents, not 2", sha[:12], len(parents))
+        elif not parents[1].startswith(title.group(2)):
+            logger.warning("merge train scan: %s ignored: title names another head than "
+                           "the second parent", sha[:12])
+        else:
+            trains.append((int(title.group(1)), parents))
+    if not trains:
+        return {}
+    main_line = _git_stdout(repo_root, "rev-list", "--first-parent", "HEAD")
+    if main_line is None:
+        # Without it a squash commit of main could get a member's number.
+        return {}
+    own = set(main_line.split())
+    numbers: Dict[str, int] = {}
+    for pr_number, (first, second) in trains:  # newest first, so the older overwrites
+        members = _git_stdout(repo_root, "rev-list", second, f"^{first}")
+        for sha in (members or "").split():
+            if sha not in own:
+                numbers[sha] = pr_number
+    return numbers
+
+
 def resolve_receipt_id(receipt: Dict[str, Any]) -> Optional[str]:
     """Return a receipt's identity: its real ``run_id``/``task_id``, or a stable
     synthetic fallback when neither is present.
@@ -795,6 +856,7 @@ def reconcile_commit_provenance(
     state_conn, state_conn_borrowed, qi_conn = _open_pr_link_connections(conn, state_dir)
 
     scanned = linked = pr_ref_linked = pr_id_linked = 0
+    train_prs = _train_pr_numbers(repo_root, max_commits)
     try:
         for entry in result.stdout.split("\x1e"):
             entry = entry.strip()
@@ -830,7 +892,7 @@ def reconcile_commit_provenance(
             # row itself carries pr_number — the append-time path can never
             # supply it (the PR doesn't exist yet when the receipt is
             # written), so this git-scan is the only source of a real one.
-            pr_number = _extract_pr_number(body)
+            pr_number = train_prs.get(sha) or _extract_pr_number(body)
             for dispatch_id in dispatch_ids:
                 try:
                     register_provenance_link(conn, dispatch_id=dispatch_id, commit_sha=sha,
@@ -900,8 +962,7 @@ def reconcile_commit_provenance(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("failed to commit/close quality_intelligence db: %s", exc)
 
-    # ``linked`` counts calls to register_provenance_link that did not raise —
-    # it says nothing about whether those writes survive ``conn``'s eventual
+    # ``linked`` counts register_provenance_link calls that did not raise; it says nothing about whether those writes survive ``conn``'s eventual
     # close(). ``conn`` is caller-owned (see the ``state_conn_borrowed`` guard
     # above): this function never commits it, so at this point sqlite3's
     # implicit transaction is still open for every write ``linked`` counts.
