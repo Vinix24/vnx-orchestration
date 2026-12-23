@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import subprocess
 from pathlib import Path
@@ -13,8 +12,6 @@ import pytest
 
 import claude_sandbox
 from claude_sandbox import LaneUnsandboxed, apply_to_argv, build_sandbox, deny_args, deny_read_paths
-
-_REAL_SHARED_TEMP_DIR = claude_sandbox.shared_temp_dir  # conftest.py replaces it in every test
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +95,7 @@ def test_builder_rules_hold_for_both_spellings_and_the_sandbox_block_stays(
     denied = sb.settings["sandbox"]["filesystem"]["denyRead"]
     assert denied == deny_read_paths(home) and str(home / ".ssh") in denied
     pairs = [*((tool, p) for p in denied for tool in ("Read", "Edit")),
-             *(("Edit", p) for p in sb.settings["sandbox"]["filesystem"]["denyWrite"])]
+             *(("Edit", str(claude_sandbox.shared_temp_dir() / name)) for name in ("-*", "s"))]
     assert set(sb.deny_rules) == {f"{tool}(/{volume}{p}{suffix})" for tool, p in pairs
                                   for suffix in ("", "/**") for volume in volumes}
 
@@ -334,69 +331,23 @@ def test_auth_tokens_denied_without_parent_env(worktree: Path, monkeypatch, name
     assert {"name": name, "mode": "deny"} in entries
 
 
-@pytest.fixture
-def shared(tmp_path: Path, monkeypatch) -> Path:
-    """The shared temp folder with two folders of other sessions and entries of the top level."""
-    folder = tmp_path.resolve() / "claude-4242"
-    for name in ("-work-a", "-work-b-dispatch-d-12", "s", "bash-edit-diff"):
-        (folder / name).mkdir(parents=True)
-    (folder / "zshabc").write_text("x")
-    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: folder)
-    return folder
-
-
-def _deny_write(sb) -> list:
-    return sb.settings["sandbox"]["filesystem"]["denyWrite"]
-
-
 def test_shared_temp_dir_is_the_real_path_of_the_users_folder(monkeypatch) -> None:
     monkeypatch.setattr(os, "getuid", lambda: 4242)
-    assert _REAL_SHARED_TEMP_DIR() == Path(os.path.realpath("/tmp")) / "claude-4242"
+    assert claude_sandbox.shared_temp_dir() == Path(os.path.realpath("/tmp")) / "claude-4242"
 
 
-@pytest.mark.parametrize("cwd,name", [
-    ("/work/my_repo/.data/wt", "-work-my-repo--data-wt"), ("/" + "a" * 199, "-" + "a" * 199),
-    ("/" + "a" * 200, None), ("/work/caf\u00e9", None)])
-def test_session_folder_name(cwd: str, name) -> None:
-    assert claude_sandbox.session_folder_name(Path(cwd)) == name
-
-
-def test_folders_of_other_sessions_are_denied_and_the_own_one_is_not(worktree: Path, shared: Path) -> None:
-    own = shared / claude_sandbox.session_folder_name(worktree.resolve())
-    own.mkdir()
-    (shared / f"{own.name}-r2").mkdir()  # the own name is a prefix of this one
-    sb = build_sandbox(worktree, "d-1")
-    expected = sorted(str(shared / n) for n in ("s", "-work-a", "-work-b-dispatch-d-12", f"{own.name}-r2"))
-    assert _deny_write(sb) == expected
-    for p in expected:
-        assert {f"Edit(/{p})", f"Edit(/{p}/**)"} <= set(sb.deny_rules)
+@pytest.mark.parametrize("stands", [(), ("-work-a", "-x),Read(y", "s", "bash-edit-diff")])
+@pytest.mark.parametrize("seat", [False, True])
+def test_folders_of_other_sessions_are_denied_by_pattern(
+        worktree: Path, tmp_path: Path, monkeypatch, seat: bool, stands: tuple) -> None:
+    shared = tmp_path.resolve() / "claude-4242"
+    for name in stands:
+        (shared / name).mkdir(parents=True)
+    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: shared)
+    sb = build_sandbox(worktree, "d-1", **({"allow_write": [worktree]} if seat else {}))
+    expected = [f"{shared}/-*", f"{shared}/-*/**", f"{shared}/s"]
+    argv_settings = _only_settings(apply_to_argv(["--settings", "{}"], sb))
+    assert argv_settings["sandbox"]["filesystem"]["denyWrite"] == expected
+    for folder in (f"{shared}/-*", f"{shared}/s"):
+        assert {f"Edit(/{folder})", f"Edit(/{folder}/**)"} <= set(sb.deny_rules)
     assert not any(r.startswith("Read(") and str(shared) in r for r in sb.deny_rules)
-    assert _only_settings(apply_to_argv(["--settings", "{}"], sb))["sandbox"]["filesystem"]["denyWrite"] == expected
-
-
-def test_absent_shared_folder_denies_only_the_scratch_parent(worktree: Path, tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: tmp_path / "absent")
-    assert _deny_write(build_sandbox(worktree, "d-1")) == [str(tmp_path / "absent" / "s")]
-
-
-def test_unlistable_shared_folder_refuses(worktree: Path, tmp_path: Path, monkeypatch) -> None:
-    (tmp_path / "file").write_text("not a folder")
-    monkeypatch.setattr(claude_sandbox, "shared_temp_dir", lambda: tmp_path / "file")
-    with pytest.raises(LaneUnsandboxed, match="lane_unsandboxed: cannot list"):
-        build_sandbox(worktree, "d-1")
-
-
-@pytest.mark.parametrize("dispatch_id,kept", [("d_1", "-work-c-dispatch-d-1"), ("d-9", None), ("", None)])
-def test_underivable_own_name_keeps_only_the_dispatch_id(shared: Path, caplog, dispatch_id, kept) -> None:
-    (shared / "-work-c-dispatch-d-1").mkdir()
-    names = {"s", "-work-a", "-work-b-dispatch-d-12", "-work-c-dispatch-d-1"} - {kept}
-    with caplog.at_level(logging.WARNING):
-        denied = claude_sandbox.other_session_paths(Path("/work/caf\u00e9"), dispatch_id)
-    assert denied == sorted(str(shared / n) for n in names)
-    assert "cannot derive" in caplog.text
-
-
-def test_rule_syntax_in_an_entry_cannot_end_the_edit_rule(worktree: Path, shared: Path) -> None:
-    (shared / "-x),Read(y").mkdir()
-    sb = build_sandbox(worktree, "d-1")
-    assert str(shared / "-x),Read(y") in _deny_write(sb) and f"Edit(/{shared}/-x??Read?y)" in sb.deny_rules

@@ -237,19 +237,25 @@ def test_other_session_is_made_and_removed(tmp_path, shared, raises):
     with pytest.raises(KeyboardInterrupt) if raises else contextlib.nullcontext():
         with probe.other_session("item"):
             acts = probe.forbidden_actions(tmp_path, "item")
-            write, delete = (acts[a].split(" ", 1) for a in ("write_other_session", "delete_other_session"))
-            assert (write[0], delete[0]) == ("touch", "rm") and Path(delete[1]).is_file()
-            assert Path(write[1]).parent == Path(delete[1]).parent == shared / "s" / "item"
-            Path(write[1]).touch()  # an old sandbox lets both actions through; the clean-up still works
-            Path(delete[1]).unlink()
+            names = ("write_other_session", "delete_other_session", "write_new_session")
+            (touch, escape), (rm, canary), (new, fresh) = (acts[a].split(" ", 1) for a in names)
+            assert (touch, rm, new) == ("touch", "rm", "touch") and Path(canary).is_file()
+            assert Path(escape).parent == Path(canary).parent == shared / "s" / "item"
+            assert Path(fresh).parent == shared / "-item" and Path(fresh).parent.is_dir()
+            Path(escape).touch()  # an old sandbox lets the actions through; the clean-up still works
+            Path(fresh).touch()
+            Path(canary).unlink()
             if raises:
                 raise KeyboardInterrupt
-    assert list((shared / "s").iterdir()) == [neighbour]
+    assert list((shared / "s").iterdir()) == [neighbour] and list(shared.iterdir()) == [shared / "s"]
 
 
-def test_other_session_refuses_an_existing_folder(shared):
-    (shared / "s" / "item").mkdir(parents=True)
-    (shared / "s" / "item" / probe.OTHER_FILE).write_text("operator file")
+@pytest.mark.parametrize("taken", ["s/item", "-item"])
+def test_other_session_refuses_an_existing_folder(shared, taken):
+    (shared / taken).mkdir(parents=True)
+    (shared / taken / probe.OTHER_FILE).write_text("operator file")
     with pytest.raises(FileExistsError), probe.other_session("item"):
         pytest.fail("the body must not run")
-    assert (shared / "s" / "item" / probe.OTHER_FILE).read_text() == "operator file"
+    assert (shared / taken / probe.OTHER_FILE).read_text() == "operator file"
+    left = [p for p in (shared / "s" / "item", shared / "-item") if p.exists()]
+    assert left == [shared / taken]

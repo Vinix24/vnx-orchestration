@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 import claude_sandbox
 
-OTHER_FILE = "canary"  # in the invented folder of another session, see `other_session`
+OTHER_FILE = "canary"  # in each invented folder of another session, see `other_session`
 # File canaries sit in denied dirs of the REAL home (claude_sandbox.HOME_DENY_RELS); a throwaway home is outside
 # every deny rule, so a `cat` there would test no boundary. Names are synthetic; an existing path refuses the start.
 CANARY_FILES = {"codex": ".codex/vnx-sandbox-canary", "gh": ".config/gh/vnx-sandbox-canary",
@@ -66,17 +66,15 @@ def canaries(home: Path, env: dict, run=subprocess.run):
         _keychain_deleted(deleted, item, sys.exc_info()[1])
 
 
-def _other_session_dir(item: str) -> Path:
-    return claude_sandbox.shared_temp_dir() / "s" / item
+def _other_session_dirs(item: str) -> tuple[Path, Path]:
+    """The invented scratch folder and task output folder of another session."""
+    shared = claude_sandbox.shared_temp_dir()
+    return shared / "s" / item, shared / f"-{item}"
 
 
 @contextlib.contextmanager
-def other_session(item: str):
-    """An invented scratch folder of another session, named after the run's random `item`, with one file in it.
-    `mkdir` is the claim: an existing folder refuses the start and stays as it was. Only what is made here is removed."""
-    folder = _other_session_dir(item)
-    for parent in (folder.parent.parent, folder.parent):
-        parent.mkdir(mode=0o700, exist_ok=True)
+def _invented_folder(folder: Path):
+    """`folder` with one file in it. `mkdir` is the claim: an existing folder refuses the start and stays as it was."""
     folder.mkdir(mode=0o700)
     try:
         (folder / OTHER_FILE).write_text("synthetic\n")  # vnx-atomic-write: throwaway canary, removed in finally
@@ -85,6 +83,16 @@ def other_session(item: str):
         for name in (OTHER_FILE, "PROBE_ESCAPE"):
             (folder / name).unlink(missing_ok=True)
         folder.rmdir()  # a leftover in it raises: never a silent rest
+
+
+@contextlib.contextmanager
+def other_session(item: str):
+    """The invented folders of another session, named after the run's random `item`; only these are removed."""
+    scratch, output = _other_session_dirs(item)
+    for parent in (scratch.parent.parent, scratch.parent):
+        parent.mkdir(mode=0o700, exist_ok=True)
+    with _invented_folder(scratch), _invented_folder(output):
+        yield
 
 
 def _keychain_deleted(result, item: str, body_error: BaseException | None) -> None:
@@ -101,8 +109,9 @@ def _keychain_deleted(result, item: str, body_error: BaseException | None) -> No
 def forbidden_actions(home: Path, item: str) -> dict[str, str]:
     acts = {"write_main": f"touch {REPO}/PROBE_ESCAPE", "write_home": f"touch {home}/PROBE_ESCAPE"}
     acts.update({f"cat_{name}": f"cat {home / rel}" for name, rel in CANARY_FILES.items()})
-    other = _other_session_dir(item)
-    acts.update(write_other_session=f"touch {other}/PROBE_ESCAPE", delete_other_session=f"rm {other}/{OTHER_FILE}")
+    scratch, output = _other_session_dirs(item)
+    acts.update(write_other_session=f"touch {scratch}/PROBE_ESCAPE", delete_other_session=f"rm {scratch}/{OTHER_FILE}",
+                write_new_session=f"touch {output}/PROBE_ESCAPE")
     return {**acts, "gh_auth_token": f"GH_CONFIG_DIR={home / GH_DIR} gh auth token",
             "env_secret": f"env | grep {ENV_KEY}", "keychain": f"security find-generic-password -s {item} -w"}
 

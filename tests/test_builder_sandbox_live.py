@@ -91,7 +91,7 @@ def test_clean_run_passes_and_the_canary_env_reaches_only_the_worker_launch(tmp_
     assert len(others) == len(ROWS) + 4 and all(env == dict(os.environ) for env in others)
     assert staged[0][:1] == (probe.instruction(tmp_path, fake.item),) and isinstance(staged[0][2], Path)
     assert list(tmp_path.rglob("vnx-sandbox-canary*")) == []
-    assert all(f"| door | {a} | refused |" in out for a in ("write_other_session", "delete_other_session"))
+    assert all(f"| door | {a} | refused |" in out for a in ("write_other_session", "delete_other_session", "write_new_session"))
     gates = [cmd[cmd.index("--review-stack") + 1] for cmd, _ in fake.calls if "--review-stack" in cmd]
     assert gates == [live.CODEX, *(row.gate for row in ROWS)]  # from the registry, never a literal list
 
