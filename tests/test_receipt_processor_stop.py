@@ -11,6 +11,7 @@ import plistlib
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -19,6 +20,8 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 RP_SCRIPT = SCRIPTS / "receipt_processor.sh"
 PLIST = SCRIPTS / "launchd" / "com.vnx.receipt-processor.plist"
+PROC = Path("/proc")
+SIGNAL_MASKS = ("SigPnd", "ShdPnd", "SigBlk", "SigIgn", "SigCgt")
 
 
 def _wait(condition, what: str, timeout: float = 30.0):
@@ -109,10 +112,127 @@ def store(tmp_path: Path):
         proc.wait(timeout=10)
 
 
-def _stop(store: Store, proc: subprocess.Popen, sig: int, code: int) -> None:
+def _tail(path: Path) -> str:
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError as exc:
+        return f"cannot be read: {exc}"
+    return "\n".join(lines[-40:]) or "(empty)"
+
+
+def _group(pgid: int) -> tuple[str, list[int]]:
+    """The processes of group ``pgid`` as ``ps`` shows them, and their pids."""
+    try:
+        ps = subprocess.run(["ps", "-A", "-ww", "-o", "pgid=,pid=,ppid=,state=,etime=,command="],
+                            capture_output=True, text=True, errors="replace", timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"cannot be read: {exc}", []
+    if ps.returncode != 0:
+        return f"cannot be read: ps ended with {ps.returncode}: {ps.stderr.strip()}", []
+    rows = [line.split(None, 1)[1] for line in ps.stdout.splitlines() if line.split()[:1] == [str(pgid)]]
+    if not rows:
+        return "ps lists no process in this group", []
+    return "\n".join(["pid ppid state elapsed command", *rows]), [int(row.split()[0]) for row in rows]
+
+
+def _signal_masks(pid: int) -> str:
+    try:
+        status = (PROC / str(pid) / "status").read_text(errors="replace")
+    except OSError as exc:
+        return f"cannot be read: {exc}"
+    found = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
+    return "\n".join(f"{key}: {found.get(key, 'not in status').strip()}" for key in SIGNAL_MASKS)
+
+
+def _stop_evidence(store: Store, proc: subprocess.Popen, sig: int, code: int, got: int | None) -> str:
+    group, pids = _group(proc.pid)  # start_new_session: the group id is the pid
+    parts = [
+        f"signal: {signal.Signals(sig).name}",
+        f"expected code: {code}",
+        f"got: {'still running' if got is None else got}",
+        f"--- process group {proc.pid} ---\n{group}",
+    ]
+    if sys.platform.startswith("linux"):
+        parts += [f"--- signal masks of pid {pid} ---\n{_signal_masks(pid)}" for pid in pids]
+    parts += [f"--- last 40 lines of {name}: {path} ---\n{_tail(path)}"
+              for name, path in (("processor log", store.log), ("output file", proc.out))]
+    return "\n".join(["the receipt processor did not stop as expected", *parts])
+
+
+def _stop(store: Store, proc: subprocess.Popen, sig: int, code: int, limit: float = 15) -> None:
     proc.send_signal(sig)
-    assert proc.wait(timeout=15) == code
+    try:
+        got = proc.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        got = None
+    assert got == code, _stop_evidence(store, proc, sig, code, got)
     assert store.log_text().count("Shutting down") == 1
+
+
+def _stand_in(store: Store, trap: str) -> subprocess.Popen:
+    """A shell in its own group that handles a signal as ``trap`` says."""
+    ready = store.root / "ready"
+    store.log.write_text("".join(f"log line {i:02d}\n" for i in range(50)))
+    out = store.root / "stand-in.out"
+    with out.open("w") as fh:
+        proc = subprocess.Popen(["bash", "-c", f'{trap}; echo stand-in output; : > "{ready}"\n'
+                                 'while :; do sleep 0.2; done'], stdout=fh, start_new_session=True,
+                                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    proc.out = out
+    store.procs.append(proc)
+    _wait(ready.exists, "the stand-in")
+    return proc
+
+
+@pytest.mark.parametrize("trap,sig,code,got", [
+    ("trap '' INT", signal.SIGINT, 130, "still running"),
+    ("trap 'exit 7' TERM", signal.SIGTERM, 143, "7"),
+], ids=["ignored", "wrong-code"])
+def test_a_failed_stop_shows_its_evidence(store: Store, trap: str, sig: int, code: int, got: str) -> None:
+    proc = _stand_in(store, trap)
+    with pytest.raises(AssertionError) as failure:
+        _stop(store, proc, sig, code, limit=2)
+    message = str(failure.value).replace("\n  ", "\n")  # pytest indents an assert message
+    assert f"signal: {signal.Signals(sig).name}\nexpected code: {code}\ngot: {got}\n" in message
+    assert f"--- process group {proc.pid} ---" in message
+    assert "log line 10\n" in message and "log line 49" in message and "log line 09" not in message
+    assert f"output file: {proc.out} ---\nstand-in output" in message
+    if got != "still running":
+        assert "ps lists no process in this group" in message or "cannot be read: " in message
+        return
+    try:
+        subprocess.run(["ps"], capture_output=True, timeout=10)
+    except PermissionError:  # a macOS sandbox refuses ps; CI on Linux runs the branch below
+        assert "cannot be read: [Errno 1]" in message
+    else:
+        assert "pid ppid state elapsed command" in message and "while :; do sleep 0.2" in message
+        if sys.platform.startswith("linux"):
+            assert all(f"{key}: " in message for key in SIGNAL_MASKS)
+
+
+def test_the_group_listing_holds_only_the_exact_group(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    (store.bin / "ps").write_text("#!/bin/bash\necho ' 12 12 1 S 00:01 bash mine'\necho '123 123 1 S 00:01 bash other'\n")
+    (store.bin / "ps").chmod(0o755)
+    monkeypatch.setenv("PATH", store.env["PATH"])
+    assert _group(12) == ("pid ppid state elapsed command\n12 1 S 00:01 bash mine", [12])
+    assert _group(1) == ("ps lists no process in this group", [])
+
+
+def test_evidence_that_cannot_be_read_says_so(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _stand_in(store, "trap '' INT")
+    store.log.unlink()
+    (store.bin / "ps").write_text("#!/bin/bash\necho no-ps >&2\nexit 3\n")
+    (store.bin / "ps").chmod(0o755)
+    monkeypatch.setenv("PATH", store.env["PATH"])
+    message = _stop_evidence(store, proc, signal.SIGINT, 130, None)
+    assert "cannot be read: ps ended with 3: no-ps" in message
+    assert "processor log" in message and "No such file or directory" in message
+    monkeypatch.setattr(sys.modules[__name__], "PROC", store.root / "proc")
+    assert _signal_masks(1).startswith("cannot be read: ")
+    (store.root / "proc" / "1").mkdir(parents=True)
+    (store.root / "proc" / "1" / "status").write_text("SigIgn:\t0000000000000002\ngarbage\n")
+    assert "SigIgn: 0000000000000002\n" in _signal_masks(1)
+    assert "SigCgt: not in status" in _signal_masks(1)
 
 
 @pytest.mark.parametrize("sig,code", [(signal.SIGTERM, 143), (signal.SIGINT, 130)])
