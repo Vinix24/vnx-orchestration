@@ -63,6 +63,12 @@ view in `docs/operations/INTELLIGENCE_CORPUS_QUARANTINE.md`.
 Exit `3` is a refusal before the first write. Exit `4` is never "try again": the
 store is already changed or the artifact is already sealed.
 
+### Agent messages (`vnx msg`, `scripts/msg_cli.py`)
+
+`0` done, `1` unexpected, `2` wrong arguments, `3` refused (the reason code is the first word on stderr), `4` the ledger
+was not written, `5` the ledger is unreadable or `status` found an error, `6` `disabled` or `sweep_stale`, `69` the module
+of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAGES.md`; the contract is ADR-115.
+
 ## Notes
 
 - Scripts should default to JSON output for machine parsing.

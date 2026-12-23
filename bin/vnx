@@ -458,6 +458,8 @@ Process commands (visibility and control):
                      (slot exit codes: 0 done, 75 capacity refusal after the wait, 78 invalid)
   inbox [--json] [--present]  Operator queue: open points to answer; also ask, answer, push-due
                      (exit 0 done, 2 refused, 78 ledger unreadable)
+  msg send|inbox|ack|update|show|status|listen|release|sweep [--json]
+                     Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
   morning-round tick [--project-id <id>] [--dry-run]  Start the morning round per project (idempotent per day)
   morning-round stop [--project-id <id>] --reason decided|deadline  End the round once per project and day
@@ -2784,6 +2786,9 @@ main() {
       ;;
     inbox)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/inbox_cli.py" "$@"
+      ;;
+    msg)
+      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/msg_cli.py" "$@"
       ;;
     providers)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/providers_cli.py" "$@"

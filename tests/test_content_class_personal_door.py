@@ -28,8 +28,9 @@ def boundary(tmp_path, monkeypatch, harness_builder_admitted):  # noqa: F811
     pin_boundary(monkeypatch, path)
     monkeypatch.setattr(content_class, "_unconfigured_notice_given", False, raising=False)
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
     path.write_text(json.dumps({
-        "version": 1, "personal_roots": [str(tmp_path / "Personal")], "client_roots": [str(tmp_path / "Client")],
+        "version": 1, "personal_roots": ["~/Personal", "~/Priv\u00e9", "~/Nguy\u1ec5n", "~/Strasse"], "client_roots": ["~/Client"],
         "client_project_ids": ["vnx-dev"], "provider_exceptions": {"vnx-dev": [p.value for p in Provider]}}))
     (tmp_path / "Personal").mkdir()
     return path
@@ -38,9 +39,11 @@ def boundary(tmp_path, monkeypatch, harness_builder_admitted):  # noqa: F811
 @pytest.mark.parametrize("provider", [p.value for p in Provider if p is not Provider.AUTO] + ["", "new", "Claude"])
 def test_only_claude_and_local_models_get_personal_content(provider, tmp_path):
     allowed = provider in ("claude", "local-gemma")
-    for text, path in ((f"read {tmp_path}/Personal/a.md", "x"), (f"read {tmp_path}/personal/a.md", "x"),
-                       ("clean", "Personal/a.md"), (None, "x")):
-        assert (content_class.personal_refusal(provider, text=text, paths=[tmp_path / path]) is None) is allowed
+    names = ("Personal", "personal", "PRIV\u00c9", "priv\u00e9", "Prive\u0301", "PRIVE\u0301", "Nguy\u00ea\u0303n", "Stra\u00dfe")
+    spelled = [(f"read {home}/{name}/a.md", "x") for home in (tmp_path, "~", "$HOME", "${HOME}") for name in names]
+    for text, path in (*spelled, ("clean", "Personal/a.md"), (None, "x")):
+        refusal = content_class.personal_refusal(provider, text=text, paths=[tmp_path / path])
+        assert (refusal is None) is allowed and (allowed or text is None or "class=personal" in refusal), ascii(text)
     assert content_class.personal_refusal(provider, text=f"read {tmp_path}/Client/a.md") is None
 
 

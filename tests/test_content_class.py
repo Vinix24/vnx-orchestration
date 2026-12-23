@@ -7,6 +7,7 @@ the real ~/.vnx, ~/.claude or ~/Personal.
 import json
 import os
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -335,3 +336,114 @@ def test_g5_three_levels_the_deepest_containing_entry_decides(world, order):
     assert _classify(world, broad).project_id == "proj-broad"
     assert _classify(world, deep / "src").project_id == "client-x-id"
 
+
+# --- every spelling of a restricted folder (OI-3464) --------------------------------------------
+
+SPELLINGS = {
+    "upper": str.upper,
+    "lower": str.lower,
+    "nfd": lambda s: unicodedata.normalize("NFD", s),
+    "upper-nfd": lambda s: unicodedata.normalize("NFD", s.upper()),
+}
+ROOTS = [("Office/Ren\u00e9e", cc.CLIENT), ("Priv\u00e9", cc.PERSONAL)]
+spelled = pytest.mark.parametrize("spelling", SPELLINGS)
+each_root = pytest.mark.parametrize("root, cls", ROOTS)
+
+
+@pytest.fixture
+def office(tmp_path, monkeypatch):
+    """A client root the boundary file names through a symlink, a personal root, and a registry."""
+    home = tmp_path / "home"
+    for name in ("Office", "Desktop", "dev/Acme-Site", "dev/Tool"):
+        (home / name).mkdir(parents=True)
+    (home / "Desktop" / "OFFICE").symlink_to(home / "Office")
+    monkeypatch.setenv("HOME", str(home))
+    boundary_file = tmp_path / "boundary.json"
+    boundary_file.write_text(json.dumps({
+        "version": 1, "client_roots": ["~/Desktop/OFFICE/Ren\u00e9e"], "personal_roots": ["~/Priv\u00e9"],
+        "client_project_ids": ["acme-site"], "provider_exceptions": {"acme-site": ["deepseek"]},
+        "own_message_senders": [{"dir": "~/Office/Ren\u00e9e/op", "decision": "B-20261223-0a1b2c3d"}]}))
+    registry = tmp_path / "projects.json"
+    registry.write_text(json.dumps({"projects": [
+        {"project_id": "acme-site", "path": str(home / "dev" / "Acme-Site")},
+        {"project_id": "acme-site", "path": str(tmp_path / "outside" / "Acme-Site")},
+        {"project_id": "tool", "path": str(home / "dev" / "Tool")}]}))
+    return {"home": home, "boundary": cc.load_boundary(boundary_file), "registry": registry}
+
+
+@spelled
+@each_root
+@pytest.mark.parametrize("below", ["", "/xx/deep"])
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_restricted_root_keeps_its_class_in_every_spelling(office, spelling, root, cls, below, exists):
+    if exists:
+        (office["home"] / (root + below)).mkdir(parents=True)
+    path = office["home"] / SPELLINGS[spelling](root + below)
+    assert _classify(office, path).cls == cls
+
+
+@spelled
+@each_root
+@pytest.mark.parametrize("prefix", ["{home}", "~", "$HOME", "${{HOME}}"])
+@pytest.mark.parametrize("sentence", ["please read {} and summarise", 'cat "{}"', "cat '{}'"])
+def test_a_text_names_a_restricted_root_in_every_spelling(office, spelling, root, cls, prefix, sentence):
+    path = f"{prefix.format(home=office['home'])}/{SPELLINGS[spelling](root)}/xx/plan.md"
+    assert cc.classify_text(sentence.format(path), office["boundary"]) == cc.Origin(cls, None, cc.SRC_TEXT_PATH)
+
+
+@pytest.mark.parametrize("prefix", ["{home}", "~", "$HOME", "${{HOME}}"])
+@pytest.mark.parametrize("name", ["Desktop/OFFICE/Ren\u00e9e", "desktop/office/rene\u0301e"])
+def test_a_text_names_the_root_through_the_symlink_of_the_boundary_file(office, prefix, name):
+    text = f"see {prefix.format(home=office['home'])}/{name}/xx/plan.md."
+    assert cc.classify_text(text, office["boundary"]).cls == cc.CLIENT
+
+
+def test_a_glob_before_a_concrete_path_does_not_hide_it(office):
+    text = "scan ~/Priv\u00e9/*:$HOME/Priv\u00e9/xx/log.md"
+    assert cc.classify_text(text, office["boundary"]).cls == cc.PERSONAL
+
+
+@pytest.mark.parametrize("base", ["home/dev", "outside"])
+def test_a_registered_client_in_other_capitals_is_client_without_an_exception(office, base):
+    origin = _classify(office, office["home"].parent / base / "ACME-site" / "src")
+    assert origin == cc.Origin(cc.CLIENT, "acme-site", cc.SRC_REGISTRY)
+    assert not cc.exception_applies(origin, "deepseek", office["boundary"])
+
+
+def test_the_class_never_drops_and_a_grant_stays_exact(office):
+    """(path or text, answer of main before OI-3464, answer now)."""
+    home, b = office["home"], office["boundary"]
+    for name, before, now in [
+        ("Office/Ren\u00e9e/xx", cc.CLIENT, cc.CLIENT), ("OFFICE/ren\u00e9e/xx", cc.OWN, cc.CLIENT),
+        ("Priv\u00e9/xx", cc.PERSONAL, cc.PERSONAL), ("PRIV\u00c9/xx", cc.OWN, cc.PERSONAL),
+        ("Office/Ren\u00e9e-old/x", cc.OWN, cc.OWN), ("Priv\u00e9e/x", cc.OWN, cc.OWN),
+        ("dev/Acme-Site", cc.CLIENT, cc.CLIENT), ("dev/acme-site", cc.OWN, cc.CLIENT),
+        ("dev/Tool/src", cc.FABRIC, cc.FABRIC), ("dev/TOOL/src", cc.OWN, cc.OWN),
+        ("../elsewhere", cc.UNKNOWN, cc.UNKNOWN),
+    ]:
+        assert cc._RANK[now] >= cc._RANK[before]
+        assert _classify(office, home / name).cls == now, name
+    for text, before, now in [
+        ("~/Office/Ren\u00e9e/x", cc.CLIENT, cc.CLIENT), ("~/OFFICE/REN\u00c9E/x", None, cc.CLIENT),
+        (f"{home}/Priv\u00e9/x", cc.PERSONAL, cc.PERSONAL), ("$HOME/Priv\u00e9/x", None, cc.PERSONAL),
+        ("~/Office/Ren\u00e9e-old/x", None, None), ("$HOME/PRIV\u00c9E/x", None, None),
+        ("~/PRIV\u00c9/*/x", None, None), ("$HOME/PRIV\u00c9/", None, None), ("/srv/priv\u00e9/x", None, None),
+    ]:
+        assert cc._RANK.get(now, 0) >= cc._RANK.get(before, 0)
+        assert getattr(cc.classify_text(text, b), "cls", None) == now, text
+    assert cc.sender_may_declare_own(home / "Office/Ren\u00e9e/op", boundary=b) is True
+    assert cc.sender_may_declare_own(home / "OFFICE/REN\u00c9E/OP", boundary=b) is False
+    assert cc.exception_applies(_classify(office, home / "dev/Acme-Site"), "deepseek", b) is True
+
+
+def test_a_boundary_built_by_hand_needs_no_written_roots(office):
+    by_hand = cc.Boundary(configured=True, client_roots=(office["home"] / "Office" / "Ren\u00e9e",))
+    assert by_hand.written_roots == ()
+    assert cc.classify_text("~/OFFICE/REN\u00c9E/xx", by_hand).cls == cc.CLIENT
+
+
+def test_a_home_directory_that_is_the_filesystem_root_still_matches(monkeypatch):
+    monkeypatch.setenv("HOME", "/")
+    by_hand = cc.Boundary(configured=True, personal_roots=(Path("/srv-x/Diary"),))
+    for text in ("/srv-x/Diary/a", "/SRV-X/diary/a", "~/srv-x/diary/a"):
+        assert cc.classify_text(text, by_hand).cls == cc.PERSONAL

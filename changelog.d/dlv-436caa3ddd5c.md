@@ -1,0 +1,1 @@
+- feat(msg): `agent_message_policy.py` decides whether an agent message may be sent (ADR-115, MSG-2b): route, data class, account and hourly rate, one fixed reason code per refusal. Nothing calls it until the core (MSG-1) is merged.
