@@ -111,5 +111,5 @@ def test_status_is_the_same_through_both_entrances(tmp_path):
     for report in reports:
         for item in report["messages"]:
             del item["age_s"]
-    assert results[0].returncode == results[1].returncode == 0, [r.stderr for r in results]
+    assert [r.returncode for r in results] == [5, 5] and [e["reason"] for e in reports[0]["errors"]] == ["roles_invalid"]
     assert reports[0] == reports[1] and reports[0]["messages"][0]["message_id"] == message["message_id"]

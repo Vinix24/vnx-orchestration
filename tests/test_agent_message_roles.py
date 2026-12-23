@@ -32,7 +32,7 @@ def _lines(directory):
 
 def _fold(directory):
     lines = _lines(directory)
-    fold = SimpleNamespace(messages={}, listeners={}, last_line={}, run_ids=set(), line_count=len(lines))
+    fold = SimpleNamespace(messages={}, listeners={}, last_line={}, run_ids=set(), line_count=len(lines), damaged=())
     for number, line in enumerate(lines, 1):
         if line["event"] == "sent":
             fold.messages[line["message_id"]] = SimpleNamespace(**line)

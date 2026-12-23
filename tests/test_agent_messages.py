@@ -307,6 +307,8 @@ def role_for(cwd, book):
     for role in book.roles.values():
         if role.dir == Path(cwd).resolve(): return role
     raise am.Refused("role_unknown")
+def listener_states(fold, book):
+    return {role: "listening" if role in fold.listeners else "none" for role in book.roles}
 def current_session():
     return Session(os.environ["MSG_SESSION"], "claude_code", "vnx", 1, "x")
 def current_listener(fold, role, session):

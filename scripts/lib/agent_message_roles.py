@@ -182,12 +182,22 @@ def _is_session(holder: "Listener", session: Session) -> bool:
             and (session.harness == "codex" or _same_process(holder, session)))
 
 
-def _is_dead(holder: "Listener") -> bool:
-    """True only on proof: the process is gone, or its number now has another start time."""
-    if holder.harness == "codex" or type(holder.pid) is not int or holder.pid <= 0 or not holder.pid_started:
-        return False
+def _presence(holder: "Listener") -> str:
+    """``none`` only on proof (gone, or another start time). A Codex holder listens until released (decision 7)."""
+    if holder.harness == "codex":
+        return "listening"
+    if type(holder.pid) is not int or holder.pid <= 0 or not holder.pid_started:
+        return "unknown"
     state, started = _probe(holder.pid)
-    return state == "dead" or (state == "alive" and bool(started) and started != holder.pid_started)
+    if state == "dead":
+        return "none"
+    if state != "alive" or not started:
+        return "unknown"
+    return "listening" if started == holder.pid_started else "none"
+
+
+def _is_dead(holder: "Listener") -> bool:
+    return _presence(holder) == "none"
 
 
 def _read_proof(role: Role, run_id: str) -> Dict[str, str]:
@@ -248,6 +258,23 @@ def _prior(fold: "Fold", role: str) -> Optional["Listener"]:
     """The holder, or the last one when a damaged line made the fold lose it (decision 5)."""
     last = fold.last_line.get(role)
     return fold.listeners.get(role) or (last if last is not None and last.action != "released" else None)
+
+
+def _damaged_after(fold: "Fold", last: Optional["Listener"]) -> bool:
+    """A damaged line stands after ``last``, or anywhere when the role has no readable listener line."""
+    return any(last is None or number > last.generation for number, _ in fold.damaged)
+
+
+def listener_states(fold: "Fold", book: RoleBook) -> Dict[str, str]:
+    """``listening``, ``none`` or ``unknown`` for every role of the book. Damage comes before the process."""
+    states: Dict[str, str] = {}
+    for role in book.roles:
+        if _damaged_after(fold, fold.last_line.get(role)):
+            states[role] = "unknown"
+            continue
+        holder = _prior(fold, role)
+        states[role] = "none" if holder is None else _presence(holder)
+    return states
 
 
 def _lines(fold: "Fold", role: str, who: Any, action: str, frees: bool, run_id: Optional[str] = None,
@@ -351,6 +378,9 @@ def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Option
 
         def build(fold: "Fold") -> List[dict]:
             holder = current_listener(fold, name, session) if session else _prior(fold, name)
+            last = None if session else fold.last_line.get(name)
+            if holder is None and last is not None and _damaged_after(fold, last):
+                holder = last  # already released, but a later damaged line makes that doubtful: release once more
             if holder is None:
                 raise _refused("not_listener", f"nobody holds {name}")
             return _lines(fold, name, holder, "released", True, decision=decision)
