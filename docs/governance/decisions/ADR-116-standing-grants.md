@@ -177,7 +177,7 @@ An absent ledger has no first line. It is `used 0 times` only when the inbox sho
 
 | Build | Owns | After |
 |---|---|---|
-| SG-1 | `scripts/lib/standing_grants.py`; the three keys in `scripts/lib/config_registry.py` | SG-0 |
+| SG-1 | `scripts/lib/standing_grants.py`; `scripts/lib/standing_grant_scope.py` (what an item may be: programs and paths); the three keys in `scripts/lib/config_registry.py` | SG-0 |
 | SG-2 | `scripts/grant_cli.py` with every command except `report`; **`bin/vnx`**, `scripts/lib/vnx_mode.py`, `docs/EXIT_CODES.md`; the `grant:` form in `scripts/lib/operator_queue_ask.py`; `promote_under_grant` in `scripts/planning_cli.py` | SG-1 |
 | SG-3 | `report` in `scripts/grant_cli.py`, the end-to-end check | SG-2 |
 
