@@ -1,8 +1,8 @@
 """track_closeout.py — read-only check whether a track is complete (CG-1).
 
-``vnx objective closeout <track>`` runs five checks, each ``pass``, ``fail`` or ``unmeasured``:
+``vnx objective closeout <track>`` runs six checks, each ``pass``, ``fail`` or ``unmeasured``:
 1 deliverables, 2 pull requests, 3 ``VNX CI`` on main, 4 open items, 5 done-when commands
-(``track_done_when``). It writes nothing to the store; commands run only with ``--run-commands``.
+(``track_done_when``), 6 ``track_closeout_review``. Only ``--run-commands`` runs them, only ``--stage-review`` writes.
 ``unmeasured`` is a source that could not be read (GitHub unreachable, a missing file) or a
 track with nothing recorded; it is never a pass. Every read is scoped by ``project_id`` (ADR-007).
 
@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import objective_reconcile
 import schema_manifest
+import track_closeout_review
 import track_done_when
 import tracks as tracks_lib
 from coordination_db import TERMINAL_DISPATCH_STATES
@@ -171,7 +172,7 @@ class _Github:
 
     def pr(self, number: int) -> Optional[Dict[str, Any]]:
         return objective_reconcile._gh_pr_view(
-            number, self.repo_root, gh_binary=self.binary, fields="state,mergedAt,mergeCommit",
+            number, self.repo_root, gh_binary=self.binary, fields="state,mergedAt,mergeCommit,changedFiles,commits",
         )
 
     def json(self, args: List[str]) -> Optional[Any]:
@@ -374,9 +375,10 @@ def run_closeout(
     state_dir: Path, project_id: str, track_id: str, *,
     repo_root: Optional[Path] = None,
     run_commands: bool = False,
+    stage_review: bool = False,
     github_factory: Callable[[Optional[Path]], _Github] = _Github,
 ) -> Dict[str, Any]:
-    """Run the five checks. Returns ``{track, project_id, exit_code, checks}``.
+    """Run the six checks. Returns ``{track, project_id, exit_code, checks}``.
 
     ``exit_code`` is 3 with no checks when the track is not in this project.
     Raises ``CloseoutError`` when the store cannot be opened (the CLI maps it to exit 2: unmeasured).
@@ -396,6 +398,8 @@ def run_closeout(
             check_ci(gh, prs),
             check_open_items(conn, Path(state_dir), project_id, track_id),
             check_done_when(dict(track), Path(state_dir), project_id, repo_root, run_commands),
+            _check("track_review", track_closeout_review.review_findings(
+                conn, dict(track), gh, prs, Path(state_dir).parent, project_id, stage=stage_review)),
         ]
     finally:
         conn.close()

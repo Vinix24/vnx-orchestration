@@ -1993,6 +1993,21 @@
                 ],
                 "required": false,
                 "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreTrueAction",
+                "const": true,
+                "default": false,
+                "dest": "stage_review",
+                "help": "stage (never fire) one review over the whole track when it needs one",
+                "metavar": null,
+                "nargs": 0,
+                "option_strings": [
+                  "--stage-review"
+                ],
+                "required": false,
+                "type": null
               }
             ],
             "aliases": [],
