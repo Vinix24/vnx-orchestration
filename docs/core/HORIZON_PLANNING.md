@@ -35,7 +35,7 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 | `reconcile` | Close/advance tracks against merged-PR evidence (`--apply` to write). |
 | `reconcile-review` | Record a post-run review verdict (`ok`/`false-candidate`) for a reconcile run in `reconcile_history.ndjson`. |
 | `reconcile-streak` | Report the auto-close streak (gates `VNX_AUTO_CLOSE`). |
-| `closeout` | Read-only check whether a track is complete, without a model: `vnx objective closeout <track> [--json]`. Each check is `pass`, `fail` or `unmeasured` (see "Closeout check"). Writes nothing. |
+| `closeout` | Read-only check whether a track is complete, without a model: `vnx objective closeout <track> [--json]`. Each check is `pass`, `fail` or `unmeasured` (see "Closeout check"). Writes nothing without `--stage-review`. |
 | `close` | Advance a track's phase to done (human-gated transition). |
 | `reopen` | Reopen a closed track. |
 
@@ -48,6 +48,7 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 - `pull_requests` passes when every PR in the track's `pr_ref` is `MERGED`; a PR that is open or closed unmerged fails, and one GitHub cannot return is `unmeasured`.
 - `ci_on_main` passes when `VNX CI` has conclusion `success` on the track's last merge commit, or on a later main commit that contains it; the commit and run id are named. A `failure` on the merge commit with no later containing success fails.
 - `done_when` runs the `goal_state` lines ``check: `<command>` [expect: <text>]`` with `--run-commands`, in a temporary worktree of the fetched `origin/main`: exit code 0 (and the text in stdout) passes. No shell, no pipe or redirect, first word `python3`, `pytest`, `git`, `gh`, `./bin/vnx` or `bash <script in the tree>`, limit `VNX_CLOSEOUT_COMMAND_TIMEOUT`. Without the flag, or with no declared line, it is `unmeasured` and starts nothing. The commands are trusted input: the allowlist is not a sandbox.
+- `track_review` asks one review seat over the whole track (`scripts/lib/track_closeout_review.py`) when its plan scope is `architecture` or a merged PR touched a security path (`pr_size_policy.is_security_path`); an unreadable scope or policy counts as yes, and a light track without such a path passes without a seat. The range runs from the first parent of the first merge to the last merge, limited to the files of the track's own PRs. `--stage-review` stages one read-only `code-reviewer` dispatch for that range and prints its id; it never fires it (`vnx dispatch <id>` does), and a second call returns the same id. The check passes on a pass verdict for exactly this range, fails on a rejection, and is `unmeasured` when nothing was staged or reported, no verdict is readable, or a PR is not read as merged. A new merge is a new range and asks a new review.
 
 `unmeasured` also means a source could not be read (GitHub unreachable, `open_items.json` absent) or nothing was recorded; it is never a pass. Exit codes: `0` all pass, `1` a `fail`, `2` no `fail` but something `unmeasured`, `3` unknown track in this project. An unreadable store is `2`, reason on stderr.
 
