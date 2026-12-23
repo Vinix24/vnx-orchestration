@@ -373,6 +373,7 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     # OI-3230: the review scratch location did not resolve; the gate never started.
     "review_scratch_location_unresolved",
     "read_deny_unavailable",  # read deny for restricted roots not built or not proven; never started
+    "connectors_not_closed",  # an MCP server of the codex seat is on, or could not be ruled out; never started
     # ADR-102: the severity re-ask was not run or its answer refused: absence, not a verdict.
     "calibration_not_run", "calibration_refused",
     # The gate ran to completion and investigated nothing (OI-1485). Absence

@@ -65,16 +65,15 @@ def codex_exec(
 
     Raises subprocess.TimeoutExpired on timeout.
     Raises RuntimeError on non-zero exit, and its subclass ReadDenyUnavailable before any start
-    when the read deny for restricted roots cannot be proven.
+    when the read deny for restricted roots, or that no MCP server is on, cannot be proven.
     """
     from provider_costs import emit_provider_cost, price_run  # noqa: PLC0415
-    from codex_review_argv import codex_review_argv_prefix, require_read_deny
+    from codex_review_argv import closed_review_argv, codex_review_argv_prefix
     from providers import provider_registry
 
     model = provider_registry.resolve_codex_model(explicit=model)
 
-    cmd = [*codex_review_argv_prefix(cwd=None), "--model", model]
-    require_read_deny(cmd, None)
+    cmd = closed_review_argv([*codex_review_argv_prefix(cwd=None), "--model", model], None)
 
     try:
         result = subprocess.run(

@@ -39,7 +39,8 @@ from failure_classification import find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
 from codex_review_argv import (
-    codex_review_argv_prefix, default_scratch_parent, make_review_scratch, remove_review_scratch, require_read_deny,
+    CONNECTORS_REASON, ConnectorsNotClosed, closed_review_argv, codex_review_argv_prefix, default_scratch_parent,
+    make_review_scratch, remove_review_scratch,
 )
 from review_read_deny import REASON as READ_DENY_REASON, ReadDenyUnavailable
 import provider_costs
@@ -2090,7 +2091,8 @@ class GateRunner:
             return self._run_with_stall_detection(
                 gate=gate, request_payload=request_payload, cwd=cwd, scratch=scratch, **spawn)
         except ReadDenyUnavailable as exc:  # no verdict: codex never started
-            return _unlaunched_codex_result(READ_DENY_REASON, exc)
+            return _unlaunched_codex_result(
+                CONNECTORS_REASON if isinstance(exc, ConnectorsNotClosed) else READ_DENY_REASON, exc)
         finally:
             remove_review_scratch(scratch)
 
@@ -2132,10 +2134,11 @@ class GateRunner:
             from envelope_adapters_claude import PYTEST_TEMPROOT_ENV  # SV-7: pytest's tmp_path follows the scratch
             spawn_env = {**(spawn_env if spawn_env is not None else os.environ),
                          "TMPDIR": str(scratch), PYTEST_TEMPROOT_ENV: str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
-        if gate == "codex_gate":
-            require_read_deny(cmd, cwd, spawn_env)
         start = time.monotonic()
         try:
+            if gate == "codex_gate":
+                cmd = closed_review_argv(cmd, cwd, spawn_env)
+                start = time.monotonic()
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

@@ -32,7 +32,9 @@ if _LIB_DIR not in sys.path:
 
 from _streaming_drainer import StreamingDrainerMixin, coerce_chunk_stall  # noqa: E402
 from canonical_event import CanonicalEvent  # noqa: E402
-from codex_review_argv import PROFILE_FS_KEY, codex_review_argv_prefix, require_read_deny, review_profile  # noqa: E402
+from codex_review_argv import (  # noqa: E402
+    PROFILE_FS_KEY, closed_review_argv, codex_review_argv_prefix, review_profile, without_marker,
+)
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env  # noqa: E402
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
@@ -419,7 +421,7 @@ def _write_codex_policy_record(
         from provider_spawns.kimi_spawn import _policy_digest
 
         digest = _policy_digest(extra_env)
-        record = _codex_policy_record(_build_cmd(model, cwd), cwd, digest, dispatch_id, terminal_id)
+        record = _codex_policy_record(without_marker(_build_cmd(model, cwd)), cwd, digest, dispatch_id, terminal_id)
         atomic_write_json(
             Path(data_dir) / "state" / "permission_records" / f"{terminal_id}_{dispatch_id}.json",
             record,
@@ -545,7 +547,7 @@ def _launch_codex_proc(
     cwd_str = str(cwd) if cwd is not None else None
 
     try:
-        require_read_deny(cmd, cwd, env)
+        cmd = closed_review_argv(cmd, cwd, env)
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
