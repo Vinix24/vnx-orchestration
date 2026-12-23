@@ -89,7 +89,7 @@ from envelope_adapters_claude import (  # noqa: E402
     CodexAdapter,
 )
 from envelope_adapters_provider import ProviderAdapter  # noqa: E402
-from content_class import personal_refusal  # noqa: E402
+from content_class import content_paths, personal_refusal  # noqa: E402
 from paid_lane_budget import (  # noqa: E402
     PaidLaneBudgetExceededError,
     enforce_daily_budget,
@@ -606,7 +606,7 @@ def run_envelope(spec: EnvelopeSpec, lane: str = "codex") -> EnvelopeResult:
 
     # INTEGRITY — persist the enriched final prompt + verify raw+injections reconstruct it
     integrity = _record_integrity(enriched_spec, enriched_instruction, spec.instruction)
-    if (_refused := _refuse_personal(enriched_spec, lane, integrity)) is not None: return _refused
+    if (_refused := _refuse_personal(enriched_spec, lane, integrity, spec.dispatch_paths)) is not None: return _refused
 
     # EXECUTE — OI-1743: an exception in adapter.run must not skip GOVERN.
     # Before this, a raised exception here propagated straight past the
@@ -679,15 +679,12 @@ def _pre_spawn_failure(
 
 def _prompt_receiver(lane: str, model: str) -> str:
     """The provider that really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``.
-
-    No lane here overlays that variable, so the child receives the scrubbed process env's value.
-    """
+    No lane here overlays that variable, so the child receives the scrubbed process env's value."""
     if lane != "claude-subprocess":
         return lane
     import provider_switch  # noqa: PLC0415
     from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS  # noqa: PLC0415
     from provider_spawns.claude_spawn import _BASE_URL_ENV, _received_env_value  # noqa: PLC0415
-
     base_url = _received_env_value(_BASE_URL_ENV, None, DEFAULT_SCRUB_KEY_PATTERNS)
     if base_url is None:
         return "claude"
@@ -698,11 +695,10 @@ def _prompt_receiver(lane: str, model: str) -> str:
     return "claude" if family == provider_switch.CLAUDE else f"claude-redirect:{family}"
 
 
-def _refuse_personal(spec, lane, integrity, project_id=None, handover=None) -> "Optional[EnvelopeResult]":
-    """The binding content check (AO-P) on the final prompt: a governed pre-spawn refusal, or None."""
+def _refuse_personal(spec, lane, integrity, dispatch_paths, project_id=None, handover=None) -> "Optional[EnvelopeResult]":
+    """The binding content check (AO-P) on the final prompt, project and paths: a governed pre-spawn refusal, or None."""
     from vnx_paths import project_id_from_state_dir  # noqa: PLC0415
-
-    error = personal_refusal(_prompt_receiver(lane, spec.model), text=spec.instruction,
+    error = personal_refusal(_prompt_receiver(lane, spec.model), text=spec.instruction, paths=content_paths(dispatch_paths),
                              project_id=project_id or project_id_from_state_dir(spec.state_dir))
     if error is None:
         return None
@@ -1208,7 +1204,7 @@ def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, 
     )
 
     receiver = "claude-subprocess" if plan.lane == "claude_headless" else plan.provider.value
-    if (refused := _refuse_personal(spec, receiver, integrity, plan.project_id, handover)) is not None:
+    if (refused := _refuse_personal(spec, receiver, integrity, plan.dispatch_paths, plan.project_id, handover)) is not None:
         return None, None, refused
     try:
         _consumer_project_root = resolve_consumer_project_root()

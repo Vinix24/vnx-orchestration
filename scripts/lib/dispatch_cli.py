@@ -787,17 +787,13 @@ def _record_switch_refusal(
 
 def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str]) -> Optional[Reject]:
     """Personal content goes only to Claude and local models (AO-P). The envelope checks again on the final prompt."""
-    from content_class import personal_refusal
-    from dispatch_worktree_isolation import resolve_consumer_project_root
-
-    text, paths = None, []
+    from content_class import content_paths, personal_refusal
+    text = None
     try:
-        root = resolve_consumer_project_root()
-        paths = [root, *(root / dp.path for dp in plan.dispatch_paths)]
         text = Path(plan.instruction_file).read_text(encoding="utf-8")
     except Exception as exc:  # ``text`` stays None, which refuses every outside provider
         logger.warning("[dispatch_cli] content check: input unreadable (%s)", type(exc).__name__)
-    reason = personal_refusal(plan.provider.value, text=text, paths=paths, project_id=project_id)
+    reason = personal_refusal(plan.provider.value, text=text, paths=content_paths(plan.dispatch_paths), project_id=project_id)
     return Reject("content-class-provider", reason) if reason is not None else None
 
 
@@ -3948,7 +3944,7 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
 
     A provider-switch refusal (failure_class ``provider_switched_off``) is passed over: the
     dispatch never ran, so it is no evidence that it already did, and the same dispatch_id
-    fires once the operator switches the family back on; likewise a refusal of personal content. The door's refused-start receipt
+    fires once the operator switches the family back on. The door's refused-start receipt
     (``_is_start_refusal``, K-4c) is passed over for the same reason: ``blocked`` is a hard
     failure status, but the refire never reached a worker.
     """
@@ -3970,7 +3966,7 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
                     continue
                 status = rec.get("status")
                 if (status in _TERMINAL_RECEIPT_STATUSES
-                        and rec.get("failure_class") not in (_SWITCHED_OFF_CLASS, "content_class_provider")
+                        and rec.get("failure_class") not in (_SWITCHED_OFF_CLASS, "content_class_provider")  # neither ever ran
                         and not _is_start_refusal(rec)):
                     last_status = status
     except OSError:

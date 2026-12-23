@@ -1,5 +1,7 @@
 """AO-P: personal content reaches only Claude and local models, at the door and right before the start."""
 import json
+from dataclasses import replace
+from pathlib import PurePosixPath
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,7 +14,7 @@ import content_class
 import dispatch_envelope as env
 import dispatch_worktree_isolation as isolation
 from dispatch_internal import issue_permit
-from dispatch_spec import Provider
+from dispatch_spec import DispatchPath, Provider
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
 from envelope_adapters_claude import _worker_extra_env
 from subprocess_adapter import _child_env
@@ -64,16 +66,17 @@ def test_no_boundary_file_allows_with_one_message(boundary, capsys):
     boundary.unlink()
     assert [content_class.personal_refusal("codex", text="clean") for _ in range(2)] == [None, None]
     assert capsys.readouterr().err.count("content boundary is not configured") == 1
+    assert "check_failed" in content_class.personal_refusal("codex", text="clean", paths=(BOOM() for _ in "x"))
 
 
-@pytest.mark.parametrize("case", ["text", "symlink", "root", "raises"])
+@pytest.mark.parametrize("case", ["text", "symlink", "root", "raises", "unresolved"])
 def test_the_door_refuses_and_the_corrected_dispatch_fires(case, switch_file, store, tmp_path, monkeypatch, capsys, caplog):  # noqa: F811
     spec = make_spec(tmp_path, provider="deepseek-harness", model="deepseek-v4-pro")
     instruction, personal = tmp_path / "instruction.md", tmp_path / "Personal"
     clean, repo = instruction.read_text(), tmp_path / "repo"
     repo.mkdir()
     with monkeypatch.context() as patched:
-        patched.setattr(isolation, "resolve_consumer_project_root", lambda: personal if case == "root" else repo)
+        patched.setattr(isolation, "resolve_consumer_project_root", BOOM if case == "unresolved" else lambda: personal if case == "root" else repo)
         if case == "raises":
             patched.setattr(content_class, "classify_text", BOOM)
         if case == "symlink":
@@ -88,38 +91,42 @@ def test_the_door_refuses_and_the_corrected_dispatch_fires(case, switch_file, st
     assert Door().run(spec, dry_run=False) == 0
 
 
-@pytest.mark.parametrize("lane, base_url, refused", [
-    ("plan", None, True), ("codex", None, True), ("headless", None, False), ("claude-subprocess", None, False),
-    ("headless", DEEPSEEK, True), ("claude-subprocess", DEEPSEEK, True), ("headless", "https://proxy.example", True),
-    ("headless", "https://api.anthropic.com", False), ("raises", None, True)])
-def test_the_envelope_checks_the_final_prompt(lane, base_url, refused, tmp_path, monkeypatch, caplog):
+@pytest.mark.parametrize("lane, base_url, via, refused", [
+    ("plan", None, "text", True), ("codex", None, "text", True), ("plan", None, "raises", True), ("codex", None, "root", True),
+    *((lane, url, via, bool(url)) for lane in ("claude-subprocess", "headless") for url in (None, DEEPSEEK)
+      for via in ("text", "root", "path", "unresolved") if url or (lane, via) != ("headless", "unresolved")),  # its worktree needs a root
+    ("headless", "https://proxy.example", "text", True), ("headless", "https://api.anthropic.com", "text", False)])
+def test_the_envelope_checks_prompt_project_and_paths(lane, base_url, via, refused, tmp_path, monkeypatch, caplog):
     if base_url:
         monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
-    calls, created = [], MagicMock(return_value=tmp_path / "wt")
-
+    calls, created, repo = [], MagicMock(return_value=tmp_path / "wt"), tmp_path / "repo"
     def adapter(_self, first, *args, **_kwargs):
         calls.append(args[0] if args else first.instruction)
         return env._AdapterResult(returncode=0, completion_text="done", status="success")
-
     for cls in (env.ProviderAdapter, env.CodexAdapter, env.ClaudeSubprocessAdapter):
         monkeypatch.setattr(cls, "run", adapter)
     monkeypatch.setattr(isolation, "create_dispatch_worktree", created)
     monkeypatch.setattr(isolation, "remove_dispatch_worktree", MagicMock())
-    monkeypatch.setattr(isolation, "resolve_consumer_project_root", lambda: tmp_path)
     monkeypatch.setattr(env, "_enforce_push_pr", lambda **kwargs: kwargs["result"])
     monkeypatch.setattr(env, "_prepare", lambda spec: f"{spec.instruction}\n{added}")
     plan = _make_claude_plan(tmp_path) if lane == "headless" else _make_provider_plan(tmp_path)
-    for name, added in (("Personal", f"{tmp_path}/Personal/diary.md {SECRET}"), ("Client", f"{tmp_path}/Client/a.md")):
-        state, data = tmp_path / name / "state", tmp_path / name / "data"
-        state.mkdir(parents=True), data.mkdir()
+    repo.mkdir()
+    for name in ("Personal", "Client"):
+        added = f"{tmp_path}/{name}/diary.md {SECRET}" if via in ("text", "raises") else "Summarize it"
+        folder, state, data = tmp_path / name, tmp_path / name / "state", tmp_path / name / "data"
+        state.mkdir(parents=True), data.mkdir(), (repo / name).symlink_to(folder)
         with monkeypatch.context() as patched:
-            if lane == "raises" and name == "Personal":
-                patched.setattr(content_class, "classify_text", BOOM)
+            broken = via if name == "Personal" else ""
+            root = MagicMock(side_effect=RuntimeError("no root")) if broken == "unresolved" else lambda: folder if via == "root" else repo
+            patched.setattr(isolation, "resolve_consumer_project_root", root)
+            patched.setattr(content_class, "classify_text", BOOM if broken == "raises" else content_class.classify_text)
             if lane in ("codex", "claude-subprocess"):
-                spec = env.EnvelopeSpec("d-1", "T1", "claude", "sonnet", "do it", None, None, state, data)
+                spec = env.EnvelopeSpec("d-1", "T1", "claude", "sonnet", "do it", None, None, state, data,
+                                        dispatch_paths=(f"{name}:read",) if via == "path" else ())
                 assert _child_env("d-1", _worker_extra_env(spec), DEFAULT_SCRUB_KEY_PATTERNS).get("ANTHROPIC_BASE_URL") == base_url
                 result = env.run_envelope(spec, lane)
             else:
+                plan = replace(plan, dispatch_paths=(DispatchPath(PurePosixPath(name)),) if via == "path" else ())
                 result = (env.run_envelope_headless_plan if lane == "headless" else env.run_envelope_plan)(
                     plan, issue_permit(plan), state_dir=state, data_dir=data)
         if refused and name == "Personal":

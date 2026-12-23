@@ -26,11 +26,9 @@ cohort queries measure. Two more optional keys hold the operator's rules for age
 Without a matching row the answer is no. A malformed one of these two keys closes that key
 (``BoundaryRuleError``) and leaves every other field as it was.
 
-The dispatch door and the envelope, right before the start, stop ``personal`` (``personal_refusal``):
-only Claude and local models get it, without exception. ``client`` follows in AO-1a, starts outside
-the envelope (review seats, plan-gate panel, nightly analysis) in AO-1b. Known limits: the text check
-finds a written path, not personal facts without one; what a worker reads is the sandbox's work.
-
+The dispatch door and the envelope, right before the start, give ``personal`` only to Claude and local models
+(``personal_refusal``). ``client`` follows in AO-1a, starts outside the envelope in AO-1b. Known limits: the text
+check finds a written path, not personal facts without one; what a worker reads is the sandbox's work.
 The analyzer may send restricted content (``client``, ``personal``) to Claude, codex and local models.
 It never goes to GLM, DeepSeek, kimi or any litellm/openrouter lane. A project listed in
 ``provider_exceptions`` widens the allowed providers, but only for content whose most
@@ -59,7 +57,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, Iterable, List, Literal, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, Iterator, List, Literal, Optional, Set, Tuple
 
 import secret_patterns
 
@@ -694,13 +692,21 @@ def exception_applies(origin: Origin, provider: str, boundary: Boundary) -> bool
     )
 
 
-def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Boundary) -> Optional[str]:
-    """Where personal content was found, why that cannot be decided, or None.
+def content_paths(dispatch_paths: Iterable) -> Iterator[Path]:
+    """The project root and each dispatch path below it (typed, or raw ``path:access``).
+    Lazy: Claude resolves nothing; for an outside provider a failure raises inside ``personal_refusal``, which refuses."""
+    from dispatch_worktree_isolation import resolve_consumer_project_root
+    from worker_permissions import _parse_dispatch_path_entry
+    yield (root := resolve_consumer_project_root())
+    for entry in dispatch_paths:
+        yield root / (_parse_dispatch_path_entry(entry)[0] if isinstance(entry, str) else entry.path)
 
-    Paths meet the personal roots directly: ``classify_path`` also logs directories. The folded pass over
-    the text finds what the first one misses: a half-composed letter, a sharp s for ``ss``. Keep both.
-    """
+
+def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Boundary) -> Optional[str]:
+    """Where personal content was found, why that cannot be decided, or None. ``classify_path`` also logs directories,
+    so paths meet the roots directly. Keep both text passes: only the folded one finds a half-composed letter or a sharp s."""
     global _unconfigured_notice_given
+    paths = list(paths)  # first: paths that cannot be read refuse, also without a boundary file
     if not isinstance(text, str):
         raise TypeError("the instruction text could not be read")
     if boundary.file_state == "missing":
@@ -722,11 +728,8 @@ def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Bound
 
 def personal_refusal(provider: str, *, text: Optional[str], paths: Iterable[os.PathLike] = (),
                      boundary: Optional[Boundary] = None, project_id: Optional[str] = None) -> Optional[str]:
-    """Why ``provider`` may not get this content, or None when it may. Never raises.
-
-    ``text=None`` is an instruction the caller could not read: refused for an outside provider, like
-    every exception here. The reason is masked and holds no matched text, path or exception message.
-    """
+    """Why ``provider`` may not get this content, or None when it may. Never raises: for an outside provider an exception
+    or an unreadable text (None) refuses. The reason is masked and holds no matched text, path or exception message."""
     if isinstance(provider, str) and provider in PERSONAL_PROVIDERS:
         return None
     try:
@@ -737,5 +740,5 @@ def personal_refusal(provider: str, *, text: Optional[str], paths: Iterable[os.P
     cls = PERSONAL if source in (SRC_PERSONAL_ROOT, SRC_TEXT_PATH, SRC_CANARY) else UNKNOWN
     return secret_patterns.mask(
         f"content_class_provider: class={cls} provider={provider or 'none'} "
-        f"project={project_id or 'unresolved'} source={source}: personal content goes only to Claude "
-        "or a local model; use one of those")
+        f"project={project_id or 'unresolved'} source={source}: "
+        "personal content goes only to Claude or a local model; use one of those")
