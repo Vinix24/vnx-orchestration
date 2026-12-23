@@ -45,7 +45,7 @@ vnx dispatch <pending-id>          # the door; decides lane, runs phantom-guard
 
 - **Provider→lane (hard):** `claude`/Opus/Sonnet route via the headless lane (`dispatch_envelope.run_envelope_headless_plan`, `claude -p`, subscription-preserving); the tmux-spawn lane was removed on 2026-09-18 — NEVER `provider_dispatch`. `kimi`/`glm`/`deepseek` route via `provider_dispatch.py`.
 - Default build-worker model: sonnet (`workers-kimi-pinned`, pin_semantics=default; operator decision 2026-09-23). kimi-k3 is an explicit per-dispatch choice, not the default. A spec that names its own model or provider wins. `VNX_OVERRIDE_WORKERS_KIMI_PINNED=1` only downgrades the warning, it does not change routing.
-- Rollback to legacy routing: `VNX_DISPATCH_LEGACY=1` (per terminal).
+- No environment key leads around the door. The way back is an operator action: `git revert` the change, or re-pin the install (ADR-106, "Recovery").
 - Autonomous staging flow (no template): track → central `stage_spec_bundle` → dry-run → fire → post-merge `link-pr`. Full rule: `docs/core/DISPATCH_RULES.md` (§12 for autonomous).
 - No Claude Code subagents (Task tool) for dispatch work — governed lanes only.
 - **Source vs. consumer:** `bin/vnx dispatch <id>` is the fabric source repo's form. A pip-installed consumer (no `bin/`) uses `vnx dispatch-agent --agent <name>`, which routes through the same `deliver_via_door` bridge; `vnx pool` replaces `bin/vnx pool`.
