@@ -1,6 +1,7 @@
 """Read deny for restricted roots and project files in the harness and codex review seats. Folders are invented."""
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -11,6 +12,12 @@ import claude_sandbox
 from provider_spawns import harness_config_dir
 
 FILES = {"proj-a": ["conf/secret.yaml", "private"], "proj-b": ["other.yaml"]}
+GONE = ["gone", "new/dir/file"]
+# ``codex sandbox``: the real check, with this mode on each path it gets that has a deny row
+CHECK = """import subprocess
+args, rows = sys.argv[sys.argv.index("--") + 1:], " ".join(sys.argv)
+def mode(to): [os.chmod(p, to) for p in args[5:] if json.dumps(p, ensure_ascii=False) + '="deny"' in rows]
+sys.exit([mode({}), subprocess.run(args).returncode, mode(0o700)][1])"""
 MALFORMED = [None, [], "x", {"proj-a": "x"}, {"proj-a": None}, {"proj-a": [1]}, {"": ["x"]}, {"Proj A": ["x"]}, *(
     {"proj-b": ["ok", bad]} for bad in ("", " ", ".", "/abs", "~/x", "a/../b", "a\0b", "\ud800"))]
 
@@ -18,8 +25,7 @@ MALFORMED = [None, [], "x", {"proj-a": "x"}, {"proj-a": None}, {"proj-a": [1]}, 
 @pytest.fixture
 def seat(world, seat_home, monkeypatch):  # noqa: F811
     monkeypatch.setenv("VNX_PROJECT_ID", "proj-a")
-    subprocess.run(["mkdir", world / "out/conf", world / "out/private"], check=True)
-    (world / "out/conf/secret.yaml").write_text("x")
+    subprocess.run(["/bin/sh", "-c", "mkdir conf private && echo x > conf/secret.yaml"], cwd=world / "out", check=True)
     return world
 
 
@@ -61,6 +67,7 @@ def test_a_checkout_in_a_client_root_stays_readable_and_its_siblings_do_not(seat
 
 
 def test_the_files_of_one_project_never_appear_for_another(seat, monkeypatch):
+    assert paths(seat) == set() and rrd.read_deny(seat / "out") == rrd.ReadDeny()  # no boundary file: the rules of today
     bound(seat, client_roots=[], personal_roots=[], review_read_deny=FILES)
     for project, files in {**FILES, None: FILES["proj-a"], "proj": []}.items():
         assert paths(seat, "out", project) == {f"out/{name}" for name in files}
@@ -83,10 +90,6 @@ def test_a_malformed_key_starts_no_seat(seat, value):
     assert all(refusal.startswith(rrd.REASON) for refusal in start_all(seat)) and log(seat) == []
 
 
-def test_without_a_boundary_file_the_rules_are_those_of_today(seat):
-    assert paths(seat) == set() and rrd.read_deny(seat / "out") == rrd.ReadDeny()
-
-
 def test_the_digest_holds_the_two_anchors_and_no_value(seat, monkeypatch):
     digests = []
     for home, files in ("Personal", FILES), ("bin", {}):
@@ -97,22 +100,27 @@ def test_the_digest_holds_the_two_anchors_and_no_value(seat, monkeypatch):
     assert {"restricted_roots", "project_files"} <= {a["anchor"] for a in claude_sandbox.deny_rule_anchors()}
 
 
-def test_every_codex_start_denies_the_project_files(seat):
-    bound(seat, client_roots=[], personal_roots=[], review_read_deny=FILES)
-    assert start_all(seat) == [None] * 4
-    denied = {f"{seat}/out/{name}" for name in FILES["proj-a"]}
+@pytest.mark.parametrize("names, roots, enforced", [
+    (FILES["proj-a"], [], True), (GONE, [], True), (GONE, [], False), (GONE, ["Personal"], True)])
+def test_every_codex_start_denies_the_project_files_and_proves_it(seat, monkeypatch, names, roots, enforced):
+    bound(seat, client_roots=[], personal_roots=[str(seat / r) for r in roots], review_read_deny={**FILES, "proj-a": names})
+    monkeypatch.setenv("FAKE_CHECK", CHECK.format(0 if enforced else 0o700))
+    assert start_all(seat) == [None if enforced else f"{rrd.REASON}: the check did not prove the read deny (exit 4)"] * 4
+    denied = {str(seat / r) for r in roots} | {f"{seat}/out/{name}" for name in names}
+    there = {path for path in denied if os.path.exists(path)}
+    assert [argv[0] for argv in log(seat)] == (["sandbox", "exec"] if enforced else ["sandbox"]) * 4  # the last has a scratch
     for argv in log(seat):
-        assert {p for p, access in cra.review_profile(argv).items() if access == "deny"} == denied
-        assert argv[0] == "exec" or denied <= set(argv)  # the check gets the file and the folder
-    bound(seat, client_roots=[], personal_roots=[], review_read_deny={"proj-a": ["gone"]})
-    assert start_all(seat) == [None] * 4 and "--sandbox" in log(seat)[-1]  # absent there: nothing to deny
+        canary = {p for p, access in cra.review_profile(argv).items() if access == "deny"} ^ denied
+        assert len(canary) == (argv[0] == "sandbox" and not there) and not any(os.path.exists(os.path.dirname(p)) for p in canary)
+        assert argv[0] == "exec" or set(argv[argv.index("--") + 6:]) == (there or canary)
 
 
-def test_the_check_fails_on_a_file_that_opens(tmp_path):
-    (tmp_path / "file").write_text("x")
-    for mode, code in (0o600, 4), (0, 42):
-        (tmp_path / "file").chmod(mode)
-        assert subprocess.run(["/bin/sh", "-c", cra._CHECK, "check", tmp_path, tmp_path / "file"]).returncode == code
+def test_a_canary_replaces_no_unreadable_file_and_its_failure_is_a_refusal(seat, monkeypatch):
+    bound(seat, client_roots=[], personal_roots=[], review_read_deny={"proj-a": GONE})
+    monkeypatch.setattr("tempfile.tempdir", str(seat / "none"))
+    refuses(cra.require_read_deny, profile_argv(seat), seat / "out", kind="the canary could not be made or removed")
+    (seat / "out/gone").touch(0)
+    refuses(cra.require_read_deny, profile_argv(seat), seat / "out", kind="no denied root can be used for the check")
 
 
 def test_a_symlink_in_the_checkout_never_opens_a_denied_place(seat):

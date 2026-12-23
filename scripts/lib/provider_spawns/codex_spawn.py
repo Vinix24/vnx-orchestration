@@ -421,8 +421,7 @@ def _write_codex_policy_record(
         from provider_spawns.kimi_spawn import _policy_digest
 
         digest = _policy_digest(extra_env)
-        record = _codex_policy_record(without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"))),
-                                      cwd, digest, dispatch_id, terminal_id)
+        record = _codex_policy_record(without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"))), cwd, digest, dispatch_id, terminal_id)
         atomic_write_json(
             Path(data_dir) / "state" / "permission_records" / f"{terminal_id}_{dispatch_id}.json",
             record,

@@ -15,6 +15,7 @@ server off. The prefix cannot start by itself; ``closed_review_argv`` proves bot
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import logging
@@ -148,7 +149,7 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
     # A root this process cannot list proves nothing: it would fail without the profile too.
     roots = [path for path, access in profile.items() if access == "deny" and _listable(path)]
     if not roots:
-        raise ReadDenyUnavailable("no denied root can be used for the check")
+        return _prove_with_canary(argv, cwd, env)
     here = os.path.realpath(cwd or Path.cwd())
     config = [part for flag, value in zip(argv, argv[1:]) if flag == "-c" for part in (flag, value)]
     try:
@@ -163,8 +164,22 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
         raise ReadDenyUnavailable(f"the check did not prove the read deny (exit {done.returncode})")
 
 
-def codex_review_argv_prefix(scratch: Optional[Path] = None, *, cwd: Optional[Path],
-                             project_id: Optional[str] = None) -> list[str]:
+def _prove_with_canary(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]]) -> None:
+    """Every denied path is absent: the same check on an invented file that only this check denies."""
+    try:
+        for path in (p for p, access in review_profile(argv).items() if access == "deny"):
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                os.stat(path)
+                raise ReadDenyUnavailable("no denied root can be used for the check")
+        with tempfile.TemporaryDirectory(prefix="vnx-read-deny-") as folder:
+            (canary := Path(os.path.realpath(folder), "canary")).write_text("invented\n")
+            row = f',{json.dumps(str(canary), ensure_ascii=False)}="deny"}}'
+            require_read_deny([a[:-1] + row if a.startswith(f"{PROFILE_FS_KEY}=") else a for a in argv], cwd, env)
+    except OSError:
+        raise ReadDenyUnavailable("the canary could not be made or removed") from None
+
+
+def codex_review_argv_prefix(scratch: Optional[Path] = None, *, cwd: Optional[Path], project_id: Optional[str] = None) -> list[str]:
     """No ``scratch``: ``--sandbox read-only``. With one (from ``make_review_scratch``):
     ``workspace-write`` with it as extra writable root, network and both temp exclusions closed. The cwd
     stays the caller's and is writable too, so the caller must spawn in a throwaway checkout.

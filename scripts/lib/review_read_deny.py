@@ -34,8 +34,7 @@ class ReadDeny:
         return any(_within(real, r) and not (_within(top, r, True) and _within(real, top, True)) for r in self.denied)
 
     def seat_paths(self) -> list[str]:
-        """What a seat with text rules may not read. A deny wins there, so a root that holds the checkout is
-        replaced by the entries beside the way to it."""
+        """What a seat with text rules may not read; a root that holds the checkout as the entries beside the way to it."""
         found = list(self.files)
         try:  # the way by identity: a root in other capitals is the same folder
             way = [(st.st_dev, st.st_ino) for st in map(os.stat, (self.top, *self.top.parents) if self.top else ())]
@@ -49,14 +48,10 @@ class ReadDeny:
 
 def _beside(folder: Path, way: list[tuple[int, int]]) -> list[Path]:
     """Every entry below ``folder`` that is neither the checkout ``way[0]`` nor a real folder above it."""
-    found: list[Path] = []
-    for entry in os.scandir(folder):
-        at = entry.stat(follow_symlinks=False)
-        if (at.st_dev, at.st_ino) not in way:
-            found.append(Path(entry.path))
-        elif (at.st_dev, at.st_ino) != way[0]:
-            found += _beside(Path(entry.path), way)
-    return found
+    stats = {Path(e.path): e.stat(follow_symlinks=False) for e in os.scandir(folder)}
+    nodes = {path: (at.st_dev, at.st_ino) for path, at in stats.items()}
+    return [path for path, node in nodes.items() if node not in way] + [
+        path for on_way, node in nodes.items() if node in way[1:] for path in _beside(on_way, way)]
 
 
 def _roots(data: dict, key: str) -> tuple[Path, ...]:
@@ -117,19 +112,15 @@ def _file_lists(data: dict | None) -> dict[str, list[str]]:
     """The project files per project id; only an absent key is empty."""
     lists = {} if data is None or FILES_KEY not in data else data[FILES_KEY]
     if not isinstance(lists, dict) or not all(
-            PROJECT_ID_RE.fullmatch(project) and isinstance(items, list) and all(map(_is_inner_path, items))
-            for project, items in lists.items()):
+            PROJECT_ID_RE.fullmatch(project) and isinstance(items, list) and all(map(_is_inner_path, items)) for project, items in lists.items()):
         raise ReadDenyUnavailable(f"{FILES_KEY} is not a table of project ids with relative paths")
     return lists
 
 
 def _project(project_id: str | None, checkout: tuple[Path, ...]) -> str:
-    """The id of the caller, else of the environment, else of the main checkout: a linked worktree under review
-    does not name itself. No id is a refusal: which files to deny is then unknown."""
+    """The id of the caller, the environment or the main checkout: a linked worktree under review never names itself."""
     import content_class  # noqa: PLC0415
-    found = project_id or os.environ.get(ENV_VAR)
-    if not found and checkout:
-        found = content_class._marker_id(checkout[1].parent).project_id
+    found = project_id or os.environ.get(ENV_VAR) or (checkout and content_class._marker_id(checkout[1].parent).project_id)
     if not isinstance(found, str) or not PROJECT_ID_RE.fullmatch(found):
         raise ReadDenyUnavailable("the project is unknown")
     return found
@@ -146,14 +137,6 @@ def _project_files(cwd: Path, names: list[str], checkout: tuple[Path, ...]) -> t
     if any(_within(Path(os.path.realpath(cwd)), place) for place in places):
         raise ReadDenyUnavailable("the working directory is in a denied project folder")
     return tuple(dict.fromkeys(places))
-
-
-def _absent(path: Path) -> bool:
-    try:
-        os.lstat(path)
-    except OSError as exc:  # with any other error it may be there, and it stays denied
-        return isinstance(exc, (FileNotFoundError, NotADirectoryError))
-    return False
 
 
 def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
@@ -174,8 +157,7 @@ def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:
             raise ReadDenyUnavailable("the repository is not strictly below its client root")
     names = lists.get(_project(project_id, checkout), []) if any(lists.values()) else []
     files = _project_files(cwd, names, checkout) if names else ()
-    return ReadDeny(
-        (*client, *personal, *(p for p in files if not _absent(p))),
+    return ReadDeny((*client, *personal, *files),  # absent ones too: a test can make the file after the start
         tuple(p for p in checkout if any(_within(p, root) for root in client)),
         tuple(Path(os.path.expanduser(item)) for key in ("client_roots", "personal_roots") for item in data[key]),
         files, checkout[0] if checkout else None)

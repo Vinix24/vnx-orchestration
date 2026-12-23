@@ -107,8 +107,8 @@ def deny_rule_anchors() -> List[Dict[str, str]]:
     rels = (*HOME_DENY_RELS, ".claude*", ".config/vnx/* except private-names.txt",
             ".config/vnx/provider-usage.env")
     return [*({"anchor": "home", "rel": rel} for rel in rels),
-            {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""},
-            {"anchor": "restricted_roots", "rel": ""}, {"anchor": "project_files", "rel": ""}]
+            {"anchor": "restricted_roots", "rel": ""}, {"anchor": "project_files", "rel": ""},
+            {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""}]
 
 
 def _env_deny_names() -> List[str]:

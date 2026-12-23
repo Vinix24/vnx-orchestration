@@ -174,8 +174,7 @@ def spawn_glm_harness(
             timed_out=False, model=resolved_model, spawn_refused="proxy_unreachable",
             error=f"glm-harness proxy unreachable at {url} (start the litellm proxy first)",
         )
-    cli_args, refused = harness_seat_args(build_harness_cli_args(cwd if cwd is not None else os.getcwd()), cwd,
-                                          (extra_env or {}).get(provider_switch.PROJECT_ENV))
+    cli_args, refused = harness_seat_args(build_harness_cli_args(cwd if cwd is not None else os.getcwd()), cwd, (extra_env or {}).get(provider_switch.PROJECT_ENV))
     # Mandatory harness env wins over caller extra_env so the redirect/auth cannot be overridden.
     merged_env: Dict[str, str] = dict(extra_env or {})
     merged_env.update(build_harness_env())
