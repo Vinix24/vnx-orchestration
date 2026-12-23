@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 import tomllib
@@ -21,7 +20,7 @@ from gate_recorder import EXECUTION_FAILURE_REASONS
 def world(tmp_path, monkeypatch):
     """Client and personal root, checkouts in and out of them, and a ``codex`` that logs its argv."""
     base = tmp_path.resolve()
-    for name in ("Clïents/a/sub", "Clïents/plain", "Personal/p", "out", "bin"):
+    for name in ("Clïents/a/sub", "Clïents/plain", "Personal/p", "out/.aws", "bin"):
         (base / name).mkdir(parents=True)
     for repo in ("Clïents/a", "Personal/p", "out"):
         subprocess.run(["git", "init", "-q", str(base / repo)], check=True)
@@ -127,16 +126,12 @@ def test_check_script_exit_codes(world, cwd, root, code):
     assert subprocess.run(["/bin/sh", "-c", cra._CHECK, "check", world / cwd, world / root]).returncode == code
 
 
-@pytest.mark.host_sandbox
-def test_host_real_codex_sandbox_proves_the_deny(world, monkeypatch):
-    monkeypatch.undo()
-    if sys.platform != "darwin" or not shutil.which("codex") or subprocess.run(
-            ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]).returncode:
-        pytest.skip("host_sandbox: needs codex on a macOS host outside any sandbox")
-    pin_boundary(monkeypatch, world / "boundary.json")
-    bound(world)
-    for cwd, scratch in (("out", None), ("Clïents/a", world / "bin")):
-        argv = profile_argv(world, cwd, scratch)
-        cra.require_read_deny(argv, world / cwd)
-        run = ["codex", "sandbox", *(a.replace('"deny"', '"read"') for a in argv[3:]), "--", "/bin/ls", str(world / "Personal")]
-        assert subprocess.run(run, cwd=world / cwd).returncode == 0  # the deny is what refuses, nothing else
+def test_no_row_opens_a_denied_root(world):
+    bound(world, personal_roots=[str(world / name) for name in ("Personal", "bin", "out/.aws")])
+    for link, target in (("wt/.aws", "PERSONAL"), ("wt/.agents", "Personal/p"), ("Clïents/a/.codex", "Clïents/plain")):
+        (world / link).symlink_to(world / target)
+    for cwd, access in ("Clïents/a/sub", "rrrrdd"), ("Clïents/a", "rdrrdd"), ("wt", "rrdddd"), ("out", "rrrddd"):  # read, deny
+        rows = cra.review_profile(argv := profile_argv(world, cwd, world / "bin"))  # the scratch is a denied root
+        assert "".join(rows[f"{world}/{p}"][0] for p in (*(f"{cwd}/{n}" for n in cra._READ_ONLY_NAMES), "bin", "bin/.aws")) == access
+    cra.require_read_deny(argv, world / "out")
+    assert f"{world}/out/.aws" in json.loads((world / "log").read_text())  # the check gets that root

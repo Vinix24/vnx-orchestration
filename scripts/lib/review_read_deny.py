@@ -23,6 +23,10 @@ class ReadDeny:
     denied: tuple[Path, ...] = ()
     kept: tuple[Path, ...] = ()  # readable although it stands below a denied root
 
+    def covers(self, path: str, tree: str) -> bool:  # by its real path; free: inside a tree strictly below that root
+        real, top = Path(os.path.realpath(path)), Path(tree)
+        return any(_within(real, r) and not (_within(top, r, True) and _within(real, top, True)) for r in self.denied)
+
 
 def _roots(data: dict, key: str) -> tuple[Path, ...]:
     import content_class  # noqa: PLC0415  looked up per call: tests pin the boundary on this module

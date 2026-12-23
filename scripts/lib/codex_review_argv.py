@@ -40,10 +40,11 @@ _CHECK = ('/bin/ls "$1" >/dev/null || exit 3; shift; '
 
 
 def _profile_args(deny: ReadDeny, cwd: Path, scratch: Optional[Path]) -> list[str]:
-    table = {":root": "read", **{str(p): "deny" for p in deny.denied}, **{str(p): "read" for p in deny.kept}}
+    table, denies = {":root": "read", **{str(p): "read" for p in deny.kept}}, {str(p): "deny" for p in deny.denied}
     for tree in () if scratch is None else (os.path.realpath(cwd), os.path.realpath(scratch)):
         table.update({tree: "write", **{os.path.join(tree, name): "read" for name in _READ_ONLY_NAMES}})
-    rows = ",".join(f"{json.dumps(path, ensure_ascii=False)}={json.dumps(access)}" for path, access in table.items())
+        denies.update({p: "deny" for name in _READ_ONLY_NAMES if deny.covers(p := os.path.join(tree, name), tree)})
+    rows = ",".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(a)}" for p, a in (table | denies).items())
     return ["-c", f'default_permissions="{_PROFILE}"', "-c", f"{PROFILE_FS_KEY}={{{rows}}}",
             "-c", f"permissions.{_PROFILE}.network={{enabled=false}}"]
 
