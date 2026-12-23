@@ -117,7 +117,7 @@ def test_the_envelope_checks_prompt_project_and_paths(lane, base_url, via, refus
         state.mkdir(parents=True), data.mkdir(), (repo / name).symlink_to(folder)
         with monkeypatch.context() as patched:
             broken = via if name == "Personal" else ""
-            root = MagicMock(side_effect=RuntimeError("no root")) if broken == "unresolved" else lambda: folder if via == "root" else repo
+            seen, root = MagicMock(side_effect=RuntimeError("no root")), (lambda: seen(len(calls))) if broken == "unresolved" else lambda: folder if via == "root" else repo
             patched.setattr(isolation, "resolve_consumer_project_root", root)
             patched.setattr(content_class, "classify_text", BOOM if broken == "raises" else content_class.classify_text)
             if lane in ("codex", "claude-subprocess"):
@@ -129,6 +129,7 @@ def test_the_envelope_checks_prompt_project_and_paths(lane, base_url, via, refus
                 plan = replace(plan, dispatch_paths=(DispatchPath(PurePosixPath(name)),) if via == "path" else ())
                 result = (env.run_envelope_headless_plan if lane == "headless" else env.run_envelope_plan)(
                     plan, issue_permit(plan), state_dir=state, data_dir=data)
+        assert (lane, base_url, broken) != ("claude-subprocess", None, "unresolved") or 0 not in [c.args[0] for c in seen.call_args_list]  # not before the start
         if refused and (name == "Personal" or via != "unresolved"):  # only the first round breaks the root
             [receipt] = receipts(state)
             assert receipt["status"] == "failure" and receipt["failure_class"] == "content_class_provider"

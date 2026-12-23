@@ -89,7 +89,7 @@ from envelope_adapters_claude import (  # noqa: E402
     CodexAdapter,
 )
 from envelope_adapters_provider import ProviderAdapter  # noqa: E402
-from content_class import content_paths, work_refusal  # noqa: E402
+from content_class import PERSONAL_PROVIDERS, content_paths, work_refusal  # noqa: E402
 from paid_lane_budget import (  # noqa: E402
     PaidLaneBudgetExceededError,
     enforce_daily_budget,
@@ -684,9 +684,8 @@ def _pre_spawn_failure(
 
 
 def _prompt_receiver(lane: str, model: str) -> str:
-    """Who really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``, which no lane overlays.
-    A redirect answers with the family of its host, never with a ``claude-`` prefix: ``family_of`` reads that as Claude.
-    ``unknown-host`` is in no map, so it stays closed."""
+    """Who really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``, which no lane overlays. A redirect answers with its host's family,
+    never a ``claude-`` name (``family_of`` reads that as Claude); ``unknown-host`` is in no map, so it stays closed."""
     if lane != "claude-subprocess":
         return lane
     import provider_switch  # noqa: PLC0415
@@ -702,16 +701,15 @@ def _prompt_receiver(lane: str, model: str) -> str:
 
 
 def _refuse_content(spec, lane, integrity, dispatch_paths, project_id=None, handover=None) -> "Optional[EnvelopeResult]":
-    """The binding content check (ADR-117) on the final prompt, project and paths: a governed pre-spawn refusal, or None.
-    No ``observed`` callback: the door already wrote the ledger line of this dispatch."""
+    """The binding content check (ADR-117) on the final prompt, project and paths: a governed refusal, or None. No ``observed``: the door logged it."""
     from vnx_paths import project_id_from_state_dir  # noqa: PLC0415
-    text, root, paths = None, None, []
-    try:
-        root, *paths = content_paths(dispatch_paths)
-        text = spec.instruction
-    except Exception as exc:  # ``text`` stays None, which refuses every outside provider and never Claude
+    receiver, text, root, paths = _prompt_receiver(lane, spec.model), spec.instruction, None, []
+    try:  # Claude and local models get everything, so their start resolves no project root
+        if receiver not in PERSONAL_PROVIDERS: root, *paths = content_paths(dispatch_paths)
+    except Exception as exc:  # ``text`` None refuses every outside provider
+        text = None
         logger.warning("envelope: content check: project root or paths unreadable (%s)", type(exc).__name__)
-    error = work_refusal(_prompt_receiver(lane, spec.model), text=text, project_root=root, paths=paths,
+    error = work_refusal(receiver, text=text, project_root=root, paths=paths,
                          project_id=project_id or project_id_from_state_dir(spec.state_dir))
     if error is None:
         return None
