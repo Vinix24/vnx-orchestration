@@ -73,4 +73,4 @@ with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` fille
 For roles in other folders: `vnx guard install --bell on` adds the three entries to every Claude Code account, `--bell off`
 removes only those, `--dry-run` shows the difference. These hooks act only when the working directory lies in a folder of
 `VNX_MSG_ROLES_FILE`; elsewhere, or without that file, they write and report nothing, also when they fail. When the
-project's own settings name the hook, the user-level call stops, so no session listens twice.
+project's own settings call the hook for an event, the user-level call for that event stops, so no session listens twice.

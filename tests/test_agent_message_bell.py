@@ -306,3 +306,16 @@ def test_user_level_leaves_the_bell_to_a_project_that_names_the_hook(home, name)
     assert user(home, "SessionStart") == (1, "", "[vnx msg] doorbell start failed: project_settings_unreadable\n")
     shutil.copy(home / ".claude" / "settings.json", own)  # HOME as a role folder: only the user-level entry is there
     assert user(home, "SessionStart")[0] == 0 and len(listeners(home)) == 1
+
+
+@pytest.mark.parametrize("kept", [("start",), ("end",), ("changed",), ("start", "end", "changed"), ()], ids="-".join)
+def test_a_project_silences_only_the_events_it_names_the_hook_for(home, kept):
+    hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]
+    own = {event: hooks[event] for event, word in guard_install.BELL_EVENTS if word in kept}
+    own = own or {"SessionStart": hooks["FileChanged"]}  # no word kept: an entry with another word covers none
+    (home / "project/.claude").mkdir()
+    (home / "project/.claude/settings.json").write_text(json.dumps({"hooks": own}))
+    assert run(home, "start").returncode == 0  # a listener, so changed and end have something to do
+    assert (user(home, "SessionStart")[1] == "") == ("start" in kept)
+    assert (user(home, "FileChanged")[0] == 0) == ("changed" in kept)
+    assert user(home, "SessionEnd")[0] == 0 and (ledger(home)[-1]["action"] == "released") != ("end" in kept)

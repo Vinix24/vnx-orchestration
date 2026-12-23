@@ -14,7 +14,6 @@ THE ENTRIES. UserPromptSubmit, PreToolUse (matcher ``Bash|Skill|SlashCommand``) 
 ``{"type": "command", "command": <registered_command>, "timeout": 10}`` (seconds). An entry is
 ours when its command names the shim path, the guard entry and ``--scope user``. A second run
 finds them and changes nothing.
-THE BELL. ``--bell on`` also writes the doorbell entries (ADR-115); ``off`` only removes those.
 
 THE WRITE. Per file: a fresh read, a ``hooks`` tree of the documented shape (a malformed node
 refuses the install and is named by its path), the new content validated as JSON that keeps
@@ -161,8 +160,7 @@ def is_own_hook(hook: object) -> bool:
 
 def is_bell_hook(hook: object) -> bool:
     """A user-level bell entry: its command names the hook file in ``current``."""
-    command = str(hook.get("command")) if isinstance(hook, dict) else ""
-    return f"/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}" in command
+    return isinstance(hook, dict) and f"/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}" in str(hook.get("command"))
 
 
 def _bell_group(event: str, word: str) -> dict:
@@ -171,8 +169,7 @@ def _bell_group(event: str, word: str) -> dict:
     command = (f"bash -c 'f=\"$HOME/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}\"; "
                f"[ ! -f \"$f\" ] || [ ! -r \"$f\" ] || exec bash \"$f\" {word} user'")
     hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
-    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged"
-            else {"matcher": "", "hooks": [hook]})
+    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged" else {"matcher": "", "hooks": [hook]})
 
 
 class EntrySet(NamedTuple):
@@ -182,8 +179,7 @@ class EntrySet(NamedTuple):
     wanted: str = STATE_OK  # what the install leaves behind; STATE_MISSING removes the entries
 
 
-GUARD = EntrySet(tuple((event, {"matcher": matcher, "hooks": [guard_hook()]})
-                       for event, matcher in GUARD_EVENTS), is_own_hook)
+GUARD = EntrySet(tuple((event, {"matcher": matcher, "hooks": [guard_hook()]}) for event, matcher in GUARD_EVENTS), is_own_hook)
 BELL = EntrySet(tuple((event, _bell_group(event, word)) for event, word in BELL_EVENTS), is_bell_hook)
 SETS = {None: (GUARD,), "on": (GUARD, BELL), "off": (BELL._replace(wanted=STATE_MISSING),)}  # by `--bell`
 

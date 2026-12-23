@@ -147,16 +147,17 @@ def _start(cwd: str, session: str) -> None:
     print(f"[vnx msg] {role}: {code}{missing}. This session does not hold the role and gets no ring.")
 
 
-def _project_rings(folder: str) -> bool:
-    """Whether the settings of the project itself name the hook; a user-level entry found there does not count."""
+def _project_rings(folder: str, word: str) -> bool:
+    """Whether the settings of the project itself call the hook with ``word``, under the event of that word."""
     import guard_install as gi
     try:
         trees = [gi.read_settings(Path(folder, ".claude", name))[1].get("hooks", {})
                  for name in ("settings.json", "settings.local.json")]
     except gi.GuardInstallError as exc:
         raise HookFailed("project_settings_unreadable") from exc
-    return any(gi.BELL_HOOK in str(entry.get("command")) and not gi.is_bell_hook(entry)
-               for tree in trees for groups in tree.values() for group in groups for entry in group.get("hooks", []))
+    called = re.compile(rf"""(?:\.sh|\$\w+)["']?\s+{word}(?![\w-])""")  # the argument of the file or of its variable
+    return any(gi.BELL_HOOK in (line := str(entry.get("command"))) and called.search(line) and not gi.is_bell_hook(entry)
+               for event, said in gi.BELL_EVENTS if said == word for tree in trees for group in tree.get(event, []) for entry in group.get("hooks", []))
 
 
 def _user_level(stream):
@@ -188,7 +189,7 @@ def hook(event: str, stream, user: bool = False) -> int:
         return 0
     payload = json.load(stream)
     session, cwd = payload.get("session_id"), payload.get("cwd") or os.getcwd()
-    if user and _project_rings(os.environ.get("CLAUDE_PROJECT_DIR") or cwd):
+    if user and _project_rings(os.environ.get("CLAUDE_PROJECT_DIR") or cwd, event):
         return 0
     if not isinstance(session, str) or not session or os.environ.get("CLAUDE_CODE_SESSION_ID", session) != session:
         return 0
