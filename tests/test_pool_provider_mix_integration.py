@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import time
-import tempfile
 import sqlite3
 from pathlib import Path
 from typing import List
@@ -168,11 +167,11 @@ class TestScaleDownProviderAware:
 
 
 class TestPoolManagerMockSpawn:
-    def _build_manager_with_db(self) -> tuple[PoolManager, Path]:
+    def _build_manager_with_db(self, tmp_path: Path) -> tuple[PoolManager, Path]:
         """Build a PoolManager backed by a real in-memory SQLite DB."""
-        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        db_path = Path(tmp.name)
-        tmp.close()
+        # The pool ledger lands in <db dir>/../events, so the DB needs a state dir of its own.
+        db_path = tmp_path / "state" / "runtime_coordination.db"
+        db_path.parent.mkdir()
 
         conn = sqlite3.connect(str(db_path))
         conn.execute("""
@@ -242,12 +241,13 @@ class TestPoolManagerMockSpawn:
         )
         return mgr, db_path
 
-    def test_execute_scale_up_spawns_correct_providers(self):
-        mgr, db_path = self._build_manager_with_db()
+    def test_execute_scale_up_spawns_correct_providers(self, tmp_path):
+        mgr, db_path = self._build_manager_with_db(tmp_path)
         decision = PoolDecision(action="scale_up", delta=4, reason="test")
         result = mgr.execute(decision)
         assert len(result.errors) == 0
         assert len(result.spawned) == 4
+        assert (tmp_path / "events" / "pool_events.ndjson").is_file()
 
         # Verify provider distribution via repo
         conn = sqlite3.connect(str(db_path))
@@ -260,16 +260,16 @@ class TestPoolManagerMockSpawn:
         assert providers.count("claude") == 2
         assert providers.count("codex") == 2
 
-    def test_execute_scale_up_with_spawn_failure(self):
-        mgr, db_path = self._build_manager_with_db()
+    def test_execute_scale_up_with_spawn_failure(self, tmp_path):
+        mgr, db_path = self._build_manager_with_db(tmp_path)
         mgr._spawn_fn = _spawn_fail
         decision = PoolDecision(action="scale_up", delta=2, reason="test")
         result = mgr.execute(decision)
         assert len(result.spawned) == 0
         assert len(result.errors) == 2
 
-    def test_noop_decision_no_spawns(self):
-        mgr, db_path = self._build_manager_with_db()
+    def test_noop_decision_no_spawns(self, tmp_path):
+        mgr, db_path = self._build_manager_with_db(tmp_path)
         decision = PoolDecision(action="noop", reason="at target")
         result = mgr.execute(decision)
         assert result.spawned == []

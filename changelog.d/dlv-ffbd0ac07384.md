@@ -1,0 +1,1 @@
+- test(ci): seven test files are back in the Profile A sweep; the T0 decision and escalation log cursors now notice a rewritten events file that kept its inode.

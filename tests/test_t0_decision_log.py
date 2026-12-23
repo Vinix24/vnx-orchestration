@@ -523,6 +523,48 @@ class TestProcessEventsFileCursorStaleness:
         assert len(lines) == 3
         assert json.loads(lines[0])["action"] == "reject"
 
+    def test_cursor_resets_when_inode_is_reused(self, tmp_path):
+        """A rotation that reuses the inode leaves inode and line count equal."""
+        events_file = make_events_file(tmp_path, [DISPATCH_EVENT, DISPATCH_EVENT, DISPATCH_EVENT])
+        log_file = tmp_path / "log.jsonl"
+        cursor_file = tmp_path / "cursor.json"
+        process_events_file(events_file, log_file, cursor_file)
+        inode = events_file.stat().st_ino
+
+        events_file.write_text("\n".join(json.dumps(e) for e in [REJECT_EVENT, ESCALATE_EVENT, UNKNOWN_DECISION_EVENT]) + "\n")
+
+        assert events_file.stat().st_ino == inode
+        assert process_events_file(events_file, log_file, cursor_file) == 3
+
+    def test_append_only_processes_new_lines(self, tmp_path):
+        events_file = make_events_file(tmp_path, [DISPATCH_EVENT])
+        log_file = tmp_path / "log.jsonl"
+        cursor_file = tmp_path / "cursor.json"
+        process_events_file(events_file, log_file, cursor_file)
+
+        with events_file.open("a") as handle:
+            handle.write(json.dumps(DISPATCH_EVENT) + "\n")
+
+        assert process_events_file(events_file, log_file, cursor_file) == 1
+
+    @pytest.mark.parametrize("digest", [None, 123, "", "unknown"])
+    def test_unusable_digest_reprocesses(self, tmp_path, digest):
+        events_file = make_events_file(tmp_path, [DISPATCH_EVENT])
+        cursor_file = tmp_path / "cursor.json"
+        state = {"processed_lines": 1, "inode": events_file.stat().st_ino, "prefix_sha256": digest}
+        cursor_file.write_text(json.dumps(state))
+
+        assert process_events_file(events_file, tmp_path / "log.jsonl", cursor_file) == 1
+
+    def test_cursor_without_digest_keeps_position_and_gains_one(self, tmp_path):
+        events_file = make_events_file(tmp_path, [DISPATCH_EVENT])
+        cursor_file = tmp_path / "cursor.json"
+        state = {"processed_lines": 1, "inode": events_file.stat().st_ino}
+        cursor_file.write_text(json.dumps(state))
+
+        assert process_events_file(events_file, tmp_path / "log.jsonl", cursor_file) == 0
+        assert json.loads(cursor_file.read_text())["prefix_sha256"]
+
     def test_legacy_cursor_at_eof_upgraded_with_inode(self, tmp_path):
         """Legacy cursor (no inode field) at EOF must gain inode on next run.
 
