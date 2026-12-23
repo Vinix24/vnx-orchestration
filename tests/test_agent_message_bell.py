@@ -7,6 +7,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import agent_message_bell as bell, agent_messages  # noqa: E401, E402
+import guard_install  # noqa: E402
 from test_agent_messages import put  # noqa: E402
 
 ROLE, SID = "demo/t0", "5b0e6c1a"
@@ -44,12 +45,12 @@ def listeners(box):
     return [line for line in ledger(box) if line["event"] == "listener"]
 
 
-def run(box, event, payload=None, *, stdin=None, root=ROOT, **env):
+def run(box, event, payload=None, *, stdin=None, root=ROOT, argv=None, **env):
     base = {"PATH": os.environ["PATH"], "HOME": str(box), "CLAUDE_PID": str(os.getpid()),
             "VNX_MSG_DIR": str(messages_dir(box)), "VNX_MSG_ROLES_FILE": str(box / "roles.json"),
             "VNX_T0_ROTATION_STATE_DIR": str(box / "rot"), "VNX_MSG_ENABLED": "1"}
     payload = {"session_id": SID, "cwd": str(box / "project"), **(payload or {})}
-    return subprocess.run([shutil.which("bash"), str(root / HOOK), event], cwd=payload["cwd"],
+    return subprocess.run(argv or [shutil.which("bash"), str(root / HOOK), event], cwd=payload["cwd"],
                           env={k: v for k, v in {**base, **env}.items() if v is not None},
                           input=stdin or json.dumps(payload), capture_output=True, text=True, timeout=30)
 
@@ -234,3 +235,74 @@ def test_ring_codex(tmp_path, monkeypatch, body, expected):
     if expected[0] == "unverified":
         assert Path(f"{fake}.argv").read_text().splitlines() == [
             "queue", "--thread", "thread-1", "--message", 'Post for demo/t0: run "vnx msg inbox"']
+
+
+EVENTS, ACCOUNTS = ("SessionStart", "SessionEnd", "FileChanged"), (".claude", ".claude-second")
+
+
+@pytest.fixture
+def home(box):
+    """``box`` as the HOME of two accounts with the bell on; ``vnx`` writes down each call and runs the real one."""
+    for name in ("bin", ".vnx-system", ".vnx", "client", "private", *ACCOUNTS):
+        (box / name).mkdir()
+    (copy(box) / ".vnx-system" / "current").symlink_to(box)
+    (box / "bin" / "vnx").write_text(f'echo "$*" >> "$HOME/calls"\nexec bash "{ROOT}/bin/vnx" "$@"\n')
+    default = {"projects": [{"project_id": "demo", "path": str(box / "project")}]}  # a user-level call must not use it
+    (box / ".vnx/projects.json").write_text(json.dumps(default))
+    for account in ACCOUNTS:
+        (box / account / "settings.json").write_text("{}")
+    assert guard_install.run_install(home=box, config_dirs=[], dry_run=False, out=sys.stderr, bell="on") == 0
+    return box
+
+
+def user(home, event, folder="project", account=".claude", **extra):
+    """The result of the installed command string of ``event``, run in ``folder`` as Claude Code does."""
+    command = json.loads((home / account / "settings.json").read_text())["hooks"][event][0]["hooks"][0]["command"]
+    payload = {"cwd": str(home / folder), "file_path": str(bell.bell_path(messages_dir(home), ROLE))}
+    return result(run(home, None, payload, argv=["sh", "-c", command], CLAUDE_CONFIG_DIR=str(home / account), **extra))
+
+
+def silent(home, folder, **extra):
+    snapshot = lambda: {str(path): path.is_file() and path.read_bytes() for path in home.rglob("*")}  # noqa: E731
+    before = snapshot()
+    for account, event in [(a, e) for a in ACCOUNTS for e in EVENTS]:
+        assert user(home, event, folder, account, **extra) == (0, "", ""), (account, event)
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("folder", ["client", "private"])
+def test_user_level_does_nothing_outside_the_role_folders(home, folder):
+    silent(home, folder)
+    silent(home, folder, stdin="{not json", VNX_MSG_ENABLED="no-bool")
+    (home / "scripts/lib/atomic_io.py").unlink()  # a failure before the role is known shows nothing either
+    silent(home, folder)
+    (home / HOOK).unlink()
+    silent(home, folder)
+
+
+@pytest.mark.parametrize("name", ["", "missing.json", "broken.json"])
+def test_user_level_without_a_usable_roles_file_does_nothing(home, name):
+    (home / "broken.json").write_text("{")
+    silent(home, "project", VNX_MSG_ROLES_FILE=name and str(home / name))
+
+
+def test_user_level_listens_once_and_wakes_in_the_folder_of_the_role(home):
+    code, out, err = user(home, "SessionStart")
+    assert (code, err, (home / "calls").read_text()) == (0, "", "msg listen\n")
+    assert json.loads(out)["hookSpecificOutput"]["watchPaths"] == [str(bell.bell_path(messages_dir(home), ROLE))]
+    assert user(home, "FileChanged") == (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')
+    assert user(home, "SessionEnd", stdin="{")[2] == "[vnx msg] doorbell end failed: JSONDecodeError\n"
+    assert user(home, "SessionEnd") == (0, "", "") and ledger(home)[-1]["action"] == "released"
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_user_level_leaves_the_bell_to_a_project_that_names_the_hook(home, name):
+    own = home / "project" / ".claude" / name
+    own.parent.mkdir()
+    shutil.copy(ROOT / ".claude" / "settings.json", own)
+    silent(home, "project")
+    own.write_text("{")
+    silent(home, "project", VNX_MSG_ENABLED="0")
+    assert user(home, "SessionStart") == (1, "", "[vnx msg] doorbell start failed: project_settings_unreadable\n")
+    shutil.copy(home / ".claude" / "settings.json", own)  # HOME as a role folder: only the user-level entry is there
+    assert user(home, "SessionStart")[0] == 0 and len(listeners(home)) == 1

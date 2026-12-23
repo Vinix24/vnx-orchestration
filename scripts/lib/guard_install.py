@@ -14,6 +14,7 @@ THE ENTRIES. UserPromptSubmit, PreToolUse (matcher ``Bash|Skill|SlashCommand``) 
 ``{"type": "command", "command": <registered_command>, "timeout": 10}`` (seconds). An entry is
 ours when its command names the shim path, the guard entry and ``--scope user``. A second run
 finds them and changes nothing.
+THE BELL. ``--bell on`` also writes the doorbell entries (ADR-115); ``off`` only removes those.
 
 THE WRITE. Per file: a fresh read, a ``hooks`` tree of the documented shape (a malformed node
 refuses the install and is named by its path), the new content validated as JSON that keeps
@@ -49,7 +50,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:
@@ -67,6 +68,8 @@ GUARD_EVENTS: Tuple[Tuple[str, str], ...] = (
     ("PreToolUse", USER_MATCHER),
     ("Stop", ""),
 )
+BELL_HOOK = "agent_message_bell_hook.sh"
+BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"))
 STATE_OK = "ok"
 STATE_DIFFERS = "differs"
 STATE_MISSING = "missing"
@@ -156,27 +159,56 @@ def is_own_hook(hook: object) -> bool:
             and "--scope user" in command)
 
 
+def is_bell_hook(hook: object) -> bool:
+    """A user-level bell entry: its command names the hook file in ``current``."""
+    command = str(hook.get("command")) if isinstance(hook, dict) else ""
+    return f"/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}" in command
+
+
+def _bell_group(event: str, word: str) -> dict:
+    """The group ``.claude/settings.json`` holds for this event, with the user-level command. Not
+    through the shim: that maps exit 2 to 1, and exit 2 is what wakes the session."""
+    command = (f"bash -c 'f=\"$HOME/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}\"; "
+               f"[ ! -f \"$f\" ] || [ ! -r \"$f\" ] || exec bash \"$f\" {word} user'")
+    hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
+    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged"
+            else {"matcher": "", "hooks": [hook]})
+
+
+class EntrySet(NamedTuple):
+    """One family of entries: per event the group to write, and how to recognise an entry of it."""
+    groups: Tuple[Tuple[str, dict], ...]
+    is_own: Callable[[object], bool]
+    wanted: str = STATE_OK  # what the install leaves behind; STATE_MISSING removes the entries
+
+
+GUARD = EntrySet(tuple((event, {"matcher": matcher, "hooks": [guard_hook()]})
+                       for event, matcher in GUARD_EVENTS), is_own_hook)
+BELL = EntrySet(tuple((event, _bell_group(event, word)) for event, word in BELL_EVENTS), is_bell_hook)
+SETS = {None: (GUARD,), "on": (GUARD, BELL), "off": (BELL._replace(wanted=STATE_MISSING),)}  # by `--bell`
+
+
 def _groups(settings: Mapping, event: str) -> list:
     hooks = settings.get("hooks")
     groups = hooks.get(event) if isinstance(hooks, dict) else None
     return groups if isinstance(groups, list) else []
 
 
-def event_state(settings: Mapping, event: str, matcher: str) -> str:
+def event_state(settings: Mapping, event: str, entries: EntrySet = GUARD) -> str:
     """STATE_OK when exactly one entry of ours sits in the event and it is the exact one in a
     group with the right matcher, STATE_DUPLICATE when the event holds more than one entry of
     ours (whatever their form), STATE_DIFFERS when the single entry is in another form,
     STATE_MISSING when there is none."""
-    wanted = guard_hook()
+    wanted = dict(entries.groups)[event]
     own = exact = 0
     for group in _groups(settings, event):
         if not isinstance(group, dict):
             continue
         for hook in group.get("hooks") or []:
-            if not is_own_hook(hook):
+            if not entries.is_own(hook):
                 continue
             own += 1
-            exact += hook == wanted and (group.get("matcher") or "") == matcher
+            exact += hook == wanted["hooks"][0] and (group.get("matcher") or "") == wanted.get("matcher", "")
     if own == 0:
         return STATE_MISSING
     if own > 1:
@@ -184,38 +216,43 @@ def event_state(settings: Mapping, event: str, matcher: str) -> str:
     return STATE_OK if exact else STATE_DIFFERS
 
 
-def entry_states(settings: Mapping) -> Dict[str, str]:
-    return {event: event_state(settings, event, matcher) for event, matcher in GUARD_EVENTS}
+def entry_states(settings: Mapping, entries: EntrySet = GUARD) -> Dict[str, str]:
+    return {event: event_state(settings, event, entries) for event, _ in entries.groups}
 
 
-def apply_entries(settings: Mapping) -> dict:
-    """A copy of ``settings`` with exactly one guard entry per event. Other hooks stay; every
+def apply_entries(settings: Mapping, sets: Tuple[EntrySet, ...] = (GUARD,)) -> dict:
+    """A copy of ``settings`` with exactly one entry per event of each set (or none). Other hooks stay; every
     entry of ours in an event that does not hold exactly the one correct entry is removed and
     the correct one added, so a second registration of ours never survives next to a correct one. Raises GuardInstallError for a ``hooks`` tree of the
     wrong shape rather than guessing."""
     new = json.loads(json.dumps(settings))
-    hooks = new.setdefault("hooks", {})
+    hooks = new.get("hooks", {})
     if not isinstance(hooks, dict):
         raise GuardInstallError('"hooks" is not an object')
-    for event, matcher in GUARD_EVENTS:
-        if event_state(new, event, matcher) == STATE_OK:
+    for entries, event, group in [(s, e, g) for s in sets for e, g in s.groups]:
+        if event_state(new, event, entries) == entries.wanted:
             continue
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list):
             raise GuardInstallError(f'"hooks.{event}" is not a list')
-        hooks[event] = _without_own(groups)
-        hooks[event].append({"matcher": matcher, "hooks": [guard_hook()]})
+        hooks[event] = _without_own(groups, entries.is_own)
+        if entries.wanted == STATE_OK:
+            hooks[event].append(group)
+        elif not hooks[event]:
+            del hooks[event]
+    if hooks:
+        new["hooks"] = hooks
     return new
 
 
-def _without_own(groups: list) -> list:
+def _without_own(groups: list, is_own: Callable[[object], bool]) -> list:
     kept = []
     for group in groups:
         inner = group.get("hooks") if isinstance(group, dict) else None
-        if not isinstance(inner, list) or not any(is_own_hook(h) for h in inner):
+        if not isinstance(inner, list) or not any(is_own(h) for h in inner):
             kept.append(group)
             continue
-        rest = [h for h in inner if not is_own_hook(h)]
+        rest = [h for h in inner if not is_own(h)]
         if rest:
             kept.append({**group, "hooks": rest})
     return kept
@@ -317,11 +354,13 @@ def _validate_new(old: Mapping, new_bytes: bytes) -> dict:
     return parsed
 
 
-def plan_file(path: Path) -> Tuple[Optional[bytes], bytes, dict]:
+def plan_file(path: Path, sets: Tuple[EntrySet, ...]) -> Tuple[Optional[bytes], bytes, dict]:
     """(old bytes, new bytes, old object) for one settings file."""
     raw, old = read_settings(path)
-    new = apply_entries(old)
-    new_bytes = raw if new == old and raw is not None else render(new, raw)
+    new = apply_entries(old, sets)
+    if new == old:
+        return raw, raw or b"", old
+    new_bytes = render(new, raw)
     _validate_new(old, new_bytes)
     return raw, new_bytes, old
 
@@ -422,15 +461,15 @@ def _put_in_place(target: Path, scratch: Path, existed: bool) -> bool:
     return True
 
 
-def _attempt(target: Path, on_compare: Optional[Callable[[], None]],
+def _attempt(target: Path, sets: Tuple[EntrySet, ...], on_compare: Optional[Callable[[], None]],
              before_replace: Optional[Callable[[], None]]):
     """One pass: read, build, back up, scratch, compare, exchange. Returns a _Placed,
     _UNCHANGED when the entries are already there, or None when the target changed meanwhile.
     A pass that does not put the content in place leaves neither its backup nor its scratch
     file behind."""
     snapshot = _fingerprint(target)
-    raw, new_bytes, old = plan_file(target)
-    if raw is not None and new_bytes == raw:
+    raw, new_bytes, old = plan_file(target, sets)
+    if new_bytes == (raw or b""):
         return _UNCHANGED
     backup = scratch = None
     placed = False
@@ -453,7 +492,7 @@ def _attempt(target: Path, on_compare: Optional[Callable[[], None]],
     return _Placed(backup, old, raw, scratch if raw is not None else None)
 
 
-def _post_check(target: Path, placed: _Placed) -> List[str]:
+def _post_check(target: Path, placed: _Placed, sets: Tuple[EntrySet, ...]) -> List[str]:
     """Problems found after the replace; an empty list means the file is what was planned.
     The replaced file is settled first, so it is kept even when the target cannot be read."""
     problems: List[str] = []
@@ -463,8 +502,8 @@ def _post_check(target: Path, placed: _Placed) -> List[str]:
         _, final = read_settings(target)
     except GuardInstallError as exc:
         return problems + [str(exc)]
-    for event, state in entry_states(final).items():
-        if state != STATE_OK:
+    for wanted, event, state in [(s.wanted, *row) for s in sets for row in entry_states(final, s).items()]:
+        if state != wanted:
             problems.append(f"after the write, {event} is {state}")
     lost = sorted(set(placed.old) - set(final))
     if lost:
@@ -509,15 +548,16 @@ _MISSING = object()
 
 
 def write_settings(path: Path, *, on_compare: Optional[Callable[[], None]] = None,
+                   sets: Tuple[EntrySet, ...] = (GUARD,),
                    before_replace: Optional[Callable[[], None]] = None) -> FileResult:
-    """Install the three entries in ``path``. ``on_compare`` runs right before the comparison
+    """Install the entries of ``sets`` in ``path``. ``on_compare`` runs right before the comparison
     and ``before_replace`` right before the exchange; both exist so a test can drive a
     concurrent write into exactly those places."""
     target = Path(os.path.realpath(path))
     outcome = None
     for _ in range(2):
         try:
-            outcome = _attempt(target, on_compare, before_replace)
+            outcome = _attempt(target, sets, on_compare, before_replace)
         except GuardInstallError as exc:
             return FileResult(path, "refused", f"{exc}; nothing was written")
         except OSError as exc:
@@ -528,8 +568,8 @@ def write_settings(path: Path, *, on_compare: Optional[Callable[[], None]] = Non
         return FileResult(path, "refused",
                           f"{target} changed twice while it was being prepared; nothing written")
     if outcome is _UNCHANGED:
-        return FileResult(path, "unchanged", "the three entries are already there")
-    problems = _post_check(target, outcome)
+        return FileResult(path, "unchanged", "the entries are already as asked")
+    problems = _post_check(target, outcome, sets)
     status = "failed" if problems else "written"
     return FileResult(path, status, "; ".join(problems), backup=outcome.backup, problems=problems)
 
@@ -577,13 +617,15 @@ def missing_guard_notice(home: Path) -> Optional[str]:
             "`vnx guard check`).")
 
 
-def run_install(*, home: Path, config_dirs: List[str], dry_run: bool, out) -> int:
+def run_install(*, home: Path, config_dirs: List[str], dry_run: bool, out, bell: Optional[str] = None) -> int:
     """`vnx guard install`. Returns the exit code: 0 done, 1 refused or failed."""
-    missing = preflight(home)
+    missing = [] if bell == "off" else preflight(home)
+    if bell == "on" and not (hook := current_root(home) / "scripts" / "hooks" / BELL_HOOK).is_file():
+        missing.append(f"{BELL_HOOK} is missing: {hook}")
     if missing:
         for line in missing:
             print(f"vnx guard install: refused, {line}", file=out)
-        print("Install a release that ships the shim and make it current first.", file=out)
+        print("Install a release that ships the missing files and make it current first.", file=out)
         return 1
     no_exchange = atomic_swap.unsupported_reason()
     if no_exchange:
@@ -602,31 +644,31 @@ def run_install(*, home: Path, config_dirs: List[str], dry_run: bool, out) -> in
     print("Accounts:", file=out)
     for account in accounts:
         print(f"  {account}", file=out)
-    return _dry_run(accounts, out) if dry_run else _install(accounts, out)
+    return (_dry_run if dry_run else _install)(accounts, SETS[bell], out)
 
 
-def _dry_run(accounts: List[Path], out) -> int:
+def _dry_run(accounts: List[Path], sets: Tuple[EntrySet, ...], out) -> int:
     code = 0
     for account in accounts:
         path = settings_path(account)
         try:
-            raw, new_bytes, _ = plan_file(Path(os.path.realpath(path)))
+            raw, new_bytes, _ = plan_file(Path(os.path.realpath(path)), sets)
         except GuardInstallError as exc:
             print(f"{path}: refused, {exc}", file=out)
             code = 1
             continue
         diff = diff_text(path, raw, new_bytes)
-        print(diff if diff else f"{path}: unchanged, the three entries are already there",
+        print(diff if diff else f"{path}: unchanged, the entries are already as asked",
               file=out, end="" if diff else "\n")
     print("Dry run: nothing was written.", file=out)
     return code
 
 
-def _install(accounts: List[Path], out) -> int:
+def _install(accounts: List[Path], sets: Tuple[EntrySet, ...], out) -> int:
     print(CONCURRENT_WRITE_NOTICE, file=out)
     code = 0
     for account in accounts:
-        result = write_settings(settings_path(account))
+        result = write_settings(settings_path(account), sets=sets)
         line = f"{result.path}: {result.status}"
         if result.detail:
             line += f", {result.detail}"

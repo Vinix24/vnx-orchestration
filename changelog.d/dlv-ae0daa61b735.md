@@ -1,0 +1,1 @@
+- feat(msg): `vnx guard install --bell on|off` registers the doorbell hooks for every Claude Code account; they act only in the folders of the roles file.

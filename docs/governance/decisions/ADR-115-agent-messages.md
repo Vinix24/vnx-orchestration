@@ -161,6 +161,7 @@ The match is exact on the resolved directory; a subfolder does not match. The ex
 - An attempt is `failed` (the command gave an error), `unverified` (no error, no confirmation yet) or `rung` (confirmed). Only an `ack` or a confirmation turns `unverified` into `rung`.
 - A role without a listener is not rung and no attempt is used.
 - An agent never changes its own bell file. The bell is not an instruction from the operator: the T0 role gets one line that says to read `vnx msg inbox` on a bell; other roles get it in their own `CLAUDE.md`, from their owner.
+- `vnx guard install --bell on` registers the same hooks at user level, for every account; such a hook acts only in the folders of the roles file and never uses the default roles.
 
 **11. The ring back.** The sender of a `request` or `blocker` gets one ring for each arrival in `waiting`, `done`, `declined` or `unknown`. `inbox` shows that outcome until the sender confirms it with `vnx msg ack <message_id>`, which writes `outcome_seen`. An outcome that nobody claimed a ring for, after a crash or a damaged line, is rung by the next sweep. A receiver's `ack` and a confirmation never ring, so there is no loop.
 
@@ -219,6 +220,7 @@ Nine builds work from this section. Each owns its own files; no two edit the sam
 | MSG-2e | `scripts/t0_rotate_spawn.sh`: the writer of `takeover.json` | - |
 | MSG-3 | `scripts/lib/agent_message_bell.py` | the three hooks and their settings, the line in the T0 role. Session start may cost at most 200 ms more, measured before and after |
 | MSG-3b | `scripts/lib/agent_message_sweep.py` | the `msg:` ref in `scripts/lib/operator_queue_ask.py` |
+| MSG-5 | `scripts/lib/guard_install.py`: `--bell on\|off` | the word `user` of the hook script and `agent_message_bell.py` |
 | MSG-K | `scripts/lib/config_registry.py`: all `VNX_MSG_*` rows | - |
 
 ### Ledger lines

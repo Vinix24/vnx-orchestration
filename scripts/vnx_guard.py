@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vnx guard — install and check the user-level T0 context guard.
 
-  vnx guard install [--dry-run] [--config-dir DIR]...
+  vnx guard install [--dry-run] [--bell on|off] [--config-dir DIR]...
   vnx guard check   [--config-dir DIR]... [--scan-root DIR]... [--require-user]
 
 The logic lives in scripts/lib/guard_install.py and scripts/lib/guard_check.py. This file is the
@@ -29,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
         "install", help="register the guard in the Claude Code settings of every account")
     install.add_argument("--dry-run", action="store_true",
                          help="list the accounts and print the diff per file; write nothing")
+    install.add_argument("--bell", choices=("on", "off"), help="also register the doorbell hooks (on) or only remove them (off)")
     check = subs.add_parser(
         "check",
         help="report, per account and per VNX project, where the guard runs",
@@ -55,7 +56,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     home = guard_install.home_dir()
     if args.guard_command == "install":
         return guard_install.run_install(home=home, config_dirs=args.config_dir,
-                                         dry_run=args.dry_run, out=sys.stdout)
+                                         dry_run=args.dry_run, out=sys.stdout, bell=args.bell)
     if args.guard_command == "check":
         return guard_check.run_check_command(home=home, config_dirs=args.config_dir,
                                              scan_roots=args.scan_root, out=sys.stdout,
