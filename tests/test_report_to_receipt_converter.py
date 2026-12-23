@@ -4726,3 +4726,157 @@ class TestErrorsNameTheirFile:
         details = _converter_beacon(state_dir)["details"]
         assert details["errors"] == [] and details["errors_omitted"] == 0
         assert self._errors_file(state_dir).read_text(encoding="utf-8") == ""
+
+
+class TestErroredScanIsNeverHealthy:
+    """HC-2: a report that errored (or cannot be converted and stays in the
+    scanned directory) has no receipt, so the converter beacon is not ok."""
+
+    @staticmethod
+    def _refuse_appends_for(monkeypatch, marker: str):
+        facade = _append_receipt_facade()
+        from append_receipt_internals.common import EXIT_VALIDATION_ERROR
+
+        real = facade.append_receipt_payload
+
+        def _append(receipt, *args, **kwargs):
+            if marker in receipt["dispatch_id"]:
+                raise facade.AppendReceiptError(
+                    "missing_status", EXIT_VALIDATION_ERROR, "receipt carries no status at all",
+                )
+            return real(receipt, *args, **kwargs)
+
+        monkeypatch.setattr(facade, "append_receipt_payload", _append)
+
+    @staticmethod
+    def _reports(reports_dir, *names):
+        for name in names:
+            _write_frontmatter_report(reports_dir / f"{name}.md", name)
+
+    def test_success_next_to_two_errors_is_fail(self, reports_dir, state_dir, monkeypatch):
+        self._refuse_appends_for(monkeypatch, "broken")
+        self._reports(reports_dir, "20260601-good", "20260601-broken-a", "20260601-broken-b")
+
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        beacon = _converter_beacon(state_dir)
+        assert (stats.new_count, stats.error_count) == (1, 2)
+        assert beacon["status"] == "fail"
+        assert beacon["details"]["error_count"] == 2
+        assert [e["file"] for e in beacon["details"]["errors"]] == [
+            "20260601-broken-a.md", "20260601-broken-b.md"]
+
+    def test_duplicate_next_to_an_error_is_fail(self, reports_dir, state_dir, monkeypatch):
+        self._reports(reports_dir, "20260601-twice")
+        scan_and_convert([reports_dir], state_dir)
+        (state_dir / _WATERMARK_FILENAME).unlink()
+        (state_dir / "processed_receipts.txt").unlink()
+        self._refuse_appends_for(monkeypatch, "broken")
+        self._reports(reports_dir, "20260601-broken")
+
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        assert (stats.duplicate_count, stats.error_count) == (1, 1)
+        assert _converter_beacon(state_dir)["status"] == "fail"
+
+    def test_success_without_errors_and_a_quiet_scan_are_ok(self, reports_dir, state_dir):
+        self._reports(reports_dir, "20260601-fine")
+
+        assert scan_and_convert([reports_dir], state_dir).new_count == 1
+        assert _converter_beacon(state_dir)["status"] == "ok"
+        assert scan_and_convert([reports_dir], state_dir).attempted_count == 0
+        assert _converter_beacon(state_dir)["status"] == "ok"
+
+    def test_health_check_shows_the_failure_until_the_report_is_booked(
+        self, reports_dir, state_dir, monkeypatch
+    ):
+        def _health_check():
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS_LIB.parent / "health_check.py"),
+                 "--state-dir", str(state_dir.parent),
+                 "--components", "report_to_receipt_converter", "--json"],
+                capture_output=True, text=True,
+            )
+            return proc.returncode, proc.stdout
+
+        with monkeypatch.context() as broken:
+            self._refuse_appends_for(broken, "broken")
+            self._reports(reports_dir, "20260601-good", "20260601-broken")
+            scan_and_convert([reports_dir], state_dir)
+            code, out = _health_check()
+            assert code == 1
+            assert '"health": "fail"' in out
+
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        assert stats.new_count == 1  # the errored report was retried
+        assert [r["dispatch_id"] for r in _receipts(state_dir)] == [
+            "20260601-good", "20260601-broken"]
+        code, out = _health_check()
+        assert code == 0
+        assert '"health": "ok"' in out
+
+    def test_recent_rejection_outlives_a_clean_scan_after_errors(
+        self, reports_dir, state_dir, monkeypatch
+    ):
+        _write_report_without_model(reports_dir / "20260601-nomodel.md", "20260601-nomodel")
+        with monkeypatch.context() as broken:
+            self._refuse_appends_for(broken, "broken")
+            self._reports(reports_dir, "20260601-broken")
+            scan_and_convert([reports_dir], state_dir)
+
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        assert (stats.new_count, stats.error_count) == (1, 0)
+        assert _converter_beacon(state_dir)["status"] == "fail"
+        later = time.time() + 25 * 3600
+        monkeypatch.setattr(time, "time", lambda: later)
+        scan_and_convert([reports_dir], state_dir)
+        assert _converter_beacon(state_dir)["status"] == "ok"
+
+    def test_retried_malformed_report_next_to_a_success_is_fail(self, reports_dir, state_dir):
+        (reports_dir / "unknown.md").write_text("No dispatch ID anywhere.", encoding="utf-8")
+        self._reports(reports_dir, "20260601-good")
+
+        scan_and_convert([reports_dir], state_dir)
+        assert _converter_beacon(state_dir)["status"] == "fail"
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        assert stats.malformed_count == 1  # retried, still no receipt
+        assert _converter_beacon(state_dir)["status"] == "fail"
+
+    def test_dead_lettered_unknown_id_next_to_a_success_is_ok(self, reports_dir, state_dir):
+        (state_dir / "dispatch_register.ndjson").write_text(
+            json.dumps({"event": "dispatch_created", "dispatch_id": "20260601-good"}) + "\n",
+            encoding="utf-8")
+        (reports_dir / "20260601-phantom.md").write_text("No ids here.", encoding="utf-8")
+        self._reports(reports_dir, "20260601-good")
+
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        assert stats.malformed_count == 1
+        assert not (reports_dir / "20260601-phantom.md").exists()
+        assert _converter_beacon(state_dir)["status"] == "ok"
+
+    def test_report_whose_hash_cannot_be_read_is_an_error(
+        self, reports_dir, state_dir, monkeypatch
+    ):
+        import report_to_receipt_converter as rtc
+
+        real = rtc._compute_sha256
+
+        def _hash(path):
+            if path.name == "20260601-locked.md":
+                raise PermissionError("denied")
+            return real(path)
+
+        monkeypatch.setattr(rtc, "_compute_sha256", _hash)
+        self._reports(reports_dir, "20260601-good", "20260601-locked")
+
+        stats = scan_and_convert([reports_dir], state_dir)
+
+        assert (stats.new_count, stats.error_count) == (1, 1)
+        beacon = _converter_beacon(state_dir)
+        assert beacon["status"] == "fail"
+        assert beacon["details"]["errors"] == [
+            {"file": "20260601-locked.md", "reason": "cannot read: PermissionError"}]
