@@ -41,8 +41,9 @@ def _roots(data: dict, key: str) -> tuple[Path, ...]:
     raise ReadDenyUnavailable(f"{key} holds a relative path")
 
 
-def _boundary_roots() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
-    """(client, personal), both empty only for an absent file; ``load_boundary`` hides a broken one."""
+def checked_boundary(*, absent_ok: bool = False) -> tuple[dict | None, tuple[Path, ...], tuple[Path, ...]]:
+    """(data, client, personal), ``None`` and no roots only for an absent file; ``load_boundary`` hides a broken one.
+    ``absent_ok``: an absent root list is empty; a present one must still be good."""
     import content_class  # noqa: PLC0415
     path = content_class.default_boundary_path()
     try:
@@ -50,12 +51,13 @@ def _boundary_roots() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     except FileNotFoundError:
         if path.is_symlink() or (path.parent.is_symlink() and not path.parent.exists()):
             raise ReadDenyUnavailable("the boundary file is a dangling symlink") from None
-        return (), ()
+        return None, (), ()
     except (OSError, ValueError, RecursionError):
         raise ReadDenyUnavailable("the boundary file cannot be read") from None
     if not isinstance(data, dict) or data.get("version") != content_class.BOUNDARY_VERSION:
         raise ReadDenyUnavailable("the boundary file has an unsupported version")
-    return _roots(data, "client_roots"), _roots(data, "personal_roots")
+    lists = {"client_roots": [], "personal_roots": [], **data} if absent_ok else data
+    return data, _roots(lists, "client_roots"), _roots(lists, "personal_roots")
 
 
 def _checkout(here: Path) -> tuple[Path, ...]:
@@ -77,7 +79,7 @@ def _within(path: Path, root: Path, strictly: bool = False) -> bool:
 
 def read_deny(cwd: Path) -> ReadDeny:
     """What a review seat in ``cwd`` may not read, and the checkout under review that stays readable."""
-    client, personal = _boundary_roots()
+    _, client, personal = checked_boundary()
     if not client and not personal:
         return ReadDeny()
     here = Path(os.path.realpath(cwd))
