@@ -14,12 +14,10 @@ IDENTIFIERS = {**provider_switch._EXACT, "auto": "unresolved", "brand-new": "unk
 BROKEN = {"{": "not valid JSON", '{"version": 2}': "unsupported version", "\xff": "cannot be read", **{
     json.dumps({"version": 1, key: 1}): f"{key} is" for key in ("client_roots", "personal_roots", "client_project_ids", "provider_work_rules")}}
 
-
 def bound(world, text=None, **changes):
     data = {"version": 1, "client_roots": ["~/Clïent", "~/written"], "personal_roots": ["~/Personal"], "client_project_ids": ["client-a"],
             "canary_token_file": str(world / "token"), "provider_exceptions": {"client-a": ["deepseek"]}, **changes}
     (world / "boundary.json").write_text(text or json.dumps(data), encoding="latin-1")
-
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
@@ -38,11 +36,9 @@ def world(tmp_path, monkeypatch):
     bound(base)
     return base
 
-
 def ask(world, provider="codex", project="tool", root="out", text="clean", **kind):
     from review_content_check import review_refusal
     return review_refusal(provider, text=text, project_id=project, project_root=world / root, **kind)
-
 
 @pytest.mark.parametrize("project, root, text, kind, source", [
     ("tool", "out", "clean", None, None), ("tool", "out", "+ see ~/Personal/x", "diff", None), ("tool", "out", "see ~/Personal/x", None, "text_path"),
@@ -59,7 +55,6 @@ def test_every_family_and_project_and_text(world, project, root, text, kind, sou
         else:
             assert answer.startswith(f"{REASON}: class=") and f"source={source}" in answer, provider
 
-
 def test_spelling_the_exception_and_the_own_source_of_this_repository(world):
     ds = {"provider": "deepseek-harness", "project": "client-a"}
     assert ask(world, **ds, root="Clïent/a") is None and "client_root" in ask(world, "kimi", "client-c", "Clïent/a")
@@ -73,14 +68,15 @@ def test_spelling_the_exception_and_the_own_source_of_this_repository(world):
     text = (LIB / "content_class.py").read_text(encoding="utf-8")
     assert ask(world, text=text, kind="diff") is None and "text_path" in ask(world, text=text)
 
-
 @pytest.fixture
 def starts(world, monkeypatch):
     """Every process call of the three routes, replaced by a line in the returned list; the panel's child runs in this process."""
-    started = []
+    real, started = subprocess.Popen, []
     CHILDREN.clear()
 
-    def start(*args, **_kwargs):
+    def start(*args, **kwargs):
+        if "'rev-parse'" in str(args):  # without VNX_HOME the path resolver asks git for a checkout root: no provider start
+            return real(*args, **kwargs)
         started.extend([] if "--version" in str(args) else [args])  # the seat admission asks the CLI for its version
         raise OSError("stopped by the test")
 
@@ -99,7 +95,6 @@ def starts(world, monkeypatch):
         monkeypatch.setattr(module, name, call)
     return started
 
-
 def gate(world, name, text):
     payload = {"gate": name, "branch": "feat/x", "pr_number": 7, "commit_sha": "e" * 40, "prompt": text}
     runner = gate_runner.GateRunner(world / "data/state", world / "data/unified_reports", project_root=world / "out")
@@ -110,7 +105,6 @@ def dispatch(provider, text, role="backend-developer"):
 
 def panel(world, text):
     return plan_gate_panel.run_panel(doc_text=text, track_id="t", panel=[{"label": "s", "provider": "codex", "model_arg": "m"}], data_dir=str(world / "data"))
-
 
 @pytest.mark.parametrize("cause", ["", *BROKEN])
 def test_a_refused_seat_starts_nothing_and_gives_no_verdict(world, starts, capsys, cause):
@@ -130,19 +124,16 @@ def test_a_refused_seat_starts_nothing_and_gives_no_verdict(world, starts, capsy
     gate(world, "claude_gate", text)
     assert len(starts) == 1
 
-
 @pytest.mark.parametrize("provider", ["codex", "gemini", "kimi", "deepseek-harness", "glm-harness", "litellm:deepseek", "litellm:ollama/x"])
 def test_the_enriched_instruction_is_checked_again(world, starts, monkeypatch, provider):
     monkeypatch.setattr("skill_context._inject_skill_context", lambda *a: "clean ~/Personal/x")
     assert dispatch(provider, "clean") == 4 and starts == []
-
 
 def test_no_other_outside_provider_takes_over_a_refused_stage(world, starts, monkeypatch):
     monkeypatch.setattr(plan_gate_panel, "_run_claude_headless_seat", lambda **k: CHILDREN.append("claude") or "answer")
     lane = plan_gate_panel._make_default_dispatcher(str(world / "data"), 9, role="deliberation-panelist")
     deliberation_panel._first_ok(lane, [("codex", "m"), ("kimi", "m"), ("claude", "m")], "~/Personal/x", "d")
     assert CHILDREN == ["codex", "claude"] and starts == []
-
 
 def test_no_boundary_file_allows_with_one_message(world, starts, capsys):
     (world / "boundary.json").unlink()

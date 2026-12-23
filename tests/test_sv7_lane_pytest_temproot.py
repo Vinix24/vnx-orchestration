@@ -14,6 +14,7 @@ import plan_gate_panel  # noqa: E402
 import provider_dispatch  # noqa: E402
 import provider_switch  # noqa: E402
 import worktree_location as wl  # noqa: E402
+from content_boundary_pin import pin_boundary  # noqa: E402
 
 KEY = "PYTEST_DEBUG_TEMPROOT"  # the literal pytest reads, so the red run fails on behaviour
 LEAK = [pytest.param("/elsewhere", id="leak"), pytest.param(None, id="unset")]
@@ -46,7 +47,8 @@ def test_codex_gate_child_temproot_is_its_scratch(inherited, caller_env, monkeyp
     runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)
     monkeypatch.setattr(runner, "_build_gate_cmd", lambda *a, **kw: ["codex", "-c", codex_review_argv.UNPROVEN], raising=False)
     monkeypatch.setattr(gate_runner, "_run_interpreter", lambda *a, **kw: (None, 0))
-    runner._project_root = tmp_path
+    runner._project_root, runner._state_dir = tmp_path, tmp_path / "state"
+    pin_boundary(monkeypatch, tmp_path / "none.json")
     with pytest.raises(Stop):
         runner._run_with_stall_detection(gate="codex_gate", binary="codex", prompt="", timeout=5,
                                          stall_threshold=5, request_payload={}, scratch=tmp_path / "scratch")

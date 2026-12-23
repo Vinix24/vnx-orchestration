@@ -14,7 +14,6 @@ DIFF = "diff"  # the text holds a diff of the project: a path it names is not it
 REJECT_CODE = f"REJECT [{REASON}]"  # in the refusal line of a ``provider_dispatch`` child, which its parent reads back
 _ADVICE = "use a Claude or local seat; for a client project the operator chooses the reviewer"
 
-
 class ContentRefused(ps.ProviderDisabledError):
     """The seat may not start. By type a switch refusal and its own decision, so every route books it as one, under ``REASON``."""
     refusal_reason = REASON
@@ -26,11 +25,9 @@ class ContentRefused(ps.ProviderDisabledError):
     def detail(self) -> str:
         return str(self)
 
-
 def is_inside(provider: object) -> bool:
     """Claude or a local model. Every other family, and an identifier nobody knows, is an outside provider."""
     return cc._family(provider) in (ps.CLAUDE, ps.LOCAL)
-
 
 def _boundary() -> cc.Boundary:
     """The boundary, good or absent; ``ReadDenyUnavailable`` names what is wrong with a file that is there."""
@@ -40,7 +37,6 @@ def _boundary() -> cc.Boundary:
     if boundary.file_state != "good" and (data or boundary.file_state != "missing"):
         raise ReadDenyUnavailable(cc._rule_rows(data, "provider_work_rules", cc._provider_work_row)[1] or "it changed or is no file")
     return boundary
-
 
 def _closed(provider: str, text: str, kind: Optional[str], project_id: Optional[str], root: Path, boundary: cc.Boundary) -> Optional[tuple]:
     """(class, source) of what closes this provider, or None. Raises on an input that cannot be read or resolved."""
@@ -61,7 +57,6 @@ def _closed(provider: str, text: str, kind: Optional[str], project_id: Optional[
             return cc.CLIENT, cc.SRC_CLIENT_PROJECT_ID if client else cc.SRC_CLIENT_ROOT
     named = None if kind == DIFF else next(cc._text_origins(text, boundary), None)
     return named and (named.cls, named.source)
-
 
 def review_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path], kind: Optional[str] = None,
                    boundary: Optional[cc.Boundary] = None) -> Optional[str]:
@@ -84,7 +79,6 @@ def review_refusal(provider: str, *, text: str, project_id: Optional[str], proje
     except Exception as exc:  # fail closed: a check that cannot decide refuses
         cls, source, advice = cc.UNKNOWN, f"check_failed:{type(exc).__name__}", f"the content could not be checked; {_ADVICE}"
     return cc._content_line(cls, provider, project_id, source, advice) if cls else None
-
 
 def require(provider: str, text: str, *, state_dir: Path, project_root: Optional[Path] = None, kind: Optional[str] = None) -> None:
     """Right before a start: raise ``ContentRefused`` when ``provider`` may not get ``text``. ``state_dir`` names the project."""
