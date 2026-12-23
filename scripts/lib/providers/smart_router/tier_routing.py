@@ -147,6 +147,7 @@ _ESCALATION_TABLE = {
     "provider_switched_off": "no_climb",
     "api_blocked": "retry_same_tier",
     "paid_lane_budget_exceeded": "no_climb",
+    "content_class_provider": "no_climb",
     "unknown": "no_climb",
 }
 

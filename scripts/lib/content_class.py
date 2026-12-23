@@ -26,14 +26,20 @@ cohort queries measure. Two more optional keys hold the operator's rules for age
 Without a matching row the answer is no. A malformed one of these two keys closes that key
 (``BoundaryRuleError``) and leaves every other field as it was.
 
-Restricted content (class ``client`` or ``personal``) may go to Claude, codex and local models.
-It never goes to GLM, DeepSeek, kimi or any litellm/openrouter lane. A project listed in
+The dispatch door and the envelope, right before the start, stop ``personal`` (``personal_refusal``):
+only Claude and local models get it, without exception. ``client`` follows in AO-1a, starts outside
+the envelope (review seats, plan-gate panel, nightly analysis) in AO-1b. Known limits: the text check
+finds a written path under a personal root, not personal facts without a path, nor a path written
+with ``$HOME`` or through a symlink name; what a worker reads during the run is the sandbox's work.
+
+The analyzer sends restricted content (class ``client`` or ``personal``) to Claude, codex and local
+models only, never to GLM, DeepSeek, kimi or a litellm/openrouter lane. A project listed in
 ``provider_exceptions`` widens the allowed providers, but only for content whose most
 restrictive class comes from that project id alone.
 
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
 exception: callers decide what unconfigured means (the analyzer treats every session as
-restricted).
+restricted; ``personal_refusal`` allows a missing file and refuses one it cannot use).
 """
 
 from __future__ import annotations
@@ -47,9 +53,11 @@ import stat
 import sys
 import threading
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, List, Literal, Optional, Set, Tuple
+
+import secret_patterns
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +95,10 @@ SRC_NONE = "none"
 SRC_MARKER_UNREADABLE = "marker_unreadable"
 SRC_TEXT_PATH = "text_path"
 SRC_CANARY = "canary"
+
+# The only providers that may get personal content; every other string is an outside provider.
+PERSONAL_PROVIDERS: FrozenSet[str] = frozenset({"claude", "local-gemma"})
+_unconfigured_notice_given = False
 
 # Agent messages (ADR-115). These data classes are not the origin classes above.
 MESSAGE_PROVIDERS: FrozenSet[str] = frozenset({"claude", "codex", "deepseek"})
@@ -137,6 +149,8 @@ class Boundary:
     provider_class_rules_error: str = ""
     own_message_senders: Tuple[Path, ...] = ()
     own_message_senders_error: str = ""
+    # ``unusable``: the file is there, but a personal folder in it may be missing from this object.
+    file_state: Literal["good", "missing", "unusable"] = "good"
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -239,6 +253,12 @@ def _read_canary_token(token_file: Optional[Path]) -> Optional[str]:
     return token if _CANARY_RE.match(token) else None
 
 
+def _failed_file_state(path: Path, exc: Exception) -> Literal["missing", "unusable"]:
+    """``missing`` only when nothing is there; a broken symlink on the way is a file that cannot be used."""
+    broken_link = any(p.is_symlink() and not p.exists() for p in (path, *path.parents))
+    return "missing" if isinstance(exc, FileNotFoundError) and not broken_link else "unusable"
+
+
 def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
     """Read the operator boundary file. Missing, unreadable or unsupported gives ``unconfigured``."""
     boundary_path = Path(path).expanduser() if path else default_boundary_path()
@@ -246,10 +266,10 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         data = json.loads(boundary_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return Boundary(configured=False, reason=f"{type(exc).__name__}: {boundary_path}",
-                        source_path=boundary_path)
+                        source_path=boundary_path, file_state=_failed_file_state(boundary_path, exc))
     if not isinstance(data, dict) or data.get("version") != BOUNDARY_VERSION:
         return Boundary(configured=False, reason=f"unsupported version in {boundary_path}",
-                        source_path=boundary_path)
+                        source_path=boundary_path, file_state="unusable")
 
     exceptions: Dict[str, FrozenSet[str]] = {}
     raw_exc = data.get("provider_exceptions")
@@ -266,6 +286,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
     armed_in = tuple(_real(p) for p in armed if isinstance(p, str) and p.strip()) \
         if isinstance(armed, list) else ()
     ids = data.get("client_project_ids")
+    personal = data.get("personal_roots", [])
 
     return Boundary(
         configured=True,
@@ -280,6 +301,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         forbidden_slug_parts=_string_list(data, "forbidden_slug_parts"),
         cohort_projects=_string_list(data, "cohort_projects"),
         source_path=boundary_path,
+        file_state="good" if personal == [] or _is_string_list(personal) else "unusable",
         **_message_rule_fields(data),
     )
 
@@ -611,3 +633,50 @@ def exception_applies(origin: Origin, provider: str, boundary: Boundary) -> bool
         and origin.source == SRC_CLIENT_PROJECT_ID
         and provider.strip().lower() in allowed_exception_providers(origin.project_id, boundary)
     )
+
+
+def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Boundary) -> Optional[str]:
+    """Where personal content was found, why that cannot be decided, or None.
+
+    Paths meet the personal roots directly: only they make ``classify_path`` say ``personal``, and it
+    also logs directories. Folded, because on a case-insensitive volume two spellings are one folder.
+    """
+    global _unconfigured_notice_given
+    if not isinstance(text, str):
+        raise TypeError("the instruction text could not be read")
+    if boundary.file_state == "missing":
+        if not _unconfigured_notice_given:
+            print("warning: the content boundary is not configured; no personal content is stopped", file=sys.stderr)
+        _unconfigured_notice_given = True
+        return None
+    if not boundary.configured or boundary.file_state != "good":
+        return "boundary_file_unusable"
+    folded = replace(boundary, personal_roots=tuple(_folded(r) for r in boundary.personal_roots))
+    if any(_under(_folded(_real(path)), root) for path in paths for root in folded.personal_roots):
+        return SRC_PERSONAL_ROOT
+    folded_text = unicodedata.normalize("NFC", text.replace("~/", f"{_home()}/")).casefold()
+    for origin in (classify_text(text, boundary), classify_text(folded_text, folded)):
+        if origin is not None and origin.cls == PERSONAL:
+            return origin.source
+    return None
+
+
+def personal_refusal(provider: str, *, text: Optional[str], paths: Iterable[os.PathLike] = (),
+                     boundary: Optional[Boundary] = None, project_id: Optional[str] = None) -> Optional[str]:
+    """Why ``provider`` may not get this content, or None when it may. Never raises.
+
+    ``text=None`` is an instruction the caller could not read: refused for an outside provider, like
+    every exception here. The reason is masked and holds no matched text, path or exception message.
+    """
+    if isinstance(provider, str) and provider in PERSONAL_PROVIDERS:
+        return None
+    try:
+        source = _personal_source(text, paths, boundary if boundary is not None else load_boundary())
+    except Exception as exc:  # fail closed: a check that cannot decide refuses
+        source = f"check_failed:{type(exc).__name__}"
+    if source is None: return None
+    cls = PERSONAL if source in (SRC_PERSONAL_ROOT, SRC_TEXT_PATH, SRC_CANARY) else UNKNOWN
+    return secret_patterns.mask(
+        f"content_class_provider: class={cls} provider={provider or 'none'} "
+        f"project={project_id or 'unresolved'} source={source}: personal content goes only to Claude "
+        "or a local model; use one of those")

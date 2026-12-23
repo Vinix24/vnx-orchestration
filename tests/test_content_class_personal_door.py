@@ -1,0 +1,129 @@
+"""AO-P: personal content reaches only Claude and local models, at the door and right before the start."""
+import json
+from unittest.mock import MagicMock
+
+import pytest
+from content_boundary_pin import pin_boundary
+from test_dispatch_envelope_plan import _make_claude_plan, _make_provider_plan
+from test_provider_switch_dispatch_path import (  # noqa: F401  (fixtures)
+    Door, _legacy_ledger_lifecycle, harness_builder_admitted, make_spec, receipts, store, switch_file)
+
+import content_class
+import dispatch_envelope as env
+import dispatch_worktree_isolation as isolation
+from dispatch_internal import issue_permit
+from dispatch_spec import Provider
+from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
+from envelope_adapters_claude import _worker_extra_env
+from subprocess_adapter import _child_env
+
+SECRET = "sk-" + "a1B2" * 6
+BOOM = MagicMock(side_effect=RuntimeError(f"/Personal/diary.md {SECRET}"))
+DEEPSEEK = "https://api.deepseek.com/anthropic"
+
+
+@pytest.fixture(autouse=True)
+def boundary(tmp_path, monkeypatch, harness_builder_admitted):  # noqa: F811
+    path = tmp_path / "boundary.json"
+    pin_boundary(monkeypatch, path)
+    monkeypatch.setattr(content_class, "_unconfigured_notice_given", False, raising=False)
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    path.write_text(json.dumps({
+        "version": 1, "personal_roots": [str(tmp_path / "Personal")], "client_roots": [str(tmp_path / "Client")],
+        "client_project_ids": ["vnx-dev"], "provider_exceptions": {"vnx-dev": [p.value for p in Provider]}}))
+    (tmp_path / "Personal").mkdir()
+    return path
+
+
+@pytest.mark.parametrize("provider", [p.value for p in Provider if p is not Provider.AUTO] + ["", "new", "Claude"])
+def test_only_claude_and_local_models_get_personal_content(provider, tmp_path):
+    allowed = provider in ("claude", "local-gemma")
+    for text, path in ((f"read {tmp_path}/Personal/a.md", "x"), (f"read {tmp_path}/personal/a.md", "x"),
+                       ("clean", "Personal/a.md"), (None, "x")):
+        assert (content_class.personal_refusal(provider, text=text, paths=[tmp_path / path]) is None) is allowed
+    assert content_class.personal_refusal(provider, text=f"read {tmp_path}/Client/a.md") is None
+
+
+@pytest.mark.parametrize("content", ["{", '{"version": 2}', '{"version": 1, "personal_roots": "~/P"}', "chmod", "link"])
+def test_a_boundary_file_that_cannot_be_used_refuses(content, boundary):
+    if content == "link":
+        boundary.unlink()
+        boundary.symlink_to(boundary.parent / "gone.json")
+    elif content == "chmod":
+        boundary.chmod(0)
+    else:
+        boundary.write_text(content)
+    assert "source=boundary_file_unusable" in content_class.personal_refusal("codex", text="clean")
+    assert content_class.personal_refusal("claude", text="clean") is None
+
+
+def test_no_boundary_file_allows_with_one_message(boundary, capsys):
+    boundary.unlink()
+    assert [content_class.personal_refusal("codex", text="clean") for _ in range(2)] == [None, None]
+    assert capsys.readouterr().err.count("content boundary is not configured") == 1
+
+
+@pytest.mark.parametrize("case", ["text", "symlink", "root", "raises"])
+def test_the_door_refuses_and_the_corrected_dispatch_fires(case, switch_file, store, tmp_path, monkeypatch, capsys, caplog):  # noqa: F811
+    spec = make_spec(tmp_path, provider="deepseek-harness", model="deepseek-v4-pro")
+    instruction, personal = tmp_path / "instruction.md", tmp_path / "Personal"
+    clean, repo = instruction.read_text(), tmp_path / "repo"
+    repo.mkdir()
+    with monkeypatch.context() as patched:
+        patched.setattr(isolation, "resolve_consumer_project_root", lambda: personal if case == "root" else repo)
+        if case == "raises":
+            patched.setattr(content_class, "classify_text", BOOM)
+        if case == "symlink":
+            (repo / "scripts").symlink_to(personal)
+        instruction.write_text(clean + (f"\nRead {personal}/diary.md {SECRET}\n" if case == "text" else ""))
+        assert Door().run(spec, dry_run=True) == 1 and receipts(store) == []
+        assert (door := Door()).run(spec, dry_run=False) == 1 and not door.worker_started and not door.reachability.called
+    [receipt], err = receipts(store), capsys.readouterr().err
+    assert err.count("REJECT [content-class-provider]") == 2 and receipt["failure_class"] == "content_class_provider"
+    assert not any(leak in err + caplog.text + json.dumps(receipt) for leak in (SECRET, "diary", str(personal)))
+    instruction.write_text(clean)
+    assert Door().run(spec, dry_run=False) == 0
+
+
+@pytest.mark.parametrize("lane, base_url, refused", [
+    ("plan", None, True), ("codex", None, True), ("headless", None, False), ("claude-subprocess", None, False),
+    ("headless", DEEPSEEK, True), ("claude-subprocess", DEEPSEEK, True), ("headless", "https://proxy.example", True),
+    ("headless", "https://api.anthropic.com", False), ("raises", None, True)])
+def test_the_envelope_checks_the_final_prompt(lane, base_url, refused, tmp_path, monkeypatch, caplog):
+    if base_url:
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
+    calls, created = [], MagicMock(return_value=tmp_path / "wt")
+
+    def adapter(_self, first, *args, **_kwargs):
+        calls.append(args[0] if args else first.instruction)
+        return env._AdapterResult(returncode=0, completion_text="done", status="success")
+
+    for cls in (env.ProviderAdapter, env.CodexAdapter, env.ClaudeSubprocessAdapter):
+        monkeypatch.setattr(cls, "run", adapter)
+    monkeypatch.setattr(isolation, "create_dispatch_worktree", created)
+    monkeypatch.setattr(isolation, "remove_dispatch_worktree", MagicMock())
+    monkeypatch.setattr(isolation, "resolve_consumer_project_root", lambda: tmp_path)
+    monkeypatch.setattr(env, "_enforce_push_pr", lambda **kwargs: kwargs["result"])
+    monkeypatch.setattr(env, "_prepare", lambda spec: f"{spec.instruction}\n{added}")
+    plan = _make_claude_plan(tmp_path) if lane == "headless" else _make_provider_plan(tmp_path)
+    for name, added in (("Personal", f"{tmp_path}/Personal/diary.md {SECRET}"), ("Client", f"{tmp_path}/Client/a.md")):
+        state, data = tmp_path / name / "state", tmp_path / name / "data"
+        state.mkdir(parents=True), data.mkdir()
+        with monkeypatch.context() as patched:
+            if lane == "raises" and name == "Personal":
+                patched.setattr(content_class, "classify_text", BOOM)
+            if lane in ("codex", "claude-subprocess"):
+                spec = env.EnvelopeSpec("d-1", "T1", "claude", "sonnet", "do it", None, None, state, data)
+                assert _child_env("d-1", _worker_extra_env(spec), DEFAULT_SCRUB_KEY_PATTERNS).get("ANTHROPIC_BASE_URL") == base_url
+                result = env.run_envelope(spec, lane)
+            else:
+                result = (env.run_envelope_headless_plan if lane == "headless" else env.run_envelope_plan)(
+                    plan, issue_permit(plan), state_dir=state, data_dir=data)
+        if refused and name == "Personal":
+            [receipt] = receipts(state)
+            assert receipt["status"] == "failure" and receipt["failure_class"] == "content_class_provider"
+            assert result.returncode == 1 and calls == [] and not created.called
+            said = result.error + caplog.text + json.dumps(receipt) + result.report_path.read_text()
+            assert SECRET not in said and "diary" not in said
+        else:
+            assert calls.pop().endswith(added) and calls == []
