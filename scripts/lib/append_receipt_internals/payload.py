@@ -859,18 +859,13 @@ def _maybe_trigger_state_rebuild(receipt: Dict[str, Any]) -> None:
     """Trigger state rebuild via shared throttled helper. Best-effort."""
     event_type = str(receipt.get("event_type") or receipt.get("event") or "").lower()
 
-    TRIGGER_EVENTS = {
-        "task_complete", "task_completed", "completion", "complete",
-        "task_failed", "task_timeout",
-        "dispatch_promoted", "dispatch_started",
-    }
-    if event_type not in TRIGGER_EVENTS:
-        return
-
     try:
         sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-        from state_rebuild_trigger import maybe_trigger_state_rebuild
+        from state_rebuild_trigger import CRITICAL_EVENTS, maybe_trigger_state_rebuild
     except ImportError:
+        return
+    # Every end of a dispatch is critical; a promotion and a start also rebuild.
+    if event_type not in CRITICAL_EVENTS and event_type not in ("dispatch_promoted", "dispatch_started"):
         return
     try:
         maybe_trigger_state_rebuild(event_type=event_type)

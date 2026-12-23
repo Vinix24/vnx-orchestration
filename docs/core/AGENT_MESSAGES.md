@@ -66,8 +66,15 @@ While the switch is off, `send`, `ack`, `update` and `listen` refuse and write n
 `SessionStart` takes the role of the directory and watches its bell file, `FileChanged` wakes the session when that file
 is replaced, and `SessionEnd` gives the role back. A failure is one line on stderr with exit 1 and blocks nothing.
 
-**The hooks are not registered**: this PR delivers the module and the script, registering them in `.claude/settings.json`
-is a separate change that needs the operator's approval. Until then no session gets a ring and `ring` never reports more
-than `unverified`. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
+`.claude/settings.json` registers them for this project. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
 with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` filled in:
 `bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
+
+For roles in other folders: `vnx guard install --bell on` installs the guard and adds the three entries to every Claude Code
+account (or to each `--config-dir`), `--bell off` removes only those three, `--dry-run` shows the difference. `--bell on` refuses
+a release whose hook does not know the user level.
+`vnx guard check` shows the three entries per account. No entries means the bell is off and is fine; it fails when entries
+are there without a readable hook file in `current`, and when the set is half, differing or duplicate. These hooks act only when the working directory lies in a folder of
+`VNX_MSG_ROLES_FILE`; elsewhere, or without that file, they write and report nothing, also when they fail. The user-level
+call for an event stops only when the project calls the hook for that event without a matcher (none, empty or `*`), as a
+`command` without a condition field (on `FileChanged` with `asyncRewake`). Otherwise both act, which does no harm.

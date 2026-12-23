@@ -91,7 +91,8 @@ def _beacon_gap(project_id: str, day: date) -> tuple[str | None, dict[str, Any]]
                and window[0] <= day.isoformat() <= window[1])
     if details.get("coverage") == "incomplete" and covered:
         return CI_RUNS_INCOMPLETE, {"ci_runs_beacon": "incomplete",
-                                    "ci_runs_writer_reason": details.get("reason")}
+                                    "ci_runs_writer_reason": details.get("reason"),
+                                    "ci_runs_unreadable_count": details.get("unreadable_count")}
     return None, {"ci_runs_beacon": details.get("coverage")}
 
 

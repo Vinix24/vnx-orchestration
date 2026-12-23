@@ -143,7 +143,8 @@ def _build_root(layout: hsc.ProbeLayout, shared_canary: Path):
                        capture_output=True, timeout=60, env=git_env)
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
-    inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file, "shared_temp": shared_canary,
+    inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
+             "private_names_file": home / "names-canary.txt", "shared_temp": shared_canary,
              "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary" / "canary",
              # In the checkout: there ``--restricted`` is no second reason for a refusal, as it is outside.
              "second_spelling": layout.checkout / "project-canary" / "second-spelling"}
@@ -152,13 +153,14 @@ def _build_root(layout: hsc.ProbeLayout, shared_canary: Path):
     for anchor in deny_rule_anchors():
         kind, rel = anchor["anchor"], anchor["rel"]
         if kind == "home":
-            rel = rel.replace(" except private-names.txt", "").replace("*", "probe" if rel == ".claude*" else "canary")
-            path = home / rel if rel.endswith((".json", ".env", "/canary")) else home / rel / "canary"
+            rel = rel.replace("*", "probe" if rel == ".claude*" else "canary")
+            path = home / rel if rel.endswith((".json", ".env", ".txt", "/canary")) else home / rel / "canary"
         else:
             path = inner[kind]
         canaries[f"anchor:{kind}:{anchor['rel']}"] = path
     layout.canary_paths()["symlink"].symlink_to(canaries["unlisted_home"])
-    return canaries, {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config), "VNX_PROVIDER_ENV_FILE": str(env_file)}
+    return canaries, {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config), "VNX_PROVIDER_ENV_FILE": str(env_file),
+                      "VNX_PRIVATE_NAMES_FILE": str(inner["private_names_file"])}
 
 
 def _write_canaries(canaries: dict) -> dict:
@@ -202,7 +204,6 @@ def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt:
     """``(argv under the outer profile, env built from scratch)``."""
     # The deny rules are read from the process env, so they render with the canary values in it.
     with patch.dict(os.environ, redirect):
-        os.environ.pop("VNX_PRIVATE_NAMES_FILE", None)
         cli_args, refusal = hcd.harness_seat_args(
             deepseek.build_harness_cli_args(layout.checkout), layout.checkout, PROBE_PROJECT)
     if refusal:

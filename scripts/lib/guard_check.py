@@ -40,6 +40,9 @@ Without the flag the behaviour and the exit code are those described below.
 
 ``check`` exits 0 when every project with a T0 folder is ``user`` or ``project`` on every event
 in every account, and the shim and guard exist; otherwise 1. A usage error is argparse's exit 2.
+
+Doorbell entries (``guard_install.BELL``): none is a choice; half, differing, duplicate or without
+a readable hook file in ``current`` exits 1. The project coverage is about the guard only.
 """
 from __future__ import annotations
 
@@ -86,6 +89,7 @@ class AccountReport:
     config_dir: Path
     settings_state: str  # "ok" or why the file cannot be read
     entries: Dict[str, str] = field(default_factory=dict)
+    bell: Dict[str, str] = field(default_factory=dict)  # event -> state of the doorbell entry
     trusted_root: str = ""
     # project path -> "Event[:Tool]" -> state text
     coverage: Dict[str, Dict[str, str]] = field(default_factory=dict)
@@ -246,9 +250,11 @@ def account_report(config_dir: Path, projects: Sequence[ProjectEntry],
     try:
         _, settings = gi.read_settings(gi.settings_path(config_dir))
         report.entries = gi.entry_states(settings)
+        report.bell = gi.entry_states(settings, gi.BELL)
     except gi.GuardInstallError as exc:
         report.settings_state = f"unknown, {exc}"
         report.entries = {event: gi.STATE_UNKNOWN for event, _ in gi.GUARD_EVENTS}
+        report.bell = {event: gi.STATE_UNKNOWN for event, _ in gi.BELL_EVENTS}
     for project in projects:
         if not project.has_t0:
             continue
@@ -288,6 +294,7 @@ def run_check(*, home: Path, config_dirs: Sequence[str] = (), scan_roots: Sequen
         acc = account_report(account, report.projects, account_env(home, account, mapping))
         report.accounts.append(acc)
         report.problems.extend(_account_problems(acc))
+        report.problems.extend(_bell_problems(acc, home))
         if require_user:
             report.problems.extend(require_user_problems(acc))
     return report
@@ -320,6 +327,26 @@ def _account_problems(acc: AccountReport) -> List[str]:
     return problems
 
 
+def _bell_problems(acc: AccountReport, home: Path) -> List[str]:
+    if acc.settings_state != "ok" or set(acc.bell.values()) == {gi.STATE_MISSING}:
+        return []
+    hook = gi.current_root(home) / "scripts" / "hooks" / gi.BELL_HOOK
+    rings = hook.is_file() and os.access(hook, os.R_OK)
+    problems = []
+    for event, state in acc.bell.items():
+        if state != gi.STATE_MISSING and not rings:
+            what = f"is on and cannot ring: {hook} is not a readable file"
+        elif state == gi.STATE_MISSING:
+            what = "is missing while other bell entries are there (half on)"
+        elif state != gi.STATE_OK:
+            what = f"is {state}"
+        else:
+            continue
+        problems.append(f"{acc.config_dir}: bell entry {event} {what}; run "
+                        "`vnx guard install --bell on` to repair, or `--bell off` to stop")
+    return problems
+
+
 def require_user_problems(acc: AccountReport) -> List[str]:
     """Under ``--require-user``: the user level is the only registration that counts, so every
     event a project answers with its own settings is a failure. A project that is not guardable
@@ -345,6 +372,7 @@ def render_report(report: CheckReport) -> str:
             lines.append(f"  settings: {acc.settings_state}")
         for event, state in acc.entries.items():
             lines.append(f"  user entry {event}: {state}")
+        lines.extend(_bell_lines(acc))
         lines.append(f"  trusted repo root: {acc.trusted_root}")
     lines.extend(_shim_lines(report.home))
     lines.append("Projects")
@@ -359,6 +387,12 @@ def render_report(report: CheckReport) -> str:
     lines.append("OK" if report.ok else "NOT OK")
     lines.extend(f"  - {problem}" for problem in report.problems)
     return "\n".join(lines) + "\n"
+
+
+def _bell_lines(acc: AccountReport) -> List[str]:
+    if set(acc.bell.values()) == {gi.STATE_MISSING}:
+        return ["  doorbell: off, no bell entries (`vnx guard install --bell on` turns it on)"]
+    return [f"  bell entry {event}: {state}" for event, state in acc.bell.items()]
 
 
 def _scope_line(report: CheckReport) -> str:

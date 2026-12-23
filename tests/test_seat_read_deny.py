@@ -1,6 +1,7 @@
 """Read deny for restricted roots and project files in the harness and codex review seats. Folders are invented."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -41,7 +42,7 @@ def seat(world, seat_home, monkeypatch):  # noqa: F811
 def paths(world, cwd="out", project=None):
     """The denied paths of a harness seat beyond the credential paths, each proven on all three tools."""
     rules = claude_sandbox.seat_deny_rules(world / cwd, project)
-    credentials = claude_sandbox._path_rules(("Read", "Grep", "Glob"), claude_sandbox.deny_read_paths())
+    credentials = claude_sandbox._path_rules(("Read", "Grep", "Glob"), claude_sandbox.seat_deny_read_paths())
     credentials += claude_sandbox._path_rules(("Read", "Grep", "Glob"), [str(p) for p in rrd.shared_temp_folder()])
     assert rules[:len(credentials)] == credentials
     found = {rule[len("Read(/"):-1] for rule in rules[len(credentials):] if rule.startswith("Read(") and "/**" not in rule}
@@ -73,6 +74,34 @@ def test_the_shared_temp_folder_is_denied_to_a_seat_and_not_to_a_builder(seat, m
     assert block["denyRead"] and not set(shared) & set(block["denyRead"])
     monkeypatch.setattr(rrd, "shared_temp_folder", lambda: (seat / "out",))
     refuses(claude_sandbox.seat_deny_rules, seat / "out", None, kind="the checkout is in the shared temp folder")
+
+
+@pytest.mark.parametrize("state", ["file", "symlink", "absent"])
+@pytest.mark.parametrize("override", [False, True])
+def test_the_names_list_is_denied_to_a_seat_in_both_spellings_and_not_to_a_builder(seat, monkeypatch, state, override):
+    platform(monkeypatch, "darwin")
+    names = [Path.home() / ".config/vnx/private-names.txt", *([seat / "lists/own.txt"] if override else [])]
+    if override:
+        monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(names[1]))
+    denied = list(names)
+    for path in names if state != "absent" else ():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        real = path.with_name("real-names.txt") if state == "symlink" else path
+        real.write_text("invented\n")
+        if state == "symlink":
+            path.symlink_to(real)
+            denied.append(real)
+    wanted = {f"{t}(/{v}{p}{s})" for p in denied for v in ("", DATA) for t in ("Read", "Grep", "Glob") for s in ("", "/**")}
+    assert wanted <= set(claude_sandbox.seat_deny_rules(seat / "out", None))
+    for lane in ("deepseek", "glm"):
+        assert wanted <= set(_flag_entries(_seat(lane, seat / "out")[1], "--disallowedTools"))
+    bound(seat)
+    rows = cra.review_profile(profile_argv(seat, scratch=seat / "bin"))
+    assert {rows.get(str(path)) for path in denied} == {"deny"}
+    monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
+    monkeypatch.delenv("VNX_DISPATCH_TMP_ROOT", raising=False)
+    builder = claude_sandbox.build_sandbox(seat / "out", "d-1")
+    assert not any(str(path) in text for path in denied for text in (json.dumps(builder.settings), *builder.deny_rules))
 
 
 def test_a_checkout_below_a_private_folder_stays_readable_for_a_text_seat(seat):
@@ -131,7 +160,12 @@ def test_the_digest_holds_the_two_anchors_and_no_value(seat, monkeypatch):
         bound(seat, client_roots=[str(seat / home)], review_read_deny=files)
         digests.append(harness_config_dir.boundary_digest())
     assert digests[0] == digests[1]
-    assert {"restricted_roots", "project_files"} <= {a["anchor"] for a in claude_sandbox.deny_rule_anchors()}
+    anchors = claude_sandbox.deny_rule_anchors()
+    assert {"restricted_roots", "project_files", "private_names_file"} <= {a["anchor"] for a in anchors}
+    names = {"anchor": "home", "rel": ".config/vnx/private-names.txt"}
+    assert names in anchors and "except" not in json.dumps(anchors)
+    monkeypatch.setattr(harness_config_dir, "deny_rule_anchors", lambda: [a for a in anchors if a != names])
+    assert harness_config_dir.boundary_digest() != digests[0]  # a proof taken without the rule no longer counts
 
 
 def test_every_denied_path_is_denied_in_both_spellings_on_macos_only(seat, monkeypatch):

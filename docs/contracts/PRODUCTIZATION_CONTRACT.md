@@ -154,6 +154,8 @@ Error: 'vnx start' requires operator mode (current: starter).
 Run 'vnx init --operator' to upgrade, or 'vnx help' for available commands.
 ```
 
+`bin/vnx <command> --help` is not gated: it prints usage in every mode and never runs the command. A command that takes no arguments refuses any other argument with exit 2.
+
 ---
 
 ## 4. Public Adoption Success Criteria

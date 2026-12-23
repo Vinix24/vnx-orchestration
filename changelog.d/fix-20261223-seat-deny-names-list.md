@@ -1,0 +1,1 @@
+- review: read deny for the names list in every outside review seat; a builder still reads it, and a list that may not be read now stops the commit check. The seat's boundary digest changes, so its live proof must be taken again.

@@ -669,3 +669,114 @@ def test_the_notice_is_one_line_only_while_no_account_has_the_guard(home):
     assert gi.missing_guard_notice(home) is None
     (account / "settings.json").write_text("{not json", encoding="utf-8")
     assert gi.missing_guard_notice(home) is not None, "an unreadable file is not an install"
+
+
+# ── the doorbell entries (agent-messages MSG-5) ──────────────────────────────
+
+
+def _bell_account(home: Path, name: str = ".claude") -> Path:
+    account = _account(home, name)
+    assert gi.write_settings(account / "settings.json", sets=(gi.GUARD, gi.BELL)).status == "written"
+    return account
+
+
+def _bell_hook(home: Path) -> Path:
+    hook = gi.current_root(home) / "scripts" / "hooks" / gi.BELL_HOOK
+    hook.write_text("# bell\n", encoding="utf-8")
+    return hook
+
+
+def _edit_bell(account: Path, event: str, change) -> None:
+    path = account / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data["hooks"][event])
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _checked(home: Path):
+    out = io.StringIO()
+    code = gc.run_check_command(home=home, config_dirs=(), scan_roots=(), out=out)
+    return code, out.getvalue()
+
+
+def _bell_problems(text: str) -> list:
+    return [line for line in text.splitlines() if line.startswith("  - ") and ": bell entry " in line]
+
+
+def _assert_repairable(problems: list, account: Path, events: tuple) -> None:
+    assert len(problems) == len(events), problems
+    for event in events:
+        (problem,) = [p for p in problems if f" {event} " in p]
+        assert str(account) in problem
+        assert "`vnx guard install --bell on`" in problem and "`--bell off`" in problem
+
+
+@pytest.mark.parametrize("hook_there", [True, False])
+def test_an_account_without_the_bell_is_no_problem_and_says_off(home, hook_there):
+    _account(home)
+    if hook_there:
+        _bell_hook(home)
+    code, text = _checked(home)
+    assert code == 0, text
+    assert [l for l in text.splitlines() if l.startswith(("  doorbell", "  bell entry"))] == [
+        "  doorbell: off, no bell entries (`vnx guard install --bell on` turns it on)"]
+
+
+def test_a_complete_bell_with_its_hook_is_ok(home):
+    _bell_account(home)
+    _bell_hook(home)
+    code, text = _checked(home)
+    assert code == 0, text
+    for event, _ in gi.BELL_EVENTS:
+        assert f"  bell entry {event}: ok" in text
+
+
+@pytest.mark.parametrize("hook", ["absent", "folder", "unreadable"])
+def test_bell_entries_without_a_readable_hook_file_are_a_problem(home, monkeypatch, hook):
+    account = _bell_account(home)
+    if hook == "folder":
+        (gi.current_root(home) / "scripts" / "hooks" / gi.BELL_HOOK).mkdir()
+    elif hook == "unreadable":  # patched: a mode 0 file is still readable for root
+        _bell_hook(home)
+        monkeypatch.setattr(gc.os, "access", lambda *_: False)
+    code, text = _checked(home)
+    assert code == 1
+    problems = _bell_problems(text)
+    _assert_repairable(problems, account, tuple(e for e, _ in gi.BELL_EVENTS))
+    assert all("cannot ring" in p for p in problems)
+
+
+@pytest.mark.parametrize("change, state", [
+    (lambda groups: groups.clear(), "missing"),
+    (lambda groups: groups[0]["hooks"][0].update(timeout=5000), "differs"),
+    (lambda groups: groups.append(groups[0]), "duplicate"),
+])
+def test_a_half_on_differing_or_double_bell_is_a_problem(home, change, state):
+    account = _bell_account(home)
+    _bell_hook(home)
+    _edit_bell(account, "SessionEnd", change)
+    code, text = _checked(home)
+    assert code == 1
+    assert f"  bell entry SessionEnd: {state}" in text
+    _assert_repairable(_bell_problems(text), account, ("SessionEnd",))
+
+
+def test_only_the_account_with_the_bell_is_named(home):
+    plain = _account(home)
+    belled = _bell_account(home, ".claude-x")
+    code, text = _checked(home)
+    assert code == 1
+    problems = _bell_problems(text)
+    _assert_repairable(problems, belled, tuple(e for e, _ in gi.BELL_EVENTS))
+    assert not any(f"{plain}:" in p for p in problems)
+    assert text.count("doorbell: off") == 1
+
+
+def test_unreadable_settings_give_an_unknown_bell(home):
+    account = _account(home)
+    (account / "settings.json").write_text("{broken", encoding="utf-8")
+    code, text = _checked(home)
+    assert code == 1
+    for event, _ in gi.BELL_EVENTS:
+        assert f"  bell entry {event}: unknown" in text
+    assert "doorbell: off" not in text

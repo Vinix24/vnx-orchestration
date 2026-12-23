@@ -429,6 +429,20 @@ def _reload_intent(intent_path: Path) -> Optional[Dict[str, Any]]:
             f"the intent at {intent_path} is malformed: {exc}") from exc
 
 
+def _rebuild_state_for_end_line(document: Mapping[str, Any]) -> None:
+    """Fire the T0 state rebuild for a published end line. Best effort.
+
+    Step 3 appends with ``skip_enrichment=True``, so the advisory post-append
+    hooks, the rebuild among them, never see this line.
+    """
+    try:
+        from append_receipt_internals.payload import _maybe_trigger_state_rebuild  # noqa: PLC0415
+
+        _maybe_trigger_state_rebuild(json.loads(document["line"]))
+    except Exception as exc:  # the end is published; a rebuild must not fail it
+        logger.warning("end line: state rebuild hook failed: %s", exc)
+
+
 def _run_steps_2_to_5(*, intent_path: Path, state_dir: Path, actor: str,
                       reason: Optional[str], lock_timeout: Optional[float],
                       status: str) -> LifecycleResult:
@@ -446,9 +460,10 @@ def _run_steps_2_to_5(*, intent_path: Path, state_dir: Path, actor: str,
         _verify_the_end_line(Path(document["ledger_path"]), document)          # step 3b
         projection = _project(state_dir, document, actor=actor, reason=reason)  # step 4
         published_at = _publish_intent(intent_path, document)                  # step 5
-        return LifecycleResult(status=status, intent_path=intent_path,
-                               end_state=document["end_state"], line_status=line_status,
-                               projection=projection, published_at=published_at)
+    _rebuild_state_for_end_line(document)  # after the projection, outside the lock
+    return LifecycleResult(status=status, intent_path=intent_path,
+                           end_state=document["end_state"], line_status=line_status,
+                           projection=projection, published_at=published_at)
 
 
 def finalize(

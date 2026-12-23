@@ -33,7 +33,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
@@ -45,6 +45,7 @@ from contract_parser import (
     Claim,
     parse_contract_from_file,
     find_dispatch_for_receipt,
+    is_dispatch_name,
 )
 
 
@@ -312,6 +313,57 @@ def store_verification_results(
     return output_path
 
 
+def _refuse(dispatch_id: str, error: str, exit_code: int) -> Tuple[None, int]:
+    """Print the error verdict; there is no contract to verify."""
+    result = {
+        "dispatch_id": dispatch_id,
+        "verified_at": _utc_now_iso(),
+        "verdict": "error",
+        "error": error,
+    }
+    print(json.dumps(result, indent=2))
+    return None, exit_code
+
+
+def _load_contract(
+    dispatch_id: Optional[str], dispatch_file: Optional[Path], dispatch_dir: Path
+) -> Tuple[Optional[ContractBlock], int]:
+    """``(contract, EXIT_OK)``, or ``(None, exit code)`` after printing why not.
+
+    A contract asked for by id carries that id; a file naming another one is refused.
+    """
+    try:
+        if dispatch_id:
+            named = is_dispatch_name(dispatch_id)
+            if named and dispatch_file is None:
+                dispatch_file = find_dispatch_for_receipt(dispatch_id, dispatch_dir)
+            if not named or dispatch_file is None:
+                missing = f"dispatch file not found for ID: {dispatch_id}"
+                print(f"WARN: no contract check, {missing!r}", file=sys.stderr)
+                return _refuse(dispatch_id, missing, EXIT_VALIDATION)
+        if dispatch_file is None:
+            print(
+                json.dumps({"error": "either --dispatch-file or --dispatch-id required"}, indent=2),
+                file=sys.stderr,
+            )
+            return None, EXIT_VALIDATION
+        if not dispatch_file.exists():
+            return _refuse(dispatch_id or "", f"dispatch file not found: {dispatch_file}", EXIT_VALIDATION)
+        contract = parse_contract_from_file(dispatch_file)
+    except (OSError, UnicodeDecodeError) as exc:
+        return _refuse(dispatch_id or "", f"failed to read dispatch: {exc}", EXIT_IO)
+
+    if dispatch_id:
+        if contract.dispatch_id and contract.dispatch_id != dispatch_id:
+            return _refuse(
+                dispatch_id,
+                f"asked for dispatch {dispatch_id}, but {dispatch_file} names {contract.dispatch_id}",
+                EXIT_VALIDATION,
+            )
+        contract.dispatch_id = dispatch_id
+    return contract, EXIT_OK
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Lightweight contract claim verification for VNX dispatches"
@@ -361,41 +413,9 @@ def main() -> int:
     # Resolve dispatch file
     dispatch_file: Optional[Path] = args.dispatch_file
 
-    if dispatch_file is None and args.dispatch_id:
-        dispatch_file = find_dispatch_for_receipt(args.dispatch_id, dispatch_dir)
-        if dispatch_file is None:
-            error_result = {
-                "dispatch_id": args.dispatch_id,
-                "verified_at": _utc_now_iso(),
-                "verdict": "error",
-                "error": f"dispatch file not found for ID: {args.dispatch_id}",
-            }
-            print(json.dumps(error_result, indent=2))
-            return EXIT_VALIDATION
-
-    if dispatch_file is None:
-        print(
-            json.dumps({"error": "either --dispatch-file or --dispatch-id required"}, indent=2),
-            file=sys.stderr,
-        )
-        return EXIT_VALIDATION
-
-    if not dispatch_file.exists():
-        error_result = {
-            "dispatch_id": "",
-            "verified_at": _utc_now_iso(),
-            "verdict": "error",
-            "error": f"dispatch file not found: {dispatch_file}",
-        }
-        print(json.dumps(error_result, indent=2))
-        return EXIT_VALIDATION
-
-    # Parse contract
-    try:
-        contract = parse_contract_from_file(dispatch_file)
-    except OSError as exc:
-        print(json.dumps({"error": f"failed to read dispatch: {exc}"}, indent=2))
-        return EXIT_IO
+    contract, exit_code = _load_contract(args.dispatch_id, dispatch_file, dispatch_dir)
+    if contract is None:
+        return exit_code
 
     # Phase 2a: No contract → exit cleanly with no_contract verdict
     if not contract.has_claims:

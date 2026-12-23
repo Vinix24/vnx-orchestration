@@ -104,7 +104,7 @@ The path check counts after the lookup of an earlier claim, so a recorded outcom
 | 1 | unexpected error; nothing may be assumed |
 | 2 | wrong input; the codes of `propose` and `accept` below, and `not_startable` |
 | 3, 5, 6 | refused, as in the table |
-| 4 | the ledger could not be written or locked. Before the claim nothing ran; after it the use stays open |
+| 4 | `ledger_unwritable`: the ledger could not be written or locked. Before the claim nothing ran; after it the use stays open |
 | 7 | the use ended as `failed` |
 | 8 | `in_progress` |
 | 9 | `unknown` |
@@ -240,8 +240,8 @@ def propose(state_dir: Path, *, project_id: str, holder_role: str, action: str, 
 def accept(state_dir: Path, project_id: str, point_id: str, *, accepted_by: Optional[str], now: datetime) -> Grant  # same three
 def claim(state_dir: Path, project_id: str, grant_id: str, item_id: str, seq: int, *, root: Path, cwd: Path, now: datetime) -> Execution  # new or existing; same three
 def is_revoked(state_dir: Path, project_id: str, grant_id: str) -> bool  # Refused(ledger_unreadable): the caller then does not start
-def record_result(state_dir: Path, project_id: str, grant_id: str, execution: int, *, outcome: str, reason: Optional[str], exit_code: Optional[int], duration_ms: Optional[int], reference: Optional[str], written_by: str, now: datetime) -> Execution  # an existing outcome is returned, never replaced. Refused, LedgerUnwritable
-def revoke(state_dir: Path, project_id: str, grant_id: str, *, reason: str, revoked_by: Optional[str], now: datetime) -> tuple[Grant, tuple[Execution, ...]]  # and the open claims. Refused(ledger_unreadable, unknown_grant), LedgerUnwritable
+def record_result(state_dir: Path, project_id: str, grant_id: str, execution: int, *, outcome: str, reason: Optional[str], exit_code: Optional[int], duration_ms: Optional[int], reference: Optional[str], written_by: str, now: datetime) -> Execution  # an existing outcome is returned, never replaced. Refused, InputRefused(input_invalid), LedgerUnwritable
+def revoke(state_dir: Path, project_id: str, grant_id: str, *, reason: str, revoked_by: Optional[str], now: datetime) -> tuple[Grant, tuple[Execution, ...]]  # and the open claims. Refused(ledger_unreadable, unknown_grant), InputRefused(input_invalid) on revoked_by, LedgerUnwritable
 def state_of(execution: Execution) -> str                # done, failed, in_progress or unknown; never raises
 # scripts/grant_cli.py (SG-2)
 def run_measurement(item: Mapping, *, root: Path, output: Path) -> dict  # the result fields of record_result; never raises

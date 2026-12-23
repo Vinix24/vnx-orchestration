@@ -1,4 +1,5 @@
 """PN-3: the private-name guard reads names from a list outside the repo, never prints one. Names are invented."""
+import importlib.util
 import os
 import subprocess
 import sys
@@ -73,6 +74,22 @@ def test_missing_list_warns_locally_and_fails_in_ci(repo):
     assert empty.returncode == 1
     r = _run(repo, env={"CI": "true", "VNX_PRIVATE_NAMES_FORK_PR": "true"}, names=None)
     assert r.returncode == 0 and r.stdout.startswith("::notice::")
+
+
+@pytest.mark.parametrize("failure, code", [(PermissionError, 2), (FileNotFoundError, 0)])
+def test_a_list_that_may_not_be_read_is_an_error_and_not_a_missing_list(monkeypatch, capsys, failure, code):
+    spec = importlib.util.spec_from_file_location("private_names_under_test", SCANNER)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+
+    def read_text(self, **kwargs):
+        raise failure("denied")
+    monkeypatch.delenv("CI", raising=False)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "is_file", lambda self: False)  # what Python 3.14 answers for a denied path
+        patched.setattr(Path, "read_text", read_text)
+        assert guard.main([]) == code
+    assert ("unreadable (PermissionError)" in capsys.readouterr().err) == (code == 2)
 
 
 def test_a_path_holding_a_name_is_withheld(repo):

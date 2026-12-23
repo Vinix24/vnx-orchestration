@@ -43,7 +43,7 @@ Plan with `horizon`; query `vnx objective list|show`. Once the operator agreed w
 
 **Worker dispatch policy:**
 
-- Every dispatch goes through the door `"${VNX_HOME:-$(git rev-parse --show-toplevel)}/bin/vnx" dispatch <pending-id>`, once; a lane script called directly is a side door (rollback: `VNX_DISPATCH_LEGACY=1`). In a pip-installed consumer the door is `vnx dispatch-agent --agent <name>`.
+- Every dispatch goes through the door `"${VNX_HOME:-$(git rev-parse --show-toplevel)}/bin/vnx" dispatch <pending-id>`, once; a lane script called directly is a side door (way back: revert or re-pin, ADR-106). In a pip-installed consumer the door is `vnx dispatch-agent --agent <name>`.
 - Provider→lane (hard): `claude`/Opus/Sonnet are NEVER routed through `provider_dispatch` (it refuses claude); `kimi`/`glm`/`deepseek` route via `provider_dispatch.py`. For claude there is no lane to choose:
   - A `claude` spec runs on the default lane `claude_headless` (`claude -p`, subscription). Opened in dispatch-20260811c-b, default since dispatch-20260826-alpha-a2-headless-default, the only claude lane since the tmux-spawn lane was removed on 2026-09-18 (`docs/operations/TMUX_SPAWN_LANE.md`).
   - `--allow-headless` + `--headless-reason` does not change the lane; it adds the audit line `HEADLESS lane opted-in` with the reason. `allow_headless=False` means "no opt-in stated".

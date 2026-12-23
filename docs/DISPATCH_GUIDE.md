@@ -241,7 +241,7 @@ Add a `## Contract` section to any dispatch:
 
 ### Two Verification Stages
 
-**Stage 1: Receipt-time (lightweight)** — Runs automatically via `verify_claims.py` when the receipt processor ingests a completion report. Fast checks only (no test suites). Non-fatal: failures are logged but don't block receipt processing. Results stored in `.vnx-data/state/verification_results/`.
+**Stage 1: Receipt-time (lightweight)** — Runs automatically via `verify_claims.py` when the receipt processor ingests a completion report. Fast checks only (no test suites). Non-fatal: failures are logged but don't block receipt processing. Results stored in `.vnx-data/state/verification_results/`. With `--dispatch-id` it reads `<folder>/<id>/instruction.md` (`pending/`, `completed/`, `failed/`, `abandoned/`, in that order) before a flat `<id>.md`; the id must match exactly. No `## Contract` section gives `no_contract` (exit 0); no instruction gives exit 10 and one `WARN` on stderr.
 
 **Stage 2: Pre-merge gate (heavy)** — Runs on demand via `vnx gate-check --pr <PR-ID>`. Includes everything from Stage 1 plus: pytest execution, AST/quality advisory checks, PR size validation, artifact verification (PDF/XLSX), and shell syntax checks. Produces a deterministic GO or HOLD verdict.
 

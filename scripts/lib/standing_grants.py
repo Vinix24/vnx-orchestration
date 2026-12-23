@@ -1,23 +1,32 @@
-"""The lines of the standing grants ledger and their fold (ADR-116, SG-1): one canonical JSON object per line.
+"""The standing grants ledger (ADR-116, SG-1): ``standing_grants.ndjson``, append-only, one canonical JSON object per line.
 
+``_transact`` is the only writer; it checks a line as the reader does (``_Folder.feed``) before it writes it.
 One line that does not fit makes the whole ledger ``ledger_unreadable``: the lost line may have been a revocation.
-This module checks the shape of an item, not which program or path it names. It opens no file yet.
+This module checks the shape of an item, not which program or path it names.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
+import stat
 import sys
+import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime
-from pathlib import PurePosixPath
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 import agent_messages as am
+import operator_queue as oq
 import secret_patterns
 
+LEDGER, LOCK = "standing_grants.ndjson", "standing_grants.ndjson.lock"
+LOCK_WAIT_S, QUESTION_MAX = 10.0, 200
+START_DOUBT_S = 60  # `ps` and the clock may differ this much on the start of one process
 SCHEMA, PROPOSAL_SCHEMA = "standing_grant/1", "standing_grant_proposal/1"
 PLAN_TASK, MEASUREMENT = "next_plan_task", "read_only_measurement"
 OUTPUT_DIR = "standing_grants_output"
@@ -212,6 +221,18 @@ def proposal_sha256(proposal: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical(proposal)).hexdigest()
 
 
+def question(proposal: Proposal) -> str:
+    text = (f"Standing grant: may {proposal.holder_role} do {proposal.action} on {proposal.scope_ref}, "
+            f"{len(proposal.items)} items, until {proposal.expires_at}, at most {proposal.max_uses} uses?")
+    if len(text) > QUESTION_MAX:
+        raise InputRefused("input_invalid", f"the question is longer than {QUESTION_MAX} characters")
+    return text
+
+
+def copy_block(proposal_sha256: str) -> str:
+    return f"grant {proposal_sha256[:12]} accept"
+
+
 def grant_id_for(project_id: str, point_id: str) -> str:
     return "G-" + hashlib.sha256(_encode([project_id, point_id], "surrogatepass")).hexdigest()[:16]
 
@@ -308,3 +329,250 @@ def _fold(data: bytes, project_id: str) -> _Folder:
     except (ValueError, RecursionError) as exc:
         raise Refused("ledger_unreadable", f"line {number}: {_why(exc)}") from exc
     return folder
+
+
+def _open_own(path: Path, flags: int) -> int:
+    """Open a regular file of this user; a symlink or a foreign file is ``ledger_unreadable``."""
+    why = f"{path.name} is not a regular file of this user"
+    if path.is_symlink():
+        raise Refused("ledger_unreadable", why)
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        os.close(fd)
+        raise Refused("ledger_unreadable", why)
+    return fd
+
+
+def _lock(state_dir: Path, mode: int) -> int:
+    """The held lock file; closing it drops the lock. OSError when it cannot be taken within LOCK_WAIT_S."""
+    path, deadline = state_dir / LOCK, time.monotonic() + LOCK_WAIT_S
+    while True:
+        fd, held = _open_own(path, os.O_RDWR | os.O_CREAT), False  # opened on every try: the file may be replaced
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+            held = os.path.samestat(os.fstat(fd), os.lstat(path))
+        except BlockingIOError:
+            pass  # held by another; the deadline below ends the wait with an error
+        finally:
+            if not held:
+                os.close(fd)
+        if held:
+            return fd
+        if time.monotonic() >= deadline:
+            raise TimeoutError("the ledger stayed locked")
+        time.sleep(0.02)
+
+
+def _load(state_dir: Path, project_id: str) -> _Folder:
+    """Fold the ledger; the caller holds the lock. Only a file that is not there is an empty ledger."""
+    try:
+        with os.fdopen(_open_own(state_dir / LEDGER, os.O_RDONLY), "rb") as handle:
+            data = handle.read()
+    except FileNotFoundError:
+        return _Folder(project_id)
+    except OSError as exc:
+        raise Refused("ledger_unreadable", f"{LEDGER}: {type(exc).__name__}") from exc
+    return _fold(data, project_id)
+
+
+def read_fold(state_dir: Path, project_id: str) -> Fold:
+    """The state under a shared lock; ``Refused(ledger_unreadable)`` on any doubt. No file is an empty Fold."""
+    state_dir = Path(state_dir)
+    try:
+        try:
+            os.stat(state_dir)
+        except FileNotFoundError:
+            return Fold()
+        fd = _lock(state_dir, fcntl.LOCK_SH)
+    except OSError as exc:
+        raise Refused("ledger_unreadable", f"{LOCK}: {type(exc).__name__}") from exc
+    try:
+        return _load(state_dir, project_id).snapshot()
+    finally:
+        os.close(fd)
+
+
+def is_revoked(state_dir: Path, project_id: str, grant_id: str) -> bool:
+    """False only for a grant that stands in the ledger; an id that is not there is ``Refused(unknown_grant)``."""
+    grant = read_fold(state_dir, project_id).grants.get(grant_id)
+    if grant is None:
+        raise Refused("unknown_grant")
+    return grant.revoked_at is not None
+
+
+def _append(state_dir: Path, payload: bytes) -> None:
+    """One O_APPEND write, continued after a short one, then fsync of the file and the directory."""
+    fd = _open_own(state_dir / LEDGER, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    try:
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise OSError("the write made no progress")
+            view = view[written:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    parent = os.open(state_dir, os.O_RDONLY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def _transact(state_dir: Path, project_id: str, build: Callable[[Fold], Optional[Mapping[str, Any]]], *,
+              now: datetime) -> Tuple[Fold, Optional[Dict[str, Any]]]:
+    """The one writer: fold, build, validate and append one line under the exclusive lock.
+
+    ``build`` gives ``event`` and its own fields, or None to write nothing. Returns the fold after it and the line."""
+    if now.tzinfo is None:
+        raise ValueError("now needs a timezone")
+    state_dir, stamp = Path(state_dir), now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        fd = _lock(state_dir, fcntl.LOCK_EX)
+    except OSError as exc:
+        raise LedgerUnwritable("ledger_unwritable", f"{LOCK}: {type(exc).__name__}") from exc
+    try:
+        folder = _load(state_dir, project_id)
+        built = build(folder.snapshot())
+        if built is None:
+            return folder.snapshot(), None
+        line = {**built, "schema": SCHEMA, "project_id": project_id, "ts": stamp}
+        try:
+            raw = _encode(line)
+            folder.feed(raw)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise InputRefused("input_invalid", _why(exc)) from exc
+        try:
+            if not os.path.samestat(os.fstat(fd), os.lstat(state_dir / LOCK)):
+                raise OSError("the lock file was replaced")
+            _append(state_dir, b"\n" * folder.torn + raw + b"\n")
+        except OSError as exc:
+            raise LedgerUnwritable("ledger_unwritable", f"{LEDGER}: {type(exc).__name__}") from exc
+        return folder.snapshot(), line
+    finally:
+        os.close(fd)
+
+
+_GRANT_REF = am._rx(r"grant:[0-9a-f]{64}")
+
+
+def _masked(text: Any) -> str:
+    """The text as it may be stored; a fixed text when it cannot be masked or is no UTF-8."""
+    try:
+        return secret_patterns.mask(text).encode("utf-8").decode("utf-8")
+    except Exception:  # vnx-silent-except: the fixed text shows the failure; it may not stop a revocation (ADR-116, 8)
+        return "the text could not be masked"
+
+
+def _inbox(state_dir: Path, project_id: str, point_id: str) -> List[Tuple[Dict[str, Any], datetime]]:
+    """The inbox lines of one point in file order, each with its time in UTC. Any doubt is ``ledger_unreadable``."""
+    try:
+        return [(line, oq.parse_ts(line["ts"]).astimezone(timezone.utc))
+                for line in oq.read_lines(project_id, state_dir=state_dir) if line.get("point_id") == point_id]
+    except Exception as exc:  # its text can hold a path, so only the type goes on
+        raise Refused("ledger_unreadable", f"inbox: {type(exc).__name__}") from None
+
+
+def _granted_fields(fold: Fold, lines: List[Tuple[Dict[str, Any], datetime]], now: datetime) -> Dict[str, Any]:
+    """What the answer on this point grants; raises the first refusal of decision 1 that applies."""
+    start = next((at for at, (line, _) in enumerate(lines) if line["kind"] == "opened"), None)
+    point = {} if start is None else lines[start][0]
+    known = point.get("bron") == 2 and point.get("revisie") == 1 and _GRANT_REF(point.get("ref"))
+    proposal = fold.proposals.get(point["ref"].partition(":")[2]) if known else None  # the fold checked its hash
+    if proposal is None:
+        raise InputRefused("point_unknown")
+    block = copy_block(proposal.proposal_sha256)
+    if point.get("vraag") != question(proposal) or point.get("kopieerblok") != block:
+        raise InputRefused("question_differs")
+    answers = [at for at, (line, _) in enumerate(lines) if line["kind"] == "answer"]
+    if not answers:
+        raise InputRefused("not_answered")
+    answer, answered = lines[answers[0]]
+    if len(answers) != 1 or answer["citaat"] != block:
+        raise InputRefused("answer_differs")
+    if not any(line["kind"] == "presented" and line["kanaal"] != "cli" and shown < answered
+               for line, shown in lines[start:answers[0]]):
+        raise InputRefused("not_presented")
+    if now >= am._parse_ts(proposal.expires_at):
+        raise Refused("expired")
+    return {"proposal_sha256": proposal.proposal_sha256, "answered_at": answered.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "recorded_by": _masked(answer["vastgelegd_door"])}
+
+
+def accept(state_dir: Path, project_id: str, point_id: str, *, accepted_by: Optional[str], now: datetime) -> Grant:
+    """The grant of an answered point, on the authority of that point alone; a grant that stands is returned as it is."""
+    if not isinstance(point_id, str):
+        raise InputRefused("point_unknown")
+    grant_id = grant_id_for(project_id, point_id)
+
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        if grant_id in fold.grants:
+            return None
+        return {"event": "granted", "grant_id": grant_id, "point_id": point_id, "accepted_by": accepted_by,
+                **_granted_fields(fold, _inbox(state_dir, project_id, point_id), now)}
+
+    return _transact(state_dir, project_id, build, now=now)[0].grants[grant_id]
+
+
+def _known_grant(fold: Fold, grant_id: Any) -> Grant:
+    grant = fold.grants.get(grant_id) if isinstance(grant_id, str) else None
+    if grant is None:
+        raise Refused("unknown_grant")
+    return grant
+
+
+def revoke(state_dir: Path, project_id: str, grant_id: str, *, reason: str, revoked_by: Optional[str],
+           now: datetime) -> Tuple[Grant, Tuple[Execution, ...]]:
+    """Revoke once, for anyone and at any time; returns the grant and its claims without a result."""
+    text = _masked(reason)
+
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        if _known_grant(fold, grant_id).revoked_at is not None:
+            return None
+        return {"event": "revoked", "grant_id": grant_id, "reason": text, "revoked_by": revoked_by}
+
+    fold, _ = _transact(state_dir, project_id, build, now=now)
+    return fold.grants[grant_id], tuple(one for one in fold.executions.values()
+                                        if one.grant_id == grant_id and one.outcome is None)
+
+
+def record_result(state_dir: Path, project_id: str, grant_id: str, execution: int, *, outcome: str,
+                  reason: Optional[str], exit_code: Optional[int], duration_ms: Optional[int],
+                  reference: Optional[str], written_by: str, now: datetime) -> Execution:
+    """Write the result of one claim; a result that stands is returned and never replaced."""
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        _known_grant(fold, grant_id)
+        claim = fold.executions.get((grant_id, execution)) if type(execution) is int else None  # True == 1
+        if claim is not None and claim.outcome is not None:
+            return None
+        return {"event": "use_result", "grant_id": grant_id, "execution": execution, "outcome": outcome,
+                "reason": reason, "exit_code": exit_code, "duration_ms": duration_ms, "reference": reference,
+                "written_by": written_by}
+
+    return _transact(state_dir, project_id, build, now=now)[0].executions[(grant_id, execution)]
+
+
+def _reused(execution: Execution, started: Optional[str]) -> bool:
+    """Whether the live process began after the claim. Another text alone may be another TZ, so ``ts`` (UTC) decides."""
+    if not started or started == execution.pid_started:
+        return False
+    time.tzset()  # the probe read the zone of this moment; a repeated hour counts as its first pass
+    began = datetime.strptime(started, "%a %b %d %H:%M:%S %Y").timestamp()
+    return began > am._parse_ts(execution.ts).timestamp() + START_DOUBT_S
+
+
+def state_of(execution: Execution) -> str:
+    """``done``, ``failed``, ``in_progress`` or ``unknown``; ``unknown`` only when the process is positively gone."""
+    if execution.outcome in ("done", "failed"):
+        return execution.outcome
+    if type(execution.pid) is not int or execution.pid < 1:
+        return "in_progress"  # the probe calls such a number dead, and that is no evidence
+    try:
+        from dispatch_start import probe_process_started_at
+        state, started = probe_process_started_at(execution.pid)
+        gone = state == "dead" or (state == "alive" and _reused(execution, started))
+    except Exception:  # vnx-silent-except: a process that cannot be read counts as alive (ADR-116, decision 3)
+        return "in_progress"
+    return "unknown" if gone else "in_progress"

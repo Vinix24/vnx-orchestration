@@ -81,6 +81,8 @@ class FakeGithub:
     def __init__(self, monkeypatch, *, pr: Dict[int, Any], runs: Any, health: str = "ok",
                  compare: Optional[Dict[str, str]] = None) -> None:
         self.pr, self.runs, self.compare = pr, runs, compare or {}
+        self.files, self.parents = {10: [[{"filename": "docs/a.md"}]]}, {SHA: [{"sha": "d" * 16}]}
+        self.pulls: Any = {}
         monkeypatch.setattr(objective_reconcile, "_resolve_gh_binary", lambda: "/fake/gh")
         monkeypatch.setattr(objective_reconcile, "_detect_gh", lambda *a, **k: health)
         monkeypatch.setattr(objective_reconcile, "_resolve_effective_repo_root", lambda: Path("."))
@@ -93,6 +95,12 @@ class FakeGithub:
     def _json(self, args, repo_root, timeout=20, gh_binary=None):
         if args[0] == "run":
             return self.runs
+        if "/pulls/" in args[1]:
+            return self.files.get(int(args[1].split("/pulls/")[1].split("/")[0]))
+        if "/pulls?" in args[1]:
+            return self.pulls.get(args[1].split("/")[-2], [])
+        if "/commits/" in args[1]:
+            return {"parents": self.parents.get(args[1].rsplit("/", 1)[1])}
         if args[0] == "api":
             pair = args[1].rsplit("/compare/", 1)[1]
             return {"status": self.compare[pair]} if pair in self.compare else None
@@ -100,7 +108,7 @@ class FakeGithub:
 
 
 def _merged(sha: str = SHA, at: str = "2026-01-02T00:00:00Z") -> Dict[str, Any]:
-    return {"state": "MERGED", "mergedAt": at, "mergeCommit": {"oid": sha}}
+    return {"state": "MERGED", "mergedAt": at, "mergeCommit": {"oid": sha}, "changedFiles": 1, "commits": [{}]}
 
 
 def _run(sha: str, conclusion: Optional[str] = "success", rid: int = 777, at: str = "2026-01-03T00:00:00Z"):
@@ -137,7 +145,7 @@ def _detail(check: Dict[str, Any]) -> str:
 def test_clean_track_passes_with_exit_0(state, monkeypatch):
     _good_gh(monkeypatch)
     result = _closeout(state)
-    assert [c["status"] for c in result["checks"]] == ["pass"] * 4 + ["unmeasured"]
+    assert [c["status"] for c in result["checks"]] == ["pass"] * 4 + ["unmeasured", "pass"]
     assert result["exit_code"] == 2
 
 
@@ -337,7 +345,7 @@ def test_same_track_id_in_another_project_does_not_leak(state):
     _dispatch(state, "dlv-x", "failed", output_ref="pr:dlv-x", project="proj-b")
     _items(state, [{"id": "OI-1", "status": "done", "origin_dispatch_id": "dlv-1"},
                    {"id": "OI-3", "status": "open", "origin_dispatch_id": "dlv-x"}])
-    assert [c["status"] for c in _closeout(state)["checks"]] == ["pass"] * 4 + ["unmeasured"]
+    assert [c["status"] for c in _closeout(state)["checks"]] == ["pass"] * 4 + ["unmeasured", "pass"]
     assert _closeout(state, project="proj-c")["exit_code"] == 3
 
 

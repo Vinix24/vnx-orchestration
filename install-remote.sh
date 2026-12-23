@@ -5,7 +5,7 @@
 #    or: bash install-remote.sh [--layout vnx|claude] [target-dir]
 set -euo pipefail
 
-VNX_REPO_URL="${VNX_REPO_URL:-https://github.com/Vinix24/vnx-orchestration-system.git}"
+VNX_REPO_URL="${VNX_REPO_URL:-https://github.com/Vinix24/vnx-orchestration.git}"
 VNX_BRANCH="${VNX_BRANCH:-main}"
 LAYOUT=""
 TARGET_DIR=""

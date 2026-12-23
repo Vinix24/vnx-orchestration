@@ -1,0 +1,1 @@
+- The end line of a dispatch (`dispatch_finished`) now triggers a rebuild of the T0 state, as its start already did.

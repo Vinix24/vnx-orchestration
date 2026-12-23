@@ -574,6 +574,19 @@ def test_horizon_link_pr_explicit_delivery_and_json_round_trip(project, monkeypa
     assert captured["args"].json is True
 
 
+@pytest.mark.parametrize("domain", ["horizon", "objective"])
+def test_closeout_hands_its_flags_to_the_engine(domain, project, monkeypatch, capsys):
+    project_dir, _ = project
+    captured = _capture_delegate(monkeypatch, "cmd_objective_closeout")
+    rc, _, err = _run(monkeypatch, capsys, [
+        domain, "closeout", "feat-close", "--run-commands", "--stage-review",
+        "--project-id", "horizon-test", "--project-dir", str(project_dir),
+    ])
+    assert rc == 0, err
+    assert captured["args"].run_commands is True
+    assert captured["args"].stage_review is True
+
+
 def test_horizon_link_pr_rejects_unknown_delivery(project, monkeypatch, capsys):
     """argparse rejects a --delivery outside {partial,complete} (exit 2)."""
     project_dir, _ = project
