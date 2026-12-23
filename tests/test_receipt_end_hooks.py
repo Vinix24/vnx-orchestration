@@ -113,7 +113,7 @@ def test_a_bad_or_a_torn_ledger_moves_and_runs_nothing_until_it_is_whole(tmp_pat
 
 @pytest.mark.parametrize("dispatch, error", [
     (b"## Contract\n- file_exists: /\n", None), (b"## Contract\n- file_exists: /no/such\n", None), (b"no claims\n", None),
-    (None, "exit code 10, verdict 'error'"), (b"\xff", "exit code 1, verdict None")])
+    (None, "exit code 10, verdict 'error'"), (b"\xff", "exit code 20, verdict 'error'")])
 def test_the_exit_codes_of_the_real_verify_claims(tmp_path, dispatch, error):
     rp, active = Processor(tmp_path).end(), tmp_path / "dispatches" / "active"  # where the real program looks
     (tmp_path / "verify_claims.py").write_text(CALL + f";import runpy;runpy.run_path({str(RP_SCRIPT.parent / 'verify_claims.py')!r}, run_name='__main__')")
