@@ -340,6 +340,7 @@ def _register_guard_subparser(subparsers: argparse.Action) -> None:
         "--dry-run", action="store_true",
         help="list the accounts and print the diff per file; write nothing",
     )
+    install_parser.add_argument("--bell", choices=("on", "off"), help="also register the doorbell hooks (on) or only remove them (off)")
     check_parser = guard_subs.add_parser(
         "check",
         help="report, per account and per VNX project, where the guard runs",
