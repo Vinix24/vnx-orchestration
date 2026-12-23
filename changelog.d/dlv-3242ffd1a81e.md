@@ -1,0 +1,1 @@
+- feat(merge): `scripts/merge_replay.py` replays the merged pull requests of the last days in two versions of the code and names every looser risk class, seat or size verdict; `--loosen` proves that the comparison can fail (AB-R2, part 1).
