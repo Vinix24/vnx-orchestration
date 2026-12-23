@@ -29,6 +29,9 @@ _SCRIPT_RE = re.compile(r"[\w.-]+\.(?:sh|py)")
 
 # The entries this change keeps, per event (declaration order, deduplicated).
 EXPECTED_SCRIPTS = {
+    "FileChanged": [
+        "agent_message_bell_hook.sh",
+    ],
     "PreToolUse": [
         "pretooluse_block_raw_claude_spawn.sh",
         "pretooluse_worker_scope_enforce.sh",
@@ -38,8 +41,10 @@ EXPECTED_SCRIPTS = {
         "session_reconcile_cleanup.sh",
         "build_current_state.py",
         "build_doc_indexes.py",
+        "agent_message_bell_hook.sh",
     ],
     "SessionStart": [
+        "agent_message_bell_hook.sh",
         "session_reconcile_autoclose.sh",
         "build_t0_state_hook.sh",
         "path_parity_check.sh",
