@@ -149,3 +149,7 @@ A8 adds to A3. The DeepSeek review seat (`deepseek_gate`) is the only harness ro
 **A8.7 Dispositions.** `pass` admits while valid. `fail` keeps the seat refused for phase 1; there is no fallback mechanism. Containment or budget refusals count no attempt; `unknown` and `skipped` rerun within the day's cap; three inconclusive days go to the operator.
 
 **Named residuals.** The seat has no OS sandbox: its boundary is Claude Code's permission layer, unmeasured under `--bare` until the probe runs. A secret committed in the review checkout is readable by design. The probe child sees metadata of paths outside its readable roots. Auxiliary requests outside the stream are not capped. A gate that closes during a run hides one reservation from other lanes. A CLI version change between admission and spawn is accepted. Inherited `CLAUDE_CODE_*` variables the harness does not set itself are not in the digest.
+
+## Amendment 2026-12-23 (A8.3: the root directory)
+
+The profile of A8.3 also allows reading the root directory itself (`(literal "/")`). On macOS 27 dyld opens `/` while it looks for the shared cache, and without this every process under the profile aborts before `main`. It shows the names directly under `/`; nothing below them becomes readable through this rule.

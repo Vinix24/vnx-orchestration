@@ -8,6 +8,8 @@
     (subpath (param "PROBE_TMPDIR"))
     (subpath (param "CLAUDE_INSTALL"))
     (subpath (param "CLAUDE_RUNTIME"))
+    ; dyld on macOS 27 opens the root directory; this shows the names in / and nothing below it.
+    (literal "/")
     (subpath "/System")
     (subpath "/usr/lib")
     (subpath "/usr/share")
