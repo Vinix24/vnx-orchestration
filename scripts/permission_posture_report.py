@@ -23,15 +23,17 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "scripts" / "lib"))
 
+import hook_coverage
 import permission_harness_map as phm
 import permission_policy as pp
 import worker_permissions as wp
 from project_scope import TenantUnresolved, resolve_stamp_project_id
+from secret_patterns import mask
 
 TRACK_ID = "provider-agnostic-permissions"
 DECISION_KEY = "flip_decision"  # track metadata_json: {"decision": "flip-approved", "decided_by", "decided_at"}
@@ -41,6 +43,9 @@ _DIGEST_RE = re.compile(r"[0-9a-f]{64}")  # the form PermissionPolicy.policy_dig
 RECEIPT_EVENT = "permission_policy_checked"
 PASS, FAIL, UNMEASURED = "pass", "fail", "unmeasured"
 ALLOWED, BLOCKED, UNREADABLE = 0, 1, 2
+BASELINE_YAML = _ROOT / ".vnx" / "worker_permissions.yaml"  # what a role gets without a project file
+# Total of --projects: the first status of this list that any project has; each with its exit code.
+_WORST = (("unreadable", UNREADABLE), ("widened", BLOCKED), ("not_scanned", BLOCKED), ("clean", ALLOWED))
 
 
 class InputError(Exception):
@@ -333,6 +338,113 @@ def build_report(state_dir: Path, project_root: Path, project_id: str, minimum: 
             "verdict": "flip-allowed" if allowed else "blocked", "flip_ready": allowed}
 
 
+def _role_fields(profiles: Any, role: str) -> Dict[str, Any]:
+    """The resolved fields of *role*: its entry, or the code-worker fallback when it has no tools."""
+    raw = profiles.get(role)
+    pp.check_profile_entry(role, raw)
+    source = raw if raw and raw.get("allowed_tools") else vars(wp.default_code_worker_profile())
+    return {key: source.get(key, []) for key in pp.PROFILE_KEYS}
+
+
+def _compare(project: str, root: Path, path: Path) -> Tuple[pp.Widening, ...]:
+    shipped, own = pp.load_role_profiles(BASELINE_YAML), pp.load_role_profiles(path)
+    if not all(isinstance(role, str) for role in own):
+        raise pp.PermissionPolicyRefused("a role name is not a string", "source-malformed")
+    found: List[pp.Widening] = []
+    for role in sorted(set(shipped) | set(own)):  # a role the project file dropped falls back too
+        found += pp.find_widenings(_role_fields(own, role), _role_fields(shipped, role),
+                                   project=project, role=role, project_root=root)
+    return tuple(found)
+
+
+def _inspect(project: str, root: Path) -> Tuple[str, str, Tuple[pp.Widening, ...]]:
+    """``(status, basis or kind of fault, widenings)`` of one project; a fault never quotes the file."""
+    try:
+        if not root.is_dir() or not os.access(root, os.X_OK):
+            return "not_scanned", "path_not_enterable", ()
+        if hook_coverage.is_fabric_root(root, os.environ):
+            return "clean", "fabric_source", ()
+        path = root / ".vnx" / "worker_permissions.yaml"
+        if not _exists(path):
+            if path.parent.is_symlink() and not _exists(path.parent, follow=True):
+                return "unreadable", "broken_symlink", ()
+            return "clean", "no_project_file", ()
+        if not path.is_file():  # broken symlink, directory, or a FIFO that would block the read
+            return "unreadable", "not_a_regular_file", ()
+        found = _compare(project, root, path)
+    except pp.PermissionPolicyRefused as exc:
+        return "unreadable", exc.reason, ()
+    except Exception as exc:  # reported as unreadable by type name only: the message may quote the file
+        return "unreadable", type(exc).__name__, ()
+    return ("widened" if found else "clean"), "compared", found
+
+
+def project_widening(project: str, root: Path) -> Tuple[str, Tuple[pp.Widening, ...]]:
+    status, _, found = _inspect(project, root)
+    return status, found
+
+
+def _safe(value: str) -> str:
+    try:
+        return mask(value.encode("utf-8", "backslashreplace").decode("utf-8"))
+    except Exception:  # vnx-silent-except: a failed mask shows a fixed text, never the input
+        return "<unmaskable>"
+
+
+def _registry_rows(registry: Path) -> List[Tuple[str, Optional[Path]]]:
+    """``(id, root)`` per project; root None for an unusable row. Rows with one path are one project."""
+    try:
+        entries = json.loads(registry.read_text(encoding="utf-8"))["projects"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise InputError(f"project registry cannot be read ({type(exc).__name__})") from exc
+    if not isinstance(entries, list) or not entries:
+        raise InputError("project registry has no projects")
+    rows, seen = [], set()
+    for entry in entries:
+        entry = entry if isinstance(entry, dict) else {}
+        project, raw = entry.get("project_id"), entry.get("path")
+        path = os.path.expanduser(raw) if isinstance(raw, str) else ""
+        if not (isinstance(project, str) and project and os.path.isabs(path) and "\0" not in path):
+            rows.append((project if isinstance(project, str) else "", None))
+        elif os.path.realpath(path) not in seen:
+            seen.add(os.path.realpath(path))
+            rows.append((project, Path(path)))
+    return rows
+
+
+def projects_report(registry: Path) -> Dict[str, Any]:
+    try:
+        for role in (shipped := pp.load_role_profiles(BASELINE_YAML)):
+            _role_fields(shipped, role)
+    except pp.PermissionPolicyRefused as exc:
+        raise InputError(f"baseline cannot be read ({exc.reason})") from exc
+    projects = []
+    for project, root in _registry_rows(registry):
+        status, basis, found = ("not_scanned", "unusable_registry_row", ()) if root is None else _inspect(project, root)
+        projects.append({"project": _safe(project), "status": status, "basis": basis, "widenings": [
+            {"role": _safe(w.role), "key": w.key, "value": _safe(w.value)} for w in found]})
+    statuses = {row["status"] for row in projects}
+    return {"total": next(s for s, _ in _WORST if s in statuses), "projects": projects}
+
+
+def _main_projects(args: argparse.Namespace) -> int:
+    try:
+        report = projects_report(args.registry or Path.home() / ".vnx" / "projects.json")
+    except InputError as exc:
+        report = {"total": "unreadable", "error": str(exc), "projects": []}
+    lines = []
+    for row in report["projects"]:
+        lines.append(f"{row['project']!r}: {row['status']} ({row['basis']})")
+        lines += [f"  {w['role']!r} {w['key']} {w['value']!r}" for w in row["widenings"]]
+    lines += [f"error: {report['error']}"] if "error" in report else []
+    text = json.dumps(report, indent=2) if args.json else "\n".join(lines + [f"total: {report['total']}"])
+    print(text)
+    if args.out is not None:
+        from atomic_io import atomic_write_text
+        atomic_write_text(args.out, text + "\n")
+    return dict(_WORST)[report["total"]]
+
+
 def render_text(report: Dict[str, Any]) -> str:
     lines = ["lane | records | last state | qualified | " + " ".join(phm.DIMENSIONS)]
     for row in report["lanes"]:
@@ -350,12 +462,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-consecutive", type=int, default=20, help="N for condition (d)")
     parser.add_argument("--json", action="store_true", help="JSON instead of text")
     parser.add_argument("--out", type=Path, help="write the report here as well as to stdout")
+    parser.add_argument("--projects", action="store_true", help="which registered projects widen permissions")
+    parser.add_argument("--registry", type=Path, help="with --projects (default: ~/.vnx/projects.json)")
     return parser
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parser().parse_args(argv)
     logging.getLogger("worker_permissions").setLevel(logging.ERROR)
+    if args.projects:
+        return _main_projects(args)
     try:
         if args.min_consecutive < 1:
             raise InputError("--min-consecutive must be at least 1")

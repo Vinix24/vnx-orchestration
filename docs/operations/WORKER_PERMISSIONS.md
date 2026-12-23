@@ -126,6 +126,19 @@ explicitly opts out (falsy `VNX_WORKER_SCOPED`).
 `.vnx/worker_permissions.yaml` therefore has runtime effect by default; it only
 stops mattering for a dispatch that opts back into blanket skip.
 
+### Does a project widen its own permissions?
+
+A project's `.vnx/worker_permissions.yaml` **replaces** the shipped file at run time, so it can add permissions or lose a deny rule. `python3 scripts/permission_posture_report.py --projects [--json] [--out FILE]` measures this for every project of `~/.vnx/projects.json` (`--registry PATH` to override) against the installed fabric's file (ADR-117 decision 4). It refuses and changes nothing.
+
+| Outcome | Meaning |
+|---|---|
+| `clean` | basis `no_project_file`, `fabric_source` or `compared` |
+| `widened` | one row per role, key and value: extra allow or MCP entry, missing deny, write scope leaving the project root (value `""`: empty scope, so no restriction) |
+| `unreadable` | the file, the registry or the baseline cannot be read or has the wrong shape |
+| `not_scanned` | the registered path cannot be entered, or the registry row is unusable |
+
+The total is `clean` only when every project is. Exit 0 `clean`, 1 `widened` or `not_scanned`, 2 `unreadable`.
+
 ## OI-1196 — `dispatch_paths` narrows `file_write_scope`, per dispatch
 
 **This mechanism's wiring is currently dead.** It was built for the tmux-spawn

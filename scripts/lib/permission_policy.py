@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, NamedTuple, Optional, Sequence
 
 POLICY_VERSION = 1
 PROFILE_KEYS = frozenset({
@@ -252,3 +253,45 @@ def compose_policy(
             "governance_profile": {"state": "excluded_source"},
         },
     )
+
+
+class Widening(NamedTuple):
+    project: str
+    role: str
+    key: str
+    value: str
+
+
+# Equal to worker_permissions.FALLBACK_FILE_WRITE_SCOPE (a test holds that); no import, it imports us.
+_FALLBACK_SCOPE = ["*", "*/*", "*/*/*", "*/*/*/*", "*/*/*/*/*", "*/*/*/*/*/*"]
+
+
+def _leaves_root(entry: str, project_root: Path) -> bool:
+    """A leading wildcard matches absolute paths (fnmatch); other entries must resolve under the root."""
+    if entry.startswith(("*", "?", "[")):
+        return True
+    expanded = os.path.expanduser(entry)
+    if not (entry.startswith("~") or os.path.isabs(expanded) or ".." in expanded.split("/")):
+        return False
+    base = os.path.realpath(project_root)
+    target = os.path.realpath(os.path.join(base, expanded))
+    return target != base and not target.startswith(base + os.sep)
+
+
+def find_widenings(
+    fields: Mapping[str, Sequence[str]], baseline: Mapping[str, Sequence[str]], *,
+    project: str, role: str, project_root: Path,
+) -> tuple[Widening, ...]:
+    """Where the resolved *fields* of one role give more than *baseline* (ADR-117 decision 4)."""
+    found: list[tuple[str, str]] = []
+    for key in ("allowed_tools", "bash_allow_patterns", "mcp_servers"):
+        found += [(key, v) for v in _norm(fields.get(key, [])) if v not in baseline.get(key, [])]
+    for key in ("denied_tools", "bash_deny_patterns"):
+        found += [(key, v) for v in _norm(baseline.get(key, [])) if v not in fields.get(key, [])]
+    scope, shipped = list(fields.get("file_write_scope", [])), list(baseline.get("file_write_scope", []))
+    if not scope and shipped:
+        found.append(("file_write_scope", ""))
+    elif scope != _FALLBACK_SCOPE:  # the runtime counts segments only for this exact list
+        found += [("file_write_scope", v) for v in _norm(scope)
+                  if v not in shipped and _leaves_root(v, project_root)]
+    return tuple(Widening(project, role, key, value) for key, value in found)
