@@ -250,7 +250,7 @@ ${T0_INBOX}"
           # Context diet: the count is taken before the cut; worst first (fail, corrupt, absent, then the rest).
           _BEACON_BAD_COUNT=$(echo "$_BEACON_BAD" | grep -c . || true)
           if [ "$_BEACON_BAD_COUNT" -gt 5 ] 2>/dev/null; then
-            _BEACON_BAD="$(echo "$_BEACON_BAD" | head -n 5)
+            _BEACON_BAD="$(echo "$_BEACON_BAD" | sed -n 1,5p)
   - (+$((_BEACON_BAD_COUNT - 5)) more: health_check.py --json)"
           fi
           if [ "$_BEACON_TOTAL" -eq 0 ] 2>/dev/null; then

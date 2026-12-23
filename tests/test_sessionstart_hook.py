@@ -209,6 +209,23 @@ class TestT0SkillBodyInjection:
         assert _body_of(ctx) == repo_md.rstrip("\n")
 
 
+class TestLongUnhealthyList:
+    def test_thousands_of_failing_beacons_do_not_kill_the_hook(self, world, tmp_path):
+        """A list larger than the pipe buffer: a reader that stops after five
+        lines gives the writer SIGPIPE, and pipefail ends the hook (rc 141)."""
+        fab = tmp_path / "fab"  # own copy: `fabric` has module scope
+        shutil.copytree(world["fabric"], fab)
+        _put(fab / "scripts" / "health_check.py",
+             "import json\n"
+             "print(json.dumps({'beacons': {f'c{i:05d}': {'health': 'fail'}"
+             " for i in range(5000)}}))\n")
+
+        ctx = _run_in_fabric(fab, world["cwd"], world["home"])
+        assert "5000 components, 5000 NOT ok" in ctx
+        assert sum(l.startswith("  - [fail] c0") for l in ctx.splitlines()) == 5
+        assert "  - (+4995 more: health_check.py --json)" in ctx
+
+
 class TestOtherTerminalsUnaffected:
     def test_t1_terminal_has_no_skill_body_injection(self, tmp_path):
         project = _make_project(tmp_path)
