@@ -134,6 +134,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_TRACK_CLOSEOUT_GATE": _e(
+        "VNX_TRACK_CLOSEOUT_GATE", "enum", "warn", "gate",
+        "What `objective close` does with a closeout that does not pass: off (no closeout is run), warn (names "
+        "what is missing and closes) or refuse (closes only on a pass; --attest stays the way out). An unknown "
+        "or unreadable value counts as refuse.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("off", "warn", "refuse")),
     "VNX_DISPATCH_TMP_ROOT": _e(
         "VNX_DISPATCH_TMP_ROOT", "string", "", "dispatch",
         "Root of the per-dispatch TMPDIR (ADR-101). May contain {project}; the dispatch directory is "

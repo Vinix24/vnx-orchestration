@@ -1780,8 +1780,8 @@ def _close_with_attest(
     _attest_stamp(
         state_dir, track_id, project_id, attest_ref,
         {
-            "reason": reason,
-            "approval_id": approval_id,
+            "reason": reason, "approval_id": approval_id,
+            "closeout": _closeout_gate(args, payload, state_dir, project_id, track_id, repo_root, attest=True).record,
             "pr_ref": attest_ref,
             "pr_ref_before": existing_ref or "",
             "pr_arg_raw": raw_pr_args,
@@ -1845,7 +1845,7 @@ def _attest_render(args: argparse.Namespace, payload: dict[str, Any], track_id: 
         print(json.dumps(payload, indent=2, default=str))
     else:
         print(f"\nvnx objective close --attest — {track_id} (project '{project_id}')\n")
-        for line in lines:
+        for line in (*(f"  {gate}" for gate in payload.get("closeout_gate", {}).get("lines", [])), *lines):
             print(line)
 
 
@@ -2077,17 +2077,35 @@ def cmd_objective_close(args: argparse.Namespace) -> int:
                      f"(ALLOWED_TRANSITIONS). No change made.", 2)
     payload["path"] = [declared, *path]
 
-    if not args.apply:
-        return _emit(
-            "dry_run", False,
-            f"[dry-run] would transition {' -> '.join([declared, *path])}. "
-            f"Re-run with --apply --approval-id <id> to write.", 0,
-        )
-    if not args.approval_id:
+    return _close_behind_gate(args, payload, state_dir, repo_root, evidence_merged_pr_numbers, path, _emit)
+
+
+def _close_behind_gate(args, payload, state_dir, repo_root, evidence_merged_pr_numbers, path, _emit) -> int:
+    """The dry run, or the write: approval, then the closeout gate (CG-4), then the phase walk."""
+    import track_close_gate
+
+    track_id, project_id = payload["track_id"], payload["project_id"]
+    declared, target = payload["declared_phase"], "done"
+    if args.apply and not args.approval_id:
         return _emit(
             "rejected_no_approval", False,
             "ERROR: --apply requires --approval-id (the human gate). No change made.", 2,
         )
+    gate = _closeout_gate(args, payload, state_dir, project_id, track_id, repo_root)
+    if not args.apply:
+        would = (f"would transition {' -> '.join([declared, *path])}. Re-run with --apply --approval-id <id> to write."
+                 if gate.go else f"the closeout gate would refuse this close: {track_close_gate.way_out(track_id)}.")
+        return _emit("dry_run", False, f"[dry-run] {would}", 0)
+    if not gate.go:
+        track_close_gate.open_point(state_dir, project_id, track_id, gate.record["not_passed"])
+        return _emit("rejected_closeout", False, "ERROR: close refused by the closeout gate; the track is not "
+                     f"changed: {track_close_gate.way_out(track_id)}.", 2)
+    try:
+        tracks_lib._emit_track_event(state_dir, "track_closeout_gate", track_id, project_id, "operator",
+                                     {**gate.record, "approval_id": args.approval_id})
+    except Exception as exc:  # no audit line, no close (ADR-005)
+        return _emit("rejected_no_audit", False,
+                     f"ERROR: the audit event could not be written: {exc}. The track is not changed.", 2)
 
     # Delegate the walk (and a fresh reconcile) to the shared library function.
     # close_track_if_done reconciles fresh before walking so the transition acts on
@@ -2102,7 +2120,17 @@ def cmd_objective_close(args: argparse.Namespace) -> int:
         repo_root=repo_root,
         merged_pr_numbers=evidence_merged_pr_numbers,
     )
-    return _close_emit_library_result(lib, args, payload, declared, derived, path, target, _emit)
+    return _close_emit_library_result(lib, args, payload, declared, payload["derived_status"], path, target, _emit)
+
+
+def _closeout_gate(args, payload, state_dir, project_id, track_id, repo_root, *, attest=False):
+    """Run the closeout gate and put its record and lines on the payload both renderers print."""
+    import track_close_gate
+
+    gate = track_close_gate.check(state_dir, project_id, track_id, repo_root=repo_root, attest=attest,
+                                  run_commands=getattr(args, "run_commands", False))
+    payload["closeout_gate"] = {**gate.record, "lines": gate.lines}
+    return gate
 
 
 def _close_repo_root(args):
@@ -2168,7 +2196,9 @@ def _close_render(
                 print("  ! WARNING: derived 'done' has NO success signal "
                       "(no completed dispatch, no merged PR) — likely all-failed. "
                       "Confirm this is really done before --apply.")
-        print(f"  {message}\n")
+        for line in (*payload.get("closeout_gate", {}).get("lines", []), message):  # no gate: an earlier outcome
+            print(f"  {line}")
+        print()
         # OI-1071: surface the gh-unavailable degradation so a 'not terminal'
         # refusal never reads as "not done" when its real cause is "could not
         # reach GitHub".
@@ -7059,6 +7089,8 @@ def _add_objective_close_parser(obj_sub: Any, common: Callable[[Any], None]) -> 
              "close handles one track so the cap is rarely reached). Bounds the "
              "evidence gather so it is explicit rather than unbounded.",
     )
+    p_close.add_argument("--run-commands", action="store_true", dest="run_commands",
+                         help="let the closeout gate run the declared check: commands on current origin/main")
     p_close.set_defaults(func=cmd_objective_close)
 
 

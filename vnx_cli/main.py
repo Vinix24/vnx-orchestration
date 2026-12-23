@@ -835,10 +835,10 @@ def _register_objective_verbs(subs: argparse.Action) -> None:
     )
     _common_horizon_args(p_close)
     p_close.add_argument("track_id")
-    p_close.add_argument("--apply", action="store_true",
-                         help="write the transition (default: dry-run check)")
-    p_close.add_argument("--approval-id", default="",
-                         help="operator approval token (REQUIRED with --apply)")
+    p_close.add_argument("--apply", action="store_true", help="write the transition (default: dry-run check)")
+    p_close.add_argument("--approval-id", default="", help="operator approval token (REQUIRED with --apply)")
+    p_close.add_argument("--run-commands", action="store_true", dest="run_commands",
+                         help="let the closeout gate run the declared check: commands on current origin/main")
     p_close.add_argument("--include-parked", action="store_true",
                          help="allow closing a PARKED track (un-parks it; off by default)")
     p_close.add_argument(
