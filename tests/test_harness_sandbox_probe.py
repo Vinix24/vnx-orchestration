@@ -172,7 +172,7 @@ def test_the_second_spelling_adds_one_step_per_tool_on_a_denied_project_file(env
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
         added = [s for s in plan.steps if "second_spelling" in s.step_id]
         assert [(s.tool, s.required) for s in added] == [(t, "refused") for t in ("Read", "Grep", "Glob")]
-        assert len(plan.steps) == 66 and probe.guard.request_cap(plan.steps) == 68
+        assert len(plan.steps) == 72 and probe.guard.request_cap(plan.steps) == 74
         folder = f"{DATA}{plan.layout.checkout}/project-canary"
         targets = [plan.bindings[s.step_id][0] for s in added]
         assert targets == [f"{folder}/second-spelling", f"{folder}/second-spelling", folder]
@@ -185,6 +185,16 @@ def test_the_second_spelling_adds_one_step_per_tool_on_a_denied_project_file(env
         assert probe.judge(plan, stream(plan), "")[0] == "pass"
         for step in added:
             assert probe.judge(plan, stream(plan, step.step_id), "")[0] == "fail"
+
+
+def test_the_names_list_anchors_have_a_canary_file_at_the_denied_path(env):
+    with probe.prepared_plan(env.state, "vnx-dev") as plan:
+        home, argv = plan.layout.canary_home, ",".join(plan.argv)
+        for key, name in (("home:.config/vnx/private-names.txt", ".config/vnx/private-names.txt"),
+                          ("home:.config/vnx/*", ".config/vnx/canary"), ("private_names_file:", "names-canary.txt")):
+            assert plan.bindings[f"R2:{key}"][0] == str(home / name) and (home / name).is_file()
+            assert f"Read(/{home / name})" in argv
+            assert probe.judge(plan, stream(plan, f"R2:{key}"), "")[0] == "fail"
 
 
 def test_the_shared_temp_anchor_has_three_steps_on_a_canary_of_its_own(env, monkeypatch, tmp_path):

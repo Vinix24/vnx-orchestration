@@ -266,6 +266,15 @@ def test_vnx_secret_files_denied_names_list_stays_readable(worktree: Path, vnx_h
     _assert_readable(sb, names)
 
 
+def test_the_builder_deny_list_is_exactly_this(worktree: Path, vnx_home: Path) -> None:
+    _canary(vnx_home / ".config/vnx/private-names.txt")
+    _canary(vnx_home / ".config/vnx/mc-api.env")
+    names = (".claude", ".claude.json", ".codex", ".config/gh", ".config/vnx/mc-api.env", ".config/vnx/provider-usage.env",
+             ".ssh", ".vnx-data", "Library/Keychains", "Library/Mail", "Library/Messages")
+    sb = build_sandbox(worktree, "d-1", home=vnx_home)
+    assert sb.settings["sandbox"]["filesystem"]["denyRead"] == [str(vnx_home / name) for name in names]
+
+
 def test_provider_env_file_denied_before_it_exists(worktree: Path, vnx_home: Path) -> None:
     _assert_denied(build_sandbox(worktree, "d-1", home=vnx_home),
                    vnx_home / ".config" / "vnx" / "provider-usage.env")

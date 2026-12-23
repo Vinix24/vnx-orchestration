@@ -305,7 +305,7 @@ def test_the_profile_denies_the_shared_list_and_the_shared_temp_folder(world):
     (world / "user/.claude-other").symlink_to(world / "real")
     rows = cra.review_profile(profile_argv(world, scratch=world / "bin"))
     names = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".claude-other", ".vnx-data", "Library/Keychains",
-             "Library/Messages", "Library/Mail", ".config/vnx/provider-usage.env", "provider.env")
+             "Library/Messages", "Library/Mail", ".config/vnx/provider-usage.env", ".config/vnx/private-names.txt", "provider.env")
     expected = {*(str(world / "user" / name) for name in names), str(world / "real"), str(rrd.shared_temp_folder()[0])}
     assert set(claude_sandbox.deny_read_paths()) < expected == set(private_rows())
     assert {rows[path] for path in expected} == {"deny"}
