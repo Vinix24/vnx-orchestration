@@ -10,6 +10,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,10 +18,12 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
 from load_deepseek_key import provider_env_file_path
+from review_read_deny import read_deny
 
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
+_RULE_SYNTAX = re.compile(r"[][(),*?\\\x00-\x1f]")  # a pattern or separator in a rule, a plain character in a file name
 # The HOME-relative deny rules; the seat's boundary digest (ADR-100 A8) hashes these, not the paths.
 HOME_DENY_RELS = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".vnx-data", "Library/Keychains")
 _FIXED_ENV_DENY = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY",
@@ -100,10 +103,11 @@ def deny_read_paths(home: Optional[Path] = None) -> List[str]:
 
 
 def deny_rule_anchors() -> List[Dict[str, str]]:
-    """:func:`deny_read_paths` as ``{anchor, rel}`` rules, equal on every HOME."""
+    """The paths of :func:`seat_deny_rules` as ``{anchor, rel}`` rules, equal on every HOME and boundary file."""
     rels = (*HOME_DENY_RELS, ".claude*", ".config/vnx/* except private-names.txt",
             ".config/vnx/provider-usage.env")
     return [*({"anchor": "home", "rel": rel} for rel in rels),
+            {"anchor": "restricted_roots", "rel": ""}, {"anchor": "project_files", "rel": ""},
             {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""}]
 
 
@@ -180,10 +184,12 @@ def _path_rules(tools: Sequence[str], paths: Sequence[str]) -> List[str]:
     return [f"{tool}(/{p}{suffix})" for p in paths for tool in tools for suffix in ("", "/**")]
 
 
-def seat_deny_rules(home: Optional[Path] = None) -> List[str]:
-    """The credential deny rules of a seat without the sandbox (ADR-100 A3): the builder's
-    path list on the three tools a review seat reads with."""
-    return _path_rules(SEAT_READ_TOOLS, deny_read_paths(home))
+def seat_deny_rules(cwd: Path, project_id: Optional[str], home: Optional[Path] = None) -> List[str]:
+    """The deny rules of a seat without the sandbox (ADR-100 A3, A8) on its three read tools: the builder's path list,
+    the restricted roots and the project files. In those two ``?`` replaces rule syntax: that denies more, never less."""
+    paths = deny_read_paths(home)
+    restricted = dict.fromkeys(_RULE_SYNTAX.sub("?", path) for path in read_deny(cwd, project_id).seat_paths())
+    return _path_rules(SEAT_READ_TOOLS, [*paths, *(path for path in restricted if path not in paths)])
 
 
 def _parse_settings(value: str) -> Dict[str, Any]:

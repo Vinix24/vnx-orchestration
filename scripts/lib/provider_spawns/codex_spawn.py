@@ -421,7 +421,7 @@ def _write_codex_policy_record(
         from provider_spawns.kimi_spawn import _policy_digest
 
         digest = _policy_digest(extra_env)
-        record = _codex_policy_record(without_marker(_build_cmd(model, cwd)), cwd, digest, dispatch_id, terminal_id)
+        record = _codex_policy_record(without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"))), cwd, digest, dispatch_id, terminal_id)
         atomic_write_json(
             Path(data_dir) / "state" / "permission_records" / f"{terminal_id}_{dispatch_id}.json",
             record,
@@ -441,13 +441,13 @@ def _launch_recorded_codex_proc(
     return proc, early_result
 
 
-def _build_cmd(model: Optional[str], cwd: Optional[Any] = None) -> list:
+def _build_cmd(model: Optional[str], cwd: Optional[Any] = None, project_id: Optional[str] = None) -> list:
     """Build the codex exec argv for a start in ``cwd`` (None: this process's).
 
     Always the read-only review form (ADR-100 decision 4): ``--sandbox read-only``, or the read-deny
     profile. A codex build spec never reaches this spawn: the door refuses it as ``lane_unsandboxed``.
     """
-    return [*codex_review_argv_prefix(cwd=cwd), "--model", _resolve_codex_model(model)]
+    return [*codex_review_argv_prefix(cwd=cwd, project_id=project_id), "--model", _resolve_codex_model(model)]
 
 
 # ---------------------------------------------------------------------------
@@ -534,7 +534,7 @@ def _launch_codex_proc(
     registry gives no model (OI-2062).
     """
     try:
-        cmd = _build_cmd(model, cwd)
+        cmd = _build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"))
     except provider_registry.CodexModelResolutionError as exc:
         return None, _launch_failure(1, f"codex_model_unresolved: {exc}")
     except ReadDenyUnavailable as exc:

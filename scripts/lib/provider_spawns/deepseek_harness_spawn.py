@@ -322,7 +322,7 @@ def spawn_deepseek_harness(
         return missing_key
 
     resolved_model = resolve_harness_model(model)
-    cli_args, refused = harness_seat_args(build_harness_cli_args(cwd if cwd is not None else os.getcwd()))
+    cli_args, refused = harness_seat_args(build_harness_cli_args(cwd if cwd is not None else os.getcwd()), cwd, (extra_env or {}).get(provider_switch.PROJECT_ENV))
     merged_env, refusal = _prepare_harness_env(resolved_key, extra_env)
     if refusal is not None:
         logger.error("spawn_deepseek_harness: %s; refusing to spawn.", refusal)

@@ -1964,7 +1964,7 @@ class GateRunner:
         """Build CLI command list with model selection for the given gate."""
         cli_args = list(GATE_CLI_ARGS.get(gate, []))
         if gate == "codex_gate":  # ADR-104: a scratch swaps the read-only prefix
-            cli_args = codex_review_argv_prefix(scratch, cwd=cwd)[1:]
+            cli_args = codex_review_argv_prefix(scratch, cwd=cwd, project_id=request_payload.get("project_id"))[1:]
         if gate == "gemini_review":
             model = os.environ.get("GEMINI_MODEL", "gemini-2.5-pro")
             cli_args = ["--model", model] + cli_args
