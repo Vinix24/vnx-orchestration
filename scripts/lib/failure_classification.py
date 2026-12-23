@@ -58,7 +58,7 @@ paid_lane_budget_exceeded — a paid lane (deepseek/glm harness) was refused by 
                     daily spend cap before any API call. Deterministic, with a
                     known next step: another lane, or a refire after 00:00Z UTC.
                     OI-2783.
-content_class_provider — personal content refused for an outside provider before any call (AO-P).
+content_class_provider — content refused for an outside provider before any call (AO-P, AO-1a).
 unknown          — everything else; should be rare after OI-866
 
 Vocabulary note (P3, dispatch 20260821-q3-failure-class-split): this module's

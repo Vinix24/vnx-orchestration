@@ -558,6 +558,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "refused as lane_unsandboxed. enforce without the takeover hop of P5b drops the second review seat "
         "on security PRs. An unknown value reads as observe, with a warning.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "enforce")),
+    "VNX_CONTENT_CLASS_OWN": _e(
+        "VNX_CONTENT_CLASS_OWN", "string", "observe", "gate",
+        "ADR-117: work of class own, fabric or unknown without a rule in provider_work_rules: observe (default) warns, adds a "
+        "line to content_class_observed.ndjson on a fire and goes on; refuse, and any unreadable or unknown value, "
+        "refuses it. It never opens personal or client content.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "refuse")),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "

@@ -24,7 +24,7 @@
 - **The loop is dormant unless switched on.** The dream scheduler is off by default (`VNX_DREAM_SCHEDULER_ENABLED=0`). The dream-liveness probe reports whether a night produced output; it does not make one happen (ADR-066).
 - **The effect window is not closed.** The A/B instrument for intelligence injection exists (`VNX_INTEL_AB_TEST`, off by default, ADR-069). Until a window has run to its sample size, I have no measured effect of injection and make no claim about one.
 - **Failure classes are text rules.** The classifier matches prefixes and substrings that other modules write. A new wording falls into `failed` or `unclassified` and shows up as lower coverage (ADR-065).
-- **The content boundary** (`content_class`) is read by the conversation analyzer, the dream consolidation and, for class `personal` only, the dispatch door and the envelope, not by the receipt classifier, the tagger or the scout (OI-2172). It is not a general guarantee about what reaches a non-claude provider.
+- **The content boundary** (`content_class`) is read by the conversation analyzer, the dream consolidation, the dispatch door and, for class `personal` only, the envelope, not by the receipt classifier, the tagger or the scout (OI-2172). It is not a general guarantee about what reaches a non-claude provider.
 
 ## Limits of harness portability
 

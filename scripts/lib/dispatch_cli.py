@@ -785,15 +785,30 @@ def _record_switch_refusal(
     )
 
 
-def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str]) -> Optional[Reject]:
-    """Personal content goes only to Claude and local models (AO-P). The envelope checks again on the final prompt."""
-    from content_class import content_paths, personal_refusal
-    text = None
+def _record_content_observed(plan: "ExecutionPlan", project_id: Optional[str], state_dir: Path, cls: str, source: str) -> None:
+    """One locked line in ``content_class_observed.ndjson``. A failed append warns and never stops the dispatch."""
     try:
+        import provider_switch
+        from deliverable_predecessor_gate import append_lines
+        from secret_patterns import mask
+        line = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "dispatch_id": plan.dispatch_id,
+                "project_id": project_id or "unresolved", "class": cls, "source": source,
+                "provider_family": provider_switch.family_of(plan.provider.value)}
+        append_lines(state_dir / "content_class_observed.ndjson", [{key: mask(value) for key, value in line.items()}])
+    except Exception as exc:
+        logger.warning("[dispatch_cli] content_class_observed line not written (%s)", type(exc).__name__)
+
+
+def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str], observed: Any = None) -> Optional[Reject]:
+    """Which provider may get this work (ADR-117). The envelope checks ``personal`` again on the final prompt."""
+    from content_class import content_paths, work_refusal
+    text, root, paths = None, None, []
+    try:
+        root, *paths = content_paths(plan.dispatch_paths)
         text = Path(plan.instruction_file).read_text(encoding="utf-8")
     except Exception as exc:  # ``text`` stays None, which refuses every outside provider
         logger.warning("[dispatch_cli] content check: input unreadable (%s)", type(exc).__name__)
-    reason = personal_refusal(plan.provider.value, text=text, paths=content_paths(plan.dispatch_paths), project_id=project_id)
+    reason = work_refusal(plan.provider.value, text=text, project_id=project_id, project_root=root, paths=paths, observed=observed)
     return Reject("content-class-provider", reason) if reason is not None else None
 
 
@@ -803,7 +818,7 @@ def _lane_verdict(
 ) -> Optional[Reject]:
     """The door's lane refusal, or None: the stash posture, the provider switch, then reachability.
 
-    Before all of these ``_content_class_verdict`` refuses personal content, booked on a fire.
+    Before all of these ``_content_class_verdict`` checks the content, a refusal booked on a fire.
     OI-2588 first: a BUILD on a lane with no per-run way to refuse ``git stash`` is refused
     before anything else (``_stash_build_reject``), so the stash shared by every worktree of
     the repository is never at stake. It rides on this seam — the one the door already calls
@@ -815,7 +830,8 @@ def _lane_verdict(
     (``_record_switch_refusal``), the dry-run writes nothing. A known-rejected lane is refused
     ``lane-known-rejected``.
     """
-    content_reject = _content_class_verdict(plan, project_id=project_id)
+    observed = None if dry_run else lambda *found: _record_content_observed(plan, project_id, state_dir, *found)
+    content_reject = _content_class_verdict(plan, project_id=project_id, observed=observed)
     if content_reject is not None:
         if not dry_run:
             _record_door_refusal_receipt(plan, spec, state_dir=state_dir, error=content_reject.reason,
