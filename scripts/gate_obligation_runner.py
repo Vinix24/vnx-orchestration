@@ -2306,7 +2306,7 @@ def _classify_evidence_candidate(
     dispatch_id: str,
     gate: str,
     record: Dict[str, Any],
-    snapshot: Optional[_GithubSnapshot],
+    snapshot: Optional[_GithubSnapshot], *, snapshot_is_final: bool = False,
 ) -> Tuple[str, str]:
     """Classify ONE candidate result record — the body of the evidence scan.
 
@@ -2321,6 +2321,8 @@ def _classify_evidence_candidate(
     only when the snapshot answered at all), so a verdict about commit A can
     never be booked once the PR has advanced to B. A candidate with no snapshot
     answer goes through the single-call lookup, whose own skip is a deferral.
+    ``snapshot_is_final`` (OI-2459) drops the live re-check of a snapshot head;
+    only a caller that books nothing may set it.
     """
     candidate_pr = record.get("pr_number")
     if not isinstance(candidate_pr, int):
@@ -2338,7 +2340,7 @@ def _classify_evidence_candidate(
             )
         return _has_decided_evidence(record, head_sha)
     kind, detail = _has_decided_evidence(record, snapshot_sha)
-    if kind != _EVIDENCE_USABLE:
+    if kind != _EVIDENCE_USABLE or snapshot_is_final:
         return kind, detail
     live_sha = _confirm_head_live(candidate_pr, snapshot)
     if live_sha is DEFERRED:
@@ -2370,7 +2372,7 @@ def _fulfilling_result(
     index: GateResultIndex,
     dispatch_id: str,
     gate: str,
-    pr_number: Optional[int] = None, snapshot: Optional[_GithubSnapshot] = None,
+    pr_number: Optional[int] = None, snapshot: Optional[_GithubSnapshot] = None, *, snapshot_is_final: bool = False,
 ) -> Dict[str, Any]:
     """Scan for a complete-evidence, DECIDED, sha-CURRENT result — a gate
     that actually ran, reached a verdict, and is provably about the PR's
@@ -2425,12 +2427,12 @@ def _fulfilling_result(
     answers ``"found"``, the candidate's head is read LIVE (exactly one
     ``gh pr view --json headRefOid``, bounded per tick) and
     :func:`_has_decided_evidence` is judged against THAT sha. A candidate the
-    snapshot already answers live (PR outside the snapshot, or no snapshot at
-    all) is not read twice — it was never a snapshot fact.
+    snapshot cannot answer (PR outside it, or no snapshot) is read live once.
+    ``snapshot_is_final`` (OI-2459) skips the re-read; only a caller that books
+    nothing may set it.
 
     The caller determines PASS vs. FAIL on a ``"found"`` entry via
-    :func:`gate_status.is_pass` — this function only answers "does usable
-    evidence exist", never "what should the obligation be stamped".
+    :func:`gate_status.is_pass`, never this function.
     """
     candidates: List[Tuple[Path, Dict[str, Any]]] = list(index.by_dispatch.get((dispatch_id, gate), []))
     if isinstance(pr_number, int):
@@ -2444,7 +2446,7 @@ def _fulfilling_result(
     unverifiable: Optional[Tuple[Path, Dict[str, Any], str]] = None
     mismatch_detail: Optional[str] = None
     for entry, record in candidates:
-        kind, detail = _classify_evidence_candidate(dispatch_id, gate, record, snapshot)
+        kind, detail = _classify_evidence_candidate(dispatch_id, gate, record, snapshot, snapshot_is_final=snapshot_is_final)
         if kind == "deferred":
             return {"kind": "deferred", "detail": detail}
         if kind == _EVIDENCE_USABLE:
@@ -2543,7 +2545,8 @@ def _find_takeover_successor_evidence(
 def _terminal_evidence_contradictions(
     obligations: List[Tuple[Path, Dict[str, Any]]],
     result_index: GateResultIndex,
-) -> List[Dict[str, Any]]:
+    snapshot: Optional[_GithubSnapshot] = None,
+) -> Dict[str, Any]:
     """Report ALREADY-terminal obligations whose evidence contradicts them.
 
     Read-only diagnostic (OI-1388 residu — measured live on both
@@ -2560,13 +2563,14 @@ def _terminal_evidence_contradictions(
     obligation (``gate == NO_GATE_KEY``) never had a gate to review it, so it
     is excluded — there is no dispatch_id+gate result to contradict it.
 
-    OI-1612: the lookup also passes the obligation's own ``pr_number`` (when
-    the record carries one) so this diagnostic surfaces the SAME class of
-    contradiction the pre-execution rescue now catches — a terminal record
-    whose evidence carries a poortrun's own dispatch_id rather than the
-    obligation's.
+    OI-1612: the obligation's own ``pr_number`` is passed to the lookup too.
+
+    OI-2459: it books nothing, so the snapshot head is final; a PR it cannot
+    answer is read live. ``deferred``/``unverifiable`` is no answer (ADR-063)
+    and is counted as unchecked. Returns the summary keys of this report.
     """
     contradictions: List[Dict[str, Any]] = []
+    unchecked = 0
     for path, record in obligations:
         status = record.get("status")
         if status not in (STATUS_RETIRED, STATUS_NOT_EXECUTABLE):
@@ -2579,7 +2583,9 @@ def _terminal_evidence_contradictions(
         lookup = _fulfilling_result(
             result_index, dispatch_id, gate,
             pr_number=obligation_pr_number if isinstance(obligation_pr_number, int) else None,
+            snapshot=snapshot, snapshot_is_final=True,
         )
+        unchecked += lookup["kind"] in ("deferred", "unverifiable")
         if lookup["kind"] != "found":
             continue
         evidence_path, _evidence_record = lookup["entry"]
@@ -2602,7 +2608,11 @@ def _terminal_evidence_contradictions(
                 "evidence_result_path": str(evidence_path),
             }
         )
-    return contradictions
+    return {
+        "terminal_evidence_contradictions": contradictions,
+        "terminal_evidence_contradiction_count": len(contradictions),
+        "terminal_evidence_contradictions_unchecked": unchecked,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -5235,7 +5245,7 @@ def run(
     # Read-only diagnostic over the FULL (unscoped) store — a --since/
     # --dispatch-prefix slice must not hide an already-burned record outside
     # it. Never rewrites anything (see _terminal_evidence_contradictions).
-    contradictions = _terminal_evidence_contradictions(obligations, result_index)
+    contradiction_report = _terminal_evidence_contradictions(obligations, result_index, snapshot)
     # OI-1764 fix-forward: both _stale_terminal_evidence and
     # _find_prs_without_obligation need the open-PR list — resolved ONCE
     # here and shared, never a second `gh pr list --state open` call.
@@ -5304,8 +5314,7 @@ def run(
             1 for o in outcomes if o.get("action") == "unresolvable"
         ),
         "action_counts": action_counts,
-        "terminal_evidence_contradictions": contradictions,
-        "terminal_evidence_contradiction_count": len(contradictions),
+        **contradiction_report,
         "stale_terminal_evidence": stale_terminal_evidence,
         "stale_terminal_evidence_mismatch_count": stale_terminal_evidence_mismatch_count,
         "stale_terminal_evidence_unknown_count": stale_terminal_evidence_unknown_count,
@@ -5466,9 +5475,10 @@ def _print_summary(summary: Dict[str, Any]) -> None:
     if swept_run_locks:
         print(f"swept_run_locks={len(swept_run_locks)} (lock files of gate runs whose holder died)")
     contradictions = summary.get("terminal_evidence_contradictions") or []
-    if contradictions:
+    unchecked = summary.get("terminal_evidence_contradictions_unchecked", 0)
+    if contradictions or unchecked:
         print(
-            f"terminal_evidence_contradictions={len(contradictions)} "
+            f"terminal_evidence_contradictions={len(contradictions)} unchecked={unchecked} "
             "(already-terminal, evidence says otherwise — NOT auto-fixed, review manually)"
         )
         for c in contradictions:
