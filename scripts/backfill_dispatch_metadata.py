@@ -18,10 +18,8 @@ Safety rules (enforced unconditionally):
   - A second run is idempotent: INSERT OR IGNORE + outcome_status IS NULL
     guard means zero mutations on a database that already has the rows.
 
-Status normalization follows the canonical vocabulary from #837
-(check_active_drain.py + weekly_digest.py):
-  SUCCESS_STATUSES = {"success","completed","complete","ok","","done"}
-  FAILURE_STATUSES = {"failed","failure","error","blocked","timeout","contract_invalid"}
+Event types and outcomes come from event_outcome_semantics; one dispatch counts
+once, by ledger_dispatch_ends.dispatch_outcome_line.
 """
 
 from __future__ import annotations
@@ -49,44 +47,18 @@ try:
 except Exception as exc:
     raise SystemExit(f"backfill_dispatch_metadata: failed to load vnx_paths: {exc}")
 
-# ---------------------------------------------------------------------------
-# Canonical status vocabulary (#837 — keep in sync with check_active_drain,
-# weekly_digest, receipt_classifier, payload).
-# ---------------------------------------------------------------------------
-
-_SUCCESS_STATUSES = frozenset({"success", "completed", "complete", "ok", "", "done"})
-_FAILURE_STATUSES = frozenset({
-    "failed", "failure", "error", "blocked", "timeout", "contract_invalid",
-})
-
-# Completion event types that carry an outcome signal.
-_COMPLETION_EVENTS = frozenset({"task_complete", "task_completed", "task_failed", "task_timeout"})
+from ledger_dispatch_ends import (
+    OUTCOME_EVENT_TYPES,
+    dispatch_outcome_line,
+    group_by_dispatch,
+    line_outcome,
+)
+from ledger_end_line import DISPATCH_STARTED_EVENT_TYPE
 
 
-def _normalize_status(raw: Optional[str]) -> str:
-    """Map a raw receipt status to the canonical three-value vocabulary.
-
-    Returns "success", "failure", or "unknown".
-    The caller may store NULL for "unknown" if preferred — that is
-    intentionally kept consistent with link_receipts_to_dispatches.
-    """
-    if raw is None:
-        return "unknown"
-    s = str(raw).strip().lower()
-    if s in _SUCCESS_STATUSES:
-        return "success"
-    if s in _FAILURE_STATUSES:
-        return "failure"
-    # Token-based fallback for non-canonical compound variants ("task_failed_hard",
-    # "deploy_error", etc.).  Split on separator characters so that "failsafe" or
-    # "trigger_failsafe_active" do NOT match — only discrete tokens "fail", "failed",
-    # "failure", "error", or "err" in the separated word list trigger this path.
-    import re as _re
-    tokens = set(_re.split(r"[_\-./]", s))
-    _FAILURE_TOKENS = {"fail", "failed", "failure", "error", "err"}
-    if tokens & _FAILURE_TOKENS:
-        return "failure"
-    return "unknown"
+def _outcome(rec: Dict[str, Any]) -> str:
+    """"success", "failure" or "unknown" for one ledger line."""
+    return line_outcome(rec) or "unknown"
 
 
 def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
@@ -102,10 +74,12 @@ def _has_project_id_column(conn: sqlite3.Connection) -> bool:
 
 
 def _load_completion_receipts(receipts_file: Path) -> list[Dict[str, Any]]:
-    """Read t0_receipts.ndjson and return only completion-class records.
+    """Read t0_receipts.ndjson: outcome lines, and the start lines of attempts.
 
     Filters:
-      - event_type in _COMPLETION_EVENTS
+      - event_type in OUTCOME_EVENT_TYPES or dispatch_started
+
+    A missing file is [] (main refuses it first); an unreadable one raises.
       - dispatch_id present and not 'unknown'
     """
     if not receipts_file.exists():
@@ -128,7 +102,7 @@ def _load_completion_receipts(receipts_file: Path) -> list[Dict[str, Any]]:
                 continue
 
             event_type = str(rec.get("event_type") or rec.get("event") or "").lower().strip()
-            if event_type not in _COMPLETION_EVENTS:
+            if event_type not in OUTCOME_EVENT_TYPES | {DISPATCH_STARTED_EVENT_TYPE}:
                 continue
 
             dispatch_id = str(rec.get("dispatch_id") or "").strip()
@@ -187,37 +161,17 @@ def _dispatches_needing_outcome_update(
 
 def _best_receipt_per_dispatch(
     receipts: list[Dict[str, Any]],
+    project_id: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    """Collapse multiple completion receipts per dispatch_id to the 'best' one.
+    """The one line per dispatch_id (see ``dispatch_outcome_line``).
 
-    Selection rule (mirrors link_receipts_to_dispatches fail-closed semantics):
-      - failure beats unknown beats success (fail-closed).
-        Rationale: an explicit "unknown" outcome means we have no evidence the
-        dispatch succeeded, so it should not be superseded by a success receipt.
-        Failure always wins because a single failed receipt is proof enough.
-      - Within the same outcome class, pick the latest timestamp.
+    A dispatch that has not ended has no entry.
     """
-    _RANK = {"failure": 0, "unknown": 1, "success": 2}
-
     best: Dict[str, Dict[str, Any]] = {}
-    for rec in receipts:
-        did = str(rec.get("dispatch_id") or "").strip()
-        outcome = _normalize_status(rec.get("status"))
-        ts = str(rec.get("timestamp") or "")
-
-        if did not in best:
-            best[did] = rec
-        else:
-            prev = best[did]
-            prev_outcome = _normalize_status(prev.get("status"))
-            # Lower rank = worse = wins (fail-closed).
-            if _RANK[outcome] < _RANK[prev_outcome]:
-                best[did] = rec
-            elif _RANK[outcome] == _RANK[prev_outcome]:
-                # Same outcome class — pick later timestamp.
-                if ts > str(prev.get("timestamp") or ""):
-                    best[did] = rec
-
+    for (project, did), lines in group_by_dispatch(receipts, project_id).items():
+        line = dispatch_outcome_line(lines, project, did)
+        if line is not None:
+            best[did] = line
     return best
 
 
@@ -239,14 +193,14 @@ def analyse(
     has_project_col = _has_project_id_column(conn)
     existing = _existing_dispatch_ids(conn, project_id, has_project_col)
     null_outcome = _dispatches_needing_outcome_update(conn, project_id, has_project_col)
-    best = _best_receipt_per_dispatch(receipts)
+    best = _best_receipt_per_dispatch(receipts, project_id)
 
     rows = []
     to_insert: list[str] = []
     to_update: list[str] = []
 
     for did, rec in best.items():
-        status = _normalize_status(rec.get("status"))
+        status = _outcome(rec)
         ts = str(rec.get("timestamp") or "")
         if did not in existing:
             action = "INSERT"
@@ -259,7 +213,8 @@ def analyse(
         rows.append({"dispatch_id": did, "action": action, "status": status, "timestamp": ts})
 
     return {
-        "total_completion_receipts": len(receipts),
+        "total_completion_receipts": sum(
+            r.get("event_type", r.get("event")) != DISPATCH_STARTED_EVENT_TYPE for r in receipts),
         "dispatches_in_receipts": len(best),
         "dispatches_already_in_db": len([r for r in rows if r["action"] != "INSERT"]),
         "dispatches_to_insert": len(to_insert),
@@ -281,14 +236,13 @@ def apply_backfill(
     has_project_col = _has_project_id_column(conn)
     existing = _existing_dispatch_ids(conn, project_id, has_project_col)
     null_outcome = _dispatches_needing_outcome_update(conn, project_id, has_project_col)
-    best = _best_receipt_per_dispatch(receipts)
+    best = _best_receipt_per_dispatch(receipts, project_id)
 
     now_iso = datetime.now(tz=timezone.utc).isoformat()
     counts = {"inserted": 0, "updated": 0, "skipped": 0}
 
     for did, rec in best.items():
-        raw_status = rec.get("status")
-        outcome = _normalize_status(raw_status)
+        outcome = _outcome(rec)
         report_path = rec.get("report_path") or None
         timestamp = rec.get("timestamp") or None
         terminal = str(rec.get("terminal") or "unknown")

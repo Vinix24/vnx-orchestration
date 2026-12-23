@@ -174,8 +174,8 @@ def test_backfill_uses_archive_summary(qi, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("status", ["complete", "ok"])
 def test_complete_and_ok_are_unknown_not_success(status):
-    # event_outcome_semantics treats these as success; here they stay unknown.
-    # Switching to the shared vocabulary must show up as a behaviour change.
+    # The dispatch_metadata column keeps its own reading; a ledger line is read
+    # through the shared vocabulary, where both literals are a success.
     assert rb._experiment_outcome(status) is None
     success, _ = rb._experiment_receipt_fallback({"status": status}, None, None)
-    assert success is None
+    assert success is True
