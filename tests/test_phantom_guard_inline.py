@@ -16,7 +16,7 @@ def _ctx(role="backend-developer", status="done", task_class=None, read_only=Non
          worktree_diff=None):
     return pg.PhantomDecisionContext(
         role=role, task_class=task_class, read_only=read_only,
-        status=status, worktree_diff=worktree_diff,
+        status=status, worktree_diff=worktree_diff, missing_report=None,
     )
 
 
@@ -47,7 +47,7 @@ def test_record_phantom_appends_corrective_failed_receipt(monkeypatch, tmp_path)
         dispatch_id="d1",
         context=pg.PhantomDecisionContext(
             role="backend-developer", task_class=None, read_only=None,
-            status="done", worktree_diff=None,
+            status="done", worktree_diff=None, missing_report=None,
         ),
         receipts_file=str(tmp_path / "r.ndjson"))
     assert v.is_phantom
@@ -104,7 +104,7 @@ def test_record_phantom_threads_task_class_and_read_only(monkeypatch, tmp_path):
         dispatch_id="d1",
         context=pg.PhantomDecisionContext(
             role="backend-developer", task_class="review", read_only=None,
-            status="done", worktree_diff="",
+            status="done", worktree_diff="", missing_report=None,
         ),
         token_usage=987,
         receipts_file=str(tmp_path / "r.ndjson"))

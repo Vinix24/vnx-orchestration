@@ -36,6 +36,7 @@ from dispatch_identity import _IDENTITY_UNRESOLVED  # single canonical sentinel 
 from envelope_types import EnvelopeSpec, _AdapterResult
 from envelope_prepare import _verify_role_application, _verify_skill_application
 from receipt_token_fields import receipt_token_fields
+from report_only import phantom_signal
 from skill_application import skill_receipt_fields
 from envelope_govern_support import (
     _archive_dispatch_events,
@@ -349,6 +350,7 @@ def _run_phantom_guard(
     adapter_result: _AdapterResult,
     phantom_diff: Optional[str],
     base_ref: str,
+    report_only: tuple = (None, None),
 ) -> None:
     """Run the inline phantom guard for this dispatch. Never fatal.
 
@@ -376,11 +378,8 @@ def _run_phantom_guard(
                 # was rejected despite the guard's own task_class exemption being
                 # correct all along.
                 task_class=spec.task_class,
-                # No provider-lane caller currently computes an explicit read_only
-                # signal — EnvelopeSpec carries no such field. Explicit None (not an
-                # omitted keyword) records that this lane looked and found nothing,
-                # not that it forgot to ask (see PhantomDecisionContext docstring).
-                read_only=None,
+                # From the spec's dispatch_paths alone (report_only.phantom_signal).
+                read_only=report_only[0], missing_report=report_only[1],
                 # OI-2519 (K-5b r2): the WORKER's own claim, never the downgraded
                 # ``_effective_status`` above — the guard asks whether a completion
                 # claim is backed by a deliverable, so a contract refusal must not
@@ -652,15 +651,13 @@ def _govern(
     # wrapper. See _adopt_stray_report for the search order and the fail-open.
     _report_relocated_from = _adopt_stray_report(spec)
 
-    # REPORT first — idempotent: worker-written file is preserved, not overwritten.
+    report_only = phantom_signal(spec.dispatch_id, spec.dispatch_paths, spec.data_dir)  # before the wrapper
     report_path = _emit_govern_report(
         spec, adapter_result, duration, emit_unified_report, start_time=start_time,
     )
 
     # OI-1017/OI-1048: binding body-contract validation on envelope lanes.
-    _contract_warnings, _effective_status = _check_report_contract(
-        spec, adapter_result, report_path, _report_relocated_from,
-    )
+    _contract_warnings, _effective_status = _check_report_contract(spec, adapter_result, report_path, _report_relocated_from)
 
     # RECEIPT second — with idempotent dedup. A failed emit records a
     # proof-chain gap (OI-1179) instead of raising: the end-of-dispatch event
@@ -765,7 +762,7 @@ def _govern(
         _clear_archived_event_stream(spec, _events_archive_ok)
 
     _log_govern_outcome(spec, adapter_result, _effective_status, report_path, receipt_path, _contract_warnings)
-    _run_phantom_guard(spec, adapter_result, phantom_diff, base_ref)
+    _run_phantom_guard(spec, adapter_result, phantom_diff, base_ref, report_only)
     return report_path, receipt_path
 
 

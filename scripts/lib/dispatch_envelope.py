@@ -126,6 +126,12 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _raw_paths(plan) -> tuple:
+    """The plan's dispatch_paths as ``path:access`` strings, the form ``EnvelopeSpec`` carries."""
+    from dispatch_spec import dispatch_paths_raw  # noqa: PLC0415
+    return tuple(dispatch_paths_raw(plan.dispatch_paths))
+
+
 def _collect_lane_report(dispatch_id, wt_path, data_dir) -> None:
     if data_dir is None:
         return
@@ -877,7 +883,7 @@ def run_envelope_plan(
         task_class=plan.task_class,
         tier_from=plan.tier_from,
         tier_to=plan.tier_to,
-        work_ref=plan.work_ref, requires_mcp=plan.requires_mcp, skill=plan.skill,
+        work_ref=plan.work_ref, requires_mcp=plan.requires_mcp, skill=plan.skill, dispatch_paths=_raw_paths(plan),
     )
 
     enriched_instruction = _prepare(spec)

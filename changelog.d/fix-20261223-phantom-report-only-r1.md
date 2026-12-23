@@ -1,0 +1,1 @@
+- A dispatch whose only writable path is its own report is no phantom when that report is valid, and `vnx objective resolve-finding --report-only` closes a block set on one (OI-3147, OI-3259).

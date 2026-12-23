@@ -325,6 +325,7 @@ class TestResearchDispatchIsNeverPhantom:
                 read_only=None,
                 status="success",
                 worktree_diff="",
+                missing_report=None,
             ),
             token_usage=28428,
             receipts_file=str(tmp_path / "r.ndjson"),

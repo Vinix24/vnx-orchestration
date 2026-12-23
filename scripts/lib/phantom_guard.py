@@ -134,6 +134,8 @@ class PhantomDecisionContext:
     read_only: Optional[bool]
     status: Optional[str]
     worktree_diff: Optional[str]
+    # Why a report-only dispatch has no deliverable (report_only.phantom_signal); it voids read_only.
+    missing_report: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,13 @@ class PhantomVerdict:
 
 def _ok(reason: str) -> PhantomVerdict:
     return PhantomVerdict(is_phantom=False, reason=reason)
+
+
+def _with_report(missing_report: Optional[str], verdict: PhantomVerdict) -> PhantomVerdict:
+    """Name the missing report in the reason of a phantom verdict."""
+    if not (verdict.is_phantom and missing_report):
+        return verdict
+    return PhantomVerdict(True, f"{verdict.reason} Report-only dispatch: {missing_report}.")
 
 
 def phantom_guard(
@@ -530,13 +539,13 @@ def record_phantom_if_any(
     the ppb #1039 gap: a blocking finding must surface on the track, not only the
     receipt. Degrades quietly on an unlinked dispatch; never fatal to the guard itself.
     """
-    verdict = guard_at_govern(
+    verdict = _with_report(context.missing_report, guard_at_govern(
         dispatch_id=dispatch_id, role=context.role, status=context.status,
         token_usage=token_usage,
         worktree_path=worktree_path, base_sha=base_sha, worktree_diff=context.worktree_diff,
-        task_class=context.task_class, read_only=context.read_only,
+        task_class=context.task_class, read_only=context.read_only and not context.missing_report,
         work_ref=work_ref, pr_id=pr_id, parent_dispatch=parent_dispatch, repo=repo,
-    )
+    ))
     if verdict.is_phantom and state_dir:
         try:
             from gate_findings_bridge import record_gate_finding  # noqa: PLC0415

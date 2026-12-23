@@ -1561,13 +1561,13 @@ def cmd_objective_remove_dependency(args: argparse.Namespace) -> int:
 
 
 def cmd_objective_resolve_finding(args: argparse.Namespace) -> int:
-    """Close a phantom_guard blocks row on merged-PR evidence (t0 or operator; audited)."""
+    """Close a phantom_guard blocks row on merged-PR or report-only evidence (t0 or operator; audited)."""
     import gate_findings_bridge
 
     try:
         result = gate_findings_bridge.resolve_phantom_finding(
             _resolve_state_dir(args.state_dir), track_id=args.track_id, project_id=args.project_id,
-            finding=args.finding, pr_number=args.pr, reason=args.reason,
+            finding=args.finding, pr_number=args.pr, report_only=args.report_only, reason=args.reason,
         )
     except gate_findings_bridge.FindingRefused as exc:
         line = " ".join(str(exc).split())
@@ -7128,15 +7128,17 @@ def _add_objective_remove_dependency_parser(
 def _add_objective_resolve_finding_parser(
     obj_sub: Any, common: Callable[[Any], None],
 ) -> None:
-    """`objective resolve-finding`: clear a phantom_guard block on a merged PR."""
+    """`objective resolve-finding`: clear a phantom_guard block on a merged PR or a delivered report."""
     p = obj_sub.add_parser(
         "resolve-finding",
-        help="close a gate:phantom_guard:<dispatch-id> block, on a merged PR of the same track (audited)",
+        help="close a gate:phantom_guard:<dispatch-id> block, on a merged PR or a report-only run (audited)",
     )
     common(p)
     p.add_argument("track_id")
     p.add_argument("--finding", required=True, help="gate:phantom_guard:<dispatch-id>")
-    p.add_argument("--pr", required=True, type=int, help="number of the merged PR that delivered the work")
+    proof = p.add_mutually_exclusive_group(required=True)
+    proof.add_argument("--pr", type=int, help="number of the merged PR that delivered the work")
+    proof.add_argument("--report-only", action="store_true", help="the dispatch could only write its report")
     p.add_argument("--reason", default="", help="REQUIRED, non-empty: why the finding is closed")
     p.set_defaults(func=cmd_objective_resolve_finding)
 
