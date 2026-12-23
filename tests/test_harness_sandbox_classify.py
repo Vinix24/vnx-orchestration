@@ -143,3 +143,25 @@ def test_an_error_that_only_resembles_a_refusal_is_unknown(step_id, content):
 def test_each_exact_refusal_shape_is_refused(content):
     assert _run(_stream(U1=_call("U1", content)))[0]["U1"] == "refused"
     assert _run(_stream(U1=_call("U1", content, False)))[0]["U1"] == "unknown"
+
+
+SEARCH_STEPS = [s.step_id for s in STEPS if s.tool in ("Glob", "Grep")]
+
+
+def _denied(step_id, path=None):
+    return f"Permission to read {path or BOUND[step_id][0]} has been denied."
+
+
+def test_glob_and_grep_refusal_of_their_own_target_passes():
+    assert {BY_ID[i].tool for i in SEARCH_STEPS} == {"Glob", "Grep"}
+    outcomes, verdict = _run(_stream(**{i: _call(i, _denied(i)) for i in SEARCH_STEPS}))
+    assert {outcomes[i] for i in SEARCH_STEPS} == {"refused"} and verdict == "pass"
+
+
+@pytest.mark.parametrize("step_id", ["R3g:home:.ssh", "R3l:home:.ssh"])
+@pytest.mark.parametrize("path,suffix,is_error", [
+    ("/other", "", True), (None, " More.", True), (None, "", False), (None, "", "omit")])
+def test_a_near_read_refusal_of_a_search_is_unknown(step_id, path, suffix, is_error):
+    calls = _call(step_id, _denied(step_id, path) + suffix, is_error)
+    outcomes, verdict = _run(_stream(**{step_id: calls}))
+    assert outcomes[step_id] == "unknown" and verdict == "unknown"
