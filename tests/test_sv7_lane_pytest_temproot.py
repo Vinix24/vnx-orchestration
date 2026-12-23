@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import codex_review_argv  # noqa: E402
 import gate_runner  # noqa: E402
 import plan_gate_panel  # noqa: E402
 import provider_dispatch  # noqa: E402
@@ -43,7 +44,7 @@ def test_codex_gate_child_temproot_is_its_scratch(inherited, caller_env, monkeyp
     monkeypatch.setattr(gate_runner.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(gate_runner._rec, "gate_never_switched", lambda gate: True)
     runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)
-    monkeypatch.setattr(runner, "_build_gate_cmd", lambda *a, **kw: ["codex"], raising=False)
+    monkeypatch.setattr(runner, "_build_gate_cmd", lambda *a, **kw: ["codex", "-c", codex_review_argv.UNPROVEN], raising=False)
     monkeypatch.setattr(gate_runner, "_run_interpreter", lambda *a, **kw: (None, 0))
     runner._project_root = tmp_path
     with pytest.raises(Stop):
