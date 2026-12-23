@@ -1,0 +1,1 @@
+- fix(worktrees): the files a builder leaves beside its report in `.vnx/report` or `.vnx/pr` are archived under `salvage/lane-files/` before the lane removes the worktree; when that fails the worktree is kept (OI-3507).
