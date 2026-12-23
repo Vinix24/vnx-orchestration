@@ -135,7 +135,7 @@
           "note": "",
           "reason": "fail-closed: the PR's base branch is not known ('' given); no base is assumed; the caller's --risk-class medium does not lower it",
           "risk_class": "high",
-          "rule_version": "71754c023adb457d",
+          "rule_version": "04d6b5f152dbed65",
           "source": "derived"
         },
         "review_seats": {

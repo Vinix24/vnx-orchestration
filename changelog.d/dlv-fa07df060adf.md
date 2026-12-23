@@ -1,0 +1,1 @@
+- feat(review): the security paths in `smart_router` now cover the prompt building of the review gates, the delta review fence, the sandbox probe files without `sandbox` in their name, and the inbox intake, so a PR there is high risk, keeps the second seat and has the 300-line limit.
