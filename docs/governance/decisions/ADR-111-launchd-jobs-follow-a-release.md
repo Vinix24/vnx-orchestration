@@ -46,7 +46,7 @@ A missing, unknown or repeated key makes the file malformed, and so does an empt
 
 **The declared home.** Under the stub the `VNX_HOME` of the plist does not count. The declared home is the tree of the launcher itself, and pins resolve under `$VNX_STORE/versions`.
 
-**The variables between stub and launcher.** The stub sets `VNX_STORE`, `VNX_VIA_STUB` and the three canary values itself and ignores inherited values; only `VNX_LAUNCHER_EXPLAIN` is taken from the environment. The launcher clears all six before the job script starts, so a job that starts another launcher does not inherit them.
+**The variables between stub and launcher.** The stub sets `VNX_STORE`, `VNX_VIA_STUB` and the three canary values itself and ignores inherited values; only `VNX_LAUNCHER_EXPLAIN` is taken from the environment. The launcher clears all eight, these six and `VNX_ENGINE_MODE` and `VNX_ENGINE_PATH`, before the job script starts, so a job that starts another launcher does not inherit them.
 
 **Installing and changing it.** `install-central.sh` writes the stub only when it does not exist. A stub with other bytes makes it refuse and name the procedure: a changed stub gets a new file name (`vnx_pinned_launcher-2.sh`) and reaches the jobs through a migration round in the canary order of decision 9. A stub change also reaches one job first.
 
@@ -142,12 +142,14 @@ The group is fixed: the 14 plists with a version path, measured on 17 November a
 | `gate-obligation-runner.mission-control` | `v1.9.1` | launcher |
 | `gate-obligation-runner.vnx-dev` | `v1.9.1` | launcher (deliberately disabled) |
 | `ledger-health.mission-control` | `v1.9.1` | launcher |
-| `ledger-health.pacompany-engine` | `v1.7.1` | direct |
+| `ledger-health.<private project>` | `v1.7.1` | direct |
 | `ledger-health.sales-copilot` | `v1.9.1` | launcher |
 | `ledger-health.seocrawler-v2` | `v1.9.1` | launcher |
 | `ledger-health.vnx-dev` | `v1.9.1` | launcher |
 | `receipt-processor.vnx-dev` | `v1.9.1` | launcher |
 | `subsystem-probe` | `v1.9.1` | direct |
+
+The full label of the `<private project>` row stands in the operator's plan, and L6a measures the group again anyway.
 
 L6a measures again and names each difference from these 14. The round migrates this group plus the labels operating adds explicitly. The three `.sh` templates of decision 8 are not in the round: they move at their next install. A deliberately disabled label gets the new plist and no `bootstrap`. Its outcome is `disabled_kept`, with `print-disabled` and the record as evidence; that counts as done and does not stop the round.
 
