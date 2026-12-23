@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -160,16 +161,34 @@ def test_project_source_error_is_unreadable(tmp_path, monkeypatch, capsys, sourc
 
 
 def test_report_lists_all_six_lanes(tmp_path, monkeypatch):
-    state, root = build(tmp_path, monkeypatch, table=dict(phm._TABLE))
+    # The fallback role makes worker_permissions warn, so an empty stderr is a proof.
+    state, root = build(tmp_path, monkeypatch, table=dict(phm._TABLE), fallback=True)
     proc = subprocess.run([sys.executable, str(SCRIPT), "--json", "--state-dir", str(state),
                            "--project-root", str(root), "--project-id", "vnx-dev"],
                           capture_output=True, text=True, env={**os.environ, ENV_FLAG: ""})
     assert proc.returncode in (0, 1), proc.stdout + proc.stderr  # a report exists: 0 allowed, 1 blocked, never 2
+    assert proc.stderr == ""  # as a program it prints no worker_permissions warning
     report = json.loads(proc.stdout)
     assert proc.returncode == 1  # this store has no operator decision, so the flip is blocked
     assert [r["lane"] for r in report["lanes"]] == list(phm.LANES) and len(report["lanes"]) == 6
     assert set(report["lanes"][0]["capabilities"]) == set(phm.DIMENSIONS)
     assert report["verdict"] == "blocked" and report["flip_ready"] is False
+
+
+@pytest.mark.parametrize("projects", [False, True])
+def test_main_leaves_the_worker_permissions_level_alone(tmp_path, monkeypatch, capsys, projects):
+    state, root = build(tmp_path, monkeypatch)
+    registry = tmp_path / "projects.json"
+    registry.write_text(json.dumps({"projects": []}))
+    extra = ["--projects", "--registry", str(registry)] if projects else []
+    logger = logging.getLogger("worker_permissions")
+    before = logger.level
+    logger.setLevel(logging.DEBUG)  # a value main() never sets, so an earlier leak cannot hide this one
+    try:
+        _ppr().main(["--state-dir", str(state), "--project-root", str(root), "--project-id", "vnx-dev", *extra])
+        assert logger.level == logging.DEBUG
+    finally:
+        logger.setLevel(before)
 
 
 def test_empty_store_exits_2_as_a_subprocess(tmp_path):
