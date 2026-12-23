@@ -678,8 +678,7 @@ def _pre_spawn_failure(
 
 
 def _prompt_receiver(lane: str, model: str) -> str:
-    """The provider that really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``.
-    No lane here overlays that variable, so the child receives the scrubbed process env's value."""
+    """Who really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``, which no lane overlays."""
     if lane != "claude-subprocess":
         return lane
     import provider_switch  # noqa: PLC0415

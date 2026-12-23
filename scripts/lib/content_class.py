@@ -693,8 +693,7 @@ def exception_applies(origin: Origin, provider: str, boundary: Boundary) -> bool
 
 
 def content_paths(dispatch_paths: Iterable) -> Iterator[Path]:
-    """The project root and each dispatch path below it (typed, or raw ``path:access``).
-    Lazy: Claude resolves nothing; for an outside provider a failure raises inside ``personal_refusal``, which refuses."""
+    """The project root and each dispatch path below it, lazily: for an outside provider a failure here refuses."""
     from dispatch_worktree_isolation import resolve_consumer_project_root
     from worker_permissions import _parse_dispatch_path_entry
     yield (root := resolve_consumer_project_root())
@@ -703,8 +702,7 @@ def content_paths(dispatch_paths: Iterable) -> Iterator[Path]:
 
 
 def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Boundary) -> Optional[str]:
-    """Where personal content was found, why that cannot be decided, or None. ``classify_path`` also logs directories,
-    so paths meet the roots directly. Keep both text passes: only the folded one finds a half-composed letter or a sharp s."""
+    """Where personal content is, or why undecidable, or None. Not ``classify_path`` (logs dirs). Keep both text passes."""
     global _unconfigured_notice_given
     paths = list(paths)  # first: paths that cannot be read refuse, also without a boundary file
     if not isinstance(text, str):
@@ -728,8 +726,7 @@ def _personal_source(text: object, paths: Iterable[os.PathLike], boundary: Bound
 
 def personal_refusal(provider: str, *, text: Optional[str], paths: Iterable[os.PathLike] = (),
                      boundary: Optional[Boundary] = None, project_id: Optional[str] = None) -> Optional[str]:
-    """Why ``provider`` may not get this content, or None when it may. Never raises: for an outside provider an exception
-    or an unreadable text (None) refuses. The reason is masked and holds no matched text, path or exception message."""
+    """Why an outside ``provider`` may not get this content (masked, no matched text), or None. Never raises: fails closed."""
     if isinstance(provider, str) and provider in PERSONAL_PROVIDERS:
         return None
     try:
