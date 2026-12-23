@@ -672,11 +672,14 @@ def test_the_switch_off_writes_nothing_and_an_old_sweep_blocks_only_the_first_wr
     assert am.status(world.box, now=NOW)["errors"] == []
 
 
-@pytest.mark.parametrize("module", ["agent_message_roles", "agent_message_policy", "agent_message_read_policy",
-                                    "agent_message_bell", "agent_message_sweep"])
+CONTRACT_MODULES = ("agent_message_roles", "agent_message_policy", "agent_message_read_policy",
+                    "agent_message_bell", "agent_message_sweep")
+MERGED = [m for m in CONTRACT_MODULES if (LIB / f"{m}.py").exists()]  # of this checkout, not of another one on the path
+assert "agent_message_read_policy" in MERGED, f"it is on main, so {LIB} is the wrong directory"
+
+
+@pytest.mark.parametrize("module", MERGED)
 def test_the_real_module_has_the_functions_of_the_contract(module):
-    if not (LIB / f"{module}.py").exists():  # of this checkout, not of another one on the path
-        pytest.skip(f"{module} is not merged yet")
     names = {"agent_message_roles": ("load_roles", "role_for", "current_session", "current_listener", "listen", "release"),
              "agent_message_policy": ("effective_class", "check_send"), "agent_message_sweep": ("sweep", "runner_is_fresh"),
              "agent_message_read_policy": ("check_read", "scan_secret"), "agent_message_bell": ("ring",)}[module]
