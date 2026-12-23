@@ -1387,12 +1387,23 @@ def _git_show_bytes(project_root: Path, revision: str, path: str) -> bytes:
     return result.stdout
 
 
+def _permission_yaml_at(project_root: Path, merge_base: str) -> bool:
+    """False only when git lists the merge base without the file; anything unproven raises OSError."""
+    listed = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", "--name-only", merge_base, ".vnx"],
+        cwd=str(project_root), capture_output=True, timeout=30)
+    names = listed.stdout.split(b"\0")
+    if listed.returncode != 0 or b".vnx" in names:  # .vnx itself: a symlink or submodule, contents unknown
+        raise OSError(f"git ls-tree {merge_base} .vnx proves nothing: {listed.stderr.decode(errors='replace').strip()}")
+    return _PERMISSION_SOURCE_YAML.encode() in names
+
+
 def _materialize_policy_sources(
     project_root: Path, merge_base: str, role: str, dest: Path
 ) -> Path:
     """Write the role sources as they are at *merge_base* into *dest*; returns the agents dir.
 
-    The permissions YAML is evidence (a missing one raises OSError). The agents register is
+    The permissions YAML is evidence (left out only when git proves it absent). The agents register is
     reproduced as ``agents/<name>/CLAUDE.md`` markers plus the role's ``config.yaml``. A merge
     base without an ``agents/`` tree still gets a real, empty ``dest/agents``: returning None
     would let ``resolve_worker_profile`` discover a registry in the working tree or the
@@ -1401,7 +1412,8 @@ def _materialize_policy_sources(
     """
     yaml_path = dest / _PERMISSION_SOURCE_YAML
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
-    yaml_path.write_bytes(_git_show_bytes(project_root, merge_base, _PERMISSION_SOURCE_YAML))
+    if _permission_yaml_at(project_root, merge_base):
+        yaml_path.write_bytes(_git_show_bytes(project_root, merge_base, _PERMISSION_SOURCE_YAML))
     tree = subprocess.run(
         ["git", "ls-tree", "-r", "--name-only", merge_base, "agents"],
         cwd=str(project_root), capture_output=True, text=True, timeout=30,
@@ -1427,13 +1439,18 @@ def _policy_at_merge_base(
 ) -> "tuple[str, bool]":
     """``(policy_digest, is_fallback)`` composed from the role sources at *merge_base*."""
     import tempfile
+    import worker_permissions as wp
 
     with tempfile.TemporaryDirectory(prefix="vnx-permission-sources-") as tmp:
         dest = Path(tmp)
         agents_dir = _materialize_policy_sources(project_root, merge_base, role, dest)
-        profile = resolve_worker_profile(
-            role, yaml_path=dest / _PERMISSION_SOURCE_YAML, agents_dir=agents_dir
-        )
+        source = dest / _PERMISSION_SOURCE_YAML
+        if not source.is_file():  # none at the merge base: the build used the shipped file and register
+            source = wp.BASELINE_YAML
+            agents_dir = agents_dir if any(agents_dir.iterdir()) else source.parents[1] / "agents"
+        checkout, project = wp.project_checkout(project_root)
+        profile = resolve_worker_profile(role, yaml_path=source, agents_dir=agents_dir,
+                                         project=project, project_root=checkout)
     digest = profile.policy_digest
     if not digest:
         raise ValueError("composed profile carries no policy digest")

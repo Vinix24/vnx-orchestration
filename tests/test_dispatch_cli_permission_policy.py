@@ -57,6 +57,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for role in (_ROLE, "empty-profile-role"):
         (root / "agents" / role).mkdir(parents=True)
         (root / "agents" / role / "CLAUDE.md").write_text("# role\n", encoding="utf-8")
+    monkeypatch.setattr("worker_permissions.BASELINE_YAML", root / ".vnx" / "worker_permissions.yaml")
     monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
     monkeypatch.setenv("VNX_PROJECT_ROOT", str(root))
     monkeypatch.delenv("PROJECT_ROOT", raising=False)

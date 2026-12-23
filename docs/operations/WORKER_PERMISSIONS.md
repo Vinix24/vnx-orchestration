@@ -132,6 +132,10 @@ A project's `.vnx/worker_permissions.yaml` **replaces** the shipped file at run 
 
 Outcomes: `clean` (basis `no_project_file`, `fabric_source` or `compared`); `widened`, one row per role, key and value: extra allow or MCP entry, missing deny, write scope leaving the project root (against the shipped fallback list, any other list counts per leaving entry) (value `""`: empty scope, so no restriction); `unreadable`, the file, the registry or the baseline cannot be read or has the wrong shape (a baseline without any role included); `not_scanned`, the registered path cannot be entered or the registry row is unusable. The total is `clean` only when every project is. Exit 0 `clean`, 1 `widened` or `not_scanned`, 2 `unreadable`.
 
+### A project widening needs an operator exception
+
+Such a widening has no effect (`worker_permissions._drop_widenings`): the extra entry is left out, a missing deny is put back, an emptied write scope becomes the shipped one, and one WARNING names project, role, key and value. The CLI flags and the policy digest both use the result. A project file can still drop a tool, add a deny and name any write path inside its own root. A widening counts only with its exact row in `~/.vnx/permission_exceptions.json`. Only the operator writes that file; no tool adds a row, and a reason inside the project file gives no right. `project` is the first line of the project's `.vnx-project-id`; every field is a non-empty string, only `value` may be `""` (an empty write scope): `{"version": 1, "exceptions": [{"project": "proj-a", "role": "backend-developer", "key": "allowed_tools", "value": "WebFetch", "decision": "B-20261222-0a1b2c3d"}]}`. No file means no exceptions. A file that cannot be used refuses every widened role with `permission-exceptions-unreadable` and leaves the other roles alone. The merge door reads the file at the moment of the merge, and composes from the shipped file when the project has none at the merge base.
+
 ## OI-1196 — `dispatch_paths` narrows `file_write_scope`, per dispatch
 
 **This mechanism's wiring is currently dead.** It was built for the tmux-spawn
