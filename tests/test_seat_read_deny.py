@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +15,7 @@ from provider_spawns import harness_config_dir
 
 FILES = {"proj-a": ["conf/secret.yaml", "private"], "proj-b": ["other.yaml"]}
 GONE = ["gone", "new/dir/file"]
+DATA = "/System/Volumes/Data"
 # ``codex sandbox``: the real check, with this mode on each path it gets that has a deny row
 CHECK = """import subprocess
 args, rows = sys.argv[sys.argv.index("--") + 1:], " ".join(sys.argv)
@@ -22,8 +25,14 @@ MALFORMED = [None, [], "x", {"proj-a": "x"}, {"proj-a": None}, {"proj-a": [1]}, 
     {"proj-b": ["ok", bad]} for bad in ("", " ", ".", "/abs", "~/x", "a/../b", "a\0b", "\ud800"))]
 
 
+def platform(monkeypatch, name):
+    """The platform ``claude_sandbox`` sees, whatever machine runs the test."""
+    monkeypatch.setattr(claude_sandbox, "sys", SimpleNamespace(platform=name))
+
+
 @pytest.fixture
 def seat(world, seat_home, monkeypatch):  # noqa: F811
+    platform(monkeypatch, "linux")  # one spelling per path; the tests of the second one ask for darwin
     monkeypatch.setenv("VNX_PROJECT_ID", "proj-a")
     subprocess.run(["/bin/sh", "-c", "mkdir conf private && echo x > conf/secret.yaml"], cwd=world / "out", check=True)
     return world
@@ -96,6 +105,48 @@ def test_the_digest_holds_the_two_anchors_and_no_value(seat, monkeypatch):
         digests.append(harness_config_dir.boundary_digest())
     assert digests[0] == digests[1]
     assert {"restricted_roots", "project_files"} <= {a["anchor"] for a in claude_sandbox.deny_rule_anchors()}
+
+
+def test_every_denied_path_is_denied_in_both_spellings_on_macos_only(seat, monkeypatch):
+    bound(seat, client_roots=[], review_read_deny=FILES)
+    one = claude_sandbox.seat_deny_rules(seat / "out", None)
+    kinds = (Path.home() / ".ssh", seat / "Personal", seat / "out/private")  # credential, restricted root, project file
+    plain = {f"{t}(/{p}{s})" for p in kinds for t in ("Read", "Grep", "Glob") for s in ("", "/**")}
+    assert plain <= set(one) and not any(DATA in rule for rule in one)
+    platform(monkeypatch, "darwin")
+    both = claude_sandbox.seat_deny_rules(seat / "out", None)
+    assert {rule.replace("(/", f"(/{DATA}", 1) for rule in plain} <= set(both)
+    assert set(both) == {*one, *(rule.replace("(/", f"(/{DATA}", 1) for rule in one)} and len(both) == 2 * len(one)
+    for lane in ("deepseek", "glm"):
+        assert set(both) <= set(_flag_entries(_seat(lane, seat / "out")[1], "--disallowedTools"))
+
+
+def test_a_root_written_in_the_second_spelling_is_denied_in_the_short_one_too(seat, monkeypatch):
+    platform(monkeypatch, "darwin")
+    bound(seat, client_roots=[], personal_roots=[f"{DATA}{seat}/Personal"])
+    rules = claude_sandbox.seat_deny_rules(seat / "out", None)
+    assert {f"{t}(/{p}{seat}/Personal/**)" for p in ("", DATA) for t in ("Read", "Grep", "Glob")} <= set(rules)
+    assert not any(rule.count(DATA) > 1 for rule in rules)
+
+
+@pytest.mark.parametrize("path, spellings", [
+    ("/a/b", ["/a/b", f"{DATA}/a/b"]), (f"{DATA}/a", [f"{DATA}/a", "/a"]), (f"{DATA}2/a", [f"{DATA}2/a", f"{DATA}{DATA}2/a"]),
+    ("/system/volumes/data/a", ["/system/volumes/data/a", "/a", f"{DATA}/a"]), (DATA, [DATA, "/"]), ("/", ["/", DATA]),
+    ("relative", ["relative"])])
+def test_the_spellings_of_one_path(monkeypatch, path, spellings):
+    platform(monkeypatch, "darwin")
+    assert claude_sandbox.path_spellings(path) == spellings
+    platform(monkeypatch, "linux")
+    assert claude_sandbox.path_spellings(path) == [path]
+
+
+def test_a_proof_without_the_second_spelling_is_not_a_proof_of_these_rules(seat, monkeypatch):
+    before = harness_config_dir.seat_boundary_template()
+    digest = harness_config_dir.boundary_digest()
+    platform(monkeypatch, "darwin")
+    now = harness_config_dir.seat_boundary_template()
+    assert harness_config_dir.boundary_digest() != digest
+    assert now["deny_rules"]["paths"].pop() == {"anchor": "second_spelling", "rel": ""} and now == before
 
 
 @pytest.mark.parametrize("names, roots, enforced", [
