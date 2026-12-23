@@ -244,6 +244,27 @@ Every `review_gate_result` receipt carries the commit its verdict is about under
 
 The field gives the receipt's idempotency key its commit dimension (`append_receipt_internals/idempotency.py` `IDEMPOTENCY_FIELDS`): the same PR passing on commit A and on commit B is two receipts with two keys, never one.
 
+## Identity, stream and epoch fields (ADR-119): decided, not yet written
+
+**No writer stamps these fields yet.** ADR-119 fixes their names and values; V-3 to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
+
+| Field | On | Value | When not known |
+|---|---|---|---|
+| `track_id` | start, end, `report_ingested`, gate request, gate result, `pr_merged` | horizon track id | `no-track:none-given`, `no-track:not-recorded`, `no-track:no-dispatch`, `no-track:lookup-failed` |
+| `parent_dispatch`, `role` | the same six | from the start line of the dispatch | `unknown`; `parent_dispatch` is `none` when the spec names none |
+| `provider`, `model`, `model_raw` | all but `pr_merged` | `model` is the registry id, `model_raw` the name before normalisation | `unknown` |
+| `model_unresolved` | as `model` | `true` when the registry does not know the name | absent |
+| `model_source` | end | `reported` or `planned` | - |
+| `pushed` | end | `true` or `false` | the text `unknown` |
+| `requested_by`, `requested_by_account` | start | session id of the T0; slot `vnx` or `sm` | `unknown` |
+| `requested_target` | start | what `requested_by` holds today | - |
+| `writer_sha` | also on gate and merge lines | commit of the writing code | `unknown` there |
+| `commit_sha` | also top-level on `review_gate_request` | the head to review | omitted |
+| `events_count`, `events_sha256` | end | N lines, and the SHA-256 of the first N lines as raw bytes | `events_unavailable: <reason>` instead of both |
+| `prev_epoch`, `prev_epoch_lines`, `prev_epoch_tail_hash`, `prev_epoch_sha256` | `chain_epoch_start` marker | the closed epoch before it | - |
+
+`dispatch_id` is never written as `unknown`: it is part of the outcome identity, so it stays omitted. The lane letter `track` disappears once its readers have `track_id`. A line with an incomplete block is counted, never refused.
+
 ## `provenance.diff_summary.paths` — the doc-only invariant's evidence
 
 `provenance.diff_summary` gains one subkey: `paths: string[]`, the full list of changed files (staged + unstaged + untracked, parsed from `git status --porcelain` — `scripts/lib/append_receipt_internals/git_provenance.py::_parse_porcelain_paths`). This is what `compute_verdict`'s doc-only invariant (§3.1.1 above) checks. It exists specifically so a doc-only dispatch with `verification.method: "n/a"` can mechanically prove every changed path is under `docs/**/*.md` before accepting — a code change claiming "n/a" test evidence is exactly the accept-without-evidence gap this closes.
