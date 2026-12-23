@@ -8,6 +8,9 @@ import subprocess
 import time
 from typing import Optional
 
+from codex_review_argv import codex_review_argv_prefix, require_read_deny
+from review_read_deny import ReadDenyUnavailable
+
 from .base import ClassifierProvider, ClassifierResult, parse_json_block
 
 _DEFAULT_TIMEOUT = 120
@@ -41,9 +44,10 @@ class CodexProvider(ClassifierProvider):
         return shutil.which("codex") is not None
 
     def classify(self, prompt: str, _max_tokens: int = 1500) -> ClassifierResult:
-        cmd = ["codex", "exec", "--json"]
         start = time.monotonic()
         try:
+            cmd = codex_review_argv_prefix(cwd=None)
+            require_read_deny(cmd, None)
             proc = subprocess.run(
                 cmd,
                 input=prompt,
@@ -51,6 +55,8 @@ class CodexProvider(ClassifierProvider):
                 text=True,
                 timeout=self.timeout_seconds,
             )
+        except ReadDenyUnavailable as exc:
+            return ClassifierResult("", None, 0.0, int((time.monotonic() - start) * 1000), self.name, error=str(exc))
         except FileNotFoundError as exc:
             return ClassifierResult(
                 raw_response="",

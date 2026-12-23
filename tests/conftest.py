@@ -1246,8 +1246,14 @@ def approve_learning_persist(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture(autouse=True)
-def _codex_review_scratch_in_tmp(tmp_path_factory, monkeypatch):  # ADR-104: not in the real home
+def _codex_review_scratch_in_tmp(request, tmp_path_factory, monkeypatch):  # ADR-104: not in the real home
     parent = tmp_path_factory.mktemp("review-scratch")
+    if request.path.name != "test_env_reads_n1a_constants.py":  # that file asserts the real default path
+        import content_class  # the machine's own boundary file reads as absent; a test's own HOME still counts
+        real = content_class.default_boundary_path
+        machine = real()
+        monkeypatch.setattr(content_class, "default_boundary_path",
+                            lambda: parent / "no-boundary.json" if real() == machine else real())
     for name in ("codex_review_argv", "gate_runner"):
         module = sys.modules.get(name)
         if module is not None and hasattr(module, "default_scratch_parent"):
