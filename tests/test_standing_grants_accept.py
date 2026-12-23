@@ -164,7 +164,8 @@ def test_nothing_in_the_reason_stops_a_revocation_or_leaks(tmp_path, monkeypatch
     monkeypatch.setattr(sg.secret_patterns, "mask", mask)
     grant, _ = revoke(tmp_path, gid, reason=reason)
     assert grant.reason and grant.reason != reason and sg.is_revoked(tmp_path, PID, gid)
-    assert not any(json.dumps(reason).strip('"').encode() in one.read_bytes() for one in tmp_path.iterdir() if reason)
+    files = [one for one in tmp_path.iterdir() if one.is_file()]
+    assert not any(json.dumps(reason).strip('"').encode() in one.read_bytes() for one in files if reason)
 
 
 @pytest.mark.parametrize("first, second", [
