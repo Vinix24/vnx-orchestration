@@ -134,3 +134,4 @@ class _AdapterResult:
     # (OI-1179 forbids that). Remains None until GOVERN has run; a worker
     # success whose report failed the body contract reads "contract_invalid".
     governed_status: Optional[str] = None
+    cancelled: Optional[dict] = None  # ADR-112: the cancel request the lane stopped the builder on

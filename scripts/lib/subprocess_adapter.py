@@ -285,6 +285,43 @@ def _refused_delivery(terminal_id: str, dispatch_id: str, failure_reason: str) -
 _EOF_REAP_TIMEOUT_SECONDS = 5.0
 
 
+CANCEL_POLL_SECONDS = 10.0  # ADR-112 decision 5: a cancel request is asked for at most this often
+
+
+class _CancelPoll:
+    """The waits of one read, cut into intervals to ask for a cancel; ``request`` is the one it stopped on."""
+
+    def __init__(self, adapter: "SubprocessAdapter", terminal_id: str, ask: Callable) -> None:
+        self._adapter, self._terminal_id, self._ask = adapter, terminal_id, ask
+        self._due, self._warned, self.request = 0.0, False, None
+        adapter.cancelled.pop(terminal_id, None)
+
+    def _asked(self) -> Optional[Dict[str, Any]]:
+        if time.monotonic() < self._due: return None
+        self._due = time.monotonic() + CANCEL_POLL_SECONDS
+        try:
+            return self._ask()
+        except Exception as exc:  # a request that cannot be trusted is no cancel: the builder keeps running
+            if not self._warned:
+                logger.warning("read_events_with_timeout: cancel request ignored: %s", exc)
+            self._warned = True
+
+    def wait(self, process: Any, seconds: float) -> bool:
+        """True with output to read; False when *seconds* passed since the call, or at once after a cancel."""
+        end = time.monotonic() + seconds
+        while True:
+            request = self._asked()
+            # A builder that already exited keeps its own outcome: its last output is read first.
+            if request and (process.poll() is None or not select.select([process.stdout], [], [], 0)[0]):
+                self.request = self._adapter.cancelled[self._terminal_id] = request
+                self._adapter.stop(self._terminal_id)  # its own flag, never the timeout flag
+                return False
+            left = max(0.0, end - time.monotonic())
+            step = min(left, max(0.0, self._due - time.monotonic()))
+            if select.select([process.stdout], [], [], step)[0]: return True
+            if step >= left: return False
+
+
 def _reap_at_eof(process: "subprocess.Popen") -> Optional[int]:
     """The worker's returncode once its stdout reached EOF, None if it keeps running."""
     rc = process.poll()
@@ -393,6 +430,7 @@ class SubprocessAdapter:
         # OI-2066: terminal_id -> total deadline (seconds) for a read that the
         # TOTAL deadline stopped; a chunk (stall) timeout alone never lands here
         self._deadline_exceeded: Dict[str, float] = {}
+        self.cancelled: Dict[str, Dict[str, Any]] = {}  # ADR-112: the request that stopped the read
         # terminal_id -> final returncode captured by stop() or EOF (OI-1120)
         self._returncode_cache: Dict[str, int] = {}
         # terminal_id -> Path of the stderr logfile for the current dispatch
@@ -890,10 +928,8 @@ class SubprocessAdapter:
             self._returncode_cache[terminal_id] = rc
 
     def read_events_with_timeout(
-        self,
-        terminal_id: str,
-        chunk_timeout: float = 300.0,
-        total_deadline: float = 900.0,
+        self, terminal_id: str, chunk_timeout: float = 300.0, total_deadline: float = 900.0,
+        cancel_request: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,
     ) -> Iterator[StreamEvent]:
         """Like read_events() but with timeout protection.
 
@@ -902,7 +938,7 @@ class SubprocessAdapter:
         total_deadline: max total seconds for the entire read.
             Default 900s. Override with VNX_TOTAL_DEADLINE env var.
 
-        On timeout, the subprocess is killed via stop() and iteration ends.
+        On timeout, or once *cancel_request* answers a request (ADR-112), the subprocess is killed via stop() and iteration ends.
         """
         try:
             chunk_timeout = float(os.environ["VNX_CHUNK_TIMEOUT"])
@@ -926,6 +962,7 @@ class SubprocessAdapter:
 
         start_time = time.time()
         fd = process.stdout.fileno()
+        poll = _CancelPoll(self, terminal_id, cancel_request) if cancel_request else None
         line_buffer = b""  # accumulate bytes until a full line is available (OI-1123)
 
         while True:
@@ -937,7 +974,8 @@ class SubprocessAdapter:
                 break
 
             remaining = min(chunk_timeout, total_deadline - elapsed)
-            ready, _, _ = select.select([fd], [], [], remaining)
+            ready = poll.wait(process, remaining) if poll else select.select([fd], [], [], remaining)[0]
+            if poll and poll.request: break
 
             if not ready:
                 # OI-2066: a wait the deadline cut short ended AT the deadline.

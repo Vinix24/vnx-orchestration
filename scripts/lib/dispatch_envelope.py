@@ -94,9 +94,11 @@ from paid_lane_budget import (  # noqa: E402
     PaidLaneBudgetExceededError,
     enforce_daily_budget,
 )
+from dispatch_cancel import read_request, settle  # noqa: E402
 # ADR-045 K-5: the one end line per lane exit, published BEFORE the occupancy
 # flock is released (remove_dispatch_worktree below).
 from dispatch_exit import (  # noqa: E402
+    REASON_CANCELLED,
     REASON_GOVERN_ERROR,
     REASON_PRE_SPAWN_ERROR,
     finalize_exit,
@@ -752,11 +754,14 @@ class _LaneExit:
     """
 
     def __init__(self, handover, *, state_dir, wt_path, dispatch_id, project_root,
-                 terminal_id, spawn_marks=None):
+                 terminal_id, spawn_marks=None, cancel=False):
         self.handover, self.state_dir, self.wt_path = handover, state_dir, wt_path
         self.dispatch_id, self.project_root, self.terminal_id = (
             dispatch_id, project_root, terminal_id)
         self.spawn_marks: Dict[str, str] = {} if spawn_marks is None else spawn_marks
+        self.cancel_key = (state_dir, handover.project_id, handover.dispatch_id, handover.attempt) if (
+            cancel and getattr(handover, "is_v3", False)) else None  # ADR-112: the builder's call, and a nameable attempt
+        self.cancel_args = {"cancel_request": lambda: read_request(*self.cancel_key)} if self.cancel_key else {}
         self.result: "Optional[_AdapterResult]" = None
         self.status, self.reason, self._closed = None, None, False
         # OI-2519: the status the END LINE carries. Equal to ``status`` except
@@ -770,6 +775,8 @@ class _LaneExit:
     def govern(self, spec, result, start, end, *, phantom_diff=None, integrity=None,
                base_ref=None) -> "EnvelopeResult":
         self.result = result
+        if getattr(result, "cancelled", None):
+            self.reason = REASON_CANCELLED
         try:
             report_path, receipt_path = _govern(
                 spec, result, start, end, phantom_diff=phantom_diff,
@@ -812,6 +819,8 @@ class _LaneExit:
                 status=self.exit_status or self.status or "failure", reason=self.reason,
                 wt_path=self.wt_path, spawned_at=self.spawn_marks.get("spawned_at"))
         finally:
+            if self.cancel_key:
+                settle(self.cancel_key, stopped=bool(getattr(self.result, "cancelled", None)))
             from dispatch_worktree_isolation import remove_dispatch_worktree  # noqa: PLC0415
             try:
                 remove_dispatch_worktree(self.dispatch_id, project_root=self.project_root,
@@ -1197,11 +1206,11 @@ def run_envelope_headless_plan(
     _spawn_marks: Dict[str, str] = {}  # ADR-045 §8 spawned_at, stamped by the spawn hook
     _exit = _LaneExit(handover, state_dir=state_dir, wt_path=wt_path,
                       dispatch_id=plan.dispatch_id, project_root=_consumer_project_root,
-                      terminal_id=plan.target_id, spawn_marks=_spawn_marks)
+                      terminal_id=plan.target_id, spawn_marks=_spawn_marks, cancel=True)
     return _work_then_govern(
         _exit, plan, enriched_spec,
         lambda: ClaudeSubprocessAdapter().run(
-            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True),
+            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True, **_exit.cancel_args),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)

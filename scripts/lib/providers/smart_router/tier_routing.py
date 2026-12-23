@@ -148,6 +148,7 @@ _ESCALATION_TABLE = {
     "api_blocked": "retry_same_tier",
     "paid_lane_budget_exceeded": "no_climb",
     "content_class_provider": "no_climb",
+    "cancelled": "no_climb",  # ADR-112: only an explicit refire starts it again
     "unknown": "no_climb",
 }
 
