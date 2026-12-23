@@ -1,4 +1,4 @@
-"""One review seat over the whole diff of a track (CG-3): from the first parent of its first merge to its last
+"""One review seat over the whole diff of a track (CG-3): from main before its first PR to its last
 merge, limited to the files of its own PRs. The dispatch id is a hash of that range, so a report of another range
 is never read as the verdict of this one. Nothing is written without ``stage``, and staging never fires."""
 from __future__ import annotations
@@ -25,6 +25,29 @@ _SHA, _MERGED_AT = re.compile(r"[0-9a-f]{7,64}"), r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d
 Range = namedtuple("Range", "base head files")
 
 
+def _base_before(gh: Any, number: int, data: dict, sha: str) -> str:
+    """Main under the first PR. A rebase lands every commit of a PR on main, so walk down while the first
+    parent is still of that PR; GitHub lists no pull request for a direct push."""
+    walked = 1
+    while True:
+        parents = gh.json(["api", f"repos/{{owner}}/{{repo}}/commits/{sha}"])["parents"]
+        parent = _SHA.fullmatch(parents[0]["sha"])[0]
+        if walked == 1 and len(parents) > 1:  # a merge commit: its first parent is main
+            return parent
+        limit = len(data["commits"]) if isinstance(data.get("commits"), list) else 0
+        pulls = gh.json(["api", f"repos/{{owner}}/{{repo}}/commits/{parent}/pulls?per_page=100"])
+        if not limit or not isinstance(pulls, list) or len(pulls) >= 100:
+            raise ValueError(f"the commit count of PR #{number} or the pull requests of {parent} could not be read")
+        numbers = [pull["number"] for pull in pulls]
+        if not all(type(found) is int for found in numbers):
+            raise ValueError(f"the pull requests of {parent} could not be read")
+        if number not in numbers:
+            return parent
+        if walked >= limit:
+            raise ValueError(f"PR #{number} has {limit} commits and {parent} under them is still listed as its own")
+        sha, walked = parent, walked + 1
+
+
 def read_range(gh: Any, prs: dict) -> Range:
     """The range of the track; ValueError when a merge, a commit or a file list of one PR cannot be read."""
     for number, data in prs.items():
@@ -33,9 +56,8 @@ def read_range(gh: Any, prs: dict) -> Range:
     order, files, unread = [n for _, n in sorted((prs[n]["mergedAt"], n) for n in prs)], set(), "a merged PR"
     try:
         commits = [_SHA.fullmatch(prs[n]["mergeCommit"]["oid"])[0] for n in order]
-        unread = f"the first parent of {commits[0]}"
-        commit = gh.json(["api", f"repos/{{owner}}/{{repo}}/commits/{commits[0]}"])
-        base = _SHA.fullmatch(commit["parents"][0]["sha"])[0]
+        unread = f"the commit of main under {commits[0]}"
+        base = _base_before(gh, order[0], prs[order[0]], commits[0])
         for n in order:
             unread = f"the full file list of PR #{n}"
             path = f"repos/{{owner}}/{{repo}}/pulls/{n}/files?per_page=100"

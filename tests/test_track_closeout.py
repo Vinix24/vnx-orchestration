@@ -82,6 +82,7 @@ class FakeGithub:
                  compare: Optional[Dict[str, str]] = None) -> None:
         self.pr, self.runs, self.compare = pr, runs, compare or {}
         self.files, self.parents = {10: [[{"filename": "docs/a.md"}]]}, {SHA: [{"sha": "d" * 16}]}
+        self.pulls: Any = {}
         monkeypatch.setattr(objective_reconcile, "_resolve_gh_binary", lambda: "/fake/gh")
         monkeypatch.setattr(objective_reconcile, "_detect_gh", lambda *a, **k: health)
         monkeypatch.setattr(objective_reconcile, "_resolve_effective_repo_root", lambda: Path("."))
@@ -96,6 +97,8 @@ class FakeGithub:
             return self.runs
         if "/pulls/" in args[1]:
             return self.files.get(int(args[1].split("/pulls/")[1].split("/")[0]))
+        if "/pulls?" in args[1]:
+            return self.pulls.get(args[1].split("/")[-2], [])
         if "/commits/" in args[1]:
             return {"parents": self.parents.get(args[1].rsplit("/", 1)[1])}
         if args[0] == "api":
@@ -105,7 +108,7 @@ class FakeGithub:
 
 
 def _merged(sha: str = SHA, at: str = "2026-01-02T00:00:00Z") -> Dict[str, Any]:
-    return {"state": "MERGED", "mergedAt": at, "mergeCommit": {"oid": sha}, "changedFiles": 1}
+    return {"state": "MERGED", "mergedAt": at, "mergeCommit": {"oid": sha}, "changedFiles": 1, "commits": [{}]}
 
 
 def _run(sha: str, conclusion: Optional[str] = "success", rid: int = 777, at: str = "2026-01-03T00:00:00Z"):

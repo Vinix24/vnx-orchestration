@@ -172,7 +172,7 @@ class _Github:
 
     def pr(self, number: int) -> Optional[Dict[str, Any]]:
         return objective_reconcile._gh_pr_view(
-            number, self.repo_root, gh_binary=self.binary, fields="state,mergedAt,mergeCommit,changedFiles",
+            number, self.repo_root, gh_binary=self.binary, fields="state,mergedAt,mergeCommit,changedFiles,commits",
         )
 
     def json(self, args: List[str]) -> Optional[Any]:

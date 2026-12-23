@@ -5,7 +5,7 @@ import pytest
 from test_track_closeout import (PROJECT, TRACK, FakeGithub, _build_state, _by_name, _fingerprint, _merged, _run,
                                  _sql, _track, planning_cli, track_closeout)
 
-A, B, C, BASE = "1" * 16, "2" * 16, "3" * 16, "0" * 16
+A, B, C, E, BASE = "1" * 16, "2" * 16, "3" * 16, "4" * 16, "0" * 16
 LIGHT, ARCHITECTURE = '{"plan_scope": "light"}', '{"plan_scope": "architecture"}'
 
 
@@ -115,3 +115,37 @@ def test_a_pass_nobody_staged_or_for_an_older_range_does_not_count(state):
     _sql(state, "UPDATE tracks SET pr_ref = '#10,#11,#12'")
     found = _finding(state)
     assert found["status"] == "unmeasured" and found["id"] != old and found["head"] == C
+
+
+def _rebased(repo, of_first_pr):
+    """PR 10 landed by rebase as E then A on main; ``of_first_pr`` are the commits GitHub lists for it."""
+    repo.pr[10]["commits"] = [{}, {}]
+    repo.parents.update({A: [{"sha": E}], E: [{"sha": BASE}], BASE: [{"sha": C}]})
+    repo.pulls = {sha: [{"number": 10}] for sha in of_first_pr}
+
+
+@pytest.mark.parametrize("of_first_pr,under", [([E], []), ([E], [{"number": 9}]), ([], [])])
+def test_the_range_starts_before_every_commit_of_a_rebased_first_pr(state, repo, of_first_pr, under):
+    _rebased(repo, of_first_pr)
+    repo.pulls[BASE] = under
+    assert _finding(state)["base"] == (BASE if of_first_pr else E)  # E unlisted: a direct push or a squash parent
+
+
+def test_a_merge_commit_asks_for_no_pull_requests_of_its_parents(state, repo):
+    repo.pulls = None  # any such call would fail the range
+    assert _finding(state)["base"] == BASE
+
+
+@pytest.mark.parametrize("broken", [
+    {"pulls": None}, {"pulls": {}}, {"pulls": [{}]}, {"pulls": [{"number": "10"}]}, {"pulls": [{"number": 9}] * 100},
+    {"pulls": [{"number": 10}]}, {"commits": None}, {"commits": []}, {"commits": 2}, {"parents": None},
+    {"parents": []}])
+def test_a_walk_that_cannot_find_main_is_unmeasured_and_stages_nothing(state, repo, broken):
+    _rebased(repo, [E])
+    if "pulls" in broken:
+        repo.pulls[BASE] = broken["pulls"]  # [10] here is a third commit of a PR of two
+    elif "parents" in broken:
+        repo.parents[E] = broken["parents"]
+    else:
+        repo.pr[10].update(broken)
+    assert _finding(state, stage=True)["status"] == "unmeasured" and _specs(state) == []
