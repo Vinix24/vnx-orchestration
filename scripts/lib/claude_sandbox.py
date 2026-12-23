@@ -23,6 +23,7 @@ from review_read_deny import read_deny
 REASON_UNSANDBOXED = "lane_unsandboxed"
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SEAT_READ_TOOLS = ("Read", "Grep", "Glob")
+DATA_VOLUME = "/System/Volumes/Data"  # macOS: ``/<path>`` and this prefix plus ``/<path>`` are one folder
 _RULE_SYNTAX = re.compile(r"[][(),*?\\\x00-\x1f]")  # a pattern or separator in a rule, a plain character in a file name
 # The HOME-relative deny rules; the seat's boundary digest (ADR-100 A8) hashes these, not the paths.
 HOME_DENY_RELS = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".vnx-data", "Library/Keychains")
@@ -103,12 +104,15 @@ def deny_read_paths(home: Optional[Path] = None) -> List[str]:
 
 
 def deny_rule_anchors() -> List[Dict[str, str]]:
-    """The paths of :func:`seat_deny_rules` as ``{anchor, rel}`` rules, equal on every HOME and boundary file."""
+    """The paths of :func:`seat_deny_rules` as ``{anchor, rel}`` rules, equal on every HOME and boundary file.
+
+    ``second_spelling`` (macOS only, as the rules) stands for all of them again, spelled the other way."""
     rels = (*HOME_DENY_RELS, ".claude*", ".config/vnx/* except private-names.txt",
             ".config/vnx/provider-usage.env")
     return [*({"anchor": "home", "rel": rel} for rel in rels),
             {"anchor": "restricted_roots", "rel": ""}, {"anchor": "project_files", "rel": ""},
-            {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""}]
+            {"anchor": "claude_config_dir", "rel": ""}, {"anchor": "provider_env_file", "rel": ""},
+            *([{"anchor": "second_spelling", "rel": ""}] if sys.platform == "darwin" else [])]
 
 
 def _env_deny_names() -> List[str]:
@@ -176,12 +180,25 @@ def build_sandbox(cwd: Optional[Path], dispatch_id: str, *, home: Optional[Path]
     return Sandbox(settings=settings, deny_rules=_path_rules(("Read", "Edit"), denied))
 
 
+def path_spellings(path: str) -> List[str]:
+    """``path`` first, then the other spelling macOS has for the same place; elsewhere only ``path``.
+
+    ``realpath`` keeps the two apart and a rule is path text, so a rule on one says nothing about the other."""
+    if sys.platform != "darwin" or not path.startswith("/"):
+        return [path]
+    size = len(DATA_VOLUME)
+    long = path[:size].lower() == DATA_VOLUME.lower() and path[size:size + 1] in ("", "/")
+    short = (path[size:] or "/") if long else path
+    return list(dict.fromkeys([path, short, f"{DATA_VOLUME}{short}".rstrip("/")]))
+
+
 def _path_rules(tools: Sequence[str], paths: Sequence[str]) -> List[str]:
-    """Deny rules for ``tools`` on each path: the exact path and its descendants.
+    """Deny rules for ``tools`` on each path in every spelling: the exact path and its descendants.
 
     That covers a file (~/.claude.json) and a path not created yet. Claude Code reads one leading
     slash as project-relative; an absolute path needs two."""
-    return [f"{tool}(/{p}{suffix})" for p in paths for tool in tools for suffix in ("", "/**")]
+    spelled = dict.fromkeys(spelling for path in paths for spelling in path_spellings(path))
+    return [f"{tool}(/{p}{suffix})" for p in spelled for tool in tools for suffix in ("", "/**")]
 
 
 def seat_deny_rules(cwd: Path, project_id: Optional[str], home: Optional[Path] = None) -> List[str]:

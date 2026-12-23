@@ -51,6 +51,13 @@ builder never uses (`BUILDER_UNUSED_TOOLS`: `Agent`, `Workflow`,
 their definitions are not sent at every start. The six are not part of the
 harness seat boundary.
 
+The sandbox's path deny rules (`scripts/lib/claude_sandbox.py::_path_rules`) sit in
+the same flag: `Read` and `Edit` for a builder, `Read`, `Grep` and `Glob` for a
+harness seat. A rule is path text, and on macOS `/<path>` and
+`/System/Volumes/Data/<path>` are the same folder, so there every denied path is
+written in both spellings. The seat's boundary digest names this with the anchor
+`second_spelling`: a proof recorded without it reads `boundary_digest_changed`.
+
 ## The extension-bridge gap: the empty `--mcp-config` is not enough
 
 The empty `--mcp-config '{"mcpServers":{}}'` only reaches the `mcpServers`
