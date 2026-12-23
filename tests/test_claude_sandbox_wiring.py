@@ -224,11 +224,13 @@ def _flag_entries(argv, flag: str):
 
 
 @pytest.mark.parametrize("lane_name", ["deepseek", "glm"])
-def test_harness_seat_argv_carries_the_exact_credential_deny_rules(seat_home, worktree, lane_name) -> None:
+def test_harness_seat_argv_carries_the_exact_credential_deny_rules(seat_home, worktree, lane_name, monkeypatch) -> None:
+    monkeypatch.setattr(claude_sandbox, "sys", MagicMock(platform="darwin"))
     _, argv = _seat(lane_name, worktree)
     paths = claude_sandbox.deny_read_paths()
     assert str(seat_home / ".ssh") in paths and str(seat_home / ".config" / "vnx" / "some-service.env") in paths
-    expected = {f"{tool}(/{p}{suffix})" for p in paths for tool in ("Read", "Grep", "Glob") for suffix in ("", "/**")}
+    expected = {f"{tool}(/{volume}{p}{suffix})" for p in paths for tool in ("Read", "Grep", "Glob")
+                for suffix in ("", "/**") for volume in ("", "/System/Volumes/Data")}
     denied = _flag_entries(argv, "--disallowedTools")
     assert {r for r in denied if r.startswith(("Read(", "Grep(", "Glob("))} == expected
     assert {"Bash(git stash:*)", "mcp__*"} <= set(denied)

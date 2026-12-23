@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -82,6 +83,16 @@ def test_deny_rules_use_absolute_double_slash_read_and_edit_only(worktree: Path)
     assert "Read(//home/u/Library/Keychains/**)" in sb.deny_rules
     assert "Edit(//home/u/.ssh)" in sb.deny_rules
     assert deny_args(sb)[0] == "--disallowedTools"
+
+
+@pytest.mark.parametrize("platform,volumes", [("darwin", ("", "/System/Volumes/Data")), ("linux", ("",))])
+def test_builder_rules_hold_for_both_spellings_and_the_sandbox_block_stays(worktree: Path, monkeypatch, platform, volumes) -> None:
+    monkeypatch.setattr(claude_sandbox, "sys", SimpleNamespace(platform=platform))
+    sb = build_sandbox(worktree, "d-1", home=Path("/home/u"))
+    denied = sb.settings["sandbox"]["filesystem"]["denyRead"]
+    assert denied == deny_read_paths(Path("/home/u")) and "/home/u/.ssh" in denied
+    assert set(sb.deny_rules) == {f"{tool}(/{volume}{p}{suffix})" for p in denied for tool in ("Read", "Edit")
+                                  for suffix in ("", "/**") for volume in volumes}
 
 
 def test_allow_write_is_resolved_worktree_not_vnx_data_path(worktree: Path) -> None:

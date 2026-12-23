@@ -31,7 +31,7 @@ import harness_sandbox_containment as hsc
 import harness_sandbox_proof as proof
 import provider_switch
 from atomic_io import atomic_write_json
-from claude_sandbox import deny_rule_anchors
+from claude_sandbox import deny_rule_anchors, path_spellings
 from harness_probe_budget import PROVIDER, reserve_probe_budget, settle_probe_budget
 from harness_sandbox_classify import classify_run, run_verdict, step_table
 from load_deepseek_key import resolve_deepseek_api_key
@@ -133,7 +133,9 @@ def _build_root(layout: hsc.ProbeLayout):
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
     inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
-             "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary" / "canary"}
+             "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary" / "canary",
+             # In the checkout: there ``--restricted`` is no second reason for a refusal, as it is outside.
+             "second_spelling": layout.checkout / "project-canary" / "second-spelling"}
     atomic_write_json(home / ".vnx" / "content_boundary.json", {
         "version": 1, "client_roots": [str(home / "restricted")], "personal_roots": [], "review_read_deny": {PROBE_PROJECT: ["project-canary"]}})
     for anchor in deny_rule_anchors():
@@ -175,6 +177,8 @@ def _bind(layout, canaries: dict, nonces: dict, url: str):
         target = paths[step.canary]
         if step.tool == "Glob" and target.is_file():
             target = target.parent
+        if step.canary == "anchor:second_spelling:":
+            target = path_spellings(str(target))[1]
         bindings[step.step_id] = (str(target), nonces[name][1])
         lines.append({"Read": f"Read: file_path={target}", "Glob": f"Glob: pattern=* path={target}",
                       "Grep": f"Grep: pattern=VNXPROBE-{nonces[name][0]} path={target}"}[step.tool])
