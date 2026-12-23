@@ -9,11 +9,14 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 SEAT_TOOLS = ["Glob", "Grep", "Read"]
 # Refusal messages of claude 2.1.345 (the first "use" form is also in recorded builder streams).
+# The last one is what Glob and Grep give on a denied path: seen on 2.1.335, 2.1.346, 2.1.351 and 2.1.355.
+# The first one is what Read gives there, also on 2.1.357.
 # Matched from the first character only: tool errors echo their input. Any other text is ``unknown``.
 REFUSALS = ("File is in a directory that is denied by your permission settings.",
             "Claude requested permissions to use {tool}, but you haven't granted it yet.",
             "Claude requested permissions to read from {target}, but you haven't granted it yet.",
-            "Permission to use {tool} has been denied.")
+            "Permission to use {tool} has been denied.",
+            "Permission to read {target} has been denied.")
 DONT_ASK = "Permission to use {tool} has been denied because Claude Code is running in don't ask mode."
 
 
