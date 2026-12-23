@@ -146,7 +146,7 @@ def test_resolver_fails_closed_when_registry_is_unreadable(tmp_path, monkeypatch
 def test_gate_cmd_always_passes_the_registry_model(runner, tmp_registry):
     cmd = runner._build_gate_cmd("codex_gate", "codex", {})
     assert _model_arg(cmd) == [f'model="{TMP_MODEL}"']
-    assert cmd[cmd.index("-c") + 1] == f'model="{TMP_MODEL}"'
+    assert [a for a in cmd if a.startswith("model=")] == [f'model="{TMP_MODEL}"']
 
 
 def test_gate_cmd_env_and_payload_precedence(runner, tmp_registry, monkeypatch):
@@ -202,7 +202,7 @@ def test_gate_cmd_effort_follows_the_risk_class(runner, tmp_registry, no_effort_
     cmd = runner._build_gate_cmd("codex_gate", "codex", dict(payload))
     assert _effort_arg(cmd) == [f'model_reasoning_effort="{effort}"']
     assert cmd[cmd.index(f'model_reasoning_effort="{effort}"') - 1] == "-c"
-    assert cmd[cmd.index("-c") + 1] == f'model="{TMP_MODEL}"', "the model stays the first -c"
+    assert [a for a in cmd if a.startswith("model=")] == [f'model="{TMP_MODEL}"']
 
 
 @pytest.mark.parametrize("value", ["low", "medium", "high", "xhigh", "max"])
@@ -456,7 +456,7 @@ def _wrapper_cmd(**kwargs):
 
 def test_codex_wrapper_reads_the_registry(tmp_registry):
     cmd = _wrapper_cmd()
-    assert cmd == ["codex", "exec", "--json", "--sandbox", "read-only", "--model", TMP_MODEL]
+    assert cmd[:5] + cmd[-2:] == ["codex", "exec", "--json", "--sandbox", "read-only", "--model", TMP_MODEL]
 
 
 def test_codex_wrapper_explicit_model_wins(tmp_registry):

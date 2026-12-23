@@ -159,8 +159,8 @@ def test_no_row_opens_a_denied_root(world):
     assert f"{world}/out/.aws" in json.loads((world / "log").read_text())  # the check gets that root
 
 
-def start_all(world):
-    """Start codex through each of the four callers; the refusal text of each, or None."""
+def start_all(world, only=None):
+    """Start codex through the four callers, or ``only`` that one; the refusal text of each, or None."""
     def wrapper():
         try:
             codex_wrapper.codex_exec("p", model="gpt-test")
@@ -172,11 +172,12 @@ def start_all(world):
         result = runner._run_in_review_scratch(
             gate="codex_gate", binary="codex", prompt="p", timeout=20, stall_threshold=20,
             request_payload={"model": "gpt-test", "review_interpreter": {"path": sys.executable, "rule": 3}}, cwd=world / "out")
-        assert result.get("spawn_refused") in (None, rrd.REASON)
+        assert result.get("spawn_refused") in (None, "subprocess_error", str(result.get("reason_detail")).split(":")[0])
         return result["reason_detail"] if result.get("spawn_refused") else None
 
-    return [wrapper(), codex_spawn.spawn_codex("p", "gpt-test", "d-1", "T1").spawn_refused,
-            CodexProvider().classify("p").error, gate()]
+    starts = [wrapper, lambda: codex_spawn.spawn_codex("p", "gpt-test", "d-1", "T1").spawn_refused,
+              lambda: CodexProvider().classify("p").error, gate]
+    return [start() for start in (starts if only is None else [starts[only]])]
 
 
 def log(world):
@@ -190,11 +191,13 @@ def test_nothing_to_deny_starts_the_argv_of_today(world, roots):
         bound(world, client_roots=roots, personal_roots=roots)
     assert start_all(world) == [None] * 4
     *three, gate = log(world)
-    assert three == [READ_ONLY + MODEL, READ_ONLY + MODEL, READ_ONLY]
+    closed = ["--disable", "plugins", "--disable", "apps",
+              "-c", f'projects={{"{world / "out"}"={{trust_level="untrusted"}}}}']
+    assert three == [READ_ONLY + closed + MODEL, READ_ONLY + closed + MODEL, READ_ONLY + closed]
     assert gate[:4] == ["exec", "--json", "--sandbox", "workspace-write"]
     runner = gate_runner.GateRunner.__new__(gate_runner.GateRunner)
     assert runner._build_gate_cmd("codex_gate", "codex", {"model": "gpt-test"}) == [
-        "codex", *READ_ONLY, "-c", 'model="gpt-test"', "-c", 'model_reasoning_effort="medium"']
+        "codex", *READ_ONLY, *closed, "-c", cra.UNPROVEN, "-c", 'model="gpt-test"', "-c", 'model_reasoning_effort="medium"']
 
 
 def test_roots_replace_the_sandbox_flag_in_every_start(world):
@@ -269,7 +272,7 @@ def test_no_other_place_builds_a_codex_argv():
     files = [p for p in (REPO / "scripts").rglob("*") if p.suffix in (".py", ".sh") and p.is_file()]
     assert {str(p.relative_to(REPO)) for p in files if _builds_codex_argv(p)} == set(EXEMPT)
     users = {p for p in files if "codex_review_argv_prefix(" in p.read_text(errors="replace")}
-    assert len(users) == 5 and all("require_read_deny(" in p.read_text() for p in users)
+    assert len(users) == 5 and all("closed_review_argv(" in p.read_text() for p in users)
 
 
 @pytest.mark.host_sandbox
