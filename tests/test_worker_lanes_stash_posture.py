@@ -84,7 +84,7 @@ def _plan(provider: Provider) -> ExecutionPlan:
         deadline_seconds=3600,
         base_ref="origin/main",
         dispatch_paths=(),
-        instruction_file=Path("/tmp/instruction.md"),
+        instruction_file=Path(__file__),
         route_reason="D11,D3,D1,D2,D4,D5,D6,D7,D8,D9,D10,D12",
     )
 

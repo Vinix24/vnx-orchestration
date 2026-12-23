@@ -785,12 +785,25 @@ def _record_switch_refusal(
     )
 
 
+def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str]) -> Optional[Reject]:
+    """Personal content goes only to Claude and local models (AO-P). The envelope checks again on the final prompt."""
+    from content_class import content_paths, personal_refusal
+    text = None
+    try:
+        text = Path(plan.instruction_file).read_text(encoding="utf-8")
+    except Exception as exc:  # ``text`` stays None, which refuses every outside provider
+        logger.warning("[dispatch_cli] content check: input unreadable (%s)", type(exc).__name__)
+    reason = personal_refusal(plan.provider.value, text=text, paths=content_paths(plan.dispatch_paths), project_id=project_id)
+    return Reject("content-class-provider", reason) if reason is not None else None
+
+
 def _lane_verdict(
     plan: "ExecutionPlan", spec: "DispatchSpec", *, project_id: Optional[str], state_dir: Path,
     dry_run: bool,
 ) -> Optional[Reject]:
     """The door's lane refusal, or None: the stash posture, the provider switch, then reachability.
 
+    Before all of these ``_content_class_verdict`` refuses personal content, booked on a fire.
     OI-2588 first: a BUILD on a lane with no per-run way to refuse ``git stash`` is refused
     before anything else (``_stash_build_reject``), so the stash shared by every worktree of
     the repository is never at stake. It rides on this seam — the one the door already calls
@@ -802,6 +815,12 @@ def _lane_verdict(
     (``_record_switch_refusal``), the dry-run writes nothing. A known-rejected lane is refused
     ``lane-known-rejected``.
     """
+    content_reject = _content_class_verdict(plan, project_id=project_id)
+    if content_reject is not None:
+        if not dry_run:
+            _record_door_refusal_receipt(plan, spec, state_dir=state_dir, error=content_reject.reason,
+                                         booked_as="content_class_refusal_receipt")
+        return content_reject
     stash_reject = _stash_build_reject(spec, plan.provider.value)
     if stash_reject is not None:
         return stash_reject
@@ -3947,7 +3966,7 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
                     continue
                 status = rec.get("status")
                 if (status in _TERMINAL_RECEIPT_STATUSES
-                        and rec.get("failure_class") != _SWITCHED_OFF_CLASS
+                        and rec.get("failure_class") not in (_SWITCHED_OFF_CLASS, "content_class_provider")  # neither ever ran
                         and not _is_start_refusal(rec)):
                     last_status = status
     except OSError:

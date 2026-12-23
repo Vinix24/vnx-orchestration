@@ -58,6 +58,7 @@ paid_lane_budget_exceeded — a paid lane (deepseek/glm harness) was refused by 
                     daily spend cap before any API call. Deterministic, with a
                     known next step: another lane, or a refire after 00:00Z UTC.
                     OI-2783.
+content_class_provider — personal content refused for an outside provider before any call (AO-P).
 unknown          — everything else; should be rare after OI-866
 
 Vocabulary note (P3, dispatch 20260821-q3-failure-class-split): this module's
@@ -109,6 +110,7 @@ FAILURE_CLASSES = frozenset({
     "provider_switched_off",
     "api_blocked",
     "paid_lane_budget_exceeded",
+    "content_class_provider",
     "unknown",
 })
 
@@ -332,6 +334,8 @@ def _classify_refusal_failures(
     """
     if all(marker in signal_text for marker in _API_BLOCKED_MARKERS):
         return {"failure_class": "api_blocked", "failure_reason": _API_BLOCKED_REASON}
+    if error and error.startswith("content_class_provider:"):  # a project id in it may hold "auth"
+        return {"failure_class": "content_class_provider", "failure_reason": error}
     # Lazy: paid_lane_budget pulls the cost ledger, and this module stays stdlib-only at
     # import time because stop_conditions and gate_recorder import it.
     from paid_lane_budget import PAID_LANE_BUDGET_REFUSAL_PREFIX  # noqa: PLC0415
