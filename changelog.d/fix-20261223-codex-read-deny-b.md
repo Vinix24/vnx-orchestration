@@ -1,0 +1,1 @@
+- review: every codex review start carries a read deny for restricted roots when the content boundary names them, proven with one `codex sandbox` run before the start; a deny that cannot be built or proven refuses the start as `read_deny_unavailable`.

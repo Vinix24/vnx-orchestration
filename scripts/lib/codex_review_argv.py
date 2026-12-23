@@ -6,6 +6,9 @@ on the command line because the operator's ``~/.codex/config.toml`` may set a wi
 
 The gate seat runs the PR's tests and pytest needs a writable temp directory: ADR-104 gives it
 one, a fresh per-run scratch next to the cwd. Only ``codex_review_argv_prefix(scratch)`` builds ``workspace-write``.
+
+Read deny for restricted roots: when the boundary file names roots, a permission profile REPLACES
+``--sandbox`` (codex ignores a profile next to that flag) and ``require_read_deny`` proves it before the start.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ import tomllib
 from pathlib import Path
 from typing import Optional, Sequence
 
-from review_read_deny import ReadDeny, ReadDenyUnavailable
+from review_read_deny import ReadDeny, ReadDenyUnavailable, read_deny
 
 logger = logging.getLogger(__name__)
 CODEX_REVIEW_SANDBOX = "read-only"
@@ -90,15 +93,20 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
         raise ReadDenyUnavailable(f"the check did not prove the read deny (exit {done.returncode})")
 
 
-def codex_review_argv_prefix(scratch: Optional[Path] = None) -> list[str]:
+def codex_review_argv_prefix(scratch: Optional[Path] = None, *, cwd: Optional[Path]) -> list[str]:
     """No ``scratch``: ``--sandbox read-only``. With one (from ``make_review_scratch``):
     ``workspace-write`` with it as extra writable root, network and both temp exclusions closed. The cwd
-    stays the caller's and is writable too, so the caller must spawn in a throwaway checkout."""
-    if scratch is None:
+    stays the caller's and is writable too, so the caller must spawn in a throwaway checkout.
+
+    ``cwd`` is where codex will start (None: this process's). Roots to deny: the profile instead of the flag."""
+    deny = read_deny(cwd or Path.cwd())
+    if scratch is None and not deny.denied:
         return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX]
-    path = Path(scratch)
-    if not path.is_absolute() or path.is_symlink() or not path.is_dir():
+    path = None if scratch is None else Path(scratch)
+    if path and (not path.is_absolute() or path.is_symlink() or not path.is_dir()):
         raise ValueError(f"codex review scratch must be an existing absolute plain directory: {scratch!r}")
+    if deny.denied:
+        return ["codex", "exec", "--json", *_profile_args(deny, cwd or Path.cwd(), path)]
     argv = ["codex", "exec", "--json", "--sandbox", CODEX_SCRATCH_SANDBOX]
     root = json.dumps(str(path), ensure_ascii=False)  # a TOML basic string
     for key in (f"sandbox_workspace_write.writable_roots=[{root}]", *_CLOSED_KEYS):

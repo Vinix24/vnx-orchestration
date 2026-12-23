@@ -4,7 +4,7 @@
 Wraps `codex exec --json --model <model>` (model from openai.default_model unless given) (prompt via stdin) and emits a
 provider cost event to .vnx-data/events/provider_costs.ndjson per ADR-005.
 
-BILLING SAFETY: only subprocess.Popen(["codex", "exec", "--json", "--sandbox", "read-only"]) is invoked.
+BILLING SAFETY: only the `codex` CLI is invoked, with the read-only argv of codex_review_argv.
 No Anthropic SDK, no LiteLLM, no direct API calls.
 """
 
@@ -64,15 +64,17 @@ def codex_exec(
     Emits a provider cost event via emit_provider_cost() and returns captured stdout.
 
     Raises subprocess.TimeoutExpired on timeout.
-    Raises RuntimeError on non-zero exit.
+    Raises RuntimeError on non-zero exit, and its subclass ReadDenyUnavailable before any start
+    when the read deny for restricted roots cannot be proven.
     """
     from provider_costs import emit_provider_cost, price_run  # noqa: PLC0415
-    from codex_review_argv import codex_review_argv_prefix
+    from codex_review_argv import codex_review_argv_prefix, require_read_deny
     from providers import provider_registry
 
     model = provider_registry.resolve_codex_model(explicit=model)
 
-    cmd = [*codex_review_argv_prefix(), "--model", model]
+    cmd = [*codex_review_argv_prefix(cwd=None), "--model", model]
+    require_read_deny(cmd, None)
 
     try:
         result = subprocess.run(

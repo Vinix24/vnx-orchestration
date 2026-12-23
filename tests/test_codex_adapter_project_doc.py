@@ -41,4 +41,4 @@ def test_fallback_value_parses_as_toml_list():
 
 
 def test_review_argv_has_no_project_doc_fallback():
-    assert not any("project_doc_fallback_filenames" in a for a in codex_review_argv_prefix())
+    assert not any("project_doc_fallback_filenames" in a for a in codex_review_argv_prefix(cwd=None))

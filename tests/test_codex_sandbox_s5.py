@@ -62,7 +62,7 @@ def _compile(tmp_path, provider):
 def test_reviewer_prefix_is_read_only():
     from codex_review_argv import codex_review_argv_prefix
 
-    assert codex_review_argv_prefix() == ["codex", "exec", "--json", "--sandbox", "read-only"]
+    assert codex_review_argv_prefix(cwd=None) == ["codex", "exec", "--json", "--sandbox", "read-only"]
 
 
 def test_gate_runner_codex_argv_carries_read_only():

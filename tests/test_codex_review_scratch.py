@@ -119,7 +119,7 @@ def test_unsafe_scratch_or_cwd_is_refused_and_nothing_spawns(tmp_path, monkeypat
 def test_writable_root_is_one_quoted_argv_element(tmp_path):
     odd = tmp_path / 'a "b\\ c'
     odd.mkdir()
-    (root,) = [a for a in cra.codex_review_argv_prefix(odd) if "writable_roots" in a]
+    (root,) = [a for a in cra.codex_review_argv_prefix(odd, cwd=None) if "writable_roots" in a]
     assert json.loads(root.partition("=")[2]) == [str(odd)]
 
 
@@ -129,7 +129,7 @@ def test_prefix_refuses_an_unusable_scratch(tmp_path, kind):
     (tmp_path / "link").symlink_to(tmp_path / "real")
     path = {"relative": Path("rel/dir"), "missing": tmp_path / "gone", "symlink": tmp_path / "link"}[kind]
     with pytest.raises(ValueError):
-        cra.codex_review_argv_prefix(path)
+        cra.codex_review_argv_prefix(path, cwd=None)
 
 
 def test_make_scratch_is_fresh_and_private(tmp_path):
