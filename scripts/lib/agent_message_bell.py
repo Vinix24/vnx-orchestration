@@ -148,21 +148,24 @@ def _start(cwd: str, session: str) -> None:
 
 
 def _project_rings(folder: str, word: str) -> bool:
-    """Whether the settings of the project itself call the hook with ``word``, under the event of that word."""
+    """Whether it is certain that the project's own settings run the hook with ``word`` for this call."""
     import guard_install as gi
     try:
         trees = [gi.read_settings(Path(folder, ".claude", name))[1].get("hooks", {})
                  for name in ("settings.json", "settings.local.json")]
     except gi.GuardInstallError as exc:
         raise HookFailed("project_settings_unreadable") from exc
-    called = re.compile(rf"""(?:\.sh|\$\w+)["']?\s+{word}(?![\w-])""")  # the argument of the file or of its variable
+    called = re.compile(rf"""(?:\.sh|\$\w+|\$\{{\w+\}})["']?\s+{word}(?![\w-])""")  # after the file or its variable
+    known = {"type", "command", "timeout", "asyncRewake", "statusMessage"}  # another field, as `if`, may stop a hook
     return any(gi.BELL_HOOK in (line := str(entry.get("command"))) and called.search(line) and not gi.is_bell_hook(entry)
-               for event, said in gi.BELL_EVENTS if said == word for tree in trees for group in tree.get(event, []) for entry in group.get("hooks", []))
+               and entry.get("type") == "command" and set(entry) <= known
+               and (word != "changed" or entry.get("asyncRewake") is True)  # without it the ring wakes nobody
+               for event, said in gi.BELL_EVENTS if said == word for tree in trees for group in tree.get(event, [])
+               if group.get("matcher", "") in ("", "*") for entry in group.get("hooks", []))
 
 
 def _user_level(stream):
-    """The payload again when a user-level call may act, else ``None``. It runs in every session of an account, so before
-    the folder is known to be one of the roles file, only that file is read and nothing is written or reported."""
+    """The payload again when a user-level call may act; until the folder is that of a role, nothing is reported."""
     try:
         import agent_message_roles as roles
         import config_registry
@@ -198,7 +201,7 @@ def hook(event: str, stream, user: bool = False) -> int:
         _start(cwd, session)
     elif event == "end" and payload.get("reason") != "clear" and _held(session):
         status, err = _msg(["release"], cwd)
-        if status:
+        if status and _held(session):  # holds nothing now: the other call released first
             raise HookFailed(_reason(status, err))
     elif event == "changed" and isinstance(payload.get("file_path"), str):
         changed = Path(payload["file_path"]).resolve()

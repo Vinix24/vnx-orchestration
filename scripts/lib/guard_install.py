@@ -164,8 +164,7 @@ def is_bell_hook(hook: object) -> bool:
 
 
 def _bell_group(event: str, word: str) -> dict:
-    """The group ``.claude/settings.json`` holds for this event, with the user-level command. Not
-    through the shim: that maps exit 2 to 1, and exit 2 is what wakes the session."""
+    """The project's group for this event; not through the shim, which maps the waking exit 2 to 1."""
     command = (f"bash -c 'f=\"$HOME/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}\"; "
                f"[ ! -f \"$f\" ] || [ ! -r \"$f\" ] || exec bash \"$f\" {word} user'")
     hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
@@ -217,7 +216,7 @@ def entry_states(settings: Mapping, entries: EntrySet = GUARD) -> Dict[str, str]
 
 
 def apply_entries(settings: Mapping, sets: Tuple[EntrySet, ...] = (GUARD,)) -> dict:
-    """A copy of ``settings`` with exactly one entry per event of each set (or none). Other hooks stay; every
+    """A copy of ``settings`` with exactly one guard entry per event. Other hooks stay; every
     entry of ours in an event that does not hold exactly the one correct entry is removed and
     the correct one added, so a second registration of ours never survives next to a correct one. Raises GuardInstallError for a ``hooks`` tree of the
     wrong shape rather than guessing."""
@@ -546,7 +545,7 @@ _MISSING = object()
 def write_settings(path: Path, *, on_compare: Optional[Callable[[], None]] = None,
                    sets: Tuple[EntrySet, ...] = (GUARD,),
                    before_replace: Optional[Callable[[], None]] = None) -> FileResult:
-    """Install the entries of ``sets`` in ``path``. ``on_compare`` runs right before the comparison
+    """Install the three entries in ``path``. ``on_compare`` runs right before the comparison
     and ``before_replace`` right before the exchange; both exist so a test can drive a
     concurrent write into exactly those places."""
     target = Path(os.path.realpath(path))
@@ -621,7 +620,7 @@ def run_install(*, home: Path, config_dirs: List[str], dry_run: bool, out, bell:
     if missing:
         for line in missing:
             print(f"vnx guard install: refused, {line}", file=out)
-        print("Install a release that ships the missing files and make it current first.", file=out)
+        print("Install a release that ships the shim and make it current first.", file=out)
         return 1
     no_exchange = atomic_swap.unsupported_reason()
     if no_exchange:

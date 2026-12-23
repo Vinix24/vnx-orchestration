@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vnx guard — install and check the user-level T0 context guard.
 
-  vnx guard install [--dry-run] [--bell on|off] [--config-dir DIR]...
+  vnx guard install [--dry-run] [--config-dir DIR]...
   vnx guard check   [--config-dir DIR]... [--scan-root DIR]... [--require-user]
 
 The logic lives in scripts/lib/guard_install.py and scripts/lib/guard_check.py. This file is the

@@ -66,11 +66,12 @@ While the switch is off, `send`, `ack`, `update` and `listen` refuse and write n
 `SessionStart` takes the role of the directory and watches its bell file, `FileChanged` wakes the session when that file
 is replaced, and `SessionEnd` gives the role back. A failure is one line on stderr with exit 1 and blocks nothing.
 
-`.claude/settings.json` of this repository registers the hooks for this project. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
+`.claude/settings.json` registers them for this project. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
 with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` filled in:
 `bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
 
 For roles in other folders: `vnx guard install --bell on` adds the three entries to every Claude Code account, `--bell off`
 removes only those, `--dry-run` shows the difference. These hooks act only when the working directory lies in a folder of
-`VNX_MSG_ROLES_FILE`; elsewhere, or without that file, they write and report nothing, also when they fail. When the
-project's own settings call the hook for an event, the user-level call for that event stops, so no session listens twice.
+`VNX_MSG_ROLES_FILE`; elsewhere, or without that file, they write and report nothing, also when they fail. The user-level
+call for an event stops only when the project calls the hook for that event without a matcher (none, empty or `*`), as a
+`command` without a condition field (on `FileChanged` with `asyncRewake`). Otherwise both act, which does no harm.

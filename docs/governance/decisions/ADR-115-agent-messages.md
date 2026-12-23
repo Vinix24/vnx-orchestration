@@ -220,7 +220,6 @@ Nine builds work from this section. Each owns its own files; no two edit the sam
 | MSG-2e | `scripts/t0_rotate_spawn.sh`: the writer of `takeover.json` | - |
 | MSG-3 | `scripts/lib/agent_message_bell.py` | the three hooks and their settings, the line in the T0 role. Session start may cost at most 200 ms more, measured before and after |
 | MSG-3b | `scripts/lib/agent_message_sweep.py` | the `msg:` ref in `scripts/lib/operator_queue_ask.py` |
-| MSG-5 | `scripts/lib/guard_install.py`: `--bell on\|off` | the word `user` of the hook script and `agent_message_bell.py` |
 | MSG-K | `scripts/lib/config_registry.py`: all `VNX_MSG_*` rows | - |
 
 ### Ledger lines

@@ -255,10 +255,10 @@ def home(box):
     return box
 
 
-def user(home, event, folder="project", account=".claude", **extra):
+def user(home, event, folder="project", account=".claude", source=None, **extra):
     """The result of the installed command string of ``event``, run in ``folder`` as Claude Code does."""
     command = json.loads((home / account / "settings.json").read_text())["hooks"][event][0]["hooks"][0]["command"]
-    payload = {"cwd": str(home / folder), "file_path": str(bell.bell_path(messages_dir(home), ROLE))}
+    payload = {"source": source, "cwd": str(home / folder), "file_path": str(bell.bell_path(messages_dir(home), ROLE))}
     return result(run(home, None, payload, argv=["sh", "-c", command], CLAUDE_CONFIG_DIR=str(home / account), **extra))
 
 
@@ -270,42 +270,17 @@ def silent(home, folder, **extra):
     assert snapshot() == before
 
 
-@pytest.mark.parametrize("folder", ["client", "private"])
-def test_user_level_does_nothing_outside_the_role_folders(home, folder):
-    silent(home, folder)
-    silent(home, folder, stdin="{not json", VNX_MSG_ENABLED="no-bool")
-    (home / "scripts/lib/atomic_io.py").unlink()  # a failure before the role is known shows nothing either
-    silent(home, folder)
-    (home / HOOK).unlink()
-    silent(home, folder)
-
-
-@pytest.mark.parametrize("name", ["", "missing.json", "broken.json"])
-def test_user_level_without_a_usable_roles_file_does_nothing(home, name):
+@pytest.mark.parametrize("folder, roles", [("client", "roles.json"), ("private", "roles.json"),
+                                           ("project", ""), ("project", "missing.json"), ("project", "broken.json")])
+def test_user_level_does_nothing_without_a_role_folder(home, folder, roles):
     (home / "broken.json").write_text("{")
-    silent(home, "project", VNX_MSG_ROLES_FILE=name and str(home / name))
-
-
-def test_user_level_listens_once_and_wakes_in_the_folder_of_the_role(home):
-    code, out, err = user(home, "SessionStart")
-    assert (code, err, (home / "calls").read_text()) == (0, "", "msg listen\n")
-    assert json.loads(out)["hookSpecificOutput"]["watchPaths"] == [str(bell.bell_path(messages_dir(home), ROLE))]
-    assert user(home, "FileChanged") == (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')
-    assert user(home, "SessionEnd", stdin="{")[2] == "[vnx msg] doorbell end failed: JSONDecodeError\n"
-    assert user(home, "SessionEnd") == (0, "", "") and ledger(home)[-1]["action"] == "released"
-
-
-@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
-def test_user_level_leaves_the_bell_to_a_project_that_names_the_hook(home, name):
-    own = home / "project" / ".claude" / name
-    own.parent.mkdir()
-    shutil.copy(ROOT / ".claude" / "settings.json", own)
-    silent(home, "project")
-    own.write_text("{")
-    silent(home, "project", VNX_MSG_ENABLED="0")
-    assert user(home, "SessionStart") == (1, "", "[vnx msg] doorbell start failed: project_settings_unreadable\n")
-    shutil.copy(home / ".claude" / "settings.json", own)  # HOME as a role folder: only the user-level entry is there
-    assert user(home, "SessionStart")[0] == 0 and len(listeners(home)) == 1
+    named = {"VNX_MSG_ROLES_FILE": roles and str(home / roles)}
+    silent(home, folder, **named)
+    silent(home, folder, stdin="{not json", VNX_MSG_ENABLED="no-bool", **named)
+    (home / "scripts/lib/atomic_io.py").unlink()  # a failure before the role is known shows nothing either
+    silent(home, folder, **named)
+    (home / HOOK).unlink()
+    silent(home, folder, **named)
 
 
 @pytest.mark.parametrize("kept", [("start",), ("end",), ("changed",), ("start", "end", "changed"), ()], ids="-".join)
@@ -319,3 +294,56 @@ def test_a_project_silences_only_the_events_it_names_the_hook_for(home, kept):
     assert (user(home, "SessionStart")[1] == "") == ("start" in kept)
     assert (user(home, "FileChanged")[0] == 0) == ("changed" in kept)
     assert user(home, "SessionEnd")[0] == 0 and (ledger(home)[-1]["action"] == "released") != ("end" in kept)
+
+
+@pytest.mark.parametrize("name", ["settings.json", "settings.local.json"])
+def test_unreadable_project_settings_fail_only_the_user_level_in_a_role_folder(home, name):
+    (home / "project/.claude").mkdir()
+    (home / "project/.claude" / name).write_text("{")
+    silent(home, "project", VNX_MSG_ENABLED="0")
+    assert user(home, "SessionStart") == (1, "", "[vnx msg] doorbell start failed: project_settings_unreadable\n")
+    shutil.copy(home / ".claude" / "settings.json", home / "project/.claude" / name)  # only the user-level entry is there
+    assert user(home, "SessionStart")[0] == 0 and len(listeners(home)) == 1
+
+
+ENTRIES = {  # changes to the group and to the entry, and whether it silences; None removes the field
+    "star": ({"matcher": "*"}, {}, True),
+    "braces": ({}, {"command": f'f={guard_install.BELL_HOOK}; exec bash "${{f}}" start'}, True),
+    "resume": ({"matcher": "resume"}, {}, False),
+    "null": ({"matcher": None}, {}, False),
+    "no-type": ({}, {"type": None}, False),
+    "prompt": ({}, {"type": "prompt"}, False),
+    "condition": ({}, {"if": "Bash(git *)"}, False),
+}
+
+
+@pytest.mark.parametrize("group, entry, silences", ENTRIES.values(), ids=ENTRIES)
+def test_only_an_entry_that_surely_runs_silences_the_user_level(tmp_path, group, entry, silences):
+    own = {"type": "command", "command": f'f={guard_install.BELL_HOOK}; exec bash "$f" start', **entry}
+    (tmp_path / ".claude").mkdir()
+    hooks = {"SessionStart": [{**group, "hooks": [{k: v for k, v in own.items() if v is not None}]}]}
+    (tmp_path / ".claude" / "settings.json").write_text(json.dumps({"hooks": hooks}))
+    assert bell._project_rings(str(tmp_path), "start") is silences
+
+
+def test_both_levels_acting_on_one_call_does_no_harm(home):
+    hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]
+    for event, _ in guard_install.BELL_EVENTS:
+        hooks[event] = [{**group, "matcher": "resume"} for group in hooks[event]]
+    (home / "project/.claude").mkdir()
+    (home / "project/.claude/settings.json").write_text(json.dumps({"hooks": hooks}))
+    started = user(home, "SessionStart", source="startup")  # the matcher does not let the project hook run here
+    assert started[0] == 0 and len(listeners(home)) == 1
+    assert json.loads(started[1])["hookSpecificOutput"]["watchPaths"] == [str(bell.bell_path(messages_dir(home), ROLE))]
+    assert run(home, "start", {"source": "resume"}).returncode == 0 and len(listeners(home)) == 1
+    assert (home / "calls").read_text() == "msg listen\n"  # the user-level call went through ``vnx msg``
+    assert user(home, "SessionEnd", stdin="{")[2] == "[vnx msg] doorbell end failed: JSONDecodeError\n"
+    rung = {"file_path": str(bell.bell_path(messages_dir(home), ROLE))}
+    before = ledger(home)
+    assert result(run(home, "changed", rung)) == user(home, "FileChanged") == (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')
+    assert ledger(home) == before
+    # The other call releases between the look at the ledger and the release of this one: run the release twice.
+    (home / "bin/vnx").write_text(f'bash "{ROOT}/bin/vnx" "$@"\nexec bash "{ROOT}/bin/vnx" "$@"\n')
+    assert user(home, "SessionEnd") == (0, "", "")
+    assert result(run(home, "end")) == (0, "", "")
+    assert [line["action"] for line in listeners(home)] == ["registered", "released"]
