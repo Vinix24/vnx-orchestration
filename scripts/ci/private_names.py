@@ -131,7 +131,9 @@ def main(argv: list) -> int:
     args = ap.parse_args(argv)
     list_path = Path(os.path.expanduser(os.environ.get("VNX_PRIVATE_NAMES_FILE") or DEFAULT_LIST))
     try:
-        names = load_names(list_path) if list_path.is_file() else []
+        names = load_names(list_path)
+    except (FileNotFoundError, NotADirectoryError):  # only an absent list is "missing"; a denied one is an error below
+        names = []
     except (OSError, UnicodeDecodeError) as exc:
         print(f"private names list unreadable ({type(exc).__name__})", file=sys.stderr)
         return 2
