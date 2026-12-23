@@ -32,7 +32,7 @@ except ImportError:  # vnx-silent-except: imported as scripts.lib.operator_queue
 
 BRON = {"promote": 1, "besluit": 2, "vraag": 8}
 FORMS = ("dlv:<id>", "oi:<id>", "track:<id>:<fase>", "config:<sleutel>", "verdict:<id>", "antwoord:<hash>", "pr:<n>", "proposal:<id>",
-         "rulegap:<role>:<class>:<mechanism>")
+         "rulegap:<role>:<class>:<mechanism>", "msg:<message_id>:<reason>")
 _ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _REF = {
     "dlv": re.compile(rf"^dlv:({_ID})$"), "oi": re.compile(rf"^oi:({_ID})$"),
@@ -41,16 +41,17 @@ _REF = {
     "pr": re.compile(r"^pr:([1-9][0-9]{0,8})$"),
     "proposal": re.compile(r"^proposal:([0-9a-f]{12})\Z"),
     "rulegap": re.compile(r"^rulegap:([A-Za-z0-9][A-Za-z0-9_-]*):(KC|NSF|NSL|EI|TP|RACE|OTHER):([a-z][a-z0-9_]*)\Z"),
+    "msg": re.compile(r"^msg:(M-[0-9a-f]{16}):(no_ack|unknown|stale)\Z"),
 }
 RULEGAP_ACCEPT, RULEGAP_REJECT = "accept", "reject"  # ADR-107: the whole answer vocabulary of a rulegap point
 OI_ANSWERED = frozenset({"closed", "done", "deferred", "wontfix"})
 MAX_QUOTE = 300
 
 class RefRefused(ValueError):
-    """The ref is not one of the eight forms of ADR-076 and its amendments."""
+    """The ref is not one of the forms of ADR-076, its amendments and ADR-115."""
 
 def parse_ref(text: Any) -> Tuple[str, Tuple[str, ...]]:
-    """``(kind, parts)`` of a ref; raises RefRefused naming the eight forms for anything else."""
+    """``(kind, parts)`` of a ref; raises RefRefused naming the forms for anything else."""
     if isinstance(text, str):
         for kind, pattern in _REF.items():
             found = pattern.match(text)
@@ -84,7 +85,7 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
         _dlv_refusal(project_id, parts[0], data_root)
     if bron == "promote" and kind != "dlv":
         raise RefRefused("bron promote takes only a dlv:<id> ref")
-    if kind in ("proposal", "rulegap") and bron != "besluit":
+    if kind in ("proposal", "rulegap", "msg") and bron != "besluit":
         raise RefRefused(f"a {kind}:... ref opens only with bron besluit")
     if kind == "pr":
         if bron != "besluit":
@@ -369,6 +370,23 @@ def _eval_pr(src: _Source, number: str, point: Dict[str, Any]) -> tuple:
     state = gh_pr_state(src.project_id, int(number))
     return _OPEN if state == "OPEN" else ("closed", "vervallen", f"gh pr view {number}: state={state}", "onbekend")
 
+# ADR-115 decision 12: reason -> (the states the point waits in, the state whose count is the point's revisie)
+_MSG_WAITS = {"no_ack": (("new",), "new"), "unknown": (("unknown",), "unknown"), "stale": (("taken", "waiting"), "taken")}
+
+def _eval_msg(src: _Source, message_id: str, reason: str, point: Dict[str, Any]) -> tuple:
+    """Closes only when the message ledger shows that the message left the state; anything unreadable is unknown."""
+    try:
+        am = importlib.import_module("agent_messages")
+        message = am.read_fold(am.msg_dir()).messages.get(message_id)
+    except Exception as exc:  # vnx-silent-except: an unreadable ledger is an unknown line, never a close
+        return ("unknown", f"message ledger unreadable ({type(exc).__name__}: {exc})")
+    if message is None:
+        return ("unknown", f"{message_id} is not in the message ledger")
+    states, counted = _MSG_WAITS[reason]
+    if message.state in states and message.occurrences.get(counted, 0) <= point["revisie"]:
+        return _OPEN
+    return ("closed", "beantwoord", f"message ledger: {message_id}.state={message.state}", "onbekend")
+
 def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: Optional[Path]) -> tuple:
     try:
         kind, parts = parse_ref(point["ref"])
@@ -384,8 +402,8 @@ def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: O
             ts = _answer_ts(project_id, point["point_id"], state_dir)
             return _OPEN if ts is None else ("closed", "beantwoord", ts, "t0_namens_operator")
         evaluator = {"dlv": _eval_dlv, "oi": _eval_oi, "track": _eval_track, "config": _eval_config,
-                     "verdict": _eval_verdict, "pr": _eval_pr}.get(kind)
-        if evaluator in (_eval_track, _eval_config, _eval_verdict, _eval_pr):
+                     "verdict": _eval_verdict, "pr": _eval_pr, "msg": _eval_msg}.get(kind)
+        if evaluator in (_eval_track, _eval_config, _eval_verdict, _eval_pr, _eval_msg):
             return evaluator(src, *parts, point)
         if evaluator:
             return evaluator(src, *parts)
