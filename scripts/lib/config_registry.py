@@ -625,6 +625,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "key. Must be a finite positive integer; invalid configuration is rejected before collection.",
         scope="project", minimum=1,
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_CI_RUNS_MAX_UNREADABLE": _e(
+        "VNX_CI_RUNS_MAX_UNREADABLE", "integer", "5", "gate",
+        "How many run attempts of the 14-day window GitHub may answer unusably (source_invalid) "
+        "before the ci_runs beacon fails (ADR-097 section 3; OI-3501). One bad old attempt would "
+        "otherwise hide a real failure for two weeks; more than this points at the reader or at "
+        "GitHub. 0 tolerates none. Must be an integer >= 0.", scope="project", minimum=0,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_CI_JUNIT_ARTIFACT": _e(
         "VNX_CI_JUNIT_ARTIFACT", "string", "", "gate",
         "JUnit artifact name per attempt (ADR-097 section 2; owner M3b). Empty means test fields "
