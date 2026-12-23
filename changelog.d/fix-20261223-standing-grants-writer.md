@@ -1,0 +1,1 @@
+- The standing grants ledger (ADR-116) has one reader and one writer in `scripts/lib/standing_grants.py`: a lock, a check of every line before it is written, and an unreadable ledger that refuses instead of answering. No command uses it yet.

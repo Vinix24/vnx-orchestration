@@ -1,9 +1,14 @@
-"""ADR-116 SG-1: the lines of the standing grants ledger and their fold, with invented content and no file."""
+"""ADR-116 SG-1: the standing grants ledger, its lines, fold, reader and writer, with invented content in tmp_path."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
+import stat
+import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,9 +17,11 @@ import pytest
 LIB = Path(__file__).resolve().parent.parent / "scripts" / "lib"
 sys.path.insert(0, str(LIB))
 
+import dispatch_start  # noqa: E402
 import standing_grants as sg  # noqa: E402
 
-END = "2027-01-06T12:00:00Z"
+NOW = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
+LEDGER, END = "standing_grants.ndjson", "2027-01-06T12:00:00Z"
 NULLABLE = {("granted", "accepted_by"), ("revoked", "revoked_by"), ("claimed", "spec_sha256"),
             *(("use_result", name) for name in ("reason", "exit_code", "duration_ms", "reference"))}
 
@@ -187,3 +194,173 @@ def test_an_error_text_is_masked(monkeypatch):
     assert error.code == "revoked" and secret not in str(error) and "<secret>" in str(error)
     monkeypatch.setattr(sg.secret_patterns, "mask", lambda text: 1 / 0)
     assert str(sg.InputRefused("input_invalid", secret)) == "input_invalid: the text could not be masked"
+
+
+def test_question_and_copy_block():
+    (proposal,) = fold(P).proposals.values()
+    assert sg.question(proposal) == ("Standing grant: may operating/t0 do read_only_measurement on docs/measurements.md, "
+                                     f"1 items, until {END}, at most 3 uses?")
+    assert sg.copy_block(P["proposal_sha256"]) == f"grant {P['proposal_sha256'][:12]} accept"
+    with pytest.raises(sg.InputRefused, match="input_invalid"):
+        sg.question(sg.replace(proposal, scope_ref="d" * 200))
+
+
+def write(box, *lines, end=b"\n"):
+    (box / LEDGER).write_bytes(b"\n".join(enc(one) for one in lines) + end)
+
+
+def read(box):
+    return sg.read_fold(box, "vnx-dev")
+
+
+def add(box, new):
+    return sg._transact(box, "vnx-dev", lambda state: new, now=NOW)
+
+
+def refused(box, match=""):
+    for call in (read, lambda box: add(box, C), lambda box: add(box, None)):  # reader and writer alike
+        with pytest.raises(sg.Refused, match="ledger_unreadable.*" + match):
+            call(box)
+
+
+def test_no_file_is_an_empty_fold_and_is_revoked_needs_a_known_grant(tmp_path):
+    assert read(tmp_path) == sg.Fold() == read(tmp_path / "absent")
+    (tmp_path / "file").touch()
+    with pytest.raises(sg.Refused, match="ledger_unreadable"):
+        read(tmp_path / "file")
+    write(tmp_path, P, G)
+    assert sg.is_revoked(tmp_path, "vnx-dev", GID) is False
+    with pytest.raises(sg.Refused, match="unknown_grant"):
+        sg.is_revoked(tmp_path, "vnx-dev", "G-" + "0" * 16)
+    write(tmp_path, P, G, R)
+    assert sg.is_revoked(tmp_path, "vnx-dev", GID) is True
+
+
+def test_the_next_writer_closes_a_complete_half_line(tmp_path):
+    write(tmp_path, P, G, end=b"")  # complete JSON: it counts, and the next writer closes it
+    assert GID in read(tmp_path).grants
+    add(tmp_path, C)
+    lines = (P, G, {**C, "ts": "2026-12-24T09:00:00Z"})
+    assert (tmp_path / LEDGER).read_bytes() == b"".join(enc(one) + b"\n" for one in lines)
+
+
+def test_the_writer_validates_and_writes_whole_private_lines(tmp_path, monkeypatch):
+    monkeypatch.setattr(sg.os, "write", lambda fd, data, real=os.write: real(fd, bytes(data[:7])))
+    state, wrote = add(tmp_path, P)
+    assert list(state.proposals) == [P["proposal_sha256"]] and wrote["ts"] == "2026-12-24T09:00:00Z"
+    assert state == read(tmp_path) and add(tmp_path, None) == (state, None)
+    assert {stat.S_IMODE(one.stat().st_mode) for one in tmp_path.glob(LEDGER + "*")} == {0o600}
+    before = (tmp_path / LEDGER).read_bytes()
+    for bad in (P, C, {**G, "accepted_by": float("nan")}, {**G, "accepted_by": object()}):
+        with pytest.raises(sg.InputRefused, match="input_invalid"):
+            add(tmp_path, bad)
+    assert (tmp_path / LEDGER).read_bytes() == before
+    with pytest.raises(sg.LedgerUnwritable):
+        add(tmp_path / "absent", P)
+    monkeypatch.setattr(sg.os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(sg.LedgerUnwritable):
+        add(tmp_path, G)
+
+
+def test_two_processes_that_append_see_each_other(tmp_path):
+    write(tmp_path, P, G)
+    code = ("import sys, time; sys.path[:0] = sys.argv[1:3]\nimport standing_grants as sg, test_standing_grants as t\n"
+            "def build(fold):\n    n = len(fold.executions) + 1; time.sleep(0.3)\n"
+            "    return {**t.C, 'execution': n, 'seq': n}\n"
+            "sg._transact(t.Path(sys.argv[3]), 'vnx-dev', build, now=t.NOW)")
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(LIB), str(Path(__file__).parent), str(tmp_path)])
+            for _ in range(2)]
+    assert [run.wait(timeout=60) for run in runs] == [0, 0]
+    assert sorted(read(tmp_path).executions) == [(GID, 1), (GID, 2)]
+
+
+def test_a_held_lock_ends_with_an_error_also_when_its_file_was_replaced(tmp_path, monkeypatch):
+    path, real = tmp_path / (LEDGER + ".lock"), fcntl.flock
+
+    def flock(fd, mode):
+        monkeypatch.setattr(sg.fcntl, "flock", real)
+        real(fd, mode)
+        path.unlink()  # the waiter now holds a file that is no longer at the path
+        path.touch()
+    monkeypatch.setattr(sg.fcntl, "flock", flock)
+    monkeypatch.setattr(sg, "LOCK_WAIT_S", 0.05)
+    held = sg._lock(tmp_path, fcntl.LOCK_EX)
+    with pytest.raises(sg.LedgerUnwritable, match="ledger_unwritable .*TimeoutError"):
+        add(tmp_path, P)
+    with pytest.raises(sg.Refused, match="ledger_unreadable .*TimeoutError"):
+        read(tmp_path)
+    os.close(held)
+    with pytest.raises(sg.LedgerUnwritable):  # replaced while the writer holds it
+        sg._transact(tmp_path, "vnx-dev", lambda state: path.unlink() or path.touch() or P, now=NOW)
+    assert not (tmp_path / LEDGER).exists()
+
+
+def test_a_write_that_stops_halfway_stops_the_next_writer_too(tmp_path, monkeypatch):
+    write(tmp_path, P, G)
+    before, real = (tmp_path / LEDGER).read_bytes(), os.write
+
+    def full_disk(fd, data):
+        monkeypatch.setattr(sg.os, "write", lambda fd, data: 0)
+        return real(fd, bytes(data[:40]))
+    monkeypatch.setattr(sg.os, "write", full_disk)
+    with pytest.raises(sg.LedgerUnwritable, match="ledger_unwritable"):
+        add(tmp_path, R)
+    monkeypatch.setattr(sg.os, "write", real)
+    half = (tmp_path / LEDGER).read_bytes()
+    assert half == before + enc({**R, "ts": "2026-12-24T09:00:00Z"})[:40]
+    refused(tmp_path, "line 3")
+    assert (tmp_path / LEDGER).read_bytes() == half
+
+
+@pytest.mark.parametrize("name", [LEDGER, LEDGER + ".lock"])
+def test_a_symlinked_or_foreign_file_is_refused(tmp_path, monkeypatch, name):
+    box, target = tmp_path / "state", tmp_path / "target"
+    box.mkdir()
+    target.write_bytes(enc(P) + b"\n")
+    (box / name).symlink_to(target)
+    refused(box)
+    assert target.read_bytes() == enc(P) + b"\n"
+    (box / name).unlink()
+    (box / name).touch()
+    read(box)
+    monkeypatch.setattr(sg.os, "geteuid", lambda: os.getuid() + 1)
+    refused(box, "of this user")
+
+
+@pytest.fixture
+def zone(monkeypatch):
+    yield lambda name: (monkeypatch.setenv("TZ", name), time.tzset())
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize("wrote, reads, claimed", [
+    *((a, b, C["ts"]) for a in ("UTC0", "AAA-14", "BBB11:07") for b in ("UTC0", "AAA-14", "BBB11:07")),
+    ("UTC0", "CET-1CEST,M3.5.0,M10.5.0/3", "2026-10-25T00:30:00Z")])  # there 02:30 happens twice; this is the first
+def test_another_time_zone_is_not_another_process(monkeypatch, zone, wrote, reads, claimed):
+    at, text = sg.am._parse_ts(claimed).timestamp(), dispatch_start._format_lstart
+    zone(wrote)
+    use = sg.replace(fold(P, G, C).executions[(GID, 1)], ts=claimed, pid_started=text(at - 1))
+    zone(reads)
+    for start, state in ((at - 1, "in_progress"), (at + 7200, "unknown")):  # after the claim: another process
+        monkeypatch.setattr(dispatch_start, "probe_process_started_at", lambda pid, start=start: ("alive", text(start)))
+        assert sg.state_of(use) == state
+
+
+def test_state_of(monkeypatch, zone):
+    zone("UTC0")
+    use = fold(P, G, C).executions[(GID, 1)]
+    for answer, state in {("alive", use.pid_started): "in_progress", ("dead", None): "unknown",
+                          ("alive", "Thu Dec 24 08:30:00 2026"): "unknown", ("unknown", None): "in_progress",
+                          ("alive", None): "in_progress", ("alive", "no time"): "in_progress",
+                          ("nonsense", "x"): "in_progress"}.items():
+        monkeypatch.setattr(dispatch_start, "probe_process_started_at", lambda pid, answer=answer: answer)
+        assert sg.state_of(use) == state, answer
+    monkeypatch.setattr(dispatch_start, "probe_process_started_at", lambda pid: 1 / 0)
+    assert sg.state_of(use) == "in_progress"
+    monkeypatch.undo()
+    assert sg.state_of(sg.replace(use, outcome="failed")) == "failed"
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait(timeout=60)
+    assert sg.state_of(sg.replace(use, pid=child.pid)) == "unknown"
+    assert sg.state_of(sg.replace(use, pid=None)) == "in_progress"
