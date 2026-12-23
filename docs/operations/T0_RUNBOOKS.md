@@ -71,8 +71,8 @@ It needs a `pr_merged` receipt with a `merge_sha`, merged after the block was li
 A dispatch that delivered no PR by design is closed with `--report-only` instead of `--pr` (exactly one of the two):
 `vnx objective resolve-finding <track> --finding gate:phantom_guard:<dispatch-id> --report-only --reason "<why>"`.
 It needs all of: a stored `dispatch-spec.json` of that dispatch and track whose only writable path is `.vnx/report/<dispatch-id>.md`
-(every other entry `read`), its report in `unified_reports/` passing the report contract, and a `dispatch_governed` receipt
-with status `success`. The guard itself no longer blocks such a dispatch when its report is valid.
+(every other entry `read`), its report in `unified_reports/` passing the report contract, a `dispatch_governed` receipt
+with status `success` and a `dispatch_started` line of this project (none of another; an older dispatch without one stays refused). The guard itself no longer blocks such a dispatch when its report is valid.
 
 ### 2.3 Create new item when needed
 

@@ -13,11 +13,13 @@ from test_gate_findings_bridge import PROJECT_A, PROJECT_B, _build_db, _insert_d
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import actor_class  # noqa: E402
+import dispatch_start  # noqa: E402
 import planning_cli  # noqa: E402
 import track_reconciler  # noqa: E402
 import tracks  # noqa: E402
 from envelope_govern import _govern  # noqa: E402
 from envelope_types import EnvelopeSpec, _AdapterResult  # noqa: E402
+from governance_emit import emit_dispatch_receipt  # noqa: E402
 from report_only import is_report_only  # noqa: E402
 
 DID, TRACK = "plan-1", "feat-1"
@@ -94,10 +96,33 @@ def test_build_spec_stays_phantom_whatever_the_report_says(sd):
 
 
 SPEC = {"dispatch_id": DID, "track_id": TRACK, "project_id": PROJECT_A, "dispatch_paths": [{"path": OWN}, READ]}
-GOVERNED = {"event_type": "dispatch_governed", "status": "success", "project_id": PROJECT_A, "dispatch_id": DID}
 
 
-def _proof(state, spec=SPEC, report=REPORT, receipt=GOVERNED, tail=""):
+NO_USAGE = dict(zip(("token_usage", "cost_usd"), ({}, None)))
+
+
+def _governed(state, status="success", did=DID, extra=None):
+    ledger = emit_dispatch_receipt(
+        dispatch_id=did, terminal_id="T1", provider="claude", model="sonnet", pr_id=None, status=status,
+        completion_pct=100, risk=0.0, findings=[], duration_seconds=1.0, **NO_USAGE,
+        state_dir=state, receipt_kind="dispatch", lifecycle_v3=True)
+    if extra:  # the writer has no project_id field; a line that names one is edited after it
+        *head, last = ledger.read_text().splitlines()
+        ledger.write_text("\n".join([*head, json.dumps({**json.loads(last), **extra})]) + "\n")
+
+
+def _started(state, project=PROJECT_A, did=DID):
+    """The door's own writer of the line, without a dispatch: dispatch_start._append_start_line."""
+    handover = dispatch_start.Handover(project_id=project, dispatch_id=did, attempt=1, lifecycle_mode="v3",
+                                       door_pid=1, door_started_at="x", started_at="2026-12-23T10:00:00Z",
+                                       role="backend-developer")
+    spec_file = state.parent / "staged-spec.json"
+    spec_file.write_text("{}")
+    dispatch_start._append_start_line(handover, role=handover.role, base_sha="abc1234", spec_file=spec_file,
+                                      target_slot=None, state_dir=state)
+
+
+def _proof(state, spec=SPEC, report=REPORT, governed={}, started=(PROJECT_A,), tail=""):
     with sqlite3.connect(state / "runtime_coordination.db") as conn:
         present = {r[1] for r in conn.execute("PRAGMA table_info(dispatches)")}
         for column in {"output_ref", "output_kind"} - present:  # the reconciler reads both
@@ -108,7 +133,11 @@ def _proof(state, spec=SPEC, report=REPORT, receipt=GOVERNED, tail=""):
     (bundle / "dispatch-spec.json").write_text(json.dumps(spec))
     if report is not None:
         _write_report(state, report)
-    (state / "t0_receipts.ndjson").write_text(json.dumps(receipt) + "\n" + tail)
+    for project in started:
+        _started(state, project, governed.get("did", DID))
+    _governed(state, **governed)
+    with open(state / "t0_receipts.ndjson", "a") as fh:
+        fh.write(tail)
 
 
 def _resolve(state, *proof):
@@ -135,10 +164,15 @@ def test_resolve_report_only_closes_and_unblocks(sd, monkeypatch):
     ({"spec": []}, "does not name"),
     ({"report": None}, "missing or unreadable"),
     ({"report": "# half\n"}, "fails the report contract"),
-    ({"receipt": {**GOVERNED, "status": "failed"}}, "no dispatch_governed receipt"),
-    ({"receipt": {**GOVERNED, "status": None}}, "no dispatch_governed receipt"),
-    ({"receipt": {**GOVERNED, "project_id": PROJECT_B}}, "no dispatch_governed receipt"),
-    ({"receipt": {**GOVERNED, "dispatch_id": DID + "0"}}, "no dispatch_governed receipt"),
+    ({"governed": {"status": "failed"}}, "no dispatch_governed receipt"),
+    ({"governed": {"status": "unknown"}}, "no dispatch_governed receipt"),
+    ({"governed": {"extra": {"status": None}}}, "no dispatch_governed receipt"),
+    ({"governed": {"extra": {"project_id": PROJECT_B}}}, "no dispatch_governed receipt"),
+    ({"governed": {"extra": {"project_id": None}}}, "no dispatch_governed receipt"),
+    ({"governed": {"did": DID + "0"}}, "no dispatch_governed receipt"),
+    ({"started": ()}, "no dispatch_started line"),
+    ({"started": (PROJECT_B,)}, "of another project"),
+    ({"started": (PROJECT_A, PROJECT_B)}, "of another project"),
     ({"tail": '{"event_type": "dispatch_governed", broken\n'}, "receipt ledger unreadable"),
 ])
 def test_resolve_report_only_refuses(sd, capsys, proof, message):

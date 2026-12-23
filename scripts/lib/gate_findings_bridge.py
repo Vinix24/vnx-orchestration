@@ -288,10 +288,22 @@ def _report_only_evidence(state_dir: Path, track_id: str, project_id: str, dispa
     problem = report_problem(data_dir / "unified_reports" / f"{dispatch_id}.md")
     if problem:
         raise FindingRefused(problem)
-    if not any((r.get("event_type"), r.get("status"), r.get("project_id"), r.get("dispatch_id"))
-               == ("dispatch_governed", "success", project_id, dispatch_id)
-               for r in _ledger_lines(state_dir / "t0_receipts.ndjson", b"dispatch_governed")):
+    _delivered_in_ledger(state_dir / "t0_receipts.ndjson", project_id, dispatch_id)
+
+
+def _delivered_in_ledger(receipts: Path, project_id: str, dispatch_id: str) -> None:
+    """FindingRefused unless a successful dispatch_governed line and this project's start line agree."""
+    # The governed writer sets no project_id; the door's start line names the project.
+    if not any((r.get("event_type"), r.get("status"), r.get("dispatch_id")) == ("dispatch_governed", "success", dispatch_id)
+               and ("project_id" not in r or r["project_id"] == project_id)
+               for r in _ledger_lines(receipts, b"dispatch_governed")):
         raise FindingRefused(f"no dispatch_governed receipt with status success for {dispatch_id!r} in project {project_id!r}")
+    projects = [r.get("project_id") for r in _ledger_lines(receipts, b"dispatch_started")
+                if (r.get("event_type"), r.get("dispatch_id")) == ("dispatch_started", dispatch_id)]
+    if not projects:
+        raise FindingRefused(f"no dispatch_started line for {dispatch_id!r}, so no project is proven; an older dispatch without one stays refused")
+    if any(p != project_id for p in projects):
+        raise FindingRefused(f"a dispatch_started line of another project than {project_id!r} exists for {dispatch_id!r}")
 
 
 def _merge_evidence(conn: sqlite3.Connection, state_dir: Path, track_id: str, project_id: str,
