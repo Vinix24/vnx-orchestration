@@ -7,10 +7,12 @@ see [`docs/onboarding/ONBOARDING_GUIDE.md`](onboarding/ONBOARDING_GUIDE.md).
 ## Prerequisites
 
 VNX does not run models itself. It drives existing coding CLIs as subprocesses
-and governs the result. You need Python 3.11 to 3.13. The default dispatch lane
-needs an installed and authenticated `claude` CLI on your PATH (other lanes:
-`codex`, `gemini`, `kimi`), and using it incurs that provider's subscription or
-credit usage. `vnx dispatch-agent` fails at spawn if no worker CLI is present.
+and governs the result. You need Python 3.11 to 3.13.
+You need macOS: a builder runs in a sandbox, and that sandbox exists on macOS only today.
+A dispatch that builds needs an installed and authenticated `claude` CLI on your
+PATH, and using it incurs that provider's subscription or credit usage. No other
+CLI builds: the door refuses `codex` and `kimi`, and refuses `gemini` for a role
+that may write. `codex` is the default first reviewer. `vnx dispatch-agent` fails at spawn if no worker CLI is present.
 `vnx doctor` flags this with a `tool:worker-cli` warning. A zero-key exploration
 of the governance flow is not shipped, and the old replay demo was retired.
 

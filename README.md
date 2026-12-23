@@ -34,7 +34,7 @@ VNX takes a different route. I do not ask the agents to govern themselves. I put
 <tr><td><b>A receipt for every dispatch</b></td><td>Each dispatch leaves an append-only receipt: what was asked, which model did it and how it ended. The central ledger of my projects held 74,898 receipts on 22 November 2026. The hash chain exists but is off by default per project, so the ledger is a trail you can read back, not a tamper-proof record.</td></tr>
 <tr><td><b>Each worker gets its own branch</b></td><td>Every worker runs in its own git worktree and branch, so several can run at once. Unfinished work is kept, not wiped.</td></tr>
 <tr><td><b>You decide what runs</b></td><td>A plan can be reviewed by several models before anything is built. That review is advisory by default and blocking when you switch it on. More autonomy is a per-project setting.</td></tr>
-<tr><td><b>The right model per task</b></td><td>For example: Sonnet builds, Codex reviews, a local Ollama model handles private data. The model is one line in the dispatch.</td></tr>
+<tr><td><b>The right model per task</b></td><td>For example: Sonnet builds, Opus takes the harder builds, Codex reviews. The build model is one line in the dispatch.</td></tr>
 </table>
 
 ## Works with
@@ -42,20 +42,21 @@ VNX takes a different route. I do not ask the agents to govern themselves. I put
 | CLI or model | Builds | Reviews | Billing |
 |---|:---:|:---:|---|
 | **Claude Code** (Opus, Sonnet) | yes | yes | your Claude subscription |
-| **Codex CLI** | yes | yes, default first reviewer | your ChatGPT subscription |
-| **Gemini CLI** | no, analysis only | | your Google plan or credits |
-| **Kimi CLI** (K2, K3) | yes | when you pick it | your Kimi subscription |
-| **DeepSeek V4 family**, inside Claude Code with your own key, or via OpenRouter | yes | yes, default second reviewer | your DeepSeek key, or OpenRouter credit |
-| **GLM 5 family**, via OpenRouter | yes | when you pick it | API credit |
-| **Any model on OpenRouter**, inside Claude Code or via a local proxy | yes | | OpenRouter credit |
-| **Any OpenAI-compatible endpoint**, via a local proxy | yes | | your provider's credit |
-| **Ollama**, local | local tasks | | free, inference stays on your machine |
+| **Codex CLI** | no | yes, default first reviewer | your ChatGPT subscription |
+| **Gemini CLI** | no, analysis only | no | your Google plan or credits |
+| **Kimi CLI** (K2, K3) | no | no, plan reviews only | your Kimi subscription |
+| **DeepSeek V4 family**, inside Claude Code with your own key | no | yes, default second reviewer | your DeepSeek key |
+| **GLM 5 family**, via OpenRouter | no | when you pick it | API credit |
+| **Any other model on OpenRouter** | no, text calls only | no | OpenRouter credit |
+| **Ollama**, local | no, local text tasks only | no | free, inference stays on your machine |
+
+A builder runs in a sandbox, and that sandbox exists on macOS only today.
 
 Details per provider: [docs/core/PROVIDER_LANES.md](docs/core/PROVIDER_LANES.md).
 
 ## Quickstart
 
-You need Python 3.11 to 3.13, a git repo with a GitHub remote, `gh` logged in, and a logged-in coding CLI. The example below runs on Claude Code, the default worker.
+You need macOS, because the sandbox a builder runs in exists only there today. You also need Python 3.11 to 3.13, a git repo with a GitHub remote, `gh` logged in, and a logged-in `claude` CLI, the only one that builds.
 
 ```bash
 pip install vnx-orchestration
@@ -163,7 +164,7 @@ These are open. Some are built, some are experiments, some are planned:
 
 ## Is VNX for you?
 
-- You already use Claude Code or Codex and want more than one session working at once.
+- You already use Claude Code and want more than one session working at once.
 - You want a second model to check AI-written code before it reaches `main`.
 - You need to show afterwards what an agent did and which model did it, for a client or an audit.
 - You want to pick the model per task, not per tool.
@@ -173,7 +174,7 @@ These are open. Some are built, some are experiments, some are planned:
 | | |
 |---|---|
 | **Not an agent SDK** | You don't write agents in Python. VNX runs the coding CLIs you already use. |
-| **Not a sandbox** | Worktrees separate working copies, not operating-system privileges. |
+| **Not a full security boundary** | The builder sandbox limits the commands a worker runs. The CLI itself runs as your own user. |
 | **Not a compliance certificate** | You get a local, append-only trail. Certification is still your auditor's call. |
 | **Not proof of correctness** | Review gates enforce process. They do not prove the code is right. |
 | **Not hands-off by default** | It is built for human-gated work. You switch on more autonomy per project. |

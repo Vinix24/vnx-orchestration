@@ -27,13 +27,18 @@ with the release that carries it.
 |---|---|---|---|---|
 | claude-headless | `claude -p` headless, via the door | OAuth subscription (an own `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` switches billing) | the only Claude worker lane (code + commit) | `scripts/lib/dispatch_envelope.py` (`run_envelope_headless_plan`) |
 | claude-subprocess | `claude -p` headless, terminal-pinned | same auth as claude-headless | terminal-pinned single-worker PRs; the worker terminals T1-T3 always take it, T0 opts in | `scripts/lib/subprocess_dispatch.py` |
-| codex | `codex exec` CLI | OpenAI CLI auth | strict diff-mode review (first seat of the default review stack); also a build lane | `scripts/lib/provider_dispatch.py` (`_dispatch_codex`) |
+| codex | `codex exec` CLI | OpenAI CLI auth | strict diff-mode review (first seat of the default review stack); the door refuses it as a builder | `scripts/lib/provider_dispatch.py` (`_dispatch_codex`) |
 | gemini | gemini CLI | Google CLI auth | analysis / non-review work (not a reviewer; the door refuses a build dispatch on it) | `scripts/lib/provider_dispatch.py` (`_dispatch_gemini`) |
-| kimi | Kimi CLI (`kimi login` OAuth) | Kimi CLI OAuth | synthesis / operational review; an explicit choice (build lane, or a stack or chain that names `kimi_gate`), in no default review stack since 2026-11-11 | `scripts/lib/provider_dispatch.py` (`_dispatch_kimi`) |
+| kimi | Kimi CLI (`kimi login` OAuth) | Kimi CLI OAuth | a seat of the plan-gate panel; refused as a builder and as a review seat (`kimi_gate`) | `scripts/lib/provider_dispatch.py` (`_dispatch_kimi`) |
 | claude_gate | `claude -p` headless, read-only (`Read`, `Grep`, `Glob`), MCP off | OAuth subscription, no `ANTHROPIC_*` variable in its environment | review seat, last link of the default takeover chain (after `deepseek_gate`) | `scripts/lib/claude_gate_lane.py` |
-| deepseek-harness | `claude` CLI pointed at DeepSeek's Anthropic-compatible endpoint | own `DEEPSEEK_API_KEY`, key-auth | analysis / implementation on a non-Claude model; second seat of the default review stack (`deepseek_gate`, `deepseek-v4-pro`) | `scripts/lib/provider_dispatch.py` (`_dispatch_deepseek_harness`) |
-| glm-harness | `claude` CLI pointed at a local litellm proxy (`:4141`) fronting OpenRouter | own OpenRouter key, key-auth (`zai-via-openrouter-only`, `glm-via-harness-only`) | review seat reached through an explicit takeover chain or stack (not in the default chain) | `scripts/lib/provider_dispatch.py` (`_dispatch_glm_harness`) |
+| deepseek-harness | `claude` CLI pointed at DeepSeek's Anthropic-compatible endpoint | own `DEEPSEEK_API_KEY`, key-auth | second seat of the default review stack (`deepseek_gate`, `deepseek-v4-pro`); the door refuses it as a builder | `scripts/lib/provider_dispatch.py` (`_dispatch_deepseek_harness`) |
+| glm-harness | `claude` CLI pointed at a local litellm proxy (`:4141`) fronting OpenRouter | own OpenRouter key, key-auth (`zai-via-openrouter-only`, `glm-via-harness-only`) | review seat reached through an explicit takeover chain or stack (not in the default chain); the door refuses it as a builder | `scripts/lib/provider_dispatch.py` (`_dispatch_glm_harness`) |
 | ollama | local Ollama resolver | none (local) | privacy-sensitive work, resolver layer | routed via litellm `ollama` sub-provider |
+
+Only Claude builds. `_provider_reject` in `scripts/lib/dispatch_plan.py` refuses codex, kimi,
+deepseek-harness and glm-harness as a builder with `lane_unsandboxed` (ADR-100 decisions 4
+and 5, amendment A3). A builder runs in a sandbox, and that sandbox exists on macOS only
+today (`preflight` in `scripts/lib/claude_sandbox.py`); on any other platform it is refused.
 
 ### claude-headless
 
@@ -46,7 +51,7 @@ dispatch counts as done. Isolation and report-gate status: `DISPATCH_RULES.md` ย
 **Worker model pin (operator decision 2026-09-23):** T1/T2/T3 default to `sonnet`
 (`workers-kimi-pinned` in `provider_constraints.yaml`, `pin_semantics: default`; the id
 keeps the name from the 2026-07-23 kimi flip). T0 stays on Opus. The pin is advisory:
-`kimi-k3` on the provider lane is an explicit per-dispatch choice, and a build-worker
+a spec that names another Claude model wins, and a build-worker
 dispatch with `provider=claude` and no explicit model resolves to `sonnet` on the
 headless lane without an override.
 
@@ -72,14 +77,17 @@ environment carries an own `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL`
 
 ### codex
 
-`codex exec` for strict diff-mode review. Codex reads a diff and reports
+`codex exec` for strict diff-mode review, not for builds: codex has no builder
+sandbox. Codex reads a diff and reports
 findings against it. This is the first review gate in the cross-vendor adversarial
 pattern (ADR-008, amended 2026-09-26). It wires the event store as its audit sink so a codex
 dispatch leaves the same NDJSON trail as a Claude dispatch.
 
 ### gemini
 
-A provider lane for non-review work. Gemini is not a reviewer: the operator
+A provider lane for read-only analysis. The door refuses a dispatch that writes
+(`_stash_build_reject` in `scripts/lib/dispatch_cli.py`), unless the operator sets
+`VNX_OVERRIDE_STASH_BUILD_LANE=1`. Gemini is not a reviewer: the operator
 retired it as one on 2026-09-26, after a measurement of one `gemini_review`
 record ever and no verdict among them (its binary was never on PATH). The
 review stack is codex first and deepseek_gate on API credit second, with claude as the
@@ -94,20 +102,20 @@ dispatch spec's declared gate that names it is refused outright. Existing
 Kimi runs through the Kimi CLI with `kimi login` OAuth. VNX does not call the
 Moonshot API for this lane (`kimi-via-cli-only`, blocking). Using the CLI keeps
 cost attribution and rate-limit behavior in one place instead of split across an
-API key and a CLI session. Kimi is the synthesis and operational-angle lane:
-where codex finds diff-level defects, kimi reasons about whether the change
-makes operational sense. The Kimi subscription was cancelled on 2026-11-11, so
-no default review stack, takeover chain or gate profile names `kimi_gate`. The
-lane and the gate stay registered for an explicit choice.
+API key and a CLI session. Kimi runs with `--yolo`, without a path scope and
+without a sandbox, so it is refused as a builder and as a review seat: a stack or
+chain that names `kimi_gate` gets that seat refused with `lane_unsandboxed`, and
+no switch turns it back on (`UNSANDBOXED_SEAT_GATES` in
+`scripts/lib/provider_switch.py`). What is left is its seat in the plan-gate panel.
 
 ### deepseek-harness
 
 DeepSeek run through the Claude harness. The `claude` CLI is pointed at
 DeepSeek's Anthropic-compatible endpoint with `ANTHROPIC_BASE_URL`, authenticated
 with my own `DEEPSEEK_API_KEY` in key-auth mode, with telemetry and the updater
-disabled and MCP off. This is an execution lane, not a review lane: it reuses the
-governed Claude spawn path so it emits a receipt and is not the raw `claude -p`
-receipt-bypass.
+disabled and MCP off. It carries the second review seat and a plan-gate panel
+seat. It does not build: the harness starts `claude` with `--bare`, which skips the
+builder sandbox. It reuses the governed Claude spawn path, so it emits a receipt.
 
 Why this lane exists: with the key and the hardening (`ANTHROPIC_BASE_URL`
 redirect, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, telemetry and updater off,
@@ -178,12 +186,12 @@ is not the one on DeepSeek's own API. The table names the family per route.
 | Provider | How VNX drives it | Billing / constraint |
 |---|---|---|
 | **claude** | headless `claude -p`, the only lane since the interactive tmux dispatch lane was removed on 2026-09-18 (#1868) | subscription (own `ANTHROPIC_API_KEY`/`ANTHROPIC_BASE_URL` routes outside) |
-| **codex** | CLI subprocess | subscription; review gate and worker |
-| **gemini** | CLI subprocess | provider subscription or credits; worker lane, not a reviewer |
-| **kimi** | Kimi CLI over OAuth | subscription, while one exists; worker lane and explicit review gate, in no default review stack since 2026-11-11; `kimi-via-cli-only`, no Moonshot SDK |
-| **GLM** (Zhipu, GLM 5 family) | OpenRouter (`litellm:zai`) or the `glm-harness` proxy | API credit; registered gate, not in the default takeover chain; `zai-via-openrouter-only` |
-| **any OpenRouter or OpenAI-compatible model** | claude-CLI harness or the local litellm proxy lane | API credit; routed generically via harness or proxy |
-| **DeepSeek V4 family** | Claude harness with your own DeepSeek key, hardened | API credit (own key); second seat of the default review stack; `deepseek-harness-subscription-blocked` |
+| **codex** | CLI subprocess | subscription; review gate, not a builder |
+| **gemini** | CLI subprocess | provider subscription or credits; read-only analysis, not a builder and not a reviewer |
+| **kimi** | Kimi CLI over OAuth | subscription, while one exists; plan-gate panel seat, not a builder and not a review gate; `kimi-via-cli-only`, no Moonshot SDK |
+| **GLM** (Zhipu, GLM 5 family) | the `glm-harness` proxy in front of OpenRouter | API credit; registered gate, not a builder, not in the default takeover chain; `zai-via-openrouter-only` |
+| **any other OpenRouter model** | `provider_dispatch.py --provider litellm:openrouter:<vendor>/<model>`, one text call without tools | API credit; not a door provider, so neither a builder nor a reviewer |
+| **DeepSeek V4 family** | Claude harness with your own DeepSeek key, hardened | API credit (own key); second seat of the default review stack, not a builder; `deepseek-harness-subscription-blocked` |
 | **ollama** (local, for example Gemma 4 E4B) | local runtime, no network | free and local; resolver and privacy-sensitive work |
 
 ## Review stack and takeover chain
@@ -213,9 +221,9 @@ chain. The default is `codex_gate,deepseek_gate,claude_gate`
 (`gate_request_handler._DEFAULT_REVIEW_GATE_TAKEOVER_CHAIN`, equal to the registry
 default at `config_registry.py:141-143`). The API-credit gate `deepseek_gate` comes
 second and the subscription gate `claude_gate` ends the chain. `kimi_gate` and
-`glm_gate` are not in the default chain: both stay registered gates, and an
-explicit `VNX_REVIEW_GATE_TAKEOVER_CHAIN` or review stack that names them still
-reaches them. A reviewer never runs the builder's model: such a gate is passed over
+`glm_gate` are not in the default chain. An explicit
+`VNX_REVIEW_GATE_TAKEOVER_CHAIN` or review stack that names `glm_gate` still
+reaches it; `kimi_gate` is refused there with `lane_unsandboxed`. A reviewer never runs the builder's model: such a gate is passed over
 like an unavailable one (`scripts/lib/review_vendor.py`). A takeover record of
 `deepseek_gate` signs the seat it took over at the merge door, because
 `deepseek_gate` is a `Gate` enum member and a review peer in the closure verifier.
@@ -311,9 +319,8 @@ before concluding the dispatch did nothing.
 | Code change that commits | claude-headless (the only Claude lane) | Subscription-billed; report gate binds before the receipt |
 | Terminal-pinned single-worker PR | claude-subprocess (opt-in per terminal) | Lease management, Wave-5 smart-context |
 | Strict diff review | codex (`codex exec`) | Reads the diff, reports defects against it |
-| Synthesis / operational review (explicit choice) | kimi | Reasons about whether the change makes sense, not just diff defects; in no default stack |
 | Subscription reviewer, last link of the chain | claude_gate | Read-only `claude -p`; passed over when the builder ran a claude model |
-| Analysis or implementation on a non-Claude model | deepseek-harness | Governed, own-key, account-safe; never on the OAuth subscription |
+| Second review seat on a non-Claude model | deepseek-harness | Governed, own-key, account-safe; never on the OAuth subscription |
 | Privacy-sensitive work, resolver layer | ollama | Local; no data leaves the machine |
 
 Code-and-commit work goes to a Claude lane because that is where report
@@ -330,7 +337,7 @@ I do not claim parity that is not measured.
 - **claude-headless** is the only Claude lane since 2026-09-18. Its isolation and
   report-gate status is in `DISPATCH_RULES.md` ยง8.
 - **claude-subprocess** is the terminal-pinned path for T1-T3.
-- **codex / deepseek_gate / claude_gate** are the default review lanes; kimi stays a review lane for an explicit choice. **gemini** is a non-review
+- **codex / deepseek_gate / claude_gate** are the default review lanes; kimi is refused as one. **gemini** is a non-review
   provider lane. They emit receipts, reports, and an event trail. The synthesized-report
   thinness on analysis-only dispatches is the open gap.
 - **deepseek-harness** is governed and account-safe with the own key. Its
@@ -358,10 +365,10 @@ role land at the provider's native destination under `VNX_AGENT_LAYOUT=on`
 (off by default, ADR-050 and ADR-059, released in 1.9.0).
 
 One `PermissionPolicy` governs every lane (ADR-057), and a review provider is one
-registry row. Workers run on whichever lane the dispatch names.
+registry row. Builders run on Claude only.
 
 That is the extent of it. The role text reaches another harness, and the lanes
-above run workers on codex, kimi, gemini, deepseek and glm. A live T0 session on
+above run reviews and analysis on other models. A live T0 session on
 another harness has not been run on this project, so I do not claim that VNX works
 with any harness. The coupling points that remain are mapped in
 `docs/investigations/2026-10-28-oss-harness-orchestrator.md` and decided in ADR-042.
@@ -378,5 +385,5 @@ route (ADR-106): the rollback keys `VNX_DISPATCH_LEGACY` and
 At the door, GLM is normalized to a claude-CLI harness lane (`glm-harness`, the
 local litellm proxy in front of OpenRouter): the plain `litellm:zai` runner is
 normalized to `glm-harness` at the bridge, backed by the `glm-via-harness-only`
-constraint. A phantom-guard rejects evidence-free GATE-GREEN receipts. All of
+constraint. The door refuses that lane as a builder. A phantom-guard rejects evidence-free GATE-GREEN receipts. All of
 this is on `main`.
