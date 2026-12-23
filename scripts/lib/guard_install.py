@@ -68,6 +68,7 @@ GUARD_EVENTS: Tuple[Tuple[str, str], ...] = (
     ("Stop", ""),
 )
 BELL_HOOK = "agent_message_bell_hook.sh"
+BELL_USER_MARK = 'SCOPE="${2:-}"'  # the line in the hook that reads the second word, `user`
 BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"))
 STATE_OK = "ok"
 STATE_DIFFERS = "differs"
@@ -216,7 +217,7 @@ def entry_states(settings: Mapping, entries: EntrySet = GUARD) -> Dict[str, str]
 
 
 def apply_entries(settings: Mapping, sets: Tuple[EntrySet, ...] = (GUARD,)) -> dict:
-    """A copy of ``settings`` with exactly one guard entry per event. Other hooks stay; every
+    """A copy of ``settings`` with one entry per event of each set, or none. Other hooks stay; every
     entry of ours in an event that does not hold exactly the one correct entry is removed and
     the correct one added, so a second registration of ours never survives next to a correct one. Raises GuardInstallError for a ``hooks`` tree of the
     wrong shape rather than guessing."""
@@ -545,7 +546,7 @@ _MISSING = object()
 def write_settings(path: Path, *, on_compare: Optional[Callable[[], None]] = None,
                    sets: Tuple[EntrySet, ...] = (GUARD,),
                    before_replace: Optional[Callable[[], None]] = None) -> FileResult:
-    """Install the three entries in ``path``. ``on_compare`` runs right before the comparison
+    """Install the entries of ``sets`` in ``path``. ``on_compare`` runs right before the comparison
     and ``before_replace`` right before the exchange; both exist so a test can drive a
     concurrent write into exactly those places."""
     target = Path(os.path.realpath(path))
@@ -612,11 +613,26 @@ def missing_guard_notice(home: Path) -> Optional[str]:
             "`vnx guard check`).")
 
 
+def _bell_problems(home: Path) -> List[str]:
+    """Reasons `--bell on` must refuse: the hook in ``current`` cannot take the `user` word."""
+    hook = current_root(home) / "scripts" / "hooks" / BELL_HOOK
+    try:
+        text = hook.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [f"{BELL_HOOK} is missing: {hook}"]
+    except (OSError, UnicodeDecodeError) as exc:
+        return [f"{BELL_HOOK} cannot be read ({type(exc).__name__}): {hook}"]
+    if BELL_USER_MARK not in text:
+        return [f"this version of {BELL_HOOK} does not know the user level, "
+                f"a newer release has to be in current: {hook}"]
+    return []
+
+
 def run_install(*, home: Path, config_dirs: List[str], dry_run: bool, out, bell: Optional[str] = None) -> int:
     """`vnx guard install`. Returns the exit code: 0 done, 1 refused or failed."""
     missing = [] if bell == "off" else preflight(home)
-    if bell == "on" and not (hook := current_root(home) / "scripts" / "hooks" / BELL_HOOK).is_file():
-        missing.append(f"{BELL_HOOK} is missing: {hook}")
+    if bell == "on":
+        missing += _bell_problems(home)
     if missing:
         for line in missing:
             print(f"vnx guard install: refused, {line}", file=out)

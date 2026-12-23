@@ -7,6 +7,7 @@ fail() { [[ "$SCOPE" != user || "${2:-}" == '[vnx msg]'* ]] || exit 0; printf '%
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" 2>/dev/null && pwd)" || fail "$?"
 command -v python3 >/dev/null || fail 127  # the message of the shell itself would hold a path
 exec 3>&1
+# -B: a user-level call leaves no __pycache__ either; the `vnx msg` it starts for a role may
 ERR="$(python3 ${SCOPE:+-B} "$LIB/agent_message_bell.py" "${1:-}" "$SCOPE" 2>&1 1>&3)"
 RC=$?
 LAST="${ERR##*$'\n'}"

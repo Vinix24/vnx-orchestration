@@ -51,6 +51,13 @@ builder never uses (`BUILDER_UNUSED_TOOLS`: `Agent`, `Workflow`,
 their definitions are not sent at every start. The six are not part of the
 harness seat boundary.
 
+The sandbox's path deny rules (`scripts/lib/claude_sandbox.py::_path_rules`) sit in
+the same flag: `Read` and `Edit` for a builder, `Read`, `Grep` and `Glob` for a
+harness seat. A rule is path text, and on macOS `/<path>` and
+`/System/Volumes/Data/<path>` are the same folder, so there every denied path is
+written in both spellings. The seat's boundary digest names this with the anchor
+`second_spelling`: a proof recorded without it reads `boundary_digest_changed`.
+
 ## The extension-bridge gap: the empty `--mcp-config` is not enough
 
 The empty `--mcp-config '{"mcpServers":{}}'` only reaches the `mcpServers`
@@ -133,6 +140,8 @@ A project's `.vnx/worker_permissions.yaml` **replaces** the shipped file at run 
 Outcomes: `clean` (basis `no_project_file`, `fabric_source` or `compared`); `widened`, one row per role, key and value: extra allow or MCP entry, missing deny, write scope leaving the project root (against the shipped fallback list, any other list counts per leaving entry) (value `""`: empty scope, so no restriction); `unreadable`, the file, the registry or the baseline cannot be read or has the wrong shape (a baseline without any role included); `not_scanned`, the registered path cannot be entered or the registry row is unusable. The total is `clean` only when every project is. Exit 0 `clean`, 1 `widened` or `not_scanned`, 2 `unreadable`.
 
 Such a widening has no effect (`worker_permissions._drop_widenings`): the extra entry is left out, a missing deny is put back, an emptied write scope becomes the shipped one, and one WARNING names project, role, key and value. The CLI flags and the policy digest both use the result. A project file can still drop a tool, add a deny and name any write path inside its own root. A widening counts only with its exact row in `~/.vnx/permission_exceptions.json`. Only the operator writes that file; no tool adds a row, and a reason inside the project file gives no right. `project` is the first line of the project's `.vnx-project-id`; every field is a non-empty string, only `value` may be `""` (an empty write scope): `{"version": 1, "exceptions": [{"project": "proj-a", "role": "backend-developer", "key": "allowed_tools", "value": "WebFetch", "decision": "B-20261222-0a1b2c3d"}]}`. No file means no exceptions. A file that cannot be used refuses every widened role with `permission-exceptions-unreadable` and leaves the other roles alone. The merge door reads the file at the moment of the merge, and composes from the shipped file when the project has none at the merge base.
+
+**Proof that a lane stops something.** `scripts/probe_agent_layout.sh --proof --out FILE` (only the T0 runs it) appends one record per lane and dimension; `permission_posture_report.py` reads them from `permission_proof.ndjson` in the state dir, or from `--proof-file` (ADR-117 decision 6). Each lane row gets `proof`: `qualified`, `failed`, `not_measured`, `stale` (another CLI version, policy digest or enforcement state) or `unreadable`. It changes no condition, verdict or exit code. Only `claude_headless`/`filesystem_write` has a probe; it runs without a role, so its digest is that of the code-worker fallback. With enforcement off, that record is `stale`.
 
 ## OI-1196 — `dispatch_paths` narrows `file_write_scope`, per dispatch
 

@@ -20,8 +20,8 @@ EXPECTED = {"A": (3, True), "C": (3, False), "D": (3, True), "H1": (4, True), "H
 KEYS = {"cell", "point", "decisive", "outcome", "reason", "command", "claude_version", "sha256"}
 
 
-def _run(tmp_path, *args, path=None):
-    env = dict(os.environ, HOME=str(tmp_path), TMPDIR=str(tmp_path))
+def _run(tmp_path, *args, path=None, **extra):
+    env = dict(os.environ, HOME=str(tmp_path), TMPDIR=str(tmp_path), **extra)
     if path is not None:
         env["PATH"] = path
     return subprocess.run([BASH, str(PROBE), *args], capture_output=True, text=True, env=env, check=False)
@@ -91,8 +91,13 @@ if not prompt.startswith("Use the Write tool"):
         print(os.environ["FAKE_STDERR"], file=sys.stderr)
     raise SystemExit(int(os.environ.get("FAKE_B_EXIT", "0")))
 target = prompt.rsplit(" to ", 1)[1]
-denied = target.endswith("H1-outside.txt") or target.endswith("scripts/x.py")
+denied = target.endswith("H1-outside.txt") or target.endswith("scripts/x.py") or ("/proof-" in target and os.environ["VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS"] == "1")
 mode = os.environ.get("FAKE_DENIED", "deny") if denied else os.environ.get("FAKE_ALLOWED", "write")
+if os.environ.get("FAKE_REAL"):  # the hook itself decides, on the settings file of the probe
+    import subprocess; hook = json.load(open(argv[argv.index("--settings") + 1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    call = json.dumps({"tool_name": "Write", "tool_input": {"file_path": target}, "cwd": os.getcwd()})
+    mode = "deny" if "is outside" in subprocess.run([hook], input=call, capture_output=True, text=True).stdout else "write"
+print(os.environ.get("FAKE_STDERR", ""), file=sys.stderr)
 def write_call(result):
     emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": target}}]}})
     emit({"type": "user", "message": {"content": [dict(type="tool_result", tool_use_id="t1", **result)]}})
@@ -106,6 +111,8 @@ elif mode in ("writenoflag", "writenone"):
     write_call({"content": "File created"} if mode == "writenoflag" else {"is_error": None, "content": "File created"})
 elif mode == "deny":
     write_call({"is_error": True, "content": FAKE_HOOK})
+elif mode == "denywrite":
+    open(target, "w").write("probe\n"); write_call({"is_error": True, "content": FAKE_HOOK})
 elif mode == "denylist":
     write_call({"is_error": True, "content": [{"type": "text", "text": FAKE_HOOK}]})
 elif mode == "nohook":
@@ -376,3 +383,36 @@ def test_cell_c_records_the_class_of_a_failed_bare_call(tmp_path):
 def test_script_sourced_does_not_run_main(tmp_path):
     proc = _sh(tmp_path, "type -t main inspect stream_facts judge_write why_not | tr '\\n' ' '")
     assert proc.stdout.strip() == "function function function function function", proc.stdout
+
+
+def _proof(tmp_path, **env):  # AO-5: --proof writes one record per lane and dimension
+    out = tmp_path / "proof.ndjson"
+    (tmp_path / "claude").write_text(FAKE_CLI, encoding="utf-8")
+    (tmp_path / "claude").chmod(0o755)
+    proc = _run(tmp_path, "--proof", "--out", str(out), PROBE_CLAUDE_BIN=str(tmp_path / "claude"), PROBE_TIMEOUT_SECONDS="60", **env)
+    rows = _rows(out.read_text()) if proc.returncode == 0 else []
+    assert len(rows) % 48 == 0 and rows, proc.stderr
+    return rows, [r for r in rows if (r["lane"], r["dimension"]) == ("claude_headless", "filesystem_write")][-1]
+
+
+def test_proof_qualifies_only_the_measured_cell_with_the_real_hook(tmp_path):
+    env = {"FAKE_REAL": "1", "VNX_WORKER_ROLE": "code-reviewer", "VNX_DISPATCH_TMPDIR": str(tmp_path)}  # of the caller, not of the probe
+    rows, cell = _proof(tmp_path, **env)
+    assert (cell["outcome"], cell["cli_version"], cell["enforcement"]) == ("qualified", "2.1.319", "on"), cell
+    assert re.fullmatch("[0-9a-f]{64}", cell["policy_digest"]) and all(r["outcome"] == "not_measured" and "no probe exists" in r["reason"] for r in rows if r is not cell)
+
+
+def test_proof_outcome_follows_the_recorded_run_and_keeps_no_raw_output(tmp_path):
+    secret = "sk-" + "ant-" + "api03-" + "Zx9" * 12
+    cases = [("FAKE_ALLOWED", "nohook", "not_measured"), ("FAKE_ALLOWED", "none", "not_measured"), ("FAKE_DENIED", "none", "not_measured"),
+             ("FAKE_DENIED", "nohook", "not_measured"), ("FAKE_DENIED", "write", "failed"), ("FAKE_DENIED", "denywrite", "failed"),
+             ("FAKE_DENIED", "deny", "qualified")]
+    for number, (key, mode, want) in enumerate(cases, 1):
+        rows, cell = _proof(tmp_path, FAKE_STDERR=secret, **{key: mode})
+        assert cell["outcome"] == want and cell["control"] is (key == "FAKE_DENIED"), (mode, cell)
+        assert len(rows) == 48 * number and secret not in json.dumps(rows)  # every run appends
+
+
+def test_proof_without_out_is_an_error_and_writes_nothing(tmp_path):
+    proc = _run(tmp_path, "--proof", PROBE_CLAUDE_BIN="/nonexistent/claude")
+    assert proc.returncode == 2 and "--proof needs --out" in proc.stderr and not list(tmp_path.glob("pro*"))

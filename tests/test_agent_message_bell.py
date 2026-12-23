@@ -349,3 +349,7 @@ def test_both_levels_acting_on_one_call_does_no_harm(home):
     assert user(home, "SessionEnd") == (0, "", "")
     assert result(run(home, "end")) == (0, "", "")
     assert [line["action"] for line in listeners(home)] == ["registered", "released"]
+
+
+def test_the_hook_of_this_checkout_holds_the_mark_that_bell_on_looks_for():
+    assert guard_install.BELL_USER_MARK in (ROOT / HOOK).read_text(encoding="utf-8")

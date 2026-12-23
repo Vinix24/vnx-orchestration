@@ -73,7 +73,7 @@ def codex_exec(
 
     model = provider_registry.resolve_codex_model(explicit=model)
 
-    cmd = closed_review_argv([*codex_review_argv_prefix(cwd=None), "--model", model], None)
+    cmd = closed_review_argv([*codex_review_argv_prefix(cwd=None, project_id=project_id), "--model", model], None)
 
     try:
         result = subprocess.run(

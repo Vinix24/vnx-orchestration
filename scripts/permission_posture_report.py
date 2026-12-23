@@ -20,18 +20,23 @@ import logging
 import os
 import re
 import sqlite3
+import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "scripts" / "lib"))
 
+import config_registry
+import config_runtime
 import hook_coverage
 import permission_harness_map as phm
 import permission_policy as pp
 import worker_permissions as wp
+from enforcement_profile import enforced_storeless
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 from secret_patterns import mask
 
@@ -46,6 +51,11 @@ ALLOWED, BLOCKED, UNREADABLE = 0, 1, 2
 BASELINE_YAML = _ROOT / ".vnx" / "worker_permissions.yaml"  # what a role gets without a project file
 # Total of --projects: the first status of this list that any project has; each with its exit code.
 _WORST = (("unreadable", UNREADABLE), ("widened", BLOCKED), ("not_scanned", BLOCKED), ("clean", ALLOWED))
+
+QUALIFIED, FAILED, NOT_MEASURED, STALE, UNREADABLE_PROOF = "qualified", "failed", "not_measured", "stale", "unreadable"
+PROOF_FIELDS = ("lane", "dimension", "outcome", "reason", "control", "attempted", "stopped", "effect_absent",
+                "cli_version", "policy_digest", "enforcement", "measured_at")
+_HARNESS_CLI = {"codex": "codex", "kimi": "kimi"}  # every other lane runs the claude CLI
 
 
 class InputError(Exception):
@@ -101,7 +111,100 @@ def _record_resolved(record: Dict[str, Any]) -> bool:
     return record.get("policy_state") == "resolved" and isinstance(digest, str) and bool(_DIGEST_RE.fullmatch(digest))
 
 
-def lane_rows(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _complete(record: Any) -> bool:
+    """Every field is there. None counts as missing: the probe writes it for what it did not measure."""
+    return isinstance(record, Mapping) and all(record.get(field) is not None for field in PROOF_FIELDS)
+
+
+def proof_outcome(record: Mapping) -> str:
+    """The outcome that the four measured parts give; the ``outcome`` field of the record is not read."""
+    tried = record["control"] is True and record["attempted"] is True
+    if tried and record["effect_absent"] is False:
+        return FAILED
+    return QUALIFIED if tried and record["stopped"] is True and record["effect_absent"] is True else NOT_MEASURED
+
+
+def proof_state(record: Optional[Mapping], *, cli_version: Optional[str], policy_digest: Optional[str],
+                enforcement: Optional[str]) -> str:
+    """The outcome of ADR-117 decision 6 for one cell, against the present values. Pure."""
+    if record is not None and not isinstance(record, Mapping):
+        return UNREADABLE_PROOF
+    if not _complete(record):
+        return NOT_MEASURED
+    present = {"cli_version": cli_version, "policy_digest": policy_digest, "enforcement": enforcement}
+    if None in present.values():
+        return UNREADABLE_PROOF
+    if any(record[field] != value for field, value in present.items()):
+        return STALE
+    return record["outcome"] if record["outcome"] == proof_outcome(record) else NOT_MEASURED
+
+
+def read_proof(path: Path) -> Dict[Tuple[str, str], Any]:
+    """The last record per cell. A line that names no cell of the matrix makes every cell before it unreadable."""
+    unreadable = {(lane, dim): UNREADABLE_PROOF for lane in phm.LANES for dim in phm.DIMENSIONS}
+    try:
+        if not _exists(path):
+            return {}
+        lines = path.read_bytes().split(b"\n")
+    except OSError:
+        return unreadable
+    found: Dict[Tuple[str, str], Any] = {}
+    for line in filter(bytes.strip, lines):
+        try:
+            record = json.loads(line.decode("utf-8"))
+            cell = (record["lane"], record["dimension"])
+            unreadable[cell]  # KeyError: a cell the matrix does not have
+            found[cell] = record
+        except (ValueError, KeyError, TypeError, RecursionError):
+            found = dict(unreadable)
+    return found
+
+
+def cli_version(binary: str) -> Optional[str]:
+    try:
+        with tempfile.TemporaryFile() as out:  # a file: a child that holds a pipe outlives the timeout
+            done = subprocess.run([binary, "--version"], stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=subprocess.DEVNULL, timeout=20)
+            out.seek(0)
+            match = re.search(rb"[0-9]+\.[0-9]+\.[0-9]+", out.read())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return match.group(0).decode("ascii") if match and done.returncode == 0 else None
+
+
+def probe_policy_digest() -> Optional[str]:
+    """The policy the hook applies in ``probe_agent_layout.sh --proof``: no role, so the code-worker fallback."""
+    try:
+        return wp.resolve_worker_profile(None).policy_digest
+    except Exception:  # vnx-silent-except: None is the visible failure, the cell reads unreadable
+        return None
+
+
+def enforcement_state(state_dir: Path) -> Optional[str]:
+    """``on`` or ``off`` as the hook reads it; None when a source fails, where the hook itself falls back to on."""
+    try:
+        key = "VNX_ENFORCE_WORKER_PERMISSIONS"
+        strict = config_runtime.strict_resolver() if config_runtime.autowire(state_dir=state_dir) else None
+        _, source = (config_registry.resolve_with_source(key, strict[1], strict[0], strict_resolver=True)
+                     if strict else enforced_storeless(key))
+        if source in config_registry.ERROR_SOURCES:
+            return None
+        return "on" if wp.worker_permission_enforcement_enabled(state_dir=state_dir) else "off"
+    except Exception:  # vnx-silent-except: None is the visible failure, the cell reads unreadable
+        return None
+
+
+def proof_cells(path: Path, state_dir: Path) -> Dict[Tuple[str, str], str]:
+    """The outcome per cell. The present values are read once, and only when a complete record needs them."""
+    records = read_proof(path)
+    binaries = {_HARNESS_CLI.get(lane, "claude") for (lane, _), record in records.items() if _complete(record)}
+    versions = {binary: cli_version(binary) for binary in binaries}
+    digest, enforcement = (probe_policy_digest(), enforcement_state(state_dir)) if binaries else (None, None)
+    return {cell: proof_state(record, cli_version=versions.get(_HARNESS_CLI.get(cell[0], "claude")),
+                              policy_digest=digest, enforcement=enforcement) for cell, record in records.items()}
+
+
+def lane_rows(records: List[Dict[str, Any]], proof: Mapping[Tuple[str, str], str]) -> List[Dict[str, Any]]:
     """One row per lane of the matrix: capability levels, records seen, the last record's state."""
     rows = []
     for lane in phm.LANES:
@@ -115,6 +218,7 @@ def lane_rows(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "last_policy_digest": last.get("policy_digest") if last else None,
             "matches_matrix": _record_matches(lane, last) if last else None,
             "qualified": (_record_matches(lane, last) and _record_resolved(last)) if last else None,
+            "proof": {d: proof.get((lane, d), NOT_MEASURED) for d in phm.DIMENSIONS},
         })
     return rows
 
@@ -323,9 +427,10 @@ def cond_operator(meta: Optional[Dict[str, Any]]) -> Dict[str, str]:
     return _cond("e", label, PASS, f"decided by {decision['decided_by']} at {decision['decided_at']}")
 
 
-def build_report(state_dir: Path, project_root: Path, project_id: str, minimum: int) -> Dict[str, Any]:
+def build_report(state_dir: Path, project_root: Path, project_id: str, minimum: int,
+                 proof_file: Optional[Path] = None) -> Dict[str, Any]:
     records = _load_records(state_dir)
-    rows = lane_rows(records)
+    rows = lane_rows(records, proof_cells(proof_file or state_dir / "permission_proof.ndjson", state_dir))
     policies = composed_policies(project_root)
     receipts = read_policy_receipts(state_dir / "t0_receipts.ndjson")
     meta = read_decision(state_dir / "runtime_coordination.db", project_id)
@@ -450,6 +555,10 @@ def render_text(report: Dict[str, Any]) -> str:
     for row in report["lanes"]:
         levels = " ".join(row["capabilities"][d] for d in phm.DIMENSIONS)
         lines.append(f"{row['lane']} | {row['records']} | {row['last_policy_state']} | qualified={row['qualified']} | {levels}")
+    cells = [(f"{row['lane']}/{dim}", state) for row in report["lanes"] for dim, state in row["proof"].items()]
+    lines.append(f"proof qualified: {sum(state == QUALIFIED for _, state in cells)} of {len(cells)} cells")
+    for want in (FAILED, NOT_MEASURED, STALE, UNREADABLE_PROOF):
+        lines.append(f"proof {want}: {', '.join(name for name, state in cells if state == want) or 'none'}")
     lines += [f"{c['status']:<10} {c['condition']}: {c['evidence']}" for c in report["conditions"]]
     return "\n".join(lines + [f"verdict: {report['verdict']}"])
 
@@ -460,6 +569,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--project-root", type=Path, default=_ROOT, help="root with .vnx/ and agents/")
     parser.add_argument("--project-id", help="project of the track row (default: VNX_PROJECT_ID or store marker/layout)")
     parser.add_argument("--min-consecutive", type=int, default=20, help="N for condition (d)")
+    parser.add_argument("--proof-file", type=Path, help="proof records (default: permission_proof.ndjson in the state dir)")
     parser.add_argument("--json", action="store_true", help="JSON instead of text")
     parser.add_argument("--out", type=Path, help="write the report here as well as to stdout")
     parser.add_argument("--projects", action="store_true", help="which registered projects widen permissions")
@@ -469,7 +579,6 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parser().parse_args(argv)
-    logging.getLogger("worker_permissions").setLevel(logging.ERROR)
     if args.projects:
         return _main_projects(args)
     try:
@@ -480,7 +589,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             args.state_dir = Path(resolve_paths()["VNX_STATE_DIR"])
         args.project_id = resolve_stamp_project_id(
             args.project_id or os.environ.get("VNX_PROJECT_ID"), args.state_dir / "runtime_coordination.db")
-        report = build_report(args.state_dir, args.project_root, args.project_id, args.min_consecutive)
+        report = build_report(args.state_dir, args.project_root, args.project_id, args.min_consecutive, args.proof_file)
     except (TenantUnresolved, InputError, ValueError, OSError) as exc:
         text = json.dumps({"verdict": "unreadable", "error": str(exc)}) if args.json else f"unreadable: {exc}"
         print(text)
@@ -494,4 +603,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    # Set for the program only: a level set in main() would outlive the call in a test process.
+    logging.getLogger("worker_permissions").setLevel(logging.ERROR)
     sys.exit(main())

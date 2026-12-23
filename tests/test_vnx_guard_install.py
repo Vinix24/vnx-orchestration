@@ -772,7 +772,7 @@ def test_bell_on_twice_then_off_gives_back_every_byte(home):
     assert _install(home)[0] == 0
     before = [p.read_bytes() for p in paths]
     hook = _make_current(home) / gi.BELL_HOOK
-    hook.write_text("", encoding="utf-8")
+    hook.write_text(gi.BELL_USER_MARK, encoding="utf-8")
     assert _bell(home, "on", dry_run=True) == 0 and [p.read_bytes() for p in paths] == before
     assert _bell(home, "on") == 0
     installed = [p.read_bytes() for p in paths]
@@ -780,3 +780,21 @@ def test_bell_on_twice_then_off_gives_back_every_byte(home):
     assert _bell(home, "on") == 0 and _install(home)[0] == 0 and [p.read_bytes() for p in paths] == installed
     hook.unlink()
     assert _bell(home, "off") == 0 and [p.read_bytes() for p in paths] == before
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("content,reason", [
+    (b'python3 bell.py "${1:-}"\n', "does not know the user level"),
+    (b"\xff\xfe not text", "cannot be read"),
+])
+def test_bell_on_refuses_a_hook_without_the_user_level(home, dry_run, content, reason):
+    account = _account(home)
+    before = (account / "settings.json").read_bytes()
+    hook = _make_current(home) / gi.BELL_HOOK
+    hook.write_bytes(content)
+    out = io.StringIO()
+    code = gi.run_install(home=home, config_dirs=[], dry_run=dry_run, out=out, bell="on")
+    assert code == 1
+    assert reason in out.getvalue() and str(hook) in out.getvalue()
+    assert (account / "settings.json").read_bytes() == before and _files(account) == ["settings.json"]
+    assert _bell(home, "off") == 0, "off does not look at the hook"

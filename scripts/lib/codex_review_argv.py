@@ -7,7 +7,7 @@ on the command line because the operator's ``~/.codex/config.toml`` may set a wi
 The gate seat runs the PR's tests and pytest needs a writable temp directory: ADR-104 gives it
 one, a fresh per-run scratch next to the cwd. Only ``codex_review_argv_prefix(scratch)`` builds ``workspace-write``.
 
-Read deny for restricted roots: when the boundary file names roots, a permission profile REPLACES
+Read deny for restricted roots and project files: when the boundary file names any, a permission profile REPLACES
 ``--sandbox`` (codex ignores a profile next to that flag) and ``require_read_deny`` proves it before the start.
 
 An MCP server runs beside that sandbox, so a review has none: no plugins, no apps, no project config, every
@@ -15,6 +15,7 @@ server off. The prefix cannot start by itself; ``closed_review_argv`` proves bot
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import logging
@@ -43,7 +44,7 @@ _READ_ONLY_NAMES = (".git", ".codex", ".agents", ".aws")  # what workspace-write
 _CHECK_TIMEOUT = 10
 _CHECK_PROVEN = 42  # no exit code of codex, sh or ls, so only a check that ran to its end gives it
 _CHECK = ('/bin/ls "$1" >/dev/null || exit 3; shift; '
-          f'for root; do /bin/ls "$root/" >/dev/null && exit 4; done; exit {_CHECK_PROVEN}')
+          f'for root; do /bin/ls "$root/" >/dev/null && exit 4; /bin/cat "$root" >/dev/null && exit 4; done; exit {_CHECK_PROVEN}')
 
 CONNECTORS_REASON = "connectors_not_closed"
 _LIST_TIMEOUT = 30
@@ -133,7 +134,7 @@ def review_profile(argv: Sequence[str]) -> Optional[dict[str, str]]:
 
 def _listable(path: str) -> bool:
     try:
-        os.listdir(path)
+        os.close(os.open(path, os.O_RDONLY)) if os.path.isfile(path) else os.listdir(path)
     except OSError:
         return False
     return True
@@ -148,7 +149,7 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
     # A root this process cannot list proves nothing: it would fail without the profile too.
     roots = [path for path, access in profile.items() if access == "deny" and _listable(path)]
     if not roots:
-        raise ReadDenyUnavailable("no denied root can be used for the check")
+        return _prove_with_canary(argv, cwd, env)
     here = os.path.realpath(cwd or Path.cwd())
     config = [part for flag, value in zip(argv, argv[1:]) if flag == "-c" for part in (flag, value)]
     try:
@@ -163,14 +164,29 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[di
         raise ReadDenyUnavailable(f"the check did not prove the read deny (exit {done.returncode})")
 
 
-def codex_review_argv_prefix(scratch: Optional[Path] = None, *, cwd: Optional[Path]) -> list[str]:
+def _prove_with_canary(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]]) -> None:
+    """Every denied path is absent: the same check on an invented file that only this check denies."""
+    try:
+        for path in (p for p, access in review_profile(argv).items() if access == "deny"):
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                os.stat(path)
+                raise ReadDenyUnavailable("no denied root can be used for the check")
+        with tempfile.TemporaryDirectory(prefix="vnx-read-deny-") as folder:
+            (canary := Path(os.path.realpath(folder), "canary")).write_text("invented\n")
+            row = f',{json.dumps(str(canary), ensure_ascii=False)}="deny"}}'
+            require_read_deny([a[:-1] + row if a.startswith(f"{PROFILE_FS_KEY}=") else a for a in argv], cwd, env)
+    except OSError:
+        raise ReadDenyUnavailable("the canary could not be made or removed") from None
+
+
+def codex_review_argv_prefix(scratch: Optional[Path] = None, *, cwd: Optional[Path], project_id: Optional[str] = None) -> list[str]:
     """No ``scratch``: ``--sandbox read-only``. With one (from ``make_review_scratch``):
     ``workspace-write`` with it as extra writable root, network and both temp exclusions closed. The cwd
     stays the caller's and is writable too, so the caller must spawn in a throwaway checkout.
 
-    ``cwd`` is where codex will start (None: this process's). Roots to deny: the profile instead of the flag.
+    ``cwd`` is where codex will start (None: this process's); ``project_id``: see ``read_deny``. Roots to deny: the profile instead of the flag.
     The result holds ``UNPROVEN`` and does not start: pass it through ``closed_review_argv``."""
-    deny = read_deny(cwd or Path.cwd())
+    deny = read_deny(cwd or Path.cwd(), project_id)
     closed = _closed_args(cwd or Path.cwd())
     if scratch is None and not deny.denied:
         return ["codex", "exec", "--json", "--sandbox", CODEX_REVIEW_SANDBOX, *closed]

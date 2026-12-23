@@ -72,10 +72,6 @@ for _d in (_ANALYSIS_DIR, _LIB_DIR):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 
-# The resolve_worker_profile fallback warning fires per unknown role; it is
-# informative but noisy across the population. The JSON summary is the deliverable.
-logging.getLogger("worker_permissions").setLevel(logging.CRITICAL)
-
 # Reuse the measure script's source-reading helpers (single source of truth) and
 # the hook's own matchers — never a reimplementation of either. _historical_profile
 # (not resolve_worker_profile directly) replays what a dispatch's role actually
@@ -495,4 +491,8 @@ def main(argv: "list[str] | None" = None) -> int:
 
 
 if __name__ == "__main__":
+    # The resolve_worker_profile fallback warning fires per unknown role; it is
+    # informative but noisy across the population. The JSON summary is the deliverable.
+    # Set for the program only: an import must not change the process's logging.
+    logging.getLogger("worker_permissions").setLevel(logging.CRITICAL)
     sys.exit(main())

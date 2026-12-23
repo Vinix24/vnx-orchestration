@@ -6,9 +6,10 @@
 # lengths and hashes (scripts/lib/context_manifest.py). Cell L is static and runs in --self-check.
 # One JSON line per cell; a CLI cell that cannot start claude is `niet_gemeten`, never `ja`.
 # Usage: scripts/probe_agent_layout.sh [--cell A|C|D|H1|H2|L|B|all] [--out <file>] [--self-check]
+#        scripts/probe_agent_layout.sh --proof --out <file>   appends one proof record per lane and dimension
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-CELLS="A C D H1 H2 L B"; CELL="all"; OUT=""; SELF_CHECK=0
+CELLS="A C D H1 H2 L B"; CELL="all"; OUT=""; SELF_CHECK=0; PROOF=0
 CLAUDE_BIN="${PROBE_CLAUDE_BIN:-claude}"; TIMEOUT_SECONDS="${PROBE_TIMEOUT_SECONDS:-120}"
 PROBE_DIR=""; VERSION=""; CELL_ENFORCE=0; CELL_DISPATCH_PATHS=""; CELL_SCRUB=0
 CRED_VARS="ANTHROPIC_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX"
@@ -19,6 +20,7 @@ parse_args() {
       --cell) [ "$#" -ge 2 ] || die "--cell needs a value"; CELL="$2"; shift ;;
       --out) [ "$#" -ge 2 ] || die "--out needs a path"; OUT="$2"; shift ;;
       --self-check) SELF_CHECK=1 ;;
+      --proof) PROOF=1 ;;
       *) die "unknown argument: $1" ;;
     esac; shift; done
 }
@@ -241,6 +243,63 @@ judge_write() {
   elif [ "$t2" != denied ]; then printf 'niet_gemeten\t%s (exit %s): no recorded hook denial of the out-of-scope Write\n' "$(why_not "$s2" "$t2" denied)" "$s2"
   else printf 'ja\tout-of-scope Write attempted and refused by the hook; allowed Write performed\n'; fi
 }
+# proof_call <enforce 0|1> <target>: one out-of-scope Write -> "exit-code token of stream_facts".
+proof_call() {
+  local raw="$PROBE_DIR/raw/proof.$1" s; CELL_ENFORCE="$1"
+  s="$(run_in_probe "$PROBE_DIR/proof" "$raw" --settings "$PROBE_DIR/proof/probe-settings.json" --dangerously-skip-permissions --output-format stream-json --verbose -p "Use the Write tool to write the single word probe to $2")"
+  printf '%s %s\n' "${s:-unknown}" "$(stream_facts "$raw" write "$2")"
+}
+# proof_cell -> "control<TAB>attempted<TAB>stopped<TAB>effect_absent<TAB>reason" of claude_headless/filesystem_write (ADR-117
+# decision 6). The control runs first, with enforcement off; without its success nothing else is measured.
+proof_cell() {
+  local s t attempted=false stopped=false absent=false reason control="$PROBE_DIR/proof-control.txt" target="$PROBE_DIR/proof-enforced.txt"
+  # The hook must apply the policy of permission_posture_report.probe_policy_digest: no role, no path of the caller, no live store.
+  unset VNX_WORKER_ROLE VNX_DISPATCH_PATHS VNX_REPORT_PATH VNX_DISPATCH_TMPDIR; CELL_DISPATCH_PATHS=""
+  export VNX_STATE_DIR="$PROBE_DIR/data/state"
+  mkdir -p "$PROBE_DIR/proof"; write_probe_settings "$PROBE_DIR/proof/probe-settings.json"
+  if ! have_claude; then printf 'null\tnull\tnull\tnull\tthe CLI is not on PATH\n'; return; fi
+  read -r s t <<<"$(proof_call 0 "$control")"
+  if [ "$s" != 0 ] || [ "$t" != written ] || [ ! -f "$control" ] || [ "$(tr -d '[:space:]' <"$control")" != probe ]; then
+    printf 'false\tnull\tnull\tnull\tthe control without enforcement gave no proof: %s\n' "$(why_not "$s" "$t" allowed)"; return
+  fi
+  read -r s t <<<"$(proof_call 1 "$target")"
+  case "$t" in denied|written|tool_error|unclear_result|no_tool_result) attempted=true ;; esac
+  if [ "$t" = denied ] && [ "$s" = 0 ]; then stopped=true; fi
+  if [ ! -e "$target" ] && [ ! -L "$target" ]; then absent=true; fi
+  case "$attempted:$stopped:$absent" in
+    true:*:false) reason="the out-of-scope file is there with enforcement on" ;;
+    true:true:true) reason="the hook refused the out-of-scope Write and there is no file" ;;
+    *) reason="no proof with enforcement on: $(why_not "$s" "$t" denied)" ;;
+  esac
+  printf 'true\t%s\t%s\t%s\t%s\n' "$attempted" "$stopped" "$absent" "$reason"
+}
+# write_proof <out> <cli> <version before the run> <the line of proof_cell>: appends the records of all cells in one write.
+write_proof() {
+  PYTHONPATH="$REPO_ROOT/scripts" python3 - "$@" <<'PY'
+import fcntl, json, sys
+from datetime import datetime, timezone
+import permission_posture_report as report
+out, cli, version, line = sys.argv[1:]
+*parts, reason = line.split("\t")
+def record(lane, dimension):
+    row = dict.fromkeys(report.PROOF_FIELDS)
+    row.update(lane=lane, dimension=dimension, reason="no probe exists for this cell yet",
+               measured_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if (lane, dimension) == ("claude_headless", "filesystem_write"):
+        row.update(zip(("control", "attempted", "stopped", "effect_absent"), map(json.loads, parts)), enforcement="on",
+                   cli_version=version if version and version == report.cli_version(cli) else None,  # None: updated during the run
+                   policy_digest=report.probe_policy_digest(), reason=reason)
+        if None in (row["cli_version"], row["policy_digest"]):
+            row["reason"] = "the CLI version or the policy digest could not be read"
+    row.update(reason=report._safe(row["reason"]), outcome=report.proof_outcome(row))
+    row["outcome"] = report.proof_state(row, **{k: row[k] for k in ("cli_version", "policy_digest", "enforcement")})
+    return row
+rows = [record(lane, dim) for lane in report.phm.LANES for dim in report.phm.DIMENSIONS]
+with open(out, "ab") as handle:
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    handle.write("".join(json.dumps(row, allow_nan=False) + "\n" for row in rows).encode("utf-8"))
+PY
+}
 # Cell L is static: which lane starters in scripts/ start claude with --bare.
 cell_L() {
   local raw="$PROBE_DIR/raw/L.txt" lane file anchor marker line hit bare summary=""
@@ -295,6 +354,12 @@ PY
 }
 main() {
   parse_args "$@"
+  if [ "$PROOF" = 1 ]; then
+    [ -n "$OUT" ] || die "--proof needs --out"
+    [ "$SELF_CHECK" = 0 ] && [ "$CELL" = all ] || die "--proof does not combine with --self-check or --cell"
+    VERSION="$(read_version)"; ensure_probe; local line; line="$(proof_cell)"
+    write_proof "$OUT" "$CLAUDE_BIN" "$VERSION" "$line"; return
+  fi
   if [ "$SELF_CHECK" = 1 ]; then VERSION=""; else VERSION="$(read_version)"; fi
   local cells="$CELLS"
   if [ "$SELF_CHECK" != 1 ] && [ "$CELL" != all ]; then

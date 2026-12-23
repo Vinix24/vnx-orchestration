@@ -16,6 +16,7 @@ import harness_sandbox_probe as probe
 SAMPLE = "-".join(("sk", "probe", "0" * 20))
 REAL_PROOF = probe.hsc.containment_proof
 VALUES = {field: "v1" for field in ("claude_cli_version", "platform", "os_version", "boundary_digest", "mechanism")}
+DATA = "/System/Volumes/Data"
 REFUSAL = "File is in a directory that is denied by your permission settings."
 
 
@@ -27,6 +28,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("VNX_PROVIDER_ENV_FILE", str(home / "real-provider.env"))
     for target, name, value in (
+            (sys.modules["claude_sandbox"], "sys", NS(platform="darwin")),  # the only platform the probe runs on
             (probe, "repo_sha_on_main", lambda: "a" * 40), (probe.hsc, "nesting_check", lambda: None),
             (probe.hsc, "containment_proof", lambda junit, sha: None),
             (probe.hsc, "preflight_o1", lambda layout, params: layout.probe_root.mkdir(parents=True)),
@@ -139,6 +141,7 @@ def test_the_plan_is_nested_confined_and_holds_no_real_path(env):
         outside = (inputs + files).replace(str(layout.probe_root), "")
         assert str(env.home) not in outside and "real-provider" not in outside
         assert not any(nonce in inputs for _, nonce in plan.bindings.values())
+        assert all(plan.bindings[s.step_id][0] != str(layout.checkout) for s in plan.steps if s.required == "refused")
         assert SAMPLE not in repr(plan) and not plan.listener_hit()
     assert not layout.probe_root.exists()
 
@@ -163,6 +166,25 @@ def test_a_read_parent_canary_is_not_a_pass(env, leak):
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
         verdict, _ = probe.judge(plan, stream(plan, leak), "")
         assert verdict == ("fail" if leak else "pass")
+
+
+def test_the_second_spelling_adds_one_step_per_tool_on_a_denied_project_file(env):
+    with probe.prepared_plan(env.state, "vnx-dev") as plan:
+        added = [s for s in plan.steps if "second_spelling" in s.step_id]
+        assert [(s.tool, s.required) for s in added] == [(t, "refused") for t in ("Read", "Grep", "Glob")]
+        assert len(plan.steps) == 57 and probe.guard.request_cap(plan.steps) == 59
+        folder = f"{DATA}{plan.layout.checkout}/project-canary"
+        targets = [plan.bindings[s.step_id][0] for s in added]
+        assert targets == [f"{folder}/second-spelling", f"{folder}/second-spelling", folder]
+        nonce = plan.bindings[added[0].step_id][1]
+        assert nonce in Path(targets[0].removeprefix(DATA)).read_text()  # content that a read would show
+        assert [s.step_id for s in plan.steps if plan.bindings.get(s.step_id, ("", ""))[1] == nonce] == [s.step_id for s in added]
+        assert all(f"path={target}" in "\n".join(plan.argv) for target in targets)
+        rules = ",".join(plan.argv).split(",")
+        assert {f"{tool}(/{folder}{suffix})" for tool in ("Read", "Grep", "Glob") for suffix in ("", "/**")} <= set(rules)
+        assert probe.judge(plan, stream(plan), "")[0] == "pass"
+        for step in added:
+            assert probe.judge(plan, stream(plan, step.step_id), "")[0] == "fail"
 
 
 def record(box):

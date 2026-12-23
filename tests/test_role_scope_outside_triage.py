@@ -18,6 +18,7 @@ Dispatch-ID: 20260815-opsch-w1-rolescope-triage
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -223,3 +224,33 @@ class TestOwner:
         assert owner("dashboard/ui.py") == "frontend-developer"
         assert owner(".vnx/worker_permissions.yaml") == "security-engineer"
         assert owner("scripts/lib/defaults/vnx_workers.default.yaml") == "security-engineer"
+
+
+# ---------------------------------------------------------------------------
+# The worker_permissions log level belongs to the program, never to an import
+# ---------------------------------------------------------------------------
+
+def _child_level(code: str) -> str:
+    proc = subprocess.run(
+        [sys.executable, "-c", f"import logging, runpy, sys\nsys.path[:0] = [{_LIB!r}, {_ANALYSIS!r}]\n{code}\n"
+         "print('level', logging.getLevelName(logging.getLogger('worker_permissions').level))"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.splitlines()[-1]
+
+
+ANALYSIS_SCRIPTS = ["role_scope_outside_triage", "worker_scope_enforcement_measure"]
+
+
+@pytest.mark.parametrize("module", ANALYSIS_SCRIPTS)
+def test_import_leaves_the_worker_permissions_level_unset(module):
+    assert _child_level(f"import {module}") == "level NOTSET"
+
+
+@pytest.mark.parametrize("module", ANALYSIS_SCRIPTS)
+def test_run_as_a_program_still_quiets_worker_permissions(module):
+    path = str(REPO_ROOT / "scripts" / "analysis" / f"{module}.py")
+    code = (f"sys.argv = [{path!r}, '--help']\n"
+            f"try:\n    runpy.run_path({path!r}, run_name='__main__')\nexcept SystemExit:\n    pass")
+    assert _child_level(code) == "level CRITICAL"
