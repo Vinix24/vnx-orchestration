@@ -133,7 +133,7 @@ A project's `.vnx/worker_permissions.yaml` **replaces** the shipped file at run 
 | Outcome | Meaning |
 |---|---|
 | `clean` | basis `no_project_file`, `fabric_source` or `compared` |
-| `widened` | one row per role, key and value: extra allow or MCP entry, missing deny, write scope leaving the project root (value `""`: empty scope, so no restriction) |
+| `widened` | one row per role, key and value: extra allow or MCP entry, missing deny, write scope leaving the project root (against the shipped fallback list, any other list counts per leaving entry) (value `""`: empty scope, so no restriction) |
 | `unreadable` | the file, the registry or the baseline cannot be read or has the wrong shape |
 | `not_scanned` | the registered path cannot be entered, or the registry row is unusable |
 

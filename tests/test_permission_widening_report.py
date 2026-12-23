@@ -38,8 +38,15 @@ def test_widening(tmp_path, key, value, want):
 def test_no_widening(tmp_path):
     assert found(tmp_path, denied_tools=["WebFetch", "Bash"], allowed_tools=["Edit", "Read"]) == []
     assert found(tmp_path, file_write_scope=["docs/**", f"{tmp_path}/root/a/**", "a/../b"]) == []
-    assert found(tmp_path, file_write_scope=list(wp.FALLBACK_FILE_WRITE_SCOPE)) == []
     assert pp._FALLBACK_SCOPE == wp.FALLBACK_FILE_WRITE_SCOPE
+
+
+@pytest.mark.parametrize("own,ship", [(["*"], None), (wp.FALLBACK_FILE_WRITE_SCOPE[::-1], None),
+    (wp.FALLBACK_FILE_WRITE_SCOPE[1:], None), (None, None), (None, ["scripts/**"])])  # None: the fallback list
+def test_fallback_scope_matches_runtime(tmp_path, own, ship):
+    own, ship = ({"file_write_scope": s or wp.FALLBACK_FILE_WRITE_SCOPE} for s in (own, ship))
+    allows = [wp.match_file_write_scope("/outside/file", wp.PermissionProfile(role="r", **s)) for s in (own, ship)]
+    assert bool(pp.find_widenings(own, ship, project="p", role="r", project_root=tmp_path)) == (allows == [True, False])
 
 
 def project(tmp_path, name, profiles=None, text=None):

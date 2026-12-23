@@ -293,5 +293,5 @@ def find_widenings(
         found.append(("file_write_scope", ""))
     elif scope != _FALLBACK_SCOPE:  # the runtime counts segments only for this exact list
         found += [("file_write_scope", v) for v in _norm(scope)
-                  if v not in shipped and _leaves_root(v, project_root)]
+                  if (shipped == _FALLBACK_SCOPE or v not in shipped) and _leaves_root(v, project_root)]
     return tuple(Widening(project, role, key, value) for key, value in found)
