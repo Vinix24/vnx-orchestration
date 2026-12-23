@@ -15,6 +15,12 @@ HEAD = "c" * 40
 RUN = {**dict.fromkeys(mri.RUN_TEXTS, "completed"), "databaseId": 1, "headSha": HEAD}
 LIVE = {"protection": {"enforce_admins": {"enabled": True}}, "rulesets": [], "{repo}": {"allow_auto_merge": False},
         "graphql": {"data": {"repository": {"mergeQueue": None}}}}
+FIELDS = {"ci": ["runs", *(f"runs/0/{key}" for key in RUN)], "review": ["results", "requests", "obligations", "rounds", "reports", "reports/r.md"],
+          "contract_invalid": ["dispatch_id", "lines", "lines_looked_at", "bytes", "sha256"],
+          "branch_protection": [f"live/{key}" for key in ("protection", "repo", "rulesets", "merge_queue")]}
+LINE = '{"event_type": "task_complete", "dispatch_id": "%s", "status": "%s", "ingested_at": "2026-12-0%d"}\n'
+GOOD, BAD, LATER = (LINE % ("dlv-a", status, day) for status, day in (("success", 1), ("contract_invalid", 4), ("done", 9)))
+OTHER = LINE % ("dlv-ab", "success", 9) + "[1]\n"  # a near-identical id, and a line that is no object
 store = pytest.fixture(lambda tmp_path, capsys, monkeypatch: Store(tmp_path, capsys, monkeypatch))
 
 
@@ -123,3 +129,43 @@ def test_exit_2_on_no_ledger_an_empty_one_out_inside_the_state_and_a_wrong_sum(s
     assert store.run("--out", str(store.state / "x"))[0] == 2 and not (store.state / "x").exists()
     monkeypatch.setattr(mri, "collect", lambda *_, report=store.run()[1]: {**report, "saved": 0})
     assert store.run()[0] == 2
+
+
+@pytest.mark.parametrize("before, kept, code", [
+    (OTHER + GOOD + BAD + LINE % ("dlv-a", "unknown", 5), 3, "contract_invalid"), (OTHER, 0, "no_outcome_receipt"), ("", 0, "no_outcome_receipt"),
+    (BAD + LATER[:-3] + "\n", 2, "contract_invalid"), (GOOD + BAD.replace("-04", "-04\udcff"), 2, "contract_invalid")])
+def test_a_contract_refusal_is_judged_the_same_on_its_saved_lines(store, before, kept, code):
+    store.ledger.write_bytes(before := before.encode("utf-8", "surrogateescape"))
+    codes = [pr_merge.evaluate_deliverable_acceptance("dlv-a", store.ledger).code]
+    store.add("contract_invalid")
+    store.ledger.write_bytes(store.ledger.read_bytes() + LATER.encode())  # it turns the verdict of the whole ledger
+    [path] = store.run() and store.out.iterdir()
+    good, lines = path.read_bytes(), json.loads(path.read_text())["input"]["lines"]
+    (again := store.tmp / "again.ndjson").write_text("\n".join(lines))
+    codes += [pr_merge.evaluate_deliverable_acceptance("dlv-a", ledger).code for ledger in (again, store.ledger)]
+    assert (codes, len(lines)) == ([code, code, "not_contract_invalid"], kept)
+    store.ledger.write_bytes(store.ledger.read_bytes()[len(before):])  # rotated: a new fetch would hold less
+    assert [store.run(*flags)[0] for flags in ((), ("--refresh",))] == [bool(before)] * 2 and path.read_bytes() == good
+
+
+@pytest.mark.parametrize("gate, field, value", [
+    *((gate, f"input/{field}", None) for gate, fields in FIELDS.items() for field in ("note", *fields)), ("ci", "receipt", {}),
+    *((gate, "input", {"note": "payload removed"}) for gate in FIELDS), ("ci", "input/runs/0/headSha", "d" * 40), ("contract_invalid", "input/lines", [])])
+def test_a_stripped_input_is_fetched_again_and_stays_when_that_fails(store, monkeypatch, gate, field, value):
+    monkeypatch.chdir(store.tmp)
+    Path("r.md").write_text("FAIL")
+    (record := store.results / "pr-12-codex_gate.json").write_text(json.dumps({"pr_id": "12", "commit_sha": HEAD, "report_path": "r.md"}))
+    store.ledger.write_text(BAD)
+    store.answer = LIVE if gate == "branch_protection" else [RUN]
+    store.add(gate)
+    [path] = store.run() and store.out.iterdir()
+    good, (*way, last) = path.read_text(), field.split("/")
+    part = saved = json.loads(good)
+    for key in way:
+        part = part[0 if key == "0" else key]
+    part.pop(last) if value is None else part.update({last: value})
+    for code, answer, text in ((0, store.answer, record.read_text()), (int(gate != "contract_invalid"), "failed", "{")):
+        store.answer, _ = answer, record.write_text(text)  # a contract fetch reads the ledger alone; its failure is the rotated one above
+        path.write_text(json.dumps(saved))
+        result, report, _ = store.run()
+        assert (result, report["input_missing"], path.read_text()) == (code, code, json.dumps(saved) if code else good)

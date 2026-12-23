@@ -42,10 +42,14 @@ def run_gh(args: List[str], cwd: Path) -> str:
 def _ci_input(refusal: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
     head, fields = refusal["head_sha"], ",".join(("databaseId", *RUN_TEXTS))
     runs = json.loads(run_gh(["run", "list", "--commit", head, "--limit", str(RUN_LIMIT), "--json", fields], ctx["root"]))
+    return {"runs": runs, "note": "every workflow of the head, as it is today; the gate reads one workflow"}
+
+
+def _check_ci(held: Dict[str, Any], refusal: Dict[str, Any], ctx: Dict[str, Any]) -> None:
+    runs = held["runs"]
     _need(isinstance(runs, list) and 0 < len(runs) < RUN_LIMIT, "no list of check runs, or one that may be cut off")
     _need(all(type(run["databaseId"]) is int and all(isinstance(run[k], str) for k in RUN_TEXTS) and run["status"]
-              and run["headSha"] == head for run in runs), "a check run is incomplete or of another head")
-    return {"runs": runs, "note": "every workflow of the head, as it is today; the gate reads one workflow"}
+              and run["headSha"] == refusal["head_sha"] for run in runs), "a check run is incomplete or of another head")
 
 
 def _records(folder: Path, pr: int) -> Dict[str, Any]:
@@ -66,21 +70,44 @@ def _review_input(refusal: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any
     head, pr, gates = refusal["head_sha"], refusal.get("pr_number"), ctx["state"] / "review_gates"
     _need(type(pr) is int, "the refusal names no pull request")
     results, requests = _records(gates / "results", pr), _records(gates / "requests", pr)
-    on_head = [r for r in results.values() if r.get("commit_sha") == head]
-    _need(on_head, "no gate record of this head")
     ledger = gates / "rounds.ndjson"  # read raw: its own reader makes a lock file in the state folder
-    lines = ledger.read_text(encoding="utf-8").splitlines() if ledger.exists() else None
-    obligations = [r for _, r in iter_obligations(ctx["state"]) if obligation_matches_pr(r, pr)]
-    return {"results": results, "requests": requests, "obligations": obligations,
-            "rounds": lines and [r for r in map(json.loads, filter(str.strip, lines)) if r["pr_number"] == pr],
-            "reports": {p: Path(p).read_text(encoding="utf-8") for p in (r.get("report_path") for r in on_head) if p},
+    lines = ledger.read_text(encoding="utf-8").splitlines() if ledger.exists() else []
+    return {"results": results, "requests": requests,
+            "obligations": [r for _, r in iter_obligations(ctx["state"]) if obligation_matches_pr(r, pr)],
+            "rounds": [r for r in map(json.loads, filter(str.strip, lines)) if r["pr_number"] == pr],
+            "reports": {p: Path(p).read_text(encoding="utf-8") for r in results.values()
+                        if r.get("commit_sha") == head and (p := r.get("report_path"))},
             "note": "the records as they are today; one may be newer than the refusal"}
 
 
+def _check_review(held: Dict[str, Any], refusal: Dict[str, Any], ctx: Dict[str, Any]) -> None:
+    on_head = [r for r in held["results"].values() if r.get("commit_sha") == refusal["head_sha"]]
+    _need(on_head, "no gate record of this head")
+    kinds = {"requests": dict, "obligations": list, "rounds": list, "reports": dict}
+    _need(all(isinstance(held[name], kind) for name, kind in kinds.items()), "the requests, obligations, rounds or reports are not there")
+    _need(all(isinstance(held["reports"][r["report_path"]], str) for r in on_head if r.get("report_path")), "a report has no text")
+
+
 def _contract_input(refusal: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
-    _need(refusal.get("dispatch_id"), "the refusal names no dispatch")
-    return {"bytes": len(ctx["before"]), "sha256": hashlib.sha256(ctx["before"]).hexdigest(),
-            "dispatch_id": refusal["dispatch_id"], "note": "the receipt ledger up to the line of the refusal"}
+    """Decoded and split as in ``contract_invalid_ledger``. It skips a line that is no object; one that names the dispatch is saved."""
+    dispatch, before = str(refusal.get("dispatch_id") or "").strip(), ctx["before"]
+    _need(dispatch, "the refusal names no dispatch")
+    kept, looked_at = [], [line for line in before.decode("utf-8", "ignore").splitlines() if line.strip()]
+    for line in looked_at:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        if (str(record.get("dispatch_id") or "").strip() == dispatch) if isinstance(record, dict) else (dispatch in line):
+            kept.append(line)
+    return {"dispatch_id": dispatch, "lines": kept, "lines_looked_at": len(looked_at), "bytes": len(before),
+            "sha256": hashlib.sha256(before).hexdigest(), "note": "length and hash are of the whole ledger before the refusal"}
+
+
+def _check_contract(held: Dict[str, Any], refusal: Dict[str, Any], ctx: Dict[str, Any]) -> None:
+    if held["bytes"] > len(ctx["before"]):
+        raise RuntimeError("the ledger was rotated after this file was saved: a new fetch would lose lines, so the file stays")
+    _need(held == _contract_input(refusal, ctx), "not the lines, length and hash of this ledger part")  # an empty list may be a stripped one
 
 
 def _protection_input(refusal: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
@@ -88,13 +115,18 @@ def _protection_input(refusal: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str,
     queue = ["graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "branch=main", "-f", f"query={_MERGE_QUEUE_QUERY}"]
     calls = {"protection": [f"{repo}/branches/main/protection"], "repo": [repo], "rulesets": [f"{repo}/rulesets"], "merge_queue": queue}
     live = {name: json.loads(run_gh(["api", *args], ctx["root"])) for name, args in calls.items()}
-    _need(isinstance(live["protection"]["enforce_admins"]["enabled"], bool) and isinstance(live["rulesets"], list)
-          and isinstance(live["repo"]["allow_auto_merge"], bool) and not live["merge_queue"].get("errors")
-          and "mergeQueue" in live["merge_queue"]["data"]["repository"], "the live protection is incomplete")
     return {"live": live, "note": "the live protection of today, not that of the refusal"}
 
 
+def _check_protection(held: Dict[str, Any], refusal: Dict[str, Any], ctx: Dict[str, Any]) -> None:
+    live = held["live"]
+    _need(isinstance(live["protection"]["enforce_admins"]["enabled"], bool) and isinstance(live["rulesets"], list)
+          and isinstance(live["repo"]["allow_auto_merge"], bool) and not live["merge_queue"].get("errors")
+          and "mergeQueue" in live["merge_queue"]["data"]["repository"], "the live protection is incomplete")
+
+
 FETCH = {"ci": _ci_input, "review": _review_input, "contract_invalid": _contract_input, "branch_protection": _protection_input}
+CHECK = {"ci": _check_ci, "review": _check_review, "contract_invalid": _check_contract, "branch_protection": _check_protection}
 
 
 def classify(refusal: Dict[str, Any]) -> Tuple[str, str]:
@@ -104,11 +136,12 @@ def classify(refusal: Dict[str, Any]) -> Tuple[str, str]:
     return gate, "passed_the_gates" if passed else "needs_replay" if gate in ("no_gate", *FETCH) else "unknown_gate"
 
 
-def _is_good(path: Path, key: str) -> bool:
+def _is_good(path: Path, key: str, gate: str, refusal: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-        return saved["schema"] == SCHEMA and saved["refusal"] == key and bool(saved["input"]["note"])
-    except (OSError, ValueError, LookupError, TypeError):  # not good means: fetch it again
+        CHECK[gate](saved["input"], refusal, ctx)
+        return (saved["schema"], saved["refusal"], saved["receipt"]) == (SCHEMA, key, refusal) and bool(saved["input"]["note"])
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):  # not good means: fetch it again
         return False
 
 
@@ -117,11 +150,12 @@ def _save(gate: str, refusal: Dict[str, Any], key: str, ctx: Dict[str, Any]) -> 
     try:
         _need(gate in FETCH, "a person must read this refusal: its gate is absent or not known here")
         _need(re.fullmatch(r"[0-9a-f]{40}", refusal.get("head_sha") or ""), "the refusal names no full head")
-        if ctx["refresh"] or not _is_good(path, key):
+        if not _is_good(path, key, gate, refusal, ctx) or ctx["refresh"]:
             saved = {"schema": SCHEMA, "refusal": key, "receipt": refusal, "input": FETCH[gate](refusal, ctx)}
+            CHECK[gate](saved["input"], refusal, ctx)
             atomic_write_text(path, json.dumps(saved, allow_nan=False))
         return {"input": "saved", "detail": path.name}
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError) as exc:
         return {"input": "input_missing", "detail": f"{type(exc).__name__}: {exc}"}
 
 
