@@ -36,7 +36,8 @@ exception: callers decide what unconfigured means (the analyzer treats every ses
 restricted).
 
 A restricted root counts in any capitals, in NFC and in NFD, and in a text also as the boundary
-file writes it and behind ``~/``, ``$HOME/`` or ``${HOME}/``. The text check still does not see a
+file writes it and behind ``~/``, ``$HOME/`` or ``${HOME}/``. On macOS it also counts behind
+``/System/Volumes/Data``, the second spelling of the same folder. The text check still does not see a
 glob, a name broken over two lines, or a symlink that the boundary file does not name.
 """
 
@@ -60,6 +61,10 @@ logger = logging.getLogger(__name__)
 
 BOUNDARY_VERSION = 1
 PROJECT_MARKER = ".vnx-project-id"
+
+# On macOS ``/System/Volumes/Data/<path>`` and ``/<path>`` are one folder, and realpath keeps them apart.
+_MACOS = sys.platform == "darwin"
+_DATA_VOLUME = "system/volumes/data"
 
 # Bounds on one marker read. The path comes from data (a transcript cwd, a dispatch), so the
 # read may land on a FIFO, a device or a file whose open never returns.
@@ -150,12 +155,26 @@ UNCONFIGURED = Boundary(configured=False, reason="not loaded")
 
 
 def _home() -> Path:
-    return Path(os.path.realpath(Path.home()))
+    return _real(Path.home())
+
+
+def _short_spelling(path: Path) -> Path:
+    """``path`` without the macOS data volume before it, in any capitals and also when it is there twice.
+    Reads no disk, so it holds for a path that does not exist. On another host the folder is an ordinary one."""
+    while _MACOS and path.is_absolute() and _fold("/".join(path.parts[1:4])) == _DATA_VOLUME:
+        path = Path("/", *path.parts[4:])
+    return path
 
 
 def _real(path: object) -> Path:
-    """Realpath without requiring existence: a deleted dir resolves through its deepest ancestor."""
-    return Path(os.path.realpath(os.path.expanduser(str(path))))
+    """Realpath without requiring existence: a deleted dir resolves through its deepest ancestor.
+    Always in the short macOS spelling, and resolved again after that: ``/tmp`` is a link only there."""
+    real = Path(os.path.realpath(os.path.expanduser(str(path))))
+    seen: Set[Path] = set()  # a link to the second spelling of itself would go round for ever
+    while (short := _short_spelling(real)) != real and short not in seen:
+        seen.add(short)
+        real = Path(os.path.realpath(short))
+    return short
 
 
 def default_boundary_path() -> Path:
@@ -327,9 +346,13 @@ def provider_may_read(provider: str, data_class: str, project_id: str, *,
         for rule in b.provider_class_rules)
 
 
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
 def _folded(path: Path) -> Path:
     """For a stricter answer only, never to grant: on a case-insensitive volume two spellings are one folder."""
-    return Path(unicodedata.normalize("NFC", str(path)).casefold())
+    return Path(_fold(str(_short_spelling(path))))
 
 
 def sender_may_declare_own(directory: Path, *, boundary: Optional[Boundary] = None) -> bool:
@@ -643,7 +666,9 @@ def classify_text(text: Optional[str], boundary: Boundary) -> Optional[Origin]:
     written = boundary.written_roots
     personal = (*boundary.personal_roots, *(path for cls, path in written if cls == PERSONAL))
     client = (*boundary.client_roots, *(path for cls, path in written if cls == CLIENT))
-    for cls, pattern in _root_patterns(personal, client, (_home(), Path.home())):
+    # A short root is also found behind the data volume: the pattern asks nothing of what stands before it.
+    personal, client = (tuple(map(_short_spelling, roots)) for roots in (personal, client))
+    for cls, pattern in _root_patterns(personal, client, (_home(), _short_spelling(Path.home()))):
         if pattern.search(text):
             return Origin(cls, None, SRC_TEXT_PATH)
     return None

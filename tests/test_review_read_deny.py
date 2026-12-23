@@ -89,6 +89,18 @@ def test_other_spelling_of_a_root_and_a_root_that_is_the_repository(world):
     refuses(rrd.read_deny, world / "wt")
 
 
+def test_the_second_macos_spelling_is_the_same_root(world, monkeypatch):
+    import content_class
+    monkeypatch.setattr(content_class, "_MACOS", True, raising=False)
+    data = "/System/Volumes/Data"
+    for root in (f"{world}/Personal", f"{data}{world}/Personal"):
+        bound(world, personal_roots=[root])
+        deny = rrd.read_deny(world / "out")
+        assert {f"{world}/Personal", root} <= set(deny.seat_paths())
+        assert all(deny.covers(f"{spelled}{world}/Personal/gone", str(world / "out")) for spelled in ("", data))
+        refuses(rrd.read_deny, world / "Personal/p", kind="the checkout is under a personal root")
+
+
 @pytest.mark.parametrize("text", [
     "{", "[]", '{"version": 2}', '{"version": 1}', "link", {"client_roots": "x"}, {"personal_roots": ["/x", " "]},
     {"client_roots": None}, {"client_roots": ["relative"]}, {"client_roots": ["/a\0b"]}])

@@ -95,6 +95,21 @@ def test_bind_refuses_personal_root_memory_subfolders(env, tmp_path):
                 ml.bind(env.state, str(folder), "proj", boundary=boundary)
 
 
+@pytest.mark.parametrize("prefix", ["-System-Volumes-Data", "-system-volumes-data"])
+def test_bind_refuses_a_root_folder_named_by_its_second_macos_spelling(env, tmp_path, monkeypatch, prefix):
+    import content_class
+    root = tmp_path / "Business" / "clients"
+    boundary = SimpleNamespace(configured=True, client_roots=(root,), personal_roots=(), client_project_ids=frozenset())
+    folder = env.mem.parent.parent / (prefix + str(root).replace("/", "-") + "-acme")
+    folder.mkdir(parents=True)
+    (folder / "n.md").write_text("n")
+    monkeypatch.setattr(content_class, "_MACOS", True, raising=False)
+    with pytest.raises(ml.BindRefused, match="client or personal root"):
+        ml.bind(env.state, str(folder), "proj", boundary=boundary)
+    monkeypatch.setattr(content_class, "_MACOS", False, raising=False)
+    ml.bind(env.state, str(folder), "proj", boundary=boundary)
+
+
 def test_bind_sibling_with_same_prefix_is_not_refused(env, tmp_path):
     root = tmp_path / "Business" / "clients"
     boundary = SimpleNamespace(configured=True, client_roots=(root,), personal_roots=(),
