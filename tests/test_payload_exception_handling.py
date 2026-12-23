@@ -163,6 +163,7 @@ def test_state_rebuild_trigger_failure_logs_warning(caplog):
     receipt["event_type"] = "task_complete"
 
     fake_module = MagicMock()
+    fake_module.CRITICAL_EVENTS = {"task_complete"}
     fake_module.maybe_trigger_state_rebuild.side_effect = RuntimeError("rebuild service down")
 
     with patch.dict("sys.modules", {"state_rebuild_trigger": fake_module}):
