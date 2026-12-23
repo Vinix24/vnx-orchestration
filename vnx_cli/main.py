@@ -753,6 +753,7 @@ def _register_closeout_verb(subs: argparse.Action) -> None:
         help="git repo root for the gh lookups (default: resolved --project-dir)",
     )
     p_closeout.add_argument("--run-commands", action="store_true", dest="run_commands", help="run the declared check: commands on current origin/main")
+    p_closeout.add_argument("--stage-review", action="store_true", dest="stage_review", help="stage (never fire) one review over the whole track when it needs one")
 
 
 def _register_objective_verbs(subs: argparse.Action) -> None:
