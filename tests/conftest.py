@@ -54,6 +54,27 @@ _VNX_SUBSYSTEM_DIRS = {
 # pytest started.
 # Per-module (_fsr_migration_module_isolation) and per-test (_vnx_data_dir_isolation)
 # fixtures re-pin to tighter tmp dirs; this is the fallback floor.
+def align_temp_root() -> None:
+    """Make ``tempfile.gettempdir()`` the root that pytest puts ``tmp_path`` in.
+
+    A claude builder's sandbox keeps ``TMPDIR=/tmp/claude-<uid>`` while the lane moves
+    ``PYTEST_DEBUG_TEMPROOT`` to the dispatch TMPDIR. The "a test writes only under the temp
+    dir" guards in product code then refuse every ``tmp_path``. ``TMPDIR`` moves too, so a
+    subprocess of a test agrees. A root that is relative, missing, or holds or lies in
+    ``~/.vnx-data`` changes nothing, and the guards stay as strict as they were.
+    """
+    raw = os.environ.get("PYTEST_DEBUG_TEMPROOT", "")
+    if not os.path.isabs(raw) or not os.path.isdir(raw):
+        return
+    root, store = Path(raw).resolve(), (Path.home() / ".vnx-data").resolve()
+    if root.is_relative_to(store) or store.is_relative_to(root):
+        return
+    current = Path(tempfile.gettempdir()).resolve()
+    if not root.is_relative_to(current):
+        os.environ["TMPDIR"] = tempfile.tempdir = str(root)
+
+
+align_temp_root()
 _CONFTEST_ISOLATION_TMP = tempfile.mkdtemp(prefix="vnx_conftest_")
 os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
 os.environ["VNX_DATA_DIR"] = _CONFTEST_ISOLATION_TMP
