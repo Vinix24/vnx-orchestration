@@ -6,6 +6,42 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-23
+
+When the content boundary (`~/.vnx/content_boundary.json`) names restricted roots, every Codex review start carries a read deny for them. One `codex sandbox` run proves the deny right before the start; a deny that cannot be built or proven refuses the start as `read_deny_unavailable`. The deny binds what Codex runs inside its own sandbox. Other review seats do not carry it in this release. Every Codex review also starts without MCP servers, apps and plugins, proven with `codex mcp list` right before the start. A server that is still enabled, or a listing that cannot be used, refuses the start as `connectors_not_closed`.
+
+This is a patch on 1.13.0 with five pull requests: #3509, #3520, #3525, #3535 and #3538.
+
+What changes:
+
+The read deny covers `client_roots` and `personal_roots` from that file. The `codex sandbox` run that proves it makes no model call. The checkout under review stays readable, also when it stands below a client root. A review of a checkout below a personal root is refused.
+
+`read_deny_unavailable` also covers a boundary file that exists and cannot be read, and a codex version that does not enforce the profile. I measured it on codex-cli 0.177.0.
+
+The classifier that runs on codex now starts as a review does: with `--sandbox read-only`, or, when the boundary file names roots, with the read-deny profile in its place.
+
+A restricted folder keeps its class in other capitals and in NFC or NFD. A path also keeps it through a symlink. In a text the folder is also found as the boundary file writes it and behind `~/`, `$HOME/` or `${HOME}/`; a symlink that the file does not name is not seen there.
+
+`content_class` can read two more parts of the boundary file, `provider_class_rules` and `own_message_senders`. No command in this release uses them.
+
+What stays the same: without a boundary file a codex review carries no read deny, as in 1.13.0. There is no new configuration key and no migration.
+
+What it does not do: a reviewer still sees everything the diff holds, and codex can still read the git objects of the checkout under review. DeepSeek and GLM review seats are started confined to their working directory since 1.13.0, and this release does not change that. A codex session that you start yourself, outside a VNX review, is not covered.
+
+To go back, pin 1.13.0 again. No store needs a step.
+
+The entries below were written per pull request. The one that says that no review start uses the read deny yet is about #3525 alone; #3535, in this same release, puts it in every codex review start.
+
+- feat(content): `content_class.provider_may_read` and `sender_may_declare_own` read the operator's message rules (`provider_class_rules`, `own_message_senders`) from the boundary file; no matching row means no, and a malformed key raises `BoundaryRuleError` without changing any other decision (ADR-115, MSG-2d).
+
+- fix(content): a client or personal folder keeps its class in every spelling. `classify_path` and `classify_text` match a restricted root in any capitals and in NFC or NFD; the text check also finds the path as the boundary file writes it (through a symlink) and behind `~/`, `$HOME/` or `${HOME}/`. A registered client project in other capitals is `client`, and no provider exception applies to that match. What grants something keeps its exact comparison. OI-3464.
+
+- review: the read deny for restricted roots exists as a codex permission profile with a check right before a start (`scripts/lib/review_read_deny.py`, `scripts/lib/codex_review_argv.py`); no review start uses it yet.
+
+- review: every codex review start carries a read deny for restricted roots when the content boundary names them, proven with one `codex sandbox` run before the start; a deny that cannot be built or proven refuses the start as `read_deny_unavailable`.
+
+- review: every codex review starts without MCP servers, apps and plugins, proven with `codex mcp list` right before the start; a server that is still enabled or a listing that cannot be used refuses the start as `connectors_not_closed`.
+
 ## [1.13.0] - 2026-12-17
 
 This release exists mostly to take things out and to prove what is left. The tmux delivery layer and the dashboards are gone, and a codex T0 now has a guard layer that has to pass a live test before `vnx start` will launch it. I counted 117 commits since v1.12.0 (`git log --format='%h %s' v1.12.0..origin/main`: 33 feat, 31 fix, 24 docs, 17 refactor, 8 test, 3 ci, 1 chore) and 42 changelog fragments, which the entries below come from. Most merged PRs have no fragment, so the themes are named here from commit titles. They are these. The nightly worktree cleanup finds a worktree's PR by its HEAD commit, archives leftover lane files and reports a night that released nothing (#3468, part 1 of 2), and a round worktree is released once the PR it pushed to is merged (#3377). The tmux layer is gone (`tmux-laag-opruimen`): smart tap (#3372), the queue popup (#3393), `vnx jump` (#3352), `unified_state_manager.py` and `t0_query.py` (#3402), the dispatcher, its supervisor and the tick host (#3430), the dispatcher's libraries (#3432), the process supervisor (#3433), with a health-register test (#3399) and the docs closeout (#3435). The dashboards, the recommendation files and the door's rollback route are gone (`opruimronde`): the token dashboard (#3354, #3366), the dashboard web server (#3403), the recommendation producer and the readers of its file (#3426, #3428), the rollback keys (ADR-106, #3349, #3362, #3367) and an ADR status sweep (#3384).

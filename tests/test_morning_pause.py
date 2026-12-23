@@ -1,5 +1,6 @@
 """morning round D1a: the pure morning-pause core and its four registry keys (ADR-095)."""
 import importlib.util
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -129,22 +130,24 @@ def test_registry_keys_have_the_defaults_and_project_scope():
 def test_canonical_flags_unchanged_for_every_main_subsystem():
     from vnx_cli.commands.subsystems import _canonical_flags
 
+    # a release branch can differ from main on purpose: compare with the PR's base branch (empty on a push)
+    base_ref = "origin/" + (os.environ.get("GITHUB_BASE_REF") or "main")
     base = subprocess.run(
-        ["git", "show", "origin/main:scripts/lib/config_registry.py"],
+        ["git", "show", f"{base_ref}:scripts/lib/config_registry.py"],
         capture_output=True, text=True, check=True, cwd=ROOT,
     ).stdout
     spec = importlib.util.spec_from_loader("config_registry_main_snapshot", loader=None)
     snap = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = snap  # dataclasses resolve the module through sys.modules
     try:
-        exec(compile(base, "config_registry_main", "exec"), snap.__dict__)  # origin/main's real text
+        exec(compile(base, "config_registry_main", "exec"), snap.__dict__)  # the base branch's real text
     finally:
         del sys.modules[spec.name]
     # config-een-oppervlak PR-6v deletes this subsystem with VNX_PLAN_GATE_COMPLEX_ONLY on purpose
     removed = {"plan-gate-task-class-scope"}
     old = {e.subsystem: k for k, e in snap.CONFIG_REGISTRY.items() if e.subsystem and e.subsystem not in removed}
     now = _canonical_flags(cr)
-    # every subsystem origin/main knows keeps its flag; a missing one shows as None
+    # every subsystem the base branch knows keeps its flag; a missing one shows as None
     assert {k: now.get(k) for k in old} == old
     assert now["morning-pause"] == "VNX_MORNING_PAUSE_ENABLED"
     assert {k: v for k, v in cr.canonical_flags().items() if k in old} == {
