@@ -1175,10 +1175,12 @@ cmd_cost_report() {
 
 cmd_costs() {
   local verb="${1:-}"
+  local usage="usage: vnx costs report [--by model|role|day|provider] [--since YYYY-MM-DD] [--json] [--ledger PATH] | vnx costs replay [--json] | vnx costs observe [--json] [--coverage] [--ledger PATH] | vnx costs backfill [--since YYYY-MM-DD] [--harness-root PATH ...] [--dry-run | --apply] [--ledger PATH]"
   case "$verb" in
     report|replay|observe|backfill) ;;
+    -h|--help) log "$usage"; return 0 ;;
     *)
-      err "[costs] usage: vnx costs report [--by model|role|day|provider] [--since YYYY-MM-DD] [--json] [--ledger PATH] | vnx costs replay [--json] | vnx costs observe [--json] [--coverage] [--ledger PATH] | vnx costs backfill [--since YYYY-MM-DD] [--harness-root PATH ...] [--dry-run | --apply] [--ledger PATH]"
+      err "[costs] $usage"
       return 2
       ;;
   esac
@@ -2484,11 +2486,12 @@ cmd_update() {
   # Parse flags
   while [ $# -gt 0 ]; do
     case "$1" in
-      --pin)
-        do_pin="$2"; shift 2
-        ;;
-      --pin=*)
-        do_pin="${1#*=}"; shift
+      --pin|--pin=*)
+        if [ "$1" = --pin ]; then shift; do_pin="${1:-}"; else do_pin="${1#*=}"; fi
+        case "$do_pin" in
+          ""|-*) err "[update] --pin needs a tag, got: '$do_pin' (see 'vnx update --help')"; return 2 ;;
+        esac
+        shift
         ;;
       --check)
         do_check=true; shift
@@ -2496,6 +2499,7 @@ cmd_update() {
       --latest)
         ignore_lock=true; shift
         ;;
+      -*) err "[update] unknown option: $1 (see 'vnx update --help')"; return 2 ;;
       *)
         positional+=("$1"); shift
         ;;
@@ -2598,16 +2602,94 @@ cmd_update() {
   log "[update] Done. Run 'vnx doctor' to verify."
 }
 
+# ── Help and argument guard ──────────────────────────────────────────────
+# main() asks this before it loads a command, checks the mode or writes anything (OI-3448, OI-3494, OI-3498).
+# A new case that drops its arguments, or whose function has no --help, needs a line here: tests/test_bin_vnx_help.py.
+
+# The summary of a command that takes no arguments; returns 1 for every other command.
+_no_args_summary() {
+  case "$1" in
+    init-db) echo "Initialize the quality intelligence database from the schema." ;;
+    bootstrap-skills) echo "Copy the shipped skills to .claude/skills of the project, unless that folder exists." ;;
+    bootstrap-hooks) echo "Deploy the SessionStart hook to .claude/hooks and merge the VNX keys into settings.json." ;;
+    stop) echo "Stop the VNX tmux session and the orchestration processes of this project." ;;
+    package-check) echo "Fail when runtime artifacts exist inside the dist root." ;;
+    intelligence-export) echo "Export the intelligence database and state to .vnx-intelligence/ (NDJSON)." ;;
+    intelligence-import) echo "Import .vnx-intelligence/ (NDJSON) into the intelligence database." ;;
+    worktree-start) echo "Initialize an isolated .vnx-data in this worktree, with an intelligence snapshot." ;;
+    worktree-refresh) echo "Update the intelligence snapshot of this worktree from the main repo." ;;
+    worktree-status) echo "Show the isolation status of the worktrees." ;;
+    patch-agent-files) echo "Insert or update the VNX marked block in CLAUDE.md and AGENTS.md." ;;
+    resume) echo "Restart the receipt processor after 'vnx pause'; fails when VNX is not paused." ;;
+    list-projects) echo "List the registered VNX projects." ;;
+    install-git-hooks) echo "Install the VNX git hooks (prepare-commit-msg, commit-msg, pre-push)." ;;
+    uninstall-git-hooks) echo "Remove the VNX git hooks and restore the backed-up originals." ;;
+    *) return 1 ;;
+  esac
+}
+
+# The usage of a command whose bash function takes arguments but has no --help; returns 1 for every other command.
+_own_args_usage() {
+  case "$1" in
+    update) echo "Usage: vnx update [<source> [<branch>]] [--check] [--latest]
+       vnx update --pin <tag>
+
+Clone VNX from <source> (a path or URL; default: the last one used) and install it again.
+  --check      Show the source, the branch and the available version; change nothing
+  --latest     Ignore version.lock
+  --pin <tag>  Write <tag> to version.lock for later updates, and stop" ;;
+    start) echo "Usage: vnx start [--profile <name> | --preset <name> | --last]
+
+Launch the VNX tmux session. Without an option it asks for a configuration.
+  -p, --profile <name>  Start with a profile
+  --preset <name>       Start with a saved startup preset
+  --last                Start with the last-used configuration" ;;
+    pause) printf 'Usage: vnx pause [<reason>]\n\nStop the receipt processor and write the PAUSED marker (default reason: migration_cutover).\n' ;;
+    register) printf 'Usage: vnx register [<path>] [<name>]\n\nAdd a project to ~/.vnx/projects.json (default: this project, named after its folder).\n' ;;
+    unregister) printf 'Usage: vnx unregister [<path>]\n\nRemove a project from ~/.vnx/projects.json (default: this project).\n' ;;
+    worktree-stop) echo "Usage: vnx worktree-stop [--merge-only] [--skip-merge]
+
+Merge the intelligence of this worktree back to main and delete its .vnx-data.
+  --merge-only  Merge, and keep the .vnx-data of the worktree
+  --skip-merge  Delete without merging" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Exits 0 after a usage and 2 on an unknown argument; returns when the command has to handle the call itself.
+# The usage is read first and printed after: a failed print must end the call, never fall through to the command.
+_help_guard() {
+  local cmd="$1" text arg wants_help=0
+  shift
+  for arg in "$@"; do [[ "$arg" != -h && "$arg" != --help ]] || wants_help=1; done
+  if text="$(_no_args_summary "$cmd")"; then
+    if [ "$wants_help" -eq 1 ]; then
+      printf 'Usage: vnx %s\n\n%s\nIt takes no arguments.\n' "$cmd" "$text"; exit
+    elif [ "$#" -gt 0 ]; then
+      err "[$cmd] unknown argument: '$1' (vnx $cmd takes no arguments)"; exit 2
+    fi
+  elif [ "$wants_help" -eq 1 ] && text="$(_own_args_usage "$cmd")"; then
+    printf '%s\n' "$text"; exit
+  fi
+}
+
 main() {
   local cmd="${1:-help}"
   shift || true
+
+  _help_guard "$cmd" "$@"
 
   # Load external command file if available. This sources the cmd_<name>()
   # function from scripts/commands/<name>.sh, overriding any inline definition.
   _load_command "$cmd" 2>/dev/null || true
 
   # PR-2: Mode gating — check if command is allowed in current mode.
-  _check_mode_gate "$cmd" || exit 1
+  # A help request goes past it: what is left here prints its own usage. The door keeps its own order.
+  if [ "$cmd" != dispatch ] && [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
+    export PYTHONDONTWRITEBYTECODE=1
+  else
+    _check_mode_gate "$cmd" || exit 1
+  fi
 
   case "$cmd" in
     init)
@@ -2737,7 +2819,7 @@ main() {
       cmd_pause "$@"
       ;;
     resume)
-      cmd_resume "$@"
+      cmd_resume
       ;;
     recover)
       cmd_recover "$@"

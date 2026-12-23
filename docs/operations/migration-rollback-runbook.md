@@ -194,7 +194,7 @@ echo "Using backup: $BACKUP"
 sha256sum --check "$BACKUP/manifest.sha256" && echo "Backup OK"
 
 # Stop all VNX processes first
-vnx stop --all 2>/dev/null || true
+vnx stop 2>/dev/null || true
 
 # Restore — atomic pattern (temp + verify + mv) prevents corruption on interrupted restore
 QI_TMP=~/.vnx-data/state/quality_intelligence.db.restore-tmp
