@@ -30,6 +30,8 @@ What it does not do: a reviewer still sees everything the diff holds, and codex 
 
 To go back, pin 1.13.0 again. No store needs a step.
 
+The entries below were written per pull request. The one that says that no review start uses the read deny yet is about #3525 alone; #3535, in this same release, puts it in every codex review start.
+
 - feat(content): `content_class.provider_may_read` and `sender_may_declare_own` read the operator's message rules (`provider_class_rules`, `own_message_senders`) from the boundary file; no matching row means no, and a malformed key raises `BoundaryRuleError` without changing any other decision (ADR-115, MSG-2d).
 
 - fix(content): a client or personal folder keeps its class in every spelling. `classify_path` and `classify_text` match a restricted root in any capitals and in NFC or NFD; the text check also finds the path as the boundary file writes it (through a symlink) and behind `~/`, `$HOME/` or `${HOME}/`. A registered client project in other capitals is `client`, and no provider exception applies to that match. What grants something keeps its exact comparison. OI-3464.
