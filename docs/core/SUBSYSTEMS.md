@@ -70,6 +70,12 @@ Each registry row carries a `doc` path under `docs/modules/`, or `geschrapt`, `g
 - `SCOPE` — stays on, but restricted to a narrower class of work.
 - `COCKPIT` — meta-subsystems that implement this very audit surface.
 
+## Built and off: agent messages
+
+`vnx msg` (ADR-115) is a message ledger between agent roles, off until `VNX_MSG_ENABLED` is on. It has no row of its
+own above: its `VNX_MSG_*` keys stand in `config_registry.py` under `headless-dispatch-routing`. See
+[AGENT_MESSAGES.md](AGENT_MESSAGES.md).
+
 ## CI guards that are not flags
 
 The rows above include flag-backed and flagless subsystems. Two additional CI guards are described here

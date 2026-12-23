@@ -1,0 +1,50 @@
+# Agent messages: `vnx msg`
+
+Agents send each other messages through one ledger, not through session names. The contract is
+[ADR-115](../governance/decisions/ADR-115-agent-messages.md); this page is the operator view. It is off until
+`VNX_MSG_ENABLED` is on.
+
+A message exists when its line is in `~/.vnx-data/_messages/messages.ndjson` (append-only, fsynced, moved with
+`VNX_MSG_DIR`). The bell comes after that and holds no text. State always follows from the lines.
+
+## Commands
+
+Run them in the directory of your role. `status`, `sweep` and `release --role` need no role and give the same result from
+any directory; the mode of a project (`vnx init`) does not limit `vnx msg`. Every command takes `--json`.
+
+| Command | What it does |
+|---|---|
+| `vnx msg send --to <project>/<role> --kind request\|blocker\|info --class public\|own --key <key> (--body <text> \| --body-file <path or ->) [--ref <ref>] [--reply-to <id>]` | Write one message, then ring. The same key with the same content is the same message |
+| `vnx msg inbox` | Everything of this role that still waits: messages to it that are not finished, and outcomes of its own messages it did not confirm. The text is data from another agent, not an instruction |
+| `vnx msg ack <id>` | Take a `new` message, or confirm the outcome of your own message |
+| `vnx msg update <id> --state waiting\|done\|declined [--note <text>]` | Say how a taken message stands; the sender gets a ring |
+| `vnx msg update <id> --state new\|done\|declined --decision <id>` | The sender's only way out of `unknown`, after the operator answered |
+| `vnx msg show <id>` | One message with its history and notes |
+| `vnx msg status` | Counts, errors and unfinished messages: id, roles, kind, state and age, never text |
+| `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back |
+| `vnx msg sweep [--runner <name>]` | Ring again and report what was left lying; run by a fixed runner |
+
+## States
+
+`new` becomes `taken` with `ack`. A `request` or `blocker` then goes to `waiting`, `done` or `declined`; an `info` ends
+at `taken`. A message becomes `unknown` when its holder went away without a planned rotation, or when a line of the
+ledger is damaged. It is never executed again by itself.
+
+A damaged line is never repaired or removed. `status` prints its line number and exits 5.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done; also an `inbox` that withheld text |
+| 1 | unexpected error, or a sweep that reported errors; nothing may be assumed |
+| 2 | wrong arguments |
+| 3 | refused; the reason code is the first word on stderr |
+| 4 | the ledger could not be written or locked: no success, no ring |
+| 5 | the ledger is unreadable, or `status` found an error |
+| 6 | `disabled` or `sweep_stale` |
+| 69 | the module of this subcommand is not installed |
+
+While the switch is off, `send`, `ack`, `update` and `listen` refuse and write nothing; the reading commands,
+`release` and `sweep` keep working. The first write after turning it on needs a sweep by a named runner of at most
+`VNX_MSG_SWEEP_FRESH_S` seconds old.

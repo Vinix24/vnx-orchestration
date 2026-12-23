@@ -23,21 +23,21 @@ from project_root import resolve_project_id
 SCHEMA = "cli_invocation/1"
 LEDGER = "cli_invocations.ndjson"
 FIELDS = "schema ts invocation_id project_id vorm actor_class exit_code duration_ms".split()
-#: bin/vnx main() case labels + vnx_cli/main.py subparsers (pinned by tests); any other word is a placeholder.
+#: bin/vnx main() case labels + vnx_cli/main.py subparsers + the subcommands of `vnx msg` (pinned by tests); any other word is a placeholder.
 KNOWN_SUBCOMMANDS = tuple("""
-activate add analyze-sessions approve attest backfill backfill-reason batch bootstrap-hooks bootstrap-skills
+ack activate add analyze-sessions approve attest backfill backfill-reason batch bootstrap-hooks bootstrap-skills
 bootstrap-terminals check cleanup close closeout config context-manifest cost-report costs daily-metrics decide-rule decide-steering
 deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor done dream drift fabric-audit finish-worktree fireable gate
 gate-check gate-profile gate-reanchor grounding-shadow guard handoff help history horizon impact inbox init init-db
 insights install install-check install-git-hooks install-scheduler install-shell-helper install-validate
-intelligence-export intelligence-import issue learning link-pr list list-projects main-window mandate mark-ready
-memory merge-preflight migrate missing-reasons morning-round new new-worktree objective observe oi-close override package-check park
+intelligence-export intelligence-import issue learning link-pr list list-projects listen main-window mandate mark-ready
+memory merge-preflight migrate missing-reasons morning-round msg new new-worktree objective observe oi-close override package-check park
 patch-agent-files pause plan-gate pool pr-ready pre-push-check preflight promote providers ps publish queue queue-status
 quiesce-check reblock reconcile reconcile-review reconcile-streak recover regen-settings regen-worker-permissions
 register release remove-dependency reopen replay report resolve-finding restart restore resume retarget review revoke
-rework-attribution roadmap role run seed set set-autonomous-promotion set-goal set-horizon set-lane-hint
+rework-attribution roadmap role run seed send set set-autonomous-promotion set-goal set-horizon set-lane-hint
 set-plan-scope setup show sign skill-refine skill-review skills slot smoke snapshot staging-list start status steering
-stop subsystems suggest sync tagger-ab track uninstall-git-hooks uninstall-scheduler undepend unlink-pr unmark-delivery unpark
+stop subsystems suggest sweep sync tagger-ab track uninstall-git-hooks uninstall-scheduler undepend unlink-pr unmark-delivery unpark
 unregister update verify verify-pr version withdraw worktree-refresh worktree-release worktree-start worktree-status
 worktree-stop write""".split())
 _KNOWN = frozenset(KNOWN_SUBCOMMANDS)
