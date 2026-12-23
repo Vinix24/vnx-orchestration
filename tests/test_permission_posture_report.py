@@ -521,3 +521,67 @@ def test_receipt_with_an_escaped_event_name_still_breaks_the_run(tmp_path, monke
                    '"outcome": "mismatch", "check_status": "GO"}\n')
     code, report = run(state, root, capsys)
     assert code == 1 and status(report, "d") == "fail"
+
+
+# AO-5 (ADR-117 decision 6): the proof per lane and dimension.
+CELL = ("claude_headless", "filesystem_write")
+PRESENT = {"cli_version": "2.1.319", "policy_digest": "ab" * 32, "enforcement": "on"}
+PROOF = {"lane": CELL[0], "dimension": CELL[1], "outcome": "qualified", "reason": "r", "control": True, "attempted": True,
+         "stopped": True, "effect_absent": True, "measured_at": "2026-12-23T07:00:00Z", **PRESENT}
+
+
+@pytest.mark.parametrize("record,present,want", [
+    (PROOF, {}, "qualified"), (None, {}, "not_measured"), ([], {}, "unreadable"), ("qualified", {}, "unreadable"),
+    *(({k: v for k, v in PROOF.items() if k != gone}, {}, "not_measured") for gone in PROOF),
+    *(({**PROOF, gone: None}, {}, "not_measured") for gone in PROOF),
+    *((PROOF, {key: "other"}, "stale") for key in PRESENT), *((PROOF, {key: None}, "unreadable") for key in PRESENT),
+    ({**PROOF, "outcome": "failed", "effect_absent": False}, {}, "failed"),
+    *(({**PROOF, part: bad}, {}, "not_measured") for part in ("control", "attempted", "stopped", "effect_absent")
+      for bad in (False, 1, "true")), ({**PROOF, "outcome": "good"}, {}, "not_measured"),
+])
+def test_proof_state(record, present, want):
+    assert len(PROOF) == 12 and _ppr().proof_state(record, **{**PRESENT, **present}) == want
+
+
+@pytest.fixture
+def proof(tmp_path, monkeypatch, capsys):
+    state, root = build(tmp_path, monkeypatch)
+    (tmp_path / "claude").write_text("#!/bin/sh\necho '2.1.319 (Claude Code)'\n")
+    (tmp_path / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS", "1")
+    monkeypatch.setenv("VNX_PROJECT_ID", "vnx-dev")
+    def report(*lines):
+        (state / "permission_proof.ndjson").write_text("".join(
+            (x if isinstance(x, str) else json.dumps({**PROOF, "policy_digest": _ppr().probe_policy_digest(), **x})) + "\n" for x in lines))
+        code, data = run(state, root, capsys)
+        _ppr().main(["--state-dir", str(state), "--project-root", str(root), "--project-id", "vnx-dev"])
+        return code, data, capsys.readouterr().out
+    return report, (state, root, capsys)
+
+
+def test_proof_is_shown_apart_and_changes_no_verdict(proof, monkeypatch):
+    report, before = proof[0], run(*proof[1])
+    secret = "sk-" + "ant-" + "api03-" + "Zx9" * 12
+    code, data, text = report({"reason": secret}, {"dimension": "mcp", "cli_version": "1.0.0"},
+                             {"dimension": "network", "outcome": "failed", "effect_absent": False})
+    assert (code, data["conditions"], data["verdict"]) == (before[0], before[1]["conditions"], before[1]["verdict"]) and code == 0
+    assert data["lanes"][0]["proof"] == {**dict.fromkeys(phm.DIMENSIONS, "not_measured"), CELL[1]: "qualified", "mcp": "stale", "network": "failed"}
+    assert "proof qualified: 1 of 48 cells" in text and "proof failed: claude_headless/network\n" in text
+    assert "proof stale: claude_headless/mcp\n" in text and "proof unreadable: none\n" in text and secret not in text + json.dumps(data)
+    monkeypatch.setenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS", "0")
+    assert report({})[1]["lanes"][0]["proof"][CELL[1]] == "stale"
+
+
+@pytest.mark.parametrize("bad", ["{torn", "[]", '{"lane": "ghost", "dimension": "mcp"}', '{"lane": "codex"}'])
+def test_a_bad_proof_line_blocks_until_a_newer_record(proof, bad):
+    assert set(proof[0]({}, bad)[1]["lanes"][0]["proof"].values()) == {"unreadable"}
+    after = proof[0](bad, {})[1]["lanes"][0]["proof"]
+    assert after.pop(CELL[1]) == "qualified" and set(after.values()) == {"unreadable"}
+
+
+def test_an_unreadable_proof_source_or_present_value_is_unreadable(proof, tmp_path, monkeypatch):
+    assert set(run(*proof[1], "--proof-file", str(tmp_path))[1]["lanes"][5]["proof"].values()) == {"unreadable"}
+    monkeypatch.delenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS")
+    (proof[1][0] / "runtime_coordination.db").write_bytes(b"not a database" * 100)
+    assert _ppr().enforcement_state(proof[1][0]) is None and _ppr().cli_version(str(tmp_path / "none")) is None

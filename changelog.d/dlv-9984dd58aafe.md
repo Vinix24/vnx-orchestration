@@ -1,0 +1,1 @@
+- feat(permissions): `permission_posture_report.py` shows per lane and dimension whether a prohibition was proven by a run; `probe_agent_layout.sh --proof` measures it (ADR-117, AO-5).
