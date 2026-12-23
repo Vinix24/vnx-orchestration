@@ -129,7 +129,7 @@ A run id is valid only when that file exists, `run_id` is the run asked for, `ro
 
 The match is exact on the resolved directory; a subfolder does not match. The exception covers only the directory of the sender: a client or personal path in `body`, `ref` or `note` still gives that class. A relative word that holds a slash, or a dot after its first character, counts as a path, whether or not the file exists, when its first component exists below that directory or when it ends in a file suffix such as `.md`; any other relative word (`origin/main`, `1.13.0`) is prose, and a file elsewhere is named by its absolute path. A relative or absolute path is also followed on disk from its first component, so a name in it may hold spaces and other delimiters, also when it is quoted, escaped with a backslash or percent-encoded. The check does not see a name that is written differently from the one on disk (other capitals, a glob), or one that is broken over two lines. A text that is as a whole the name of an existing entry of that directory counts too; a bare word inside a sentence is prose, also when a folder of that name exists. An absent function, an exception or any other value means no exception, so the class of the folder stands.
 
-*On every read* (`inbox`, `show`, `ack`) the session that reads now is judged, with the account and harness of its listener line. When the check refuses, only the id, the sender and the reason code appear. The highest class per reader is the lowest of three: the `max_class` of the role, this ceiling, and the operator's rule of decision 9.
+*On every read* (`inbox`, `show`, `ack`, `update`) the session that reads now is judged, with the account and harness of its listener line. When the check refuses, only the id, the sender and the reason code appear. The highest class per reader is the lowest of three: the `max_class` of the role, this ceiling, and the operator's rule of decision 9.
 
 | Reader | Ceiling |
 |---|---|
@@ -303,6 +303,7 @@ def current_session() -> Session                         # Refused(session_unkno
 def current_listener(fold: Fold, role: str, session: Session) -> Listener  # Refused(not_listener, generation_stale)
 def listen(directory: Path, *, cwd: Path, run_id: Optional[str], now: datetime) -> tuple[Listener, tuple[str, ...]]  # and the ids that became unknown
 def release(directory: Path, *, cwd: Path, role: Optional[str], decision: Optional[str], now: datetime) -> tuple[str, ...]  # those ids
+def listener_states(fold: Fold, book: RoleBook) -> dict[str, str]  # every role of the book: listening, none or unknown
 # agent_message_policy.py (MSG-2b)
 def effective_class(declared: str, sender_dir: Path, texts: Sequence[str]) -> str  # a data class, "class_unknown" or "boundary_unreadable"; sender_dir counts as own when sender_may_declare_own(sender_dir) is True
 def check_send(message: Mapping, *, sender: Listener, book: RoleBook, sent_last_hour: int, rate_limit: int, cross_account: bool) -> str
@@ -328,6 +329,22 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 - `agent_messages.py` imports the other five `agent_message_*` modules and `content_class.py` only inside functions. Those five import only names of this contract from it and test against a stand-in with these signatures until MSG-1 is merged.
 - `check_read` asks `content_class.provider_may_read`. Absent, or anything but `True`, is `provider_closed`; an exception is `boundary_unreadable`. A malformed key raises `BoundaryRuleError`; when one reaches the core, the core maps it to `boundary_unreadable`, not to `policy_unavailable`. `effective_class` catches every exception of `sender_may_declare_own` itself: that means no exception for the sender, as decision 8 says.
 - For `current_session`, a Claude Code process with a redirected model endpoint is `deepseek_harness` only when that is positively known, else `unknown`. How a Codex shell learns its own thread id was not measured: MSG-2a measures it first, and until then a Codex session is `session_unknown`.
+
+## Amendment of 23 December 2026: who listens
+
+`status` also returns `listeners` (`{}` when the roles cannot be read) and `enabled` (`null` when unparsable).
+
+| Situation, tested in this order | Value |
+|---|---|
+| a damaged line after the last readable listener line of the role, or no listener line and a damaged line | `unknown` |
+| no listener line, or the last one is `released` | `none` |
+| the holder is a Codex session | `listening` |
+| no usable process id or start time | `unknown` |
+| the process is provably gone, or its number has another start time | `none` |
+| the process lives with the same start time | `listening` |
+| anything else, also a failing probe | `unknown` |
+
+`release --role <role> --decision <id>` also accepts an already `released` role when a damaged line stands after it.
 
 ## Consequences
 

@@ -22,7 +22,7 @@ any directory; the mode of a project (`vnx init`) does not limit `vnx msg`. Ever
 | `vnx msg update <id> --state waiting\|done\|declined [--note <text>]` | Say how a taken message stands; the sender gets a ring |
 | `vnx msg update <id> --state new\|done\|declined --decision <id>` | The sender's only way out of `unknown`, after the operator answered |
 | `vnx msg show <id>` | One message with its history and notes |
-| `vnx msg status` | Counts, errors and unfinished messages: id, roles, kind, state and age, never text |
+| `vnx msg status` | Counts, errors, unfinished messages (id, roles, kind, state and age, never text), who listens and whether messages are on |
 | `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back |
 | `vnx msg sweep [--runner <name>]` | Ring again and report what was left lying; run by a fixed runner |
 
@@ -33,6 +33,16 @@ at `taken`. A message becomes `unknown` when its holder went away without a plan
 ledger is damaged. It is never executed again by itself.
 
 A damaged line is never repaired or removed. `status` prints its line number and exits 5.
+
+## Who listens, and whether messages are on
+
+`status` gives every role of the roles file a value in `listeners`: `listening` (the holder's process lives, or it is a
+Codex session, also with its window closed), `none` (proof that nobody listens) or `unknown` (no proof, also after a
+damaged line). It holds when `status` exits 5 because of an old damaged line. A new `listen` makes a damaged role
+readable, as does `release --role <role> --decision <id>` for a role that had a listener line, released or not.
+`enabled` comes from `VNX_MSG_ENABLED`, never from the ledger; `null` when it does not parse. An error `reason` is
+`damaged`, `sweep_stale`, `config_invalid`, `roles_invalid`, `roles_unavailable` or `ledger_unreadable`. With the ledger
+unreadable, `--json` gives `counts` and `messages` `null` and exits 5.
 
 ## Exit codes
 

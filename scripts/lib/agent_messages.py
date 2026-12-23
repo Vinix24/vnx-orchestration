@@ -858,8 +858,28 @@ def show(directory: Path, message_id: str, *, cwd: Path) -> dict:
     return _view(message, folder.history.get(message_id, ()))
 
 
+def enabled_setting() -> Optional[bool]:
+    """``VNX_MSG_ENABLED`` for a report; None when it does not parse. Never read from the ledger."""
+    try:
+        return _flag("VNX_MSG_ENABLED")
+    except Refused:  # vnx-silent-except: None is "unknown" to the reader, never on or off
+        return None
+
+
+def _listeners(fold: Fold) -> Tuple[Dict[str, str], Optional[str]]:
+    """The value per role, or ``{}`` and the reason code why the roles cannot be read."""
+    try:
+        book = _call("roles_unavailable", frozenset({"roles_invalid"}), "agent_message_roles", "load_roles")
+        states = _call("roles_unavailable", frozenset(), "agent_message_roles", "listener_states", fold, book)
+        if not isinstance(states, dict) or any(v not in ("listening", "none", "unknown") for v in states.values()):
+            raise Refused("roles_unavailable", "listener_states gave no answer of the contract")
+    except Refused as exc:
+        return {}, exc.code
+    return states, None
+
+
 def status(directory: Path, *, now: datetime) -> dict:
-    """Counts, errors and every unfinished message; ids, roles, kind, state and age only, never text."""
+    """Counts, errors, unfinished messages, listeners and the switch; never text, a session or a process."""
     fold = read_fold(directory)
     errors = [{"line": number, "message_id": mid, "reason": "damaged"} for number, mid in fold.damaged]
     try:
@@ -867,10 +887,14 @@ def status(directory: Path, *, now: datetime) -> dict:
             _switch_line(replace(fold, switched_on=False), now)
     except Refused as exc:
         errors.append({"line": None, "message_id": None, "reason": exc.code})
+    listeners, roles_error = _listeners(fold)
+    if roles_error:
+        errors.append({"line": None, "message_id": None, "reason": roles_error})
     counts, rows = {state: 0 for state in STATES}, []
     for m in fold.messages.values():
         counts[m.state] += 1
         if m.state not in ("done", "declined") and not (m.kind == "info" and m.state == "taken"):
             rows.append({"message_id": m.message_id, "from_role": m.from_role, "to_role": m.to_role, "kind": m.kind,
                          "state": m.state, "age_s": int((now - _parse_ts(m.ts)).total_seconds()) if m.ts else None})
-    return {"errors": errors, "counts": counts, "messages": rows}
+    return {"errors": errors, "counts": counts, "messages": rows, "listeners": listeners,
+            "enabled": enabled_setting()}
