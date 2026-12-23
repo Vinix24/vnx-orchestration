@@ -1387,15 +1387,12 @@ def _git_show_bytes(project_root: Path, revision: str, path: str) -> bytes:
     return result.stdout
 
 
-def _permission_yaml_at(project_root: Path, merge_base: str) -> bool:
-    """False only when git lists the merge base without the file; anything unproven raises OSError."""
-    listed = subprocess.run(
-        ["git", "ls-tree", "-r", "-z", "--full-tree", "--name-only", merge_base, ".vnx"],
-        cwd=str(project_root), capture_output=True, timeout=30)
-    names = listed.stdout.split(b"\0")
-    if listed.returncode != 0 or b".vnx" in names:  # .vnx itself: a symlink or submodule, contents unknown
-        raise OSError(f"git ls-tree {merge_base} .vnx proves nothing: {listed.stderr.decode(errors='replace').strip()}")
-    return _PERMISSION_SOURCE_YAML.encode() in names
+def _tree_entry_at(project_root: Path, merge_base: str, path: str) -> str:
+    """``"<mode> <type>"`` of *path* itself at the merge base; ``""`` when git lists no entry."""
+    listed = subprocess.run(["git", "ls-tree", "-z", "--full-tree", merge_base, path], cwd=str(project_root), capture_output=True, timeout=30)
+    if listed.returncode != 0:
+        raise OSError(f"git ls-tree {merge_base} {path} failed: {listed.stderr.decode(errors='replace').strip()}")
+    return " ".join(listed.stdout.decode(errors="replace").split()[:2])
 
 
 def _materialize_policy_sources(
@@ -1412,8 +1409,11 @@ def _materialize_policy_sources(
     """
     yaml_path = dest / _PERMISSION_SOURCE_YAML
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
-    if _permission_yaml_at(project_root, merge_base):
+    entry = _tree_entry_at(project_root, merge_base, _PERMISSION_SOURCE_YAML)
+    if entry in ("100644 blob", "100755 blob"):
         yaml_path.write_bytes(_git_show_bytes(project_root, merge_base, _PERMISSION_SOURCE_YAML))
+    elif entry or _tree_entry_at(project_root, merge_base, ".vnx") not in ("", "040000 tree"):
+        raise OSError(f"{_PERMISSION_SOURCE_YAML} at {merge_base} is no regular file: {entry or '.vnx is no tree'}")
     tree = subprocess.run(
         ["git", "ls-tree", "-r", "--name-only", merge_base, "agents"],
         cwd=str(project_root), capture_output=True, text=True, timeout=30,
@@ -1447,7 +1447,10 @@ def _policy_at_merge_base(
         source = dest / _PERMISSION_SOURCE_YAML
         if not source.is_file():  # none at the merge base: the build used the shipped file and register
             source = wp.BASELINE_YAML
-            agents_dir = agents_dir if any(agents_dir.iterdir()) else source.parents[1] / "agents"
+            register = _tree_entry_at(project_root, merge_base, "agents")
+            if register not in ("", "040000 tree"):
+                raise OSError(f"agents at {merge_base} is no directory: {register}")
+            agents_dir = agents_dir if register else source.parents[1] / "agents"
         checkout, project = wp.project_checkout(project_root)
         profile = resolve_worker_profile(role, yaml_path=source, agents_dir=agents_dir,
                                          project=project, project_root=checkout)
