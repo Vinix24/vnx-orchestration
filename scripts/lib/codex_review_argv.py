@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
-from typing import Mapping, Optional, Sequence
+from typing import Optional, Sequence
 
 from review_read_deny import ReadDeny, ReadDenyUnavailable
 
@@ -36,12 +36,15 @@ _READ_ONLY_NAMES = (".git", ".codex", ".agents", ".aws")  # what workspace-write
 _CHECK_TIMEOUT = 10
 _CHECK_PROVEN = 42  # no exit code of codex, sh or ls, so only a check that ran to its end gives it
 _CHECK = ('/bin/ls "$1" >/dev/null || exit 3; shift; '
-          f'for root; do /bin/ls "$root" >/dev/null && exit 4; done; exit {_CHECK_PROVEN}')
+          f'for root; do /bin/ls "$root/" >/dev/null && exit 4; done; exit {_CHECK_PROVEN}')
 
 
 def _profile_args(deny: ReadDeny, cwd: Path, scratch: Optional[Path]) -> list[str]:
+    trees = () if scratch is None else (os.path.realpath(cwd), os.path.realpath(scratch))
+    if trees and deny.covers(trees[1], trees[1]):  # a write row there would open the root again
+        raise ReadDenyUnavailable("the review scratch is in a denied root")
     table, denies = {":root": "read", **{str(p): "read" for p in deny.kept}}, {str(p): "deny" for p in deny.denied}
-    for tree in () if scratch is None else (os.path.realpath(cwd), os.path.realpath(scratch)):
+    for tree in trees:
         table.update({tree: "write", **{os.path.join(tree, name): "read" for name in _READ_ONLY_NAMES}})
         denies.update({p: "deny" for name in _READ_ONLY_NAMES if deny.covers(p := os.path.join(tree, name), tree)})
     rows = ",".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(a)}" for p, a in (table | denies).items())
@@ -51,10 +54,8 @@ def _profile_args(deny: ReadDeny, cwd: Path, scratch: Optional[Path]) -> list[st
 
 def review_profile(argv: Sequence[str]) -> Optional[dict[str, str]]:
     """Path to access of the read-deny profile in ``argv``; None without a profile."""
-    for arg in argv:
-        if arg.startswith(f"{PROFILE_FS_KEY}="):
-            return tomllib.loads(arg)["permissions"][_PROFILE]["filesystem"]
-    return None
+    return next((tomllib.loads(arg)["permissions"][_PROFILE]["filesystem"]
+                 for arg in argv if arg.startswith(f"{PROFILE_FS_KEY}=")), None)
 
 
 def _listable(path: str) -> bool:
@@ -65,7 +66,7 @@ def _listable(path: str) -> bool:
     return True
 
 
-def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[Mapping[str, str]] = None) -> None:
+def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[dict[str, str]] = None) -> None:
     """Call right before each start, with its cwd and env. Without a profile there is nothing to prove.
     Else one ``codex sandbox`` run, no model: the cwd lists and no denied root does, or ``ReadDenyUnavailable``."""
     profile = review_profile(argv)
@@ -78,10 +79,9 @@ def require_read_deny(argv: Sequence[str], cwd: Optional[Path], env: Optional[Ma
     here = os.path.realpath(cwd or Path.cwd())
     config = [part for flag, value in zip(argv, argv[1:]) if flag == "-c" for part in (flag, value)]
     try:
-        # DEVNULL, no pipes: a grandchild that holds a pipe would outlive the timeout.
         done = subprocess.run([argv[0], "sandbox", *config, "--", "/bin/sh", "-c", _CHECK, "check", here, *roots],
                               cwd=here, env=env, timeout=_CHECK_TIMEOUT, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # a held pipe outlives the timeout
     except subprocess.TimeoutExpired:
         raise ReadDenyUnavailable("the check timed out") from None
     except (OSError, ValueError):

@@ -30,7 +30,6 @@ class ReadDeny:
 
 def _roots(data: dict, key: str) -> tuple[Path, ...]:
     import content_class  # noqa: PLC0415  looked up per call: tests pin the boundary on this module
-
     raw = data.get(key)
     if not isinstance(raw, list) or not all(isinstance(item, str) and item.strip() for item in raw):
         raise ReadDenyUnavailable(f"{key} is not a list of non-empty strings")
@@ -45,7 +44,6 @@ def _roots(data: dict, key: str) -> tuple[Path, ...]:
 def _boundary_roots() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """(client, personal), both empty only for an absent file; ``load_boundary`` hides a broken one."""
     import content_class  # noqa: PLC0415
-
     path = content_class.default_boundary_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -64,9 +62,8 @@ def _checkout(here: Path) -> tuple[Path, ...]:
     """(top level, common dir) around ``here``; empty when git names none, so nothing is kept."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
-        done = subprocess.run(
-            ["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
-            capture_output=True, text=True, timeout=10, env=env)
+        done = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--show-toplevel",
+                               "--git-common-dir"], capture_output=True, text=True, timeout=10, env=env)
     except (OSError, ValueError, subprocess.SubprocessError):
         return ()
     paths = tuple(Path(os.path.realpath(line)) for line in done.stdout.splitlines())
@@ -90,8 +87,7 @@ def read_deny(cwd: Path) -> ReadDeny:
     for root in client:  # a root is wider than one checkout: keeping it, or its own repository, would open it
         if _within(here, root) and not (checkout and _within(checkout[0], root, strictly=True)):
             raise ReadDenyUnavailable("the working directory is no checkout strictly below its client root")
-        if checkout and _within(checkout[1], root):
-            repository = checkout[1].parent if checkout[1].name == ".git" else checkout[1]
-            if not _within(repository, root, strictly=True):
-                raise ReadDenyUnavailable("the repository is not strictly below its client root")
+        if checkout and _within(checkout[1], root) and not _within(
+                checkout[1].parent if checkout[1].name == ".git" else checkout[1], root, strictly=True):
+            raise ReadDenyUnavailable("the repository is not strictly below its client root")
     return ReadDeny((*client, *personal), tuple(p for p in checkout if any(_within(p, root) for root in client)))

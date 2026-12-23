@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tomllib
 import unicodedata
-from pathlib import Path
 
 import pytest
 
@@ -22,6 +21,7 @@ def world(tmp_path, monkeypatch):
     base = tmp_path.resolve()
     for name in ("Clïents/a/sub", "Clïents/plain", "Personal/p", "out/.aws", "bin"):
         (base / name).mkdir(parents=True)
+    (base / "link").symlink_to(base / "Personal/p")
     for repo in ("Clïents/a", "Personal/p", "out"):
         subprocess.run(["git", "init", "-q", str(base / repo)], check=True)
     git = ["git", "-C", str(base / "Clïents/a"), "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -46,6 +46,11 @@ def profile_argv(world, cwd="out", scratch=None):
     return ["codex", "exec", "--json", *cra._profile_args(rrd.read_deny(world / cwd), world / cwd, scratch)]
 
 
+def refuses(call, *args, kind="[^/]+"):  # so no message holds a path
+    with pytest.raises(rrd.ReadDenyUnavailable, match=f"^read_deny_unavailable: {kind}$"):
+        call(*args)
+
+
 @pytest.mark.parametrize("cwd, kept", [
     ("out", []), ("wt", ["Clïents/a/.git"]), ("Clïents/a/sub", ["Clïents/a", "Clïents/a/.git"]),
     ("Clïents", None), ("Clïents/plain", None), ("Personal/p", None)])
@@ -53,9 +58,7 @@ def test_denied_and_kept_paths(world, cwd, kept):
     bound(world)
     if kept is None:
         for spelling in (cwd, cwd.upper(), unicodedata.normalize("NFD", cwd)):
-            with pytest.raises(rrd.ReadDenyUnavailable) as refused:
-                rrd.read_deny(world / spelling)
-            assert str(world) not in str(refused.value)
+            refuses(rrd.read_deny, world / spelling)
         return
     deny = rrd.read_deny(world / cwd)
     assert deny.denied == (world / "Clïents", world / "Personal")
@@ -67,8 +70,7 @@ def test_other_spelling_of_a_root_and_a_root_that_is_the_repository(world):
         bound(world, client_roots=[str(world / spell("Clïents"))])
         assert len(rrd.read_deny(world / "Clïents/a").kept) == 2
     bound(world, client_roots=[str(world / "Clïents/a")])
-    with pytest.raises(rrd.ReadDenyUnavailable):
-        rrd.read_deny(world / "wt")
+    refuses(rrd.read_deny, world / "wt")
 
 
 @pytest.mark.parametrize("text", [
@@ -79,9 +81,7 @@ def test_unusable_boundary_is_a_refusal(world, text):
         (world / "boundary.json").symlink_to(world / "gone")
     else:
         bound(world, **(text if isinstance(text, dict) else {"text": text}))
-    with pytest.raises(rrd.ReadDenyUnavailable, match="^read_deny_unavailable: ") as refused:
-        rrd.read_deny(world / "out")
-    assert str(world) not in str(refused.value)
+    refuses(rrd.read_deny, world / "out")
     assert rrd.REASON in EXECUTION_FAILURE_REASONS
 
 
@@ -94,9 +94,8 @@ def test_nothing_to_deny(world):
 
 
 def test_profile_table_is_exact_and_goes_into_the_check(world):
-    odd = world / 'odd "x" y'
-    bound(world, client_roots=[str(world / "Clïents"), str(odd)])
-    denied = {str(world / "Clïents"): "deny", str(odd): "deny", str(world / "Personal"): "deny"}
+    denied = {str(world / name): "deny" for name in ("Clïents", 'odd "x" y', "Personal")}
+    bound(world, client_roots=list(denied)[:2])
     writable = {str(world / tree): "write" for tree in ("out", "bin")}
     closed = {f"{tree}/{name}": "read" for tree in writable for name in (".git", ".codex", ".agents", ".aws")}
     for scratch, writes in ((None, {}), (world / "bin", {**writable, **closed})):
@@ -110,28 +109,35 @@ def test_profile_table_is_exact_and_goes_into_the_check(world):
 
 @pytest.mark.parametrize("check", [4, 3, 0, "sleep", "missing", "no root"])
 def test_unproven_deny_is_a_refusal(world, monkeypatch, check):
-    bound(world)
+    bound(world, **({"client_roots": [str(world / "gone")], "personal_roots": []} if check == "no root" else {}))
     monkeypatch.setenv("FAKE_CHECK", "import time; time.sleep(9)" if check == "sleep" else f"sys.exit({check!r})")
     monkeypatch.setattr(cra, "_CHECK_TIMEOUT", 1 if check == "sleep" else 10)
-    if check == "missing":
-        (world / "bin/codex").unlink()
-    if check == "no root":
-        bound(world, client_roots=[str(world / "gone")], personal_roots=[])
-    with pytest.raises(rrd.ReadDenyUnavailable):
-        cra.require_read_deny(profile_argv(world), world / "out")
+    (world / "bin/codex").rename(world / ("gone" if check == "missing" else "bin/codex"))
+    refuses(cra.require_read_deny, profile_argv(world), world / "out")
 
 
-@pytest.mark.parametrize("cwd, root, code", [("out", "gone", 42), ("out", "Clïents", 4), ("gone", "gone", 3)])
+@pytest.mark.parametrize("scratch", ["Personal", "Personal/p", "Clïents/plain", "Clïents/a/sub", "PERSONAL/P", "link"])
+def test_scratch_in_a_denied_root_starts_nothing(world, scratch):
+    bound(world)
+    refuses(lambda: cra.require_read_deny(profile_argv(world, "Clïents/a", world / scratch), world / "Clïents/a"),
+            kind="the review scratch is in a denied root")
+    assert not (world / "log").exists()
+
+
+@pytest.mark.parametrize("cwd, root, code", [("out", "gone", 42), ("out", "Clïents", 4), ("gone", "gone", 3), ("out", "link", 42)])
 def test_check_script_exit_codes(world, cwd, root, code):
-    assert subprocess.run(["/bin/sh", "-c", cra._CHECK, "check", world / cwd, world / root]).returncode == code
+    (world / "Personal").chmod(0)  # the target of the link cannot be reached
+    done = subprocess.run(["/bin/sh", "-c", cra._CHECK, "check", world / cwd, world / root])
+    (world / "Personal").chmod(0o755)
+    assert done.returncode == code
 
 
 def test_no_row_opens_a_denied_root(world):
-    bound(world, personal_roots=[str(world / name) for name in ("Personal", "bin", "out/.aws")])
-    for link, target in (("wt/.aws", "PERSONAL"), ("wt/.agents", "Personal/p"), ("Clïents/a/.codex", "Clïents/plain")):
-        (world / link).symlink_to(world / target)
-    for cwd, access in ("Clïents/a/sub", "rrrrdd"), ("Clïents/a", "rdrrdd"), ("wt", "rrdddd"), ("out", "rrrddd"):  # read, deny
-        rows = cra.review_profile(argv := profile_argv(world, cwd, world / "bin"))  # the scratch is a denied root
-        assert "".join(rows[f"{world}/{p}"][0] for p in (*(f"{cwd}/{n}" for n in cra._READ_ONLY_NAMES), "bin", "bin/.aws")) == access
+    bound(world, personal_roots=[str(world / name) for name in ("Personal", "out/.aws")])
+    for link, to in ("wt/.aws", "PERSONAL"), ("wt/.agents", "Personal/p"), ("Clïents/a/.codex", "Clïents/plain"), ("bin/.aws", "Personal"):
+        (world / link).symlink_to(world / to)
+    for cwd, access in ("Clïents/a/sub", "rrrrd"), ("Clïents/a", "rdrrd"), ("wt", "rrddd"), ("out", "rrrdd"):  # read, deny
+        rows = cra.review_profile(argv := profile_argv(world, cwd, world / "bin"))
+        assert "".join(rows[f"{world}/{p}"][0] for p in (*(f"{cwd}/{n}" for n in cra._READ_ONLY_NAMES), "bin/.aws")) == access
     cra.require_read_deny(argv, world / "out")
     assert f"{world}/out/.aws" in json.loads((world / "log").read_text())  # the check gets that root
