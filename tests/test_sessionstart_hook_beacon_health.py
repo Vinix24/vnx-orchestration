@@ -200,6 +200,22 @@ class TestBeaconHealthDigest:
         ctx = out["hookSpecificOutput"]["additionalContext"]
         assert "Beacon health: 1 components, all ok" in ctx, ctx
 
+    def test_not_enrolled_door_audit_gives_no_line(self, tmp_path, monkeypatch):
+        """OI-3500: the audit's own `not_enrolled` answer replaces the old verdict the digest kept reporting."""
+        _clean_env(monkeypatch)
+        monkeypatch.syspath_prepend(str(REPO / "scripts"))
+        import backfill_pr_merged_receipts as audit
+        t0_dir = _make_terminal_project(tmp_path)
+        monkeypatch.setenv("VNX_DATA_HOME", str(tmp_path / "vnx-data-home"))
+        data_dir = Path(vnx_paths.resolve_paths()["VNX_DATA_DIR"])
+        _write_beacon(data_dir, "door_audit", status="fail", age_seconds=44 * 86400, expected_interval_seconds=172800)
+        old = _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
+        assert "[stale] door_audit" in old, old
+
+        assert audit._answer_not_enrolled(data_dir.name, tmp_path, "no door check", False)[0] == "not_enrolled"
+        ctx = _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
+        assert "] door_audit" not in ctx and "Beacon health: 1 components, all ok" in ctx, ctx
+
     def test_zero_beacons_is_a_third_state_not_silent_ok(self, tmp_path, monkeypatch):
         """Niet-gemeten is een derde tak: zero beacons found must not read as
         'all ok' — it must say it cannot distinguish never-ran from

@@ -1251,6 +1251,91 @@ def _check_ledger_health(data_root: Path, project_id: str = "") -> Check:
     return _result(PASS, "receipt coverage, open outcomes, and chain status all healthy")
 
 
+_BEACON_NAMES_SHOWN = 8
+
+
+def _beacon_span(seconds: object) -> str:
+    """Display text of an age or an interval: hours below two days, else days."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        return "unknown"
+    return f"{seconds / 3600:.1f}h" if abs(seconds) < 2 * 86400 else f"{seconds / 86400:.1f}d"
+
+
+def _beacon_state(beacon: dict) -> str:
+    """The reader's verdict; its overdue daily measurement (ADR-097: ``fail`` with a reason) reads as ``stale``."""
+    if beacon.get("health") == "fail" and beacon.get("reason") == "no_measurement_36h":
+        return "stale"
+    return str(beacon.get("health"))
+
+
+def _beacon_text(name: str, state: str, beacon: dict) -> str:
+    if state == "absent":
+        return f"{name} (absent, never written)"
+    error = f": {str(beacon.get('error'))[:80]}" if state == "corrupt" else ""
+    return (f"{name} ({state}, age {_beacon_span(beacon.get('age_seconds'))}, "
+            f"expected every {_beacon_span(beacon.get('expected_interval_seconds'))}{error})")
+
+
+def _capped(texts: list[str]) -> str:
+    rest = len(texts) - _BEACON_NAMES_SHOWN
+    return ", ".join(texts[:_BEACON_NAMES_SHOWN]) + (f" and {rest} more" if rest > 0 else "")
+
+
+def _beacon_report(beacons: dict) -> tuple[str, str]:
+    """(status, detail) over classified beacons. Only ``ok``, ``parked`` and ``unknown`` leave it at PASS."""
+    groups: dict[str, list[str]] = {"parked": [], "unknown": [], "fail": [], "stopped": []}
+    for state, name, beacon in sorted(((_beacon_state(b), str(n), b) for n, b in beacons.items()),
+                                      key=lambda row: row[:2]):
+        if state != "ok":
+            group = state if state in groups else "stopped"
+            groups[group].append(name if group == "parked" else _beacon_text(name, state, beacon))
+    stopped, failing = groups["stopped"], groups["fail"]
+    head = f"{len(stopped)} of {len(beacons)} stopped: {_capped(stopped)}" if stopped else (
+        f"none of {len(beacons)} stopped")
+    if groups["parked"]:
+        head += f"; {len(groups['parked'])} parked by operator decision"
+    if groups["unknown"]:  # event-driven: it owes no write between two events
+        head += f"; event-driven without a recent write: {_capped(groups['unknown'])}"
+    if failing:
+        head += f"\n          fresh but reporting fail: {_capped(failing)}"
+    return (WARN if stopped or failing else PASS), head
+
+
+def _check_beacon_age(project_dir: Path, data_root: Path) -> Check:
+    """Name every health beacon whose producer stopped (OI-3398); ``ledger_health`` has its own row.
+
+    ``health_beacon.all_beacons`` is the only age rule. Which beacons must exist comes from the
+    ``HealthBeacon(...)`` call sites under the project's own ``scripts/``: a project without any
+    expects none. Nothing to read is a WARN that says ``skipped``, never a PASS.
+    """
+    def _result(status: str, detail: str) -> Check:
+        return Check(name="health:beacons", status=status, detail=detail)
+
+    try:
+        _engine.ensure_engine_on_path()
+        from beacon_register import expected_component_names, parked_component_names, read_beacon_register
+        from health_beacon import all_beacons
+        from ledger_health import COMPONENT_NAME
+
+        folders = (data_root / "health", data_root / "state" / "health")
+        if not any(folder.is_dir() for folder in folders):
+            return _result(WARN, f"skipped: no health folder at {folders[0]}, no beacon was ever written")
+        expected = expected_component_names(read_beacon_register(project_dir / "scripts"))
+        beacons = all_beacons(data_root, expected=expected, parked=parked_component_names())
+        if not beacons:
+            return _result(WARN, f"skipped: no beacon in {folders[0]}")
+        beacons.pop(COMPONENT_NAME, None)
+        return _result(*_beacon_report(beacons))
+    except Exception as exc:  # fail-closed: beacons that cannot be read are a WARN, never a PASS and never a crash
+        return _result(WARN, f"unmeasured: {exc}")
+
+
+def _check_health_beacons(project_dir: Path, data_root: Path) -> list[Check]:
+    """The two beacon rows: the findings of ``ledger_health``, and the age of all the others."""
+    return [_check_ledger_health(data_root, _engine.read_marker_project_id(project_dir) or ""),
+            _check_beacon_age(project_dir, data_root)]
+
+
 def _check_cost_ledger_files(data_root: Path) -> Check:
     """The cost ledger's own files in the store are known files, never strays (ADR-043 §6, K2a-3c).
 
@@ -1706,7 +1791,7 @@ def vnx_doctor(args) -> int:
     checks.append(_check_active_drain(data_root))
     checks.append(_check_hook_paths(project_dir))
     checks.append(_check_user_guard())
-    checks.append(_check_ledger_health(data_root, _engine.read_marker_project_id(project_dir) or ""))
+    checks.extend(_check_health_beacons(project_dir, data_root))
     checks.append(_check_cost_ledger_files(data_root))
     checks.append(_check_project_id_refusals(data_root))
     checks.extend(_check_launchd_agents(project_dir))
