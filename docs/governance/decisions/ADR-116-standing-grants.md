@@ -60,7 +60,7 @@ Checked in the code of 2026-12-23:
 | `df` | free space of a disk | 0 |
 | `grep` | counts or finds lines | 0, and 1: measured, no line matched |
 
-None of them has an option that writes a file or starts a program; the man pages on macOS 27 were read for this, and SG-1 checks the GNU versions before it merges. Not on the list: `git` (`--output`, pagers, external diff), `find` (`-exec`, `-delete`), `sort` (`-o`), `uniq` (a second argument is written), `sed`, `awk`, `tee`, `env`, `xargs`, every interpreter, and `vnx` itself. An argument that starts with `--files0-from` is refused, because it reads paths that nobody approved. **`ls`, `du` and `grep` name their path after `--`:** at least one argument follows it for `ls` and `du`, and at least two for `grep` (the pattern, or a path when `-e` or `-f` gave the pattern, and a path). No argument after the first `--` starts with `-`, because that `--` can itself be the value of an option (`du -I -- -h`). Anything else is `input_invalid`: without a named path these programs read the current folder, and the value of an option can look like a path (`grep -r docs`, `du -I docs`).
+None of them has an option that writes a file or starts a program; the man pages on macOS 27 were read for this, and the GNU manuals (coreutils 9.12, grep 3.12) on 2026-12-23. Not on the list: `git` (`--output`, pagers, external diff), `find` (`-exec`, `-delete`), `sort` (`-o`), `uniq` (a second argument is written), `sed`, `awk`, `tee`, `env`, `xargs`, every interpreter, and `vnx` itself. An argument that starts with `--files0-from` is refused, because it reads paths that nobody approved; for `wc` and `du` also an option name (the part before `=`) that shortens it, from `--f` on, and for all six programs one that is `--libxo` (it can load an encoder) or shortens it, from `--li` on. **`ls`, `du` and `grep` name their path after `--`:** at least one argument follows it for `ls` and `du`, and at least two for `grep` (the pattern, or a path when `-e` or `-f` gave the pattern, and a path). No argument after the first `--` starts with `-`, because that `--` can itself be the value of an option (`du -I -- -h`). Anything else is `input_invalid`: without a named path these programs read the current folder, and the value of an option can look like a path (`grep -r docs`, `du -I docs`).
 
 *What has no execution path cannot happen through a grant:* merges, migrations, keys, rights, timers, deployments, deletion, cost and everything that leaves the machine. Extending either list takes an amendment to this ADR and its own execution path.
 
@@ -227,7 +227,7 @@ class InputRefused(GrantError): ...                      # exit 2
 class LedgerUnwritable(GrantError): ...                  # exit 4
 class Execution: ...; outcome: Optional[str]; fresh: bool  # fresh only for the call that wrote the claim
 class Fold: proposals: Mapping[str, Proposal]; grants: Mapping[str, Grant]; executions: Mapping[tuple[str, int], Execution]; first_ts: Optional[datetime]
-READ_ONLY_PROGRAMS: Mapping[str, frozenset[int]]         # name -> exit codes that count as measured
+READ_ONLY_PROGRAMS: Mapping[str, frozenset[int]]         # standing_grant_scope.py: name -> exit codes that count as measured
 def canonical(value: object) -> bytes                    # InputRefused(input_invalid)
 def question(proposal: Proposal) -> str                  # InputRefused(input_invalid) above 200 characters
 def copy_block(proposal_sha256: str) -> str              # raises nothing

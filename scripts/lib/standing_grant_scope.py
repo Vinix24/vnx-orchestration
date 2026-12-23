@@ -1,5 +1,4 @@
-"""What an item of a standing grant may be: its programs and its paths (ADR-116, decisions 2 and 8).
-Both checks answer with a code, or ``None`` when nothing is refused. They raise nothing and never repeat a path."""
+"""The programs and paths of a standing grant item (ADR-116, decisions 2, 8): a code or ``None``, no raise, no path."""
 from __future__ import annotations
 
 import errno
@@ -17,11 +16,9 @@ import review_read_deny
 INPUT_INVALID, PROGRAM_NOT_ALLOWED = "input_invalid", "program_not_allowed"
 RESTRICTED_PATH, BOUNDARY_UNREADABLE = "restricted_path", "boundary_unreadable"
 
-# Program -> the exit codes that count as measured. ``grep`` ends with 1 when no line matched.
-READ_ONLY_PROGRAMS: Mapping[str, frozenset[int]] = MappingProxyType({
+READ_ONLY_PROGRAMS: Mapping[str, frozenset[int]] = MappingProxyType({  # name -> measured exit codes; grep 1: no match
     **dict.fromkeys(("ls", "stat", "wc", "du", "df"), frozenset({0})), "grep": frozenset({0, 1})})
-# These read the current folder when no path is named, so their paths stand after ``--``: at least this many arguments.
-_AFTER_DASHES = {"ls": 1, "du": 1, "grep": 2}
+_AFTER_DASHES = {"ls": 1, "du": 1, "grep": 2}  # else they read the current folder: at least this many after ``--``
 _FIELDS = {"next_plan_task": {"id"}, "read_only_measurement": {"id", "argv", "times", "timeout_s"}}
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # never an option: the id becomes an argument of ``vnx dispatch``
 
@@ -33,9 +30,11 @@ def _argv_refusal(argv: object) -> Optional[str]:
     if program not in READ_ONLY_PROGRAMS:
         return PROGRAM_NOT_ALLOWED
     named = args[args.index("--") + 1:] if "--" in args else []
-    short = len(named) < _AFTER_DASHES.get(program, 0)
-    unnamed = short or program in _AFTER_DASHES and any(arg.startswith("-") for arg in named)
-    return INPUT_INVALID if unnamed or any(arg.startswith("--files0-from") for arg in args) else None
+    unnamed = len(named) < _AFTER_DASHES.get(program, 0) or program in _AFTER_DASHES and any(a[:1] == "-" for a in named)
+    names = [arg.partition("=")[0] for arg in args]  # GNU also takes a long option shortened
+    listed = program in ("wc", "du") and any(n.startswith("--f") and "--files0-from".startswith(n) for n in names)
+    xo = any(n.startswith("--li") and "--libxo".startswith(n) for n in names)  # libxo can load an encoder
+    return INPUT_INVALID if unnamed or listed or xo or any(a.startswith("--files0-from") for a in args) else None
 
 
 def items_refusal(action: object, items: object) -> Optional[str]:
@@ -50,8 +49,7 @@ def items_refusal(action: object, items: object) -> Optional[str]:
         seen.add(name)
         if "argv" in fields:
             in_range = all(type(item[key]) is int and item[key] >= 1 for key in ("times", "timeout_s"))
-            code = _argv_refusal(item["argv"]) if in_range and item["timeout_s"] <= 600 else INPUT_INVALID
-            if code is not None:
+            if (code := _argv_refusal(item["argv"]) if in_range and item["timeout_s"] <= 600 else INPUT_INVALID):
                 return code
     return None
 
@@ -119,8 +117,7 @@ def _args_are_free(root: Path, args: Sequence[str], boundary: content_class.Boun
 
 
 def path_refusal(root: Path, scope_ref: str, items: Sequence[Mapping], *, timeout_s: float) -> Optional[str]:
-    """``restricted_path``, ``boundary_unreadable`` or ``None``; any exception is a refusal. The walk below the
-    folders of one item stops at ``timeout_s`` or at the limit of that item, whichever is less."""
+    """``restricted_path``, ``boundary_unreadable`` or ``None``. One item's walk stops at the lower time limit."""
     code = BOUNDARY_UNREADABLE
     try:
         data, client, personal = review_read_deny.checked_boundary()

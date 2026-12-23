@@ -1,6 +1,4 @@
 """What an item of a standing grant may be (ADR-116, decisions 2 and 8). Every folder and root is invented."""
-from __future__ import annotations
-
 import json
 import os
 import sys
@@ -14,13 +12,11 @@ import content_class
 import standing_grant_scope as sgs
 from content_boundary_pin import pin_boundary
 
-MEASURE, PLAN = "read_only_measurement", "next_plan_task"
-GONE = object()  # the field is not there
+MEASURE, PLAN, GONE = "read_only_measurement", "next_plan_task", object()  # GONE: the field is not there
 
 
 def item(*argv, **changes):
-    made = {"id": "m-1", "argv": list(argv), "times": 1, "timeout_s": 30, **changes}
-    return {key: value for key, value in made.items() if value is not GONE}
+    return {k: v for k, v in {"id": "m-1", "argv": list(argv), "times": 1, "timeout_s": 30, **changes}.items() if v is not GONE}
 
 
 @pytest.mark.parametrize("argv, code", [
@@ -31,6 +27,10 @@ def item(*argv, **changes):
     *((line.split(), "input_invalid") for line in (
         "ls", "ls docs", "ls --", "grep -r docs", "grep -r -- docs", "grep -r -f patterns.txt", "du -I docs", "du -I -- -h",
         "du -- docs -h", "grep -- word -", "wc --files0-from=x", "wc --files0-from x", "du --files0-from=x -- docs")),
+    *((f"{line} -- x docs".split(), "input_invalid") for line in ("wc --f=x", "wc --files0=x", "du --f x", "du --files0-fro=x",
+        *(f"{name} {option}" for name in sgs.READ_ONLY_PROGRAMS for option in ("--li", "--libxo=encoder=x")))),
+    *((line.split(), None) for line in ("grep --file=words -- docs/a.md docs", "grep --line-number -- word docs/a.md",
+                                        "ls --file-type -- docs", "ls --literal -- docs")),
 ])
 def test_the_command_line_of_a_measurement(argv, code):
     assert sgs.items_refusal(MEASURE, [item(*argv)]) == code
@@ -74,8 +74,7 @@ def world(tmp_path, monkeypatch):
 
 def bound(base, text=None, **changes):
     data = {"version": 1, "client_roots": [str(base / "Klanten")], "personal_roots": [str(base / "Prive")], **changes}
-    whole = json.dumps({key: value for key, value in data.items() if value is not GONE})
-    (base / "boundary.json").write_text(whole if text is None else text)
+    (base / "boundary.json").write_text(json.dumps({k: v for k, v in data.items() if v is not GONE}) if text is None else text)
 
 
 def refusal(base, *args, scope="docs/a.md", timeout_s=30, own=30):
