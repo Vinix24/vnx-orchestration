@@ -1,0 +1,1 @@
+- The standing grants library (ADR-116) can accept an answered proposal, revoke a grant and record the result of a use. `accept` grants only on one presented point with exactly the copy block as its one answer; a revocation always stands, whatever its reason holds. No command uses it yet.

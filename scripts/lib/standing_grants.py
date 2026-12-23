@@ -18,9 +18,10 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 import agent_messages as am
+import operator_queue as oq
 import secret_patterns
 
 LEDGER, LOCK = "standing_grants.ndjson", "standing_grants.ndjson.lock"
@@ -452,6 +453,105 @@ def _transact(state_dir: Path, project_id: str, build: Callable[[Fold], Optional
         return folder.snapshot(), line
     finally:
         os.close(fd)
+
+
+_GRANT_REF = am._rx(r"grant:[0-9a-f]{64}")
+
+
+def _masked(text: Any) -> str:
+    """The text as it may be stored; a fixed text when it cannot be masked or is no UTF-8."""
+    try:
+        return secret_patterns.mask(text).encode("utf-8").decode("utf-8")
+    except Exception:  # vnx-silent-except: the fixed text shows the failure; it may not stop a revocation (ADR-116, 8)
+        return "the text could not be masked"
+
+
+def _inbox(state_dir: Path, project_id: str, point_id: str) -> List[Tuple[Dict[str, Any], datetime]]:
+    """The inbox lines of one point in file order, each with its time in UTC. Any doubt is ``ledger_unreadable``."""
+    try:
+        return [(line, oq.parse_ts(line["ts"]).astimezone(timezone.utc))
+                for line in oq.read_lines(project_id, state_dir=state_dir) if line.get("point_id") == point_id]
+    except Exception as exc:  # its text can hold a path, so only the type goes on
+        raise Refused("ledger_unreadable", f"inbox: {type(exc).__name__}") from None
+
+
+def _granted_fields(fold: Fold, lines: List[Tuple[Dict[str, Any], datetime]], now: datetime) -> Dict[str, Any]:
+    """What the answer on this point grants; raises the first refusal of decision 1 that applies."""
+    start = next((at for at, (line, _) in enumerate(lines) if line["kind"] == "opened"), None)
+    point = {} if start is None else lines[start][0]
+    known = point.get("bron") == 2 and point.get("revisie") == 1 and _GRANT_REF(point.get("ref"))
+    proposal = fold.proposals.get(point["ref"].partition(":")[2]) if known else None  # the fold checked its hash
+    if proposal is None:
+        raise InputRefused("point_unknown")
+    block = copy_block(proposal.proposal_sha256)
+    if point.get("vraag") != question(proposal) or point.get("kopieerblok") != block:
+        raise InputRefused("question_differs")
+    answers = [at for at, (line, _) in enumerate(lines) if line["kind"] == "answer"]
+    if not answers:
+        raise InputRefused("not_answered")
+    answer, answered = lines[answers[0]]
+    if len(answers) != 1 or answer["citaat"] != block:
+        raise InputRefused("answer_differs")
+    if not any(line["kind"] == "presented" and line["kanaal"] != "cli" and shown < answered
+               for line, shown in lines[start:answers[0]]):
+        raise InputRefused("not_presented")
+    if now >= am._parse_ts(proposal.expires_at):
+        raise Refused("expired")
+    return {"proposal_sha256": proposal.proposal_sha256, "answered_at": answered.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "recorded_by": _masked(answer["vastgelegd_door"])}
+
+
+def accept(state_dir: Path, project_id: str, point_id: str, *, accepted_by: Optional[str], now: datetime) -> Grant:
+    """The grant of an answered point, on the authority of that point alone; a grant that stands is returned as it is."""
+    if not isinstance(point_id, str):
+        raise InputRefused("point_unknown")
+    grant_id = grant_id_for(project_id, point_id)
+
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        if grant_id in fold.grants:
+            return None
+        return {"event": "granted", "grant_id": grant_id, "point_id": point_id, "accepted_by": accepted_by,
+                **_granted_fields(fold, _inbox(state_dir, project_id, point_id), now)}
+
+    return _transact(state_dir, project_id, build, now=now)[0].grants[grant_id]
+
+
+def _known_grant(fold: Fold, grant_id: Any) -> Grant:
+    grant = fold.grants.get(grant_id) if isinstance(grant_id, str) else None
+    if grant is None:
+        raise Refused("unknown_grant")
+    return grant
+
+
+def revoke(state_dir: Path, project_id: str, grant_id: str, *, reason: str, revoked_by: Optional[str],
+           now: datetime) -> Tuple[Grant, Tuple[Execution, ...]]:
+    """Revoke once, for anyone and at any time; returns the grant and its claims without a result."""
+    text = _masked(reason)
+
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        if _known_grant(fold, grant_id).revoked_at is not None:
+            return None
+        return {"event": "revoked", "grant_id": grant_id, "reason": text, "revoked_by": revoked_by}
+
+    fold, _ = _transact(state_dir, project_id, build, now=now)
+    return fold.grants[grant_id], tuple(one for one in fold.executions.values()
+                                        if one.grant_id == grant_id and one.outcome is None)
+
+
+def record_result(state_dir: Path, project_id: str, grant_id: str, execution: int, *, outcome: str,
+                  reason: Optional[str], exit_code: Optional[int], duration_ms: Optional[int],
+                  reference: Optional[str], written_by: str, now: datetime) -> Execution:
+    """Write the result of one claim; a result that stands is returned and never replaced."""
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        _known_grant(fold, grant_id)
+        claim = fold.executions.get((grant_id, execution)) if type(execution) is int else None  # True == 1
+        if claim is not None and claim.outcome is not None:
+            return None
+        return {"event": "use_result", "grant_id": grant_id, "execution": execution, "outcome": outcome,
+                "reason": reason, "exit_code": exit_code, "duration_ms": duration_ms, "reference": reference,
+                "written_by": written_by}
+
+    return _transact(state_dir, project_id, build, now=now)[0].executions[(grant_id, execution)]
 
 
 def _reused(execution: Execution, started: Optional[str]) -> bool:
