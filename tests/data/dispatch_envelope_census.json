@@ -2780,6 +2780,27 @@
       "symbol": "_resolve_phantom_diff"
     },
     {
+      "file": "tests/test_phantom_guard_report_only.py",
+      "line": 19,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern",
+      "symbol": "_govern"
+    },
+    {
+      "file": "tests/test_phantom_guard_report_only.py",
+      "line": 20,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_phantom_guard_report_only.py",
+      "line": 20,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
       "file": "tests/test_plan_gate_panel.py",
       "line": 36,
       "mechanism": "direct-call",

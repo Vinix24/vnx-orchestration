@@ -41,6 +41,7 @@ from typing import Optional
 
 import actor_class
 import tracks
+from report_only import is_report_only, report_problem
 
 _LOG = logging.getLogger(__name__)
 
@@ -249,22 +250,60 @@ def _parse_time(value: object) -> Optional[datetime]:
     return parsed if parsed.tzinfo else None  # a naive time cannot be ordered against UTC
 
 
+def _ledger_lines(receipts: Path, marker: bytes) -> list:
+    """The parsed ledger records of the complete lines holding ``marker``; an unreadable one refuses."""
+    try:
+        with open(receipts, "rb") as fh:  # a line without newline is a writer mid-append
+            found = [json.loads(raw) for raw in fh if marker in raw and raw.endswith(b"\n")]
+    except (OSError, ValueError) as exc:  # a broken candidate line may be the one we look for
+        raise FindingRefused(f"receipt ledger unreadable ({type(exc).__name__}: {exc})") from exc
+    return [r for r in found if isinstance(r, dict)]
+
+
 def _merged_receipts(receipts: Path, project_id: str, pr_number: int) -> list:
     """This project's merged receipts of the PR, under the reading rules of ``deliverable_predecessor_gate.read_merged``."""
-    found = []
-    try:
-        with open(receipts, "rb") as fh:
-            for raw in fh:
-                if b"pr_merged" not in raw or not raw.endswith(b"\n"):
-                    continue  # no candidate line, or a writer mid-append
-                r = json.loads(raw)
-                if isinstance(r, dict) and type(r.get("pr_number")) is int and (
-                        r.get("event_type"), r.get("conclusion"), r.get("project_id"), r["pr_number"]
-                ) == ("pr_merged", "merged", project_id, pr_number):
-                    found.append(r)
-    except (OSError, ValueError) as exc:  # a broken pr_merged line may be the one we look for
-        raise FindingRefused(f"receipt ledger unreadable ({type(exc).__name__}: {exc})") from exc
-    return found
+    return [r for r in _ledger_lines(receipts, b"pr_merged")
+            if type(r.get("pr_number")) is int and (
+                r.get("event_type"), r.get("conclusion"), r.get("project_id"), r["pr_number"]
+            ) == ("pr_merged", "merged", project_id, pr_number)]
+
+
+def _report_only_evidence(state_dir: Path, track_id: str, project_id: str, dispatch_id: str) -> None:
+    """FindingRefused unless spec, report and ledger all prove a delivered report-only dispatch."""
+    data_dir = state_dir.resolve().parent
+    bundles = sorted(data_dir.glob(f"dispatches/*/{dispatch_id}/dispatch-spec.json"))
+    if not bundles:
+        raise FindingRefused(f"no stored dispatch-spec.json for dispatch {dispatch_id!r}")
+    for bundle in bundles:  # every stored copy must agree: none is picked over another
+        try:
+            spec = json.loads(bundle.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise FindingRefused(f"dispatch spec unreadable ({type(exc).__name__}: {exc})") from exc
+        if not isinstance(spec, dict) or (
+                spec.get("dispatch_id"), spec.get("track_id"), spec.get("project_id")
+        ) != (dispatch_id, track_id, project_id):
+            raise FindingRefused(f"the dispatch spec does not name dispatch {dispatch_id!r} on track {track_id!r} of project {project_id!r}")
+        if not is_report_only(dispatch_id, spec.get("dispatch_paths")):
+            raise FindingRefused(f"dispatch {dispatch_id!r} is not report-only by its spec")
+    problem = report_problem(data_dir / "unified_reports" / f"{dispatch_id}.md")
+    if problem:
+        raise FindingRefused(problem)
+    _delivered_in_ledger(state_dir / "t0_receipts.ndjson", project_id, dispatch_id)
+
+
+def _delivered_in_ledger(receipts: Path, project_id: str, dispatch_id: str) -> None:
+    """FindingRefused unless a successful dispatch_governed line and this project's start line agree."""
+    # The governed writer sets no project_id; the door's start line names the project.
+    if not any((r.get("event_type"), r.get("status"), r.get("dispatch_id")) == ("dispatch_governed", "success", dispatch_id)
+               and ("project_id" not in r or r["project_id"] == project_id)
+               for r in _ledger_lines(receipts, b"dispatch_governed")):
+        raise FindingRefused(f"no dispatch_governed receipt with status success for {dispatch_id!r} in project {project_id!r}")
+    projects = [r.get("project_id") for r in _ledger_lines(receipts, b"dispatch_started")
+                if (r.get("event_type"), r.get("dispatch_id")) == ("dispatch_started", dispatch_id)]
+    if not projects:
+        raise FindingRefused(f"no dispatch_started line for {dispatch_id!r}, so no project is proven; an older dispatch without one stays refused")
+    if any(p != project_id for p in projects):
+        raise FindingRefused(f"a dispatch_started line of another project than {project_id!r} exists for {dispatch_id!r}")
 
 
 def _merge_evidence(conn: sqlite3.Connection, state_dir: Path, track_id: str, project_id: str,
@@ -290,12 +329,15 @@ def _merge_evidence(conn: sqlite3.Connection, state_dir: Path, track_id: str, pr
 
 
 def resolve_phantom_finding(state_dir: str | Path, *, track_id: str, project_id: str,
-                            finding: str, pr_number: int, reason: str) -> dict:
-    """Close one open phantom_guard ``blocks`` row on merge evidence; raises FindingRefused and changes nothing otherwise.
+                            finding: str, reason: str, pr_number: Optional[int] = None,
+                            report_only: bool = False) -> dict:
+    """Close one open phantom_guard ``blocks`` row on merge or report-only evidence; raises FindingRefused and changes nothing otherwise.
 
     Order: the audit event is written inside the transaction, before the commit. If the commit then fails
     (FindingUncommitted), the ledger holds an event for a closure that did not happen; a rerun writes a second event.
     """
+    if (pr_number is None) != bool(report_only):
+        raise FindingRefused("exactly one of --pr and --report-only is required")
     if not (reason or "").strip():
         raise FindingRefused("--reason is required and must not be empty")
     if not re.fullmatch(r"gate:phantom_guard:[A-Za-z0-9][A-Za-z0-9._-]*", finding):
@@ -318,8 +360,12 @@ def resolve_phantom_finding(state_dir: str | Path, *, track_id: str, project_id:
             raise FindingRefused(f"no blocks row {finding!r} on track {track_id!r} (project {project_id!r})")
         if row["resolved_at"] is not None:
             raise FindingRefused(f"finding {finding!r} is already resolved (at {row['resolved_at']})")
-        sha = _merge_evidence(conn, Path(state_dir), track_id, project_id, pr_number, row["linked_at"])
-        stored = f"PR #{pr_number} merged {sha[:9]}: {reason.strip()}"
+        if report_only:
+            _report_only_evidence(Path(state_dir), track_id, project_id, finding.split(":", 2)[2])
+            stored = f"report-only: {reason.strip()}"
+        else:
+            sha = _merge_evidence(conn, Path(state_dir), track_id, project_id, pr_number, row["linked_at"])
+            stored = f"PR #{pr_number} merged {sha[:9]}: {reason.strip()}"
         tracks.unlink_open_item(state_dir, track_id, project_id, finding, _LINK_TYPE,
                                 reason=stored, actor=actor, conn=conn, event_sink=events)
         _audit_then_commit(conn, state_dir, events)

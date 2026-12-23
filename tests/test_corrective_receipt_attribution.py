@@ -61,7 +61,7 @@ def _last_line(ledger: Path) -> dict:
 def _phantom_context() -> "pg.PhantomDecisionContext":
     return pg.PhantomDecisionContext(
         role="backend-developer", task_class=None, read_only=None,
-        status="done", worktree_diff=None,
+        status="done", worktree_diff=None, missing_report=None,
     )
 
 

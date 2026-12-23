@@ -519,11 +519,10 @@ def govern(spec: GovernSpec, raw: GovernRaw, lane: str) -> GovernedOutcome:
                 # the tmux lane's govern()-time backstop was rejected despite the
                 # guard's own task_class exemption being correct all along.
                 task_class=spec.task_class,
-                # No caller on this lane currently computes an explicit read_only
-                # signal — GovernSpec carries no such field. Explicit None (not an
-                # omitted keyword) records that this lane looked and found nothing,
-                # not that it forgot to ask (see PhantomDecisionContext docstring).
-                read_only=None,
+                # GovernSpec carries no dispatch_paths, so there is no spec to answer
+                # report-only from. Explicit None (not an omitted keyword) records that
+                # (see PhantomDecisionContext docstring).
+                read_only=None, missing_report=None,
                 status=(raw.receipt.get("status") if isinstance(raw.receipt, dict) else None),
                 # Not pre-captured on this lane (unlike the provider lane) —
                 # guard_at_govern resolves it below from worktree_path/base_sha (a
