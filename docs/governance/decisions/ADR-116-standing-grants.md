@@ -60,7 +60,7 @@ Checked in the code of 2026-12-23:
 | `df` | free space of a disk | 0 |
 | `grep` | counts or finds lines | 0, and 1: measured, no line matched |
 
-None of them has an option that writes a file or starts a program; the man pages on macOS 27 were read for this, and SG-1 checks the GNU versions before it merges. Not on the list: `git` (`--output`, pagers, external diff), `find` (`-exec`, `-delete`), `sort` (`-o`), `uniq` (a second argument is written), `sed`, `awk`, `tee`, `env`, `xargs`, every interpreter, and `vnx` itself. An argument that starts with `--files0-from` is refused, because it reads paths that nobody approved.
+None of them has an option that writes a file or starts a program; the man pages on macOS 27 were read for this, and SG-1 checks the GNU versions before it merges. Not on the list: `git` (`--output`, pagers, external diff), `find` (`-exec`, `-delete`), `sort` (`-o`), `uniq` (a second argument is written), `sed`, `awk`, `tee`, `env`, `xargs`, every interpreter, and `vnx` itself. An argument that starts with `--files0-from` is refused, because it reads paths that nobody approved. **`ls`, `du` and `grep` name their path after `--`:** at least one argument follows it for `ls` and `du`, and at least two for `grep` (the pattern, or a path when `-e` or `-f` gave the pattern, and a path). No argument after the first `--` starts with `-`, because that `--` can itself be the value of an option (`du -I -- -h`). Anything else is `input_invalid`: without a named path these programs read the current folder, and the value of an option can look like a path (`grep -r docs`, `du -I docs`).
 
 *What has no execution path cannot happen through a grant:* merges, migrations, keys, rights, timers, deployments, deletion, cost and everything that leaves the machine. Extending either list takes an amendment to this ADR and its own execution path.
 
@@ -68,7 +68,7 @@ None of them has an option that writes a file or starts a program; the man pages
 
 **3. Use: check, claim, execute, write.** `vnx grant run <grant_id> --item <id> [--seq <n>]` does all of it; the agent does nothing else.
 
-1. Under the lock: the checks of decision 4, then `claimed` with the execution number, the process id and its start time.
+1. The folder walk of decision 8, before the lock. Then under the lock: the checks of decision 4 and `claimed` with the execution number, the process id and its start time.
 2. Outside the lock: look once more whether the grant is revoked, then execute.
 3. Under the lock: `use_result` with `done` or `failed`, the exit code and a reference.
 
@@ -87,15 +87,16 @@ None of them has an option that writes a file or starts a program; the man pages
 | 3 | `ledger_unreadable` | the ledger cannot be read, or holds one invalid line | 5 |
 | 4 | `unknown_grant` | no `granted` line with this id | 3 |
 | 5 | `wrong_role` | the role is known and is not `holder_role` | 3 |
-| 6 | `item_not_in_scope` | the id or sequence number is not in `items`, or the path check of decision 8 no longer passes | 3 |
+| 6 | `item_not_in_scope` | the id or sequence number is not in `items` | 3 |
 | - | (no refusal) | this use was claimed before: return its outcome | see below |
-| 7 | `revoked` | there is a `revoked` line | 3 |
-| 8 | `expired` | now is `expires_at` or later | 3 |
-| 9 | `max_uses_reached` | the number of claims equals `max_uses` | 3 |
-| 10 | `scope_changed` | the file of `scope_ref` is missing, unreadable or has another hash | 3 |
-| 11 | `predecessor_open` | see decision 2 | 3 |
+| 7 | `restricted_path`, `boundary_unreadable` | the path check of decision 8, with the walk below folders, no longer passes | 3 |
+| 8 | `revoked` | there is a `revoked` line | 3 |
+| 9 | `expired` | now is `expires_at` or later | 3 |
+| 10 | `max_uses_reached` | the number of claims equals `max_uses` | 3 |
+| 11 | `scope_changed` | the file of `scope_ref` is missing, unreadable or has another hash | 3 |
+| 12 | `predecessor_open` | see decision 2 | 3 |
 
-The path check runs after the lookup of an earlier claim, so a recorded outcome stays readable. The code is the first word on stderr.
+The path check counts after the lookup of an earlier claim, so a recorded outcome stays readable. The code is the first word on stderr.
 
 | Exit | Meaning |
 |---|---|
@@ -108,7 +109,7 @@ The path check runs after the lookup of an earlier claim, so a recorded outcome 
 | 8 | `in_progress` |
 | 9 | `unknown` |
 
-`propose` and `accept` have codes of their own, all exit 2: `input_invalid`, `config_invalid`, `program_not_allowed`, `secret_detected`, `restricted_path`, `boundary_unreadable`, `point_exists`, `point_unknown`, `not_answered`, `not_presented`, `answer_differs`, `question_differs`. They also use `role_unknown`, `expired` and `ledger_unreadable` with the exit code of the table.
+`propose` and `accept` have codes of their own, all exit 2: `input_invalid`, `config_invalid`, `program_not_allowed`, `secret_detected`, `restricted_path`, `boundary_unreadable`, `point_exists`, `point_unknown`, `not_answered`, `not_presented`, `answer_differs`, `question_differs`. They also use `role_unknown`, `expired` and `ledger_unreadable` with the exit code of the table. For `run`, `restricted_path` and `boundary_unreadable` have exit 3.
 
 **5. Taking back.** `vnx grant revoke <grant_id> --reason <text>` works at once and anyone may do it, also without a role and with the switch off. **The claim is the boundary:** after the `revoked` line there is no new claim. A grant that is revoked between claim and start gives `failed` with reason `revoked_before_start`. What already runs finishes, and `revoke` prints every open claim. A second `revoke` changes nothing. There is no extension and no way back: that is a new proposal with a new answer.
 
@@ -140,7 +141,8 @@ An absent ledger has no first line. It is `used 0 times` only when the inbox sho
 - The ledger holds no output of a command: only exit code, duration and the path of the output file, `standing_grants_output/<grant_id>-<execution>.txt` in the state directory (mode 0600).
 - `secret_patterns` runs over every text before it is written. A hit in a proposal refuses it with the name of the pattern, because a masked proposal would be another proposal. Every other text (the reason of `revoke`, an error text, the output) goes through `mask`. A secret in a reason therefore never stops a revocation. When masking fails, a fixed text takes its place.
 - Output is held in memory up to 1 MiB, masked, and only then written. More is `failed` with `output_too_large`, never a cut-off file.
-- **No client or personal path.** `propose` checks `scope_ref` and every argument: the whole argument, the part after `=`, and the part after a short option. Each is resolved against the project root and refused with `restricted_path` when `classify_path` gives `client` or `personal` or cannot read a project marker, when `classify_text` finds a restricted path, or when a client or personal root lies below it (`grep -r x /` reads those roots too). `run` repeats the check before the claim.
+- **No client or personal path.** `propose` checks `scope_ref` and every argument: the whole argument, the part after `=`, and the part after a short option. Each is resolved against the project root and refused with `restricted_path` when `classify_path` gives `client` or `personal` or cannot read a project marker, when `classify_text` finds a restricted path, or when a client or personal root lies below it (`grep -r -- x /` reads those roots too). `run` repeats the check before the claim.
+- **Also what lies below a folder.** `propose` and `run` walk every argument that is a folder. The current folder is never read unnamed, see the rule on `--` in decision 2. The walk follows every symlink, visits each real folder once, and applies the rules of the bullet above to the target of each link before it enters it: a target that is `client` or `personal`, or that holds such a root below it, gives `restricted_path`. A link or folder that cannot be read, and a walk that takes longer than the `timeout_s` of the item, also give `restricted_path`. A broken link has no target and is skipped. The walk does not look at the options of the command: a list of options that follow links differs between the BSD and the GNU programs, so it would miss one. `run` walks before it takes the lock, so a revocation never waits for a walk.
 - **The boundary file must be there and whole.** The check starts with `checked_boundary()` of `scripts/lib/review_read_deny.py`. It raises `ReadDenyUnavailable` for a damaged file, but returns `None` as data for an absent one; both are `boundary_unreadable`. `load_boundary` alone does not tell the two apart from no roots.
 
 **9. On and off.** `VNX_STANDING_GRANTS_ENABLED`, default off. It is read only from the approved project row and the default, like `VNX_T0_PROMOTION_MANDATE`: no environment variable, override or global file turns it on, or an agent could do it. Only the exact value `1` is on; an unreadable store is off. While it is off every `run` refuses and all goes as today; the other commands work.
@@ -151,7 +153,7 @@ An absent ledger has no first line. It is `used 0 times` only when the inbox sho
 
 - All agents run as one macOS user. A process can change the file, or do the action outside `run`. The agent that records the operator's answer can be wrong or can invent it. The record prevents silent widening and makes use countable; **it does not stop a hostile process.**
 - It does not check that `items` stand in the plan; the operator compares them. A grant fixes the plan version and the deliverable ids, not the text of a staged spec. The claim records the hash of that spec, so a later change is visible.
-- The path check sees the arguments. A symlink that `grep -R` meets deeper in a folder is not seen.
+- The walk of decision 8 happens before the claim. A link that is made between the walk and the end of the command is not seen.
 - It does not measure whether a grant was wise. `report` counts.
 
 ## Relation to other ADRs
@@ -220,7 +222,7 @@ The table is complete. A line that asks for another transition is not valid, so 
 ```python
 # scripts/lib/standing_grants.py (SG-1)
 class GrantError(Exception): code: str                   # message already masked
-class Refused(GrantError): ...                           # the eleven codes of decision 4; exit 3, 5 or 6
+class Refused(GrantError): ...                           # the codes of the table in decision 4; exit 3, 5 or 6
 class InputRefused(GrantError): ...                      # exit 2
 class LedgerUnwritable(GrantError): ...                  # exit 4
 class Execution: ...; outcome: Optional[str]; fresh: bool  # fresh only for the call that wrote the claim
@@ -233,7 +235,7 @@ def grant_id_for(project_id: str, point_id: str) -> str  # raises nothing
 def enabled(project_id: str, state_dir: Path) -> bool    # never raises; every doubt is False
 def caller(cwd: Path) -> tuple[str, str]                 # (role, session). Refused(role_unknown)
 def read_fold(state_dir: Path, project_id: str) -> Fold  # shared lock. Refused(ledger_unreadable). No file: an empty Fold
-def check_paths(root: Path, scope_ref: str, items: Sequence[Mapping]) -> None  # InputRefused(restricted_path, boundary_unreadable)
+def check_paths(root: Path, scope_ref: str, items: Sequence[Mapping]) -> None  # with the walk below folders. InputRefused(restricted_path, boundary_unreadable); claim raises Refused with the same code
 def propose(state_dir: Path, *, project_id: str, holder_role: str, action: str, scope_ref: str, items: Sequence[Mapping], max_uses: int, expires_at: Optional[datetime], root: Path, cwd: Path, now: datetime) -> Proposal  # same proposal: the existing one. Refused, InputRefused, LedgerUnwritable
 def accept(state_dir: Path, project_id: str, point_id: str, *, accepted_by: Optional[str], now: datetime) -> Grant  # same three
 def claim(state_dir: Path, project_id: str, grant_id: str, item_id: str, seq: int, *, root: Path, cwd: Path, now: datetime) -> Execution  # new or existing; same three
@@ -267,12 +269,12 @@ All tests use `tmp_path`, a stand-in home and invented content. Each branch that
 | no grant without the operator's answer on this proposal | SG-1 | `accept` without an answer, with another answer, with a space added, without a presentation, on the point of another proposal, and with one character changed in each field in turn: no `granted` line |
 | | SG-2 | `vnx inbox answer` on a `grant:` point refuses the classes `worker` and `unknown`, and the point stays open |
 | no silent widening | SG-1 | changed plan file, role, item, use `max_uses` + 1, the second of `expires_at`, 31 days: each its own code and no claim. A hand-written second `granted` line, or a claim above the maximum, makes the ledger unreadable |
-| only the two paths | SG-1 | a third action, each program outside the list, a path as `argv[0]` and `--files0-from` are refused |
+| only the two paths | SG-1 | a third action, each program outside the list, a path as `argv[0]` and `--files0-from` are refused. `grep -r docs`, `grep -r -- docs`, `grep -r -f patterns.txt`, `du -I docs` and `du -I -- -h` give `input_invalid` |
 | | SG-2 | the started `argv` equals the item, also with `;`, `$(...)` and `*` in an argument; a key in the caller's environment is absent in the child; the door gets exactly `dispatch <id>`; a deliverable outside `items` stays `proposed` |
 | one execution per item | SG-2 | twenty processes run one item at the same time: one claim, one start, nineteen times the outcome or `in_progress`. The same with twenty items and `max_uses` 5: five starts |
 | revoking before and after the claim | SG-2 | before: `revoked` and no claim. Between claim and start: `revoked_before_start` and no child. During: the child finishes and `revoke` names it |
 | recovery at each break | SG-2 | the process is killed at each row of decision 6; the next call gives the state in that table, and no item starts twice |
-| no secret and no client path | SG-1 | a fake secret, built at run time, in each field; an invented client root as argument, after `=`, after a short option, through a symlink, and as a folder above it; boundary file absent, damaged and without `client_roots` |
+| no secret and no client path | SG-1 | a fake secret, built at run time, in each field; an invented client root as argument, after `=`, after a short option, through a symlink, and as a folder above it; a folder in the project with a symlink to a folder that holds a symlink to a restricted root: `restricted_path` at `propose` and at `run` (`claim`); boundary file absent, damaged and without `client_roots` |
 | | SG-2 | a fake secret in output, error text and reason is in no file; the revocation still stands |
 | a failure does not look like zero | SG-3 | ledger absent with and without a `grant:` point, unreadable, half a line, inbox unreadable: `used 0 times` only for the first case without a point. A `grep` without a match is `done` with exit code 1, a missing file is `failed` |
 | the whole chain | SG-3 | propose, present, answer, accept, run, revoke and report through `bin/vnx` in a scratch project, once per action. Off: `run` refuses with `disabled` and the ledger stays byte for byte equal |
@@ -283,7 +285,7 @@ All tests use `tmp_path`, a stand-in home and invented content. Each branch that
 - A changed plan file ends the use of its grant, also for a corrected typing error. That is accepted: the other direction widens in silence.
 - One damaged line stops every grant of the project until the operator acts.
 - A door that runs for hours keeps `run` open that long. When the calling session ends first, the use becomes `unknown` and `sync` settles it.
-- `du` on a folder with an unreadable part is `failed`, although it printed a number.
+- A folder with an unreadable part cannot be measured: the walk refuses it with `restricted_path`, also when `du` would print a number.
 
 ## Alternatives refused
 
