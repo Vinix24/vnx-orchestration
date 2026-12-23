@@ -48,3 +48,14 @@ A damaged line is never repaired or removed. `status` prints its line number and
 While the switch is off, `send`, `ack`, `update` and `listen` refuse and write nothing; the reading commands,
 `release` and `sweep` keep working. The first write after turning it on needs a sweep by a named runner of at most
 `VNX_MSG_SWEEP_FRESH_S` seconds old.
+
+## The doorbell
+
+`SessionStart` takes the role of the directory and watches its bell file, `FileChanged` wakes the session when that file
+is replaced, and `SessionEnd` gives the role back. A failure is one line on stderr with exit 1 and blocks nothing.
+
+**The hooks are not registered**: this PR delivers the module and the script, registering them in `.claude/settings.json`
+is a separate change that needs the operator's approval. Until then no session gets a ring and `ring` never reports more
+than `unverified`. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
+with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` filled in:
+`bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
