@@ -1,0 +1,1 @@
+- feat(merge): `scripts/merge_replay_inputs.py` lists every refused merge with its class and saves once what the refusing gate read, for the replay of the approval box (AB-R1).
