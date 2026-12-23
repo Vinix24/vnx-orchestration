@@ -325,6 +325,11 @@ column change. What a re-pin to 1.12.0 does is in the "Migrations and rollback" 
 of the [1.13.0 section of the CHANGELOG](../../CHANGELOG.md); that paragraph is the source
 and is not copied here.
 
+### Migrations in release v1.13.1
+
+Release 1.13.1 migrates no store: no migration, and no new or changed configuration key.
+Going back to 1.13.0 needs no step in a store.
+
 ### Migrations in release v1.12.0
 
 Release 1.12.0 migrates no store: no new migration file, no `user_version` change
