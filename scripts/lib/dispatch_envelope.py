@@ -89,7 +89,7 @@ from envelope_adapters_claude import (  # noqa: E402
     CodexAdapter,
 )
 from envelope_adapters_provider import ProviderAdapter  # noqa: E402
-from content_class import content_paths, personal_refusal  # noqa: E402
+from content_class import PERSONAL_PROVIDERS, content_paths, work_refusal  # noqa: E402
 from paid_lane_budget import (  # noqa: E402
     PaidLaneBudgetExceededError,
     enforce_daily_budget,
@@ -612,7 +612,7 @@ def run_envelope(spec: EnvelopeSpec, lane: str = "codex") -> EnvelopeResult:
 
     # INTEGRITY — persist the enriched final prompt + verify raw+injections reconstruct it
     integrity = _record_integrity(enriched_spec, enriched_instruction, spec.instruction)
-    if (_refused := _refuse_personal(enriched_spec, lane, integrity, spec.dispatch_paths)) is not None: return _refused
+    if (_refused := _refuse_content(enriched_spec, lane, integrity, spec.dispatch_paths)) is not None: return _refused
 
     # EXECUTE — OI-1743: an exception in adapter.run must not skip GOVERN.
     # Before this, a raised exception here propagated straight past the
@@ -684,7 +684,8 @@ def _pre_spawn_failure(
 
 
 def _prompt_receiver(lane: str, model: str) -> str:
-    """Who really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``, which no lane overlays."""
+    """Who really gets the prompt on ``lane``: ``claude`` follows ``ANTHROPIC_BASE_URL``, which no lane overlays. A redirect answers with its host's family,
+    never a ``claude-`` name (``family_of`` reads that as Claude); ``unknown-host`` is in no map, so it stays closed."""
     if lane != "claude-subprocess":
         return lane
     import provider_switch  # noqa: PLC0415
@@ -694,17 +695,22 @@ def _prompt_receiver(lane: str, model: str) -> str:
     if base_url is None:
         return "claude"
     try:
-        family = provider_switch.family_of_host(base_url, model=model)
+        return provider_switch.family_of_host(base_url, model=model)
     except provider_switch.UnknownProviderError:
-        family = "unknown-host"
-    return "claude" if family == provider_switch.CLAUDE else f"claude-redirect:{family}"
+        return "unknown-host"
 
 
-def _refuse_personal(spec, lane, integrity, dispatch_paths, project_id=None, handover=None) -> "Optional[EnvelopeResult]":
-    """The binding content check (AO-P) on the final prompt, project and paths: a governed pre-spawn refusal, or None."""
+def _refuse_content(spec, lane, integrity, dispatch_paths, project_id=None, handover=None) -> "Optional[EnvelopeResult]":
+    """The binding content check (ADR-117) on the final prompt, project and paths: a governed refusal, or None. No ``observed``: the door logged it."""
     from vnx_paths import project_id_from_state_dir  # noqa: PLC0415
-    error = personal_refusal(_prompt_receiver(lane, spec.model), text=spec.instruction, paths=content_paths(dispatch_paths),
-                             project_id=project_id or project_id_from_state_dir(spec.state_dir))
+    receiver, text, root, paths = _prompt_receiver(lane, spec.model), spec.instruction, None, []
+    try:  # Claude and local models get everything, so their start resolves no project root
+        if receiver not in PERSONAL_PROVIDERS: root, *paths = content_paths(dispatch_paths)
+    except Exception as exc:  # ``text`` None refuses every outside provider
+        text = None
+        logger.warning("envelope: content check: project root or paths unreadable (%s)", type(exc).__name__)
+    error = work_refusal(receiver, text=text, project_root=root, paths=paths,
+                         project_id=project_id or project_id_from_state_dir(spec.state_dir))
     if error is None:
         return None
     logger.error("envelope: dispatch=%s refused: %s", spec.dispatch_id, error)
@@ -1209,7 +1215,7 @@ def _isolated_worktree(plan, spec, *, base_ref, integrity, handover, state_dir, 
     )
 
     receiver = "claude-subprocess" if plan.lane == "claude_headless" else plan.provider.value
-    if (refused := _refuse_personal(spec, receiver, integrity, plan.dispatch_paths, plan.project_id, handover)) is not None:
+    if (refused := _refuse_content(spec, receiver, integrity, plan.dispatch_paths, plan.project_id, handover)) is not None:
         return None, None, refused
     try:
         _consumer_project_root = resolve_consumer_project_root()

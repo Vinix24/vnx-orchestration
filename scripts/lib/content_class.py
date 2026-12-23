@@ -28,8 +28,8 @@ Without a matching row the answer is no. A malformed one of these two keys close
 
 The dispatch door asks ``work_refusal`` (ADR-117). Claude and local models get everything. For any other provider, codex included,
 no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``provider_exceptions``); the rest needs a row in
-``provider_work_rules`` (``provider``, ``classes``, ``decision``) or ``VNX_CONTENT_CLASS_OWN=observe``. The envelope checks
-``personal`` only (``personal_refusal``); the rest is AO-1b. Known limits: a fact without a path, and what a worker reads (sandbox).
+``provider_work_rules`` (``provider``, ``classes``, ``decision``) or ``VNX_CONTENT_CLASS_OWN=observe``. The envelope asks it again
+on the final prompt, right before the start; the other routes follow in AO-1b part 2. Known limits: a fact without a path, and what a worker reads (sandbox).
 The analyzer sends restricted content to Claude only, or to DeepSeek by an exception for the project id that alone gave the class.
 
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
