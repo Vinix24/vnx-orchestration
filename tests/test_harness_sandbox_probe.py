@@ -139,6 +139,7 @@ def test_the_plan_is_nested_confined_and_holds_no_real_path(env):
         outside = (inputs + files).replace(str(layout.probe_root), "")
         assert str(env.home) not in outside and "real-provider" not in outside
         assert not any(nonce in inputs for _, nonce in plan.bindings.values())
+        assert all(plan.bindings[s.step_id][0] != str(layout.checkout) for s in plan.steps if s.required == "refused")
         assert SAMPLE not in repr(plan) and not plan.listener_hit()
     assert not layout.probe_root.exists()
 

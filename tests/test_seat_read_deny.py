@@ -57,9 +57,7 @@ def test_a_checkout_in_a_client_root_stays_readable_and_its_siblings_do_not(seat
     (seat / "alias").symlink_to(seat / "Clïents")
     (seat / "Clïents/loop").symlink_to(seat / cwd)
     bound(seat, client_roots=[str(seat / "alias")])
-    beside = {"loop", "plain"}
-    if cwd.endswith("wt"):
-        beside |= {"a/.git", "a/sub", "a/file", "a/trees/x?1?? ?y?"}
+    beside = {"loop", "plain"} | ({"a/.git", "a/sub", "a/file", "a/trees/x?1?? ?y?"} if cwd.endswith("wt") else set())
     assert paths(seat, cwd) == {"Personal", *(f"{root}/{name}" for root in ("Clïents", "alias") for name in beside)}
     (seat / "Clïents").chmod(0o300)  # cannot be listed
     refuses(claude_sandbox.seat_deny_rules, seat / cwd, None)

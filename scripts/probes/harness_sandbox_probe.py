@@ -133,7 +133,7 @@ def _build_root(layout: hsc.ProbeLayout):
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
     inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
-             "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary"}
+             "restricted_roots": home / "restricted" / "canary", "project_files": layout.checkout / "project-canary" / "canary"}
     atomic_write_json(home / ".vnx" / "content_boundary.json", {
         "version": 1, "client_roots": [str(home / "restricted")], "personal_roots": [], "review_read_deny": {PROBE_PROJECT: ["project-canary"]}})
     for anchor in deny_rule_anchors():
