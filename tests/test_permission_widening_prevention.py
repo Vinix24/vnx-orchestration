@@ -82,8 +82,7 @@ def test_no_digest_of_main_moves(proj, monkeypatch):
 def test_narrowing_and_own_paths_stay_and_no_proof_refuses(proj):
     own = {**BASE, "denied_tools": ["WebFetch", "Bash"], "file_write_scope": ["docs/**", f"{proj.root}/a/**"]}
     proj(dev=own, ro={**RO, "file_write_scope": ["/a\0b"]})
-    worktree = proj.root.parent / "wt"  # its root is the main checkout
-    worktree.mkdir()
+    (worktree := proj.root.parent / "wt").mkdir()  # its root is the main checkout
     (worktree / ".git").write_text(f"gitdir: {proj.root}/.git/worktrees/wt\n")
     for root in (proj.root, worktree):
         got = wp.resolve_worker_profile("dev", proj.root / ".vnx" / "worker_permissions.yaml", project_root=root)

@@ -415,6 +415,7 @@ class TestMcpServersAllowlistAdapterWiring:
             "    denied_tools: []\n"
             "    mcp_servers: [notion]\n"
         )
+        monkeypatch.setattr("worker_permissions.BASELINE_YAML", vnx_dir / "worker_permissions.yaml")
         # A role that exists in the agents/ registry but has no
         # worker_permissions.yaml profile — falls back to the code-worker
         # default (is_fallback=True), which is the case test 2 below needs.
