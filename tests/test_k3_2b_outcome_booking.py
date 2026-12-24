@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -34,10 +34,12 @@ sys.path.insert(0, str(VNX_ROOT / "scripts"))
 sys.path.insert(0, str(VNX_ROOT / "scripts" / "lib"))
 
 import cost_ledger  # noqa: E402
+import cost_ledger_meetpoort  # noqa: E402
 import gate_outcome  # noqa: E402
 import gate_recorder  # noqa: E402
 import gate_status  # noqa: E402
 import harness_run_cost  # noqa: E402
+import panel_leg_cost  # noqa: E402
 import provider_costs  # noqa: E402
 import review_stack_support  # noqa: E402
 
@@ -481,3 +483,136 @@ def test_one_gate_seat_run_counts_once_beside_its_old_cost_event(store):
     totals = cost_ledger.aggregate_runs(store["ledger"])
     assert len(totals.runs) == 1
     assert totals.legacy_lines == 1
+
+
+# ---------------------------------------------------------------------------
+# The 2026-12-23 lines: a refusal is zero, a run that started books its tokens
+# ---------------------------------------------------------------------------
+
+REFUSAL = ("no report for deepseek-gate-pr4242-1 (rc=1): stdout: delivery_refused: "
+           "paid_lane_daily_budget_exceeded | stderr: ")
+SPENT = {"input": 5737, "output": 2077, "cache_hit": 16256}
+
+
+def _request(dispatch_id: str = "deepseek-gate-pr4242-1", execution_id: str = EXEC_A) -> dict:
+    return {"gate": GATE, "pr_number": PR, "pr_id": "", "branch": "dispatch/k3-2b", "commit_sha": HEAD,
+            "dispatch_id": dispatch_id, "provider": PROVIDER, "model": MODEL, "execution_id": execution_id}
+
+
+def _fail_run(store, reason: str, detail: str) -> dict:
+    """The real failure writer: its record names no dispatch id, the request does."""
+    return gate_recorder.record_failure(
+        gate=GATE, pr_number=PR, pr_id="", request_payload=_request(),
+        result={"reason": reason, "reason_detail": detail, "duration_seconds": 901.0,
+                "partial_output_lines": 0, "runner_pid": 4321},
+        requests_dir=store["state_dir"] / "review_gates" / "requests", results_dir=store["results_dir"],
+    )
+
+
+def _write_receipts(store, *receipts: dict) -> None:
+    base = {"dispatch_id": "deepseek-gate-pr4242-1", "provider": PROVIDER, "token_usage": SPENT}
+    (store["state_dir"] / "t0_receipts.ndjson").write_text(
+        "".join(json.dumps({**base, **receipt}) + "\n" for receipt in receipts), encoding="utf-8")
+
+
+def _assert_priced(line: dict) -> None:
+    assert (line["tokens"]["input_uncached"], line["tokens"]["output"], line["tokens"]["cache_hit"]) == (
+        5737, 2077, 16256)
+    assert line["cost_usd"] > 0
+
+
+def test_a_budget_refusal_books_a_measured_zero_the_gate_lets_through(store):
+    record = _fail_run(store, "harness_lane_dispatch_error", REFUSAL)
+    _commit(store, record)
+
+    [line] = _lines(store)
+    assert set(line["tokens"].values()) == {0} and len(line["tokens"]) == 5
+    assert line["usage_completeness"] == "complete" and line["cost_usd"] == 0
+    assert line["cost_source"] == "unavailable:paid_lane_daily_budget_exceeded"
+    later = date.fromisoformat(line["occurred_from"][:10]) + timedelta(days=1)
+    assert cost_ledger_meetpoort.verdict(cost_ledger.aggregate_runs(store["ledger"]), later).offenders == ()
+
+
+@pytest.mark.parametrize("reason,detail", [
+    ("timeout", "the run exceeded 900 s; stderr: delivery_refused"),
+    ("validation_failed", "no_verdict_block: gate output has no verdict"),
+    ("harness_lane_dispatch_error", REFUSAL),
+], ids=["deadline", "no-verdict", "refusal-text-beside-usage"])
+def test_a_started_run_books_the_usage_on_its_receipt(store, reason, detail):
+    zeros = "token_usage:\n  input: 0\n  output: 0\n  cache_read: 0\n"
+    _write_report(store, "deepseek-gate-pr4242-1", _report("deepseek-gate-pr4242-1", zeros))
+    _write_receipts(store, {})
+
+    record = _fail_run(store, reason, detail)
+    _commit(store, record)
+
+    [line] = _lines(store)
+    _assert_priced(line)
+
+
+def test_a_harvested_receipt_books_its_cache_write(store):
+    _write_receipts(store, {"token_usage": {
+        "input": 10, "output": 20, "cache_read": 30, "cache_creation_5m": 40, "cache_creation_1h": 0}})
+
+    _fail_run(store, "timeout", "deadline")
+
+    [line] = _lines(store)
+    assert line["tokens"] == {"input_uncached": 10, "cache_hit": 30, "output": 20,
+                              "cache_write_5m": 40, "cache_write_1h": 0}
+
+
+@pytest.mark.parametrize("reason,detail", [
+    ("harness_lane_dispatch_error", "RuntimeError: the lane crashed"),
+    ("timeout", "stderr tail: delivery_refused"),
+], ids=["crash", "timeout-quoting-a-refusal"])
+def test_a_run_without_usage_stays_unknown(store, reason, detail):
+    record = _fail_run(store, reason, detail)
+    _commit(store, record)
+
+    [line] = _lines(store)
+    assert set(line["tokens"].values()) == {None}
+    assert line["cost_usd"] is None
+
+
+@pytest.mark.parametrize("receipts", [
+    [{"dispatch_id": "deepseek-gate-pr4242-10"}],
+    [{"project_id": "other-project"}],
+    [{"provider": "glm-harness"}],
+    [{"token_usage": None}],
+    [{"token_usage": "nonsense"}],
+    [{"token_usage": {**SPENT, "unavailable": True}}],
+    [{"token_usage": {"input": "5", "output": None}}],
+    [{}, {"token_usage": {"input": 1, "output": 1}}],
+], ids=["other-id", "other-tenant", "other-provider", "null", "malformed", "unavailable", "bad-counts", "disagree"])
+def test_a_receipt_that_is_not_this_runs_usage_books_unknown(store, receipts):
+    _write_receipts(store, *receipts)
+
+    _fail_run(store, "timeout", "deadline")
+
+    [line] = _lines(store)
+    assert set(line["tokens"].values()) == {None}
+
+
+def test_an_unreadable_receipt_ledger_books_unknown_and_says_so(store, caplog):
+    (store["state_dir"] / "t0_receipts.ndjson").mkdir(parents=True)
+
+    with caplog.at_level(logging.WARNING, logger="panel_leg_cost"):
+        assert panel_leg_cost.stored_receipt_token_usage(
+            store["state_dir"], provider=PROVIDER, dispatch_id="deepseek-gate-pr4242-1",
+            project_id=PROJECT) is None
+
+    assert "unreadable" in caplog.text
+
+
+def test_a_builder_dispatch_id_on_the_request_is_never_read(store):
+    _write_receipts(store, {"dispatch_id": "fix-builder-dispatch"})
+
+    gate_recorder.record_failure(
+        gate=GATE, pr_number=PR, pr_id="", request_payload=_request("fix-builder-dispatch"),
+        result={"reason": "timeout", "reason_detail": "deadline", "duration_seconds": 901.0,
+                "partial_output_lines": 0, "runner_pid": 4321},
+        requests_dir=store["state_dir"] / "review_gates" / "requests", results_dir=store["results_dir"],
+    )
+
+    [line] = _lines(store)
+    assert set(line["tokens"].values()) == {None}

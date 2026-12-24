@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import cost_ledger
 import harness_run_cost
+from open_outcomes import iter_complete_lines
 from unified_report_schema import SchemaViolation, parse_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,52 @@ def stored_report_token_usage(data_dir: Path, *, provider: str,
         logger.warning("panel_leg_cost: report %s unreadable (%s): %s", dispatch_id, type(exc).__name__, exc)
         return None
     return harness_report_token_usage(text, provider=provider, dispatch_id=dispatch_id)
+
+
+def _receipt_usage(usage: object) -> Optional[Dict[str, Any]]:
+    """A receipt's ``token_usage`` as ``AttemptRun.token_usage``, or None when it counts nothing.
+
+    Two written shapes: the lane's ``{input, output, cache_hit}`` and the transcript
+    harvest's ``{input, output, cache_read, cache_creation_5m, cache_creation_1h}``.
+    """
+    if not isinstance(usage, Mapping) or usage.get("unavailable"):
+        return None
+    cache_read = usage.get("cache_read", usage.get("cache_hit"))
+    counted = {"input_tokens": _count(usage.get("input")), "output_tokens": _count(usage.get("output")),
+               "cache_read_tokens": _count(cache_read)}
+    if not counted["input_tokens"] and not counted["output_tokens"]:
+        return None
+    # The ledger takes one flat cache-write count as 5m: a 1h write leaves it unknown.
+    if usage.get("cache_creation_1h") == 0:
+        counted["cache_creation_tokens"] = _count(usage.get("cache_creation_5m"))
+    return counted
+
+
+def stored_receipt_token_usage(state_dir: Path, *, provider: str, dispatch_id: object,
+                               project_id: str) -> Optional[Dict[str, Any]]:
+    """The usage the lane recorded on this run's own receipt in ``<state_dir>/t0_receipts.ndjson``.
+
+    Exact ``dispatch_id`` and ``provider``; a receipt that names another project is not
+    this run's. Receipts that disagree, or an unreadable ledger, give ``None``.
+    """
+    if provider not in harness_run_cost.BILLING_BY_PROVIDER or not isinstance(dispatch_id, str) or not dispatch_id:
+        return None
+    found: List[Dict[str, Any]] = []
+    try:
+        for receipt in iter_complete_lines(Path(state_dir) / "t0_receipts.ndjson"):
+            if (receipt.get("dispatch_id") != dispatch_id or receipt.get("provider") != provider
+                    or receipt.get("project_id") not in (None, "", project_id)):
+                continue
+            usage = _receipt_usage(receipt.get("token_usage"))
+            if usage is not None and usage not in found:
+                found.append(usage)
+    except OSError as exc:
+        logger.warning("panel_leg_cost: receipts for %s unreadable (%s): %s", dispatch_id, type(exc).__name__, exc)
+        return None
+    if len(found) > 1:
+        logger.warning("panel_leg_cost: receipts for %s disagree on usage; booked as unknown", dispatch_id)
+        return None
+    return found[0] if found else None
 
 
 def already_booked_run_ids(receipts: Optional[Sequence[Mapping[str, Any]]]) -> List[str]:
