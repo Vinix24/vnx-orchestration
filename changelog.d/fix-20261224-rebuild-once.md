@@ -1,0 +1,1 @@
+- One state rebuild runs at a time and at most one after it, at low priority and with a time limit; the SessionStart reconcile runs at the same low priority (OI-3447, OI-3503).

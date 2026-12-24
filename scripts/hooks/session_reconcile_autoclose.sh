@@ -128,6 +128,9 @@ mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
         TIMEOUT_BIN="gtimeout"
     fi
 
+    # Low priority for the reconcile calls, the same setting as the state rebuild.
+    NICE_N="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import state_rebuild_trigger as t
+print(t.setting("VNX_STATE_REBUILD_NICE") or 0)' "$ROOT/scripts/lib" 2>/dev/null)"
     # ── Session lifetime binding (OI-873/OI-877, second defense line) ────────
     # Record this worker's own pid in a per-session marker so the SessionEnd
     # hook can kill EXACTLY this worker's process tree when the session that
@@ -217,7 +220,7 @@ except Exception:
     # actually keyed streak_met on.
     STREAK_MET="?"
     vnx_run_bounded "$TIMEOUT_BIN" "$DEADLINE_SECS" "$SELF_PID" \
-        "$PY" "$CLI" objective reconcile-streak "${PID_ARGS[@]}" --json 2>/dev/null \
+        nice -n "${NICE_N:-0}" "$PY" "$CLI" objective reconcile-streak "${PID_ARGS[@]}" --json 2>/dev/null \
         | "$PY" -c 'import sys,json;
 d=json.load(sys.stdin);
 sys.exit(0 if d.get("flip_criterion_met") else 1)' 2>/dev/null
@@ -237,10 +240,10 @@ sys.exit(0 if d.get("flip_criterion_met") else 1)' 2>/dev/null
 
     if [ "$MODE" = "apply" ]; then
         vnx_run_bounded "$TIMEOUT_BIN" "$DEADLINE_SECS" "$SELF_PID" \
-            "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --apply --repo-root "$ROOT" >>"$LOG" 2>&1
+            nice -n "${NICE_N:-0}" "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --apply --repo-root "$ROOT" >>"$LOG" 2>&1
     else
         vnx_run_bounded "$TIMEOUT_BIN" "$DEADLINE_SECS" "$SELF_PID" \
-            "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --repo-root "$ROOT" >>"$LOG" 2>&1
+            nice -n "${NICE_N:-0}" "$PY" "$CLI" objective reconcile "${PID_ARGS[@]}" --repo-root "$ROOT" >>"$LOG" 2>&1
     fi
     RECONCILE_RC=$?
 
