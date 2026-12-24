@@ -50,7 +50,7 @@ def test_wheel_install_smoke(tmp_path):
         pytest.skip("build toolchain (build/setuptools/wheel) not installed")
 
     # The script builds the tree it stands in, so it runs from a copy.
-    source = copy_checkout(tmp_path / "source")
+    source = copy_checkout(tmp_path / "source", with_unadded_files=True)
     result = subprocess.run(
         ["bash", str(source / SMOKE_SCRIPT.relative_to(REPO_ROOT))],
         capture_output=True,

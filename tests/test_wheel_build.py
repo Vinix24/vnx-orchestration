@@ -12,7 +12,7 @@ from wheel_source_copy import copy_checkout
 def test_wheel_builds():
     """Verify wheel can be built with python -m build."""
     with tempfile.TemporaryDirectory() as tmpdir:
-        source = copy_checkout(Path(tmpdir) / "source")
+        source = copy_checkout(Path(tmpdir) / "source", with_unadded_files=True)
         result = subprocess.run(
             [sys.executable, "-m", "build", "--wheel", "--outdir", tmpdir, str(source)],
             capture_output=True, text=True, timeout=120

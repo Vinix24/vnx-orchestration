@@ -9,10 +9,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def copy_checkout(destination: Path, *patterns: str) -> Path:
-    """Copy the files git knows or would add (ignored ones stay behind) to ``destination``."""
+def copy_checkout(destination: Path, *patterns: str, with_unadded_files: bool = False) -> Path:
+    """Copy the tracked files, and on request the new ones git would add, to ``destination``."""
+    unadded = ["--others", "--exclude-standard"] if with_unadded_files else []
     listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *patterns],
+        ["git", "ls-files", "-z", "--cached", *unadded, "--", *patterns],
         cwd=REPO_ROOT, check=True, capture_output=True,
     ).stdout
     for name in filter(None, os.fsdecode(listed).split("\0")):
