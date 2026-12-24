@@ -169,7 +169,7 @@ def test_an_override_the_gate_and_the_merge_record_is_one_line(tmp_path, gates, 
     records.append(_merged(head_sha="aaa", review_seats={"round_ledger": {"override": {
         "reason": merge, "carrier": "flag", "applied": True}}}) | {"timestamp": "2026-05-02T11:00:00Z"})
     _write(tmp_path, "t0_receipts.ndjson", *(records[::-1] if flip else records))
-    _write(tmp_path, "review_gates/rounds.ndjson", _round(gates[0][1], "2026-05-02T09:00:00Z", head=gates[0][0] or "aaa"))
+    _write(tmp_path, "review_gates/rounds.ndjson", _round(gates[0][1], "2026-05-02T09:00:00Z"))
     found = _collect(tmp_path)["lines"]
     assert len(found) == lines
     if lines == 1:
@@ -177,9 +177,42 @@ def test_an_override_the_gate_and_the_merge_record_is_one_line(tmp_path, gates, 
         assert found[0]["traces"] == ["t0_receipts.ndjson", "review_gates/rounds.ndjson"]
 
 
-def test_a_gate_receipt_and_a_rounds_override_of_two_heads_stay_two(tmp_path):
-    _write(tmp_path, "t0_receipts.ndjson", {
-        "event_type": "review_gate_result", "timestamp": "2026-05-02T11:00:00Z", "pr_number": 7,
-        "commit_sha": "bbb", "override_b3": {"reason": "cap", "carrier": "env"}})
-    _write(tmp_path, "review_gates/rounds.ndjson", _round())  # head "abc"
-    assert len(_collect(tmp_path)["lines"]) == 2
+def _review(head, ts, reason="cap"):
+    return {"event_type": "review_gate_result", "timestamp": ts, "pr_number": 7, "commit_sha": head,
+            "override_b3": {"reason": reason, "carrier": "env"}}
+
+
+GATE_AT = "2026-05-02T11:00:00Z"
+
+
+@pytest.mark.parametrize("flip", [False, True])  # the order of the lines in the two files
+@pytest.mark.parametrize("head,at,lines", [
+    ("aaa", "2026-05-02T09:00:00Z", 1),  # the round first, the review of its commit later
+    ("aaa", "2026-05-02T12:00:00Z", 2),  # a round after the review is a new use
+    ("aaa", GATE_AT, 2),
+    ("aaa", "x", 2),  # a time that cannot be read shows no order
+    ("aaa", "", 2),
+    ("aaa", None, 2),
+    ("bbb", "2026-05-02T09:00:00Z", 1),
+    ("bbb", "2026-05-02T12:00:00Z", 1),
+])
+def test_a_rounds_override_and_a_gate_receipt(tmp_path, head, at, lines, flip):
+    other = _round("other", "2026-05-02T08:00:00Z") | {"pr_number": 8}
+    rounds = [_round(ts=at, head=head), other]
+    receipts = [_review("bbb", GATE_AT), _merged(_gate("ci"))]
+    _write(tmp_path, "review_gates/rounds.ndjson", *(rounds[::-1] if flip else rounds))
+    _write(tmp_path, "t0_receipts.ndjson", *(receipts[::-1] if flip else receipts))
+    found = [line for line in _collect(tmp_path)["lines"] if (line["lock"], line["target"]) == ("b3_cap", "PR #7")]
+    assert len(found) == lines
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_the_same_reason_used_twice_is_two_lines(tmp_path, flip):
+    rounds = [_round(ts="2026-05-02T09:00:00Z", head="aaa"), _round(ts="2026-05-02T11:00:00Z", head="bbb")]
+    receipts = [_review("bbb", "2026-05-02T10:00:00Z"), _review("ccc", "2026-05-02T12:00:00Z")]
+    _write(tmp_path, "review_gates/rounds.ndjson", *(rounds[::-1] if flip else rounds))
+    _write(tmp_path, "t0_receipts.ndjson", *(receipts[::-1] if flip else receipts))
+    lines = _collect(tmp_path)["lines"]
+    assert [(line["time"], line["traces"]) for line in lines] == [
+        (at, ["t0_receipts.ndjson", "review_gates/rounds.ndjson"])
+        for at in ("2026-05-02T12:00:00Z", "2026-05-02T10:00:00Z")]
