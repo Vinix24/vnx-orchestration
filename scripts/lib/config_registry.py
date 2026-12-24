@@ -564,6 +564,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "line to content_class_observed.ndjson on a fire and goes on; refuse, and any unreadable or unknown value, "
         "refuses it. It never opens personal or client content.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "refuse")),
+    "VNX_STANDING_GRANTS_ENABLED": _e("VNX_STANDING_GRANTS_ENABLED", "bool", "0", "gate",
+        "ADR-116: 1 allows grants (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_STANDING_GRANTS_DEFAULT_DAYS": _e("VNX_STANDING_GRANTS_DEFAULT_DAYS", "integer", "14", "gate",
+        "ADR-116: days with no end.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_STANDING_GRANTS_MAX_DAYS": _e("VNX_STANDING_GRANTS_MAX_DAYS", "integer", "30", "gate",
+        "ADR-116: most days of a grant.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "
