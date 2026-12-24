@@ -191,8 +191,6 @@ GATE_AT = "2026-05-02T11:00:00Z"
     ("aaa", "2026-05-02T12:00:00Z", 2),  # a round after the review is a new use
     ("aaa", GATE_AT, 2),
     ("aaa", "x", 2),  # a time that cannot be read shows no order
-    ("aaa", "", 2),
-    ("aaa", None, 2),
     ("bbb", "2026-05-02T09:00:00Z", 1),
     ("bbb", "2026-05-02T12:00:00Z", 1),
 ])
@@ -204,6 +202,22 @@ def test_a_rounds_override_and_a_gate_receipt(tmp_path, head, at, lines, flip):
     _write(tmp_path, "t0_receipts.ndjson", *(receipts[::-1] if flip else receipts))
     found = [line for line in _collect(tmp_path)["lines"] if (line["lock"], line["target"]) == ("b3_cap", "PR #7")]
     assert len(found) == lines
+
+
+@pytest.mark.parametrize("at", ["", None])
+def test_a_rounds_override_without_a_time_is_named_as_unread(tmp_path, at):
+    _write(tmp_path, "review_gates/rounds.ndjson", _round(ts=at, head="aaa"))
+    _write(tmp_path, "t0_receipts.ndjson", _review("bbb", GATE_AT))
+    section = _collect(tmp_path)
+    assert [item["trace"] for item in section["unread"]] == ["review_gates/rounds.ndjson"]
+    assert [line["traces"] for line in section["lines"]] == [["t0_receipts.ndjson"]]
+
+
+@pytest.mark.parametrize("at", ["x", "", None])
+def test_a_gate_receipt_without_a_readable_time_does_not_join(tmp_path, at):
+    _write(tmp_path, "review_gates/rounds.ndjson", _round(head="aaa"))
+    _write(tmp_path, "t0_receipts.ndjson", _review("bbb", at))
+    assert len(_collect(tmp_path)["lines"]) == 2
 
 
 @pytest.mark.parametrize("flip", [False, True])
