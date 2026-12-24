@@ -3096,38 +3096,59 @@
     },
     {
       "file": "tests/test_refire_report_collection.py",
-      "line": 109,
+      "line": 133,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_append_pre_push_report"
     },
     {
       "file": "tests/test_refire_report_collection.py",
-      "line": 124,
+      "line": 148,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_govern"
     },
     {
       "file": "tests/test_refire_report_collection.py",
-      "line": 128,
+      "line": 152,
       "mechanism": "patch-string",
       "module_target": "envelope_govern",
       "symbol": "_archive_dispatch_events"
     },
     {
       "file": "tests/test_refire_report_collection.py",
-      "line": 129,
+      "line": 153,
       "mechanism": "patch-string",
       "module_target": "envelope_govern",
       "symbol": "_clear_dispatch_events"
     },
     {
       "file": "tests/test_refire_report_collection.py",
-      "line": 131,
+      "line": 155,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_work_then_govern"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 212,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern_support",
+      "symbol": "_verification_from_report"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 241,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern_support",
+      "symbol": "_verification_from_report"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 253,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern_support",
+      "symbol": "_verification_from_report"
     },
     {
       "file": "tests/test_report_declared_status.py",

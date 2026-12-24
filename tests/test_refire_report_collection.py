@@ -230,3 +230,52 @@ def test_second_attempt_without_a_report(d, brought):
     assert (d.out / f"{DID}.md").read_text() == HEADER + FIRST
     assert (d.out / f"{DID}.junit.xml").read_text() == ("second" if brought else xml)
     assert (d.out / f"{DID}.attempt-1.junit.xml").exists() is bool(brought)
+
+
+def _dead_attempt(d):
+    return emit_unified_report(DID, "T1", "claude", "x", "wrapper text", None, 1.0, d.data, attempt_started_at=START)
+
+
+@pytest.mark.parametrize("first_report", [True, False])
+def test_dead_second_attempt_does_not_count_the_first_junit(d, first_report, monkeypatch):
+    from envelope_govern_support import _verification_from_report
+    monkeypatch.setenv("VNX_JUNIT_COUNTS", "1")
+    xml = _attempt_one(d)
+    if not first_report:
+        (d.out / f"{DID}.md").unlink()
+    record = _verification_from_report(_dead_attempt(d))
+    assert (record["count_source"], record["tests_passed"]) == ("report_text", None)
+    assert not (d.out / f"{DID}.junit.xml").exists()
+    assert (d.out / f"{DID}.attempt-1.junit.xml").read_text() == xml
+
+
+def test_dead_attempt_keeps_and_counts_the_junit_it_brought(d, monkeypatch):
+    from envelope_govern_support import _verification_from_report
+    monkeypatch.setenv("VNX_JUNIT_COUNTS", "1")
+    xml = _attempt_one(d)
+    seed(d.rep, xml.replace('tests="7"', 'tests="3"'), NEW, ".junit.xml")
+    collect(d, attempt_started_at=START)
+    os.utime(d.out / f"{DID}.junit.xml", (NEW, NEW))  # START is in the future: date the copy inside the attempt
+    record = _verification_from_report(_dead_attempt(d))
+    assert (record["count_source"], record["tests_passed"]) == ("junit_worker", 3)
+    assert (d.out / f"{DID}.attempt-1.junit.xml").read_text() == xml
+
+
+@pytest.mark.parametrize("first_report", [True, False])
+def test_unmovable_junit_gets_no_wrapper_beside_it(d, first_report, caplog):
+    xml = _attempt_one(d)
+    if not first_report:
+        (d.out / f"{DID}.md").unlink()
+    before = {p.name: p.read_text() for p in d.out.iterdir()}
+    real_link = os.link
+
+    def link(src, dst, *a, **kw):
+        if str(dst).endswith(".junit.xml"):
+            raise PermissionError("no")
+        return real_link(src, dst, *a, **kw)
+
+    with patch("os.link", link), caplog.at_level(logging.WARNING):
+        assert _dead_attempt(d) == d.out / f"{DID}.md"
+    assert {p.name: p.read_text() for p in d.out.iterdir()} == before
+    assert before[f"{DID}.junit.xml"] == xml
+    assert [r for r in caplog.records if r.name == "governance_emit" and r.levelno == logging.WARNING]
