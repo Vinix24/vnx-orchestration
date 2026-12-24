@@ -33,6 +33,7 @@ SERIAL = "scripts/ci/serial_tests.txt"
 MAX_FILES = 12
 RUNS = ("A", "B1", "B2", "B3", "C", "D")
 EMPTY_DIRS = (".vnx-data", "build")
+ASIDE = ".stability-aside"
 LOOKS_FOR = ("A: needs a neighbour. B: order and company. C: leftover folders in the checkout. "
              "D: time limits on a busy runner.")
 
@@ -213,6 +214,17 @@ def put_back(moved: dict, holder: Path | None) -> None:
         holder.rmdir()
 
 
+def claim(root: Path) -> Path:
+    """Make the folder that keeps the content. It is also the lock: one run C per checkout."""
+    holder = root / ASIDE
+    try:
+        holder.mkdir()
+    except FileExistsError:
+        raise FileExistsError(f"{holder} is there: another run C is working here, or one was killed. What it "
+                              f"holds belongs at {' and '.join(EMPTY_DIRS)} in {root}.") from None
+    return holder
+
+
 @contextlib.contextmanager
 def empty_folders(root: Path):
     """Yield a function that leaves EMPTY_DIRS there and empty, or raises OSError.
@@ -223,7 +235,7 @@ def empty_folders(root: Path):
 
     def clear() -> None:
         nonlocal holder
-        holder = holder or Path(tempfile.mkdtemp(prefix=".stability-aside-", dir=root))
+        holder = holder or claim(root)
         for path in (root / name for name in EMPTY_DIRS):
             if path not in moved:
                 try:

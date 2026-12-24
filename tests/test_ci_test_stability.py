@@ -278,6 +278,40 @@ def test_a_failed_move_is_never_stable_and_loses_nothing(tmp_path, monkeypatch, 
         return
     args = ["--root", str(root), "--base", base, "--head", head, "--paths-file", str(tmp_path / "paths.txt")]
     assert stability.main([*args, "--output", str(tmp_path / "out.json"), "--load-processes", "0"]) == 2
-    [holder] = root.glob(".stability-aside-*")
+    [holder] = root.glob(".stability-aside")
     assert str(holder / "build") in capsys.readouterr().err and (holder / "build" / "keep").read_text() == "mine"
     assert not (tmp_path / "out.json").exists()
+
+
+def snapshot(root):
+    return {p.relative_to(root): p.is_file() and p.read_bytes() for p in root.rglob("*") if ".git" not in p.parts}
+
+
+def test_a_second_run_c_in_one_checkout_changes_nothing(tmp_path):
+    kept = folders(tmp_path)
+    with stability.empty_folders(tmp_path) as first:
+        first()
+        before = snapshot(tmp_path)
+        with stability.empty_folders(tmp_path) as second:
+            with pytest.raises(OSError):
+                second()
+            assert snapshot(tmp_path) == before
+        assert snapshot(tmp_path) == before
+    assert kept() == KEPT and (tmp_path / "build" / "keep").read_text() == "mine"
+
+
+def test_run_c_leaves_the_folder_of_a_killed_run_alone(tmp_path, capsys):
+    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
+    (root / ".stability-aside" / "build").mkdir(parents=True)
+    (root / ".stability-aside" / "build" / "keep").write_text("mine")
+    before = snapshot(root)
+    result = run_c(tmp_path, root, base, head)
+    assert (result["state"], result["tests"], snapshot(root)) == ("no empty folders", {}, before)
+    assert str(root.resolve() / ".stability-aside") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("body, state", [("pass", "done"), ("import time; time.sleep(60)", "cut off")])
+def test_no_aside_folder_stays_after_run_c(tmp_path, body, state):
+    root, base, head = tree(tmp_path, {"tests/test_a.py": f"def test_a():\n    {body}\n"})
+    assert run_c(tmp_path, root, base, head, seconds=5)["state"] == state
+    assert not list(root.glob(".stability-*"))

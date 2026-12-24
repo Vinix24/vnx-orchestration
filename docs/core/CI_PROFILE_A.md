@@ -259,8 +259,10 @@ python3 scripts/ci/test_stability.py --base "$base" --head "$(git rev-parse HEAD
 | C | as B, each process with an empty `.vnx-data/` and `build/` | leftover folders |
 | D | as B, beside one busy process per core | time limits on a busy runner |
 
-Run C renames what stands at those two names into `.stability-aside-*/` and puts
+Run C renames what stands at those two names into `.stability-aside/` and puts
 it back afterwards. Exit 2 names where the content is when that fails.
+Run the script in a clean worktree of its own, not in a checkout that other processes use:
+what another process writes in `.vnx-data/` during run C is gone afterwards.
 
 The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
 (failed in one run, passed in another), `broken` (failed wherever it ran),
