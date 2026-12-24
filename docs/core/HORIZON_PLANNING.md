@@ -36,7 +36,7 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 | `reconcile-review` | Record a post-run review verdict (`ok`/`false-candidate`) for a reconcile run in `reconcile_history.ndjson`. |
 | `reconcile-streak` | Report the auto-close streak (gates `VNX_AUTO_CLOSE`). |
 | `closeout` | Read-only check whether a track is complete, without a model: `vnx objective closeout <track> [--json]`. Each check is `pass`, `fail` or `unmeasured` (see "Closeout check"). Writes nothing without `--stage-review`. |
-| `close` | Advance a track's phase to done (human-gated transition). |
+| `close` | Advance a track's phase to done (human-gated transition). Reads the closeout first, as `VNX_TRACK_CLOSEOUT_GATE` says (see "Closeout check"); `--run-commands` lets it run the `check:` commands. |
 | `reopen` | Reopen a closed track. |
 
 ### Closeout check
@@ -51,6 +51,14 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 - `track_review` asks one review seat over the whole track (`scripts/lib/track_closeout_review.py`) when its plan scope is `architecture` or a merged PR touched a security path (`pr_size_policy.is_security_path`); an unreadable scope or policy counts as yes, and a light track without such a path passes without a seat. The range runs from main before the first PR to the last merge, limited to the files of the track's own PRs. `--stage-review` stages one read-only `code-reviewer` dispatch for that range and prints its id; it never fires it (`vnx dispatch <id>` does), and a second call returns the same id. The check passes on a pass verdict for exactly this range, fails on a rejection, and is `unmeasured` when nothing was staged or reported, no verdict is readable, or a PR is not read as merged. A new merge is a new range and asks a new review.
 
 `unmeasured` also means a source could not be read (GitHub unreachable, `open_items.json` absent) or nothing was recorded; it is never a pass. Exit codes: `0` all pass, `1` a `fail`, `2` no `fail` but something `unmeasured`, `3` unknown track in this project. An unreadable store is `2`, reason on stderr.
+
+`vnx objective close` reads this result (`scripts/lib/track_close_gate.py`) after its own checks and before the first phase step. The config key `VNX_TRACK_CLOSEOUT_GATE` decides what it does; a value that is unknown or cannot be read counts as `refuse`, and the message names the value and its source.
+
+`off` runs no closeout and says so. `warn` (default) names every check that is not `pass`, and closes. `refuse` closes only when every check passes. Otherwise (also an unreadable store or an exception) exit `2`, the phase, history and `pr_ref` stay as they are, and one point opens in the operator inbox, which closes by itself when the track is done.
+
+A close that goes on writes a `track_closeout_gate` event to `track_events.ndjson` first, with the setting, the exit code and the names of the checks that did not pass. The dry run shows the same result, writes no event and opens no point. `--attest` is never refused by the gate: it runs the closeout too (not under `off`), and its `track_ops_attest` event carries the same fields under `closeout`.
+
+The gate binds `close` only. `vnx objective reconcile --apply` (also as the SessionStart auto-close), a direct call of `track_reconciler.close_track_if_done` and `vnx track done` close a track without a closeout.
 
 ### Deliverable verbs
 
