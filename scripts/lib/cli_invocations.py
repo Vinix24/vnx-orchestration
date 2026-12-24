@@ -33,7 +33,7 @@ insights install install-check install-git-hooks install-scheduler install-shell
 intelligence-export intelligence-import issue learning link-pr list list-projects listen main-window mandate mark-ready
 memory merge-preflight migrate missing-reasons morning-round msg new new-worktree objective observe oi-close override package-check park
 patch-agent-files pause plan-gate pool pr-ready pre-push-check preflight promote providers ps publish queue queue-status
-quiesce-check reblock reconcile reconcile-review reconcile-streak recover regen-settings regen-worker-permissions
+quiesce-check reblock receipt reconcile reconcile-review reconcile-streak recover regen-settings regen-worker-permissions
 register release remove-dependency reopen replay report resolve-finding restart restore resume retarget review revoke
 rework-attribution roadmap role run seed send set set-autonomous-promotion set-goal set-horizon set-lane-hint
 set-plan-scope setup show sign skill-refine skill-review skills slot smoke snapshot staging-list start status steering
