@@ -206,6 +206,9 @@ def _classify_non_dispatch_report(report_path: Path) -> Optional[str]:
     """
     if report_path.parent.name == _HEADLESS_REPORTS_DIRNAME:
         return "headless_gate_report"
+    from governance_emit import is_attempt_sidecar  # noqa: PLC0415
+    if is_attempt_sidecar(report_path):
+        return "earlier_attempt_sidecar"
     name = report_path.name
     for prefix in _NON_DISPATCH_FILENAME_PREFIXES:
         if name.startswith(prefix):

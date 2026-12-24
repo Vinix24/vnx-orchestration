@@ -883,7 +883,7 @@ def _lift_lane_log_for_report(
         return None
 
 
-def _report_predates_attempt(
+def report_predates_attempt(
     report_path: Path, attempt_started_at: Union[datetime, int, float],
 ) -> bool:
     """True only when the report's mtime is positively before the attempt start.
@@ -891,6 +891,18 @@ def _report_predates_attempt(
     A bad *attempt_started_at* type raises; an unreadable mtime is "not stale"
     (the report is then handled by the pre-OI-3064 rules, never rotated blind).
     """
+    try:
+        mtime = report_path.stat().st_mtime
+    except FileNotFoundError:
+        mtime = None
+    except OSError as exc:
+        logger.warning("governance_emit: cannot read the time of %s (%s); treated as not older", report_path, exc)
+        mtime = None
+    return time_predates_attempt(mtime, attempt_started_at)
+
+
+def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[datetime, int, float]) -> bool:
+    """The one rule for "older than the attempt"; ``None`` (no time read) is not older."""
     if isinstance(attempt_started_at, datetime):
         started = attempt_started_at.timestamp()
     elif isinstance(attempt_started_at, (int, float)) and not isinstance(attempt_started_at, bool):
@@ -899,14 +911,16 @@ def _report_predates_attempt(
         raise TypeError(
             f"attempt_started_at must be a datetime or epoch seconds, got {attempt_started_at!r}"
         )
-    try:
-        return report_path.stat().st_mtime < started
-    except OSError:
-        return False
+    return mtime is not None and mtime < started
 
 
-def _rotate_stale_report(report_path: Path, reports_dir: Path, dispatch_id: str) -> Optional[Path]:
-    """Move an earlier attempt's report to ``<id>.attempt-<n>.md`` (first free n).
+def is_attempt_sidecar(path: Union[str, Path]) -> bool:
+    """True for ``<id>.attempt-<n>.md``, a rotated report that no reader books again."""
+    return re.search(r"\.attempt-[1-9][0-9]*\.md$", Path(path).name) is not None
+
+
+def rotate_stale_report(report_path: Path, reports_dir: Path, dispatch_id: str, suffix: str = ".md") -> Optional[Path]:
+    """Move an earlier attempt's file to ``<id>.attempt-<n><suffix>`` (first free n).
 
     ``os.link`` fails on an existing target, so an earlier sidecar is never
     overwritten. Returns the sidecar, or None when the move failed (the caller
@@ -914,7 +928,7 @@ def _rotate_stale_report(report_path: Path, reports_dir: Path, dispatch_id: str)
     """
     n = 1
     while True:
-        sidecar = reports_dir / f"{dispatch_id}.attempt-{n}.md"
+        sidecar = reports_dir / f"{dispatch_id}.attempt-{n}{suffix}"
         try:
             os.link(report_path, sidecar)
         except FileExistsError:
@@ -946,24 +960,16 @@ def _rotation_blocks_emit(
     report_path: Path, reports_dir: Path, dispatch_id: str,
     overwrite: bool, attempt_started_at: Optional[Union[datetime, int, float]],
 ) -> bool:
-    """OI-3064: rotate a report that is stale AND contract-invalid; True = keep it, stop.
+    """OI-3064/OI-3323: rotate a report older than the attempt, valid or not; True = keep it, stop.
 
     Returns True only when a rotation was needed but failed (the caller then
-    returns the existing report). A stale report that passes the contract, one
-    that cannot be read (validity unknown), and every case without
-    *attempt_started_at* are left untouched: the pre-OI-3064 rules apply.
+    returns the existing report). Without *attempt_started_at* nothing rotates.
     """
     if overwrite or attempt_started_at is None or not report_path.exists():
         return False
-    if not _report_predates_attempt(report_path, attempt_started_at):
+    if not report_predates_attempt(report_path, attempt_started_at):
         return False
-    try:
-        existing = report_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False  # validity unknown: never rotate blind
-    if validate_body(existing).valid:
-        return False
-    return _rotate_stale_report(report_path, reports_dir, dispatch_id) is None
+    return rotate_stale_report(report_path, reports_dir, dispatch_id) is None
 
 
 def _warn_report_store_split_brain(report_path: Path, dispatch_id: str, data_dir: Path) -> None:
@@ -1020,7 +1026,7 @@ def emit_unified_report(
     already exists (worker may have written a richer report).
 
     *attempt_started_at* (OI-3064): when THIS attempt began, a ``datetime`` or
-    epoch seconds. A stale and contract-invalid report (mtime before it) is
+    epoch seconds. A stale report (mtime before it), valid or not, is
     rotated to ``<id>.attempt-<n>.md`` and the fresh one takes its place; any
     other existing report follows the rules here. Without it, nothing rotates.
 
