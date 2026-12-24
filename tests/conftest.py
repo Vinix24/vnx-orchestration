@@ -142,6 +142,13 @@ def _install_git_maintenance_guard() -> None:
 
 
 _install_git_maintenance_guard()
+# A new entry in the root of the checkout fails the test that made it (FQ-3). Imported
+# here, before every fixture below, so its first listing comes before what they write.
+from checkout_guard import (  # noqa: E402,F401
+    _checkout_stays_clean,
+    pytest_terminal_summary,
+    pytest_testnodedown,
+)
 # ---------------------------------------------------------------------------
 # launchctl shim (OI-1891): no test may mutate the operator's launchd domain
 # ---------------------------------------------------------------------------

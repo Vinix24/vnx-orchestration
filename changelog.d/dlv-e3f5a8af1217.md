@@ -1,0 +1,1 @@
+- test(isolation): a test that leaves a new entry in the root of the checkout, .vnx-data/ or build/ now fails by name (collected, not failed, under xdist); the wheel and build-artifact tests work from a copy under tmp_path (FQ-3).

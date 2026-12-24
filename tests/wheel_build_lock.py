@@ -2,8 +2,8 @@
 
 setuptools writes its intermediate tree to ``<repo_root>/build/bdist.*/wheel``
 whatever ``--outdir`` says, so two builds on two xdist workers delete each
-other's folder. Every test that builds the repo root takes this lock around the
-build subprocess only.
+other's folder. The wheel tests build from a copy of the checkout (FQ-3); a test
+that does build the repo root takes this lock around the build subprocess only.
 """
 from __future__ import annotations
 
