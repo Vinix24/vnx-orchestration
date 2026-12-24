@@ -10,6 +10,7 @@ import pytest
 import actor_class
 import dispatch_start
 from test_planning_cli_objective_add import _bootstrap  # first: it puts scripts/ on the path
+from migrations.apply_0027 import ensure_dispatches_output_columns
 import operator_queue as oq
 import plan_gate_enforcement as pge
 import planning_cli
@@ -24,7 +25,8 @@ ROW, SET = "(?, 'vnx-dev', 'proposed', 'trk-1', 'pr')", "UPDATE dispatches SET {
 @pytest.fixture
 def db(use):  # noqa: F811  the planning tables in the place of the small table of ``use``
     sql(use, "DROP TABLE dispatches"), _bootstrap(use.base)
-    [sql(use, f"ALTER TABLE dispatches ADD COLUMN {name} TEXT") for name in ("output_kind", "output_ref")]
+    with sqlite3.connect(use.db) as conn:
+        ensure_dispatches_output_columns(conn)  # only what a hook of another test did not add
     tracks.create_track(use.state, "trk-1", PID, "T", "goal", phase="active")
     sql(use, f"INSERT INTO dispatches (dispatch_id, project_id, state, track, output_kind) VALUES {', '.join([ROW] * 3)}", A, B, "dlv-cc")
     return use
@@ -82,18 +84,16 @@ CASES = [  # (code, claimed item, what changes after the claim; a dict it return
                                        do("ALTER TABLE project_config RENAME TO gone"), *off(ON, None, 1, "1"))),
     *(("role_unknown", A, one) for one in off(CLASS, "operator", "worker", "automation", "unknown", None, "T0")),
     *(("internal_error: KeyError", A, one) for name in (CLASS, ON, (sg, "read_fold"), (sg, "_own_start")) for one in off(name, CRASH)),
-    ("ledger_unreadable", A, lambda db, mp: db.ledger.write_bytes(db.ledger.read_bytes() + b"{\n") and None),
+    ("ledger_unreadable", A, lambda db, mp: db.ledger.write_bytes(db.ledger.read_bytes() + b"{\n") and None), ("unknown_grant", A, lambda db, mp: db.ledger.write_bytes(b"") and None),
     ("ledger_unreadable", A, lambda db, mp: (db.ledger.rename(db.base / "l"), db.ledger.symlink_to(db.base / "l")) and None),
-    ("unknown_grant", A, lambda db, mp: db.ledger.write_bytes(b"") and None),
     *(("unknown_grant", A, lambda db, mp, gid=gid: {"grant_id": gid}) for gid in (None, "", "G-" + "0" * 16)),
-    ("internal_error: TypeError", A, lambda db, mp: {"grant_id": []}),
     *(("item_not_in_scope", A, lambda db, mp, number=number: {"execution": number}) for number in (None, 0, 2, True, 1.0, "1", [])),
     ("item_not_in_scope", None, lambda db, mp: None), ("item_not_in_scope", B, lambda db, mp: None),  # no claim; another item
     ("item_not_in_scope", None, lambda db, mp: claim(db, grant_id=db.measure, item_id="m-1") and None),  # the claim of another grant
     ("item_not_in_scope", None, lambda db, mp: measured(db)), ("item_not_in_scope", A, lambda db, mp: {"item": "dlv-cc"}),
     *(("promote_refused: this execution has", A, do(outcome, call=result)) for outcome in ("done", "failed")),
     ("promote_refused: the claim is of another", A, lambda db, mp: mp.setattr(os, "getpid", lambda: 4242)),
-    ("promote_refused: the claim is of another", A, off(PROBE, ("alive", "Wed Dec 23 11:59:01 2026"))[0]),
+    ("promote_refused: the claim is of another", A, off(PROBE, ("alive", "Wed Dec 23 11:59:01 2026"))[0]), ("internal_error: TypeError", A, lambda db, mp: {"grant_id": []}),
     *(("role_unknown", A, one) for one in off(PROBE, ("unknown", None), ("dead", None), ("alive", "x"), None, CRASH)),
     ("revoked", A, lambda db, mp: sg.revoke(db.state, PID, db.task, reason="x", revoked_by=None, now=NOW) and None),
     ("promote_refused: the track", A, do("UPDATE tracks SET derived_status = 'blocked'")), ("not_startable", A, lambda db, mp: {"item": "dlv-zz"}),
