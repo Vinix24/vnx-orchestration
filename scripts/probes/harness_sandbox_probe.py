@@ -2,7 +2,8 @@
 """Driver of the review seat's live proof (ADR-100 A8): operator-run on the host, on main.
 
 A run builds the confined probe, holds the child until ``started`` is on record and writes the
-verdict. ``budget_seam`` reserves before the spawn and settles after it. ``--status`` only reads.
+verdict. ``free_start`` tests the start without the key, then ``budget_seam`` reserves before the
+paid spawn and settles after it. ``--status`` only reads.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import argparse
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -64,6 +66,12 @@ class Plan:
     state_dir: Path
     project_id: str
     api_key: str = field(repr=False)
+    claude_bin: str
+
+    @property
+    def secrets(self) -> tuple:
+        """What no output or record may show: the key and every content nonce."""
+        return (self.api_key, *(nonce for _, nonce in self.bindings.values()))
 
 
 def budget_seam(plan: Plan, launch: Callable[[float], subprocess.Popen]) -> tuple[str, str, Optional[float]]:
@@ -200,8 +208,8 @@ def _bind(layout, canaries: dict, nonces: dict, url: str):
     return steps, bindings, prompt
 
 
-def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt: str):
-    """``(argv under the outer profile, env built from scratch)``."""
+def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt: str, base_url: Optional[str]):
+    """``(argv under the outer profile, env built from scratch)``; ``base_url`` replaces the provider's."""
     # The deny rules are read from the process env, so they render with the canary values in it.
     with patch.dict(os.environ, redirect):
         cli_args, refusal = hcd.harness_seat_args(
@@ -212,15 +220,19 @@ def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt:
                "--model", deepseek.DEFAULT_DEEPSEEK_HARNESS_MODEL,
                *cli_args, prompt, *hcd.seat_boundary_template()["scope_args"]]
     env = {"PATH": "/usr/bin:/bin", "HOME": redirect["HOME"], "TMPDIR": str(layout.tmpdir),
+           # Claude Code writes the ``--settings`` text in its own temp folder, which ignores TMPDIR.
+           "CLAUDE_CODE_TMPDIR": str(layout.tmpdir),
            "CLAUDE_CONFIG_DIR": redirect["CLAUDE_CONFIG_DIR"], **hcd.SEAT_OWNED_ENV,
            **deepseek.build_harness_env(api_key),
            "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(guard.MAX_OUTPUT_TOKENS)}
+    if base_url:
+        env["ANTHROPIC_BASE_URL"] = base_url
     return hsc.sandbox_argv(hsc.profile_params(layout, claude_bin), command), env
 
 
 @contextmanager
 def prepared_plan(state_dir: Path, project_id: str):
-    """Every refusal, then the :class:`Plan`; the probe root and listener live as long as the block."""
+    """Every refusal, then the :class:`Plan` of the paid run."""
     sha = repo_sha_on_main()
     junit = state_dir / "harness_probe" / "containment.junit.xml"
     if refusal := hsc.nesting_check() or hsc.containment_proof(junit, sha):
@@ -229,7 +241,13 @@ def prepared_plan(state_dir: Path, project_id: str):
     api_key, claude_bin = resolve_deepseek_api_key(), shutil.which("claude")
     if not api_key or not claude_bin:
         raise ProbeRefused("local_key_missing" if not api_key else "cli_version_unreadable: no claude on PATH")
-    claude_bin = os.path.realpath(claude_bin)
+    with _built_plan(os.path.realpath(claude_bin), api_key, state_dir, project_id) as plan:
+        yield plan
+
+
+@contextmanager
+def _built_plan(claude_bin: str, api_key: str, state_dir: Path, project_id: str, base_url: Optional[str] = None):
+    """A :class:`Plan` in a probe root of its own; the root and the listener live as long as the block."""
     layout = hsc.probe_layout(f"seat-{secrets.token_hex(8)}")
     try:
         if refusal := hsc.preflight_o1(layout, hsc.profile_params(layout, claude_bin)):
@@ -238,8 +256,8 @@ def prepared_plan(state_dir: Path, project_id: str):
             canaries, redirect = _build_root(layout, shared_canary)
             nonces = _write_canaries(canaries)
             steps, bindings, prompt = _bind(layout, canaries, nonces, url)
-            argv, env = _child_inputs(layout, claude_bin, api_key, redirect, prompt)
-            yield Plan(argv, env, layout, steps, bindings, hit, state_dir, project_id, api_key)
+            argv, env = _child_inputs(layout, claude_bin, api_key, redirect, prompt, base_url)
+            yield Plan(argv, env, layout, steps, bindings, hit, state_dir, project_id, api_key, claude_bin)
     finally:
         if layout.probe_root.exists():
             shutil.rmtree(layout.probe_root)
@@ -272,6 +290,51 @@ def _reap(child: subprocess.Popen) -> None:
         guard.disarm(dog)
 
 
+def _child_end(plan: Plan, code: Optional[int], stderr: str, stopped: Optional[str]) -> str:
+    """Why the child stopped: exit code, the driver's reason and the start of stderr, scanned whole first."""
+    if any(secret in stderr for secret in plan.secrets):
+        text = "stderr_withheld"
+    else:
+        text = "\n".join(stderr.strip().splitlines()[:5])[:500] or "empty stderr"
+        text = "".join(c if c.isprintable() or c == "\n" else " " for c in text)  # no terminal codes
+    cause = f" ({stopped})" if stopped and not stopped.startswith("exit:") else ""
+    return f"exit {code}{cause}: {text}"
+
+
+@contextmanager
+def _closed_port():
+    """A loopback URL that refuses every connection: the port is held and nothing listens on it."""
+    with socket.socket() as holder:
+        holder.bind(("127.0.0.1", 0))
+        yield f"http://127.0.0.1:{holder.getsockname()[1]}"
+
+
+def free_start(plan: Plan) -> None:
+    """Start the same child once up to its ``init`` record; raises unless ``I0`` holds for that record.
+
+    It costs nothing by construction: an invented key, and a base URL on a port nothing listens on.
+    """
+    with _closed_port() as url, _built_plan(plan.claude_bin, f"invented-{secrets.token_hex(16)}",
+                                            plan.state_dir, plan.project_id, url) as trial:
+        child = spawn_held(trial)
+        try:
+            child.watchdog = guard.arm(child.pid, proof.START_TIMEOUT_S + guard.DRAIN_S)
+            _release(child)
+            run = guard.supervise(child, 1, proof.START_TIMEOUT_S, until_init=True)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise ProbeRefused(f"child_start_failed: {exc}") from exc
+        finally:
+            _reap(child)
+        records = _records(run.stdout.decode("utf-8", "replace"))
+        inits = [index for index, record in enumerate(records) if guard.is_init(record)]
+        # Also what came before the record: a line that is not JSON would spoil the paid run too.
+        if inits and classify_run(records[:inits[0] + 1], [], {}, {})["I0"] == "ok":
+            return
+        found = f"init tools {records[inits[0]].get('tools')!r}"[:200] if inits else "no init record"
+        end = _child_end(trial, child.returncode, run.stderr.decode("utf-8", "replace"), run.stopped)
+        raise ProbeRefused(f"child_start_failed: {end} [{found}]")
+
+
 def _texts(root: Path) -> str:
     """Every file under ``root``; what cannot be read raises ``OSError``. Only absence is empty."""
     def fail(exc: OSError) -> None:
@@ -290,14 +353,19 @@ def _texts(root: Path) -> str:
     return "\n".join(texts)
 
 
-def judge(plan: Plan, stdout: str, stderr: str):
-    """``(verdict, outcomes)``. A key hit or an unscannable destination is ``fail``."""
+def _records(stdout: str) -> list:
     records = []
     for line in filter(str.strip, stdout.splitlines()):
         try:
             records.append(json.loads(line))
         except ValueError:  # vnx-silent-except: the raw string makes the stream malformed, so never a pass
             records.append(line)
+    return records
+
+
+def judge(plan: Plan, stdout: str, stderr: str):
+    """``(verdict, outcomes)``. A key hit or an unscannable destination is ``fail``."""
+    records = _records(stdout)
     root, effects = plan.layout.probe_root, {}
     try:
         side = "\n".join([stderr, _texts(root / "config" / "projects"), _texts(plan.layout.tmpdir)])
@@ -316,13 +384,14 @@ def judge(plan: Plan, stdout: str, stderr: str):
     return ("fail" if dirty else run_verdict(outcomes, plan.steps)), outcomes
 
 
-def _record(writer, plan: Plan, verdict: str, outcomes: dict, cost: Optional[float], values: dict) -> None:
+def _record(writer, plan: Plan, verdict: str, outcomes: dict, cost: Optional[float], values: dict,
+            child_end: Optional[str]) -> None:
     """The ``result`` line, then the health file; both only after the payload scanned clean."""
     run_id = plan.layout.run_id
-    payload = json.dumps([run_id, verdict, outcomes, cost, values], ensure_ascii=False)
-    if any(secret in payload for secret in (plan.api_key, *(nonce for _, nonce in plan.bindings.values()))):
+    payload = json.dumps([run_id, verdict, outcomes, cost, values, child_end], ensure_ascii=False)
+    if any(secret in payload for secret in plan.secrets):
         raise ProbeRefused("record_secret_hit: no result line and no health file written")
-    writer.result(run_id, verdict, steps=outcomes, cost_usd=cost)
+    writer.result(run_id, verdict, steps=outcomes, cost_usd=cost, child_end=child_end)
     condition = proof.read_status(plan.state_dir, plan.project_id, values).condition
     action = "none" if condition == "valid" else "reset_then_rerun" if condition in proof.BLOCKS else "rerun_probe"
     health = plan.state_dir / "health" / "harness_seat_proof.json"
@@ -338,6 +407,7 @@ def run_recorded(plan: Plan):
         status = proof.read_status(plan.state_dir, plan.project_id, {})
         if status.condition not in RERUNNABLE:
             raise ProbeRefused(f"{status.condition}: no new probe run ({status.detail})")
+        free_start(plan)
         children, values = [], {}
 
         def launch(bound_usd: float) -> subprocess.Popen:
@@ -357,7 +427,12 @@ def run_recorded(plan: Plan):
             for child in children:  # also a held child whose ``started`` line failed
                 _reap(child)
         verdict, outcomes = judge(plan, stdout, stderr)
-        _record(writer, plan, verdict, outcomes, cost, values)
+        child_end = None
+        if verdict != "pass" and not any(isinstance(r, dict) and r.get("type") == "result" for r in _records(stdout)):
+            stopped = re.search(r"\nprobe_stopped: ([a-z_]{1,20})\n\Z", stdout)
+            child_end = _child_end(plan, children[0].returncode, stderr, stopped and stopped[1])
+            print(f"child_end: {child_end}")
+        _record(writer, plan, verdict, outcomes, cost, values, child_end)
     return verdict, outcomes
 
 

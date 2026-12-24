@@ -71,6 +71,10 @@ def _record(line: bytes):
         return None
 
 
+def is_init(record) -> bool:
+    return isinstance(record, dict) and record.get("type") == "system" and record.get("subtype") == "init"
+
+
 def _price(usage, priced_as: tuple) -> Optional[float]:
     """``usage`` in USD, every input-side token as uncached input at the peak rate; else ``None``."""
     counts = [usage.get(name) for name in USAGE_FIELDS] if isinstance(usage, dict) else [None]
@@ -103,11 +107,12 @@ def _cap_reached(seen: dict, max_requests: int, cap_usd: float, request_usd: flo
 
 
 def supervise(child: subprocess.Popen, max_requests: int, limit_s: float, cap_usd: float = math.inf,
-              request_usd: float = 0.0, priced_as: Optional[tuple] = None) -> Supervised:
+              request_usd: float = 0.0, priced_as: Optional[tuple] = None, until_init: bool = False) -> Supervised:
     """Drain both pipes; kill the group at the ``max_requests``-th request, after ``limit_s``, or when
     the spend on the stream plus ``request_usd`` for one more request reaches ``cap_usd``.
 
     ``priced_as`` is ``(provider, model)``; without it every request counts as ``request_usd``.
+    With ``until_init`` the group is also killed at its ``init`` record (``stopped`` is ``init``).
     """
     chunks = {child.stdout: [], child.stderr: []}
     seen, tail, stopped, deadline = {}, b"", None, time.monotonic() + limit_s
@@ -132,7 +137,8 @@ def supervise(child: subprocess.Popen, max_requests: int, limit_s: float, cap_us
                     if key.fileobj is child.stdout:
                         *lines, tail = (tail + data).split(b"\n")
                         _count(lines, seen, request_usd, priced_as)
-                        if not stopped and (reached := _cap_reached(seen, max_requests, cap_usd, request_usd)):
+                        at_init = until_init and any(is_init(_record(line)) for line in lines)
+                        if not stopped and (reached := "init" if at_init else _cap_reached(seen, max_requests, cap_usd, request_usd)):
                             stopped, deadline = reached, time.monotonic() + DRAIN_S
                             _kill_group(child.pid)
         try:

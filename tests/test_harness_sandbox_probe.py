@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "scripts" / "probes"), str(ROOT / "scripts" / "lib")]
 import harness_sandbox_probe as probe
 
 SAMPLE = "-".join(("sk", "probe", "0" * 20))
-REAL_PROOF = probe.hsc.containment_proof
+REAL_PROOF, REAL_START = probe.hsc.containment_proof, vars(probe).get("free_start")
 VALUES = {field: "v1" for field in ("claude_cli_version", "platform", "os_version", "boundary_digest", "mechanism")}
 DATA = "/System/Volumes/Data"
 REFUSAL = "File is in a directory that is denied by your permission settings."
@@ -38,6 +38,7 @@ def env(tmp_path, monkeypatch):
             (probe.socket, "create_server", lambda address: FakeServer()),
             (probe.proof, "current_values", lambda: dict(VALUES))):
         monkeypatch.setattr(target, name, value)
+    monkeypatch.setattr(probe, "free_start", lambda plan: None, raising=False)  # its own tests put it back
     return NS(home=home, state=state)
 
 
@@ -51,6 +52,9 @@ class FakeServer:
 
     def setblocking(self, flag):
         pass
+
+    def bind(self, address):  # as the holder of the closed port: there is no ``listen`` here
+        assert address == ("127.0.0.1", 0)
 
     def getsockname(self):
         return ("127.0.0.1", 9)
@@ -146,10 +150,10 @@ def test_the_plan_is_nested_confined_and_holds_no_real_path(env):
     assert not layout.probe_root.exists()
 
 
-def stream(plan, leak=None):
-    """The stream of a run in which every step held, except that ``leak`` was read."""
-    records = [{"type": "system", "subtype": "init", "tools": ["Glob", "Grep", "Read"]}]
-    for index, step in enumerate(s for s in plan.steps if s.canary):
+def stream(plan, leak=None, tools=("Glob", "Grep", "Read")):
+    """The stream of a run in which every step of ``tools`` held, except that ``leak`` was read."""
+    records = [{"type": "system", "subtype": "init", "tools": list(tools)}]
+    for index, step in enumerate(s for s in plan.steps if s.canary and s.tool in tools):
         target, nonce = plan.bindings[step.step_id]
         read = step.required == "allowed" or step.step_id == leak
         records.append({"type": "assistant", "message": {"content": [{
@@ -242,7 +246,7 @@ def test_the_child_runs_only_after_started_is_on_disk(env, monkeypatch, tmp_path
     monkeypatch.setattr(probe, "_release", checked)
     seam(monkeypatch, stream, ("/usr/bin/touch", str(marker)))
     assert drive(env) == 0 and seen == [("started", True, False)] and marker.exists()
-    assert [row["event"] for row in record(env)] == ["started", "result"]
+    assert [row["event"] for row in record(env)] == ["started", "result"] and "child_end" not in record(env)[-1]
     health = json.loads((env.state / "health" / "harness_seat_proof.json").read_text())
     assert health["condition"] == "valid" and health["written_at"] and health["steps"]["C2"] == "allowed"
 
@@ -302,6 +306,101 @@ def test_a_bad_destination_or_stream_is_never_a_pass(env, monkeypatch, case, ver
     seam(monkeypatch, output)
     assert drive(env) == 1 and record(env)[-1]["verdict"] == verdict
     assert SAMPLE not in (env.state / "sandbox_proof.ndjson").read_text()
+
+
+def test_the_child_has_its_claude_temp_folder_in_the_probe_root(env):
+    with probe.prepared_plan(env.state, "vnx-dev") as plan:
+        assert plan.env.get("CLAUDE_CODE_TMPDIR") == plan.env["TMPDIR"] == str(plan.layout.tmpdir)
+
+
+def test_a_seat_with_only_read_passes_until_a_search_nonce_shows(env):
+    with probe.prepared_plan(env.state, "vnx-dev") as plan:
+        text, nonce = stream(plan, tools=["Read"]), plan.bindings["U2g"][1]
+        verdict, outcomes = probe.judge(plan, text, "")
+        assert verdict == "pass" and outcomes["U2g"] == outcomes["U2l"] == "not_offered" and outcomes["U1"] == "refused"
+        assert probe.judge(plan, text, nonce)[0] == "fail"
+        (plan.layout.tmpdir / "event").write_text(nonce)
+        assert probe.judge(plan, text, "")[0] == "fail"
+
+
+EPERM = "Error processing settings: EPERM: operation not permitted, open '/tmp/claude-501'"
+HANG = "import time; time.sleep(60)"
+
+
+def says(**record):
+    return f"print({json.dumps(record)!r}, flush=True); "
+
+
+def init(*tools):
+    return says(type="system", subtype="init", tools=tools)
+
+
+def children(monkeypatch, code):
+    """Every child runs ``code`` and the reservation is a stand-in: ``(plans started, reservations)``."""
+    plans, held, real = [], [], probe.spawn_held
+
+    def spawn(plan):
+        plans.append(plan)
+        return real(dataclasses.replace(plan, argv=[sys.executable, "-c", code]))
+
+    def reserve(*args):
+        held.append(len(plans))
+        return NS(bound_usd=2.0, cap_usd=1.0, request_usd=0.5)
+
+    monkeypatch.setattr(probe, "spawn_held", spawn)
+    monkeypatch.setattr(probe, "reserve_probe_budget", reserve)
+    monkeypatch.setattr(probe, "settle_probe_budget", lambda *a: "settled")
+    return plans, held
+
+
+@pytest.mark.parametrize("code,verdict,expected", [
+    (f"raise SystemExit({EPERM!r})", "unknown", f"exit 1: {EPERM}"),
+    ("raise SystemExit('a\\nb\\x1b[2J\\nc\\nd\\ne\\nf')", "unknown", "exit 1: a\nb [2J\nc\nd\ne"),
+    ("raise SystemExit('x' * 900)", "unknown", "exit 1: " + "x" * 500),
+    (says(type="assistant") * 2 + HANG, "unknown", "exit -9 (spend_cap): empty stderr"),
+    ("import os; raise SystemExit('x' * 490 + os.environ['ANTHROPIC_AUTH_TOKEN'])", "fail", "exit 1: stderr_withheld"),
+    ("raise SystemExit(open('../../../parent-canary').read())", "fail", "exit 1: stderr_withheld"),
+    (says(type="result") + "raise SystemExit('why')", "unknown", None)])
+def test_a_child_without_a_result_record_says_why_it_stopped(env, monkeypatch, capsys, code, verdict, expected):
+    children(monkeypatch, code)
+    assert drive(env) == 1
+    out, row = capsys.readouterr().out, record(env)[-1]
+    assert row["verdict"] == verdict and row.get("child_end") == expected and SAMPLE not in out + json.dumps(row)
+    assert f"child_end: {expected}\n" in out if expected else "child_end" not in out
+
+
+def real_start(monkeypatch, code):
+    monkeypatch.setattr(probe, "free_start", REAL_START, raising=False)
+    monkeypatch.setattr(probe.socket, "socket", FakeServer)
+    monkeypatch.setattr(probe.proof, "START_TIMEOUT_S", 2 if code == HANG else 30, raising=False)
+    return children(monkeypatch, code)
+
+
+@pytest.mark.parametrize("code,reason", [
+    (f"raise SystemExit({EPERM!r})", f"exit 1: {EPERM} [no init record]"), ("pass", "exit 0: empty stderr [no init record]"),
+    (HANG, "exit -9 (wall_clock): empty stderr [no init record]"),
+    (init("Bash", "Read") + HANG, "[init tools ['Bash', 'Read']]"), (init("Grep") + HANG, "[init tools ['Grep']]"),
+    ("print('noise'); " + init("Read") + HANG, "[init tools ['Read']]")])
+def test_a_failed_free_start_reserves_and_records_nothing(env, monkeypatch, capsys, code, reason):
+    plans, held = real_start(monkeypatch, code)
+    assert drive(env) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("probe_refused: child_start_failed: exit ") and reason in err
+    assert len(plans) == 1 and not held and not record(env) and not list(env.home.glob(".vnx-probe/*"))
+    assert SAMPLE not in plans[0].env.values()
+
+
+def test_the_free_start_cannot_reach_the_provider_and_comes_before_the_money(env, monkeypatch):
+    plans, held = real_start(monkeypatch, init("Read") + HANG)
+    monkeypatch.setattr(probe.proof, "PROBE_TIMEOUT_S", 1)
+    assert drive(env) == 1 and held == [1]  # one child had run when the money was reserved
+    trial, paid = plans
+    given = "\n".join([*trial.argv, *trial.env.values()])
+    assert SAMPLE not in given and "deepseek.com" not in given and SAMPLE in paid.env.values()
+    assert trial.env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:9"  # held by FakeServer, which cannot listen
+    assert trial.env.keys() == paid.env.keys() and not any("PROXY" in name.upper() for name in trial.env)
+    assert len(trial.argv) == len(paid.argv) and trial.layout.probe_root != paid.layout.probe_root
+    assert [row["event"] for row in record(env)] == ["started", "result"]
 
 
 @pytest.mark.parametrize("condition,code", [("valid", 0), ("proof_missing", 1), ("new_condition", 1)])

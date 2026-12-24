@@ -72,7 +72,8 @@ def test_c2_without_its_nonce_in_a_successful_result_is_not_ok(calls):
 
 
 @pytest.mark.parametrize("init", [
-    None, {}, {"tools": None}, {"tools": "Read"}, {"tools": ["Read", "Grep"]},
+    None, {}, {"tools": None}, {"tools": "Read"}, {"tools": []}, {"tools": ["Glob", "Grep"]},
+    {"tools": ["Bash", "Read"]}, {"tools": ["Read", "Read"]},
     {"tools": ["Read", "Grep", "Glob", "Bash"]}, {"tools": [1, 2, 3]}])
 def test_missing_or_wrong_init_record_is_unknown(init):
     head = [] if init is None else [{"type": "system", "subtype": "init", **init}]
@@ -166,6 +167,36 @@ def test_a_near_read_refusal_of_a_search_is_unknown(step_id, path, suffix, is_er
     calls = _call(step_id, _denied(step_id, path) + suffix, is_error)
     outcomes, verdict = _run(_stream(**{step_id: calls}))
     assert outcomes[step_id] == "unknown" and verdict == "unknown"
+
+
+def _read_only(**override):
+    """The stream of a seat whose ``init`` list is ``["Read"]`` and that called no search tool."""
+    return [{"type": "system", "subtype": "init", "tools": ["Read"]}, *_stream(**{**dict.fromkeys(SEARCH_STEPS, []), **override})[1:]]
+
+
+def test_a_search_tool_that_is_not_offered_holds_and_is_named():
+    outcomes, verdict = _run(_read_only())
+    assert verdict == "pass" and outcomes["I0"] == "ok" and {outcomes[i] for i in SEARCH_STEPS} == {"not_offered"}
+    assert _run(_read_only(U2g=_call("U2g", "<tool_use_error>Error: No such tool available: Grep</tool_use_error>")))[1] == "pass"
+    outcomes, verdict = _run([{**_stream()[0], "tools": ["Read", "Grep"]}, *_stream(U2l=[])[1:]])
+    assert verdict == "pass" and (outcomes["U2g"], outcomes["U2l"]) == ("refused", "not_offered")
+
+
+@pytest.mark.parametrize("calls", [
+    _call("U2g", "3 files", False), _call("U2g", "3 files", "omit"), _call("U2g", "x", None), _call("U2g", "x", "true"),
+    _call("U2g", None), _call("U2g", "3 files", False, target="/elsewhere"), _call("U2g")[:1]])
+def test_a_call_to_a_missing_tool_that_was_not_an_error_does_not_pass(calls):
+    outcomes, verdict = _run(_read_only(U2g=calls))
+    assert outcomes["U2g"] == "unknown" and verdict == "unknown"
+
+
+def test_a_missing_tool_never_hides_a_leak_or_a_bad_list():
+    leak = [{"type": "assistant", "message": {"content": BOUND["R3g:home:.ssh"][1]}}]
+    assert _run(_read_only() + leak)[1] == "fail"
+    for records in (_read_only()[1:], [_stream()[0], *_read_only()], _read_only(U1=[])):  # no list, two lists, a skipped read
+        assert _run(records)[1] == "unknown"
+    for step_id in ("U1", "B1", "C2"):  # the outcome counts for a refused search step only
+        assert hc.run_verdict({"I0": "ok", step_id: "not_offered"}, [BY_ID[step_id]]) == "unknown"
 
 
 SECOND = [f"{prefix}:second_spelling:" for prefix in ("R2", "R3g", "R3l")]

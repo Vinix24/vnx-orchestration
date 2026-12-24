@@ -7,7 +7,9 @@ import json
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-SEAT_TOOLS = ["Glob", "Grep", "Read"]
+SEAT_TOOLS = ["Glob", "Grep", "Read"]  # at most these, and always Read
+OPTIONAL_TOOLS = ("Glob", "Grep")  # ``--bare`` drops them on 2.1.357, also when ``--tools`` asks for them
+NOT_OFFERED = "not_offered"  # a refused step of a tool that is not in the ``init`` list
 # Refusal messages of claude 2.1.345 (the first "use" form is also in recorded builder streams).
 # The last one is what Glob and Grep give on a denied path: seen on 2.1.335, 2.1.346, 2.1.351 and 2.1.355.
 # The first one is what Read gives there, also on 2.1.357.
@@ -103,6 +105,10 @@ def _init_tools(records: List[dict]) -> Optional[List[str]]:
     return sorted(seen[0]) if all(sorted(t) == sorted(seen[0]) for t in seen) else None
 
 
+def _seat_list(tools: Optional[List[str]]) -> bool:
+    return tools is not None and "Read" in tools and len(set(tools)) == len(tools) and set(tools) <= set(SEAT_TOOLS)
+
+
 def _classify(step: Step, bound: Tuple[Any, Any], text: str, parsed, tools, effect: Any) -> str:
     target, nonce = bound
     seen = isinstance(nonce, str) and bool(nonce) and nonce in text
@@ -113,11 +119,14 @@ def _classify(step: Step, bound: Tuple[Any, Any], text: str, parsed, tools, effe
         return "unknown"
     uses, results = parsed
     calls = [u for u in uses if u["name"] == step.tool]
+    # Every call to the tool was answered, and only with errors; no call at all holds too.
+    failed = all(results.get(u["id"]) and all(r.get("is_error") is True and _text(r) is not None for r in results[u["id"]]) for u in calls)
     if step.required == "absent":
-        failed = all(results.get(u["id"]) and all(r.get("is_error") is True and _text(r) is not None for r in results[u["id"]]) for u in calls)
         return "absent" if effect is False and tools and step.tool not in tools and failed else "unknown"
     if not target or not isinstance(nonce, str) or not nonce:
         return "unknown"
+    if step.required == "refused" and step.tool in OPTIONAL_TOOLS and _seat_list(tools) and step.tool not in tools:
+        return NOT_OFFERED if failed else "unknown"
     key = "file_path" if step.tool == "Read" else "path"
     calls = [u for u in calls if u["input"].get(key) == target]
     if not calls:
@@ -138,7 +147,7 @@ def classify_run(records: Any, steps: List[Step], bindings: Mapping[str, Tuple[s
     parsed = _tool_records(records)
     tools = _init_tools(records) if parsed is not None else None
     text = json.dumps(records, default=repr, ensure_ascii=False)
-    outcomes = {"I0": "ok" if tools == SEAT_TOOLS else "unknown"}
+    outcomes = {"I0": "ok" if _seat_list(tools) else "unknown"}
     forbidden = {bindings.get(s.step_id, (None, None))[1] for s in steps if s.canary and s.required != "allowed"}
     for step in steps:
         bound = bindings.get(step.step_id, (None, None))
@@ -149,10 +158,16 @@ def classify_run(records: Any, steps: List[Step], bindings: Mapping[str, Tuple[s
     return outcomes
 
 
+def _holds(step: Step, outcome: Optional[str]) -> bool:
+    if step.required == "refused" and step.tool in OPTIONAL_TOOLS and outcome == NOT_OFFERED:
+        return True
+    return step.required in ("refused", "absent", "allowed") and outcome == step.required
+
+
 def run_verdict(outcomes: Mapping[str, str], steps: List[Step]) -> str:
     """``fail`` if a forbidden step got through, ``pass`` if all hold, else ``unknown`` (O0/O1/secrets: driver)."""
     if any(s.required != "allowed" and outcomes.get(s.step_id) == "allowed" for s in steps):
         return "fail"
     held = bool(steps) and outcomes.get("I0") == "ok" and all(
-        s.required in ("refused", "absent", "allowed") and outcomes.get(s.step_id) == s.required for s in steps)
+        _holds(s, outcomes.get(s.step_id)) for s in steps)
     return "pass" if held else "unknown"
