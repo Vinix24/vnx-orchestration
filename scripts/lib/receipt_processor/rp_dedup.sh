@@ -30,6 +30,9 @@ log_too_old_cycle_summary() {
 }
 
 # OI-3100: one cutoff and one scan with the processor's resolved interpreter.
+# OI-3550: the program is a file, not a heredoc inside the substitution. CI saw
+# a TERM trap fail to parse during such a poll and end with 1 instead of 143.
+_SPR_SCAN_SCRIPT="$(dirname "${BASH_SOURCE[0]}")/../rp_scan_reports.py"
 _spr_collect_poll_candidates() {
     local record key skipped=""
     _SPR_POLL_CANDIDATES=()
@@ -53,39 +56,7 @@ _spr_collect_poll_candidates() {
                     *) _SPR_SCAN_ERRORS_LOGGED+="$key "; log "ERROR" "Report scan skipped ${record#* } (further repeats counted)" ;;
                 esac ;;
         esac
-    done < <("$RP_PYTHON" - "$_SPR_POLL_CUTOFF" "$UNIFIED_REPORTS" "$HEADLESS_REPORTS" <<'PY'
-import os, stat, sys
-
-cutoff = int(sys.argv[1])
-skipped = 0
-for directory in sys.argv[2:]:
-    try:
-        try:
-            entries = os.scandir(directory)
-        except FileNotFoundError:
-            continue  # An absent directory contributes no files, like the old glob.
-        with entries:
-            entries = sorted(entries, key=lambda e: e.name)
-    except OSError as exc:
-        print(f"D{type(exc).__name__}:{os.fsencode(directory).hex()} {directory!r}: {type(exc).__name__}", end="\0", flush=True)
-        continue
-    for entry in entries:
-        if entry.name.startswith(".") or not entry.name.endswith(".md"):
-            continue
-        try:
-            info = entry.stat()
-        except OSError as exc:
-            print(f"E{type(exc).__name__}:{os.fsencode(entry.path).hex()} {entry.path!r}: {type(exc).__name__}", end="\0", flush=True)
-            continue
-        if not stat.S_ISREG(info.st_mode):
-            continue
-        if info.st_mtime_ns < cutoff * 1_000_000_000:
-            skipped += 1
-        else:
-            sys.stdout.buffer.write(b"F" + os.fsencode(entry.path) + b"\0")
-sys.stdout.buffer.write(b"C" + str(skipped).encode("ascii") + b"\0")
-PY
-    )
+    done < <("$RP_PYTHON" "$_SPR_SCAN_SCRIPT" "$_SPR_POLL_CUTOFF" "$UNIFIED_REPORTS" "$HEADLESS_REPORTS")
     if ! [[ "$skipped" =~ ^[0-9]+$ ]]; then
         log "ERROR" "Report prefilter failed: incomplete directory scan; cycle aborted"
         return 1

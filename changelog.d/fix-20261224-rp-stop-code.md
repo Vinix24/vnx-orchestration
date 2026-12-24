@@ -1,0 +1,1 @@
+- The receipt processor's report scan runs from `scripts/lib/rp_scan_reports.py` instead of a heredoc inside a process substitution, the suspected cause of a SIGTERM stop ending with 1 instead of 143 (OI-3550).
