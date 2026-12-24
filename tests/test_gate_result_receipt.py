@@ -21,7 +21,9 @@ This file pins the fix on both write paths:
 """
 from __future__ import annotations
 
+import functools
 import json
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
@@ -34,6 +36,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 import gate_depth
+from append_receipt_internals import lifecycle
 from gate_recorder import record_terminal_result, write_result_guarded
 
 # Non-degenerate single-shot depth: just enough that record_terminal_result
@@ -112,9 +115,9 @@ def test_result_receipt_carries_provider_and_model_from_payload(tmp_path, monkey
     assert receipt["model"] == "glm-5.2"
 
 
-def test_result_receipt_omits_provider_when_payload_has_none(tmp_path, monkeypatch):
+def test_result_receipt_says_unknown_when_payload_has_no_provider(tmp_path, monkeypatch):
     """The gate name is never a provider fallback: a payload without
-    ``provider`` yields a receipt without ``provider``, even though the gate
+    ``provider`` yields the provider ``unknown`` (ADR-119), even though the gate
     field names the lane that produced it."""
     state_dir = tmp_path / "state"
     monkeypatch.setenv("VNX_STATE_DIR", str(state_dir))
@@ -134,8 +137,7 @@ def test_result_receipt_omits_provider_when_payload_has_none(tmp_path, monkeypat
 
     receipt = _result_receipts(state_dir)[0]
     assert receipt["gate"] == "kimi_gate"
-    assert "provider" not in receipt
-    assert "model" not in receipt
+    assert (receipt["provider"], receipt["model"]) == ("unknown", "unknown")
 
 
 # ---------------------------------------------------------------------------
@@ -217,9 +219,15 @@ def test_result_receipt_write_path_spawns_no_subprocess(tmp_path, monkeypatch):
     broke tests that patch subprocess.Popen to mock the codex run
     (tests/test_gate_runner.py). A decided gate result is already on disk by
     the time its receipt is booked; the writer must not fork.
+
+    T0 decision (V-9): a gate line carries ``writer_sha``, which ADR-045 §8
+    resolves once per process. So a process starts at most that one probe, and
+    none on any later line. Here the probe has already been answered.
     """
     state_dir = tmp_path / "state"
     monkeypatch.setenv("VNX_STATE_DIR", str(state_dir))
+    monkeypatch.setattr(lifecycle, "_gate_probe_failed", False)
+    lifecycle.writer_sha()
 
     with mock.patch("subprocess.Popen") as popen:
         record_terminal_result(
@@ -231,3 +239,25 @@ def test_result_receipt_write_path_spawns_no_subprocess(tmp_path, monkeypatch):
     assert len(_result_receipts(state_dir)) == 1, (
         "the outcome receipt must still be written"
     )
+
+
+def test_a_cold_process_probes_writer_sha_once_for_two_results(tmp_path, monkeypatch):
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("VNX_STATE_DIR", str(state_dir))
+    # A cold cache of its own: monkeypatch restores the module's, still filled, also on failure.
+    cold = functools.lru_cache(maxsize=1)(lifecycle.writer_sha.__wrapped__)
+    monkeypatch.setattr(lifecycle, "writer_sha", cold)
+    monkeypatch.setattr(lifecycle, "_gate_probe_failed", False)
+    probe = ["git", "-C", str(SCRIPTS_DIR), "rev-parse", "HEAD"]
+
+    with mock.patch("subprocess.Popen", wraps=subprocess.Popen) as popen:
+        for pr in ("99", "100"):
+            record_terminal_result(
+                gate="glm_gate", pr_id=pr, result_path=tmp_path / f"pr-{pr}-glm_gate.json",
+                payload={**_pass_payload(), "pr_id": pr, "dispatch_id": f"glm-gate-pr{pr}-1"},
+                execution_depth=_OK_DEPTH,
+            )
+            assert [c.args[0] for c in popen.call_args_list] == [probe]
+
+    shas = [r["writer_sha"] for r in _result_receipts(state_dir)]
+    assert shas == [lifecycle.writer_sha()] * 2 and len(shas[0]) == 40

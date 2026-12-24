@@ -44,6 +44,7 @@ except Exception:  # pragma: no cover - sibling module available in-tree
         role = str(role).strip()
         return None if (not role or role == _FAKE_DEFAULT_ROLE) else role
 
+from ghost_receipt_filter import is_review_gate_line
 try:
     from project_root import resolve_project_root
     _PROJECT_ROOT = resolve_project_root(__file__)
@@ -145,7 +146,7 @@ def _load_receipt_roles(receipts_file: Path) -> Dict[str, str]:
             rec = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if not isinstance(rec, dict):
+        if not isinstance(rec, dict) or is_review_gate_line(rec):
             continue
         dispatch_id = rec.get("dispatch_id")
         role = normalize_role(rec.get("role"))

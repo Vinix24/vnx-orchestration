@@ -63,6 +63,7 @@ from contract_invalid_window import (
     is_stale_contract_invalid,
 )
 from event_outcome_semantics import classify_event_outcome, outcome_event_type
+from identity_block import NO_PARENT, UNKNOWN
 from receipt_verdict import compute_verdict
 
 # When the per-dispatch reading replaced the per-line stamp count: the auditable
@@ -136,9 +137,9 @@ def is_foreign_project(receipt: Dict[str, Any], project_id: str) -> bool:
     """True when the receipt is stamped with another project than ``project_id``.
 
     The one project test of every ledger reader (ADR-007). A line without a
-    ``project_id`` in a project's own ledger is that project's."""
+    ``project_id`` in a project's own ledger is that project's; so is ``unknown``."""
     stamped = receipt.get("project_id")
-    return stamped not in (None, "") and str(stamped) != project_id
+    return stamped not in (None, "", UNKNOWN) and str(stamped) != project_id
 
 
 def noise_reason(receipt: Dict[str, Any], project_id: str, *,
@@ -369,7 +370,9 @@ def _fold(record: Dict[str, Any], receipt: Dict[str, Any], pos: int, did: str) -
     if gate_match:
         return
     branch = str(receipt.get("branch") or "")
-    for parent in (str(receipt.get("parent_dispatch") or "").strip(),
+    # A line attributed through its PR names the parent of the dispatch in its own id, not of ``did``.
+    stated = str(receipt.get("parent_dispatch") or "").strip() if _dispatch_id(receipt) == did else ""
+    for parent in ("" if stated in (NO_PARENT, UNKNOWN) else stated,
                    branch[len("dispatch/"):] if branch.startswith("dispatch/") else ""):
         if parent and parent != did:
             record["children_of"].add(parent)

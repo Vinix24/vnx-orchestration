@@ -285,7 +285,7 @@ def test_the_ci_record_and_report_are_the_pre_move_ones_plus_kind(store, monkeyp
     })
 
     on_disk = json.loads((store["results_dir"] / f"pr-{PR}-ci_gate.json").read_text())
-    comparable = {k: v for k, v in on_disk.items() if k not in CI_IGNORED | {NEW_KIND_FIELD}}
+    comparable = {k: v for k, v in on_disk.items() if k not in CI_IGNORED | {NEW_KIND_FIELD, "request_provider"}}
     comparable["report_path"] = "<reports>/ci_gate-pr-4242.md"
     assert comparable == golden_record
     assert CI_PRESENT <= set(on_disk)

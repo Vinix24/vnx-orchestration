@@ -30,6 +30,7 @@ import codex_wrapper  # noqa: E402
 import deliberation_panel  # noqa: E402
 import gate_runner  # noqa: E402
 import plan_gate_panel as pgp  # noqa: E402
+from append_receipt_internals import lifecycle  # noqa: E402
 from failure_classification import find_codex_model_refusal  # noqa: E402
 from gate_recorder import EXECUTION_FAILURE_REASONS, QUOTA_REFUSAL_REASON  # noqa: E402
 from gate_request_handler import GateRequestHandlerMixin  # noqa: E402
@@ -269,6 +270,21 @@ def test_gate_run_books_an_invalid_effort_and_launches_nothing(runner, tmp_regis
     assert requests and all(r["status"] != "executing" for r in requests)
 
 
+@pytest.fixture(autouse=True)
+def _reset_gate_probe(monkeypatch):
+    """A faked ``Popen`` fails the ``writer_sha`` probe; do not leave that verdict to later tests."""
+    monkeypatch.setattr(lifecycle, "_gate_probe_failed", False)
+
+
+def _reviewer_call(popen):
+    """The launch of the reviewer itself; a result line may ask git for ``writer_sha`` after it."""
+    launches = [c for c in popen.call_args_list
+                if Path(c.args[0][0]).name == "codex" and c.args[0][1:2] == ["exec"]]
+    assert len(launches) == 1, (
+        f"expected exactly one reviewer launch, got {len(launches)} in {[c.args[0] for c in popen.call_args_list]}")
+    return launches[0]
+
+
 def _run_codex_to_a_verdict(runner, tmp_path, payload, stream=CODEX_VERDICT_STREAM):
     proc = MagicMock()
     proc.stdout.fileno.return_value = 10
@@ -289,7 +305,7 @@ def _run_codex_to_a_verdict(runner, tmp_path, payload, stream=CODEX_VERDICT_STRE
          patch("gate_runner.os.read", side_effect=fake_read), \
          patch("gate_runner.os.getpgid", return_value=4242):
         result = runner.run(gate="codex_gate", request_payload=payload, pr_number=7)
-    return result, popen.call_args[0][0]
+    return result, _reviewer_call(popen).args[0]
 
 
 @pytest.mark.parametrize("risk, effort", [("high", "high"), ("low", "medium")])
