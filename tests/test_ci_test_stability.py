@@ -130,12 +130,17 @@ def test_lists_taken_off_quarantine_included_and_still_excluded_left_out(tmp_pat
     assert selection["left_out"] == {"tests/test_still.py": "still on test_exclusions.txt"}
 
 
-@pytest.mark.parametrize("text,extra", [
-    ("import time\n\ndef test_slow():\n    time.sleep(30)\n", ["--budget-seconds", "2"]),
-    ("import os\n\ndef test_vanishes():\n    os._exit(0)\n", []),
-])
-def test_a_cut_off_or_unreadable_run_is_never_stable(tmp_path, text, extra):
-    root, base, head = tree(tmp_path, {"tests/test_gone.py": text})
+# The controller ends before the record is written, with and without xdist (a crashed worker is a failed test).
+VANISH = ("import os\n\ndef pytest_sessionfinish(session):\n"
+          "    if not hasattr(session.config, 'workerinput'):\n        os._exit(0)\n")
+
+
+@pytest.mark.parametrize("changed,extra", [
+    ({"tests/test_gone.py": "import time\n\ndef test_slow():\n    time.sleep(30)\n"}, ["--budget-seconds", "2"]),
+    ({"tests/test_gone.py": PASSES, "tests/conftest.py": VANISH}, []),
+], ids=["cut off", "no record"])
+def test_a_cut_off_or_unreadable_run_is_never_stable(tmp_path, changed, extra):
+    root, base, head = tree(tmp_path, changed)
     report, _ = run(tmp_path, root, base, head, *extra)
     assert report["verdict"] == "not_measured"
 
