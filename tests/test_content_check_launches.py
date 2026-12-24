@@ -1,4 +1,4 @@
-"""AO-1b (ADR-117): every start of an outside provider is behind the envelope's content check, or listed with a reason.
+"""AO-1b (ADR-117): every start of an outside provider is behind a content check, or listed with a reason.
 
 A start is a launch function of ``provider_switch``, a codex start that its ``EXEMPT`` names, or a wrapper of one in
 ``FOLLOWED``. The callers come from the source: a name, an attribute, a ``getattr`` or a renamed import, and the file
@@ -16,10 +16,21 @@ ENVELOPE = LIB + "dispatch_envelope.py:"
 # A caller in these files only passes the prompt on, so it is a start itself and its own callers count.
 FOLLOWED = (LIB + "provider_spawns/", LIB + "envelope_adapters_")
 TABLES = (ENVELOPE + "LaneRouter", LIB + "adapters/__init__.py:resolve_adapter")  # these hand out a start by name
-BEHIND = {  # caller: the call that holds the check, which must stand before the start
-    ENVELOPE + "run_envelope": "_refuse_content", ENVELOPE + "run_envelope_plan": "_isolated_worktree",
-    ENVELOPE + "run_envelope_headless_plan": "_worktree_with_inputs"}
-PART_2, LATER = "open until AO-1b part 2: ", "open, and not in the ADR's list for part 2: "
+DISPATCH = LIB + "provider_dispatch.py:"
+BEHIND = {  # caller: (the call that holds the check, the start it must stand before), in the caller or in the function named third
+    ENVELOPE + "run_envelope": ("_refuse_content", "run"), ENVELOPE + "run_envelope_plan": ("_isolated_worktree", "run"),
+    ENVELOPE + "run_envelope_headless_plan": ("_worktree_with_inputs", "run"),
+    **{DISPATCH + f"_dispatch_{lane}": ("_enrich_instruction", f"spawn_{lane}")
+       for lane in ("codex", "deepseek_harness", "gemini", "glm_harness", "kimi", "litellm")},
+    DISPATCH + "_dispatch_claude_benchmark": ("_enrich_instruction", "spawn_claude"),
+    LIB + "plan_gate_panel.py:_run_claude_headless_seat": ("_content_checked_checkout", "run"),
+    "scripts/gate_runner.py:GateRunner._run_in_review_scratch": ("require", "Popen", "_run_with_stall_detection")}
+LEADS_TO = {  # a call of BEHIND: the file it stands in and the check it makes
+    "_isolated_worktree": (ENVELOPE, "_refuse_content"), "_worktree_with_inputs": (ENVELOPE, "_isolated_worktree"),
+    "_refuse_content": (ENVELOPE, "work_refusal"), "_enrich_instruction": (DISPATCH, "_content_checked"),
+    "_content_checked": (DISPATCH, "require"), "_content_checked_checkout": (LIB + "plan_gate_panel.py:", "require"),
+    "require": (LIB + "review_content_check.py:", "review_refusal"), "review_refusal": (LIB + "review_content_check.py:", "work_refusal")}
+LATER = "open, and not in the ADR's list for part 2: "
 LOCAL = "a model on this machine: "
 KNOWN = """_litellm_agentic_runner:main _litellm_runner:main claude_spawn:spawn_claude codex_adapter:stream_events
 codex_spawn:_launch_codex_proc codex_wrapper:codex_exec deep_analyzer:_try_deepseek_harness deep_analyzer:_try_ollama
@@ -32,14 +43,9 @@ llm_benchmark:_ollama_stream llm_decision_router:_call_ollama_adapter ollama_ada
 ollama_provider:classify scorer:_judge_kimi spawn:_run_ollama_fallback spawn:spawn_local_gemma""".split()
 LISTED = {
     ENVELOPE + "<module>": "the lane table; only LaneRouter reads it, and that is counted as a start",
-    LIB + "provider_dispatch.py:_dispatch_claude_benchmark": PART_2 + "provider_dispatch, a redirected Claude",
-    **{LIB + f"provider_dispatch.py:_dispatch_{name}": PART_2 + "provider_dispatch judges its own final text"
-       for name in ("codex", "deepseek_harness", "gemini", "glm_harness", "kimi", "litellm")},
     LIB + "provider_dispatch.py:_dispatch_local_gemma": LOCAL + "gemma",
-    LIB + "claude_gate_lane.py:run_claude_seat": PART_2 + "the Claude review seat, when it is redirected",
-    LIB + "plan_gate_panel.py:_run_claude_headless_seat": PART_2 + "the plan gate starts the envelope's adapter itself",
-    "scripts/gate_runner.py:GateRunner._run_in_review_scratch": PART_2 + "the review seats of the gate runner",
-    "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._run_lanes": PART_2 + "the nightly analysis",
+    LIB + "claude_gate_lane.py:run_claude_seat": "it scrubs every ANTHROPIC_* variable, so nothing can redirect it: proved below",
+    "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._run_lanes": "open: only its own stricter rule holds, not yet the operator's rules",
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._ollama_lane": LOCAL + "the nightly analysis on ollama",
     LIB + "subprocess_dispatch_internals/delivery.py:deliver_via_subprocess": LATER + "the legacy T1-T3 route, a redirected Claude",
     LIB + "headless_dispatch_daemon.py:_deliver": LATER + "the headless daemon starts an adapter outside the door",
@@ -171,13 +177,37 @@ def test_an_invented_module_that_starts_a_provider_is_found(tmp_path):
     assert sum("without an answer" in line for line in problems(set(), found)) == 4
 
 
-def test_the_check_stands_before_the_start_in_the_envelope():
-    tree = ast.parse((REPO_ROOT / ENVELOPE[:-1]).read_text(encoding="utf-8"))
-    calls = {node.name: [(call.lineno, getattr(call.func, "id", getattr(call.func, "attr", ""))) for call in ast.walk(node)
-                         if isinstance(call, ast.Call)] for node in tree.body if isinstance(node, ast.FunctionDef)}
-    for caller, check in BEHIND.items():
-        mine = calls[caller.split(":")[1]]
-        assert min(line for line, name in mine if name == check) < min(line for line, name in mine if name == "run"), caller
-    assert "_isolated_worktree" in dict(map(reversed, calls["_worktree_with_inputs"]))
-    lines = dict(map(reversed, calls["_isolated_worktree"]))
-    assert lines["_refuse_content"] < lines["create_dispatch_worktree"] and "work_refusal" in dict(map(reversed, calls["_refuse_content"]))
+def _calls(key):
+    """``{function: [(line, called name)]}`` of the file in ``key``, methods too."""
+    tree = ast.parse((REPO_ROOT / key.split(":")[0]).read_text(encoding="utf-8"))
+    return {node.name: [(call.lineno, getattr(call.func, "id", getattr(call.func, "attr", ""))) for call in ast.walk(node)
+                        if isinstance(call, ast.Call)] for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+
+def test_the_check_stands_before_every_start():
+    for caller, (check, start, *holder) in BEHIND.items():
+        calls, name = _calls(caller), caller.split(":")[1].rsplit(".", 1)[-1]
+        assert not holder or holder[0] in dict(map(reversed, calls[name])), caller
+        mine = calls[(holder or [name])[0]]
+        assert min(line for line, called in mine if called == check) < min(line for line, called in mine if called == start), caller
+        while check != "work_refusal":
+            key, check, inside = *LEADS_TO[check], check
+            assert check in dict(map(reversed, _calls(key)[inside])), (caller, inside)
+    lines = dict(map(reversed, _calls(ENVELOPE)["_isolated_worktree"]))
+    assert lines["_refuse_content"] < lines["create_dispatch_worktree"]
+    tree = ast.parse((REPO_ROOT / DISPATCH[:-1]).read_text(encoding="utf-8"))
+    enrich = next(n for n in tree.body if getattr(n, "name", "") == "_enrich_instruction")
+    ends = [n.value for n in ast.walk(enrich) if isinstance(n, ast.Return)]
+    assert ends and all(isinstance(end, ast.Call) and end.func.id == "_content_checked" for end in ends)  # no way out without the check
+
+
+def test_the_claude_review_seat_cannot_be_redirected(monkeypatch, tmp_path):
+    import claude_gate_lane as lane
+    from provider_spawns.claude_spawn import _BASE_URL_ENV, _received_env_value
+    monkeypatch.setenv(_BASE_URL_ENV, "https://api.deepseek.com/anthropic")
+    overlay = {**lane.seat_env_overlay("d-1", tmp_path), _BASE_URL_ENV: "https://api.deepseek.com/anthropic"}
+    assert _received_env_value(_BASE_URL_ENV, overlay, frozenset())  # without the scrub it would arrive
+    assert _received_env_value(_BASE_URL_ENV, overlay, lane.SUBSCRIPTION_SCRUB_KEYS) is None
+    tree = ast.parse(Path(lane.__file__).read_text(encoding="utf-8"))
+    [start] = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "spawn_claude"]
+    assert {k.arg: getattr(k.value, "id", None) for k in start.keywords}["scrub_env_keys"] == "SUBSCRIPTION_SCRUB_KEYS"

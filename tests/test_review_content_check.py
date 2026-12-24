@@ -26,10 +26,14 @@ def world(tmp_path, monkeypatch):
         (base / name).mkdir(parents=True)
     (base / "link").symlink_to(base / "Clïent/a")
     (base / "written").symlink_to(base / "real")
+    (base / "Clïent/way-out").symlink_to(base / "out")
+    (base / "loose").mkdir(), (base / "marked").mkdir()
+    (base / "marked/.vnx-project-id").write_text("Client-A\n")
     for name, text in (("out/.vnx-project-id", "tool\n"), ("data/.vnx-project-id", "tool\n"), ("token", CANARY)):
         (base / name).write_text(text)
     for key, value in {"HOME": base, "VNX_PROJECT_ROOT": base / "out", "VNX_DATA_DIR": base / "data", "VNX_STATE_DIR": base / "data/state",
-                       "DEEPSEEK_API_KEY": "x", "OPENROUTER_API_KEY": "x", "VNX_LITELLM_MODEL": "deepseek/x"}.items():
+                       "DEEPSEEK_API_KEY": "x", "OPENROUTER_API_KEY": "x", "VNX_LITELLM_MODEL": "deepseek/x",
+                       "VNX_GLOBAL_CONFIG_FILE": base / "global.json", "VNX_CONTENT_CLASS_OWN": "observe"}.items():
         monkeypatch.setenv(key, str(value))
     pin_boundary(monkeypatch, base / "boundary.json")
     monkeypatch.setattr(content_class, "_unconfigured_notice_given", False)
@@ -45,19 +49,22 @@ def ask(world, provider="codex", project="tool", root="out", text="clean", **kin
     ("tool", "out", "see ~/CLÏENT/x", "plan", "text_path"), ("tool", "out", CANARY, "diff", "canary"), ("tool", "out", None, "diff", "check_failed"),
     ("client-a", "out", "", "diff", "client_project_id"), ("Client-A", "out", "", "diff", "client_project_id"), ("tool", "gone", "", "diff", "check_failed"),
     ("tool", "Clïent/a", "", "diff", "client_root"), ("tool", "link", "", "diff", "client_root"), ("tool", "real/b", "", "diff", "client_root"),
-    ("tool", "written/b", "", "diff", "client_root"), ("client-a", "Personal/p", "", "diff", "personal_root")])
+    ("tool", "written/b", "", "diff", "client_root"), ("tool", "Clïent/way-out", "", "diff", "client_root"), (None, "real", "", "diff", "client_root"),
+    (None, "loose", "", "diff", "check_failed"), (None, "marked", "", "diff", "client_project_id"), ("client-a", "Personal/p", "", "diff", "personal_root")])
 def test_every_family_and_project_and_text(world, project, root, text, kind, source):
     assert {*provider_switch.SWITCHABLE_FAMILIES, *provider_switch.NON_SWITCHABLE_CLASSES} <= set(IDENTIFIERS.values())
     for provider, family in IDENTIFIERS.items():
         answer = ask(world, provider, project, root, text, kind=kind)
-        if family in ("claude", "local") or source is None or (family, project, root) == ("deepseek", "client-a", "out"):
+        if family in ("claude", "local", "tooling") or (family, project, root) == ("deepseek", "client-a", "out"):
             assert answer is None, provider
+        elif source is None:  # an own project runs under ``observe``; a provider nobody knows does not
+            assert (answer is None) is (family not in ("unresolved", "unknown")), provider
         else:
             assert answer.startswith(f"{REASON}: class=") and f"source={source}" in answer, provider
 
 def test_spelling_the_exception_and_the_own_source_of_this_repository(world):
     ds = {"provider": "deepseek-harness", "project": "client-a"}
-    assert ask(world, **ds, root="Clïent/a") is None and "client_root" in ask(world, "kimi", "client-c", "Clïent/a")
+    assert ask(world, **ds) is None and "client_root" in ask(world, **ds, root="Clïent/a") and "client_root" in ask(world, "kimi", "client-c", "Clïent/a")
     assert "canary" in ask(world, **ds, text=CANARY) and "text_path" in ask(world, **ds, text="~/Clïent/b/x")
     (world / "Clïent/a/.vnx-project-id").write_text("client-b\n")
     assert "client_root" in ask(world, **ds, root="Clïent/a")
@@ -95,9 +102,9 @@ def starts(world, monkeypatch):
         monkeypatch.setattr(module, name, call)
     return started
 
-def gate(world, name, text):
+def gate(world, name, text, root="out"):
     payload = {"gate": name, "branch": "feat/x", "pr_number": 7, "commit_sha": "e" * 40, "prompt": text}
-    runner = gate_runner.GateRunner(world / "data/state", world / "data/unified_reports", project_root=world / "out")
+    runner = gate_runner.GateRunner(world / "data/state", world / "data/unified_reports", project_root=world / root)
     return runner.run(gate=name, request_payload=payload, pr_number=7), world / f"data/state/review_gates/results/pr-7-{name}.json"
 
 def dispatch(provider, text, role="backend-developer"):
@@ -105,6 +112,21 @@ def dispatch(provider, text, role="backend-developer"):
 
 def panel(world, text):
     return plan_gate_panel.run_panel(doc_text=text, track_id="t", panel=[{"label": "s", "provider": "codex", "model_arg": "m"}], data_dir=str(world / "data"))
+
+@pytest.mark.parametrize("root, marker, codex, deepseek", [  # refused by codex_gate, and by the deepseek gate, child and panel seat
+    ("out", None, False, False), ("link", None, True, True), ("real/b", None, True, True), ("CLÏENT/A", None, True, True),
+    ("Clïent/way-out", None, True, False),  # a child gets the root already resolved: only the gate sees how it was written
+    ("loose", "client-a", True, False), ("loose", "Client-A", True, True), ("Clïent/a", "client-a", True, True)])
+def test_every_route_judges_the_root_and_the_marker(world, starts, monkeypatch, root, marker, codex, deepseek):
+    if marker: (world / root / ".vnx-project-id").write_text(marker)
+    monkeypatch.setattr("review_content_check.resolve_paths", lambda: {"PROJECT_ROOT": str((world / root).resolve())})
+    assert (gate(world, "codex_gate", "clean", root)[0]["reason"] == REASON) is codex and len(starts) == (not codex)
+    assert (dispatch("deepseek-harness", "clean", "review-gate") == 4) is deepseek
+    assert ("REJECT [content_class_provider]" in panel(world, "clean")["panelists"][0]["error"]) is (codex and root != "Clïent/way-out")
+
+def test_the_second_macos_spelling_is_the_same_folder(world, monkeypatch):
+    monkeypatch.setattr(content_class, "_MACOS", True)
+    assert "source=client_root" in ask(world, root=f"/System/Volumes/Data{world}/Clïent/a", kind="diff")
 
 @pytest.mark.parametrize("cause", ["", *BROKEN])
 def test_a_refused_seat_starts_nothing_and_gives_no_verdict(world, starts, capsys, cause):
@@ -139,3 +161,53 @@ def test_no_boundary_file_allows_with_one_message(world, starts, capsys):
     (world / "boundary.json").unlink()
     gate(world, "codex_gate", CANARY), dispatch("kimi", CANARY), panel(world, CANARY)
     assert len(starts) >= 3 and capsys.readouterr().err.count("content boundary is not configured") == 1
+
+RULE = {"provider_work_rules": [{"provider": "codex", "classes": ["own"], "decision": "B-20261222-0a1b2c3d"}]}
+
+@pytest.mark.parametrize("setting, status, warnings", [("observe", 1, 2), ("refuse", 4, 0), ("unreadable", 4, 0)])
+def test_the_rule_and_the_setting_hold_for_a_review(world, starts, monkeypatch, caplog, setting, status, warnings):
+    bound(world, **RULE)
+    monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", setting)
+    gate(world, "codex_gate", "own work")
+    assert len(starts) == 1 and "content_class_observed" not in caplog.text
+    assert dispatch("deepseek-harness", "own work", "review-gate") == status and len(starts) == 1 + (status == 1)
+    assert caplog.text.count("content_class_observed: ") == warnings  # on the raw and on the enriched text
+
+@pytest.mark.parametrize("name", ["codex", "deepseek-harness", "litellm:deepseek"])
+def test_an_own_review_runs_without_rules(world, starts, caplog, name):
+    assert ask(world, name, text="own work", kind="diff") is None and caplog.text.count("content_class_observed: ") == 1
+    gate(world, "codex_gate", "own work") if name == "codex" else dispatch(name, "own work", "review-gate")
+    assert len(starts) == 1
+
+@pytest.mark.parametrize("raises", [(content_class, "work_refusal"), (content_class, "classify_path")])
+def test_a_check_that_raises_refuses_in_every_route(world, starts, monkeypatch, raises):
+    monkeypatch.setattr(*raises, lambda *a, **k: 1 / 0)
+    result, _ = gate(world, "codex_gate", "clean")
+    assert (result["reason"], dispatch("kimi", "clean")) == (REASON, 4)
+    assert "check_failed:ZeroDivisionError" in panel(world, "clean")["panelists"][0]["error"] and starts == []
+
+@pytest.mark.parametrize("url, root, text, begins", [("https://api.deepseek.com/anthropic", "Clïent/a", "", False), (None, "Clïent/a", CANARY, True),
+    ("https://api.deepseek.com/anthropic", "out", "~/Personal/x", False), ("https://proxy.example", "out", "", False), ("https://api.deepseek.com/anthropic", "out", "", True)])
+def test_a_redirected_claude_seat_is_judged_by_its_host(world, monkeypatch, url, root, text, begins):
+    from provider_spawns import claude_spawn
+    started = []
+    monkeypatch.setattr(claude_spawn, "spawn_claude", lambda **k: started.append(k) or 1 / 0)
+    monkeypatch.setattr(provider_dispatch, "_prepare_provider_workdir", lambda args: (None, world))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", url) if url else monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    for key, value in {"VNX_PROJECT_ROOT": world / root, "PROJECT_ROOT": world / root, "VNX_BENCH_SEED_MATERIALIZE": "1"}.items():
+        monkeypatch.setenv(key, str(value))
+    lane = plan_gate_panel._make_default_dispatcher(str(world / "data"), 9)
+    with pytest.raises(Exception) as said:  # the plan stands in a file that the prompt only names
+        lane("claude", "opus", f"the plan {text}", "seat-1")
+    assert ("REJECT [content_class_provider]" in str(said.value)) is not begins and len(started) == begins
+    args = provider_dispatch._build_parser().parse_args(["--provider", "claude", "--terminal-id", "T1", "--dispatch-id", "d-1", "--instruction", f"x {text}"])
+    with pytest.raises(ZeroDivisionError if begins else provider_switch.ProviderDisabledError):
+        provider_dispatch._dispatch_claude_benchmark(args)
+    assert len(started) == 2 * begins
+
+def test_a_plan_file_that_cannot_be_read_refuses_a_redirected_seat(world, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+    (world / "real/plan.md").write_bytes(b"\xff\xfe")
+    for scratch in (world / "real", world / "gone"):
+        with pytest.raises(RuntimeError, match=r"REJECT \[content_class_provider\].*check_failed:TypeError"):
+            plan_gate_panel._content_checked_checkout("opus", "x", world / "data", scratch)
