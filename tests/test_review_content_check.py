@@ -204,3 +204,10 @@ def test_a_redirected_claude_seat_is_judged_by_its_host(world, monkeypatch, url,
     with pytest.raises(ZeroDivisionError if begins else provider_switch.ProviderDisabledError):
         provider_dispatch._dispatch_claude_benchmark(args)
     assert len(started) == 2 * begins
+
+def test_a_plan_file_that_cannot_be_read_refuses_a_redirected_seat(world, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
+    (world / "real/plan.md").write_bytes(b"\xff\xfe")
+    for scratch in (world / "real", world / "gone"):
+        with pytest.raises(RuntimeError, match=r"REJECT \[content_class_provider\].*check_failed:TypeError"):
+            plan_gate_panel._content_checked_checkout("opus", "x", world / "data", scratch)
