@@ -3,6 +3,7 @@
 
 A run builds the confined probe, holds the child until ``started`` is on record and writes the
 verdict. ``budget_seam`` reserves before the spawn and settles after it. ``--status`` only reads.
+``rehearse_seat_probe.py`` rehearses a run for free; run it first.
 """
 from __future__ import annotations
 
