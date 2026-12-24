@@ -1107,11 +1107,11 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
     },
     "phantom_guard": {
         "status": "LIVE",
-        "description": "Receipt deduplication and replay protection.",
+        "description": "Rejects a worker receipt that claims success while the worktree diff shows no work.",
     },
     "tmux-operational-scar": {
         "status": "LIVE",
-        "description": "Terminal/session lifecycle, session handover, F1.1 safe linkage.",
+        "description": "The tmux that is left after the build lane was removed: `vnx start`/`vnx stop`, T0 rotation windows and the morning-round wake-up.",
     },
     "zero-llm-injection": {
         "status": "LIVE",

@@ -11,8 +11,8 @@ Each registry row carries a `doc` path under `docs/modules/`, or `geschrapt`, `g
 |-----------|------|------|--------|--------|-----|
 | provider-routing | Model/provider selection, constraint solving, fallback order. | — | LIVE | works — dispatch outcomes routed correctly | [docs/modules/provider-routing.md](../modules/provider-routing.md) |
 | git-grounded-reconcile | Per-project canonical stores, git-provenance linking, no shared-state fork. | — | LIVE | works — `vnx fabric-audit` passes | [docs/modules/git-grounded-reconcile.md](../modules/git-grounded-reconcile.md) |
-| phantom_guard | Receipt deduplication and replay protection. | — | LIVE | works — zero duplicate dispatches in test suite | [docs/modules/phantom_guard.md](../modules/phantom_guard.md) |
-| tmux-operational-scar | Terminal/session lifecycle, session handover, F1.1 safe linkage. | — | LIVE | works — `vnx doctor` tmux checks pass | [docs/modules/tmux-operational-scar.md](../modules/tmux-operational-scar.md) |
+| phantom_guard | Rejects a worker receipt that claims success while the worktree diff shows no work. | — | LIVE | works — `tests/test_phantom_guard.py`: a completion claim with an empty diff is rejected | [docs/modules/phantom_guard.md](../modules/phantom_guard.md) |
+| tmux-operational-scar | The tmux that is left after the build lane was removed: `vnx start`/`vnx stop`, T0 rotation windows and the morning-round wake-up. | — | LIVE | works — `vnx doctor` tmux checks pass | [docs/modules/tmux-operational-scar.md](../modules/tmux-operational-scar.md) |
 | zero-llm-injection | No prompt injection via environment or receipts; strict input boundaries. | — | LIVE | works — red-team tests pass | [docs/modules/zero-llm-injection.md](../modules/zero-llm-injection.md) |
 | dispatch-plan | Single-entry dispatch door, dispatch-plan reconciliation. | — | LIVE | works — dispatch tests pass | [docs/modules/dispatch-plan.md](../modules/dispatch-plan.md) |
 | test-suite | Pytest + integration coverage for kernel and cockpit. | — | LIVE | works — CI green | geen-module |
