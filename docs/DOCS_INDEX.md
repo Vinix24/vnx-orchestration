@@ -16,6 +16,7 @@
 | Operations | `docs/operations/README.md` | Entry point for monitoring and runtime operations |
 | Migration Guide | `docs/MIGRATION_GUIDE.md` | Upgrading between versions; includes the runtime DB migration runbook (§6, operator-gated) |
 | Exit Codes | `docs/EXIT_CODES.md` | Process exit code reference, including the open-item → track bridge codes (3–6) |
+| Waiting for CI | `docs/governance/decisions/ADR-120-shared-ci-snapshot.md` | `vnx ci wait` and `vnx ci status`: one shared snapshot of the CI runs; the exit codes are in `docs/EXIT_CODES.md` |
 | Changelog | `CHANGELOG.md` | Release notes. A PR never edits it: it adds a fragment under `changelog.d/` and the release PR folds the fragments in |
 | Changelog Fragments | `changelog.d/README.md` | The fragment format, the check that enforces it, and the release step that assembles `CHANGELOG.md` |
 | Context-Rotation Plugin | `packages/claude-code-toolkit/context-rotation/README.md` | Claude Code plugin that hands a long session over to a fresh one before it degrades. The source has been in this repository since `v1.7.2`; the README installs the released plugin from the public toolkit repository |

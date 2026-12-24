@@ -69,6 +69,20 @@ store is already changed or the artifact is already sealed.
 was not written, `5` the ledger is unreadable or `status` found an error, `6` `disabled` or `sweep_stale`, `69` the module
 of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAGES.md`; the contract is ADR-115.
 
+### Waiting for CI (`vnx ci`, `scripts/ci_cli.py`)
+
+`vnx ci wait` ends with one line on stdout; the first word on stderr is a fixed code. The contract is ADR-120.
+
+| Code | Meaning |
+|------|---------|
+| `0` | The newest run on exactly this head ended with `success` |
+| `2` | Wrong arguments; a short head is refused |
+| `3` | It ended in another way; the line names the conclusion and the run |
+| `6` | `other_head`, `closed`, `merged`, or `not_found` (no such pull request in a repository that could be read) |
+| `7` | Not known within the timeout: `running`, `no_run`, `incomplete`, `rate_limited`, `refresh_busy`, `unreadable` or `failed` |
+
+`vnx ci status` gives `0` when it shows a reading and `7` when there is none or the last refresh failed.
+
 ## Notes
 
 - Scripts should default to JSON output for machine parsing.

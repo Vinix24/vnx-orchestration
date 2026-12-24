@@ -26,7 +26,7 @@ FIELDS = "schema ts invocation_id project_id vorm actor_class exit_code duration
 #: bin/vnx main() case labels + vnx_cli/main.py subparsers + the subcommands of `vnx msg` (pinned by tests); any other word is a placeholder.
 KNOWN_SUBCOMMANDS = tuple("""
 ack activate add analyze-sessions approve attest backfill backfill-reason batch bootstrap-hooks bootstrap-skills
-bootstrap-terminals check cleanup close closeout config context-manifest cost-report costs daily-metrics decide-rule decide-steering
+bootstrap-terminals check ci cleanup close closeout config context-manifest cost-report costs daily-metrics decide-rule decide-steering
 deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor done dream drift fabric-audit finish-worktree fireable gate
 gate-check gate-profile gate-reanchor grounding-shadow guard handoff help history horizon impact inbox init init-db
 insights install install-check install-git-hooks install-scheduler install-shell-helper install-validate
@@ -38,7 +38,7 @@ register release remove-dependency reopen replay report resolve-finding restart 
 rework-attribution roadmap role run seed send set set-autonomous-promotion set-goal set-horizon set-lane-hint
 set-plan-scope setup show sign skill-refine skill-review skills slot smoke snapshot staging-list start status steering
 stop subsystems suggest sweep sync tagger-ab track uninstall-git-hooks uninstall-scheduler undepend unlink-pr unmark-delivery unpark
-unregister update update-main verify verify-pr version withdraw worktree-refresh worktree-release worktree-start worktree-status
+unregister update update-main verify verify-pr version wait withdraw worktree-refresh worktree-release worktree-start worktree-status
 worktree-stop write""".split())
 _KNOWN = frozenset(KNOWN_SUBCOMMANDS)
 _PLACEHOLDERS = frozenset("<dlv> <dispatch> <pr> <sha> <n> <tmp> <scratchpad> <vnx-data>".split())
