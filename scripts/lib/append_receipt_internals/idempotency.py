@@ -158,8 +158,35 @@ def _structured_config_logs():
             logger.removeFilter(emit)
 
 
+# The refusals that hold for every line of the ledger, with the state each one names.
+TAIL_REFUSALS = {"receipt_tail_ambiguous": "ambiguous", "receipt_tail_unreadable": "unreadable",
+                 "receipt_tail_sealed": "sealed"}
+
+
 def _last_hash_under_lock(receipt_path: Path) -> Optional[str]:
-    """The ``prev_hash`` this append stamps, or None when it stays unchained (ADR-083).
+    """The ``prev_hash`` this append stamps, or None when it stays unchained (ADR-083)."""
+    return _tail_and_link_under_lock(receipt_path)[1]
+
+
+def mirror_link_under_lock(receipt_path: Path) -> Optional[str]:
+    """:func:`_last_hash_under_lock` for the central mirror, which also refuses a broken seal (ADR-119).
+
+    An unchained tail behind an epoch marker raises ``receipt_tail_sealed``. Before a line that
+    chains a torn tail is closed. MUST be called while holding the append lock.
+    """
+    from ndjson_hash_chain import TAIL_UNCHAINED, carries_epoch_marker
+
+    state, prev_hash = _tail_and_link_under_lock(receipt_path)
+    if state == TAIL_UNCHAINED and carries_epoch_marker(receipt_path):
+        raise AppendReceiptError("receipt_tail_sealed", EXIT_IO_ERROR,
+                                 f"refusing to mirror into {receipt_path}: sealed, but its tail is unchained")
+    if prev_hash is not None:
+        _close_a_torn_tail(receipt_path)
+    return prev_hash
+
+
+def _tail_and_link_under_lock(receipt_path: Path) -> tuple[str, Optional[str]]:
+    """``(tail state, prev_hash to stamp or None)`` of a ledger.
 
     The ledger's tail decides (``ndjson_hash_chain.read_ledger_tail``), then the variable.
     Links to the last parseable entry, past debris; ``GENESIS_HASH`` only for ``empty``.
@@ -184,9 +211,7 @@ def _last_hash_under_lock(receipt_path: Path) -> Optional[str]:
             "before any parseable entry, so whether it chains is undecidable (ADR-083)")
     with _structured_config_logs():
         chains = append_chains(state, state_dir=receipt_path.parent)
-    if not chains:
-        return None
-    return entry_hash or GENESIS_HASH
+    return state, (entry_hash or GENESIS_HASH) if chains else None
 
 
 def _fsync_receipt_append(fh: Any, *, context: str) -> None:

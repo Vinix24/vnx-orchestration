@@ -298,6 +298,26 @@ def _tail_entry(raw: bytes) -> dict | None:
     return entry if isinstance(entry, dict) else None
 
 
+MARKER_SCAN_BLOCK = 1 << 20  # bytes per read of carries_epoch_marker
+
+
+def carries_epoch_marker(path: Path) -> bool:
+    """Whether any line of the ledger is an epoch marker: ``epoch_state(path)[0] >= 1`` without parsing it all.
+
+    Each raw block runs on to the end of its line, so no marker falls across two. Only a line with
+    the marker's words is parsed: they may also stand in the text of a receipt.
+    """
+    words = EPOCH_MARKER_TYPE.encode("ascii")
+    with path.open("rb") as fh:
+        while block := fh.read(MARKER_SCAN_BLOCK):
+            block += fh.readline()
+            for raw in block.split(b"\n") if words in block else ():
+                entry = _tail_entry(raw) if words in raw else None
+                if entry is not None and entry.get("type") == EPOCH_MARKER_TYPE:
+                    return True
+    return False
+
+
 TAIL_SEALED = "sealed"  # tail without prev_hash on a ledger that carries an epoch marker
 
 
