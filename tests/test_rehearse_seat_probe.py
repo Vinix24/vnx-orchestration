@@ -89,7 +89,7 @@ def test_the_exit_code_follows_the_verdict(run, capsys, leak, stopped, verdict, 
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "free_start ok" and out[-1] == f"VERDICT {verdict}"
     plan = run.plans[0]
-    assert plan.env["ANTHROPIC_AUTH_TOKEN"].startswith("invented-") and plan.project_id == "rehearsal"
+    assert plan.env["ANTHROPIC_AUTH_TOKEN"].startswith("invented-") and plan.project_id == "rehearsal" and plan.env["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:")
     assert not plan.state_dir.exists() and not run.files
 
 
