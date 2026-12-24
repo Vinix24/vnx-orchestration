@@ -145,6 +145,8 @@ Governed-path receipts (written by `emit_dispatch_receipt`) always carry `events
 
 `vnx config set VNX_HASH_CHAIN_REQUIRED 1 --approval-id <approval-id> --reason "<why>"` enables an experimental hash-chain on receipt appends for the current project; add `--global` for the global value. Seal an existing unchained ledger before enabling it (ADR-029). **As of ADR-035 §7.1, both write paths honor the flag identically** — the shared append primitive (`_write_receipt_under_lock`) is the one place that checks it and stamps `prev_hash`, under the one lock file both Path 1 and Path 2 now share. This closes what was previously documented as a gap ("Path 1 does NOT chain, full per-path enforcement DEFERRED to 1.0.1") — that deferral is done, not by teaching Path 1 its own chain-awareness in isolation, but by removing the second independent writer entirely. Default is still OFF. See ADR-023.
 
+**The central mirror** copies a receipt from another store, such as a worktree's, to the central ledger of its project (`payload.py` → `dual_writer.append_record_locked`). It drops the source's `prev_hash` and lets the central tail decide, like any append (ADR-119 decision 12). An ambiguous or unreadable tail, or an unchained tail behind an epoch marker (`sealed`), refuses the line: it waits in `pending_mirrors.ndjson` beside the source ledger, and the warning `central_receipt_mirror_pending` names the ledger and its state under `refused`. A receipt with `project_id: unknown` is not mirrored.
+
 ## Downstream consumers
 
 Once receipts are on disk, deterministic tooling reads the ledger:

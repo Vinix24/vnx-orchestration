@@ -27,6 +27,7 @@ from .common import (
 )
 from .idempotency import (
     _compute_idempotency_key,
+    TAIL_REFUSALS,
     _cache_file_for,
     _lock_file_for,
     _resolve_receipts_file,
@@ -179,7 +180,7 @@ def _pending_mirror_queue_for(receipt_path: Path) -> Path:
 
 def _resolve_central_receipts_path(receipt: Dict[str, Any], primary_path: Path) -> Optional[Path]:
     project_id = str(receipt.get("project_id") or "").strip()
-    if not project_id:
+    if not project_id or project_id.casefold() == "unknown":  # names no project: never a store
         return None
     central_base = resolve_central_data_dir(project_id)
     central_state = central_base / "state"
@@ -187,15 +188,6 @@ def _resolve_central_receipts_path(receipt: Dict[str, Any], primary_path: Path) 
     if central_receipts.resolve() == primary_path.resolve():
         return None
     return central_receipts
-
-
-def _append_receipt_line_locked(receipts_path: Path, receipt: Dict[str, Any]) -> None:
-    receipts_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = receipts_path.parent / "append_receipt.lock"
-    with lock_path.open("a+", encoding="utf-8") as lock_fh:
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
-        with receipts_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(receipt, separators=(",", ":"), sort_keys=False) + "\n")
 
 
 def _mirror_receipt_to_central_or_raise(receipt: Dict[str, Any], primary_path: Path) -> bool:
@@ -208,7 +200,8 @@ def _mirror_receipt_to_central_or_raise(receipt: Dict[str, Any], primary_path: P
     fcntl/atomicity implementation.
 
     Returns True on a successful central write, False on cutover skip or
-    missing project_id, and raises ``OSError`` on I/O failure so the
+    missing or ``unknown`` project_id. A failed import, an I/O failure and a
+    ledger that refuses the line (``TAIL_REFUSALS``) raise, so the
     pending-mirror queue can retain the record for a later flush.
 
     OI-1043: raises ``TestIsolationGuardError`` when the resolved central
@@ -220,12 +213,8 @@ def _mirror_receipt_to_central_or_raise(receipt: Dict[str, Any], primary_path: P
     if central_receipts is None:
         return False
     _refuse_real_store_write_under_test_runner(central_receipts)
-    try:
-        sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-        from dual_writer import append_record_locked
-    except Exception:
-        _append_receipt_line_locked(central_receipts, receipt)
-        return True
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
+    from dual_writer import append_record_locked
     append_record_locked(
         central_receipts, receipt, lock_filename="append_receipt.lock"
     )
@@ -315,6 +304,7 @@ def _drain_pending_mirrors_and_mirror_current(
     remaining: List[Dict[str, Any]] = []
     seen_keys: set[str] = set()
     last_error: Optional[Exception] = None
+    refused: Dict[Path, str] = {}  # central ledger -> the state that refused a line in this drain
 
     def _keep_pending(entry: Dict[str, Any]) -> None:
         key = str(entry.get("idempotency_key") or "").strip()
@@ -329,8 +319,14 @@ def _drain_pending_mirrors_and_mirror_current(
     with lock_path.open("a+", encoding="utf-8") as lock_handle:
         fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
 
-        for entry in _load_pending_mirrors(queue_path):
+        current = {"idempotency_key": idempotency_key, "receipt": receipt}
+        for entry in [*_load_pending_mirrors(queue_path), current]:
+            central = None
             try:
+                central = _resolve_central_receipts_path(entry["receipt"], primary_path)
+                if central in refused:  # its state holds for every line: no second look
+                    _keep_pending(entry)
+                    continue
                 _mirror_receipt_to_central_or_raise(entry["receipt"], primary_path)
             except _isolation_guard_error_class():
                 # OI-1043: a test-isolation violation is not retryable mirror
@@ -338,15 +334,9 @@ def _drain_pending_mirrors_and_mirror_current(
                 raise
             except Exception as exc:
                 last_error = exc
+                if central is not None and getattr(exc, "code", None) in TAIL_REFUSALS:
+                    refused[central] = TAIL_REFUSALS[exc.code]
                 _keep_pending(entry)
-
-        try:
-            _mirror_receipt_to_central_or_raise(receipt, primary_path)
-        except _isolation_guard_error_class():
-            raise
-        except Exception as exc:
-            last_error = exc
-            _keep_pending({"idempotency_key": idempotency_key, "receipt": receipt})
 
         _write_pending_mirrors(queue_path, remaining)
 
@@ -357,6 +347,7 @@ def _drain_pending_mirrors_and_mirror_current(
         }
         if last_error is not None:
             fields["error"] = str(last_error)
+        fields.update({"refused": {str(ledger): refused[ledger] for ledger in refused}} if refused else {})
         _emit("WARN", "central_receipt_mirror_pending", **fields)
 
     return len(remaining)
