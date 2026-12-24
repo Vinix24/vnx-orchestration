@@ -254,6 +254,7 @@ def _needs_token_backfill(receipt: dict, session_tokens: dict) -> bool:
     return bool(
         provider in CLAUDE_HARNESS_PROVIDERS
         and dispatch_id
+        and receipt.get("event_type") != "review_gate_request"  # asked, not run: the tokens are the builder's
         and (
             token_usage is None
             or (isinstance(token_usage, dict) and (

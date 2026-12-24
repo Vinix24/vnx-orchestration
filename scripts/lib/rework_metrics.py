@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cost_ledger
+from ghost_receipt_filter import is_review_gate_line
 from receipt_outcome import _clean_pr, _parse_ts, noise_reason
 from review_rounds import RoundLedgerError, read_ledger
 from rework_attribution import ROUND_CAUSES, load_edges
@@ -139,7 +140,7 @@ def _identities(receipts: List[Dict[str, Any]], project_id: str) -> Tuple[dict, 
             if pr and pr.isdigit() and int(pr) not in info["prs"]:
                 info["prs"].append(int(pr))
         provider, model = str(rec.get("provider") or "").strip(), str(rec.get("model") or "").strip()
-        if provider and model:
+        if provider and model and not is_review_gate_line(rec):
             pair = f"{provider}/{model}"
             if info["builder"] is None:
                 info["builder"] = pair

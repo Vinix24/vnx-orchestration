@@ -33,6 +33,7 @@ from contract_invalid_window import (
     is_contract_invalid,
     is_stale_contract_invalid,
 )
+from ghost_receipt_filter import is_review_gate_line
 from learning_failure_class import (
     ELIGIBLE_CLASSES,
     FAILURE_CLASSES,
@@ -126,7 +127,7 @@ def _is_unusable_provenance_receipt(receipt: Dict[str, Any]) -> bool:
     """
     model_raw = receipt.get("model")
     model_sentinel = model_raw is None or str(model_raw).strip().lower() in _NONE_SENTINELS
-    if not model_sentinel:
+    if not model_sentinel or is_review_gate_line(receipt):  # there ``unknown`` is the reviewer's
         return False
     if receipt.get("report_path"):
         return False

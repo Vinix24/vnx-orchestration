@@ -112,9 +112,9 @@ def test_result_receipt_carries_provider_and_model_from_payload(tmp_path, monkey
     assert receipt["model"] == "glm-5.2"
 
 
-def test_result_receipt_omits_provider_when_payload_has_none(tmp_path, monkeypatch):
+def test_result_receipt_says_unknown_when_payload_has_no_provider(tmp_path, monkeypatch):
     """The gate name is never a provider fallback: a payload without
-    ``provider`` yields a receipt without ``provider``, even though the gate
+    ``provider`` yields the provider ``unknown`` (ADR-119), even though the gate
     field names the lane that produced it."""
     state_dir = tmp_path / "state"
     monkeypatch.setenv("VNX_STATE_DIR", str(state_dir))
@@ -134,8 +134,7 @@ def test_result_receipt_omits_provider_when_payload_has_none(tmp_path, monkeypat
 
     receipt = _result_receipts(state_dir)[0]
     assert receipt["gate"] == "kimi_gate"
-    assert "provider" not in receipt
-    assert "model" not in receipt
+    assert (receipt["provider"], receipt["model"]) == ("unknown", "unknown")
 
 
 # ---------------------------------------------------------------------------

@@ -244,9 +244,11 @@ Every `review_gate_result` receipt carries the commit its verdict is about under
 
 The field gives the receipt's idempotency key its commit dimension (`append_receipt_internals/idempotency.py` `IDEMPOTENCY_FIELDS`): the same PR passing on commit A and on commit B is two receipts with two keys, never one.
 
-## Identity, stream and epoch fields (ADR-119): decided, not yet written
+## Identity, stream and epoch fields (ADR-119): partly written
 
-**No writer stamps these fields yet.** ADR-119 fixes their names and values; V-3 to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
+**Written since V-9:** the identity block (`scripts/lib/gate_identity.py`) and the top-level `commit_sha` on gate request and result lines, and `writer_sha` on those and on `pr_merged`. On a gate line `track_id`, `parent_dispatch` and `role` describe the dispatch under review, `provider` and `model` the reviewer; `dispatch_id` can be the reviewer's own run, so the request and result records keep the reviewed id as `reviewed_dispatch`. Until V-7 lands a start line has no track, so these lines say `no-track:not-recorded`.
+
+**No writer stamps the other fields yet.** V-3 to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
 
 | Field | On | Value | When not known |
 |---|---|---|---|

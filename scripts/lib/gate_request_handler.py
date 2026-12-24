@@ -36,6 +36,7 @@ from gate_recorder import (
     write_result_guarded,
 )
 from gate_executor import _classify_sha_binding
+from gate_identity import REVIEWED_DISPATCH, gate_block
 from gate_lane_rows import GATE_LANE_ROWS
 import gate_run_guard
 from gate_obligations import (
@@ -408,9 +409,9 @@ _REVIEW_REQUEST_EVENT = "review_gate_request"
 
 # The one field set a ``review_gate_request`` receipt carries (GE-4c-2, E4).
 # The emitter fills every key its calling path has a value for and omits the
-# rest: ``pr_number``/``contract_hash`` are part of the append's idempotency
-# key, so stamping one on a path that never carried it would change which
-# lines dedupe against which. Nothing new without a line here.
+# rest: ``pr_number`` and ``commit_sha`` are part of the append's idempotency
+# key and outcome id: a request for a new head is a line of its own. The names
+# after ``commit_sha`` are the identity block. Nothing new without a line here.
 REVIEW_REQUEST_RECEIPT_FIELDS = (
     "pr_id",
     "pr_number",
@@ -426,6 +427,8 @@ REVIEW_REQUEST_RECEIPT_FIELDS = (
     "failure_reason",
     "takeover_from",
     "dispatch_id",
+    "commit_sha",
+    "project_id", "track_id", "parent_dispatch", "role", "provider", "model", "model_raw", "model_unresolved",
 )
 
 # The consumer name every review-seat switch decision carries in its detail line.
@@ -1129,6 +1132,8 @@ class GateRequestHandlerMixin:
         the same dict is booked as the ``review_gate_request`` receipt and mirrored to the result
         slot, and neither of those is a request. A later rewrite reads the record back from disk
         (executor, ``commit_gate_outcome``) and so keeps the field.
+
+        ``dispatch_id`` is kept a second time as ``reviewed_dispatch``: a harness-lane run overwrites it.
         """
         from review_rounds import PARENT_CHAIN_STRING_FIELDS, parent_chain_record
 
@@ -1138,6 +1143,8 @@ class GateRequestHandlerMixin:
             **{k: v for k, v in payload.items() if k not in unset},
             **parent_chain_record(payload), "origin": REQUEST_ORIGIN_DOOR,
         }
+        if stamped.get("dispatch_id"):
+            stamped.setdefault(REVIEWED_DISPATCH, stamped["dispatch_id"])
         with slot_lock(path):
             atomic_write_json(path, stamped)
 
@@ -2151,8 +2158,10 @@ class GateRequestHandlerMixin:
             "review_mode": mode,
             "risk_class": risk_class,
             "changed_files": changed_files,
-            "dispatch_id": dispatch_id,
+            **gate_block(payload, dispatch_id=dispatch_id, reviewed_dispatch=dispatch_id),
         }
+        if payload.get("commit_sha"):
+            fields["commit_sha"] = payload["commit_sha"]
         if pr_number is not None:
             fields["pr_number"] = pr_number
         if contract_hash is not None:
@@ -3077,7 +3086,7 @@ class GateRequestHandlerMixin:
         )
         record = self._wiring_gate_record(context, available)
         if dispatch_id:
-            record["dispatch_id"] = dispatch_id
+            record["dispatch_id"] = record[REVIEWED_DISPATCH] = dispatch_id
         payload_on_disk, written = commit_gate_outcome(
             GateOutcome.from_record("wiring_gate", record, pr_id=""),
             results_dir=self.results_dir,

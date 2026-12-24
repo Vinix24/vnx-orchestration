@@ -163,8 +163,7 @@ def test_request_reviews_without_dispatch_id_preserves_backwards_compat(review_e
     assert len(captured) == 1
     receipt = captured[0]
     assert receipt["event_type"] == "review_gate_request"
-    # dispatch_id is passed as empty string — present but falsy, not absent
-    assert receipt.get("dispatch_id", None) == ""
+    assert "dispatch_id" not in receipt  # omitted when not known (ADR-119)
     # OI-915: pr_id must always be present in the receipt, even when
     # dispatch_id is missing — the PR number is available regardless.
     assert receipt.get("pr_id") == "100", "pr_id must be present even when dispatch_id is absent"
@@ -511,7 +510,7 @@ def test_request_reviews_sets_pr_id_even_when_dispatch_id_absent(review_env, mon
     assert len(captured) == 1
     receipt = captured[0]
     assert receipt["event_type"] == "review_gate_request"
-    assert receipt.get("dispatch_id", None) == ""
+    assert "dispatch_id" not in receipt
     assert receipt.get("pr_id") == "42", (
         "OI-915: pr_id must be present even when dispatch_id is absent — "
         "the PR number is the fallback identifier for audit linkage"

@@ -70,6 +70,7 @@ if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
 from atomic_io import atomic_write_json  # noqa: E402
+from identity_block import UNKNOWN  # noqa: E402
 from receipt_outcome import is_outcome_line  # noqa: E402
 from contract_invalid_window import (  # noqa: E402
     CONTRACT_INVALID_STATUS,
@@ -390,7 +391,7 @@ def _filter_project(records: List[Dict[str, Any]], project_id: Optional[str]) ->
     out = []
     for r in records:
         r_pid = str(r.get("project_id") or "").strip()
-        if not r_pid or r_pid == pid:
+        if r_pid in ("", UNKNOWN, pid):
             out.append(r)
     return out
 

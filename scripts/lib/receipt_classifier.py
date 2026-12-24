@@ -40,6 +40,7 @@ if str(_LIB_DIR) not in sys.path:
 
 from classifier_providers import ClassifierProvider, ClassifierResult, get_provider  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
+from identity_block import UNKNOWN  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -469,7 +470,7 @@ def _select_enabled_receipts(receipts: List[Dict[str, Any]]):
     refusal = None
     for rcpt in receipts:
         raw = rcpt.get("project_id") if isinstance(rcpt, dict) else None
-        project_id = str(raw) if raw else None
+        project_id = str(raw) if raw and raw != UNKNOWN else None
         if project_id not in verdicts:
             try:
                 verdicts[project_id] = get_provider(name, project_id=project_id or switch.SCOPE_GLOBAL)

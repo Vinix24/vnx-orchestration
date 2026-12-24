@@ -185,6 +185,8 @@ def _resolve_central_receipts_path(receipt: Dict[str, Any], primary_path: Path) 
     central_base = resolve_central_data_dir(project_id)
     central_state = central_base / "state"
     central_receipts = central_state / "t0_receipts.ndjson"
+    if facade.should_route_to_gate_stream(receipt):  # kept out of the ledger here, so there too
+        central_receipts = Path(facade.gate_events_file(central_state))
     if central_receipts.resolve() == primary_path.resolve():
         return None
     return central_receipts
