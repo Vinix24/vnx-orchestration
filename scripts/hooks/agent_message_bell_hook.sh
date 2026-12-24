@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Doorbell hook (ADR-115): $1 = start | end | changed | send (a hint on SendMessage). Never blocks a session: a failure is exit 1.
+# Doorbell hook (ADR-115): $1 = start | end | changed. Never blocks a session: a failure is exit 1.
 # $2 = user: runs in every session of an account, so only a line of the module (after its role check) may show.
 [ -z "${VNX_DISPATCH_ID:-}" ] || exit 0
 SCOPE="${2:-}"

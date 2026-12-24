@@ -83,8 +83,9 @@ failure is one line on stderr with exit 1.
 The class of the sender's folder counts in this hint and in the start text: a role in a client folder without a row in
 `own_message_senders` can write to nobody, and an unreadable boundary file is named with its reason code.
 
-`.claude/settings.json` registers the first three for this project; `send` has no project entry. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
-with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` filled in:
+`.claude/settings.json` registers the first three for this project; `send` has no project entry. The three entries are
+`SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`, with `asyncRewake`), each with `"timeout":
+10` and this command, `<event>` filled in:
 `bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
 
 For roles in other folders: `vnx guard install --bell on` installs the guard and adds the three entries to every Claude Code
