@@ -242,24 +242,32 @@ and the readers' selection
 
 ## Test stability (advice)
 
-`.github/workflows/test-stability.yml` runs the changed test files (at most 12)
-and the files a PR takes off an exclusion, serial or quarantine list, with the
-flags of Profile A (`scripts/ci/test_stability.py`). It blocks nothing; a red job
-means the script itself could not work.
+`scripts/ci/test_stability.py` runs the changed test files (at most 12) and the
+files a PR takes off an exclusion, serial or quarantine list, with the flags of
+Profile A. It blocks nothing and you run it by hand, on the checked-out head:
+
+```sh
+base=$(git merge-base origin/main HEAD)
+git diff --name-only --no-renames "$base" HEAD > "$TMPDIR/paths.txt"
+python3 scripts/ci/test_stability.py --base "$base" --head "$(git rev-parse HEAD)" --paths-file "$TMPDIR/paths.txt"
+```
 
 | Run | What it does | What it looks for |
 |---|---|---|
 | A | each file alone | a test that needs a neighbour |
 | B1-B3 | all files under the workers, order shuffled by a printed seed | order and company |
-| C | as B, with an empty `.vnx-data/` and `build/` in the checkout | leftover folders |
+| C | as B, each process with an empty `.vnx-data/` and `build/` | leftover folders |
 | D | as B, beside one busy process per core | time limits on a busy runner |
+
+Run C renames what stands at those two names into `.stability-aside-*/` and puts
+it back afterwards. Exit 2 names where the content is when that fails.
 
 The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
 (failed in one run, passed in another), `broken` (failed wherever it ran),
 `partial` (nothing failed, but a file or a run is missing) or `not_measured`
-(cut off or unreadable). `load only` marks a test that failed in run D alone.
+(cut off, unreadable or no empty folders). `load only` marks a failure in D alone.
 
-**Repeat a failure on a Mac:** check out the head commit and paste the command
-from the job summary in the repository root, with a `python3` that has the tools
-of `scripts/ci/profile_a_constraints.txt`. Remove the `.vnx-data/` and `build/`
-that the command of run C makes, if they were not there before.
+**Repeat a failure:** paste the printed command in the repository root, with a
+`python3` that has the tools of `scripts/ci/profile_a_constraints.txt`. The
+command of run C makes `.vnx-data/` and `build/` and stops when one is there:
+move yours aside first, and remove the new ones afterwards.

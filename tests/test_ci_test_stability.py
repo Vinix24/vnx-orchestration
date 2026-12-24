@@ -5,10 +5,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 CI = REPO / "scripts" / "ci"
@@ -93,8 +94,11 @@ def test_leftover_folder_is_found_in_c_only(tmp_path):
         "tests/test_folder.py": "import os\n\ndef test_no_folder():\n    assert not os.path.exists('.vnx-data')\n"})
     report, _ = run(tmp_path, root, base, head)
     assert [(r["verdict"], r["runs"]) for r in report["rows"]] == [("unstable", ["C"])]
-    assert report["rows"][0]["command"].startswith("mkdir -p .vnx-data build && ")
+    command = report["rows"][0]["command"]
+    assert command.startswith("mkdir .vnx-data build && ")
     assert not (root / ".vnx-data").exists()
+    (root / "build").mkdir()  # the printed command stops on a folder that is there
+    assert subprocess.run(command, shell=True, cwd=root, capture_output=True).returncode != 0
 
 
 def test_always_failing_is_broken(tmp_path):
@@ -184,16 +188,96 @@ def test_shuffle_order_follows_the_seed_and_is_off_without_it(tmp_path):
     assert [line.rsplit("_", 1)[1] for line in order()] == [str(i) for i in range(12)]
 
 
-def test_the_workflow_is_advice_of_its_own():
-    text = (REPO / ".github" / "workflows" / "test-stability.yml").read_text()
-    doc = yaml.safe_load(text)
-    assert doc[True] == {"pull_request": {"types": ["opened", "synchronize", "reopened"]}}
-    assert doc["permissions"] == {"contents": "read"}
-    assert doc["concurrency"]["cancel-in-progress"] is True
-    job = doc["jobs"]["test-stability"]
-    assert job["timeout-minutes"] == 20 and "continue-on-error" not in text
-    assert all("${{" not in step.get("run", "") for step in job["steps"])
-    assert [s.get("if") for s in job["steps"] if "prelude" in s.get("uses", "")] == [
-        "steps.select.outputs.run == 'true'"]
-    ci = (REPO / ".github" / "workflows" / "vnx-ci.yml").read_text()
-    assert "test-stability" not in ci and "test_stability.py" not in ci
+def folders(root):
+    for name in stability.EMPTY_DIRS:
+        (root / name).mkdir()
+        (root / name / "keep").write_text("mine")
+    return lambda: sorted(str(f.relative_to(root)) for f in root.glob("*/keep")) + list(root.glob(".stability-*"))
+
+
+def run_c(tmp_path, root, base, head, seconds=60):
+    selection = stability.select(root, base, head, tmp_path / "paths.txt")
+    options = SimpleNamespace(deadline=time.monotonic() + seconds)
+    return stability.one_run(root, selection, "C", head, options)
+
+
+KEPT = [".vnx-data/keep", "build/keep"]
+
+
+@pytest.mark.parametrize("before", [False, True], ids=["left by run A", "there before"])
+def test_run_c_starts_from_empty_folders_and_what_stood_there_comes_back(tmp_path, before):
+    text = ("import os\n\ndef test_cache():\n    assert not os.path.isdir('.vnx-data') or os.listdir('.vnx-data')\n"
+            "    os.makedirs('.vnx-data/cache', exist_ok=True)\n")
+    root, base, head = tree(tmp_path, {"tests/test_cache.py": text})
+    kept = folders(root) if before else None
+    report, _ = run(tmp_path, root, base, head)
+    assert [(r["verdict"], r["runs"]) for r in report["rows"]] == [("unstable", ["C"])]
+    assert kept is None or kept() == KEPT
+    assert (root / ".vnx-data" / "cache").is_dir()
+
+
+def test_each_process_of_run_c_starts_from_empty_folders(tmp_path):
+    text = ("import os\n\ndef test_empty():\n    for name in ('.vnx-data', 'build'):\n"
+            "        assert os.listdir(name) == []\n        os.mkdir(name + '/left')\n")
+    root, base, head = tree(tmp_path, {"tests/test_a.py": text, "tests/test_s.py": text,
+                                       stability.SERIAL: "tests/test_s.py\n"})
+    result = run_c(tmp_path, root, base, head)
+    assert sorted(result["tests"].values()) == ["passed", "passed"]
+    assert not any((root / name).exists() for name in stability.EMPTY_DIRS)
+
+
+def test_a_cut_off_or_raising_run_c_puts_the_content_back(tmp_path, monkeypatch):
+    root, base, head = tree(tmp_path, {"tests/test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(60)\n"})
+    kept = folders(root)
+    assert run_c(tmp_path, root, base, head, seconds=5)["state"] == "cut off" and kept() == KEPT
+
+    def boom(*_args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(stability, "run_pytest", boom)
+    with pytest.raises(RuntimeError):
+        run_c(tmp_path, root, base, head)
+    assert kept() == KEPT
+
+
+@pytest.mark.parametrize("kind", ["symlink", "dangling", "file"])
+def test_a_symlink_or_file_at_the_name_is_the_same_afterwards(tmp_path, kind):
+    text = "def test_write():\n    open('.vnx-data/new', 'w').close()\n"
+    root, base, head = tree(tmp_path, {"tests/test_write.py": text})
+    target, name = tmp_path / "target", root / ".vnx-data"
+    if kind == "file":
+        name.write_text("mine")
+    else:
+        name.symlink_to(target)
+    if kind == "symlink":
+        target.mkdir()
+        (target / "keep").write_text("mine")
+    assert run_c(tmp_path, root, base, head)["tests"] == {"tests/test_write.py::test_write": "passed"}
+    if kind == "file":
+        assert name.read_text() == "mine" and not name.is_symlink()
+    else:
+        assert os.readlink(name) == str(target)
+        assert [f.name for f in target.glob("*")] == (["keep"] if kind == "symlink" else [])
+
+
+@pytest.mark.parametrize("broken", ["aside", "back"])
+def test_a_failed_move_is_never_stable_and_loses_nothing(tmp_path, monkeypatch, capsys, broken):
+    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
+    kept, rename = folders(root), Path.rename
+
+    def fail(path, to):
+        if path.name == "build" and (path.parent == root) == (broken == "aside"):
+            raise PermissionError("denied")
+        return rename(path, to)
+
+    monkeypatch.setattr(Path, "rename", fail)
+    if broken == "aside":
+        result = run_c(tmp_path, root, base, head)
+        assert (result["state"], result["tests"], kept()) == ("no empty folders", {}, KEPT)
+        assert stability.verdict_of([], ["done", result["state"]], False) == "not_measured"
+        return
+    args = ["--root", str(root), "--base", base, "--head", head, "--paths-file", str(tmp_path / "paths.txt")]
+    assert stability.main([*args, "--output", str(tmp_path / "out.json"), "--load-processes", "0"]) == 2
+    [holder] = root.glob(".stability-aside-*")
+    assert str(holder / "build") in capsys.readouterr().err and (holder / "build" / "keep").read_text() == "mine"
+    assert not (tmp_path / "out.json").exists()

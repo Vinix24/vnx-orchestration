@@ -13,7 +13,6 @@ EXPECTED_UPLOADS_PER_FILE = {
     "impact-shadow.yml": 1,
     "red-on-base.yml": 1,
     "burn-in-headless.yml": 1,
-    "test-stability.yml": 1,
 }
 
 

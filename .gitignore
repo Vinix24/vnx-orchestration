@@ -179,3 +179,6 @@ daily-log/
 # this repository is public, so they stay local.
 benchmarks/reviewer_calibration/drafts/
 benchmarks/reviewer_calibration/approvals/
+
+# run C of scripts/ci/test_stability.py keeps what it moved aside here
+.stability-aside-*/

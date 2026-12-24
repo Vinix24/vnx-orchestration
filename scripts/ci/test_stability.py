@@ -8,6 +8,7 @@ nothing. Exit 2 when the script could not do its work (unusable input, git faile
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -152,7 +153,7 @@ def repeat_command(root: Path, run: str, args: list[str]) -> str:
     plugin = SCRIPT_DIR.relative_to(root) if SCRIPT_DIR.is_relative_to(root) else SCRIPT_DIR
     command = f"PYTHONPATH={shlex.quote(str(plugin))} python3 -m pytest {shlex.join(args)}"
     busy = "import itertools,time; e=time.time()+180; next(i for i in itertools.count() if time.time()>e)"
-    before = {"C": f"mkdir -p {' '.join(EMPTY_DIRS)} && ",  # the busy processes of D end by themselves
+    before = {"C": f"mkdir {' '.join(EMPTY_DIRS)} && ",  # the busy processes of D end by themselves
               "D": f'for i in $(seq $(getconf _NPROCESSORS_ONLN)); do python3 -c "{busy}" & done; '}
     return before.get(run, "") + command
 
@@ -189,34 +190,84 @@ def run_pytest(root: Path, args: list[str], deadline: float) -> tuple[str, dict]
         return read_record(record, returncode)
 
 
+def remove(path: Path) -> None:
+    """Remove what stands at *path*; of a symlink the link, never its target."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def put_back(moved: dict, holder: Path | None) -> None:
+    lost = []
+    for path, kept in moved.items():
+        try:
+            remove(path)
+            if kept:
+                kept.rename(path)
+        except OSError as exc:
+            lost.append(f"{path}: {exc}" + (f"; its content is in {kept}" if kept else ""))
+    if lost:
+        raise Unusable("could not put back " + " | ".join(lost))
+    if holder:
+        holder.rmdir()
+
+
+@contextlib.contextmanager
+def empty_folders(root: Path):
+    """Yield a function that leaves EMPTY_DIRS there and empty, or raises OSError.
+
+    What stood at those names is renamed aside and put back at the end, never deleted.
+    """
+    moved, holder = {}, None  # path -> where its content is kept; None when nothing stood there
+
+    def clear() -> None:
+        nonlocal holder
+        holder = holder or Path(tempfile.mkdtemp(prefix=".stability-aside-", dir=root))
+        for path in (root / name for name in EMPTY_DIRS):
+            if path not in moved:
+                try:
+                    moved[path] = path.rename(holder / path.name)
+                except FileNotFoundError:
+                    moved[path] = None
+            remove(path)
+            path.mkdir()
+
+    try:
+        yield clear
+    finally:
+        put_back(moved, holder)
+
+
 def one_run(root: Path, selection: dict, run: str, head: str, options) -> dict:
     """All processes of one run, with the folders of C and the load of D around them."""
-    started, made, busy = time.monotonic(), [], []
+    started, busy = time.monotonic(), []
     result = {"state": "done", "tests": {}, "commands": {}}
     try:
-        if run == "C":
-            for folder in (root / name for name in EMPTY_DIRS):
-                if not os.path.lexists(folder):
-                    folder.mkdir()
-                    made.append(folder)
         if run == "D":
             seconds = max(0.0, min(options.load_seconds, options.deadline - started))
             spin = f"import time\ne = time.monotonic() + {seconds}\nwhile time.monotonic() < e: pass"
             busy = [subprocess.Popen([sys.executable, "-c", spin]) for _ in range(options.load_processes)]
-        for seed, files, workers in units(selection, run, head):
-            args = pytest_args(selection["settings"], seed, files, workers)
-            state, outcomes = run_pytest(root, args, options.deadline)
-            if state != "done" and result["state"] in ("done", "not started"):
-                result["state"] = state
-            for node, outcome in outcomes.items():
-                result["tests"][node] = outcome
-                result["commands"][node] = repeat_command(root, run, args)
+        with empty_folders(root) if run == "C" else contextlib.nullcontext() as clear:
+            for seed, files, workers in units(selection, run, head):
+                try:
+                    if clear:
+                        clear()
+                except OSError as exc:
+                    print(f"test_stability: run {run} has no empty folders: {exc}", file=sys.stderr)
+                    result["state"] = "no empty folders"
+                    break
+                args = pytest_args(selection["settings"], seed, files, workers)
+                state, outcomes = run_pytest(root, args, options.deadline)
+                if state != "done" and result["state"] in ("done", "not started"):
+                    result["state"] = state
+                for node, outcome in outcomes.items():
+                    result["tests"][node] = outcome
+                    result["commands"][node] = repeat_command(root, run, args)
     finally:
         for process in busy:
             process.kill()
             process.wait()
-        for folder in made:
-            shutil.rmtree(folder)
     result["seconds"] = round(time.monotonic() - started, 1)
     return result
 
