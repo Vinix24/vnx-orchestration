@@ -707,13 +707,14 @@ class _PublicationRecord:
         return dataclasses.replace(outcome, ok=False, reason=reason, detail=detail)
 
 
-def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[bytes], str]":
+def _read_regular(wt_path: Path, parts: "tuple[str, ...]", attempt_started_at=None) -> "tuple[Optional[bytes], str]":
     """Read ``wt_path/<parts>`` through a descriptor walk. Returns (data, why).
 
     ``data`` is None with ``why`` "absent" (nothing there) or a refusal reason. Every
     component is opened relative to its parent descriptor with O_NOFOLLOW, so a parent
     swapped for a symlink is refused, never followed; the leaf is opened O_NONBLOCK (a
-    FIFO cannot hang the open) and only read after fstat proves a regular file.
+    FIFO cannot hang the open) and only read after fstat proves a regular file. With
+    *attempt_started_at*, a file that fstat shows as older is refused (``before_attempt``).
     """
     fds = []
     try:
@@ -724,6 +725,10 @@ def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[by
         info = os.fstat(fds[-1])
         if not stat.S_ISREG(info.st_mode):
             return None, "not_a_regular_file"
+        if attempt_started_at is not None:
+            from governance_emit import time_predates_attempt  # noqa: PLC0415
+            if time_predates_attempt(info.st_mtime, attempt_started_at):
+                return None, "before_attempt"
         if info.st_size > REPORT_MAX_BYTES:
             return None, "too_large"
         chunks, total = [], 0
@@ -763,7 +768,8 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
     Only those two names, built from the lane's own *dispatch_id*. An existing file at the
     destination is never replaced (a report the worker wrote straight to the store stays
     as it is), except that one older than *attempt_started_at* first moves to
-    ``<id>.attempt-<n>``, when this attempt has a file to put in its place. A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
+    ``<id>.attempt-<n>``, when this attempt has a file to put in its place. A source older than *attempt_started_at*
+    is not copied; a file that git puts in the worktree at checkout gets a new time and is outside this rule. A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
     Returns the names copied. Refusals and skips are logged, never raised.
     """
     if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
@@ -773,7 +779,7 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
     copied = []
     for suffix in suffixes:
         name = f"{dispatch_id}{suffix}"
-        data, why = _read_regular(Path(wt_path), (*src_parts, name))
+        data, why = _read_regular(Path(wt_path), (*src_parts, name), attempt_started_at)
         if data is None:
             if why != "absent":
                 logger.warning("lane report collection refused %s dispatch=%s: %s", name, dispatch_id, why)

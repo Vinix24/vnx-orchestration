@@ -158,6 +158,7 @@ def test_report_is_collected_before_governance_on_every_outcome(tmp_path: Path, 
     wt = tmp_path / "wt"
     (wt / ".vnx" / "report").mkdir(parents=True)
     (wt / ".vnx" / "report" / "d-9.md").write_text("authored report")
+    os.utime(wt / ".vnx" / "report" / "d-9.md", (4_000_000_000, 4_000_000_000))  # written during the attempt
     store = tmp_path / "data" / "unified_reports" / "d-9.md"
     at_govern = []
     exit_ = MagicMock()

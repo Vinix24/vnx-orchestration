@@ -69,6 +69,30 @@ def test_report_of_this_attempt_or_without_a_start_stays(d, mtime, kw):
     assert [(p.name, p.read_text()) for p in d.out.iterdir()] == [(f"{DID}.md", "kept")]
 
 
+@pytest.mark.parametrize("store", ["earlier", None])
+def test_source_of_an_earlier_attempt_is_not_collected(d, store, caplog):
+    paths = [seed(d.rep, "stale", OLD)] + ([seed(d.out, "first", OLD)] if store else [])
+    before = [(p.read_bytes(), p.stat().st_mtime) for p in paths]
+    with caplog.at_level(logging.WARNING):
+        assert collect(d, attempt_started_at=START) == []
+    assert [(p.read_bytes(), p.stat().st_mtime) for p in paths] == before
+    assert list(d.out.iterdir()) == paths[1:]
+    assert [r.getMessage() for r in caplog.records] == [
+        f"lane report collection refused {DID}.md dispatch={DID}: before_attempt"]
+
+
+def test_each_suffix_is_judged_on_its_own(d):
+    seed(d.rep, "stale", OLD)
+    seed(d.rep, "new", NEW, ".junit.xml")
+    assert collect(d, attempt_started_at=START) == [f"{DID}.junit.xml"]
+    assert [p.name for p in d.out.iterdir()] == [f"{DID}.junit.xml"]
+
+
+def test_without_a_start_an_old_source_is_collected(d):
+    seed(d.rep, "stale", OLD)
+    assert collect(d) == [f"{DID}.md"]
+
+
 def test_first_attempt_is_a_plain_copy(d):
     seed(d.rep, "second", NEW)
     assert collect(d, attempt_started_at=START) == [f"{DID}.md"]
@@ -118,7 +142,7 @@ def test_whole_lane_books_the_second_attempt_as_success(d):
                         role="backend-developer", pr_id=None, state_dir=state, data_dir=d.data)
 
     def worker():
-        (d.rep / f"{DID}.md").write_text(SECOND)
+        seed(d.rep, SECOND, 4_000_000_000)  # during the attempt, whatever the clock says
         return _AdapterResult(returncode=0, completion_text="done", status="success")
 
     lane_exit = SimpleNamespace(govern=lambda *a, **kw: de._govern(*a, **kw), close=lambda result: None)

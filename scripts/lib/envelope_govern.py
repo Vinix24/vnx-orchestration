@@ -651,7 +651,7 @@ def _govern(
     # wrapper. See _adopt_stray_report for the search order and the fail-open.
     _report_relocated_from = _adopt_stray_report(spec)
 
-    report_only = phantom_signal(spec.dispatch_id, spec.dispatch_paths, spec.data_dir)  # before the wrapper
+    report_only = phantom_signal(spec.dispatch_id, spec.dispatch_paths, spec.data_dir, start_time)  # before the wrapper
     report_path = _emit_govern_report(
         spec, adapter_result, duration, emit_unified_report, start_time=start_time,
     )

@@ -891,6 +891,18 @@ def report_predates_attempt(
     A bad *attempt_started_at* type raises; an unreadable mtime is "not stale"
     (the report is then handled by the pre-OI-3064 rules, never rotated blind).
     """
+    try:
+        mtime = report_path.stat().st_mtime
+    except FileNotFoundError:
+        mtime = None
+    except OSError as exc:
+        logger.warning("governance_emit: cannot read the time of %s (%s); treated as not older", report_path, exc)
+        mtime = None
+    return time_predates_attempt(mtime, attempt_started_at)
+
+
+def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[datetime, int, float]) -> bool:
+    """The one rule for "older than the attempt"; ``None`` (no time read) is not older."""
     if isinstance(attempt_started_at, datetime):
         started = attempt_started_at.timestamp()
     elif isinstance(attempt_started_at, (int, float)) and not isinstance(attempt_started_at, bool):
@@ -899,13 +911,7 @@ def report_predates_attempt(
         raise TypeError(
             f"attempt_started_at must be a datetime or epoch seconds, got {attempt_started_at!r}"
         )
-    try:
-        return report_path.stat().st_mtime < started
-    except FileNotFoundError:
-        return False
-    except OSError as exc:
-        logger.warning("governance_emit: cannot read the time of %s (%s); treated as not older", report_path, exc)
-        return False
+    return mtime is not None and mtime < started
 
 
 def is_attempt_sidecar(path: Union[str, Path]) -> bool:
