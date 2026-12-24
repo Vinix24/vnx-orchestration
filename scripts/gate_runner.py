@@ -1147,6 +1147,11 @@ def _build_reason_detail(base_detail: str, stdout: str, stderr: str) -> str:
     return base_detail + " | " + " | ".join(parts)
 
 
+def _start_id(gate: str, request_payload: dict) -> str:
+    """One id per start of a review seat: its line in the content ledger is never taken for that of an earlier start."""
+    return f"{gate}-{request_payload.get(gate_status.EXECUTION_ID_FIELD) or 'no-execution-id'}-{uuid.uuid4().hex[:8]}"
+
+
 class GateRunner:
     """Subprocess-based gate execution with timeout and stall detection."""
 
@@ -2139,8 +2144,7 @@ class GateRunner:
         interpreter = _run_interpreter(request_payload, self._project_root)[0] if gate == "codex_gate" else None
         if cwd and prompt:
             prompt = _fill_worktree_token(prompt, cwd, request_payload.get(WORKTREE_TOKEN_FIELD))
-        review_content_check.require(gate, prompt, kind=review_content_check.DIFF, state_dir=self._state_dir, project_root=self._project_root,
-                                     start_id=f"{gate}-{request_payload.get(gate_status.EXECUTION_ID_FIELD) or 'no-execution-id'}-{uuid.uuid4().hex[:8]}")
+        review_content_check.require(gate, prompt, kind=review_content_check.DIFF, state_dir=self._state_dir, project_root=self._project_root, start_id=_start_id(gate, request_payload))
         cmd = self._build_gate_cmd(gate, binary, request_payload, scratch=scratch, cwd=cwd)
         spawn_env = None if not interpreter else {**os.environ, "VNX_REVIEW_PYTHON": interpreter}
         if scratch is not None:  # ADR-104: TMPDIR is the scratch; no bytecode in the checkout
