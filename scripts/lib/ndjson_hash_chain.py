@@ -37,6 +37,7 @@ GENESIS_HASH = "0" * 64  # Sentinel for first entry in chain
 # (ADR-005 append-only preserved) and without flipping the fleet-wide integrity
 # check RED on the first post-flip receipt.
 EPOCH_MARKER_TYPE = "chain_epoch_start"
+EPOCH_ANCHORED_TYPE = "chain_epoch_anchored"  # no marker: it says that git holds an anchor for ``epoch`` (ADR-034)
 
 
 def canonical_json(obj: dict) -> str:
@@ -225,10 +226,7 @@ def _append_epoch_marker_locked(path: Path, epoch: int, *, anchored: bool = Fals
 def epoch_marker_bytes(ledger: bytes, epoch: int, *, anchored: bool = False) -> tuple[dict, bytes]:
     """The marker that opens ``epoch`` after ``ledger`` and names the one it closes (ADR-119), and the bytes to
     append. A torn tail is closed first, as ``idempotency._close_a_torn_tail`` does, in the closed epoch."""
-    closer = b""
-    if ledger and not ledger.endswith(b"\n"):
-        stands = _tail_entry(ledger.rsplit(b"\n", 1)[-1]) is not None
-        closer = b"\n" if stands else _TORN_TAIL_MARK + b"\n"
+    closer = _tail_closer(ledger)
     marker = {
         "type": EPOCH_MARKER_TYPE,
         "epoch": epoch,
@@ -238,6 +236,31 @@ def epoch_marker_bytes(ledger: bytes, epoch: int, *, anchored: bool = False) -> 
         **({"anchored": True} if anchored else {}),
     }
     return marker, closer + json.dumps(marker).encode("utf-8") + b"\n"
+
+
+def _tail_closer(ledger: bytes) -> bytes:
+    if not ledger or ledger.endswith(b"\n"):
+        return b""
+    return b"\n" if _tail_entry(ledger.rsplit(b"\n", 1)[-1]) is not None else _TORN_TAIL_MARK + b"\n"
+
+
+def anchored_epochs(ledger: bytes) -> list:
+    """Every epoch that a line of the ledger calls anchored: a marker with the flag, or an entry of its own."""
+    entries = [_tail_entry(raw) or {} for raw in ledger.split(b"\n") if b"chain_epoch_" in raw]
+    return [entry.get("epoch") for entry in entries if entry.get("type") == EPOCH_ANCHORED_TYPE
+            or (entry.get("type") == EPOCH_MARKER_TYPE and entry.get("anchored", False) is not False)]
+
+
+def record_anchored_epoch_locked(path: Path, epoch: int) -> int:
+    """Append the ``chain_epoch_anchored`` entry, unless the ledger has it; the epoch. Caller holds the lock."""
+    ledger = path.read_bytes()
+    if epoch not in anchored_epochs(ledger):
+        closer = _tail_closer(ledger)
+        entry = {"type": EPOCH_ANCHORED_TYPE, "epoch": epoch, "timestamp": datetime.now(timezone.utc).isoformat(),
+                 "prev_hash": split_epochs(ledger + closer)[-1].facts()["prev_epoch_tail_hash"]}
+        with path.open("ab") as f:
+            f.write(closer + json.dumps(entry).encode("utf-8") + b"\n")
+    return epoch
 
 
 class LedgerEpoch(NamedTuple):
@@ -311,12 +334,9 @@ def epoch_archive_path(path: Path, epoch: int) -> Path:
 
 
 def ledger_segments(path: Path) -> list[LedgerSegment]:
-    """The dated archives, the epoch archives in order, then the live file (ADR-119 decision 11).
-
-    The live file is read first, so a rotation in between hides nothing; an epoch in both places comes
-    from the live file only. An archive that must exist because a later epoch does is listed also when
-    it is missing. A missing live file is an empty segment.
-    """
+    """The dated archives, the epoch archives in order, then the live file, always (ADR-119 decision 11). It is
+    read first, so a rotation in between hides nothing. An epoch in both places comes from the live file only, and
+    an archive that must exist because a later epoch does is listed also when it is missing."""
     folder = path.parent / "archive"
     try:
         live = path.read_bytes()
@@ -661,12 +681,9 @@ def verify_chain(path: Path, data: bytes | None = None) -> tuple[bool, list[dict
 
 
 def verify_ledger(path: Path) -> tuple[bool, list[dict], str]:
-    """``verify_chain`` for a ledger and its archives, with the same answers (ADR-119 decision 11).
-
-    Every marker is checked against the epoch before it. A violation names its ``segment`` and, outside
-    the walk itself, a ``reason``. A dated archive is read and never verified. A marker from before
-    ADR-119 passes inside a file, but no such epoch was ever archived.
-    """
+    """``verify_chain`` for a ledger and its archives, with the same answers (ADR-119 decision 11). Every marker is
+    checked against the epoch before it; one from before ADR-119 passes only inside a file. A violation names its
+    ``segment`` and, outside the walk itself, a ``reason``. A dated archive is read and never verified."""
     segments = ledger_segments(path)
     archived = any(segment.kind == SEGMENT_EPOCH for segment in segments)
     violations: list[dict] = []

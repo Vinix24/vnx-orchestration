@@ -1,13 +1,12 @@
-"""ADR-119 decisions 10 and 11: a chained ledger rotates per epoch, and one reader sees archive and live.
-Every ledger is made by the real writers, in ``tmp_path``."""
+"""ADR-119 decisions 10 and 11: a chained ledger rotates per epoch, and every reader sees archive and live."""
 from __future__ import annotations
 
 import gzip
 import json
+import sqlite3
 import subprocess
 import sys
 import threading
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,19 +20,26 @@ import dispatch_exit
 import dispatch_lifecycle as lifecycle
 import fabric_audit
 import ledger_health
+import lifecycle_count
 import ndjson_hash_chain as nhc
 from append_receipt_internals import lifecycle as contract
 from append_receipt_internals.common import AppendReceiptError
 from append_receipt_internals.payload import append_receipt_payload
+from coordination_db import db_path_from_state_dir
+from identity_block import LOOKUP_FAILED
+from start_line_lookup import latest_start_line
 from test_k9_lifecycle_count import (  # noqa: F401  (the count's own fixtures and real writers)
-    PROJECT, START, _begin, _count, _finish, _hermetic_append, data_dir, git_repo, lifecycle_on, state_dir, writer_sha,
+    PROJECT, START, _begin, _count, _finish, _handover, _hermetic_append, _insert_row, data_dir, git_repo, lifecycle_on,
+    state_dir, writer_sha,
 )
 
 CAP = 5
+NO_ANCHOR = lambda live_file: None  # git is asked in tests/test_chain_origin_anchor.py
 
 
 @pytest.fixture()
 def ledger(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setattr(cs, "_refuse_a_git_anchor", NO_ANCHOR)
     monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", CAP)
     path = tmp_path / "home" / "proj" / "state" / "t0_receipts.ndjson"
     path.parent.mkdir(parents=True)
@@ -43,6 +49,7 @@ def ledger(tmp_path, monkeypatch) -> Path:
 @pytest.fixture()
 def store(state_dir, writer_sha, lifecycle_on, monkeypatch) -> Path:
     """The ledger of a full store, with epoch 1 open."""
+    monkeypatch.setattr(cs, "_refuse_a_git_anchor", NO_ANCHOR)
     monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", CAP)
     nhc.append_epoch_marker(state_dir / "t0_receipts.ndjson", 1)
     return state_dir / "t0_receipts.ndjson"
@@ -93,7 +100,8 @@ def _freeze(ledger: Path, dispatch_id: str) -> dict:
 
 
 class TestEpochRotation:
-    def test_10001_chained_lines_rotate_at_the_shipped_limit(self, tmp_path):
+    def test_10001_chained_lines_rotate_at_the_shipped_limit(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cs, "_refuse_a_git_anchor", NO_ANCHOR)
         ledger = tmp_path / "t0_receipts.ndjson"
         nhc.append_epoch_marker(ledger, 1)
         _fill(ledger, 10_000)
@@ -186,23 +194,16 @@ class TestEpochRotation:
         assert [list(v)[1] for v in nhc.verify_ledger(ledger)[1]] == ["line_number"] and _archive(ledger).exists()
 
     @pytest.mark.parametrize("case,expected", [
-        ("anchored", "receipts_anchored_ledger"), ("anchored_none", "receipts_anchored_ledger"),
         ("old_marker", "receipts_epoch_not_bound"), ("changed_line", "receipts_epoch_not_bound")])
     def test_a_ledger_that_may_not_rotate_keeps_its_bytes(self, ledger, capsys, case, expected):
-        if case == "anchored":
-            nhc._append_epoch_marker_locked(ledger, 1, anchored=True)
-            _fill(ledger, 3 * CAP)
+        _due(ledger)
+        nhc.append_epoch_marker(ledger, 3)
+        lines = [json.loads(raw) for raw in ledger.read_bytes().splitlines()]
+        if case == "old_marker":  # the four fields of before ADR-119
+            lines = [{k: v for k, v in line.items() if not k.startswith("prev_epoch")} for line in lines]
         else:
-            _due(ledger)
-            nhc.append_epoch_marker(ledger, 3)
-            lines = [json.loads(raw) for raw in ledger.read_bytes().splitlines()]
-            if case == "old_marker":  # the four fields of before ADR-119
-                lines = [{k: v for k, v in line.items() if not k.startswith("prev_epoch")} for line in lines]
-            elif case == "changed_line":
-                lines[1]["seq"] = 9
-            else:
-                lines[0]["anchored"] = None
-            ledger.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            lines[1]["seq"] = 9
+        ledger.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
         before = ledger.read_bytes()
         code, events = _step(ledger, capsys)
         assert (code, events[-1]["code"]) == (1, expected)
@@ -247,20 +248,45 @@ class TestEpochRotation:
         assert _callers() == (1, "RED", "finding")
 
     @pytest.mark.parametrize("how", ["unreadable", "missing"])
-    def test_the_count_finds_a_start_in_an_archive(self, store, git_repo, how):
-        handover = _begin(store.parent, "d-pair-extra")
-        _fill(store)
-        assert cs.compact_receipts(store.parent) == 0
-        _finish(store.parent, handover)
-        _fill(store)
-        assert cs.compact_receipts(store.parent) == 0
-        assert b"dispatch_started" not in store.read_bytes() and b"dispatch_finished" in store.read_bytes()
-        assert _count(store.parent, git_repo)["counts"]["total"] == 0
-        _finish(store.parent, replace(handover, dispatch_id="d-pair"))  # a near-identical id has no start anywhere
-        assert _count(store.parent, git_repo)["findings"]["end_without_start"] == [(PROJECT, "d-pair", 1)]
+    def test_no_reader_changes_its_answer_after_a_rotation(self, store, git_repo, monkeypatch, how):
+        state = store.parent
+        monkeypatch.setenv("VNX_PROJECT_ID", PROJECT)
+        (state / ledger_health.REGISTER_NAME).write_text(
+            "".join(json.dumps({"event": "dispatch_started", "dispatch_id": d}) + "\n" for d in ("d-pair", "d-none")))
+        for dispatch_id in ("d-pair", "d-twice", "d-split", "dlv-conflict", "dlv-merged"):
+            _insert_row(state, dispatch_id, state="expired" if dispatch_id == "dlv-conflict" else "completed")
+            _finish(state, _begin(state, dispatch_id))
+        _finish(state, _handover("d-end-only"))
+        ends = {line["dispatch_id"]: line for line in map(json.loads, store.read_bytes().splitlines())
+                if line.get("event_type") == "dispatch_finished"}
+        nhc.append_chained_entry(store, ends["d-twice"])
+        with sqlite3.connect(db_path_from_state_dir(state)) as conn:
+            conn.execute("UPDATE dispatches SET pr_ref = '#7' WHERE dispatch_id = 'dlv-merged'")
+        append_receipt_payload({"timestamp": START, "event_type": "pr_merged", "dispatch_id": "dlv-merged",
+                                "project_id": PROJECT, "conclusion": "merged", "source": "test"},
+                               receipts_file=str(store), skip_enrichment=True)
+        nhc.append_epoch_marker(store, 2)
+        nhc.append_chained_entry(store, ends["d-split"])
+        _begin(state, "d-live")
+        nhc.append_epoch_marker(store, 3)
+        _fill(store, CAP - 2)
+
+        def _answers() -> tuple:
+            return (_count(state, git_repo), ledger_health.check_receipt_coverage(state),
+                    [latest_start_line(PROJECT, d, state) for d in ("d-pair", "d-live", "d-pai")])
+        before, merges = _answers(), lifecycle_count.source_rows(state)["merge"]
+        assert before[0]["counts"] == {"start_without_end": 1, "end_without_start": 1, "double_end": 2,
+                                       "projection_conflict": 1, "provenance_unknown": 0, "total": 5}
+        assert before[0]["membership_summary"]["unknown"] == 0 and len(merges) == 1
+        assert before[1]["missing_receipt_dispatch_ids"] == ["d-none"] and before[2][0]["dispatch_id"] == "d-pair"
+        assert cs.compact_receipts(state) == 0 and b"d-pair" not in store.read_bytes()
+        assert _answers() == before and lifecycle_count.source_rows(state)["merge"] == merges
+
         _damage(_archive(store), how)
-        count = _count(store.parent, git_repo)
-        assert count["status"] == "unmeasured" and "epoch-000001" in count["reason"]
+        count, receipts, starts = _answers()
+        assert (count["status"], receipts["status"]) == ("unmeasured", "SKIPPED_UNVERIFIED")
+        assert "epoch-000001" in count["reason"] and "epoch-000001" in receipts["reason"]
+        assert starts == [LOOKUP_FAILED, before[2][1], LOOKUP_FAILED]  # a line in the live file opens no archive
 
     def test_an_intent_frozen_before_a_rotation_publishes_after_it(self, store, monkeypatch):
         document = _freeze(store, "d-late")

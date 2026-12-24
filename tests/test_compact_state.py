@@ -662,18 +662,9 @@ def _receipts_rotating_report(capsys: pytest.CaptureFixture[str]) -> dict:
 # ---------------------------------------------------------------------------
 
 def _chained_ledger(state: Path, lines: int) -> Path:
-    """A ``lines``-line ledger written by the repo's chain writer (marker included)."""
+    """A ``lines``-line chained ledger that was never sealed; a sealed one rotates (test_ledger_epoch_rotation.py)."""
     live = state / "t0_receipts.ndjson"
-    nhc.append_epoch_marker(live, 1)
-    for seq in range(lines - 1):
-        nhc.append_chained_entry(live, {"seq": seq, "event_type": "task_complete"})
-    return live
-
-
-def _never_sealed_ledger(state: Path, lines: int) -> Path:
-    """Chained lines after an unchained one, without a marker: opening an epoch there would be the seal."""
-    live = state / "t0_receipts.ndjson"
-    live.write_text(json.dumps({"seq": -1, "event_type": "task_complete"}) + "\n", encoding="utf-8")
+    live.write_text('{"seq": -1, "event_type": "task_complete"}\n', encoding="utf-8")
     for seq in range(lines - 1):
         nhc.append_chained_entry(live, {"seq": seq, "event_type": "task_complete"})
     return live
@@ -693,19 +684,18 @@ def _leftovers(state: Path) -> list[str]:
 class TestReceiptsChainedLedger:
     CAP = 5
 
-    def _run(self, tmp_path, monkeypatch, capsys, lines: int, dry_run: bool, make=_never_sealed_ledger):
+    def _run(self, tmp_path, monkeypatch, capsys, lines: int, dry_run: bool):
         monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", self.CAP)
-        live = make(_setup_state(tmp_path), lines)
+        live = _chained_ledger(_setup_state(tmp_path), lines)
         before = live.read_bytes()
         rc = cs.compact_receipts(live.parent, dry_run=dry_run)
         assert live.read_bytes() == before
         assert _leftovers(live.parent) == []
         return rc, _events(capsys.readouterr().err)
 
-    @pytest.mark.parametrize("make,lines", [(_chained_ledger, CAP - 1), (_never_sealed_ledger, CAP)],
-                             ids=["sealed_under", "never_sealed_at"])
-    def test_within_cap_is_a_success(self, tmp_path, monkeypatch, capsys, make, lines, dry_run) -> None:
-        rc, events = self._run(tmp_path, monkeypatch, capsys, lines, dry_run, make)
+    @pytest.mark.parametrize("lines", [CAP - 1, CAP], ids=["under", "at"])
+    def test_within_cap_is_a_success(self, tmp_path, monkeypatch, capsys, lines, dry_run) -> None:
+        rc, events = self._run(tmp_path, monkeypatch, capsys, lines, dry_run)
         assert rc == 0
         assert [(e["code"], e["reason"], e["line_count"]) for e in events] == [
             ("receipts_skip", "within_cap", lines)]
@@ -719,7 +709,7 @@ class TestReceiptsChainedLedger:
         self, tmp_path, monkeypatch, capsys, dry_run
     ) -> None:
         monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", self.CAP)
-        live = _never_sealed_ledger(_setup_state(tmp_path), self.CAP + 1)
+        live = _chained_ledger(_setup_state(tmp_path), self.CAP + 1)
         archive = cs._archive_path(live.parent, "t0_receipts")
         archive.parent.mkdir()
         archive.write_bytes(b"earlier")
@@ -748,9 +738,9 @@ class TestReceiptsChainedLedger:
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["real", "dry"])
 @pytest.mark.parametrize("mode", ["receipts", "all"])
-@pytest.mark.parametrize("over", [-1, 1], ids=["under_cap", "over_cap"])
+@pytest.mark.parametrize("over", [0, 1], ids=["at_cap", "over_cap"])
 def test_nightly_entry_point_on_a_chained_ledger(tmp_path: Path, over: int, mode: str, dry_run: bool) -> None:
-    """The command the nightly cron runs, on a sealed ledger at the shipped limit: over it an epoch opens."""
+    """The command the nightly cron runs, on a chained ledger at the shipped limit."""
     live = _chained_ledger(_setup_state(tmp_path), cs.RECEIPTS_MAX_RECORDS + over)
     before = live.read_bytes()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("VNX_", "PROJECT_ROOT"))}
@@ -759,11 +749,10 @@ def test_nightly_entry_point_on_a_chained_ledger(tmp_path: Path, over: int, mode
     proc = subprocess.run(cmd + (["--dry-run"] if dry_run else []), env=env, capture_output=True, text=True)
 
     events = _events(proc.stderr)
-    assert proc.returncode == 0, proc.stderr
-    assert events[-1]["code"] == "compact_state_done" and events[-1]["exit_code"] == 0
-    receipts = [e["code"] for e in events if e["code"].startswith("receipts_")]
-    assert receipts == (["receipts_epoch_opening", "receipts_epochs_done"] if over > 0 else ["receipts_skip"])
-    after = live.read_bytes()
-    assert after.startswith(before)
-    assert after[len(before):].count(b"\n") == (1 if over > 0 and not dry_run else 0)
+    assert proc.returncode == over, proc.stderr
+    assert events[-1]["code"] == "compact_state_done" and events[-1]["exit_code"] == over
+    receipts = [e for e in events if e["code"].startswith("receipts_")]
+    expected = ("receipts_skip_chained_ledger", None) if over else ("receipts_skip", "within_cap")
+    assert [(e["code"], e.get("reason")) for e in receipts] == [expected]
+    assert live.read_bytes() == before
     assert _leftovers(live.parent) == []

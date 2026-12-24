@@ -157,10 +157,8 @@ def _end_lines_for_key(ledger: Path, document: Mapping[str, Any], *, live_is_eno
                        ) -> List[Dict[str, Any]]:
     """Every parseable end record for this intent's key, in the live file or an archive.
 
-    Never from the intent's ``ledger_offset``, which a rotation outdates (ADR-119 decision 11). With
-    ``live_is_enough`` a line in the live file leaves the archives closed. An interior broken line
-    carrying this ``dispatch_id`` refuses ``ledger_corrupt`` (it may be the end line itself,
-    OI-2528), and so does an archive that cannot be read: "not found" would not be known.
+    With ``live_is_enough`` a line in the live file leaves the archives closed. A broken line with this
+    ``dispatch_id`` (it may be the end line, OI-2528) and an unreadable archive refuse: not known.
     """
     dispatch_id = str(document["dispatch_id"])
     wanted = (document["project_id"], dispatch_id, document["attempt"])

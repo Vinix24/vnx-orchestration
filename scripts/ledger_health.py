@@ -86,6 +86,7 @@ subcommand alone, one appended line in ``ledger_coverage_acknowledged.ndjson``.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sqlite3
@@ -101,7 +102,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 from ndjson_hash_chain import verify_ledger  # noqa: E402
-from ndjson_hash_chain import append_chains, read_ledger_tail
+from ndjson_hash_chain import append_chains, ledger_segments, read_ledger_tail
 from open_outcomes import build_open_outcomes
 from lifecycle_count import briefing_line, compute_lifecycle_count
 from receipt_outcome import noise_reason
@@ -166,6 +167,7 @@ def _read_unique_dispatch_ids(
     include_cmd_id: bool = False,
     exclude_events: frozenset = frozenset(),
     project_id: Optional[str] = None,
+    data: Optional[bytes] = None,
 ) -> Tuple[Set[str], int, int]:
     """Collect the set of distinct ``dispatch_id`` values from an NDJSON file.
 
@@ -192,7 +194,8 @@ def _read_unique_dispatch_ids(
     ids: Set[str] = set()
     total = 0
     errors = 0
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
+    raw = path.open("rb") if data is None else io.BytesIO(data)
+    with io.TextIOWrapper(raw, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.strip()
             if not line:
@@ -294,8 +297,8 @@ def check_receipt_coverage(state_dir: Path) -> Dict[str, Any]:
             register_path, exclude_events=NON_DISPATCH_REGISTER_EVENTS
         )
         receipt_ids, receipt_lines, receipt_errors = _read_unique_dispatch_ids(
-            ledger_path, include_cmd_id=True, project_id=project_id
-        )
+            ledger_path, include_cmd_id=True, project_id=project_id,
+            data=b"\n".join(segment.read() for segment in ledger_segments(ledger_path)))
     except OSError as exc:
         return {"status": SKIPPED_UNVERIFIED, "reason": f"could not read ledger/register: {exc}"}
 

@@ -238,5 +238,6 @@ def read_ndjson_strict(
 
 
 __all__ = ["NdjsonCorruptionError", "TORN_TAIL_CLOSED", "fsync_fileno", "iter_ndjson",
-           "read_ndjson", "read_ndjson_strict", "read_ndjson_strict_bytes",
-           "read_ndjson_strict_naming", "scan_ndjson_lines", "scan_ndjson_stream"]
+           "read_ndjson_strict_naming",
+           "read_ndjson", "read_ndjson_strict", "read_ndjson_strict_bytes", "scan_ndjson_lines",
+           "scan_ndjson_stream"]

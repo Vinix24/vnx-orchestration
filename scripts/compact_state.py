@@ -23,15 +23,15 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
-from project_root import resolve_data_dir
+from project_root import resolve_data_dir, resolve_project_id, resolve_project_root
 import dispatch_lifecycle as lifecycle
 import state_writer
 from ndjson_hash_chain import (
     SEGMENT_EPOCH, TAIL_CHAINING, ChainedLedgerRefused, LedgerEpoch, LedgerSegment, _append_epoch_marker_locked,
-    _ledger_locked, carries_epoch_marker, epoch_archive_path, epoch_binding_problems, epoch_marker_bytes,
-    ledger_lock_path, read_ledger_tail, refuse_chained_locked, split_epochs,
+    _ledger_locked, anchored_epochs, carries_epoch_marker, epoch_archive_path, epoch_binding_problems,
+    epoch_marker_bytes, ledger_lock_path, read_ledger_tail, refuse_chained_locked, split_epochs,
 )
-from vnx_paths import refuse_real_central_store_write_under_test_runner
+from vnx_paths import project_id_from_state_dir, refuse_real_central_store_write_under_test_runner
 
 INTELLIGENCE_ARCHIVE_MIN_MB = 50
 INTELLIGENCE_ARCHIVE_KEEP_DAYS = 7
@@ -285,6 +285,26 @@ class RotationStopped(RuntimeError):
         super().__init__(code)
 
 
+def _refuse_a_git_anchor(live_file: Path) -> None:
+    """Stop when git holds an anchor for this ledger or does not say (ADR-034). It asks the checkout of this script,
+    which must be that of the store's project, and it fetches: never call it with the append lock held."""
+    try:
+        from chain_origin_anchor import ledger_identity, read_git_anchors_for_identity
+        root = resolve_project_root(__file__)
+        ours = project_id_from_state_dir(root) or resolve_project_id(root)
+        project_id = project_id_from_state_dir(live_file.parent) or os.environ.get("VNX_PROJECT_ID", "").strip()
+        if project_id != ours:
+            raise RuntimeError(f"the store is of project {project_id!r}, the checkout {root} of {ours!r}")
+        anchors, answer = read_git_anchors_for_identity(
+            root, ledger_identity(project_id, live_file, live_file.parent.parent))
+        if answer.resolved is not True:
+            raise RuntimeError(answer.error or f"{answer.ref} does not resolve in {root}")
+    except Exception as exc:  # vnx-broad-except: whatever went wrong, not known is never "not anchored"
+        raise RotationStopped("receipts_anchor_unknown", adr="ADR-034", error=repr(exc)) from exc
+    if anchors:
+        raise RotationStopped("receipts_anchored_ledger", adr="ADR-034", anchors=[a.key for a in anchors])
+
+
 def _refuse_epoch(oldest: LedgerEpoch, marker: dict, ledger: bytes) -> None:
     """Stop unless the marker vouches for ``oldest`` and it holds no unfinished ``v3`` start."""
     if problems := epoch_binding_problems(oldest, marker):
@@ -330,15 +350,18 @@ def _archive_epoch(archive: Path, raw: bytes, *, dry_run: bool) -> None:
         raise RotationStopped("receipts_archive_differs", archive=str(archive), error=problem)
 
 
-def _rotate_epochs_locked(live_file: Path, *, dry_run: bool) -> int:
+def _rotate_epochs_locked(live_file: Path, *, dry_run: bool, git_asked: bool) -> int | None:
     """Open an epoch when the open one is full, then archive the oldest closed ones while the live file keeps
-    ``RECEIPTS_MAX_RECORDS`` lines (ADR-119 decision 10). A dry run decides on the same bytes. Caller holds the lock."""
+    ``RECEIPTS_MAX_RECORDS`` lines (ADR-119 decision 10). ``None``: ask git first, without the lock the caller holds."""
     ledger = live_file.read_bytes()
     epochs = split_epochs(ledger)
-    if any((e.marker or {}).get("anchored", False) is not False for e in epochs):
+    if anchored_epochs(ledger):
         raise RotationStopped("receipts_anchored_ledger", adr="ADR-034")
-    moved = 0
-    if opened := epochs[-1].raw.count(b"\n") >= RECEIPTS_MAX_RECORDS:
+    moved, opened = 0, epochs[-1].raw.count(b"\n") >= RECEIPTS_MAX_RECORDS
+    due = opened or (len(epochs) > 1 and ledger.count(b"\n", len(epochs[0].raw)) >= RECEIPTS_MAX_RECORDS)
+    if due and not git_asked:
+        return None
+    if opened:
         if epochs[-1].number is None:
             raise RotationStopped("receipts_epoch_not_bound", epoch=None, problems=["epoch_number_mismatch"])
         _emit("INFO", "receipts_epoch_opening", epoch=(number := epochs[-1].number + 1), dry_run=dry_run)
@@ -371,11 +394,16 @@ def _chained_or_dry_run(live_file: Path, archive_file: Path, *, dry_run: bool) -
     lines after an unchained first one, without a marker, stay refused: the seal is the operator's step."""
     refuse_real_central_store_write_under_test_runner(live_file)
     try:
-        with _ledger_locked(live_file), live_file.open("rb") as handle:
-            if read_ledger_tail(live_file)[0] == TAIL_CHAINING:
+        for git_asked in (False, True):
+            if git_asked:  # only when there is something to do, and between two holds of the lock
+                _refuse_a_git_anchor(live_file)
+            with _ledger_locked(live_file), live_file.open("rb") as handle:
                 first = next((r for r in map(_receipt_record, handle) if r is not None), {})
-                if "prev_hash" in first or carries_epoch_marker(live_file):
-                    return _rotate_epochs_locked(live_file, dry_run=dry_run)
+                if read_ledger_tail(live_file)[0] != TAIL_CHAINING or not (
+                        "prev_hash" in first or carries_epoch_marker(live_file)):
+                    break
+                if (done := _rotate_epochs_locked(live_file, dry_run=dry_run, git_asked=git_asked)) is not None:
+                    return done
     except RotationStopped as exc:
         _emit("ERROR", exc.code, path=str(live_file), dry_run=dry_run, **exc.fields)
         return 1

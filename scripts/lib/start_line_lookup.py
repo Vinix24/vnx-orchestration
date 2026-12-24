@@ -1,6 +1,7 @@
-"""start_line_lookup.py: the start line of one dispatch, read from the live ledger (ADR-119 decision 2)."""
+"""start_line_lookup.py: the start line of one dispatch, read from the ledger (ADR-119 decisions 2 and 11)."""
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, Optional, Tuple, Union
 
 from identity_block import LOOKUP_FAILED
+from ndjson_hash_chain import ledger_segments
 from ndjson_io import TORN_TAIL_CLOSED
 from receipt_schema import DISPATCH_STARTED_EVENT_TYPE
 
@@ -18,17 +20,23 @@ _BLOCK_BYTES = 8 * 1024 * 1024
 def latest_start_line(project_id: str, dispatch_id: str, state_dir: Any) -> Union[Dict[str, Any], str, None]:
     """The ``dispatch_started`` line with the highest ``attempt`` of exactly ``(project_id, dispatch_id)``.
 
-    ``None`` when there is none (no ledger included); ``identity_block.LOOKUP_FAILED`` when the ledger
-    cannot be read or a line that names this id is broken. An unterminated last line is no failure.
-    Never raises. Reads the LIVE file only: a line that a rotation moved to an archive is not found.
+    The archives are opened, newest first, only when the live file has none. ``None``: every segment was read;
+    ``identity_block.LOOKUP_FAILED``: one cannot be, or a line that names this id is broken. An unterminated
+    last line of the live file is no failure. Never raises.
     """
     if not (isinstance(dispatch_id, str) and dispatch_id.strip()):
         return None
     try:
-        with (Path(state_dir) / "t0_receipts.ndjson").open("rb") as handle:
-            return _highest_attempt(handle, project_id, dispatch_id)
-    except FileNotFoundError:
-        return None
+        ledger, found = Path(state_dir) / "t0_receipts.ndjson", None
+        if ledger.exists():
+            with ledger.open("rb") as handle:
+                found = _highest_attempt(handle, project_id, dispatch_id)
+        archives = () if found else reversed(ledger_segments(ledger)[:-1])  # the last one is the live file
+        for segment in archives:
+            whole = io.BytesIO(segment.read() + b"\n")  # an archive has no torn tail
+            if found := _highest_attempt(whole, project_id, dispatch_id):
+                break
+        return found
     except Exception as exc:  # vnx-broad-except: the caller books an audit line; the failure is its answer
         logger.warning("start_line_lookup: no answer for %s in %s: %r", dispatch_id, state_dir, exc)
         return LOOKUP_FAILED

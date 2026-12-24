@@ -38,6 +38,7 @@ from ndjson_hash_chain import (  # noqa: E402
     _ledger_locked,
     compute_entry_hash,
     epoch_state,
+    record_anchored_epoch_locked,
     walk_chain,
 )
 from ndjson_hash_chain import verify_chain as _base_verify_chain  # noqa: E402
@@ -972,7 +973,7 @@ def seal_and_commit_origin(
             epoch = new_epoch
             opened_new_epoch = True
         else:
-            epoch = max_epoch
+            epoch = record_anchored_epoch_locked(ledger_path, max_epoch)  # its marker may not have the flag
 
         identity = ledger_identity(project_id, ledger_path, project_data_dir)
         local_existing = _read_local_head_anchor(project_root, anchor_key(identity, epoch))
