@@ -256,13 +256,15 @@ python3 scripts/ci/test_stability.py --base "$base" --head "$(git rev-parse HEAD
 |---|---|---|
 | A | each file alone | a test that needs a neighbour |
 | B1-B3 | all files under the workers, order shuffled by a printed seed | order and company |
-| C | as B, each process with an empty `.vnx-data/` and `build/` | leftover folders |
+| C | as B, each process with an empty `.vnx-data/` and `build/`; only when neither is there at the start | leftover folders |
 | D | as B, beside one busy process per core | time limits on a busy runner |
 
-Run C renames what stands at those two names into `.stability-aside/` and puts
-it back afterwards. Exit 2 names where the content is when that fails.
-Run the script in a clean worktree of its own, not in a checkout that other processes use:
-what another process writes in `.vnx-data/` during run C is gone afterwards.
+Run C only runs when neither `.vnx-data` nor `build` is there at the start, so
+run the script in a clean worktree of its own, which no other process may use.
+
+Exit 0: every run finished, whatever the verdict.
+Exit 2: the script could not do its work.
+Exit 3: a run did not finish or did not start, and the summary says which and why.
 
 The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
 (failed in one run, passed in another), `broken` (failed wherever it ran),
@@ -272,4 +274,4 @@ The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
 **Repeat a failure:** paste the printed command in the repository root, with a
 `python3` that has the tools of `scripts/ci/profile_a_constraints.txt`. The
 command of run C makes `.vnx-data/` and `build/` and stops when one is there:
-move yours aside first, and remove the new ones afterwards.
+run it in a clean worktree of its own, and remove the new ones afterwards.

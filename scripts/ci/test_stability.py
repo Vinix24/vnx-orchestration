@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Run the test files a PR touches in other company, order and load. Advice only.
 
-Runs and verdicts: see docs/core/CI_PROFILE_A.md. Exit 0 for every verdict, because this blocks
-nothing. Exit 2 when the script could not do its work (unusable input, git failed).
+Runs and verdicts: see docs/core/CI_PROFILE_A.md. It blocks nothing: exit 0 when every run finished,
+whatever the verdict; 3 when a run did not; 2 when the script could not do its work (unusable input, git failed).
 """
 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import json
 import os
@@ -33,7 +32,8 @@ SERIAL = "scripts/ci/serial_tests.txt"
 MAX_FILES = 12
 RUNS = ("A", "B1", "B2", "B3", "C", "D")
 EMPTY_DIRS = (".vnx-data", "build")
-ASIDE = ".stability-aside"
+NOT_DONE = {"cut off": "the time budget ran out", "not started": "the time budget was used up",
+            "unreadable": "pytest left no whole record"}
 LOOKS_FOR = ("A: needs a neighbour. B: order and company. C: leftover folders in the checkout. "
              "D: time limits on a busy runner.")
 
@@ -185,10 +185,19 @@ def run_pytest(root: Path, args: list[str], deadline: float) -> tuple[str, dict]
         try:
             returncode = process.wait(timeout=left)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
             return "cut off", {}
+        finally:  # also on Ctrl-C: nothing of this run may write after it
+            end_group(process)
         return read_record(record, returncode)
+
+
+def end_group(process: subprocess.Popen) -> None:
+    """Kill what is left of the process group that *process* leads, and collect *process*."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):  # vnx-silent-except: the group is gone; macOS says EPERM for only ended ones
+        pass
+    process.wait()
 
 
 def remove(path: Path) -> None:
@@ -199,70 +208,31 @@ def remove(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def put_back(moved: dict, holder: Path | None) -> None:
-    lost = []
-    for path, kept in moved.items():
-        try:
-            remove(path)
-            if kept:
-                kept.rename(path)
-        except OSError as exc:
-            lost.append(f"{path}: {exc}" + (f"; its content is in {kept}" if kept else ""))
-    if lost:
-        raise Unusable("could not put back " + " | ".join(lost))
-    if holder:
-        holder.rmdir()
+def no_folders(result: dict, why: str) -> None:
+    print(f"test_stability: run C has no empty folders: {why}", file=sys.stderr)
+    result.update(state="no empty folders", why=why)
 
 
-@contextlib.contextmanager
-def empty_folders(root: Path):
-    """Yield a function that leaves EMPTY_DIRS there and empty, or raises OSError.
-
-    What stood at those names is renamed aside and put back at the end, never deleted.
-    """
-    moved, holder = {}, None  # path -> where its content is kept; None when nothing stood there
-
-    def clear() -> None:
-        nonlocal holder
-        if holder is None:  # this mkdir is the lock: one run C per checkout
-            try:
-                (root / ASIDE).mkdir()
-            except FileExistsError:
-                raise FileExistsError(f"{root / ASIDE} is there: another run C is working here, or one was killed. "
-                                      f"What it holds belongs at {' and '.join(EMPTY_DIRS)} in {root}.") from None
-            holder = root / ASIDE
-        for path in (root / name for name in EMPTY_DIRS):
-            if path not in moved:
-                try:
-                    moved[path] = path.rename(holder / path.name)
-                except FileNotFoundError:
-                    moved[path] = None
-            remove(path)
-            path.mkdir()
-
-    try:
-        yield clear
-    finally:
-        put_back(moved, holder)
-
-
-def one_run(root: Path, selection: dict, run: str, head: str, options) -> dict:
-    """All processes of one run, with the folders of C and the load of D around them."""
+def one_run(root: Path, selection: dict, run: str, head: str, options, taken: list) -> dict:
+    """One run, with the folders of C and the load of D around it. *taken*: names that stood there before run A."""
     started, busy = time.monotonic(), []
-    result = {"state": "done", "tests": {}, "commands": {}}
-    try:
-        if run == "D":
-            seconds = max(0.0, min(options.load_seconds, options.deadline - started))
-            spin = f"import time\ne = time.monotonic() + {seconds}\nwhile time.monotonic() < e: pass"
-            busy = [subprocess.Popen([sys.executable, "-c", spin]) for _ in range(options.load_processes)]
-        with empty_folders(root) if run == "C" else contextlib.nullcontext() as clear:
+    result = {"state": "done", "why": "", "tests": {}, "commands": {}}
+    if run == "C" and taken:  # what stands there is not ours: neither used nor removed
+        no_folders(result, f"{' and '.join(taken)} stood in {root} before the first run; "
+                           "run the script in a clean worktree of its own")
+    else:
+        try:
+            if run == "D":
+                seconds = max(0.0, min(options.load_seconds, options.deadline - started))
+                spin = f"import time\ne = time.monotonic() + {seconds}\nwhile time.monotonic() < e: pass"
+                busy = [subprocess.Popen([sys.executable, "-c", spin]) for _ in range(options.load_processes)]
             for seed, files, workers in units(selection, run, head):
                 try:
-                    if clear:
-                        clear()
+                    for name in EMPTY_DIRS if run == "C" else ():
+                        remove(root / name)
+                        (root / name).mkdir()
                 except OSError as exc:
-                    print(f"test_stability: run {run} has no empty folders: {exc}", file=sys.stderr)
-                    result["state"] = "no empty folders"
+                    no_folders(result, str(exc))
                     break
                 args = pytest_args(selection["settings"], seed, files, workers)
                 state, outcomes = run_pytest(root, args, options.deadline)
@@ -271,10 +241,15 @@ def one_run(root: Path, selection: dict, run: str, head: str, options) -> dict:
                 for node, outcome in outcomes.items():
                     result["tests"][node] = outcome
                     result["commands"][node] = repeat_command(root, run, args)
-    finally:
-        for process in busy:
-            process.kill()
-            process.wait()
+        finally:
+            for process in busy:
+                process.kill()
+                process.wait()
+            for name in EMPTY_DIRS if run == "C" else ():
+                try:
+                    remove(root / name)
+                except OSError as exc:
+                    no_folders(result, str(exc))
     result["seconds"] = round(time.monotonic() - started, 1)
     return result
 
@@ -302,7 +277,10 @@ def verdict_of(rows: list, states: list, incomplete: bool) -> str:
 
 
 def measure(root: Path, selection: dict, head: str, options) -> dict:
-    results = {run: one_run(root, selection, run, head, options) for run in RUNS} if selection["files"] else {}
+    # Looked at once, before run A. A listing holds a dangling symlink too, and one that fails raises.
+    there = {name.casefold() for name in os.listdir(root)}  # casefold: macOS takes Build for build
+    taken = [name for name in EMPTY_DIRS if name in there]
+    results = {run: one_run(root, selection, run, head, options, taken) for run in RUNS} if selection["files"] else {}
     seen = {node.split("::")[0] for r in results.values() for node, o in r["tests"].items()
             if o in ("passed", "failed")}
     silent = sorted(set(selection["files"]) - seen)
@@ -313,14 +291,24 @@ def measure(root: Path, selection: dict, head: str, options) -> dict:
     return {"verdict": verdict, "head": head, "files_run": selection["files"], "rows": rows,
             "files_left_out": selection["left_out"], "files_without_result": silent,
             "seeds": {run: seed_of(head, run) for run in RUNS[1:]},
-            "runs": {run: {"state": r["state"], "seconds": r["seconds"]} for run, r in results.items()}}
+            "runs": {run: {"state": r["state"], "seconds": r["seconds"]} for run, r in results.items()},
+            "not_tested": [f"Run {run} did not {'finish' if r['tests'] else 'test anything'}: "
+                           f"{r['why'] or NOT_DONE.get(r['state'], 'unknown state')}."
+                           for run, r in results.items() if r["state"] != "done"]}
+
+
+def exit_code(report: dict) -> int:
+    """0 only when every run says it finished; a skipped run never counts as green."""
+    return 0 if all(r.get("state") == "done" for r in report["runs"].values()) else 3
 
 
 def summary_of(report: dict) -> str:
     def cell(text: str) -> str:
         return re.sub(r"[|`\r\n]", " ", text)
 
-    out = [f"### Test stability: {report['verdict']} (advice, blocks nothing)", "", LOOKS_FOR, "",
+    out = [f"### Test stability: {report['verdict']} (advice, blocks nothing)", ""]
+    out += [line for note in report["not_tested"] for line in (f"**{cell(note)}**", "")]
+    out += [LOOKS_FOR, "",
            f"Files run: {len(report['files_run'])}. Seeds: {report['seeds']}", ""]
     out += [f"- run: {cell(f)}" for f in report["files_run"]]
     out += [f"- left out: {cell(f)} ({why})" for f, why in report["files_left_out"].items()]
@@ -378,11 +366,12 @@ def main(argv=None) -> int:
             append_to(os.environ.get("GITHUB_OUTPUT"), line + "\n")
             if selection["files"] or not selection["left_out"]:
                 return 0
-        publish(measure(root, selection, options.head, options), Path(options.output))
+        report = measure(root, selection, options.head, options)
+        publish(report, Path(options.output))
     except (Unusable, classify.MalformedPathsError, OSError, UnicodeDecodeError) as exc:
         print(f"test_stability: {exc}", file=sys.stderr)
         return 2
-    return 0
+    return exit_code(report)
 
 
 if __name__ == "__main__":

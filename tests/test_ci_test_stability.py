@@ -1,8 +1,9 @@
 """scripts/ci/test_stability.py on small trees, with real pytest runs."""
+import contextlib
 import importlib.util
 import json
 import os
-import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -50,36 +51,25 @@ def tree(tmp_path, changed, before=None, excluded=()):
     return root, base, head
 
 
-def run(tmp_path, root, base, head, *extra):
+def run(tmp_path, root, base, head, *extra, code=0):
     output = tmp_path / "out.json"
     done = subprocess.run(
         [sys.executable, str(CI / "test_stability.py"), "--root", str(root), "--base", base, "--head", head,
          "--paths-file", str(tmp_path / "paths.txt"), "--output", str(output),
          "--load-processes", "1", "--load-seconds", "2", *extra],
         capture_output=True, text=True, env={k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")})
-    assert done.returncode == 0, done.stdout + done.stderr
-    return json.loads(output.read_text()), done.stdout
-
-
-def test_clean_file_is_stable_and_a_present_folder_survives(tmp_path):
-    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
-    (root / ".vnx-data").mkdir()
-    (root / ".vnx-data" / "keep").write_text("mine")
-    report, _ = run(tmp_path, root, base, head)
-    assert report["verdict"] == "stable"
-    assert {name: r["state"] for name, r in report["runs"].items()} == dict.fromkeys(stability.RUNS, "done")
-    assert (root / ".vnx-data" / "keep").read_text() == "mine"
-    assert not (root / "build").exists()
+    assert done.returncode == code, done.stdout + done.stderr
+    return json.loads(output.read_text()), done
 
 
 def test_needs_its_neighbour_is_unstable_and_the_command_repeats_it(tmp_path):
     needers = "".join(f"def test_needs_{i}():\n    assert STATE\n\n" for i in range(7))
     text = f"STATE = []\n\n{needers}def test_provides():\n    STATE.append(1)\n"
     root, base, head = tree(tmp_path, {"tests/test_order.py": text})
-    report, stdout = run(tmp_path, root, base, head)
+    report, done = run(tmp_path, root, base, head)
     assert report["verdict"] == "unstable"
     row = next(r for r in report["rows"] if "A" in r["runs"])
-    assert row["verdict"] == "unstable" and "::warning::test stability: unstable" in stdout
+    assert row["verdict"] == "unstable" and "::warning::test stability: unstable" in done.stdout
     shim = tmp_path / "bin" / "python3"
     shim.parent.mkdir()
     shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
@@ -90,20 +80,19 @@ def test_needs_its_neighbour_is_unstable_and_the_command_repeats_it(tmp_path):
 
 
 def test_leftover_folder_is_found_in_c_only(tmp_path):
-    root, base, head = tree(tmp_path, {
-        "tests/test_folder.py": "import os\n\ndef test_no_folder():\n    assert not os.path.exists('.vnx-data')\n"})
+    text = ("import os\n\ndef test_cache():\n    assert not os.path.isdir('.vnx-data') or os.listdir('.vnx-data')\n"
+            "    os.makedirs('.vnx-data/cache', exist_ok=True)\n")
+    root, base, head = tree(tmp_path, {"tests/test_cache.py": text})
     report, _ = run(tmp_path, root, base, head)
     assert [(r["verdict"], r["runs"]) for r in report["rows"]] == [("unstable", ["C"])]
     command = report["rows"][0]["command"]
-    assert command.startswith("mkdir .vnx-data build && ")
-    assert not (root / ".vnx-data").exists()
-    (root / "build").mkdir()  # the printed command stops on a folder that is there
+    assert command.startswith("mkdir .vnx-data build && ")  # it stops on a folder that is there
     assert subprocess.run(command, shell=True, cwd=root, capture_output=True).returncode != 0
 
 
 def test_always_failing_is_broken(tmp_path):
     root, base, head = tree(tmp_path, {"tests/test_bad.py": "def test_bad():\n    assert False, 'SECRETOUTPUT'\n"})
-    report, stdout = run(tmp_path, root, base, head)
+    report, _ = run(tmp_path, root, base, head)
     assert report["verdict"] == "broken"
     assert report["rows"][0]["runs"] == list(stability.RUNS)
     assert "SECRETOUTPUT" not in json.dumps(report) + stability.summary_of(report)
@@ -142,16 +131,20 @@ VANISH = ("import os\n\ndef pytest_sessionfinish(session):\n"
 @pytest.mark.parametrize("changed,extra", [
     ({"tests/test_gone.py": "import time\n\ndef test_slow():\n    time.sleep(30)\n"}, ["--budget-seconds", "2"]),
     ({"tests/test_gone.py": PASSES, "tests/conftest.py": VANISH}, []),
-], ids=["cut off", "no record"])
+    ({"tests/test_gone.py": PASSES}, ["--budget-seconds", "0"]),
+], ids=["cut off", "no record", "not started"])
 def test_a_cut_off_or_unreadable_run_is_never_stable(tmp_path, changed, extra):
     root, base, head = tree(tmp_path, changed)
-    report, _ = run(tmp_path, root, base, head, *extra)
-    assert report["verdict"] == "not_measured"
+    report, done = run(tmp_path, root, base, head, *extra, code=3)
+    assert report["verdict"] == "not_measured" and "**Run A did not test anything: " in done.stdout
 
 
 def test_an_unknown_or_missing_run_state_is_not_stable():
+    assert stability.verdict_of([], ["done"], False) == "stable"
     for states in ([], [None], [""], ["weird"], ["done", "cut off"], ["not started"]):
         assert stability.verdict_of([], states, False) == "not_measured", states
+    for bad in ({}, {"state": None}, {"state": ""}, {"state": "weird"}):
+        assert stability.exit_code({"runs": {"A": {"state": "done"}, "B1": bad}}) == 3, bad
 
 
 @pytest.mark.parametrize("record", [None, "{", "{}", '{"exitstatus": null, "collected": [], "outcomes": {}}',
@@ -188,32 +181,10 @@ def test_shuffle_order_follows_the_seed_and_is_off_without_it(tmp_path):
     assert [line.rsplit("_", 1)[1] for line in order()] == [str(i) for i in range(12)]
 
 
-def folders(root):
-    for name in stability.EMPTY_DIRS:
-        (root / name).mkdir()
-        (root / name / "keep").write_text("mine")
-    return lambda: sorted(str(f.relative_to(root)) for f in root.glob("*/keep")) + list(root.glob(".stability-*"))
-
-
 def run_c(tmp_path, root, base, head, seconds=60):
     selection = stability.select(root, base, head, tmp_path / "paths.txt")
     options = SimpleNamespace(deadline=time.monotonic() + seconds)
-    return stability.one_run(root, selection, "C", head, options)
-
-
-KEPT = [".vnx-data/keep", "build/keep"]
-
-
-@pytest.mark.parametrize("before", [False, True], ids=["left by run A", "there before"])
-def test_run_c_starts_from_empty_folders_and_what_stood_there_comes_back(tmp_path, before):
-    text = ("import os\n\ndef test_cache():\n    assert not os.path.isdir('.vnx-data') or os.listdir('.vnx-data')\n"
-            "    os.makedirs('.vnx-data/cache', exist_ok=True)\n")
-    root, base, head = tree(tmp_path, {"tests/test_cache.py": text})
-    kept = folders(root) if before else None
-    report, _ = run(tmp_path, root, base, head)
-    assert [(r["verdict"], r["runs"]) for r in report["rows"]] == [("unstable", ["C"])]
-    assert kept is None or kept() == KEPT
-    assert (root / ".vnx-data" / "cache").is_dir()
+    return stability.one_run(root, selection, "C", head, options, [])
 
 
 def test_each_process_of_run_c_starts_from_empty_folders(tmp_path):
@@ -226,85 +197,124 @@ def test_each_process_of_run_c_starts_from_empty_folders(tmp_path):
     assert not any((root / name).exists() for name in stability.EMPTY_DIRS)
 
 
-def test_a_cut_off_or_raising_run_c_puts_the_content_back(tmp_path, monkeypatch):
-    root, base, head = tree(tmp_path, {"tests/test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(60)\n"})
-    kept = folders(root)
-    assert run_c(tmp_path, root, base, head, seconds=5)["state"] == "cut off" and kept() == KEPT
-
-    def boom(*_args):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(stability, "run_pytest", boom)
-    with pytest.raises(RuntimeError):
-        run_c(tmp_path, root, base, head)
-    assert kept() == KEPT
+def content(path):
+    if path.is_symlink():
+        return "link", os.readlink(path), content(path.resolve())
+    if path.is_dir():
+        return {child.name: content(child) for child in path.iterdir()}
+    return path.read_bytes() if path.exists() else None
 
 
-@pytest.mark.parametrize("kind", ["symlink", "dangling", "file"])
-def test_a_symlink_or_file_at_the_name_is_the_same_afterwards(tmp_path, kind):
-    text = "def test_write():\n    open('.vnx-data/new', 'w').close()\n"
-    root, base, head = tree(tmp_path, {"tests/test_write.py": text})
-    target, name = tmp_path / "target", root / ".vnx-data"
+@pytest.mark.parametrize("kind", ["folder", "empty folder", "file", "symlink", "dangling symlink"])
+def test_what_stands_there_is_not_touched_and_run_c_does_not_start(tmp_path, kind):
+    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
+    name, target = root / ".vnx-data", tmp_path / "target"
+    if "symlink" in kind:
+        name.symlink_to(target)
+    holder = target if kind == "symlink" else name
     if kind == "file":
         name.write_text("mine")
-    else:
-        name.symlink_to(target)
-    if kind == "symlink":
-        target.mkdir()
-        (target / "keep").write_text("mine")
-    assert run_c(tmp_path, root, base, head)["tests"] == {"tests/test_write.py::test_write": "passed"}
-    if kind == "file":
-        assert name.read_text() == "mine" and not name.is_symlink()
-    else:
-        assert os.readlink(name) == str(target)
-        assert [f.name for f in target.glob("*")] == (["keep"] if kind == "symlink" else [])
+    elif kind != "dangling symlink":
+        holder.mkdir()
+        if kind != "empty folder":
+            (holder / "keep").write_text("mine")
+    before = content(name), content(root / "build")
+    report, done = run(tmp_path, root, base, head, code=3)
+    assert (content(name), content(root / "build")) == before
+    states = {run_name: r["state"] for run_name, r in report["runs"].items()}
+    assert states == {**dict.fromkeys(stability.RUNS, "done"), "C": "no empty folders"}
+    assert report["verdict"] == "not_measured"
+    assert f".vnx-data stood in {root.resolve()}" in done.stderr
+    summary = done.stdout[done.stdout.index("### Test stability"):].splitlines()  # after what pytest prints
+    assert summary[2].startswith("**Run C did not test anything: .vnx-data stood in ")
 
 
-@pytest.mark.parametrize("broken", ["aside", "back"])
-def test_a_failed_move_is_never_stable_and_loses_nothing(tmp_path, monkeypatch, capsys, broken):
+def test_a_root_that_cannot_be_listed_is_not_taken_for_empty(tmp_path):
+    with pytest.raises(OSError):
+        stability.measure(tmp_path / "gone", {"files": []}, "head", None)
+
+
+@pytest.mark.parametrize("broken", ["mkdir", "rmtree"])
+def test_an_os_error_on_the_folders_of_run_c_is_no_empty_folders(tmp_path, monkeypatch, broken):
     root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
-    kept, rename = folders(root), Path.rename
+    owner = Path if broken == "mkdir" else stability.shutil
+    real = getattr(owner, broken)
 
-    def fail(path, to):
-        if path.name == "build" and (path.parent == root) == (broken == "aside"):
+    def fail(path, *args, **kwargs):
+        if Path(path) == root / "build":
             raise PermissionError("denied")
-        return rename(path, to)
+        return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "rename", fail)
-    if broken == "aside":
-        result = run_c(tmp_path, root, base, head)
-        assert (result["state"], result["tests"], kept()) == ("no empty folders", {}, KEPT)
-        assert stability.verdict_of([], ["done", result["state"]], False) == "not_measured"
-        return
-    args = ["--root", str(root), "--base", base, "--head", head, "--paths-file", str(tmp_path / "paths.txt")]
-    assert stability.main([*args, "--output", str(tmp_path / "out.json"), "--load-processes", "0"]) == 2
-    [holder] = root.glob(".stability-aside")
-    assert str(holder / "build") in capsys.readouterr().err and (holder / "build" / "keep").read_text() == "mine"
-    assert not (tmp_path / "out.json").exists()
+    monkeypatch.setattr(owner, broken, fail)
+    assert run_c(tmp_path, root, base, head)["state"] == "no empty folders"
 
 
-def snapshot(root):
-    return {p.relative_to(root): p.is_file() and p.read_bytes() for p in root.rglob("*") if ".git" not in p.parts}
+def test_ctrl_c_ends_the_pytest_process(tmp_path, monkeypatch):
+    marker = tmp_path / "started"
+    text = ("import time\n\ndef test_writes():\n    for _ in range(3000):\n"
+            f"        open('.vnx-data/keep', 'w').write('theirs')\n        open({str(marker)!r}, 'w').close()\n"
+            "        time.sleep(0.02)\n")
+    root, base, head = tree(tmp_path, {"tests/test_writes.py": text})
+    (root / ".vnx-data").mkdir()
+    (root / ".vnx-data" / "keep").write_text("mine")
+    selection = stability.select(root, base, head, tmp_path / "paths.txt")  # git waits too: before the patch
+    wait, seen = subprocess.Popen.wait, []
+
+    def interrupted(process, timeout=None):
+        if seen:
+            return wait(process, timeout)
+        seen.append(process)
+        deadline = time.monotonic() + 60
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "wait", interrupted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            stability.measure(root, selection, head, SimpleNamespace(deadline=time.monotonic() + 90))
+        assert marker.exists() and seen[0].returncode == -signal.SIGKILL
+    finally:
+        monkeypatch.undo()
+        if seen:
+            stability.end_group(seen[0])
 
 
-def test_a_second_run_c_in_one_checkout_changes_nothing(tmp_path):
-    kept = folders(tmp_path)
-    with stability.empty_folders(tmp_path) as first:
-        first()
-        before = snapshot(tmp_path)
-        with stability.empty_folders(tmp_path) as second:
-            with pytest.raises(OSError):
-                second()
-            assert snapshot(tmp_path) == before
-        assert snapshot(tmp_path) == before
-    assert kept() == KEPT and (tmp_path / "build" / "keep").read_text() == "mine"
+def gone(pid, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.01)
+    return False
 
 
-def test_run_c_leaves_the_folder_of_a_killed_run_alone(tmp_path, capsys):
-    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
-    (root / ".stability-aside" / "build").mkdir(parents=True)
-    (root / ".stability-aside" / "build" / "keep").write_text("mine")
-    before = snapshot(root)
-    result = run_c(tmp_path, root, base, head)
-    assert (result["state"], result["tests"], snapshot(root)) == ("no empty folders", {}, before)
-    assert str(root.resolve() / ".stability-aside") in capsys.readouterr().err
+def test_a_process_left_behind_by_a_test_is_ended(tmp_path):
+    marker = tmp_path / "pid"
+    text = ("import subprocess, sys\n\ndef test_leaves():\n"
+            "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"    open({str(marker)!r}, 'w').write(str(child.pid))\n")
+    root, base, head = tree(tmp_path, {"tests/test_leaves.py": text})
+    settings = stability.select(root, base, head, tmp_path / "paths.txt")["settings"]
+    args = stability.pytest_args(settings, None, ["tests/test_leaves.py"], 0)
+    try:
+        assert stability.run_pytest(root, args, time.monotonic() + 60)[0] == "done"
+        assert gone(int(marker.read_text()))
+    finally:
+        if marker.exists() and not gone(int(marker.read_text()), 0.1):
+            os.kill(int(marker.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError, OSError])
+def test_only_a_group_that_is_gone_is_passed_over(monkeypatch, error):
+    process = subprocess.Popen([sys.executable, "-c", ""], start_new_session=True)
+    process.wait()
+
+    def killpg(*_args):
+        raise error("other")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    with pytest.raises(OSError) if error is OSError else contextlib.nullcontext():
+        stability.end_group(process)
