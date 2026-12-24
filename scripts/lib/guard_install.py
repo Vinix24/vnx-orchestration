@@ -69,7 +69,8 @@ GUARD_EVENTS: Tuple[Tuple[str, str], ...] = (
 )
 BELL_HOOK = "agent_message_bell_hook.sh"
 BELL_USER_MARK = 'SCOPE="${2:-}"'  # the line in the hook that reads the second word, `user`
-BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"))
+BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"),
+               ("PreToolUse", "send"))
 STATE_OK = "ok"
 STATE_DIFFERS = "differs"
 STATE_MISSING = "missing"
@@ -165,11 +166,12 @@ def is_bell_hook(hook: object) -> bool:
 
 
 def _bell_group(event: str, word: str) -> dict:
-    """The project's group for this event; not through the shim, which maps the waking exit 2 to 1."""
+    """The group for this event, as the project settings have it (``send`` has no project entry); not through
+    the shim, which maps the waking exit 2 to 1."""
     command = (f"bash -c 'f=\"$HOME/{CURRENT_REL}/scripts/hooks/{BELL_HOOK}\"; "
                f"[ ! -f \"$f\" ] || [ ! -r \"$f\" ] || exec bash \"$f\" {word} user'")
     hook = {"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}
-    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged" else {"matcher": "", "hooks": [hook]})
+    return ({"hooks": [{**hook, "asyncRewake": True}]} if event == "FileChanged" else {"matcher": "SendMessage" if word == "send" else "", "hooks": [hook]})
 
 
 class EntrySet(NamedTuple):

@@ -780,3 +780,13 @@ def test_unreadable_settings_give_an_unknown_bell(home):
     for event, _ in gi.BELL_EVENTS:
         assert f"  bell entry {event}: unknown" in text
     assert "doorbell: off" not in text
+
+
+def test_the_three_old_bell_entries_are_half_on(home):
+    account = _account(home)
+    old = gi.BELL._replace(groups=gi.BELL.groups[:3])
+    assert gi.write_settings(account / "settings.json", sets=(gi.GUARD, old)).status == "written"
+    _bell_hook(home)
+    code, text = _checked(home)
+    assert code == 1 and "half on" in text
+    _assert_repairable(_bell_problems(text), account, ("PreToolUse",))

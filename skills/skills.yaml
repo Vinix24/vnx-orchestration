@@ -135,6 +135,11 @@ skills:
     type: orchestration
     terminal: T0
 
+  agent-messages:
+    name: "@agent-messages"
+    file: "agent-messages/SKILL.md"
+    type: reference
+
   fabric-reference:
     name: "@fabric-reference"
     file: "fabric-reference/SKILL.md"
