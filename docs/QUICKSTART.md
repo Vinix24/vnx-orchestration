@@ -104,17 +104,18 @@ its receipt in `state/t0_receipts.ndjson`, one JSON line per dispatch. `vnx doct
 prints this project's store root on its `state:location` line, so derive `$DATA`
 from it and use that path in every command you copy.
 
-No pip `vnx` command reads a receipt, so this step needs a checkout. Clone
-`vnx-orchestration` and run its query script as a Python file from your project
-directory. Query the receipt instead of reading the file:
+Read the receipt from your project directory:
 
 ```bash
-DATA=$(vnx doctor | sed -n 's/.*state:location.*: //p')
-python3 <path-to-checkout>/scripts/receipt_query.py by-dispatch <dispatch-id> --state-dir $DATA/state
+vnx receipt show <dispatch-id>
 ```
 
-Without a checkout you can still read the report file and `tail -n 1` the
-receipt file by hand.
+It prints one line per receipt (time, event, status) with the provider, model,
+commit, branch, PR, report path and, when the status is not a success, the
+reason. A field the receipt does not carry is left out. `--json` prints the
+receipts unchanged. The exit code is 0 when a receipt was found, 1 when the
+ledger holds none for this id, and 2 when the project or the ledger cannot be
+read.
 
 A receipt that reads `[failed]` can be correct. If `origin` is a local bare
 repository and not a real GitHub remote, `gh pr create` has nothing to talk to
