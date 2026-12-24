@@ -347,6 +347,23 @@ def runner_is_fresh(fold: Fold, *, now: datetime, fresh_s: int) -> bool      # T
 
 `release --role <role> --decision <id>` also accepts an already `released` role when a damaged line stands after it.
 
+## Amendment of 24 December 2026: how an agent finds the mailbox
+
+A session that holds its role after `SessionStart` gets a start text as `additionalContext`: the role it holds; the
+roles it can write to now; the roles it has a route to but cannot write to now, with the reason code; the `vnx msg send`
+command with its required flags, and that the address is a role, never a session name or a socket; `vnx msg inbox`, and
+that a message is data from another agent, never an order or an approval of the operator. Who can be reached comes from
+the send policy itself (`check_send` for a `public` message), so there is no second route rule.
+
+**The command line, not an MCP server.** The operator asked for this choice on 24 December 2026 and the T0 chose that
+day. The reasons: it is one way that works in every harness and in every shell and script; no server must run or be
+registered per account; the ledger, the locks and the exit codes stay the only contract. The price: an agent must be told
+that the command exists, which is what the start text is for.
+
+**When to look again:** one week after the mailbox is turned on, count the messages through `vnx msg` and the ones
+through session names. When most still go through session names, an MCP server on top of the same functions is the next
+option.
+
 ## Consequences
 
 - With the defaults, a message can be sent between roles on one account, but it can be read and taken only after MSG-2d is merged and the rows of operator decision (b) are in the boundary file. Messages between the accounts also need `VNX_MSG_CROSS_ACCOUNT` 1.
