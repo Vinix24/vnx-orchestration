@@ -996,6 +996,11 @@ _SECURITY_PREFIXES: tuple[tuple[str, str], ...] = (
     ("scripts/lib/operator_queue_grant.py", "inbox-import"),
     ("scripts/lib/operator_queue_inbox.py", "inbox-import"),
     ("scripts/lib/operator_queue_steering_verdict.py", "inbox-import"),
+    # What an agent may do without a new answer of the operator (ADR-118, ADR-116).
+    ("scripts/lib/action_", "action-box"),
+    ("scripts/action_cli.py", "action-box"),
+    ("scripts/lib/standing_grant", "standing-grant"),
+    ("scripts/grant_cli.py", "standing-grant"),
 )
 # A directory named hooks anywhere in the path (hooks/, .claude/hooks/, ...).
 _SECURITY_DIR_NAMES: tuple[tuple[str, str], ...] = (("hooks", "hooks"),)

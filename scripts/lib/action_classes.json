@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "classes": {"internal_reversible": "log", "internal_consequence": "rule", "outward": "operator", "code": "dispatch_door"},
+  "actions": [
+    {"action": "mail.draft.place", "class": "internal_consequence", "open": true, "account_check": true, "data_classes": ["client", "own", "fabric"], "content_schema": "mail/1", "description": "Place a draft in a mailbox", "decision": null},
+    {"action": "probe.noop", "class": "outward", "open": true, "account_check": false, "data_classes": ["own", "fabric"], "content_schema": "noop/1", "description": "Do nothing, to test the approval box", "decision": null},
+    {"action": "mail.send", "class": "outward", "open": false, "account_check": true, "data_classes": ["client", "own", "fabric"], "content_schema": "mail/1", "description": "Send a mail", "decision": null},
+    {"action": "calendar.invite", "class": "outward", "open": false, "account_check": true, "data_classes": ["client", "own", "fabric"], "content_schema": null, "description": "Send a calendar invitation", "decision": null},
+    {"action": "post.publish", "class": "outward", "open": false, "account_check": true, "data_classes": ["client", "own", "fabric"], "content_schema": null, "description": "Publish a post", "decision": null},
+    {"action": "calendar.block.own", "class": "internal_consequence", "open": false, "account_check": true, "data_classes": ["client", "own", "fabric"], "content_schema": null, "description": "Block time in the own calendar", "decision": null}
+  ],
+  "outside": ["booking_confirmation", "newsletter", "newsletter_sign_up", "automatic_follow_up"]
+}
