@@ -86,7 +86,7 @@ TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({
     "dispatch", "gate", "gate-reanchor", "review", "dream", "memory",
     "snapshot", "restore", "quiesce-check", "pause", "resume",
     "pool", "release", "learning", "rework-attribution", "slot", "inbox",
-    "morning-round",
+    "morning-round", "update-main",
 })
 
 # Mode -> allowed command sets
