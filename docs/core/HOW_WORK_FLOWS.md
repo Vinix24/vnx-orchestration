@@ -81,10 +81,10 @@ Lists which `ready` deliverables may start now, in priority order.
 
 ### 5. Promote
 
-The operator moves a deliverable `proposed` to `ready`. A T0 may do it only under the project mandate.
+The operator moves a deliverable `proposed` to `ready`. A T0 may do it only under the project mandate, or through `scripts/planning_cli.py::promote_under_grant` for the one deliverable of its open claim on a standing grant (ADR-116; no command calls it yet).
 
 - **Who decides**: human; mechanical for the mandate check (`off`, `signed`, `plan_gate_cleared`).
-- **What is checked**: state is `proposed`; the track's plan gate does not block; an agent never promotes `learning` or `dreaming` output (`OPERATOR_ONLY_OUTPUT_KINDS`); the actor class may promote.
+- **What is checked**: state is `proposed`; the track's plan gate does not block; an agent never promotes `learning` or `dreaming` output (`OPERATOR_ONLY_OUTPUT_KINDS`); the actor class may promote. Under a grant the mandate check is replaced: the switch is on, the class is `t0`, and the grants ledger holds an open claim of this very process for this deliverable on a grant that is not revoked; anything else returns a code of ADR-116 (`tests/test_promote_under_grant.py::test_without_positive_proof_nothing_is_promoted`).
 - **When it fails**: `Cannot promote <id>: expected state 'proposed', found <state>`; `output_kind <kind> is never promoted by an agent`; `actor class <cls> may not promote: ...; the operator promotes`.
 - **Where**: `scripts/planning_cli.py::cmd_deliverable_promote`, `scripts/lib/plan_gate_enforcement.py::verify_promotion_grant`, `scripts/lib/tracks.py::OPERATOR_ONLY_OUTPUT_KINDS`.
 
@@ -203,6 +203,6 @@ When the orchestrator's context fills, a guard demands a rotation. The successor
 Open points that need a person go into an inbox ledger. The person answers; a grant on a PR point lets one thing pass.
 
 - **Who decides**: mechanical (ledger, state of a point); human (the answer and the grant).
-- **What is checked**: the point exists and is open and unanswered; the quote is present and bounded; `--grant` needs a `pr:<n>` point shown on a channel other than `cli`, with a ceiling and a reason; the actor class is `operator` or `t0`. A `grant:<proposal_sha256>` point (ADR-116) opens only with the question and copy block of a proposal in the grants ledger, and every answer on it needs that same actor class and presentation. It closes as `beantwoord` on any answer, as `vervallen` at `expires_at`, and stays open as `unknown` while the grants ledger is unreadable.
+- **What is checked**: the point exists and is open and unanswered; the quote is present and bounded; `--grant` needs a `pr:<n>` point shown on a channel other than `cli`, with a ceiling and a reason; the actor class is `operator` or `t0`. A `grant:<proposal_sha256>` point (ADR-116) opens only with the question and copy block of a proposal in the grants ledger, and every answer on it needs that same actor class and a presentation from before the second of the answer (`try again in a second`). It closes as `beantwoord` on any answer, as `vervallen` at `expires_at`, and stays open as `unknown` while the grants ledger is unreadable.
 - **When it fails**: `answer: the point does not exist`, `answer: the point is closed`, `answer: the point is already answered`, `answer: --grant needs a pr:<n> point`, `answer: --grant needs a ceiling and a reason on the point`; `answer: a grant: point needs to be presented to the operator on a channel other than cli`; `answer: actor class <class> may not grant; only operator or t0`.
 - **Where**: `scripts/lib/operator_queue_ask.py::answer`, `scripts/lib/operator_queue_ask.py::_answer_refusal`, `scripts/lib/operator_queue_grant.py::check_actor`, `scripts/lib/operator_queue_grant.py::measure_grant`, `scripts/lib/operator_queue.py::latest_grant`. Catalogue: `docs/core/SAFEGUARDS.md`, area "Planning, state and operator" (`docs/core/safeguards/planning-state-operator.md#p-95` to `#p-112`).

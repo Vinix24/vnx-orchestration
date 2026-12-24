@@ -216,7 +216,7 @@ def test_decide_command_is_printed_only_for_a_ref_the_inbox_answers(tmp_path, mo
     for ref, (bron, extra) in refs.items():
         assert oq.open_point(P, bron=bron, ref=ref, vraag="q", sluit_bij="x", opened_by="t", state_dir=sd, extra=extra)
         seen[ref] = oq.point_id(P, bron, ref, 1)
-        oq.append_line(P, "presented", {"point_id": seen[ref], "kanaal": "mc", "sessie": "s"}, state_dir=sd)
+        oq.append_line(P, "presented", {"point_id": seen[ref], "kanaal": "mc", "sessie": "s"}, now="2026-12-01T08:00:00Z", state_dir=sd)
     for ref, pid in seen.items():
         source = "question" if ref.startswith("antwoord:") else "decision"
         cmd = ma.decide_command(source, pid, ref)
