@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """``red_on_base``: run a PR's own tests on base code and on head code, verdict per test.
 
-Two worktrees, both removed in a ``finally``; HEAD's selected test files and changed
-conftests are copied into the base tree and the conftests the PR deleted are deleted
-there too, so only the code under test differs. One pytest run per side writes JUnit XML
+Two worktrees, both removed in a ``finally``; HEAD's selected test files, changed
+conftests and every other new or changed ``.py`` file below ``tests/`` (helpers) are
+copied into the base tree and the conftests the PR deleted are deleted there too, so
+only the code under test differs. One pytest run per side writes JUnit XML
 plus a collection manifest (``pytest_collection_manifest``), keyed by
 ``check_xdist_parity.junit_key_function()``; input is the selection of
 ``classify_ci_profile.py --tests-only``. ``behavior`` needs a demonstrable assertion
@@ -215,6 +216,16 @@ def _git(repo: Path, *args: str, strict: bool = False) -> str:
     return result.stdout.strip()
 
 
+def changed_helpers(repo: Path, base_rev: str, head_rev: str, named: list) -> list:
+    """The new or changed ``.py`` files below ``tests/`` that *named* does not hold; ``InputError``
+    when git cannot tell (an unread diff is not "no helpers")."""
+    result = subprocess.run(["git", "-C", str(repo), "diff", "--name-only", "--no-renames", "--diff-filter=AMT",
+                             "-z", base_rev, head_rev, "--", "tests/"], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise InputError(f"git diff of tests/ failed: {result.stderr.strip()}")
+    return [rel for rel in result.stdout.split("\0") if rel.endswith(".py") and rel not in named]
+
+
 def copy_refusal(head_tree: Path, base_tree: Path, rel: str) -> str:
     """Why copying *rel* from head to base could read or write outside the trees; ``""`` when it cannot."""
     source, target = head_tree / rel, base_tree / rel
@@ -327,7 +338,11 @@ def verify(repo: Path, base_rev: str, head_rev: str, files: list, conftests: lis
         for tree, rev in ((base_tree, base_rev), (head_tree, head_rev)):
             _git(repo, "worktree", "add", "--detach", str(tree),
                  _git(repo, "rev-parse", "--verify", f"{rev}^{{commit}}", strict=True), strict=True)
-        unusable = copy_head_tests(head_tree, base_tree, files, conftests)
+        helpers = changed_helpers(repo, base_rev, head_rev, files + conftests)
+        # A helper is mirrored like a conftest: one that cannot be copied leaves no file comparable.
+        unusable = copy_head_tests(head_tree, base_tree, files, conftests + helpers)
+        if helpers and not any(reason.startswith("refused") for reason in unusable.values()):
+            print(f"red_on_base: helper files copied to base: {', '.join(helpers)}")
         runnable = [rel for rel in files if rel not in unusable]
         entries, false_claims = [], list(claims)  # a claim no comparison confirmed is a false claim
         if runnable:  # an empty argument list would make pytest collect the whole tree
