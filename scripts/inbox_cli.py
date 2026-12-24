@@ -43,7 +43,7 @@ def _parser() -> argparse.ArgumentParser:
     ask.add_argument("--opened-by", default="T0")
     ask.add_argument("--ceiling", type=int, default=None, help="pr:<n> only: the line ceiling asked for (above 0)")
     ask.add_argument("--reason", default=None, help="pr:<n> only: " + ", ".join(sorted(oq.GRANT_REASONS)))
-    ans = sub.add_parser("answer", help="record the operator's own words for an antwoord:, pr: or proposal: point")
+    ans = sub.add_parser("answer", help="record the operator's own words for an antwoord:, pr:, proposal:, rulegap: or grant: point")
     ans.add_argument("point_id")
     ans.add_argument("--quote", required=True)
     ans.add_argument("--by", default="T0")

@@ -22,10 +22,11 @@ ALLOWED = (actor_class.OPERATOR, actor_class.T0)
 
 
 def check_actor(env: Optional[Mapping[str, str]] = None, isatty: Optional[bool] = None) -> str:
-    """The actor class when it may grant; QueueRefused for worker, automation and unknown."""
+    """The actor class when it may grant, with ``--grant`` or an answer on a ``grant:`` point; QueueRefused for
+    worker, automation and unknown."""
     who = actor_class.derive(env, isatty)
     if who not in ALLOWED:
-        raise oq.QueueRefused(f"answer --grant: actor class {who} may not grant; only operator or t0")
+        raise oq.QueueRefused(f"answer: actor class {who} may not grant; only operator or t0")
     return who
 
 
