@@ -871,6 +871,14 @@ class TestInitDoctorDataDirConsistency:
         ):
             monkeypatch.delenv(key, raising=False)
 
+        # vnx doctor also resolves the checkout's own project (config autowire).
+        # Give it a central store, as on a real machine; without one a .vnx-data
+        # left in the checkout wins and the guard warns about that project.
+        import vnx_paths
+        checkout_project_id = vnx_paths.resolve_project_id()
+        assert checkout_project_id, "the checkout must resolve a project_id"
+        (fake_home / ".vnx-data" / checkout_project_id).mkdir(parents=True)
+
         # vnx init with default resolution — state lands at
         # fake_home/.vnx-data/<project_id> (the canonical central dir).
         project_dir = tmp_path_factory.mktemp("project")
