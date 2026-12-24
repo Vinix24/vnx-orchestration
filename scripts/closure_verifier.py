@@ -26,6 +26,7 @@ from governance_receipts import emit_governance_receipt
 from review_contract import ReviewContract
 from codex_final_gate import enforce_codex_gate
 from codex_severity_translator import translate_findings as translate_codex_findings
+import gate_depth
 from gate_lane_contract import canonical_review_verdict
 from gate_status import (
     EXECUTION_ID_FIELD as _EXECUTION_ID_FIELD,
@@ -1239,6 +1240,13 @@ def _booking_evidence(
     return pointed, evidence_gate, ""
 
 
+def _message_with_reviewer_tests(evaluation: Any) -> str:
+    """The door's line plus, per seat, a red or empty test run (OI-3542). A report only."""
+    notes = [(f.seat, gate_depth.reviewer_tests(gate_depth.from_dict((f.record or {}).get("execution_depth"))))
+             for f in evaluation.fills]
+    return "; ".join([evaluation.message(), *(f"seat {seat} {text}" for seat, (text, show) in notes if show)])
+
+
 def check_review_gate_for_merge(
     pr_id: str,
     gate: str,
@@ -1337,7 +1345,7 @@ def check_review_gate_for_merge(
     )
     verdict: Dict[str, Any] = {
         "verdict": "GO" if evaluation.go else "NO-GO",
-        "message": evaluation.message(),
+        "message": _message_with_reviewer_tests(evaluation),
         "overridden": False,
         "override_reason": None,
         "gate": gate,

@@ -37,6 +37,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shlex
+import unicodedata
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Dict, Optional
 
@@ -93,6 +95,115 @@ def _diff_source(record: Dict[str, Any]) -> str:
 # Commands whose point is to get file content in front of the model.
 _FILE_READ_RE = re.compile(r"\b(sed|cat|head|tail|less|rg|grep|awk|find|ls)\b")
 
+# OI-3542: what the test runs of the reviewer gave. A report, never a finding.
+_SUMMARY_LINE_RE = re.compile(
+    r"^(?:=+ )?(no tests ran|\d+ [a-z ]+?(?:, \d+ [a-z ]+?)*) in \d+(?:\.\d+)?s(?: \([^)]*\))?(?: =+)?$")
+_NOT_PASSED_RE = re.compile(r"^(?:FAILED|ERROR) (?=\S)(.+?)(?: - .*)?$")
+# A command that starts with one of these, or has such a flag, mentions pytest without running tests.
+_NOT_A_RUNNER = frozenset("cat rg grep sed head tail less awk find ls echo printf git gh pip which wc".split())
+_NOT_A_RUN_FLAGS = frozenset({"--version", "--help", "--collect-only", "--co"})
+
+
+def _runs_pytest(command: str) -> bool:
+    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer) + [";"]
+    except ValueError:  # unbalanced quoting: fall back to plain words
+        tokens = command.split() + [";"]
+    words: list = []
+    for token in tokens:
+        if " " in token and words[-1:] in (["-c"], ["-lc"]):
+            if _runs_pytest(token):
+                return True
+        elif not set(token) <= set(";&|()"):
+            if words or not re.match(r"\w+=", token):
+                words.append(token)
+            continue
+        names = [word.rsplit("/", 1)[-1] for word in words]
+        if {"pytest", "py.test"}.intersection(names) and names[0] not in _NOT_A_RUNNER:
+            if not _NOT_A_RUN_FLAGS.intersection(words):
+                return True
+        words = []
+    return False
+
+
+def _test_run(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not _runs_pytest(str(item.get("command") or "")):
+        return None
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", str(item.get("aggregated_output") or "")).splitlines()
+    summaries = [m.group(1) for line in lines if (m := _SUMMARY_LINE_RE.match(line.rstrip()))]
+    run: Dict[str, Any] = {"summary": bool(summaries)}
+    if isinstance(item.get("exit_code"), int):
+        run["exit_code"] = item["exit_code"]
+    if not summaries:
+        return run
+    run.update(passed=0, failed=0, errors=0, skipped=0)
+    for number, word in re.findall(r"(\d+) (passed|failed|errors?|skipped)\b", ", ".join(summaries)):
+        run["errors" if word == "error" else word] += int(number)
+    start = next((i for i, line in enumerate(lines) if "short test summary info" in line), 0)
+    nodes = [
+        "".join(c for c in m.group(1) if not unicodedata.category(c).startswith("C"))[:200]
+        for line in lines[start:] if (m := _NOT_PASSED_RE.match(line))
+    ]
+    run["not_passed"] = list(dict.fromkeys(nodes))[:10]
+    return run
+
+
+def _is_red(run: Dict[str, Any]) -> bool:
+    return not run["summary"] or bool(run["failed"] or run["errors"])
+
+
+def _capped_runs(runs: list) -> Dict[str, Any]:
+    dropped = runs[:-10]
+    return {"test_runs": tuple(runs[-10:]), "test_runs_omitted": len(dropped),
+            "test_runs_omitted_red": sum(map(_is_red, dropped))}
+
+
+def _group_text(red: Optional[bool], runs: list, shown: list) -> str:
+    if red is None:
+        codes = sorted({str(r["exit_code"]) for r in runs if "exit_code" in r})
+        exits = f" (exit {', '.join(codes)})" if codes else ""
+        return f"{len(runs)} run{'s' if len(runs) > 1 else ''} without a result{exits}"
+    total = {key: sum(r[key] for r in runs) for key in ("passed", "failed", "errors", "skipped")}
+    words = [f"{total[k]} {k}" for k in ("passed", "failed") if total[k]]
+    if total["errors"]:
+        words.append(f"{total['errors']} error{'s' if total['errors'] > 1 else ''}")
+    if not words:
+        words = [f"{total['skipped']} skipped" if total["skipped"] else "no tests ran"]
+    nodes = [n for r in runs for n in r["not_passed"]][:3 - len(shown)]
+    shown.extend(nodes)
+    return ", ".join(words) + (f" ({', '.join(nodes)})" if nodes else "")
+
+
+def reviewer_tests(depth: "ExecutionDepth") -> tuple:
+    """The one sentence every place shows and whether it needs attention; ``("", False)`` if unmeasured."""
+    runs = depth.test_runs
+    if runs is None:
+        return "", False
+    if not runs:
+        return "reviewer tests: none run", True
+    try:
+        groups: list = []  # neighbouring green runs, and runs without a result, read as one
+        for run in runs:
+            red = _is_red(run) if run["summary"] else None
+            if groups and not red and groups[-1][0] is red:
+                groups[-1][1].append(run)
+            else:
+                groups.append((red, [run]))
+        shown: list = []
+        text = ", then ".join(_group_text(red, group, shown) for red, group in groups)
+        passed = sum(r.get("passed", 0) for r in runs)
+        if not passed and any(r["summary"] for r in runs):
+            text = f"NONE PASSED, {text}"
+        if depth.test_runs_omitted:
+            text += (f"; {depth.test_runs_omitted} earlier run(s) not shown "
+                     f"({depth.test_runs_omitted_red} not green)")
+        attention = not passed or bool(depth.test_runs_omitted_red) or any(map(_is_red, runs))
+    except (KeyError, TypeError, ValueError):
+        return "reviewer tests: unreadable in the record", True
+    return f"reviewer tests: {text}", attention
+
 
 @dataclass(frozen=True)
 class ExecutionDepth:
@@ -145,6 +256,10 @@ class ExecutionDepth:
     diff_limit: int = 0
     truncated_files: tuple = ()
     diff_source: str = DIFF_SOURCE_GH
+    # ``None``: not measured (no event stream, or a record from before OI-3542).
+    test_runs: Optional[tuple] = None
+    test_runs_omitted: int = 0
+    test_runs_omitted_red: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         """JSON-shaped dict: ``unrecognised_item_types`` normalizes to a list.
@@ -162,6 +277,10 @@ class ExecutionDepth:
         data = asdict(self)
         if data["diff_source"] == DIFF_SOURCE_GH:
             del data["diff_source"]
+        if data["test_runs"] is None:
+            del data["test_runs"], data["test_runs_omitted"], data["test_runs_omitted_red"]
+        else:
+            data["test_runs"] = list(data["test_runs"])
         data["unrecognised_item_types"] = list(data["unrecognised_item_types"])
         data["truncated_files"] = list(data["truncated_files"])
         return data
@@ -176,6 +295,24 @@ def _token_count(value: Any) -> Optional[int]:
     if isinstance(value, str) and value.strip().isdigit():
         return int(value.strip())
     return None
+
+
+def _usage_counts(event: Dict[str, Any]) -> tuple:
+    """Input, output and cached tokens of one ``turn.completed`` event.
+
+    Codex reports the cached part of the input separately
+    (``cached_input_tokens``, OI-2407). It is carried as its own count so a
+    consumer can tell "0 cached" from "not reported": a missing or malformed
+    count stays ``None``, never 0.
+    """
+    usage = event.get("usage")
+    if not isinstance(usage, dict):
+        return 0, 0, None
+    return (
+        _token_count(usage.get("input_tokens")) or 0,
+        _token_count(usage.get("output_tokens")) or 0,
+        _token_count(usage.get("cached_input_tokens")),
+    )
 
 
 def measure_execution_depth(stdout: str) -> ExecutionDepth:
@@ -197,6 +334,7 @@ def measure_execution_depth(stdout: str) -> ExecutionDepth:
     input_tokens = output_tokens = 0
     cache_read_tokens: Optional[int] = None
     seen_items: set = set()
+    test_runs: list = []
 
     for line in stdout.splitlines():
         line = line.strip()
@@ -234,24 +372,21 @@ def measure_execution_depth(stdout: str) -> ExecutionDepth:
                 shell += 1
                 if _FILE_READ_RE.search(str(item.get("command") or "")):
                     reads += 1
+                if run := _test_run(item):
+                    test_runs.append(run)
         elif event_type == "turn.completed":
-            usage = event.get("usage")
-            if isinstance(usage, dict):
-                input_tokens += _token_count(usage.get("input_tokens")) or 0
-                output_tokens += _token_count(usage.get("output_tokens")) or 0
-                # Codex reports the cached part of that input separately
-                # (``cached_input_tokens``, OI-2407). It is carried as its own
-                # field so a consumer can tell "0 cached" from "not reported":
-                # a missing or malformed count leaves it None, never 0.
-                cached = _token_count(usage.get("cached_input_tokens"))
-                if cached is not None:
-                    cache_read_tokens = (cache_read_tokens or 0) + cached
+            used_in, used_out, cached = _usage_counts(event)
+            input_tokens += used_in
+            output_tokens += used_out
+            if cached is not None:
+                cache_read_tokens = (cache_read_tokens or 0) + cached
 
     if not recognised:
         return ExecutionDepth()
 
     return ExecutionDepth(
         parsed=True,
+        **_capped_runs(test_runs),
         mode="agentic",
         investigative_actions=investigative,
         shell_calls=shell,
@@ -409,6 +544,9 @@ def from_dict(data: Any) -> ExecutionDepth:
     for tuple_field in ("unrecognised_item_types", "truncated_files"):
         if kwargs.get(tuple_field) is not None:
             kwargs[tuple_field] = tuple(kwargs[tuple_field])
+    runs = kwargs.get("test_runs")
+    if runs is not None:  # a malformed value stays visible as unreadable
+        kwargs["test_runs"] = tuple(runs) if isinstance(runs, (list, tuple)) else (None,)
     try:
         return ExecutionDepth(**kwargs)
     except TypeError:
@@ -470,5 +608,6 @@ __all__ = [
     "with_diff_coverage",
     "is_degenerate",
     "measure_execution_depth",
+    "reviewer_tests",
     "single_shot_depth",
 ]

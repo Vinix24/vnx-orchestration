@@ -136,6 +136,8 @@ def format_report(
         lines.append("")
     if reclassification:
         lines.extend([reclassification, ""])
+    if tests := gate_depth.reviewer_tests(gate_depth.measure_execution_depth(stdout))[0]:
+        lines.extend([tests, ""])
     lines.extend([
         "## Gate Output",
         "",
@@ -903,6 +905,17 @@ def _refuse_or_book_run(
     )
 
 
+def _finish_summary(
+    result_payload: Dict[str, Any], gate: str, raw_verdict: Any, reclassified: bool,
+    depth: gate_depth.ExecutionDepth,
+) -> None:
+    """Reclassify when asked, then put the reviewer's test runs behind the summary (OI-3542)."""
+    if reclassified:
+        _reclassify_payload(result_payload, gate, raw_verdict)
+    if tests := gate_depth.reviewer_tests(depth)[0]:
+        result_payload["summary"] += f"; {tests}"
+
+
 def _book_completed_run(
     *, gate: str, pr_number: Optional[int], pr_id: str,
     request_payload: Dict[str, Any], duration_seconds: float,
@@ -992,8 +1005,7 @@ def _book_completed_run(
         result_payload["dispatch_id"] = real_dispatch_id
     _stamp_run_settings(result_payload, request_payload, gate)
     _stamp_verdict_source(result_payload, raw_verdict, recovery)
-    if reclassified:
-        _reclassify_payload(result_payload, gate, raw_verdict)
+    _finish_summary(result_payload, gate, raw_verdict, reclassified, depth)
 
     request = GateRequest(requests_dir, request_payload, {"completed_at": now})
     if (write_err := _write_result_record(
