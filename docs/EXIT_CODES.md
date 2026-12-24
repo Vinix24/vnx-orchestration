@@ -69,6 +69,10 @@ store is already changed or the artifact is already sealed.
 was not written, `5` the ledger is unreadable or `status` found an error, `6` `disabled` or `sweep_stale`, `69` the module
 of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAGES.md`; the contract is ADR-115.
 
+### Standing grants (`vnx grant`, `scripts/grant_cli.py`)
+
+Decision 4 of ADR-116 has the exit codes and the reason codes (first word on stderr). After a `propose` without a point, repeat it with the `--expires-at` of the message.
+
 ## Notes
 
 - Scripts should default to JSON output for machine parsing.
