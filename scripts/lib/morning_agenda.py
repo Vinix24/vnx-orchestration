@@ -7,6 +7,7 @@ Read-only. Anything it cannot read raises ``AgendaUnreadable`` with the reason; 
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -23,7 +24,8 @@ SOURCES = {1: "promote", 2: "decision", 3: "dream", 4: "analyzer", 5: "steering"
            7: "cap_verdict", 8: "question"}
 STATUSES = ("open", "decided")
 # Mirrors the ref rule of operator_queue_ask.answer; tests/test_morning_round_cli.py runs answer() for every ref form to pin it.
-ANSWERABLE_REF_PREFIXES = ("antwoord:", "pr:")
+ANSWERABLE_REF_PREFIXES = ("antwoord:", "pr:", "grant:")
+_GRANT_REF = re.compile(r"grant:([0-9a-f]{64})\Z")
 
 
 class AgendaUnreadable(ValueError):
@@ -33,7 +35,14 @@ class AgendaUnreadable(ValueError):
 def decide_command(source: str, point_id: str, ref: str) -> Optional[str]:
     """The command that carries out the decision, as the source dictates; None where the source has no command."""
     if source in ("decision", "question"):  # `inbox answer` refuses every other ref: the source decides those
-        return f'vnx inbox answer {point_id} --quote "..."' if ref.startswith(ANSWERABLE_REF_PREFIXES) else None
+        granted = _GRANT_REF.match(ref)
+        if not ref.startswith(ANSWERABLE_REF_PREFIXES) or (ref.startswith("grant:") and not granted):
+            return None
+        quote = "..."
+        if granted:  # the operator types the exact copy block; ``ask`` opened the point with this text and no other
+            import standing_grants  # lazy: only a grant: point needs it
+            quote = standing_grants.copy_block(granted.group(1))
+        return f'vnx inbox answer {point_id} --quote "{quote}"'
     if ref.startswith("project:"):  # a fleet point routed here as project:<owner>/<ref>: the owner's store decides it, not this one
         return None
     form, _, bare = ref.partition(":")  # the snapshot ref is "<form>:<id>" (dlv:<id>, edit:<n>, dream:<id>, archival:<id>)

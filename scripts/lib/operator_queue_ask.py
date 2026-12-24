@@ -32,7 +32,7 @@ except ImportError:  # vnx-silent-except: imported as scripts.lib.operator_queue
 
 BRON = {"promote": 1, "besluit": 2, "vraag": 8}
 FORMS = ("dlv:<id>", "oi:<id>", "track:<id>:<fase>", "config:<sleutel>", "verdict:<id>", "antwoord:<hash>", "pr:<n>", "proposal:<id>",
-         "rulegap:<role>:<class>:<mechanism>", "msg:<message_id>:<reason>")
+         "rulegap:<role>:<class>:<mechanism>", "msg:<message_id>:<reason>", "grant:<proposal_sha256>")
 _ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _REF = {
     "dlv": re.compile(rf"^dlv:({_ID})$"), "oi": re.compile(rf"^oi:({_ID})$"),
@@ -42,13 +42,14 @@ _REF = {
     "proposal": re.compile(r"^proposal:([0-9a-f]{12})\Z"),
     "rulegap": re.compile(r"^rulegap:([A-Za-z0-9][A-Za-z0-9_-]*):(KC|NSF|NSL|EI|TP|RACE|OTHER):([a-z][a-z0-9_]*)\Z"),
     "msg": re.compile(r"^msg:(M-[0-9a-f]{16}):(no_ack|unknown|stale)\Z"),
+    "grant": re.compile(r"^grant:([0-9a-f]{64})\Z"),
 }
 RULEGAP_ACCEPT, RULEGAP_REJECT = "accept", "reject"  # ADR-107: the whole answer vocabulary of a rulegap point
 OI_ANSWERED = frozenset({"closed", "done", "deferred", "wontfix"})
 MAX_QUOTE = 300
 
 class RefRefused(ValueError):
-    """The ref is not one of the forms of ADR-076, its amendments and ADR-115."""
+    """The ref is not one of the forms of ADR-076, its amendments, ADR-115 and ADR-116, or its point may not open."""
 
 def parse_ref(text: Any) -> Tuple[str, Tuple[str, ...]]:
     """``(kind, parts)`` of a ref; raises RefRefused naming the forms for anything else."""
@@ -75,6 +76,7 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
     """Open a point of source promote (1), besluit (2) or vraag (8); None when it already exists.
     A ``pr:<n>`` point needs ``ceiling`` and ``reason`` (ADR-088 decision 6, see ``_ask_pr``).
     A ``dlv:<id>`` ref on a dispatch past ``proposed`` is refused (``_dlv_refusal``); ``data_root`` locates its state db.
+    A ``grant:<proposal_sha256>`` ref opens only with the texts of a proposal in the grants ledger (``_grant_refusal``).
     Raises RefRefused (bad ref or bron/ref mismatch) or operator_queue.QueueRefused (secret, bad field)."""
     if bron not in BRON:
         raise RefRefused("bron is one of: " + ", ".join(BRON))
@@ -85,7 +87,7 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
         _dlv_refusal(project_id, parts[0], data_root)
     if bron == "promote" and kind != "dlv":
         raise RefRefused("bron promote takes only a dlv:<id> ref")
-    if kind in ("proposal", "rulegap", "msg") and bron != "besluit":
+    if kind in ("proposal", "rulegap", "msg", "grant") and bron != "besluit":
         raise RefRefused(f"a {kind}:... ref opens only with bron besluit")
     if kind == "pr":
         if bron != "besluit":
@@ -94,8 +96,28 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
                        opened_by=opened_by, now=now, state_dir=state_dir, ceiling=ceiling, reason=reason)
     if ceiling is not None or reason is not None:
         raise RefRefused("--ceiling and --reason are only for a pr:<n> ref")
+    if kind == "grant":
+        _grant_refusal(project_id, parts[0], vraag, kopieerblok, state_dir)
     return oq.open_point(project_id, bron=BRON[bron], ref=ref, vraag=vraag, sluit_bij=sluit_bij,
                          kopieerblok=kopieerblok, opened_by=opened_by, now=now, state_dir=state_dir)
+
+def _grant_proposal(project_id: str, sha: str, state_dir: Optional[Path]) -> Tuple[str, str, str]:
+    """``(expires_at, question, copy block)`` of a proposal in the grants ledger beside this inbox (ADR-116).
+    RefRefused for a ledger that is unreadable or does not know it; the text holds a code, never a path or a role."""
+    try:
+        sg = importlib.import_module("standing_grants")  # lazy: it imports operator_queue
+        where = Path(state_dir) if state_dir is not None else oq.state_dir_for(project_id)
+        proposal = sg.read_fold(where, project_id).proposals.get(sha)
+        if proposal is not None:
+            return proposal.expires_at, sg.question(proposal), sg.copy_block(sha)
+    except Exception as exc:  # its text can hold a path, so only the code or the type goes on
+        raise RefRefused(f"the grants ledger gives no proposal ({getattr(exc, 'code', type(exc).__name__)})") from None
+    raise RefRefused("the grants ledger does not know this proposal")
+
+def _grant_refusal(project_id: str, sha: str, vraag: Any, kopieerblok: Any, state_dir: Optional[Path]) -> None:
+    """The id of a ``grant:`` point is fixed, so a point with another text would block the real one for good."""
+    if (vraag, kopieerblok) != _grant_proposal(project_id, sha, state_dir)[1:]:
+        raise RefRefused("the question and the copy block are not the ones of this proposal; no point opened")
 
 def _dlv_refusal(project_id: str, dispatch_id: str, data_root: Optional[Path]) -> None:
     """Refuse a ``dlv:`` ref whose dispatch the reader (``_eval_dlv``) would close at once: state is not ``proposed``.
@@ -155,14 +177,16 @@ def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_i
     ref = str(point.get("ref"))
     newer = [p["revisie"] for p in _pr_points({"points": points}, ref) if p["revisie"] > point["revisie"]] if ref.startswith("pr:") else []
     mine = [ln for ln in lines if ln.get("point_id") == point_id]
+    for_grant = bool(_REF["grant"].match(ref))
     shown = any(ln["kind"] == "presented" and ln["kanaal"] != "cli" for ln in mine)
     for failed, why in ((not point, "the point does not exist"), (point.get("state") != "open", "the point is closed"),
                         (any(ln["kind"] == "answer" for ln in mine), "the point is already answered"),
                         (grant and not ref.startswith("pr:"), "--grant needs a pr:<n> point"),
-                        (not ref.startswith(("antwoord:", "pr:", "proposal:", "rulegap:")), "only an antwoord:, pr:, proposal: or rulegap: point is answered here; the source decides the others"),
+                        (not for_grant and not ref.startswith(("antwoord:", "pr:", "proposal:", "rulegap:")), "only an antwoord:, pr:, proposal:, rulegap: or grant: point is answered here; the source decides the others"),
                         (bool(_rulegap_quote_refusal(ref, quote)), str(_rulegap_quote_refusal(ref, quote))),
                         (bool(newer), f"revision {max(newer or [0])} of {ref} replaces this point"),
                         (not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_QUOTE, f"the quote is empty or over {MAX_QUOTE} characters"),
+                        (for_grant and not shown, "a grant: point needs to be presented to the operator on a channel other than cli"),
                         (grant and not shown, "--grant needs the point presented to the operator on a channel other than cli"),
                         (grant and (point.get("ceiling") is None or point.get("reason") is None),
                          "--grant needs a ceiling and a reason on the point")):
@@ -173,20 +197,22 @@ def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_i
 def answer(project_id: str, point_id: str, *, quote: str, vastgelegd_door: str, now: Optional[str] = None,
            state_dir: Optional[Path] = None, grant: bool = False, env: Optional[Dict[str, str]] = None,
            isatty: Optional[bool] = None) -> Dict[str, Any]:
-    """Record Vincent's own words for an ``antwoord:``, ``pr:`` or ``proposal:`` point: one ``answer`` line, nothing else
-    (decision 6, ADR-088 decisions 5 and 6); ``grant`` puts the PR-size exception on it (``operator_queue_grant``).
-    Refused (QueueRefused, nothing written) on an answered point or once a higher ``pr:`` revision exists."""
-    if grant:
-        import operator_queue_grant as qg  # lazy: it imports this module
-        qg.check_actor(env, isatty)
+    """Record Vincent's own words for an ``antwoord:``, ``pr:``, ``proposal:``, ``rulegap:`` or ``grant:``
+    point: one ``answer`` line, nothing else (decision 6, ADR-088 decisions 5 and 6); ``grant`` puts the PR-size exception on it (``operator_queue_grant``).
+    Refused (QueueRefused, nothing written) on an answered point or once a higher ``pr:`` revision exists.
+    ``grant``, and any answer on a ``grant:`` point (ADR-116), needs actor class operator or t0 and a presentation."""
     lines = oq.read_lines(project_id, state_dir=state_dir)
-    why = _answer_refusal(oq._fold(lines), lines, point_id, quote, grant)
+    points = oq._fold(lines)
+    if grant or _REF["grant"].match(str(points.get(point_id, {}).get("ref"))):
+        import operator_queue_grant as qg  # lazy, only when needed: it loads the size measurement
+        qg.check_actor(env, isatty)
+    why = _answer_refusal(points, lines, point_id, quote, grant)
     if why:
         raise oq.QueueRefused(why)
     stamp = now or oq._now()
     fields = {"point_id": point_id, "citaat": quote, "vastgelegd_door": vastgelegd_door}
     if grant:
-        fields["grant"] = qg.measure_grant(project_id, oq._fold(lines)[point_id], stamp)
+        fields["grant"] = qg.measure_grant(project_id, points[point_id], stamp)
     return oq.append_line(project_id, "answer", fields, now=stamp, state_dir=state_dir,
                           guard=lambda points, lns: _answer_refusal(points, lns, point_id, quote, grant))
 
@@ -387,6 +413,20 @@ def _eval_msg(src: _Source, message_id: str, reason: str, point: Dict[str, Any])
         return _OPEN
     return ("closed", "beantwoord", f"message ledger: {message_id}.state={message.state}", "onbekend")
 
+def _eval_grant(src: _Source, sha: str, point: Dict[str, Any]) -> tuple:
+    """ADR-116: any answer closes as beantwoord, also when it is read after the end; ``expires_at`` as vervallen."""
+    ts = _answer_ts(src.project_id, point["point_id"], src.state_dir)
+    if ts is not None:
+        return ("closed", "beantwoord", ts, "t0_namens_operator")
+    try:
+        expires_at = _grant_proposal(src.project_id, sha, src.state_dir)[0]
+    except RefRefused as exc:
+        return ("unknown", str(exc))
+    now, end = oq.parse_ts(src.now), oq.parse_ts(expires_at)
+    if now is None or end is None:
+        return ("unknown", "the reader has no time to compare with expires_at")
+    return ("closed", "vervallen", f"expired {expires_at}", "onbekend") if now >= end else _OPEN
+
 def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: Optional[Path]) -> tuple:
     try:
         kind, parts = parse_ref(point["ref"])
@@ -402,8 +442,8 @@ def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: O
             ts = _answer_ts(project_id, point["point_id"], state_dir)
             return _OPEN if ts is None else ("closed", "beantwoord", ts, "t0_namens_operator")
         evaluator = {"dlv": _eval_dlv, "oi": _eval_oi, "track": _eval_track, "config": _eval_config,
-                     "verdict": _eval_verdict, "pr": _eval_pr, "msg": _eval_msg}.get(kind)
-        if evaluator in (_eval_track, _eval_config, _eval_verdict, _eval_pr, _eval_msg):
+                     "verdict": _eval_verdict, "pr": _eval_pr, "msg": _eval_msg, "grant": _eval_grant}.get(kind)
+        if evaluator in (_eval_track, _eval_config, _eval_verdict, _eval_pr, _eval_msg, _eval_grant):
             return evaluator(src, *parts, point)
         if evaluator:
             return evaluator(src, *parts)

@@ -15,6 +15,7 @@ import morning_snapshot as ag
 import operator_queue as oq
 
 P, DAY = "proj-a", "2026-11-19"
+GRANT = "grant:" + "ab" * 32
 NOW = datetime(2026, 11, 19, 7, 0, tzinfo=timezone.utc)
 CLI = ROOT / "scripts" / "morning_round_cli.py"
 
@@ -157,7 +158,7 @@ def test_archival_command_parses_in_the_real_cli(monkeypatch):
 
 
 @pytest.mark.parametrize("source,ref", [("promote", "dlv:abc"), ("analyzer", "edit:1"), ("dream", "dream:c1"),
-                                         ("decision", "pr:3073"), ("question", "antwoord:0123456789ab")])
+                                         ("decision", "pr:3073"), ("question", "antwoord:0123456789ab"), ("decision", GRANT)])
 def test_every_decide_command_parses_in_the_real_cli(source, ref, monkeypatch):
     cmd = ma.decide_command(source, "p1", ref)
     assert cmd, source
@@ -205,20 +206,23 @@ def test_every_decide_command_parses_in_the_real_cli(source, ref, monkeypatch):
         assert (captured["ns"].command, captured["ns"].ids) == ("accept", "1")
 
 
-def test_decide_command_is_printed_only_for_a_ref_the_inbox_answers(tmp_path):
+def test_decide_command_is_printed_only_for_a_ref_the_inbox_answers(tmp_path, monkeypatch):
     import operator_queue_ask as oqa
     sd = tmp_path / "state"
+    monkeypatch.setenv("CLAUDE_ROLE", "orchestrator")
     refs = {"antwoord:0123456789ab": (8, None), "pr:3073": (2, {"ceiling": 5, "reason": "one_working_unit"}), "oi:7": (2, None),
-            "track:t1": (2, None), "config:k": (2, None), "verdict:v1": (2, None)}
+            "track:t1": (2, None), "config:k": (2, None), "verdict:v1": (2, None), GRANT: (2, None)}
     seen = {}
     for ref, (bron, extra) in refs.items():
         assert oq.open_point(P, bron=bron, ref=ref, vraag="q", sluit_bij="x", opened_by="t", state_dir=sd, extra=extra)
         seen[ref] = oq.point_id(P, bron, ref, 1)
+        oq.append_line(P, "presented", {"point_id": seen[ref], "kanaal": "mc", "sessie": "s"}, state_dir=sd)
     for ref, pid in seen.items():
         source = "question" if ref.startswith("antwoord:") else "decision"
         cmd = ma.decide_command(source, pid, ref)
-        if ref.startswith(("antwoord:", "pr:")):
-            assert cmd == f'vnx inbox answer {pid} --quote "..."', ref
+        if ref.startswith(ma.ANSWERABLE_REF_PREFIXES):
+            quote = f"grant {'ab' * 6} accept" if ref == GRANT else "..."
+            assert cmd == f'vnx inbox answer {pid} --quote "{quote}"', ref
             assert oqa.answer(P, pid, quote="yes", vastgelegd_door="t", state_dir=sd), ref
         else:
             assert cmd is None, ref
