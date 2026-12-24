@@ -189,3 +189,44 @@ def test_open_item_extraction_and_trigger_skip_a_sidecar(d, monkeypatch, capsys)
     monkeypatch.setattr(ht, "trigger_headless_t0", lambda *a: seen.extend(a[1]))
     ht.ReportWatcher(d.out, d.tmp, ht.TriggerState(), True)._handle_new_report()
     assert seen == [str(d.out / f"{DID}.md")]
+
+
+HEADER = f"**Dispatch-ID**: {DID}\n\n"
+
+
+def _attempt_one(d):
+    """A first attempt with a report and 7 passed tests, collected and then dated before START."""
+    xml = f'<testsuite name="{DID}" tests="7" failures="0" errors="0" skipped="0"/>'
+    seed(d.rep, HEADER + FIRST, NEW)
+    seed(d.rep, xml, NEW, ".junit.xml")
+    collect(d, attempt_started_at=START)
+    for path in d.out.iterdir():
+        os.utime(path, (OLD, OLD))
+    for path in d.rep.iterdir():
+        path.unlink()
+    return xml
+
+
+@pytest.mark.parametrize("report_in", ["worktree", "store"])
+def test_second_report_is_not_verified_with_the_first_junit(d, report_in, monkeypatch):
+    from envelope_govern_support import _verification_from_report
+    monkeypatch.setenv("VNX_JUNIT_COUNTS", "1")
+    xml = _attempt_one(d)
+    assert _verification_from_report(d.out / f"{DID}.md")["tests_passed"] == 7
+    seed(d.rep if report_in == "worktree" else d.out, HEADER + SECOND, NEW)
+    collect(d, attempt_started_at=START)
+    record = _verification_from_report(d.out / f"{DID}.md")
+    assert (record["count_source"], record["tests_passed"]) == ("report_text", None)
+    assert not (d.out / f"{DID}.junit.xml").exists()
+    assert (d.out / f"{DID}.attempt-1.junit.xml").read_text() == xml
+
+
+@pytest.mark.parametrize("brought", [".junit.xml", None])
+def test_second_attempt_without_a_report(d, brought):
+    xml = _attempt_one(d)
+    if brought:
+        seed(d.rep, "second", NEW, brought)
+    collect(d, attempt_started_at=START)
+    assert (d.out / f"{DID}.md").read_text() == HEADER + FIRST
+    assert (d.out / f"{DID}.junit.xml").read_text() == ("second" if brought else xml)
+    assert (d.out / f"{DID}.attempt-1.junit.xml").exists() is bool(brought)

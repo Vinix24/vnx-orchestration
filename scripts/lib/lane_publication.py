@@ -761,6 +761,17 @@ def _set_aside_earlier_attempt(dest_dir: Path, dispatch_id: str, suffix: str, at
         rotate_stale_report(dest, dest_dir, dispatch_id, suffix)
 
 
+def _set_aside_earlier_junit(dest_dir: Path, dispatch_id: str, attempt_started_at, copied: "list[str]") -> None:
+    """A report of this attempt is never verified with the JUnit of an earlier one (OI-3548)."""
+    if attempt_started_at is None or f"{dispatch_id}.junit.xml" in copied:  # its own JUnit just arrived
+        return
+    from governance_emit import report_predates_attempt  # noqa: PLC0415
+    report = dest_dir / f"{dispatch_id}.md"
+    # copied, or written straight to the store during this attempt
+    if report.name in copied or (os.path.isfile(report) and not report_predates_attempt(report, attempt_started_at)):
+        _set_aside_earlier_attempt(dest_dir, dispatch_id, ".junit.xml", attempt_started_at)
+
+
 def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts: "tuple[str, ...]" = REPORT_SUBDIR,
                    suffixes: "tuple[str, ...]" = REPORT_SUFFIXES, attempt_started_at=None) -> "list[str]":
     """Copy the worker's ``.vnx/report/<id>.md`` and ``<id>.junit.xml`` into ``unified_reports/``.
@@ -768,7 +779,8 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
     Only those two names, built from the lane's own *dispatch_id*. An existing file at the
     destination is never replaced (a report the worker wrote straight to the store stays
     as it is), except that one older than *attempt_started_at* first moves to
-    ``<id>.attempt-<n>``, when this attempt has a file to put in its place. A source older than *attempt_started_at*
+    ``<id>.attempt-<n>``, when this attempt has a file to put in its place; an older JUnit also moves when
+    this attempt has a report and no JUnit of its own. A source older than *attempt_started_at*
     is not copied; a file that git puts in the worktree at checkout gets a new time and is outside this rule. A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
     Returns the names copied. Refusals and skips are logged, never raised.
     """
@@ -802,4 +814,6 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
                 os.unlink(tmp)
         except OSError as exc:
             logger.warning("lane report collection failed %s dispatch=%s: %s", name, dispatch_id, exc)
+    if ".junit.xml" in suffixes:
+        _set_aside_earlier_junit(dest_dir, dispatch_id, attempt_started_at, copied)
     return copied
