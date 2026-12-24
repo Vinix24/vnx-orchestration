@@ -1124,7 +1124,13 @@ def remove_dispatch_worktree(
     *data_dir* pins the claim registry and the event store to one explicit
     data dir (``<data_dir>/state/dispatch_worktree_claims``,
     ``<data_dir>/events``) instead of this process's ambient resolution — for
-    a parent tearing down the worktree of a child it pinned to that dir.
+    a parent tearing down the worktree of a child it pinned to that dir.  It
+    pins the lane file archive (``<data_dir>/salvage/lane-files``) too.
+
+    OI-3507: files in ``.vnx/report`` and ``.vnx/pr`` that are not in
+    ``unified_reports`` are archived before anything deletes them.  When that
+    fails the tree is kept like a ``dirty`` one: locked, claim kept, ``"dirty"``
+    returned, the reason in the WARN and in the events' ``preserved_reason``.
 
     Returns the classification the worktree was reaped under, or None when it
     was already absent.  Returns ``"location_unresolved"`` when the worktree
@@ -1203,19 +1209,17 @@ def remove_dispatch_worktree(
     # base: a local commit means the worker produced real work, and teardown
     # degrades to normal classification (which preserves it).  Best-effort:
     # any git failure also degrades to normal classification.
-    if review_only and _claim_base_sha:
-        _review_only_reset(wt_path, dispatch_id, _claim_base_sha)
+    keep_reason = (_review_only_reset(wt_path, dispatch_id, _claim_base_sha, root, data_dir)
+                   if review_only and _claim_base_sha else "")
 
     from tmux_worktree import WorktreeHandle, classify, reap  # noqa: PLC0415
 
     handle = WorktreeHandle(
-        path=wt_path,
-        branch=_claim_branch,
-        base_sha=_claim_base_sha,
+        path=wt_path, branch=_claim_branch, base_sha=_claim_base_sha,
         base_ref=_claim_base_ref, dispatch_id=safe_id, repo_root=root,
     )
 
-    classification = _keep_unpublished_head(wt_path, classify(handle))
+    classification = "dirty" if keep_reason else _keep_unpublished_head(wt_path, classify(handle))
     log.info(
         "remove_dispatch_worktree: classified %s as %s (branch=%s base_sha=%s)",
         dispatch_id, classification, _claim_branch,
@@ -1249,6 +1253,9 @@ def remove_dispatch_worktree(
                 "%s: %s — continuing with worktree removal",
                 dispatch_id, _pgid_exc,
             )
+        # OI-3507: after the kills, so nothing writes a lane file behind the archive.
+        if keep_reason := _archive_lane_files(wt_path, dispatch_id, root, data_dir):
+            classification = "dirty"
 
     # ── L3: reap per classification ───────────────────────────────────────
     reap_result = reap(handle, classification)
@@ -1264,7 +1271,7 @@ def remove_dispatch_worktree(
         _emit_provider_teardown_events(
             terminal_id, dispatch_id, classification, reap_result, claim,
             fabric_versions=(_claim_fabric_version, _current_fabric_version),
-            data_dir=data_dir,
+            data_dir=data_dir, keep_reason=keep_reason,
         )
     return classification
 
@@ -1313,8 +1320,29 @@ def _resolve_teardown_base_sha(root: Path, dispatch_id: str, _claim_base_ref: st
     return sha_result.stdout.strip()
 
 
-def _review_only_reset(wt_path: Path, dispatch_id: str, _claim_base_sha: str) -> None:
-    """OI-1629b review-gate reset, extracted from remove_dispatch_worktree (golf schoon R34)."""
+def _archive_lane_files(wt_path: Path, dispatch_id: str, root: Path, data_dir: Optional[Path]) -> str:
+    """OI-3507: archive the lane files of a tree that is about to lose them.
+    ``""`` when nothing is lost, else the reason the tree must stay (logged).  Never raises."""
+    try:
+        from worktree_lane_files import archive_before_teardown  # noqa: PLC0415
+        refusal, folder = archive_before_teardown(wt_path, root, data_dir)
+    except Exception as exc:
+        refusal, folder = f"lane_archive_failed: {type(exc).__name__}: {exc}", None
+    if folder is not None:
+        log.info("remove_dispatch_worktree: lane files of %s archived in %s", dispatch_id, folder)
+    if refusal:
+        log.warning("remove_dispatch_worktree: keeping %s of dispatch %s — %s (OI-3507)",
+                    wt_path, dispatch_id, refusal)
+    return refusal
+
+
+def _review_only_reset(
+    wt_path: Path, dispatch_id: str, _claim_base_sha: str, root: Path, data_dir: Optional[Path]
+) -> str:
+    """OI-1629b review-gate reset, extracted from remove_dispatch_worktree (golf schoon R34).
+
+    The reset deletes lane files that are staged or not ignored, so they are archived first.
+    Returns the reason the tree must stay when that fails (no reset then), else ``""``."""
     try:
         _head_result = subprocess.run(
             ["git", "-C", str(wt_path), "rev-parse", "HEAD"],
@@ -1325,6 +1353,8 @@ def _review_only_reset(wt_path: Path, dispatch_id: str, _claim_base_sha: str) ->
         _wt_head = ""
 
     if _wt_head and _wt_head == _claim_base_sha:
+        if keep_reason := _archive_lane_files(wt_path, dispatch_id, root, data_dir):
+            return keep_reason
         try:
             subprocess.run(
                 ["git", "-C", str(wt_path), "reset", "--hard", _claim_base_sha],
@@ -1352,6 +1382,7 @@ def _review_only_reset(wt_path: Path, dispatch_id: str, _claim_base_sha: str) ->
             "classification so real work is never discarded",
             dispatch_id, (_wt_head or "?")[:8], _claim_base_sha[:8],
         )
+    return ""
 
 
 def _emit_provider_teardown_events(
@@ -1363,6 +1394,7 @@ def _emit_provider_teardown_events(
     *,
     fabric_versions: "tuple[str, str]",
     data_dir: Optional[Path],
+    keep_reason: str = "",
 ) -> None:
     """Emit ``provider_teardown_worktree`` (+ ``provider_teardown_preserved``
     for a dirty tree) under *terminal_id*.  Never raises.
@@ -1373,6 +1405,7 @@ def _emit_provider_teardown_events(
     """
     fabric_at_create, fabric_at_teardown = fabric_versions
     preserved_path = str(reap_result.preserved_path) if reap_result.preserved_path else None
+    kept = {"preserved_reason": keep_reason} if keep_reason else {}
     try:
         from event_store import EventStore  # noqa: PLC0415
         store = EventStore(events_dir=Path(data_dir) / "events" if data_dir is not None else None)
@@ -1385,7 +1418,7 @@ def _emit_provider_teardown_events(
                     "worktree_state": classification,
                     "branch_kept_local": reap_result.branch_kept_local,
                     "branch_kept_remote": reap_result.branch_kept_remote,
-                    "preserved_path": preserved_path,
+                    "preserved_path": preserved_path, **kept,
                     "fabric_version_at_create": fabric_at_create or None,
                     "fabric_version_at_teardown": fabric_at_teardown or None,
                     "unpushed_local_commits_at_create": (claim or {}).get(
@@ -1400,7 +1433,7 @@ def _emit_provider_teardown_events(
                 {
                     "type": "provider_teardown_preserved",
                     "dispatch_id": dispatch_id,
-                    "data": {"preserved_path": preserved_path},
+                    "data": {"preserved_path": preserved_path, **kept},
                 },
             )
         log.info(

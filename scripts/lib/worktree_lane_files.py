@@ -138,6 +138,7 @@ class LaneFiles:
         # measure() records files only inside the lane directories and links only outside them
         self.files = {rel: v for rel, v in seen.items() if os.path.dirname(rel) in RECORD_IGNORED}
         self.links = {rel: v for rel, v in seen.items() if rel not in self.files}
+        self.folder: Path | None = None  # the archive folder, once a file of this tree is in it
 
     def proof(self) -> str:
         try:
@@ -146,19 +147,23 @@ class LaneFiles:
             return f"lane files not measurable: {exc}"
         return "" if same else "changes are no longer exactly the evaluated lane files and symlinks"
 
-    def archive(self, repo_root: Path) -> str:
-        """``""`` once every file is in the archive or in ``unified_reports``; else the named refusal."""
+    def archive(self, repo_root: Path, data_dir: Path | None = None) -> str:
+        """``""`` once every file is in the archive or in ``unified_reports``; else the named refusal.
+        The data root is *data_dir* when given, else the ambient one of *repo_root*."""
         try:
-            data_root = vnx_paths.resolve_data_root(repo_root).resolve()
+            data_root = _data_root(repo_root, data_dir)
             base = data_root / "salvage" / "lane-files" / self.wt.name
             for rel, sha in self.files.items():
                 data = _read(self.wt / rel)
                 if _sha(data) != sha:
                     return f"dirty: {rel} changed after the evaluation"
                 self._saved[rel] = data
-                problem = "" if _in_unified_reports(data_root, data) else _store(base, rel, data)
+                if _in_unified_reports(data_root, data):
+                    continue
+                problem = _store(base, rel, data)
                 if problem:
                     return problem
+                self.folder = base
         except Exception as exc:  # any failure to preserve is a refusal
             return f"lane_archive_failed: {type(exc).__name__}: {exc}"
         return ""
@@ -201,3 +206,64 @@ class LaneFiles:
             kept = f"it pointed to {self.links[rel]}" if rel in self.links else "its bytes are in the archive or unified_reports"
             return f"; {rel} not put back ({exc}), {kept}"
         return ""
+
+
+def _data_root(repo_root: Path, data_dir: Path | None) -> Path:
+    root = Path(data_dir).expanduser() if data_dir is not None else vnx_paths.resolve_data_root(repo_root)
+    return root.resolve()
+
+
+def _lane_entries(wt: Path) -> list[str]:
+    """Every name directly in the lane directories, whatever its type. No git call."""
+    names: list[str] = []
+    for lane_dir in RECORD_IGNORED:
+        try:
+            entries = os.listdir(wt / lane_dir)
+        except FileNotFoundError:  # vnx-silent-except: no such lane directory, so it holds nothing to lose
+            continue
+        if entries and os.path.realpath(wt / lane_dir) != os.path.join(os.path.realpath(wt), lane_dir):
+            raise LaneUnmeasurable(f"{lane_dir} is reached through a symlink")
+        names += [f"{lane_dir}/{entry}" for entry in entries]
+    return names
+
+
+def _unsaved(wt: Path, entries: list[str], data_root: Path) -> dict[str, str]:
+    """``{path: sha256}`` of the *entries* whose bytes are neither in ``unified_reports`` nor in HEAD.
+    git is asked only when something is left. A symlink, or a file inside a folder, that git lists
+    raises ``LaneUnmeasurable``: it is not archived, so the tree that holds it must stay."""
+    files: dict[str, str] = {}
+    saved: set[str] = set()
+    for rel in entries:
+        if stat.S_ISREG((wt / rel).lstat().st_mode):
+            data = _read(wt / rel)
+            if _in_unified_reports(data_root, data):
+                saved.add(rel)
+            else:
+                files[rel] = _sha(data)
+    if len(saved) == len(entries):
+        return {}
+    unsaved: dict[str, str] = {}
+    args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored", "--", *RECORD_IGNORED]
+    for name in (os.fsdecode(record[3:]) for record in _git_names(wt, args)):
+        if name in saved or not os.path.lexists(wt / name):
+            continue
+        if name not in files:
+            raise LaneUnmeasurable(f"{name} is not a regular file directly in a lane directory")
+        unsaved[name] = files[name]
+    return unsaved
+
+
+def archive_before_teardown(wt: Path, repo_root: Path, data_dir: Path | None = None) -> "tuple[str, Path | None]":
+    """Archive what a forced removal or a reset of *wt* would delete from the lane directories.
+
+    ``(refusal, folder)``: a non-empty *refusal* means the tree must stay; *folder* is the archive
+    folder when a file of this tree is in it. Unlike ``measure`` it does not look at changes
+    elsewhere in the tree. Never raises."""
+    try:
+        entries = _lane_entries(wt)
+        if not entries:
+            return "", None
+        lane = LaneFiles(wt, _unsaved(wt, entries, _data_root(repo_root, data_dir)), repo_root)
+    except Exception as exc:  # any failure to measure is a refusal
+        return f"lane files not measurable: {type(exc).__name__}: {exc}", None
+    return lane.archive(repo_root, data_dir), lane.folder
