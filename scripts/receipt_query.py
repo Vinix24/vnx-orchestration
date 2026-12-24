@@ -105,6 +105,7 @@ from open_outcomes_recount import add_recount
 from vnx_paths import project_id_from_state_dir, resolve_project_data_root
 import lifecycle_count
 import cohort_outcome
+import override_traces
 
 LEDGER_NAME = "t0_receipts.ndjson"
 RUNTIME_COORDINATION_DB_NAME = "runtime_coordination.db"
@@ -389,8 +390,7 @@ def compute_digest(
     line the writer never stamped a verdict onto) buckets under an explicit
     `"unknown"` bucket of `line_verdict_counts` — never crashes, never
     silently miscounted as a real verdict (T17). `open_items_manager_module`
-    is a test-injection seam (mirrors `warning_destination.assign_destination`'s own seam);
-    production callers rely on the default (the real on-disk OI store).
+    is a test-injection seam (as in `warning_destination.assign_destination`).
     """
     delta = _parse_window(window)
     now = now or datetime.now(timezone.utc)
@@ -461,6 +461,7 @@ def compute_digest(
         "oi_pending_unresolved": unresolved,
         "oi_pending_escalated_count": len(escalated),
         "oi_pending_escalated": escalated,
+        "overrides": override_traces.collect_overrides(ledger_path.parent, cutoff=cutoff, project_id=project_id),
     }
 
 
@@ -841,6 +842,7 @@ def _cmd_digest(args: argparse.Namespace) -> int:
         print(f"  oi_pending zonder resolutie: {result['oi_pending_unresolved_count']}")
         print(f"  oi_pending escalated (>{args.max_age_days}d, still failing): "
               f"{result['oi_pending_escalated_count']}")
+        print(override_traces.render_text(result["overrides"]))
     return 0
 
 

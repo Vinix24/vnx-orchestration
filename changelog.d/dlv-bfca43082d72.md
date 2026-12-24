@@ -1,0 +1,1 @@
+- `receipt_query.py digest` has an `overrides` section: every override used in the window, one line each, and every trace it could not read.
