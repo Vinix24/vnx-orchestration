@@ -182,7 +182,7 @@ def _is_session(holder: "Listener", session: Session) -> bool:
             and (session.harness == "codex" or _same_process(holder, session)))
 
 
-def _presence(holder: "Listener") -> str:
+def presence(holder: "Listener") -> str:
     """``none`` only on proof (gone, or another start time). A Codex holder listens until released (decision 7)."""
     if holder.harness == "codex":
         return "listening"
@@ -197,7 +197,7 @@ def _presence(holder: "Listener") -> str:
 
 
 def _is_dead(holder: "Listener") -> bool:
-    return _presence(holder) == "none"
+    return presence(holder) == "none"
 
 
 def _read_proof(role: Role, run_id: str) -> Dict[str, str]:
@@ -273,7 +273,7 @@ def listener_states(fold: "Fold", book: RoleBook) -> Dict[str, str]:
             states[role] = "unknown"
             continue
         holder = _prior(fold, role)
-        states[role] = "none" if holder is None else _presence(holder)
+        states[role] = "none" if holder is None else presence(holder)
     return states
 
 

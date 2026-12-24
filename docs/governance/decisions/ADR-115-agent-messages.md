@@ -364,6 +364,12 @@ that the command exists, which is what the start text is for.
 through session names. When most still go through session names, an MCP server on top of the same functions is the next
 option.
 
+**The hint on `SendMessage`.** An agent that forgets the start text reaches for the `SendMessage` tool and a session name,
+which dies with a rotation. A user-level `PreToolUse` hook on that tool therefore names the role of the receiver and the
+`vnx msg send` command, when both sessions hold a role and `check_send` allows the route. **It never refuses:** it returns
+no permission decision and never exit 2, and the message goes out. Refusing is a later choice of the operator. The start
+text and the hint ask `check_send` with the class that `effective_class` gives the folder of the sender.
+
 ## Consequences
 
 - With the defaults, a message can be sent between roles on one account, but it can be read and taken only after MSG-2d is merged and the rows of operator decision (b) are in the boundary file. Messages between the accounts also need `VNX_MSG_CROSS_ACCOUNT` 1.

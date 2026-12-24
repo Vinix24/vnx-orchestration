@@ -162,6 +162,24 @@ def _start(cwd: str, session: str) -> None:
     print(f"[vnx msg] {role}: {code}{missing}. This session does not hold the role and gets no ring.")
 
 
+def _sent(session: str, payload: dict) -> None:
+    """``PreToolUse`` of ``SendMessage``: one hint when the mailbox takes this route. Never a permission decision."""
+    tool_input = payload.get("tool_input")
+    to = tool_input.get("to") if isinstance(tool_input, dict) else None
+    if "agent_id" in payload or not isinstance(to, str):  # ``agent_id``: a subagent holds no role of its own
+        return
+    import agent_message_hint
+    import agent_message_roles as roles
+    import agent_messages
+
+    listeners = agent_messages.read_fold(agent_messages.msg_dir()).listeners
+    if not any(line.session == session for line in listeners.values()):
+        return
+    text = agent_message_hint.send_text(to, session, listeners, roles.load_roles(), _switch("VNX_MSG_CROSS_ACCOUNT"))
+    if text:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}))
+
+
 def _project_rings(folder: str, word: str) -> bool:
     """Whether it is certain that the project's own settings run the hook with ``word`` for this call."""
     import guard_install as gi
@@ -214,6 +232,8 @@ def hook(event: str, stream, user: bool = False) -> int:
     os.environ["CLAUDE_CODE_SESSION_ID"] = session
     if event == "start":
         _start(cwd, session)
+    elif event == "send":
+        _sent(session, payload)
     elif event == "end" and payload.get("reason") != "clear" and _held(session):
         status, err = _msg(["release"], cwd)
         if status and _held(session):  # holds nothing now: the other call released first
@@ -228,7 +248,7 @@ def hook(event: str, stream, user: bool = False) -> int:
 
 
 def main(argv: list) -> int:
-    event = argv[0] if argv and argv[0] in ("start", "end", "changed") else "unknown"
+    event = argv[0] if argv and argv[0] in ("start", "end", "changed", "send") else "unknown"
     try:
         return hook(event, sys.stdin, user=argv[1:] == ["user"])
     except Exception as exc:  # reported below; never the text of the exception, it can hold a path

@@ -21,6 +21,8 @@ def box(tmp_path):
     (tmp_path / "project").mkdir()
     role = {"role": ROLE, "dir": str(tmp_path / "project"), "accounts": ["vnx"], "max_class": "own"}
     (tmp_path / "roles.json").write_text(json.dumps({"version": 1, "roles": [role], "routes": []}))
+    (tmp_path / ".vnx").mkdir()
+    (tmp_path / ".vnx" / "content_boundary.json").write_text('{"version": 1}')
     put(messages_dir(tmp_path), {"message_id": None, "event": "switch", "project_id": None, "state": "on"})
     return tmp_path
 
@@ -129,7 +131,6 @@ def break_ledger(box):
 
 
 def break_config(box):
-    (box / ".vnx").mkdir(exist_ok=True)
     (box / ".vnx" / "config.json").write_text("{")
 
 
@@ -272,14 +273,14 @@ def test_ring_codex(tmp_path, monkeypatch, body, expected):
             "queue", "--thread", "thread-1", "--message", 'Post for demo/t0: run "vnx msg inbox"']
 
 
-EVENTS, ACCOUNTS = ("SessionStart", "SessionEnd", "FileChanged"), (".claude", ".claude-second")
+EVENTS, ACCOUNTS = tuple(event for event, _ in guard_install.BELL_EVENTS), (".claude", ".claude-second")
 
 
 @pytest.fixture
 def home(box):
     """``box`` as the HOME of two accounts with the bell on; ``vnx`` writes down each call and runs the real one."""
     for name in ("bin", ".vnx-system", ".vnx", "client", "private", *ACCOUNTS):
-        (box / name).mkdir()
+        (box / name).mkdir(exist_ok=True)
     (copy(box) / ".vnx-system" / "current").symlink_to(box)
     (box / "bin" / "vnx").write_text(f'echo "$*" >> "$HOME/calls"\nexec bash "{ROOT}/bin/vnx" "$@"\n')
     default = {"projects": [{"project_id": "demo", "path": str(box / "project")}]}  # a user-level call must not use it
@@ -290,9 +291,16 @@ def home(box):
     return box
 
 
+def installed(home, event, account=".claude"):
+    """The command of the bell entry of ``event``; ``PreToolUse`` holds the guard too."""
+    groups = json.loads((home / account / "settings.json").read_text())["hooks"][event]
+    (own,) = [hook["command"] for group in groups for hook in group["hooks"] if guard_install.is_bell_hook(hook)]
+    return own
+
+
 def user(home, event, folder="project", account=".claude", source=None, **extra):
     """The result of the installed command string of ``event``, run in ``folder`` as Claude Code does."""
-    command = json.loads((home / account / "settings.json").read_text())["hooks"][event][0]["hooks"][0]["command"]
+    command = installed(home, event, account)
     payload = {"source": source, "cwd": str(home / folder), "file_path": str(bell.bell_path(messages_dir(home), ROLE))}
     return result(run(home, None, payload, argv=["sh", "-c", command], CLAUDE_CONFIG_DIR=str(home / account), **extra))
 
@@ -321,7 +329,7 @@ def test_user_level_does_nothing_without_a_role_folder(home, folder, roles):
 @pytest.mark.parametrize("kept", [("start",), ("end",), ("changed",), ("start", "end", "changed"), ()], ids="-".join)
 def test_a_project_silences_only_the_events_it_names_the_hook_for(home, kept):
     hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]
-    own = {event: hooks[event] for event, word in guard_install.BELL_EVENTS if word in kept}
+    own = {event: hooks[event] for event, word in guard_install.BELL_EVENTS if word in kept}  # none for ``send``
     own = own or {"SessionStart": hooks["FileChanged"]}  # no word kept: an entry with another word covers none
     (home / "project/.claude").mkdir()
     (home / "project/.claude/settings.json").write_text(json.dumps({"hooks": own}))
@@ -365,7 +373,7 @@ def test_only_an_entry_that_surely_runs_silences_the_user_level(tmp_path, group,
 
 def test_both_levels_acting_on_one_call_does_no_harm(home):
     hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]
-    for event, _ in guard_install.BELL_EVENTS:
+    for event in [event for event, word in guard_install.BELL_EVENTS if word != "send"]:
         hooks[event] = [{**group, "matcher": "resume"} for group in hooks[event]]
     (home / "project/.claude").mkdir()
     (home / "project/.claude/settings.json").write_text(json.dumps({"hooks": hooks}))
@@ -388,3 +396,125 @@ def test_both_levels_acting_on_one_call_does_no_harm(home):
 
 def test_the_hook_of_this_checkout_holds_the_mark_that_bell_on_looks_for():
     assert guard_install.BELL_USER_MARK in (ROOT / HOOK).read_text(encoding="utf-8")
+
+
+PEER, PEER_SID, NAME = "demo/t1", "9c2d-peer", "nightly-porter"
+BODY = "the-body-of-the-message"
+
+
+@pytest.fixture
+def pair(box):
+    """``box`` with a route from ``demo/t0`` to ``demo/t1``, a listener on each and the session record of the peer.
+    The peer is this process and the sender the parent of it, so both live."""
+    (box / "peer").mkdir()
+    roles = [{"role": name, "dir": str(box / folder), "accounts": ["vnx"], "max_class": "own"}
+             for name, folder in ((ROLE, "project"), (PEER, "peer"))]
+    (box / "roles.json").write_text(json.dumps({"version": 1, "roles": roles,
+                                                "routes": [{"from": ROLE, "to": PEER}]}))
+    assert run(box, "start", CLAUDE_PID=str(os.getppid())).returncode == 0
+    assert run(box, "start", {"session_id": PEER_SID, "cwd": str(box / "peer")}).returncode == 0
+    record(box, os.getpid(), {"name": NAME, "sessionId": PEER_SID, "other": 1})
+    return box
+
+
+def record(box, pid, data, account=".claude"):
+    path = box / account / "sessions" / f"{pid}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data if isinstance(data, str) else json.dumps(data))
+
+
+def sock(pid=None):
+    return f"uds:/some/dir/{pid or os.getpid()}.sock"
+
+
+def send(box, to, extra=None, **env):
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "SendMessage",
+               "tool_input": {"to": to, "message": BODY}, **(extra or {})}
+    return result(run(box, "send", payload, **env))
+
+
+@pytest.mark.parametrize("to", [sock(), NAME, f"{NAME} [a1b2]"], ids=["socket", "name", "name-ref"])
+def test_a_send_to_a_session_with_a_role_gets_a_hint_and_no_decision(pair, to):
+    code, out, err = send(pair, to)
+    assert (code, err) == (0, "")
+    said = json.loads(out)["hookSpecificOutput"]
+    assert set(said) == {"hookEventName", "additionalContext"} and said["hookEventName"] == "PreToolUse"
+    assert f"holds the role {PEER}." in said["additionalContext"]
+    assert f"vnx msg send --to {PEER} --kind" in said["additionalContext"]
+    assert "permissionDecision" not in out and NAME not in out and BODY not in out and "uds:" not in out
+
+
+def test_the_installed_user_level_command_gives_the_hint(home):
+    (home / "peer").mkdir()
+    roles = [{"role": name, "dir": str(home / folder), "accounts": ["vnx"], "max_class": "own"}
+             for name, folder in ((ROLE, "project"), (PEER, "peer"))]
+    (home / "roles.json").write_text(json.dumps({"version": 1, "roles": roles,
+                                                 "routes": [{"from": ROLE, "to": PEER}]}))
+    assert run(home, "start", CLAUDE_PID=str(os.getppid())).returncode == 0
+    assert run(home, "start", {"session_id": PEER_SID, "cwd": str(home / "peer")}).returncode == 0
+    (home / "project/.claude").mkdir()  # a project that registers the three words does not silence ``send``
+    shutil.copy(ROOT / ".claude" / "settings.json", home / "project/.claude")
+    payload = {"cwd": str(home / "project"), "tool_input": {"to": sock(), "message": BODY}}
+    done = run(home, None, payload, argv=["sh", "-c", installed(home, "PreToolUse")])
+    assert done.returncode == 0 and f"--to {PEER} " in done.stdout
+
+
+def released(box, folder, sid, pid):
+    assert result(run(box, "end", {"session_id": sid, "cwd": str(box / folder), "reason": "exit"},
+                      CLAUDE_PID=str(pid))) == (0, "", "")
+
+
+def other_start_time(box):
+    line = agent_messages.read_fold(messages_dir(box)).listeners[PEER]
+    put(messages_dir(box), {"message_id": None, "event": "listener", "project_id": "demo", "role": PEER,
+                            "action": "renewed", "session": PEER_SID, "harness": line.harness,
+                            "account": line.account, "pid": line.pid, "pid_started": "Thu Jan  1 00:00:00 1970",
+                            "generation": len(ledger(box)) + 1, "run_id": None, "decision": None})
+
+
+def no_route(box):
+    data = json.loads((box / "roles.json").read_text())
+    (box / "roles.json").write_text(json.dumps({**data, "routes": []}))
+
+
+SILENT = {
+    "off": (None, sock(), {}, {"VNX_MSG_ENABLED": "0"}),
+    "dispatch": (None, sock(), {}, {"VNX_DISPATCH_ID": "d1"}),
+    "subagent": (None, sock(), {"agent_id": "a1"}, {}),
+    "sender-without-role": (None, sock(), {"session_id": "nobody"}, {}),
+    "receiver-released": (lambda box: released(box, "peer", PEER_SID, os.getpid()), sock(), {}, {}),
+    "receiver-released-name": (lambda box: released(box, "peer", PEER_SID, os.getpid()), NAME, {}, {}),
+    "policy-refuses": (no_route, sock(), {}, {}),
+    "other-start-time": (other_start_time, sock(), {}, {}),
+    "two-names": (lambda box: record(box, 7, {"name": NAME, "sessionId": "another"}), NAME, {}, {}),
+    "no-name": (lambda box: record(box, os.getpid(), {"sessionId": PEER_SID}), NAME, {}, {}),
+    "no-session-id": (lambda box: record(box, os.getpid(), {"name": NAME}), NAME, {}, {}),
+    "null-field": (lambda box: record(box, os.getpid(), {"name": NAME, "sessionId": None}), NAME, {}, {}),
+    "not-an-object": (lambda box: record(box, 7, "[]"), NAME, {}, {}),
+    "broken-record": (lambda box: record(box, 7, "{"), NAME, {}, {}),
+    "no-sessions-folder": (lambda box: (box / ".claude").rename(box / "gone"), NAME, {}, {}),
+    "unknown-name": (None, "somebody-else", {}, {}),
+    "uds-other-form": (None, f"uds:/some/dir/{os.getpid()}.pipe", {}, {}),
+    "bridge": (lambda box: record(box, os.getpid(), {"name": "bridge:x", "sessionId": PEER_SID}), "bridge:x", {}, {}),
+    "no-to": (None, None, {}, {}),
+    "no-tool-input": (None, sock(), {"tool_input": None}, {}),
+}
+
+
+@pytest.mark.parametrize("damage, to, extra, env", SILENT.values(), ids=SILENT)
+def test_a_send_without_proof_says_nothing(pair, damage, to, extra, env):
+    if damage:
+        damage(pair)
+    assert send(pair, to, extra, **env) == (0, "", "")
+
+
+def test_a_send_with_an_unreadable_ledger_is_one_line_and_exit_1(pair):
+    break_ledger(pair)
+    assert send(pair, sock()) == (1, "", "[vnx msg] doorbell send failed: LedgerUnreadable\n")
+
+
+def test_a_word_the_hook_does_not_know_does_nothing(pair):
+    """An older hook gets ``send`` as an unknown word, so ``--bell on`` needs no second mark."""
+    before = ledger(pair)
+    assert result(run(pair, "newer-word", {"tool_input": {"to": sock()}})) == (0, "", "")
+    assert ledger(pair) == before

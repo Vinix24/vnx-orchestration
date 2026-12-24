@@ -758,6 +758,10 @@ def _bell(home, bell, dry_run=False):
 def test_the_bell_entries_have_the_shape_of_the_project_settings():
     project = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]
     for event, group in gi.BELL.groups:
+        if event == "PreToolUse":  # ``send`` is a user-level hint only: a builder may not write the project settings
+            assert not any(gi.BELL_HOOK in h["command"] for g in project.get(event, []) for h in g["hooks"])
+            assert group["matcher"] == "SendMessage" and group["hooks"][0]["command"].endswith("send user'")
+            continue
         (own,) = [{**g, "hooks": [h]} for g in project[event] for h in g["hooks"] if gi.BELL_HOOK in h["command"]]
         own["hooks"][0]["command"] = group["hooks"][0]["command"]
         assert group == own, event
@@ -798,3 +802,17 @@ def test_bell_on_refuses_a_hook_without_the_user_level(home, dry_run, content, r
     assert reason in out.getvalue() and str(hook) in out.getvalue()
     assert (account / "settings.json").read_bytes() == before and _files(account) == ["settings.json"]
     assert _bell(home, "off") == 0, "off does not look at the hook"
+
+
+def test_three_old_bell_entries_are_completed_next_to_the_guard(home):
+    account = _account(home)
+    (_make_current(home) / gi.BELL_HOOK).write_text(gi.BELL_USER_MARK, encoding="utf-8")
+    old = gi.BELL._replace(groups=gi.BELL.groups[:3])
+    path = account / "settings.json"
+    assert gi.write_settings(path, sets=(gi.GUARD, old)).status == "written"
+    assert gi.entry_states(json.loads(path.read_text()), gi.BELL)["PreToolUse"] == gi.STATE_MISSING
+    before = json.loads(path.read_text())["hooks"]["PreToolUse"]
+    assert _bell(home, "on") == 0
+    after = json.loads(path.read_text())
+    assert set(gi.entry_states(after, gi.BELL).values()) == {gi.STATE_OK}
+    assert after["hooks"]["PreToolUse"] == [*before, dict(gi.BELL.groups)["PreToolUse"]]

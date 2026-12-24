@@ -71,14 +71,27 @@ which roles it can write to now, which it has a route to but cannot write to (wi
 read. It is told this with `VNX_MSG_DOORBELL` off as well. When the list cannot be built, one line says so and names
 `vnx msg status`.
 
-`.claude/settings.json` registers them for this project. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
-with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` filled in:
+A `SendMessage` to a session that holds a role gets a hint: `PreToolUse` with the matcher `SendMessage` (`send`) says which
+role that session holds and how to write to it with `vnx msg send`. It never refuses. Claude Code shows the text next to
+the result of the tool, so the message has already gone out. The hint comes only when messages are on, the caller is no
+dispatch and no subagent, both sessions hold a role and `check_send` allows the route. The receiver is found by its socket
+(`uds:<directory>/<pid>.sock`, a living process with the start time of the listener) or by its session name, with or
+without ` [ref]`, from `sessions/<pid>.json` of each account. That file format of Claude Code is not documented: a
+missing folder, an unreadable file, a record without `name` or `sessionId`, or a name on two sessions means no hint. A
+failure is one line on stderr with exit 1.
+
+The class of the sender's folder counts in this hint and in the start text: a role in a client folder without a row in
+`own_message_senders` can write to nobody, and an unreadable boundary file is named with its reason code.
+
+`.claude/settings.json` registers the first three for this project; `send` has no project entry. The three entries are
+`SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`, with `asyncRewake`), each with `"timeout":
+10` and this command, `<event>` filled in:
 `bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
 
 For roles in other folders: `vnx guard install --bell on` installs the guard and adds the three entries to every Claude Code
-account (or to each `--config-dir`), `--bell off` removes only those three, `--dry-run` shows the difference. `--bell on` refuses
+account (or to each `--config-dir`) plus the `send` entry, `--bell off` removes only those four, `--dry-run` shows the difference. `--bell on` refuses
 a release whose hook does not know the user level.
-`vnx guard check` shows the three entries per account. No entries means the bell is off and is fine; it fails when entries
+`vnx guard check` shows the four entries per account. No entries means the bell is off and is fine; it fails when entries
 are there without a readable hook file in `current`, and when the set is half, differing or duplicate. These hooks act only when the working directory lies in a folder of
 `VNX_MSG_ROLES_FILE`; elsewhere, or without that file, they write and report nothing, also when they fail. The user-level
 call for an event stops only when the project calls the hook for that event without a matcher (none, empty or `*`), as a
