@@ -35,6 +35,7 @@ from unified_report_schema import SchemaViolation, extract_frontmatter, parse_fr
 import gate_recorder as _rec
 import gate_calibration
 import gate_status
+import main_checkout_lock
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
@@ -1406,6 +1407,7 @@ class GateRunner:
             pr_number=pr_number, pr_id=pr_id,
         )
 
+    @main_checkout_lock.held_by_review
     def _run_subprocess_path(
         self, *, gate: str, binary: str, prompt: str,
         pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any],
@@ -1552,6 +1554,7 @@ class GateRunner:
             reason="gate_runner_missing", reason_detail=unresolved,
         )
 
+    @main_checkout_lock.held_by_review
     def _run_harness_lane_path(
         self,
         *,

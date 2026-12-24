@@ -386,6 +386,7 @@ Config (config-een-oppervlak):
 
 Main window (read-only probe, ADR-073):
   main-window status [--json]        The merges since the last green heavy main run and GO/NO-GO for one more (exit 0 GO, 1 NO-GO, 2 could not run)
+  update-main [--check] [--timeout SECONDS]  Fast-forward the main checkout after the review seats that read it (--check: exit 1 when a seat reads)
 
 Memory ledger (ADR-078):
   memory bind --dir <path>           Bind one memory folder under ~/.claude/projects/ (operator only)
@@ -2886,6 +2887,9 @@ main() {
       ;;
     main-window)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/main_window_cli.py" "$@"
+      ;;
+    update-main)
+      exec "$VNX_PYTHON" "$VNX_HOME/scripts/update_main_cli.py" --repo "$PROJECT_ROOT" "$@"
       ;;
     memory)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/memory_cli.py" "$@"
