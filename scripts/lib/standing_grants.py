@@ -11,15 +11,18 @@ import fcntl
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import sys
 import time
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+import actor_class
 import agent_message_roles as roles
 import agent_messages as am
 import agent_skill_materialize as skills
@@ -427,19 +430,25 @@ def _append(state_dir: Path, payload: bytes) -> None:
         os.close(parent)
 
 
+def _later(now: datetime, since: float) -> datetime:  # `now` was read at `since` on the monotonic clock
+    return now.astimezone(timezone.utc) + timedelta(seconds=time.monotonic() - since)
+
+
 def _transact(state_dir: Path, project_id: str, build: Callable[[Fold], Optional[Mapping[str, Any]]], *,
-              now: datetime) -> Tuple[Fold, Optional[Dict[str, Any]]]:
+              now: datetime, since: Optional[float] = None) -> Tuple[Fold, Optional[Dict[str, Any]]]:
     """The one writer: fold, build, validate and append one line under the exclusive lock.
 
+    The line gets the time at which the lock is held: ``now`` was read at ``since``, by default the start of this call.
     ``build`` gives ``event`` and its own fields, or None to write nothing. Returns the fold after it and the line."""
     if now.tzinfo is None:
         raise ValueError("now needs a timezone")
-    state_dir, stamp = Path(state_dir), now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    state_dir, since = Path(state_dir), time.monotonic() if since is None else since
     try:
         fd = _lock(state_dir, fcntl.LOCK_EX)
     except OSError as exc:
         raise LedgerUnwritable("ledger_unwritable", f"{LOCK}: {type(exc).__name__}") from exc
     try:
+        stamp = _later(now, since).strftime("%Y-%m-%dT%H:%M:%SZ")
         folder = _load(state_dir, project_id)
         built = build(folder.snapshot())
         if built is None:
@@ -655,6 +664,110 @@ def record_result(state_dir: Path, project_id: str, grant_id: str, execution: in
                 "written_by": written_by}
 
     return _transact(state_dir, project_id, build, now=now)[0].executions[(grant_id, execution)]
+
+
+def _asker(state_dir: Path, project_id: str, cwd: Path) -> Tuple[str, str]:
+    if enabled(project_id, state_dir) is not True:
+        raise Refused("disabled")
+    return caller(cwd)
+
+
+def _own_start() -> str:  # the start time of this process, in the text that `state_of` compares
+    try:
+        from dispatch_start import probe_process_started_at
+        state, started = probe_process_started_at(os.getpid())
+        _refuse((state != "alive" or not datetime.strptime(started, "%a %b %d %H:%M:%S %Y"), "no start time"))
+        return started
+    except Exception:  # its text can hold a path
+        raise Refused("role_unknown") from None
+
+
+def _find_use(fold: Fold, role: str, grant_id: Any, item_id: Any, seq: Any) -> Tuple[Grant, Proposal, Optional[Execution]]:
+    """The grant, its proposal and the earlier claim of this use; the refusals 4 to 6 of decision 4."""
+    grant = _known_grant(fold, grant_id)
+    proposal = fold.proposals[grant.proposal_sha256]
+    if proposal.action == PLAN_TASK and actor_class.derive() != actor_class.T0:  # decision 2
+        raise Refused("role_unknown")
+    if role != proposal.holder_role:
+        raise Refused("wrong_role")
+    times = {item["id"]: item.get("times", 1) for item in proposal.items}
+    if type(item_id) is not str or type(seq) is not int or not 1 <= seq <= times.get(item_id, 0):  # True is no number
+        raise Refused("item_not_in_scope")
+    return grant, proposal, next((one for one in fold.executions.values()
+                                  if (one.grant_id, one.item_id, one.seq) == (grant_id, item_id, seq)), None)
+
+
+def _evidence_refusal(state_dir: Path, project_id: str, root: Path, proposal: Proposal, item_id: str) -> Optional[str]:
+    """``scope_changed``, ``predecessor_open`` or None. ``assess`` is silent without its table; here that is a refusal."""
+    code = "scope_changed"
+    try:
+        if _scope_file(root, proposal.scope_ref)[1] != proposal.scope_sha256:
+            return code
+        if proposal.action == MEASUREMENT:
+            return None
+        code = "predecessor_open"
+        import deliverable_predecessor_gate as gate
+        with closing(sqlite3.connect((state_dir.resolve() / "runtime_coordination.db").as_uri() + "?mode=ro", uri=True)) as conn:
+            table = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deliverable_dependencies'").fetchone()
+        return code if table is None or any(one.hard is not False for one in gate.assess(item_id, project_id, state_dir)) else None
+    except Exception:  # vnx-silent-except: the code is the refusal
+        return code
+
+
+def _staged_spec_sha256(state_dir: Path, project_id: str, item_id: str) -> str:
+    """The hash of the spec that ``vnx dispatch <id>`` would take, under the door's own checks on its place."""
+    try:
+        import dispatch_cli as door
+        import dispatch_id_use as use
+        _refuse((use.row_state(state_dir, project_id, item_id) not in ("proposed", "ready"), "state"),
+                (use.has_receipt(state_dir, item_id) is not False, "receipt"), (".." in item_id, "the door takes no such id"))
+        path = (data := state_dir.resolve().parent) / "dispatches" / "pending" / item_id / "dispatch-spec.json"
+        spec = json.loads(raw := path.read_bytes() if path.is_file() else b"")
+        _refuse(((spec["project_id"], spec["dispatch_id"], spec["staging_id"]) != (project_id, item_id, item_id), "another spec"),
+                (not _is_sha(spec["instruction_sha256"]), "the spec does not cover its instruction"),
+                (door._check_pending_root_anchor_verdict(data) is not None, "pending root"),
+                (door._check_staging_binding_verdict(path, Path(spec["instruction_file"]), data_dir=data,
+                                                     staging_id=item_id) is not None, "binding"))
+        return hashlib.sha256(raw).hexdigest()
+    except Exception:  # its text can hold a path
+        raise InputRefused("not_startable") from None
+
+
+def claim(state_dir: Path, project_id: str, grant_id: str, item_id: str, seq: int, *, root: Path, cwd: Path, now: datetime) -> Execution:
+    """Claim one use for this process, or return its earlier claim with ``fresh=False``. It starts nothing.
+
+    ``now`` comes from the clock of this process, at the call: ``state_of`` compares it with the start time of the process.
+    The walk runs before the lock, so a revocation never waits for it; under the lock every check runs again."""
+    since, state_dir = time.monotonic(), Path(state_dir)
+    (role, _), started = _asker(state_dir, project_id, cwd), _own_start()
+    _, proposal, earlier = _find_use(read_fold(state_dir, project_id), role, grant_id, item_id, seq)
+    if earlier is not None:
+        return earlier
+    _whole_seconds("now", now)
+    walked = None
+    try:
+        check_paths(root, proposal.scope_ref, _plain(proposal.items))
+    except Exception as exc:  # `build` raises the code at its place in the order; a check that broke is a refusal too
+        walked = exc.code if isinstance(exc, InputRefused) else scope.RESTRICTED_PATH
+
+    def build(fold: Fold) -> Optional[Dict[str, Any]]:
+        role, session = _asker(state_dir, project_id, cwd)
+        grant, proposal, earlier = _find_use(fold, role, grant_id, item_id, seq)
+        if earlier is not None:
+            return None
+        used = sum(one.grant_id == grant_id for one in fold.executions.values())
+        code = (walked or ("revoked" if grant.revoked_at is not None else None)
+                or ("expired" if _later(now, since) >= am._parse_ts(proposal.expires_at) else None)
+                or ("max_uses_reached" if used >= proposal.max_uses else None)
+                or _evidence_refusal(state_dir, project_id, root, proposal, item_id))
+        if code is not None:
+            raise Refused(code)
+        return {"event": "claimed", "execution": used + 1, "grant_id": grant_id, "item_id": item_id, "seq": seq,
+                "pid": os.getpid(), "pid_started": started, "role": role, "session": session,
+                "spec_sha256": _staged_spec_sha256(state_dir, project_id, item_id) if proposal.action == PLAN_TASK else None}
+
+    fold, line = _transact(state_dir, project_id, build, now=now, since=since)
+    return replace(_find_use(fold, role, grant_id, item_id, seq)[2], fresh=line is not None)
 
 
 def _reused(execution: Execution, started: Optional[str]) -> bool:
