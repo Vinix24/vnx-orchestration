@@ -224,6 +224,9 @@ def _joins(group: List[Override], item: Override) -> bool:
     if item.lock != B3_LOCK:
         seen = any(name in kept.traces for kept in group for name in item.traces)
         return _fits(_shortest(group), item.reason, item.lock) and (not seen or _moment(first.time) == _moment(item.time))
+    # Records of different kinds name one use only when no two of them name different heads.
+    if any(kept.kind != item.kind and kept.head and item.head and kept.head != item.head for kept in group):
+        return False
     alike = [kept for kept in group if kept.kind == item.kind]
     if item.kind == "gate":  # two seats of one round share a head
         once = all(item.head and kept.head == item.head for kept in alike)

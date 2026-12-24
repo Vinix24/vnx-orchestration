@@ -151,7 +151,18 @@ def _test_run(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def _is_red(run: Dict[str, Any]) -> bool:
-    return not run["summary"] or bool(run["failed"] or run["errors"])
+    # A record without an exit code is judged on its summary alone.
+    code = run.get("exit_code", 0)
+    return not run["summary"] or bool(run["failed"] or run["errors"]) or not (type(code) is int and code == 0)
+
+
+def _exit_text(runs: list, total: Dict[str, int]) -> str:
+    """The exit code that alone makes a run red. 5 is pytest's ``no tests ran``, which the words say."""
+    if total["failed"] or total["errors"]:
+        return ""
+    codes = sorted({str(r["exit_code"]) for r in runs
+                    if _is_red(r) and not (r["exit_code"] == 5 and not total["passed"])})
+    return f" (exit {', '.join(codes)})" if codes else ""
 
 
 def _capped_runs(runs: list) -> Dict[str, Any]:
@@ -173,7 +184,7 @@ def _group_text(red: Optional[bool], runs: list, shown: list) -> str:
         words = [f"{total['skipped']} skipped" if total["skipped"] else "no tests ran"]
     nodes = [n for r in runs for n in r["not_passed"]][:3 - len(shown)]
     shown.extend(nodes)
-    return ", ".join(words) + (f" ({', '.join(nodes)})" if nodes else "")
+    return ", ".join(words) + (f" ({', '.join(nodes)})" if nodes else "") + _exit_text(runs, total)
 
 
 def reviewer_tests(depth: "ExecutionDepth") -> tuple:

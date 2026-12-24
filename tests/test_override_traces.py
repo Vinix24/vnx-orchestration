@@ -38,8 +38,8 @@ def _merged(*gates, **extra):
     return {"event_type": "pr_merged", "timestamp": TS, "pr_number": 7, "preflight_gates": list(gates), **extra}
 
 
-def _round(reason="cap", ts=TS, project=PID):
-    return {"kind": "override", "project_id": project, "pr_number": 7, "head_sha": "abc", "total": 3,
+def _round(reason="cap", ts=TS, project=PID, head="abc"):
+    return {"kind": "override", "project_id": project, "pr_number": 7, "head_sha": head, "total": 3,
             "reason": reason, "set_by": "VNX_OVERRIDE_B3_REASON", "source": "operator", "recorded_at": ts}
 
 
@@ -169,9 +169,17 @@ def test_an_override_the_gate_and_the_merge_record_is_one_line(tmp_path, gates, 
     records.append(_merged(head_sha="aaa", review_seats={"round_ledger": {"override": {
         "reason": merge, "carrier": "flag", "applied": True}}}) | {"timestamp": "2026-05-02T11:00:00Z"})
     _write(tmp_path, "t0_receipts.ndjson", *(records[::-1] if flip else records))
-    _write(tmp_path, "review_gates/rounds.ndjson", _round(gates[0][1], "2026-05-02T09:00:00Z"))
+    _write(tmp_path, "review_gates/rounds.ndjson", _round(gates[0][1], "2026-05-02T09:00:00Z", head=gates[0][0] or "aaa"))
     found = _collect(tmp_path)["lines"]
     assert len(found) == lines
     if lines == 1:
         assert (found[0]["time"], found[0]["reason"]) == ("2026-05-02T11:00:00Z", gates[0][1] if len(gates[0][1]) <= len(merge) else merge)
         assert found[0]["traces"] == ["t0_receipts.ndjson", "review_gates/rounds.ndjson"]
+
+
+def test_a_gate_receipt_and_a_rounds_override_of_two_heads_stay_two(tmp_path):
+    _write(tmp_path, "t0_receipts.ndjson", {
+        "event_type": "review_gate_result", "timestamp": "2026-05-02T11:00:00Z", "pr_number": 7,
+        "commit_sha": "bbb", "override_b3": {"reason": "cap", "carrier": "env"}})
+    _write(tmp_path, "review_gates/rounds.ndjson", _round())  # head "abc"
+    assert len(_collect(tmp_path)["lines"]) == 2
