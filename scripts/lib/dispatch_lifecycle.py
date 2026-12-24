@@ -51,7 +51,8 @@ from append_receipt_internals.lifecycle import (
 from atomic_io import atomic_write_json
 from coordination_db import STORE_ABSENT, STORE_UNREADABLE, TERMINAL_DISPATCH_STATES, db_path_from_state_dir, get_connection, store_state
 from dispatch_spec import DEADLINE_SECONDS_MAX, DEADLINE_SECONDS_MIN
-from ndjson_io import NdjsonCorruptionError, TORN_TAIL_CLOSED, read_ndjson_strict_bytes, scan_ndjson_stream
+from ndjson_hash_chain import ledger_segments
+from ndjson_io import NdjsonCorruptionError, TORN_TAIL_CLOSED, read_ndjson_strict_naming, scan_ndjson_stream
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 from runtime_state_machine import transition_dispatch_idempotent
 
@@ -142,7 +143,7 @@ def _ledger_for(state_dir: str | Path, ledger_path: Optional[str | Path]) -> Pat
 
 
 def _ledger_size(ledger: Path) -> int:
-    """The intent's byte offset: what sits before it is not this attempt's business."""
+    """The intent's ``ledger_offset``: how large the ledger was when it froze. No reader uses it."""
     try:
         return ledger.stat().st_size
     except FileNotFoundError:
@@ -152,42 +153,39 @@ def _ledger_size(ledger: Path) -> int:
             "ledger_unreadable", EXIT_IO_ERROR, f"cannot stat the ledger {ledger}: {exc}") from exc
 
 
-def _end_lines_from_offset(ledger: Path, document: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """Every parseable end record for this intent's key at or after its offset.
+def _end_lines_for_key(ledger: Path, document: Mapping[str, Any], *, live_is_enough: bool
+                       ) -> List[Dict[str, Any]]:
+    """Every parseable end record for this intent's key, in the live file or an archive.
 
-    The blob is read strictly: the torn tail is skipped, and an interior broken
-    line carrying this ``dispatch_id`` refuses ``ledger_corrupt`` (it may be the
-    end line itself, OI-2528); the append layer decides otherwise.
+    Never from the intent's ``ledger_offset``, which a rotation outdates (ADR-119 decision 11). With
+    ``live_is_enough`` a line in the live file leaves the archives closed. An interior broken line
+    carrying this ``dispatch_id`` refuses ``ledger_corrupt`` (it may be the end line itself,
+    OI-2528), and so does an archive that cannot be read: "not found" would not be known.
     """
-    offset = int(document["ledger_offset"])
+    dispatch_id = str(document["dispatch_id"])
+    wanted = (document["project_id"], dispatch_id, document["attempt"])
+    found: List[Dict[str, Any]] = []
     try:
-        if ledger.stat().st_size <= offset:
-            return []
-        with ledger.open("rb") as handle:
-            handle.seek(offset)
-            blob = handle.read()
-    except FileNotFoundError:
-        return []
+        for segment in reversed(ledger_segments(ledger)):
+            found += [line for line in read_ndjson_strict_naming(
+                          segment.read(), dispatch_id, source=segment.path)
+                      if isinstance(line, dict) and is_lifecycle_end(line)
+                      and (line.get("project_id"), line.get("dispatch_id"), line.get("attempt")) == wanted]
+            if found and live_is_enough:
+                break
     except OSError as exc:
         raise AppendReceiptError(
             "ledger_unreadable", EXIT_IO_ERROR, f"cannot read the ledger {ledger}: {exc}") from exc
-    dispatch_id = str(document["dispatch_id"])
-    try:
-        records = read_ndjson_strict_bytes(
-            blob, source=ledger, predicate=lambda raw: dispatch_id in raw)
     except NdjsonCorruptionError as exc:
         raise AppendReceiptError("ledger_corrupt", EXIT_IO_ERROR,
-            f"the ledger {ledger} has unparseable line {exc.line_number} carrying "
+            f"the ledger {exc.path} has unparseable line {exc.line_number} carrying "
             f"{dispatch_id!r}: {exc.detail}") from exc
-    key = (document["project_id"], dispatch_id, document["attempt"])
-    return [line for line in records if isinstance(line, dict)
-            and str(line.get("event_type") or "").strip() == DISPATCH_FINISHED_EVENT_TYPE
-            and (line.get("project_id"), line.get("dispatch_id"), line.get("attempt")) == key]
+    return found
 
 
 def _find_end_line(ledger: Path, document: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """The first parseable end line for this intent's key after its offset, if any."""
-    found = _end_lines_from_offset(ledger, document)
+    """A parseable end line for this intent's key, if any; the archives are read to say there is none."""
+    found = _end_lines_for_key(ledger, document, live_is_enough=True)
     return found[0] if found else None
 
 
@@ -225,7 +223,8 @@ def _append_end_line(document: Mapping[str, Any], *,
         return LINE_ALREADY_IN_LEDGER
 
 
-def _verify_the_end_line(ledger: Path, document: Mapping[str, Any]) -> None:
+def _verify_the_end_line(ledger: Path, document: Mapping[str, Any], *,
+                         just_appended: bool = False) -> None:
     """Step 3b: the ledger, not the append's return, proves the record landed.
 
     The append's ``appended`` status only says what the append layer believes
@@ -235,8 +234,9 @@ def _verify_the_end_line(ledger: Path, document: Mapping[str, Any]) -> None:
     became permanent. One parseable record for this ``(project_id,
     dispatch_id, attempt)`` that equals the frozen intent is required before
     anything is projected or published; anything else is a named refusal.
+    ``just_appended``: step 3 has read every archive, so the live file is enough.
     """
-    found = _end_lines_from_offset(ledger, document)
+    found = _end_lines_for_key(ledger, document, live_is_enough=just_appended)
     key = (document["project_id"], document["dispatch_id"], document["attempt"])
     if len(found) != 1:
         raise AppendReceiptError(
@@ -457,7 +457,8 @@ def _run_steps_2_to_5(*, intent_path: Path, state_dir: Path, actor: str,
             return LifecycleResult(status=STATUS_ALREADY_PUBLISHED, intent_path=intent_path,
                                    end_state=document["end_state"], published_at=published_at)
         line_status = _append_end_line(document, lock_deadline=lock_deadline)   # step 3
-        _verify_the_end_line(Path(document["ledger_path"]), document)          # step 3b
+        _verify_the_end_line(Path(document["ledger_path"]), document,          # step 3b
+                             just_appended=line_status == "appended")
         projection = _project(state_dir, document, actor=actor, reason=reason)  # step 4
         published_at = _publish_intent(intent_path, document)                  # step 5
     _rebuild_state_for_end_line(document)  # after the projection, outside the lock

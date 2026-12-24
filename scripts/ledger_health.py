@@ -31,7 +31,7 @@ or ``t0_decision_log.jsonl`` — that answers these questions:
       old cursor answered "has any T0 read the ledger lately", which said
       nothing about whether the receipts it read away were decided.
 
-  chain_status — the existing ``ndjson_hash_chain.verify_chain`` outcome,
+  chain_status — the ``ndjson_hash_chain.verify_ledger`` outcome, archives included,
       with ``unchained`` reported as its own explicit class rather than
       folded into "ok". ``audit_chain.py verify`` already reports
       ``verified: true`` / ``status: "unchained"`` for a ledger with no
@@ -100,7 +100,7 @@ LIB_DIR = SCRIPT_DIR / "lib"
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
-from ndjson_hash_chain import verify_chain  # noqa: E402
+from ndjson_hash_chain import verify_ledger  # noqa: E402
 from ndjson_hash_chain import append_chains, read_ledger_tail
 from open_outcomes import build_open_outcomes
 from lifecycle_count import briefing_line, compute_lifecycle_count
@@ -410,7 +410,7 @@ def check_open_outcomes(
 
 
 def check_chain_status(state_dir: Path) -> Dict[str, Any]:
-    """Wraps ndjson_hash_chain.verify_chain; ``unchained`` is its own class.
+    """Wraps ndjson_hash_chain.verify_ledger; ``unchained`` is its own class.
 
     A ledger with no ``prev_hash`` entries is the current, accepted, fleet-wide
     default (``VNX_HASH_CHAIN_REQUIRED`` off) — that alone is not a finding, or
@@ -423,7 +423,7 @@ def check_chain_status(state_dir: Path) -> Dict[str, Any]:
         return {"status": SKIPPED_UNVERIFIED, "reason": f"receipts ledger not found: {ledger_path}"}
 
     try:
-        ok, violations, chain_state = verify_chain(ledger_path)
+        ok, violations, chain_state = verify_ledger(ledger_path)
         configured, tail_state = _chain_receipts_configured(ledger_path)
     except OSError as exc:
         return {"status": SKIPPED_UNVERIFIED, "reason": f"could not read receipts ledger: {exc}"}

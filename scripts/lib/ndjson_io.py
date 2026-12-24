@@ -207,6 +207,19 @@ def read_ndjson_strict_bytes(
     return records
 
 
+def read_ndjson_strict_naming(data: bytes, text: str, *, source: PathLike = "<bytes>") -> List[Any]:
+    """``read_ndjson_strict_bytes`` for the lines whose raw text holds ``text``; no other line is parsed."""
+    needle, records, at = text.encode("utf-8"), [], 0
+    while needle and (hit := data.find(needle, at)) >= 0:
+        start, end = data.rfind(b"\n", 0, hit) + 1, data.find(b"\n", hit)
+        at = end + 1 if end >= 0 else len(data)
+        try:
+            records += read_ndjson_strict_bytes(data[start:at], source=source)
+        except NdjsonCorruptionError as exc:
+            raise NdjsonCorruptionError(source, data.count(b"\n", 0, start) + 1, exc.detail) from exc
+    return records
+
+
 def read_ndjson_strict(
     path: PathLike, predicate: Optional[Callable[[str], bool]] = None
 ) -> List[Any]:
@@ -225,5 +238,5 @@ def read_ndjson_strict(
 
 
 __all__ = ["NdjsonCorruptionError", "TORN_TAIL_CLOSED", "fsync_fileno", "iter_ndjson",
-           "read_ndjson", "read_ndjson_strict", "read_ndjson_strict_bytes", "scan_ndjson_lines",
-           "scan_ndjson_stream"]
+           "read_ndjson", "read_ndjson_strict", "read_ndjson_strict_bytes",
+           "read_ndjson_strict_naming", "scan_ndjson_lines", "scan_ndjson_stream"]

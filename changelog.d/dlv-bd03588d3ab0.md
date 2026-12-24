@@ -1,0 +1,1 @@
+- feat(ledger): `compact_state` rotates a chained receipt ledger at an epoch boundary, with the closed epoch bound by the next marker and `--state-dir` naming the store. `verify_ledger`, the lifecycle count and the end-line lookup read the archives and the live file; an unsealed ledger rotates as before (ADR-119 decisions 10 and 11).

@@ -3,7 +3,7 @@
 
 Modes:
   intelligence_archive  Rotate t0_intelligence_archive.ndjson (skip <50MB, keep 7d)
-  receipts              Cap t0_receipts.ndjson at 10000 records, archive overflow
+  receipts              Cap t0_receipts.ndjson at 10000 records, archive overflow; per epoch when chained (ADR-119)
   open_items_digest     Evict open_items_digest.json entries with last_updated >30d
   all                   Run all three modes
 """
@@ -26,7 +26,12 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 from project_root import resolve_data_dir
 import dispatch_lifecycle as lifecycle
 import state_writer
-from ndjson_hash_chain import ChainedLedgerRefused, ledger_lock_path, refuse_chained_locked
+from ndjson_hash_chain import (
+    SEGMENT_EPOCH, TAIL_CHAINING, ChainedLedgerRefused, LedgerEpoch, LedgerSegment, _append_epoch_marker_locked,
+    _ledger_locked, carries_epoch_marker, epoch_archive_path, epoch_binding_problems, epoch_marker_bytes,
+    ledger_lock_path, read_ledger_tail, refuse_chained_locked, split_epochs,
+)
+from vnx_paths import refuse_real_central_store_write_under_test_runner
 
 INTELLIGENCE_ARCHIVE_MIN_MB = 50
 INTELLIGENCE_ARCHIVE_KEEP_DAYS = 7
@@ -199,7 +204,7 @@ def compact_intelligence_archive(state_dir: Path, *, dry_run: bool = False) -> i
     return 0
 
 
-def _receipt_record(raw: str) -> dict | None:
+def _receipt_record(raw: str | bytes) -> dict | None:
     """One parsed NDJSON record, or ``None`` for a blank or unparseable line."""
     stripped = raw.strip()
     if not stripped:
@@ -244,7 +249,7 @@ def _emit_receipts_rotation(*, live_file: Path, archive_file: Path, keep_lines: 
 
 
 def _receipts_refused(exc: ChainedLedgerRefused, *, dry_run: bool) -> int:
-    """A chained ledger is never rotated (ADR-083): the step is skipped and counts as failed."""
+    """The rotation by lines never touches a chained ledger (ADR-083): the step counts as failed."""
     _emit("ERROR", "receipts_skip_chained_ledger", path=str(exc.ledger_path), tail_state=exc.state,
           adr="ADR-083", dry_run=dry_run, error=str(exc))
     return 1
@@ -273,6 +278,113 @@ def _compact_receipts_dry_run(live_file: Path, archive_file: Path) -> int:
     return 0
 
 
+class RotationStopped(RuntimeError):
+    """A chained ledger may not rotate further; nothing was moved. ``fields`` go into the event."""
+    def __init__(self, code: str, **fields: object) -> None:
+        self.code, self.fields = code, fields
+        super().__init__(code)
+
+
+def _refuse_epoch(oldest: LedgerEpoch, marker: dict, ledger: bytes) -> None:
+    """Stop unless the marker vouches for ``oldest`` and it holds no unfinished ``v3`` start."""
+    if problems := epoch_binding_problems(oldest, marker):
+        raise RotationStopped("receipts_epoch_not_bound", epoch=oldest.number, problems=problems)
+    finished = lifecycle.end_keys(r for r in map(_receipt_record, ledger.split(b"\n")) if r is not None)
+    held = [lifecycle.lifecycle_key(r) for r in map(_receipt_record, oldest.raw.split(b"\n"))
+            if r is not None and lifecycle.is_unfinished_v3_start(r, finished)]
+    if held:
+        raise RotationStopped("receipts_epoch_held", epoch=oldest.number, unfinished_v3_starts=held)
+
+
+def _fsync_folder(folder: Path) -> None:
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _put_bytes(path: Path, content: bytes) -> None:
+    """Scratch file, fsync, rename."""
+    staged = _stage_bytes(path.parent, content)
+    try:
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _archive_epoch(archive: Path, raw: bytes, *, dry_run: bool) -> None:
+    """Put one epoch in its archive and read it back. An equal archive is that of a run that stopped
+    before the live file; a different or unreadable one stops the rotation, and stays."""
+    if not os.path.lexists(archive):
+        if dry_run:
+            return
+        _put_bytes(archive, gzip.compress(raw))
+    for folder in () if dry_run else (archive.parent, archive.parent.parent):
+        _fsync_folder(folder)
+    try:
+        problem = "" if LedgerSegment(archive, SEGMENT_EPOCH).read() == raw else "other bytes"
+    except OSError as exc:
+        problem = f"cannot read it: {exc}"
+    if problem:
+        raise RotationStopped("receipts_archive_differs", archive=str(archive), error=problem)
+
+
+def _rotate_epochs_locked(live_file: Path, *, dry_run: bool) -> int:
+    """Open an epoch when the open one is full, then archive the oldest closed ones while the live file keeps
+    ``RECEIPTS_MAX_RECORDS`` lines (ADR-119 decision 10). A dry run decides on the same bytes. Caller holds the lock."""
+    ledger = live_file.read_bytes()
+    epochs = split_epochs(ledger)
+    if any((e.marker or {}).get("anchored", False) is not False for e in epochs):
+        raise RotationStopped("receipts_anchored_ledger", adr="ADR-034")
+    moved = 0
+    if opened := epochs[-1].raw.count(b"\n") >= RECEIPTS_MAX_RECORDS:
+        if epochs[-1].number is None:
+            raise RotationStopped("receipts_epoch_not_bound", epoch=None, problems=["epoch_number_mismatch"])
+        _emit("INFO", "receipts_epoch_opening", epoch=(number := epochs[-1].number + 1), dry_run=dry_run)
+        if dry_run:
+            ledger += epoch_marker_bytes(ledger, number)[1]
+        else:
+            _append_epoch_marker_locked(live_file, number)
+            ledger = live_file.read_bytes()
+        epochs = split_epochs(ledger)
+    while len(epochs) > 1 and ledger.count(b"\n", len(epochs[0].raw)) >= RECEIPTS_MAX_RECORDS:
+        oldest = epochs[0]
+        _refuse_epoch(oldest, epochs[1].marker or {}, ledger)
+        archive = epoch_archive_path(live_file, oldest.number)
+        _emit("INFO", "receipts_epoch_archiving", epoch=oldest.number, archive=str(archive), dry_run=dry_run)
+        _archive_epoch(archive, oldest.raw, dry_run=dry_run)
+        ledger, epochs, moved = ledger[len(oldest.raw):], epochs[1:], moved + 1
+        if not dry_run:
+            _put_bytes(live_file, ledger)
+            _fsync_folder(live_file.parent)
+    if opened or moved:
+        _emit("INFO", "receipts_epochs_done", epoch_opened=opened, epochs_archived=moved,
+              live_lines=ledger.count(b"\n"), dry_run=dry_run)
+    else:
+        _emit("INFO", "receipts_skip", reason="within_cap", line_count=ledger.count(b"\n"), cap=RECEIPTS_MAX_RECORDS)
+    return 0
+
+
+def _chained_or_dry_run(live_file: Path, archive_file: Path, *, dry_run: bool) -> int | None:
+    """Rotate a ledger that chains, or describe the rotation by lines; ``None``: that rotation must run. Chained
+    lines after an unchained first one, without a marker, stay refused: the seal is the operator's step."""
+    refuse_real_central_store_write_under_test_runner(live_file)
+    try:
+        with _ledger_locked(live_file), live_file.open("rb") as handle:
+            if read_ledger_tail(live_file)[0] == TAIL_CHAINING:
+                first = next((r for r in map(_receipt_record, handle) if r is not None), {})
+                if "prev_hash" in first or carries_epoch_marker(live_file):
+                    return _rotate_epochs_locked(live_file, dry_run=dry_run)
+    except RotationStopped as exc:
+        _emit("ERROR", exc.code, path=str(live_file), dry_run=dry_run, **exc.fields)
+        return 1
+    except OSError as exc:
+        _emit("ERROR", "receipts_io_error", error=str(exc), dry_run=dry_run)
+        return 1
+    return _compact_receipts_dry_run(live_file, archive_file) if dry_run else None
+
+
 def compact_receipts(state_dir: Path, *, dry_run: bool = False) -> int:
     """Cap t0_receipts.ndjson at 10000 lines, archive overflow. Returns 0 on success."""
     live_file = state_dir / "t0_receipts.ndjson"
@@ -282,8 +394,8 @@ def compact_receipts(state_dir: Path, *, dry_run: bool = False) -> int:
         _emit("INFO", "receipts_skip", reason="file_not_found", path=str(live_file))
         return 0
 
-    if dry_run:
-        return _compact_receipts_dry_run(live_file, archive_file)
+    if (done := _chained_or_dry_run(live_file, archive_file, dry_run=dry_run)) is not None:
+        return done
 
     # Two-phase write: stage archive content to a temp path so the real archive path
     # only appears after the live-file rewrite succeeds.  A partial failure leaves no
@@ -470,10 +582,14 @@ def main() -> int:
         action="store_true",
         help="Describe what would be done without mutating any files",
     )
+    parser.add_argument("--state-dir", type=Path, default=None,
+                        help="State directory of the store to compact (default: that of this checkout's data dir)")
     args = parser.parse_args()
 
-    data_dir = resolve_data_dir(__file__)
-    state_dir = data_dir / "state"
+    state_dir = args.state_dir.expanduser().resolve() if args.state_dir else resolve_data_dir(__file__) / "state"
+    if args.state_dir and not state_dir.is_dir():
+        _emit("ERROR", "compact_state_no_such_store", state_dir=str(state_dir))
+        return 1
 
     _emit("INFO", "compact_state_start", mode=args.mode, dry_run=args.dry_run, state_dir=str(state_dir))
 
