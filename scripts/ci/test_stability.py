@@ -278,10 +278,10 @@ def summary_of(report: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def append_to(variable: str, text: str) -> None:
-    """Append *text* to the file GitHub names in *variable*; outside CI there is none."""
-    if os.environ.get(variable):
-        with open(os.environ[variable], "a", encoding="utf-8") as handle:
+def append_to(path: str | None, text: str) -> None:
+    """Append *text* to a file GitHub names in the environment; outside CI there is none."""
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
             handle.write(text)
 
 
@@ -289,7 +289,7 @@ def publish(report: dict, output: Path) -> None:
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")  # vnx-atomic-write: CI artifact
     text = summary_of(report)
     print(text)
-    append_to("GITHUB_STEP_SUMMARY", text)
+    append_to(os.environ.get("GITHUB_STEP_SUMMARY"), text)
     if report["verdict"] in ("unstable", "broken"):
         print(f"::warning::test stability: {report['verdict']}, {len(report['rows'])} failing test(s), "
               "see the job summary")
@@ -317,7 +317,7 @@ def main(argv=None) -> int:
         if options.select_only:
             line = f"run={'true' if selection['files'] else 'false'}"
             print(line)
-            append_to("GITHUB_OUTPUT", line + "\n")
+            append_to(os.environ.get("GITHUB_OUTPUT"), line + "\n")
             if selection["files"] or not selection["left_out"]:
                 return 0
         publish(measure(root, selection, options.head, options), Path(options.output))
