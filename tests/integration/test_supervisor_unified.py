@@ -305,10 +305,12 @@ def test_e_supervisor_singleton(tmp_path: Path):
     try:
         # Wait for first supervisor to spawn its child
         deadline = time.time() + 8
-        while time.time() < deadline and not runs_record.exists():
+        held = ""
+        while time.time() < deadline and "\n" not in held:
             time.sleep(0.1)
-        assert runs_record.exists(), "First supervisor never started its child"
-        runs_after_one = len(runs_record.read_text().strip().splitlines())
+            held = runs_record.read_text() if runs_record.exists() else ""
+        assert "\n" in held, f"First supervisor never started its child; runs file held {held!r}"
+        runs_after_one = len(held.strip().splitlines())
 
         # Launch a second supervisor — must not start a second child concurrently.
         sup2, _env2 = _launch_supervisor_with_fake_child(

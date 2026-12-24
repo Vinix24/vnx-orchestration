@@ -428,11 +428,13 @@ def test_maybe_trigger_state_rebuild_reaper_logs_a_real_crash_end_to_end(
 
     log_path = state_dir.parent / "logs" / "build_t0_state.err"
     deadline = time.time() + 5
-    while time.time() < deadline and not log_path.exists():
+    held = ""
+    while time.time() < deadline and not held.endswith("=====\n"):
         time.sleep(0.05)
+        held = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
 
-    assert log_path.is_file(), "reaper must append evidence once the crashed child exits"
-    assert "rc=9" in log_path.read_text(encoding="utf-8")
+    assert held.endswith("=====\n"), f"reaper must append evidence once the crashed child exits; log held {held!r}"
+    assert "rc=9" in held
 
 
 def test_promoted_then_complete_within_window_yields_two_rebuilds(tmp_path: Path) -> None:

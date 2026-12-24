@@ -1,0 +1,1 @@
+- test: three more tests wait for the text of a file, not only for the file (OI-3552).
