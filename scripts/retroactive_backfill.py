@@ -35,6 +35,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 from event_store import list_archive_files, archive_id, open_archive_text
+from ledger_dispatch_ends import group_by_dispatch, line_outcome
+from ledger_end_line import end_line
 
 try:
     from vnx_paths import ensure_env
@@ -102,23 +104,46 @@ def _open_tracker(timeout: int = 30) -> sqlite3.Connection:
 # ---------------------------------------------------------------------------
 
 def _load_receipts() -> dict[str, dict]:
-    """Load all task_complete receipts keyed by dispatch_id."""
-    receipts: dict[str, dict] = {}
+    """The end line per dispatch_id (``ledger_end_line.end_line``).
+
+    ``dispatch_finished`` wins over a legacy completion line, the highest attempt
+    over an older one; legacy only: the last appended. A missing ledger is warned
+    about, an unreadable one raises. A dispatch id that two projects use is left
+    out: dispatch_experiments has no project column to tell them apart.
+    """
     if not RECEIPTS_PATH.exists():
-        return receipts
+        print(f"WARNING: no receipt ledger at {RECEIPTS_PATH}", file=sys.stderr)
+        return {}
+    records: list[dict] = []
+    skipped = 0
     with open(RECEIPTS_PATH, encoding="utf-8") as fh:
         for line in fh:
-            line = line.strip()
-            if not line:
+            if not line.strip():
                 continue
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
+                skipped += 1
                 continue
-            if rec.get("event_type") == "task_complete":
-                did = rec.get("dispatch_id") or rec.get("cmd_id", "")
-                if did:
-                    receipts[did] = rec
+            if not isinstance(rec, dict):
+                skipped += 1
+                continue
+            records.append({**rec, "dispatch_id": rec.get("dispatch_id") or rec.get("cmd_id", "")})
+    if skipped:
+        print(f"WARNING: skipped {skipped} unparseable line(s) in {RECEIPTS_PATH}", file=sys.stderr)
+
+    receipts: dict[str, dict] = {}
+    ambiguous: set[str] = set()
+    for (project, did), lines in group_by_dispatch(records).items():
+        end = end_line(lines, project, did)
+        if end is None:
+            continue
+        if did in receipts:
+            ambiguous.add(did)
+        receipts[did] = end
+    for did in ambiguous:
+        print(f"WARNING: dispatch {did} ends in two projects; no receipt fallback", file=sys.stderr)
+        del receipts[did]
     return receipts
 
 
@@ -407,15 +432,9 @@ def _experiment_outcome(outcome_status: str) -> Optional[bool]:
 def _experiment_receipt_fallback(
     receipt: Optional[dict], success: Optional[bool], cqs
 ) -> tuple:
-    """Fill a missing outcome / cqs from the dispatch's task_complete receipt."""
-    success_statuses = {"success", "done", "completed"}
-    failure_statuses = {"failure", "fail", "failed", "blocked", "error"}
+    """Fill a missing outcome / cqs from the dispatch's end line."""
     if receipt and success is None:
-        rec_status = receipt.get("status", "")
-        if rec_status in success_statuses:
-            success = True
-        elif rec_status in failure_statuses:
-            success = False
+        success = {"success": True, "failure": False}.get(line_outcome(receipt))
 
     if receipt and cqs is None:
         rec_cqs = receipt.get("cqs")

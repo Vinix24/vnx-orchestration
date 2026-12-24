@@ -34,6 +34,10 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _LIB_DIR = str(_REPO_ROOT / "scripts" / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
+from completion_reading import completion_status  # noqa: E402
+from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
+from ledger_dispatch_ends import EndWakeFilter  # noqa: E402
+
 _LOG = logging.getLogger("headless_trigger")
 
 _DEBOUNCE_SECONDS = 30          # Layer 1: min seconds between T0 triggers
@@ -377,8 +381,8 @@ class ReceiptWatcher:
     """
 
     # Receipt event types that warrant a T0 trigger
-    ACTIONABLE_EVENTS = frozenset({
-        "subprocess_completion", "task_complete", "gate_pass", "gate_fail",
+    ACTIONABLE_EVENTS = COMPLETION_EVENT_TYPES | frozenset({
+        "gate_pass", "gate_fail",
         "quality_gate_verification", "dispatch_complete", "dispatch_failure",
     })
 
@@ -395,6 +399,7 @@ class ReceiptWatcher:
         self.poll_interval = poll_interval
         self.receipts_path = state_dir / "t0_receipts.ndjson"
         self._file_pos: int = 0
+        self._wakes = EndWakeFilter()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -410,7 +415,7 @@ class ReceiptWatcher:
             try:
                 self._check_new_lines()
             except Exception as exc:
-                _LOG.debug("Layer 0 poll error: %s", exc)
+                _LOG.error("Layer 0: cannot read %s: %s", self.receipts_path, exc)
             self.trigger_state.shutdown_event.wait(timeout=self.poll_interval)
 
     def _check_new_lines(self) -> None:
@@ -434,22 +439,23 @@ class ReceiptWatcher:
                 new_data = f.read()
                 self._file_pos = f.tell()
         except Exception as exc:
-            _LOG.debug("Layer 0 read error: %s", exc)
+            _LOG.error("Layer 0: cannot read %s: %s", self.receipts_path, exc)
             return
 
         new_lines = [line.strip() for line in new_data.splitlines() if line.strip()]
         if not new_lines:
             return
 
-        actionable_receipts = []
+        records = []
         for line in new_lines:
             try:
-                receipt = json.loads(line)
-                event_type = receipt.get("event_type") or receipt.get("event", "")
-                if event_type in self.ACTIONABLE_EVENTS:
-                    actionable_receipts.append(receipt)
+                record = json.loads(line)
             except json.JSONDecodeError:
+                _LOG.warning("Layer 0: unparseable line in %s", self.receipts_path)
                 continue
+            if isinstance(record, dict):
+                records.append(record)
+        actionable_receipts = self._wakes.fresh(records, self.ACTIONABLE_EVENTS.__contains__)
 
         if not actionable_receipts:
             return
@@ -486,6 +492,7 @@ class ReceiptWatcher:
                 "latest_event": latest.get("event_type") or latest.get("event"),
                 "latest_dispatch_id": latest.get("dispatch_id"),
                 "latest_terminal": latest.get("terminal"),
+                "receipt_status": completion_status(latest),
             },
             state_dir=self.state_dir,
             dry_run=self.dry_run,

@@ -26,6 +26,12 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from governance_signal_extractor import collect_governance_signals
+from ledger_dispatch_ends import (
+    OUTCOME_EVENT_TYPES,
+    dispatch_outcome_line,
+    group_by_dispatch,
+    line_outcome,
+)
 from intelligence_persist import persist_signals_to_db
 
 STATE_DIR = PROJECT_ROOT / ".vnx-data" / "state"
@@ -34,68 +40,87 @@ RECEIPTS_NDJSON = STATE_DIR / "t0_receipts.ndjson"
 PROCESSED_DIR = PROJECT_ROOT / ".vnx-data" / "receipts" / "processed"
 
 
-def load_gate_results() -> list[dict]:
-    """Extract gate result records from t0_receipts.ndjson."""
-    results: list[dict] = []
-    if not RECEIPTS_NDJSON.exists():
-        return results
-
-    gate_event_map = {
-        "task_complete": "pass",
-        "task_success": "pass",
-        "gate_pass": "pass",
-        "task_failed": "fail",
-        "gate_fail": "fail",
-        "gate_failure": "fail",
-        "task_timeout": "fail",
+def _gate_record(receipt: dict, gate: str, status: str, reason_fields=("error", "reason")) -> dict:
+    return {
+        "gate_id": gate,
+        "status": status,
+        "feature_id": receipt.get("feature_id", ""),
+        "pr_id": receipt.get("pr", receipt.get("pr_id", "")),
+        "dispatch_id": receipt.get("dispatch_id", ""),
+        "reason": next((receipt[k] for k in reason_fields if k in receipt), ""),
     }
 
+
+def _gate_event_result(receipt: dict) -> dict | None:
+    """A gate event's own verdict; these are not dispatch ends."""
+    gate = receipt.get("gate") or receipt.get("gate_id", "")
+    event_type = receipt.get("event_type", "")
+    if event_type == "review_gate_result":
+        status = {"pass": "pass", "passed": "pass", "success": "pass", "approve": "pass",
+                  "fail": "fail", "failed": "fail"}.get(str(receipt.get("status", "")))
+        reason_fields = ("error", "reason", "summary")
+    else:
+        status = {"task_success": "pass", "gate_pass": "pass",
+                  "gate_fail": "fail", "gate_failure": "fail"}.get(event_type)
+        reason_fields = ("error", "reason")
+    return _gate_record(receipt, gate, status, reason_fields) if gate and status else None
+
+
+def _dispatch_gate_results(records: list[dict]) -> list[dict]:
+    """At most one result per dispatch, from the line that speaks for it.
+
+    Only a success is ``pass`` and only a failure ``fail``. A ``dispatch_finished``
+    names no gate, so the gate comes from another line of the same dispatch.
+    """
+    results: list[dict] = []
+    for (project, did), lines in group_by_dispatch(records).items():
+        end = dispatch_outcome_line(lines, project, did)
+        status = {"success": "pass", "failure": "fail"}.get(line_outcome(end)) if end else None
+        gates = [r.get("gate") or r.get("gate_id") for r in [*lines, end or {}]
+                 if r.get("event_type") in OUTCOME_EVENT_TYPES | {"dispatch_governed"}]
+        gate = next((g for g in reversed(gates) if g), "")
+        if status and gate:
+            results.append(_gate_record(end, gate, status))
+    # A line without a dispatch id cannot be tied to a dispatch: it counts alone.
+    for r in records:
+        if str(r.get("dispatch_id") or "").strip() or r.get("event_type") not in OUTCOME_EVENT_TYPES:
+            continue
+        gate = r.get("gate") or r.get("gate_id", "")
+        status = {"success": "pass", "failure": "fail"}.get(line_outcome(r))
+        if gate and status:
+            results.append(_gate_record(r, gate, status))
+    return results
+
+
+def load_gate_results() -> list[dict]:
+    """Extract gate result records from t0_receipts.ndjson.
+
+    A missing ledger is warned about, an unreadable one raises.
+    """
+    if not RECEIPTS_NDJSON.exists():
+        print(f"WARNING: no receipt ledger at {RECEIPTS_NDJSON}", file=sys.stderr)
+        return []
+
+    records: list[dict] = []
+    skipped = 0
     with open(RECEIPTS_NDJSON, encoding="utf-8") as fh:
         for raw in fh:
-            raw = raw.strip()
-            if not raw:
+            if not raw.strip():
                 continue
             try:
                 receipt = json.loads(raw)
             except json.JSONDecodeError:
+                skipped += 1
                 continue
+            if isinstance(receipt, dict):
+                records.append(receipt)
+            else:
+                skipped += 1
+    if skipped:
+        print(f"WARNING: skipped {skipped} unparseable line(s) in {RECEIPTS_NDJSON}", file=sys.stderr)
 
-            gate = receipt.get("gate") or receipt.get("gate_id", "")
-            event_type = receipt.get("event_type", "")
-
-            if event_type == "review_gate_result":
-                if not gate:
-                    continue
-                embedded_status = receipt.get("status", "")
-                if embedded_status in ("pass", "passed", "success", "approve"):
-                    mapped_status = "pass"
-                elif embedded_status in ("fail", "failed"):
-                    mapped_status = "fail"
-                else:
-                    continue
-                results.append({
-                    "gate_id": gate,
-                    "status": mapped_status,
-                    "feature_id": receipt.get("feature_id", ""),
-                    "pr_id": receipt.get("pr", receipt.get("pr_id", "")),
-                    "dispatch_id": receipt.get("dispatch_id", ""),
-                    "reason": receipt.get("error", receipt.get("reason", receipt.get("summary", ""))),
-                })
-                continue
-
-            if not gate or event_type not in gate_event_map:
-                continue
-
-            results.append({
-                "gate_id": gate,
-                "status": gate_event_map[event_type],
-                "feature_id": receipt.get("feature_id", ""),
-                "pr_id": receipt.get("pr", receipt.get("pr_id", "")),
-                "dispatch_id": receipt.get("dispatch_id", ""),
-                "reason": receipt.get("error", receipt.get("reason", "")),
-            })
-
-    return results
+    events = [result for result in map(_gate_event_result, records) if result]
+    return events + _dispatch_gate_results(records)
 
 
 def load_queue_anomalies() -> list[dict]:

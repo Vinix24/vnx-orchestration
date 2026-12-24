@@ -127,58 +127,22 @@ def _mk_receipt(
 
 
 # ---------------------------------------------------------------------------
-# 1. _normalize_status
+# 1. _outcome
 # ---------------------------------------------------------------------------
 
-class TestNormalizeStatus:
+class TestOutcome:
     @pytest.mark.parametrize("status,expected", [
         ("success", "success"),
-        ("completed", "success"),
-        ("complete", "success"),
-        ("ok", "success"),
         ("done", "success"),
-        ("", "success"),          # empty string maps to success per canonical set
-        ("failed", "failure"),
-        ("failure", "failure"),
-        ("error", "failure"),
-        ("blocked", "failure"),
-        ("timeout", "failure"),
-        ("contract_invalid", "failure"),   # gate-F2 requirement
-        ("SUCCESS", "success"),            # case normalization
         ("FAILURE", "failure"),
-        ("CONTRACT_INVALID", "failure"),
-        ("task_failed_hard", "failure"),   # substring fallback
-        ("deploy_error", "failure"),       # substring fallback
-        ("unknown_thing", "unknown"),
-        ("bananas", "unknown"),
+        ("contract_invalid", "failure"),   # gate-F2 requirement
+        ("", "unknown"),                   # absence is not a success claim
+        ("timeout", "unknown"),            # ignorable in the shared vocabulary
+        ("task_failed_hard", "unknown"),   # no own token mapping
         (None, "unknown"),
     ])
-    def test_normalize(self, status, expected):
-        assert bfm._normalize_status(status) == expected
-
-    def test_contract_invalid_is_failure_not_unknown(self):
-        """Explicit regression guard: contract_invalid must NOT map to unknown."""
-        assert bfm._normalize_status("contract_invalid") == "failure"
-        assert bfm._normalize_status("CONTRACT_INVALID") == "failure"
-
-    def test_failsafe_does_not_map_to_failure(self):
-        """'failsafe' must NOT be treated as failure (it is not a failure token).
-
-        The old bare '"fail" in s' check would incorrectly classify this.
-        The token-split approach only matches discrete tokens: "fail", "failed",
-        "failure", "error", "err".  "failsafe" is none of those, so it returns "unknown".
-        """
-        assert bfm._normalize_status("failsafe") == "unknown"
-
-    def test_failsafe_mid_string_is_unknown(self):
-        """'trigger_failsafe_active' separates into tokens without any failure word."""
-        # Splits to ["trigger", "failsafe", "active"] — no token in _FAILURE_TOKENS.
-        assert bfm._normalize_status("trigger_failsafe_active") == "unknown"
-
-    def test_task_failed_hard_is_failure(self):
-        """Compound 'task_failed_hard' must still be classified as failure via token split."""
-        # Splits to ["task", "failed", "hard"] — "failed" is in _FAILURE_TOKENS.
-        assert bfm._normalize_status("task_failed_hard") == "failure"
+    def test_outcome(self, status, expected):
+        assert bfm._outcome({"event_type": "task_complete", "status": status}) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -196,9 +160,9 @@ class TestLoadCompletionReceipts:
         ]
         p = _mk_receipts(tmp_path, receipts)
         result = bfm._load_completion_receipts(p)
-        assert len(result) == 3
+        assert len(result) == 4
         event_types = {r["event_type"] for r in result}
-        assert event_types == {"task_complete", "task_failed", "task_timeout"}
+        assert event_types == {"task_complete", "task_failed", "task_timeout", "dispatch_started"}
 
     def test_skips_unknown_dispatch_id(self, tmp_path):
         receipts = [
@@ -304,7 +268,7 @@ class TestBestReceiptPerDispatch:
         unknown = _mk_receipt(dispatch_id=did, status="bananas")
         failure = _mk_receipt(dispatch_id=did, status="error")
         best = bfm._best_receipt_per_dispatch([unknown, failure])
-        assert bfm._normalize_status(best[did].get("status")) == "failure"
+        assert bfm._outcome(best[did]) == "failure"
 
     def test_unknown_beats_success_when_fail_closed(self):
         # Unknown does NOT beat success in fail-closed; success beats unknown.
@@ -313,7 +277,7 @@ class TestBestReceiptPerDispatch:
         unknown = _mk_receipt(dispatch_id=did, status="bananas")
         best = bfm._best_receipt_per_dispatch([success, unknown])
         # success rank=2 > unknown rank=1; unknown wins (lower rank = more pessimistic)
-        assert bfm._normalize_status(best[did].get("status")) == "unknown"
+        assert bfm._outcome(best[did]) == "unknown"
 
     def test_same_outcome_latest_timestamp_wins(self):
         did = "20260601-120000-test"

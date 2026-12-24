@@ -84,7 +84,8 @@ class _OrchestratedReceiptWatcher:
         dry_run: bool,
         poll_interval: float = 2.0,
     ) -> None:
-        from headless_trigger import TriggerState, _refresh_t0_state  # noqa: PLC0415
+        from headless_trigger import ReceiptWatcher, _refresh_t0_state  # noqa: PLC0415
+        from ledger_dispatch_ends import EndWakeFilter  # noqa: PLC0415
         self._state_dir = state_dir
         self._shutdown = shutdown_event
         self._bus = event_bus
@@ -94,12 +95,8 @@ class _OrchestratedReceiptWatcher:
         self._file_pos = 0
         self._thread: Optional[threading.Thread] = None
         self._refresh_t0_state = _refresh_t0_state
-
-        _ACTIONABLE = frozenset({
-            "subprocess_completion", "task_complete", "gate_pass", "gate_fail",
-            "quality_gate_verification", "dispatch_complete", "dispatch_failure",
-        })
-        self._ACTIONABLE = _ACTIONABLE
+        self._wakes = EndWakeFilter()
+        self._ACTIONABLE = ReceiptWatcher.ACTIONABLE_EVENTS
 
     def start(self) -> None:
         if self._receipts_path.exists():
@@ -113,7 +110,7 @@ class _OrchestratedReceiptWatcher:
             try:
                 self._check_new_lines()
             except Exception as exc:
-                logger.debug("ReceiptWatcher poll error: %s", exc)
+                logger.error("ReceiptWatcher: cannot read %s: %s", self._receipts_path, exc)
             self._shutdown.wait(timeout=self._poll_interval)
 
     def _check_new_lines(self) -> None:
@@ -128,20 +125,22 @@ class _OrchestratedReceiptWatcher:
                 new_data = f.read()
                 self._file_pos = f.tell()
         except Exception as exc:
-            logger.debug("ReceiptWatcher read error: %s", exc)
+            logger.error("ReceiptWatcher: cannot read %s: %s", self._receipts_path, exc)
             return
 
-        actionable = []
+        records = []
         for line in new_data.splitlines():
             line = line.strip()
             if not line:
                 continue
             try:
-                receipt = json.loads(line)
-                if (receipt.get("event_type") or receipt.get("event", "")) in self._ACTIONABLE:
-                    actionable.append(receipt)
+                record = json.loads(line)
             except json.JSONDecodeError:
+                logger.warning("ReceiptWatcher: unparseable line in %s", self._receipts_path)
                 continue
+            if isinstance(record, dict):
+                records.append(record)
+        actionable = self._wakes.fresh(records, self._ACTIONABLE.__contains__)
 
         if not actionable:
             return
@@ -166,6 +165,7 @@ class _OrchestratedReceiptWatcher:
         logger.info("ReceiptWatcher: %d actionable receipt(s) → %d winner(s) after dedup", len(actionable), len(winners))
         self._refresh_t0_state(self._state_dir)
 
+        from completion_reading import completion_status  # noqa: PLC0415
         latest = max(winners, key=lambda r: str(r.get("timestamp") or ""))
         self._bus.put(LoopEvent(
             reason="receipt",
@@ -174,7 +174,7 @@ class _OrchestratedReceiptWatcher:
                 "latest_event": latest.get("event_type") or latest.get("event"),
                 "latest_dispatch_id": latest.get("dispatch_id"),
                 "latest_terminal": latest.get("terminal"),
-                "receipt_status": latest.get("status"),
+                "receipt_status": completion_status(latest),
             },
         ))
 
