@@ -1,0 +1,1 @@
+- ci: the test files a PR touches now also run in other company, order and load (`Test stability`); it gives advice and blocks nothing.

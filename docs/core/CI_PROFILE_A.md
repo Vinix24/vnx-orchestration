@@ -239,3 +239,27 @@ new commit that no PR has as its head — so it can never become merge evidence.
 The header states the reason and says the D4 tests pin both the workflow name
 and the readers' selection
 (`.github/workflows/vnx-ci-serial-truth.yml:10-16`).
+
+## Test stability (advice)
+
+`.github/workflows/test-stability.yml` runs the changed test files (at most 12)
+and the files a PR takes off an exclusion, serial or quarantine list, with the
+flags of Profile A (`scripts/ci/test_stability.py`). It blocks nothing; a red job
+means the script itself could not work.
+
+| Run | What it does | What it looks for |
+|---|---|---|
+| A | each file alone | a test that needs a neighbour |
+| B1-B3 | all files under the workers, order shuffled by a printed seed | order and company |
+| C | as B, with an empty `.vnx-data/` and `build/` in the checkout | leftover folders |
+| D | as B, beside one busy process per core | time limits on a busy runner |
+
+The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
+(failed in one run, passed in another), `broken` (failed wherever it ran),
+`partial` (nothing failed, but a file or a run is missing) or `not_measured`
+(cut off or unreadable). `load only` marks a test that failed in run D alone.
+
+**Repeat a failure on a Mac:** check out the head commit and paste the command
+from the job summary in the repository root, with a `python3` that has the tools
+of `scripts/ci/profile_a_constraints.txt`. Remove the `.vnx-data/` and `build/`
+that the command of run C makes, if they were not there before.
