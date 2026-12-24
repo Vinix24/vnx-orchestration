@@ -415,11 +415,15 @@ def _enrich_instruction(args: argparse.Namespace) -> str:
     return _content_checked(args, enriched)
 
 
-def _content_checked(args: argparse.Namespace, text: str) -> str:
-    """``text`` when the lane's provider may get it, else ``ContentRefused``; litellm is judged on the model it calls."""
-    model = vars(args).get("_litellm_model")
+def _content_checked(args: argparse.Namespace, text: str, *, final: bool = True) -> str:
+    """``text`` when the lane's provider may get it, else ``ContentRefused``; litellm is judged on the model it calls, and
+    the final text of a Claude start on the host that receives it."""
+    model, provider = vars(args).get("_litellm_model"), getattr(args, "provider", None)
+    if final and provider == "claude":
+        from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
+        provider = _prompt_receiver("claude-subprocess", args.model)
     review_content_check.require(
-        f"litellm:{model}" if model else getattr(args, "provider", None), text, state_dir=_resolve_state_dir(),
+        f"litellm:{model}" if model else provider, text, state_dir=_resolve_state_dir(),
         kind=review_content_check.DIFF if getattr(args, "role", None) == "review-gate" else None)
     return text
 
@@ -4211,7 +4215,7 @@ def main(argv: list[str] | None = None) -> int:
     if switch_refusal is not None:
         return switch_refusal
     try:
-        _content_checked(args, args.instruction)
+        _content_checked(args, args.instruction, final=False)
     except review_content_check.ContentRefused as refused:
         return _refuse_switched_off(args, provider, refused.decision)
 

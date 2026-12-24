@@ -1680,6 +1680,26 @@ def _archive_seat_stream(base: Path, dispatch_id: str) -> Optional[Path]:
     )
 
 
+def _content_checked_checkout(model: str, instruction: str, base: Path, scratch: Path) -> Path:
+    """The seat's checkout, after the content check on who really gets the prompt (ADR-117): Claude, or the host of a redirect.
+
+    The instruction only names the plan, so the files in *scratch* are judged with it. A refusal carries ``REJECT_CODE``, as
+    that of a ``provider_dispatch`` child does: the seat is not run again and no other outside provider takes it over."""
+    from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
+    checkout, receiver = _seat_checkout(), _prompt_receiver("claude-subprocess", model)
+    if review_content_check.is_inside(receiver):
+        return checkout
+    try:
+        text = "\n".join([instruction, *(p.read_text(encoding="utf-8") for p in sorted(scratch.iterdir()) if p.is_file())])
+    except (OSError, ValueError):
+        text = None  # refuses: what cannot be read cannot be judged
+    try:
+        review_content_check.require(receiver, text, state_dir=base / "state", project_root=checkout)
+    except review_content_check.ContentRefused as refused:
+        raise RuntimeError(f"{review_content_check.REJECT_CODE}: {refused}") from refused
+    return checkout
+
+
 def _run_claude_headless_seat(
     *,
     dispatch_id: str,
@@ -1730,7 +1750,7 @@ def _run_claude_headless_seat(
     from envelope_adapters_claude import ClaudeSubprocessAdapter  # noqa: PLC0415
     from envelope_types import EnvelopeSpec  # noqa: PLC0415
 
-    checkout = _seat_checkout()
+    checkout = _content_checked_checkout(model, instruction, base, scratch)
     spec = EnvelopeSpec(
         dispatch_id=dispatch_id,
         terminal_id=_PANEL_TERMINAL_ID,
