@@ -1,0 +1,1 @@
+- test(sandbox): the collected-report test now writes the report while the worker runs, as a real builder does (prepares OI-3336).
