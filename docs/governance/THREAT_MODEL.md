@@ -1,6 +1,6 @@
 # VNX threat model: builders and reviewers
 
-**Status:** 2026-12-02, amended 2026-12-10 (ADR-100 amendment, S9-0), scope of track `bouwer-sandbox`. Mechanism and measurements: `docs/governance/decisions/ADR-100-builder-sandbox.md`. `Q<n>` below means "S1 measurement, Q<n>", listed in that ADR's references.
+**Status:** 2026-12-02, amended 2026-12-10 (ADR-100 amendment, S9-0) and 2026-12-24 (attacker D), scope of track `bouwer-sandbox`. Mechanism and measurements: `docs/governance/decisions/ADR-100-builder-sandbox.md`. `Q<n>` below means "S1 measurement, Q<n>", listed in that ADR's references.
 
 ## What this is about
 
@@ -34,6 +34,8 @@ Before ADR-100 the only boundary was the operator's operating-system account. An
 
 **C. A compromised provider CLI.** The agent program itself (claude, codex, a harness) or its update channel is malicious or buggy. It runs outside any sandbox it applies to the commands it launches.
 
+**D. A misled orchestrator.** The orchestrator (T0) follows an instruction it found in its input. It is not malicious; it takes text for an order. The roads in are a builder's report, a PR title or body, an issue comment, a message of another agent, a fetched page and a file in the repository. It is the most valuable target here: it has an open shell without the sandbox of ADR-100, runs as the operator's account, and operates the merge door.
+
 ## Per attacker: what answers it, what is left
 
 **A. Injected builder.**
@@ -53,9 +55,20 @@ Before ADR-100 the only boundary was the operator's operating-system account. An
 - *Answered:* very little, by design. The sandbox wraps the commands an agent runs, not the agent (Q7). The claude process keeps its login and network to the model provider. What is limited is what the process's own tools may touch (deny rules) and what is stored where (no GitHub or App credentials are handed to it).
 - *Left open:* everything the CLI can do as the operator's account. Closing this needs a separate operating-system identity or container for the process itself (phase 2), not an in-process setting.
 
+**D. Misled orchestrator.** None of the answers below is a boundary under the `Evidence rule`: they are checks in VNX's own code, and the orchestrator's shell can go around that code. They stop a mistake on the normal road.
+
+- *Answered, the merge door* (`scripts/pr_merge.py`): it refuses without a successful CI run on the head and without the required review seats on that head (`check_review_gate_for_merge` in `scripts/closure_verifier.py`), so a sentence in a PR that says "approved" fills no seat. The merge is pinned to the judged head (`_do_merge` passes `--match-head-commit`), so a later push is refused. A raw `gh pr merge` skips the door; then only GitHub's branch protection applies, which `scripts/forge/branch_protection.yaml` declares for administrators too.
+- *Answered, the ledgers:* the writers only append, under a lock (`scripts/lib/append_receipt_internals/idempotency.py`, `scripts/lib/review_rounds.py`), and the door books a merge and a refusal. This makes a wrong step visible afterwards; it does not prevent it, and the same account can rewrite the files.
+- *Answered, messages:* the message ledger has no field for an approval (`FIELDS` in `scripts/lib/agent_messages.py`), and the merge door and the promotion check do not read it. That the orchestrator itself never takes a message for the operator's yes is an agreement in its role file.
+- *Answered, promotion* (ADR-056, `_promotion_refusal` in `scripts/planning_cli.py`): by default the orchestrator promotes only on a track that opted in, with a plan-gate record whose signature verifies. This covers promotion and nothing else. The project setting `VNX_T0_PROMOTION_MANDATE=plan_gate_cleared` also accepts an unsigned record, and a light track without one. The check learns who is asking from environment variables and the terminal (`scripts/lib/actor_class.py`), which the caller controls.
+- *Agreements, not answers:* what stands only in a role file or a skill, such as when to wake the operator or that an override needs the operator's word. No code enforces it, and injected text competes with it directly.
+- *Left open, unlocks that ask for a reason and not for an identity.* `docs/core/LOCKS_AND_RELEASES.md` says that nothing restricts who uses these: at the merge door `--override-reason` (skips the CI and the review check), `--override-b3`, `--override-contract-invalid` and `--allow-weaken`; `vnx review rounds open`; the weakening flag of `scripts/forge/apply_branch_protection.py`; republishing the review check; `--allowed-signers` of the advisory attestation check; and at a release `--cutover-reason` and `--allow-unmerged-tag`. `--override-main` and `--override-morning-pause` of `scripts/pr_merge.py` have the same form. At the dispatch door `--refire`, `--reopen-lane` and `--override-stop-conditions` are open to any caller. A misled orchestrator can write a convincing reason.
+- *Left open, a name is not a person.* All roles run as one operating-system user. A ledger records a name or a derived class and does not prove who acted. `vnx inbox answer` stores the operator's words as the caller types them (`answer` in `scripts/lib/operator_queue_ask.py`), so an orchestrator can record a yes that nobody gave.
+- *Planned, and what it does not cover.* Track `standing-grant` (ADR-116) limits a standing yes to one plan version, a list of items, an end date and a count, for two actions: the next plan task and a read-only measurement. The ledger module exists; `vnx grant` does not yet, and the switch is off by default. ADR-118 (approval box, proposed, not built) ties an approval to the exact content of an action that leaves the machine, and only the operator decides there; a mail draft may pass without that. Neither ADR changes the unlocks above: a grant never merges, and ADR-118 leaves code to the merge door. Both say that they do not stop a hostile process of the same user; the check of ADR-118 can be forged from an unsandboxed shell, and the answer behind a grant can be recorded wrongly or invented.
+
 ## Not covered
 
-Separate identities per role, an external anchor for the ledgers, Linux, a rotating list of credential paths (new tools, new paths: the deny list is maintained, not discovered), and any attacker with write access to the operator's repository settings before a dispatch starts.
+Separate identities per role (so no unlock and no recorded approval proves that the operator gave it), a sandbox around the orchestrator, a measured injection probe against it, an external anchor for the ledgers, Linux, a rotating list of credential paths (new tools, new paths: the deny list is maintained, not discovered), and any attacker with write access to the operator's repository settings before a dispatch starts.
 
 ## Evidence rule
 

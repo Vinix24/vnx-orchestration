@@ -28,6 +28,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 import gate_runner
+from append_receipt_internals import lifecycle  # noqa: E402
 from gate_recorder import EXECUTION_FAILURE_REASONS, QUOTA_REFUSAL_REASON  # noqa: E402
 from gate_runner import GateRunner
 
@@ -60,6 +61,21 @@ def _fake_gate_worktree(tmp_path, monkeypatch):
     monkeypatch.setattr(gate_runner, "remove_gate_worktree", lambda *a, **kw: None)
     monkeypatch.setattr(gate_runner, "fetch_branch", lambda *a, **kw: None)
     return fake_path
+
+
+@pytest.fixture(autouse=True)
+def _reset_gate_probe(monkeypatch):
+    """A faked ``Popen`` fails the ``writer_sha`` probe; do not leave that verdict to later tests."""
+    monkeypatch.setattr(lifecycle, "_gate_probe_failed", False)
+
+
+def _reviewer_call(popen):
+    """The launch of the reviewer itself; a result line may ask git for ``writer_sha`` after it."""
+    launches = [c for c in popen.call_args_list
+                if Path(c.args[0][0]).name == "codex" and c.args[0][1:2] == ["exec"]]
+    assert len(launches) == 1, (
+        f"expected exactly one reviewer launch, got {len(launches)} in {[c.args[0] for c in popen.call_args_list]}")
+    return launches[0]
 
 
 @pytest.fixture
@@ -889,7 +905,7 @@ class TestCodexGateExecution:
         assert result["contract_hash"] != ""
 
         # Verify codex exec --json was used (not --quiet)
-        call_args = mock_popen.call_args[0][0]
+        call_args = _reviewer_call(mock_popen).args[0]
         assert call_args[0] == "codex"
         assert "exec" in call_args
         assert "--json" in call_args
@@ -999,7 +1015,7 @@ class TestCodexGateExecution:
                 pr_number=1,
             )
 
-        call_args = mock_popen.call_args[0][0]
+        call_args = _reviewer_call(mock_popen).args[0]
         assert "--model" not in call_args  # gemini-style --model should NOT be used
         assert 'model="gpt-5.4"' in call_args
 
@@ -1117,7 +1133,7 @@ class TestGateWorktreeCheckout:
 
         # The codex subprocess must run with cwd = the created worktree, not
         # the orchestrator's ambient cwd (which Popen would inherit if cwd=None).
-        popen_kwargs = mock_popen.call_args.kwargs
+        popen_kwargs = _reviewer_call(mock_popen).kwargs
         assert popen_kwargs["cwd"] == str(fake_worktree)
 
         mock_remove.assert_called_once_with(fake_worktree, project_root=gate_env["project_root"])

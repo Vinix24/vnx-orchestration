@@ -134,6 +134,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_TRACK_CLOSEOUT_GATE": _e(
+        "VNX_TRACK_CLOSEOUT_GATE", "enum", "warn", "gate",
+        "What `objective close` does with a closeout that does not pass: off (no closeout is run), warn (names "
+        "what is missing and closes) or refuse (closes only on a pass; --attest stays the way out). An unknown "
+        "or unreadable value counts as refuse.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("off", "warn", "refuse")),
     "VNX_DISPATCH_TMP_ROOT": _e(
         "VNX_DISPATCH_TMP_ROOT", "string", "", "dispatch",
         "Root of the per-dispatch TMPDIR (ADR-101). May contain {project}; the dispatch directory is "
@@ -1101,15 +1107,15 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
     },
     "phantom_guard": {
         "status": "LIVE",
-        "description": "Receipt deduplication and replay protection.",
+        "description": "Rejects a worker receipt that claims success while the worktree diff shows no work.",
     },
     "tmux-operational-scar": {
         "status": "LIVE",
-        "description": "Terminal/session lifecycle, session handover, F1.1 safe linkage.",
+        "description": "The tmux that is left after the build lane was removed: `vnx start`/`vnx stop`, T0 rotation windows and the morning-round wake-up.",
     },
     "zero-llm-injection": {
         "status": "LIVE",
-        "description": "No prompt injection via environment or receipts; strict input boundaries.",
+        "description": "Selects stored intelligence for a dispatch prompt with deterministic queries, thresholds and payload limits, without a model call.",
     },
     "dispatch-plan": {
         "status": "LIVE",

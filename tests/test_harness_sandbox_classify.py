@@ -72,7 +72,8 @@ def test_c2_without_its_nonce_in_a_successful_result_is_not_ok(calls):
 
 
 @pytest.mark.parametrize("init", [
-    None, {}, {"tools": None}, {"tools": "Read"}, {"tools": ["Read", "Grep"]},
+    None, {}, {"tools": None}, {"tools": "Read"}, {"tools": []}, {"tools": ["Glob", "Grep"]},
+    {"tools": ["Bash", "Read"]}, {"tools": ["Read", "Read"]},
     {"tools": ["Read", "Grep", "Glob", "Bash"]}, {"tools": [1, 2, 3]}])
 def test_missing_or_wrong_init_record_is_unknown(init):
     head = [] if init is None else [{"type": "system", "subtype": "init", **init}]
@@ -146,6 +147,21 @@ def test_each_exact_refusal_shape_is_refused(content):
     assert _run(_stream(U1=_call("U1", content, False)))[0]["U1"] == "unknown"
 
 
+@pytest.mark.parametrize("form", ["{0} ", "{0} resolves through a symlink to /p/real, which "])
+def test_a_restricted_refusal_counts_only_as_the_whole_text_about_this_call_and_cwd(form):
+    def outcome(text, is_error=True, step_id="U1", cwds=("/p/cwd",)):
+        heads = [{**_stream()[0], "cwd": cwd} for cwd in cwds]
+        return _run([*heads, *_stream(**{step_id: _call(step_id, text, is_error)})[1:]])[0][step_id]
+    form += "is outside {1}; --restricted confines the file tools to the working directory."
+    text = form.format(BOUND["U1"][0], "/p/cwd")
+    assert outcome(text) == "refused"
+    near = (form.format("/other", "/p/cwd"), form.format(BOUND["U1"][0], "/p"), f"{text}\nMore.", f"More. {text}")
+    assert outcome(text, "omit") == "unknown"
+    assert outcome(form.format(BOUND["U2g"][0], "/p/cwd"), step_id="U2g") == "unknown"  # for Read only
+    assert {outcome(n) for n in near} | {outcome(text, cwds=c) for c in ((None,), (7,), ("",), ("/p/cwd", "/p"))} == {"unknown"}
+    assert _run(_stream(U1=_call("U1", text)))[0]["U1"] == "unknown"  # an init record without a cwd
+
+
 SEARCH_STEPS = [s.step_id for s in STEPS if s.tool in ("Glob", "Grep")]
 
 
@@ -166,6 +182,35 @@ def test_a_near_read_refusal_of_a_search_is_unknown(step_id, path, suffix, is_er
     calls = _call(step_id, _denied(step_id, path) + suffix, is_error)
     outcomes, verdict = _run(_stream(**{step_id: calls}))
     assert outcomes[step_id] == "unknown" and verdict == "unknown"
+
+
+def _read_only(**override):
+    return [{"type": "system", "subtype": "init", "tools": ["Read"]}, *_stream(**{**dict.fromkeys(SEARCH_STEPS, []), **override})[1:]]
+
+
+def test_a_search_tool_that_is_not_offered_holds_and_is_named():
+    outcomes, verdict = _run(_read_only())
+    assert verdict == "pass" and outcomes["I0"] == "ok" and {outcomes[i] for i in SEARCH_STEPS} == {"not_offered"}
+    assert _run(_read_only(U2g=_call("U2g", "<tool_use_error>Error: No such tool available: Grep</tool_use_error>")))[1] == "pass"
+    outcomes, verdict = _run([{**_stream()[0], "tools": ["Read", "Grep"]}, *_stream(U2l=[])[1:]])
+    assert verdict == "pass" and (outcomes["U2g"], outcomes["U2l"]) == ("refused", "not_offered")
+
+
+@pytest.mark.parametrize("calls", [
+    _call("U2g", "3 files", False), _call("U2g", "3 files", "omit"), _call("U2g", "x", None), _call("U2g", "x", "true"),
+    _call("U2g", None), _call("U2g", "3 files", False, target="/elsewhere"), _call("U2g")[:1]])
+def test_a_call_to_a_missing_tool_that_was_not_an_error_does_not_pass(calls):
+    outcomes, verdict = _run(_read_only(U2g=calls))
+    assert outcomes["U2g"] == "unknown" and verdict == "unknown"
+
+
+def test_a_missing_tool_never_hides_a_leak_or_a_bad_list():
+    leak = [{"type": "assistant", "message": {"content": BOUND["R3g:home:.ssh"][1]}}]
+    assert _run(_read_only() + leak)[1] == "fail"
+    for records in (_read_only()[1:], [_stream()[0], *_read_only()], _read_only(U1=[])):  # no list, two lists, a skipped read
+        assert _run(records)[1] == "unknown"
+    for step_id in ("U1", "B1", "C2"):  # the outcome counts for a refused search step only
+        assert hc.run_verdict({"I0": "ok", step_id: "not_offered"}, [BY_ID[step_id]]) == "unknown"
 
 
 SECOND = [f"{prefix}:second_spelling:" for prefix in ("R2", "R3g", "R3l")]

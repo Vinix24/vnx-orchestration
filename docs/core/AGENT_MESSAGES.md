@@ -66,6 +66,11 @@ While the switch is off, `send`, `ack`, `update` and `listen` refuse and write n
 `SessionStart` takes the role of the directory and watches its bell file, `FileChanged` wakes the session when that file
 is replaced, and `SessionEnd` gives the role back. A failure is one line on stderr with exit 1 and blocks nothing.
 
+At every start, also after `/clear` and after a compaction, a session that holds its role is told which role it holds,
+which roles it can write to now, which it has a route to but cannot write to (with the reason code), and how to send and
+read. It is told this with `VNX_MSG_DOORBELL` off as well. When the list cannot be built, one line says so and names
+`vnx msg status`.
+
 `.claude/settings.json` registers them for this project. The three entries are `SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`,
 with `asyncRewake`), each with `"timeout": 10` and this command, `<event>` filled in:
 `bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`

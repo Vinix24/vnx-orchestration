@@ -61,6 +61,7 @@ import report_to_receipt_converter as rc  # noqa: E402
 import append_receipt  # noqa: E402  — registers facade, exposes append_receipt_payload
 from append_receipt_internals.validation import _validate_model_present  # noqa: E402
 from append_receipt_internals.common import AppendReceiptError  # noqa: E402
+from ghost_receipt_filter import is_review_gate_line  # noqa: E402
 from report_lifecycle_mode import ReportPathRefused, report_line  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -266,7 +267,7 @@ def build_ledger_model_index(state_dir: Path) -> Dict[str, Resolution]:
                 except json.JSONDecodeError:
                     continue
                 dispatch_id = record.get("dispatch_id")
-                if not dispatch_id or dispatch_id in index:
+                if not dispatch_id or dispatch_id in index or is_review_gate_line(record):
                     continue
                 model = str(record.get("model") or "").strip()
                 if not _is_real_model(model):

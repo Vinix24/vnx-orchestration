@@ -36,7 +36,7 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 | `reconcile-review` | Record a post-run review verdict (`ok`/`false-candidate`) for a reconcile run in `reconcile_history.ndjson`. |
 | `reconcile-streak` | Report the auto-close streak (gates `VNX_AUTO_CLOSE`). |
 | `closeout` | Read-only check whether a track is complete, without a model: `vnx objective closeout <track> [--json]`. Each check is `pass`, `fail` or `unmeasured` (see "Closeout check"). Writes nothing without `--stage-review`. |
-| `close` | Advance a track's phase to done (human-gated transition). |
+| `close` | Advance a track's phase to done (human-gated transition). Reads the closeout first, as `VNX_TRACK_CLOSEOUT_GATE` says (see "Closeout check"); `--run-commands` lets it run the `check:` commands. |
 | `reopen` | Reopen a closed track. |
 
 ### Closeout check
@@ -52,6 +52,14 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 
 `unmeasured` also means a source could not be read (GitHub unreachable, `open_items.json` absent) or nothing was recorded; it is never a pass. Exit codes: `0` all pass, `1` a `fail`, `2` no `fail` but something `unmeasured`, `3` unknown track in this project. An unreadable store is `2`, reason on stderr.
 
+`vnx objective close` reads this result (`scripts/lib/track_close_gate.py`) after its own checks and before the first phase step. The config key `VNX_TRACK_CLOSEOUT_GATE` decides what it does; a value that is unknown or cannot be read counts as `refuse`, and the message names the value and its source.
+
+`off` runs no closeout and says so. `warn` (default) names every check that is not `pass`, and closes. `refuse` closes only when every check passes. Otherwise (also an unreadable store or an exception) exit `2`, the phase, history and `pr_ref` stay as they are, and one point opens in the operator inbox, which closes by itself when the track is done.
+
+A close that goes on writes a `track_closeout_gate` event to `track_events.ndjson` first, with the setting, the exit code and the names of the checks that did not pass. The dry run shows the same result, writes no event and opens no point. `--attest` is never refused by the gate: it runs the closeout too (not under `off`), and its `track_ops_attest` event carries the same fields under `closeout`.
+
+The gate binds `close` only. `vnx objective reconcile --apply` (also as the SessionStart auto-close), a direct call of `track_reconciler.close_track_if_done` and `vnx track done` close a track without a closeout.
+
 ### Deliverable verbs
 
 Nested under `vnx horizon deliverable <verb>` and also available as the
@@ -62,13 +70,13 @@ top-level alias `vnx deliverable <verb>`:
 | `add` | Add a deliverable to a track (optional `--task-class`/`--routing-floor`/`--dispatch-paths`/`--depends-on dlv-a,dlv-b`). With `--depends-on` the insert and every hard dependency share one `BEGIN IMMEDIATE`: an unknown id or a cycle refuses the whole add (exit 2, the reason on stderr) and leaves no deliverable behind. A deliverable with `--task-class 03_refactoring` on a `light` track makes it `architecture` and seeds `OI-PLAN-<track>`; the output says so in one line. How many deliverables a track has never counts. |
 | `list` | List a track's deliverables, incl. `task_class`/`routing_floor` (explicit "not set" when absent). |
 | `promote` | Promote a deliverable (proposed → ready; human gate). Not the only way out of `proposed`: the reconciler completes a deliverable of a track whose real work is done without a promote (see `docs/core/HORIZON_LIFECYCLE.md` stage 6). |
-| `close` | afboeken (done): close a ready deliverable → completed (operator-attested PR evidence). The reconciler can also complete a deliverable by itself (`deliverable_auto_completed`, stage 6 of the lifecycle). |
+| `close` | afboeken (done): close a ready deliverable → completed (PR evidence as the caller gives it; the attestation `operator` is a fixed text). The reconciler can also complete a deliverable by itself (`deliverable_auto_completed`, stage 6 of the lifecycle). |
 | `set` | Tag an EXISTING deliverable with `task_class`/`routing_floor`/`dispatch_paths` — the rubric fields the plan-gate reads (see `_format_deliverable_for_plan`), and the paths a plan-gate run reads when it names none. |
 | `depend` | `depend <dlv> --on <dlv> [--kind soft]`: record that a deliverable depends on another (ADR-096 §1-2, `scripts/lib/deliverable_dependencies.py`). An unknown id, an existing active edge or a cycle (named in the message) is refused with exit 2. A removed edge is restored. |
 | `undepend` | `undepend <dlv> --on <dlv> --reason "<why>"`: the row stays with `removed_at` and `removed_reason`; an empty reason is refused. |
 | `deps` | `deps <dlv> [--json]`: active and removed dependencies of a deliverable, both directions, within one project (ADR-007). Whether a predecessor is satisfied is not read here (B2). |
 
-A deliverable has more than one way to `completed`. `deliverable close` is the human path. The reconciler is the other: `track_reconciler._reconcile_deliverable_dispatches` (OI-840, OI-1969) ends the deliverable stubs of a track a human declared done. It writes nothing unless `tracks.phase == 'done'` and every non-deliverable dispatch of the track is terminal (`completed`, `expired` or `dead_letter`); then a `proposed` stub becomes `expired` (event `deliverable_expired_on_done`: nothing was built) and every other non-terminal stub becomes `completed` (event `deliverable_auto_completed`, actor `reconciler`), with no promote and no close by a person. Merged-PR or track-level evidence alone never completes a stub. It runs inside every `reconcile_track` call, `vnx horizon reconcile` in check mode included. The full rule is in `docs/core/HORIZON_LIFECYCLE.md` stage 6.
+A deliverable has more than one way to `completed`. `deliverable close` is the command path. The reconciler is the other: `track_reconciler._reconcile_deliverable_dispatches` (OI-840, OI-1969) ends the deliverable stubs of a track whose declared phase is `done`. It writes nothing unless `tracks.phase == 'done'` and every non-deliverable dispatch of the track is terminal (`completed`, `expired` or `dead_letter`); then a `proposed` stub becomes `expired` (event `deliverable_expired_on_done`: nothing was built) and every other non-terminal stub becomes `completed` (event `deliverable_auto_completed`, actor `reconciler`), with no promote and no close command. Merged-PR or track-level evidence alone never completes a stub. It runs inside every `reconcile_track` call, `vnx horizon reconcile` in check mode included. The full rule is in `docs/core/HORIZON_LIFECYCLE.md` stage 6.
 
 ### Plan scope
 

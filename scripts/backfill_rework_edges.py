@@ -34,6 +34,8 @@ from typing import Iterator, Optional
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
+from ghost_receipt_filter import is_review_gate_line
+from identity_block import NO_PARENT, UNKNOWN
 from rework_attribution import EDGE_KINDS, record_edge
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -43,7 +45,7 @@ _REF_PREFIXES = ("refs/heads/", "origin/")
 def _predecessor(entry: dict, own_id: str) -> Optional[str]:
     """The declared origin dispatch: explicit parent_dispatch, else the work_ref branch."""
     parent = entry.get("parent_dispatch")
-    if isinstance(parent, str) and parent.strip():
+    if isinstance(parent, str) and parent.strip() not in ("", NO_PARENT, UNKNOWN):
         return parent.strip()
     ref = entry.get("work_ref")
     if not isinstance(ref, str):
@@ -98,7 +100,7 @@ def _iter_receipts(state_dir: Path, project_id: str) -> Iterator[dict]:
                 continue
             if not isinstance(raw, dict):
                 yield {"_malformed": True}
-            elif raw.get("project_id") == project_id:
+            elif raw.get("project_id") == project_id and not is_review_gate_line(raw):
                 yield raw
 
 

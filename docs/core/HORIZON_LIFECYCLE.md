@@ -89,8 +89,8 @@ stamps `resolved_at` and reconciles):
   `--doc`). When both are present, `--doc` wins explicitly and the output names the
   ignored goal.
 - **`vnx horizon plan-gate attest <track> --reason R --approval-id T`** — the operator
-  escape-hatch: attest the gate as passed without re-running the panel. Human-gated
-  (reason + approval-id both required); the deviation is recorded, never silent.
+  escape-hatch: attest the gate as passed without re-running the panel. The code requires
+  a reason and an approval-id and does not check who gives them; the deviation is recorded.
 
 How many seats read the plan: one (codex) by default, and a second (opus) in the same
 run when the first returns BLOCK. Both read from the start when a dispatch path is in the
@@ -104,16 +104,17 @@ After either, `derived_status` returns to `queued` (unblocked).
 
 Historically the `OI-PLAN` blocker was consulted **only at close-time**, so a track
 could be dispatched and merged with its plan gate never passing (build-before-plan —
-see the failure mode below). ADR-030 enforces the gate at the points that matter,
-sharing one read-only check (`scripts/lib/plan_gate_enforcement.py`), rolled out
+see the failure mode below). ADR-030 enforces the gate at the dispatch door,
+through one read-only check (`scripts/lib/plan_gate_enforcement.py`), rolled out
 advisory-first via `VNX_PLAN_GATE_ENFORCE` (`off | advisory | required`, default
 `advisory`; operator override `VNX_OVERRIDE_PLAN_GATE=1` with `VNX_OVERRIDE_PLAN_GATE_REASON`, audited):
 
 - **Dispatch door** (`dispatch_cli._check_track_link_verdict`) — a track-linked
   dispatch whose plan gate is unresolved gets a WARN (`advisory`) or a blocking
   reject (`required`). Shipped. P3 rules and codes: `docs/modules/plan-gate-panel.md`.
-- **Merge gate** — the second chokepoint (a PR whose linked track's plan gate is
-  unresolved). In progress; see ADR-030.
+
+The door reads the state of the track in the store. The merge door reads no plan gate and
+gets no second proof beside that state (ADR-030, amendment 2026-12-24).
 
 **Evidence file.** Every plan-gate pass leaves one `plan_gate_pass` record in
 `.vnx-attest/plan-gates.ndjson` under the repo root: a read round that ended in
@@ -122,19 +123,30 @@ also name a tiebreaker START or STOP). The record holds the track
 id, the project id, the resolver (`run` or `attest`), the time, and when known the seats,
 the scope, the approval id, the reason and the governance variant. Each line is
 hash-chained to the one before it (`prev_hash`, appended under the ADR-034 flock), whatever
-`VNX_HASH_CHAIN_REQUIRED` says. The planning CLI passes no signing key, so a real record is
-chained and unsigned: it shows tampering, it does not prove who wrote it. Nothing is
+`VNX_HASH_CHAIN_REQUIRED` says. `plan-gate run` and `attest` pass no signing key, so their
+record is chained and unsigned: it does not prove who wrote it.
+`vnx horizon plan-gate sign <track> --key <key> --identity <identity>` appends a signed copy of the
+latest record; a newer run or attest is unsigned again. Nothing is
 written for a REVISE, BLOCK, infrastructure failure or refused run. A failed ledger write
 prints a warning and the blocker stays resolved. A companion file,
 `.vnx-attest/plan-gate-seats.ndjson`, holds one `plan_gate_seat` record per panelist per
 run. The writer is `scripts/lib/plan_gate_evidence.py` `emit_plan_gate_pass`;
 `verify_plan_gate_pass` reads the chain back and answers verified, present-unsigned or
-absent. No production code calls `verify_plan_gate_pass` yet; the merge gate above is still in progress.
+absent.
+
+Who reads the record, and what is refused without it:
+
+- **Promotion.** `vnx deliverable promote` by a T0 reads it (`cmd_deliverable_promote` through
+  `plan_gate_enforcement.verify_promotion_grant`). `VNX_T0_PROMOTION_MANDATE` `off` (default, plus the
+  opt-in of the track) and `signed` need a signature that verifies; `plan_gate_cleared` also accepts an
+  unsigned record, and a light track without one. For actor class `operator` the record is not read;
+  every other class is refused. `vnx deliverable list --json` shows the answer for a T0 as `promote_grant`.
+- **Signing.** `cmd_plan_gate_sign` refuses without a record (exit 3), for an actor class other than
+  `operator` (exit 2), and without a signer file that names the identity (exit 4).
 
 What is on and what is not. The chain on `plan-gates.ndjson` is always on: `emit_plan_gate_pass`
 appends through `ndjson_hash_chain.append_chained_entry`, so the per-project switch that
-the receipt ledger needs does not apply here. Signing is off, because the planning CLI
-passes no key. Nothing refuses a merge on a missing or broken record today. To check the
+the receipt ledger needs does not apply here. Nothing refuses a merge on a missing or broken record today. To check the
 chain by hand, run `python3 scripts/audit_chain.py verify .vnx-attest/plan-gates.ndjson`
 from the repo root: exit 0 `verified`, exit 1 `broken` with the violations, exit 2
 `unchained` when no line carries `prev_hash`. A verified chain checks internal hash
@@ -170,7 +182,7 @@ nominates CONFIRMED tracks for close. `--apply` writes; without it, it is adviso
 (CHECK) and only reports. `reconcile-review` records a post-run verdict; `reconcile-
 streak` reports the clean-run streak (now observability-only — see auto-close).
 
-Reconcile also ends the deliverable stubs of a track a human declared done. In
+Reconcile also ends the deliverable stubs of a track whose declared phase is `done`. In
 `scripts/lib/track_reconciler.py`, `_reconcile_deliverable_dispatches` (OI-840, OI-1969)
 runs inside `reconcile_track` before the derived status is computed. A deliverable is a
 `dispatches` row of the track with a non-empty `output_ref`. The function writes nothing
@@ -235,8 +247,8 @@ The durable safeguard is close-time revalidation (§7), not the streak.
 the track's `OI-PLAN` blocker stays unresolved. Reconcile confirms the merge, but
 close-time revalidation (§7 check 2) returns `stale_candidate` — the track is stuck
 `queued`/`blocked` forever, surfacing as a pile of done-but-unclosable tracks. This is
-a symptom; the disease is missing dispatch/merge enforcement, which ADR-030 closes
-going forward. Clearing an existing backlog requires an operator `plan-gate attest`
+a symptom; the disease is missing enforcement at dispatch, which ADR-030 closes
+going forward (in mode `required`; `advisory` only warns). Clearing an existing backlog requires an operator `plan-gate attest`
 (or a retroactive panel run) per verified-done track — enforcement stops the *new*
 occurrence, it does not rewrite history.
 

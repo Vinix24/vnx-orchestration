@@ -20,6 +20,7 @@ _ROLE = re.compile(r"[a-z][a-z0-9-]{1,31}/[a-z][a-z0-9-]{0,31}")
 _THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _CODE = re.compile(r"[a-z_]+")
 MSG_TIMEOUT_S = 8
+HINT_UNREADABLE = '[vnx msg] The list of roles could not be read; "vnx msg status" tells more.'
 
 
 class HookFailed(Exception):
@@ -62,12 +63,12 @@ def ring(directory: Path, listener, *, timeout_s: float = 10.0) -> tuple[str, st
 
 
 def _held(session: str) -> list:
-    """(directory, role) for every role this session holds; raises when that cannot be read."""
+    """(directory, role, listener line) for every role this session holds; raises when that cannot be read."""
     import agent_messages
 
     directory = agent_messages.msg_dir()
     listeners = agent_messages.read_fold(directory).listeners
-    return [(directory, role) for role, line in listeners.items() if line.session == session]
+    return [(directory, role, line) for role, line in listeners.items() if line.session == session]
 
 
 def _msg(args: list, cwd: str) -> tuple[int, str]:
@@ -123,6 +124,22 @@ def _switch(key: str) -> bool:
     return config_registry.get_bool(key)
 
 
+def _tell(directory: Path, listener) -> None:
+    """One JSON object for the session that holds its role: the start text and, with the doorbell on, the watch."""
+    said = {"hookEventName": "SessionStart"}
+    if _switch("VNX_MSG_DOORBELL"):
+        said["watchPaths"] = [str(bell_path(directory, listener.role))]
+    try:
+        import agent_message_hint
+        import agent_message_roles as roles
+
+        said["additionalContext"] = agent_message_hint.start_text(
+            listener, roles.load_roles(), _switch("VNX_MSG_CROSS_ACCOUNT"))
+    except Exception:  # vnx-silent-except: the bell must survive; the text says that the list could not be read
+        said["additionalContext"] = HINT_UNREADABLE
+    print(json.dumps({"hookSpecificOutput": said}))
+
+
 def _start(cwd: str, session: str) -> None:
     import agent_message_roles as roles
     from agent_messages import Refused
@@ -137,11 +154,9 @@ def _start(cwd: str, session: str) -> None:
     status, err = _msg(["listen", *(["--run-id", run_id] if run_id else [])], cwd)
     code = _reason(status, err) if status else "listener_unavailable"
     if status == 0:
-        for directory, held in _held(session):
+        for directory, held, listener in _held(session):
             if held == role:
-                if _switch("VNX_MSG_DOORBELL"):
-                    print(json.dumps({"hookSpecificOutput": {
-                        "hookEventName": "SessionStart", "watchPaths": [str(bell_path(directory, role))]}}))
+                _tell(directory, listener)
                 return
     missing = "" if os.environ.get("CLAUDE_PID") else " (CLAUDE_PID is not set)"
     print(f"[vnx msg] {role}: {code}{missing}. This session does not hold the role and gets no ring.")
@@ -205,7 +220,7 @@ def hook(event: str, stream, user: bool = False) -> int:
             raise HookFailed(_reason(status, err))
     elif event == "changed" and isinstance(payload.get("file_path"), str):
         changed = Path(payload["file_path"]).resolve()
-        for directory, role in _held(session):
+        for directory, role, _ in _held(session):
             if bell_path(directory, role).resolve() == changed:
                 print(TEXT.format(role=role), file=sys.stderr)
                 return RING_EXIT

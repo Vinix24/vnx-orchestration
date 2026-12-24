@@ -31,6 +31,7 @@ from gate_billing_table import (
     gate_billing,
     metered_before_subscription,
 )
+from gate_identity import carry_review_identity, gate_block, REVIEWED_DISPATCH
 from governance_emit import _classify_lane_log_text  # the fabric's single quota-marker list — never a second scan
 from governance_receipts import emit_governance_receipt, utc_now_iso
 import gate_depth
@@ -944,6 +945,7 @@ def stamp_request_identity(
         result_payload[gate_status.EXECUTION_ID_FIELD] = execution_id
     for key, value in _profile_receipt_fields(request_payload).items():
         result_payload.setdefault(key, value)
+    carry_review_identity(result_payload, request_payload)
     return result_payload
 
 
@@ -1897,7 +1899,7 @@ def _emit_terminal_result_receipt(
     PR.
 
     ``provider``/``model`` come from the payload the writer already holds and
-    are omitted when absent — never derived from the gate name.
+    read ``unknown`` when absent — never derived from the gate name.
 
     ``extra_fields`` (GE-4c-1) are a writer's own receipt fields, read off the
     record by ``commit_gate_outcome``: gate_result_parser's findings, summary,
@@ -1975,7 +1977,7 @@ def _profile_receipt_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 def _outcome_receipt_fields(
     payload: Dict[str, Any], *, gate: str, pr_ref: str, extra_fields: Optional[Mapping[str, Any]],
-    book_undecided: bool = False,
+    book_undecided: bool = False, read_ledger: bool = True,
 ) -> Tuple[str, Dict[str, Any]]:
     """The receipt ``status`` and fields a decided ``payload`` books; the caller checked it owes one.
 
@@ -2007,7 +2009,7 @@ def _outcome_receipt_fields(
         "blocking_count": blocking_count,
         "verification": _gate_review_verification(passed, blocking_count, pr_ref),
     }
-    for key in ("dispatch_id", "provider", "model", "pr_id", "final_prompt_sha256", "seat", "takeover_from"):
+    for key in ("pr_id", "final_prompt_sha256", "seat", "takeover_from"):
         value = str(payload.get(key) or "").strip()
         if value:
             fields[key] = value
@@ -2041,6 +2043,9 @@ def _outcome_receipt_fields(
     for key, value in (extra_fields or {}).items():
         if key not in _RECEIPT_ENVELOPE_KEYS:
             fields.setdefault(key, value)
+    dispatch_id = str(payload.get("dispatch_id") or fields.pop("dispatch_id", ""))
+    fields.update(gate_block(payload, dispatch_id=dispatch_id, reviewed_dispatch=payload.get(REVIEWED_DISPATCH),
+                             read_ledger=read_ledger))
     return receipt_status, fields
 
 
@@ -2062,7 +2067,8 @@ def outcome_receipt_identity(
     from append_receipt_internals.idempotency import _compute_idempotency_key
     from append_receipt_internals.outcome_identity import compute_outcome_id, has_outcome_identity
 
-    receipt_status, fields = _outcome_receipt_fields(payload, gate=gate, pr_ref=pr_ref, extra_fields=extra_fields)
+    receipt_status, fields = _outcome_receipt_fields(payload, gate=gate, pr_ref=pr_ref, extra_fields=extra_fields,
+                                                     read_ledger=False)  # the key of a line with a dispatch id skips it
     receipt = {"event_type": _OUTCOME_RECEIPT_EVENT, "status": receipt_status, **_OUTCOME_RECEIPT_ENVELOPE, **fields}
     outcome_id = compute_outcome_id(receipt) if has_outcome_identity(receipt) else ""
     return _compute_idempotency_key(receipt, _OUTCOME_RECEIPT_EVENT), outcome_id

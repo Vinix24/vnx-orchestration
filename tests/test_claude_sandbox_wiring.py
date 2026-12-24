@@ -157,14 +157,13 @@ def test_report_is_collected_before_governance_on_every_outcome(tmp_path: Path, 
     import dispatch_envelope as de
     wt = tmp_path / "wt"
     (wt / ".vnx" / "report").mkdir(parents=True)
-    (wt / ".vnx" / "report" / "d-9.md").write_text("authored report")
-    os.utime(wt / ".vnx" / "report" / "d-9.md", (4_000_000_000, 4_000_000_000))  # written during the attempt
     store = tmp_path / "data" / "unified_reports" / "d-9.md"
     at_govern = []
     exit_ = MagicMock()
     exit_.govern.side_effect = lambda *a, **kw: at_govern.append(store.read_text() if store.exists() else None)
 
     def worker():
+        (wt / ".vnx" / "report" / "d-9.md").write_text("authored report")
         if status == "raises":
             raise RuntimeError("boom")
         return MagicMock(status=status, returncode=1)

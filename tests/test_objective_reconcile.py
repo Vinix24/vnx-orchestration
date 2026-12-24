@@ -1584,6 +1584,7 @@ def test_close_verb_and_run_reconcile_share_the_same_union_helper(tmp_path, monk
 
 def test_close_verb_per_track_gh_budget_holds(tmp_path, monkeypatch):
     """OI-1071: a track with N PRs makes at most N uncached gh calls."""
+    monkeypatch.setenv("VNX_TRACK_CLOSEOUT_GATE", "off")  # the closeout reads GitHub on its own
     sd = _build_db(tmp_path)
     _seed_track(sd, "T-budget", phase="queued", pr_ref="#801,#802,#803")
     _set_delivery(sd, "T-budget", 801, "complete")  # one complete delivery satisfies the gate
@@ -1612,6 +1613,7 @@ def test_close_verb_per_track_gh_budget_holds(tmp_path, monkeypatch):
 
 def test_close_verb_cached_pr_not_refetched(tmp_path, monkeypatch):
     """OI-1071: a PR already verified (cached) is not re-fetched within the run."""
+    monkeypatch.setenv("VNX_TRACK_CLOSEOUT_GATE", "off")
     sd = _build_db(tmp_path)
     _seed_track(sd, "T-cache", phase="queued", pr_ref="#810")
     _set_delivery(sd, "T-cache", 810, "complete")

@@ -234,7 +234,8 @@ def _kimi_receipt_events(state: Path) -> Tuple[Optional[float], List[float]]:
                 receipt = json.loads(raw)
             except ValueError:
                 continue  # vnx-silent-except: a malformed receipt line is skipped by contract
-            if not isinstance(receipt, dict) or receipt.get("provider") != "kimi":
+            if (not isinstance(receipt, dict) or receipt.get("provider") != "kimi"
+                    or receipt.get("event_type") == "review_gate_request"):  # asked, not answered
                 continue
             moment = _epoch(receipt.get("timestamp"))
             if moment is None:

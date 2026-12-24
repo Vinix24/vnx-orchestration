@@ -42,9 +42,9 @@ if str(_LIB_DIR) not in sys.path:
 
 
 def resolve_central_ndjson_path(project_id: str, filename: str) -> Optional[Path]:
-    """Return ``~/.vnx-data/<project_id>/state/<filename>`` or None on bad pid."""
+    """Return ``~/.vnx-data/<project_id>/state/<filename>`` or None on a bad or ``unknown`` pid."""
     pid = (project_id or "").strip()
-    if not pid:
+    if not pid or pid.casefold() == "unknown":  # "unknown" names no project, so it has no store
         return None
     try:
         from vnx_paths import resolve_central_data_dir  # type: ignore
@@ -79,6 +79,19 @@ def _resolve_lock_filename(target_filename: str, override: Optional[str]) -> str
     return _LOCK_FILENAME_BY_TARGET.get(target_filename, _DEFAULT_LOCK_FILENAME)
 
 
+def _receipt_for_central(central_path: Path, record: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of ``record`` as the central receipt ledger takes it (ADR-119 decision 12).
+
+    The source's ``prev_hash`` points into another ledger; the central tail decides about a
+    fresh one, or refuses with ``AppendReceiptError``. The caller holds ``append_receipt.lock``.
+    """
+    from append_receipt_internals.idempotency import mirror_link_under_lock
+
+    copy = {field: value for field, value in record.items() if field != "prev_hash"}
+    prev_hash = mirror_link_under_lock(central_path)
+    return copy if prev_hash is None else {**copy, "prev_hash": prev_hash}
+
+
 def _append_locked(central_path: Path, record: Dict[str, Any], lock_filename: str) -> None:
     """Append record to central_path under two fcntl locks.
 
@@ -98,6 +111,8 @@ def _append_locked(central_path: Path, record: Dict[str, Any], lock_filename: st
     sentinel = central_path.parent / lock_filename
     with sentinel.open("a+", encoding="utf-8") as lock_fh:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        if central_path.name == "t0_receipts.ndjson":  # the only mirrored ledger with a hash chain
+            record = _receipt_for_central(central_path, record)
         with central_path.open("a", encoding="utf-8") as fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             fh.write(json.dumps(record, separators=(",", ":"), sort_keys=False) + "\n")
@@ -137,7 +152,8 @@ def mirror_record_to_central_strict(
     """Strict variant: raises on I/O errors so callers can queue the record.
 
     Returns True iff the central write succeeded; False ONLY on cutover skip
-    or missing/invalid project_id. Raises ``OSError`` on I/O failure.
+    or missing/invalid project_id. Raises ``OSError`` on I/O failure and
+    ``AppendReceiptError`` when the receipt ledger's tail refuses the line.
     """
     central_path = resolve_central_ndjson_path(project_id, filename)
     if central_path is None:

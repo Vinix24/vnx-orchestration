@@ -310,6 +310,10 @@ def _show_args(
     )
 
 
+@pytest.fixture(autouse=True)
+def _closeout_gate_off(monkeypatch):  # the closeout asks GitHub; its tests are in test_track_close_gate.py
+    monkeypatch.setenv("VNX_TRACK_CLOSEOUT_GATE", "off")
+
 def _close_args(
     state_dir: Path,
     track_id: str,

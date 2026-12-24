@@ -41,7 +41,8 @@ The split between **declared** `phase` and **derived** `derived_status` is the
 core of drift control: the reconciler computes "this is done" independently of
 whether declared phase has caught up. Declared phase advances to `done` via two
 paths: the automated reconcile loop (`vnx objective reconcile --apply`, gh-verified,
-system actor) or an explicit human close (`vnx objective close --apply --approval-id`).
+system actor) or an explicit close command (`vnx objective close --apply --approval-id`;
+its actor `operator` is a fixed text, not proof of a person).
 
 ### Current — `live_work`, what is running right now
 
@@ -182,7 +183,7 @@ automatically when wired into a cron or post-merge hook.
   tracks DB).
 - **Closure authority.** Declared phase advances to `done` via two paths: the
   automated reconcile loop (system actor, gh-verified evidence, `approval_id`
-  stamped `auto-reconcile-<run-id>`) or a human `objective close` (explicit
+  stamped `auto-reconcile-<run-id>`) or the command `objective close` (explicit
   `approval_id`). Both write to `track_phase_history`; neither can bypass the
   blocker-OI and dependency gates.
 
@@ -197,7 +198,7 @@ automatically when wired into a cron or post-merge hook.
 | PR merged | Auto (git) | — |
 | Merge detected / derived_status | Auto (reconciler) | advisory only |
 | Track closed — reconcile loop | Auto (`--apply`) | gh evidence + system `approval_id` |
-| Track closed — human gate | Manual | explicit operator `approval_id` |
+| Track closed — `objective close` | Manual | non-empty `approval_id`, not checked |
 
 ## Known gaps / roadmap
 

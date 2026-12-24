@@ -57,6 +57,7 @@ LISTED = {
     "scripts/review_calibration_run.py:_call_harness": LATER + "locked calibration cases to DeepSeek",
     "scripts/benchmark/field-tests/runners/scorer.py:_llm_judge_code_quality": LATER + "benchmark output to the kimi judge",
     "scripts/probes/harness_sandbox_probe.py:run_recorded.launch": "the sandbox probe sends its own fixed prompt",
+    "scripts/probes/harness_sandbox_probe.py:free_start": "the same fixed prompt, to a closed port on this machine",
     **{f"scripts/llm_benchmark.py:{name}": LOCAL + "ollama, the benchmark's own prompts"
        for name in ("_run_ollama_retry", "check_ollama_available", "list_ollama_models", "run_ollama")},
 }

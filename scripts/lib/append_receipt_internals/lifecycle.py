@@ -4,8 +4,9 @@ Three jobs, all in the ONE place the append path can do them deterministically:
 
 1. **Stamp.** The three lifecycle line types (``dispatch_started`` /
    ``dispatch_finished`` / ``report_ingested``) are the only receipts stamped
-   ``schema_version: 3``, and the only ones carrying ``writer_sha`` — the
-   fabric commit that wrote the line, resolved once per process (ADR-045 §8).
+   ``schema_version: 3``. They carry ``writer_sha`` — the fabric commit that
+   wrote the line, resolved once per process (ADR-045 §8); the gate and merge
+   lines do too, and say ``unknown`` where a lifecycle line is refused (ADR-119).
    A ``dispatch_finished`` line also carries the ``status`` its ``end_state``
    projects to, so every existing status reader sees the projection without a
    second mapping (ADR-045 §4). Every other type keeps
@@ -29,6 +30,7 @@ import copy
 import functools
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import tempfile
@@ -40,6 +42,7 @@ from .warning_destination import reapply_frozen_classification
 
 from config_registry import get_bool
 from event_outcome_semantics import end_state_status
+from identity_block import UNKNOWN
 from ledger_schema_version import CURRENT_SCHEMA_VERSION, LIFECYCLE_SCHEMA_VERSION
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict_bytes
 from receipt_schema import (
@@ -48,6 +51,8 @@ from receipt_schema import (
     is_lifecycle_event_type,
     lifecycle_end_key,
 )
+
+logger = logging.getLogger(__name__)
 
 # ADR-045 §9: the setting and its single default. On by default since the
 # activation delivery (K-act, ADR-045 §9/§10); 0 is the emergency brake — with
@@ -61,6 +66,9 @@ LIFECYCLE_SETTING_KEY = "VNX_LEDGER_LIFECYCLE"
 LIFECYCLE_TAIL_BYTES = 262_144
 
 END_LINE_ACCEPTED = "accept"
+
+WRITER_SHA_EVENT_TYPES = frozenset({"review_gate_request", "review_gate_result", "pr_merged"})
+_gate_probe_failed = False  # one failed probe can take 10 s, and a gate line is written under a slot lock
 
 
 def lifecycle_enabled() -> bool:
@@ -102,17 +110,32 @@ def writer_sha() -> str:
     return sha
 
 
+def _writer_sha_or_unknown() -> str:
+    """For a gate or merge line: a probe that failed once stays ``unknown``; a lifecycle line still probes."""
+    global _gate_probe_failed
+    if _gate_probe_failed:
+        return UNKNOWN
+    try:
+        return writer_sha()
+    except Exception as exc:  # vnx-broad-except: the line lands and says unknown; losing it is worse
+        _gate_probe_failed = True
+        logger.warning("gate and merge lines of this process say writer_sha unknown: %s", exc)
+        return UNKNOWN
+
+
 def stamp_lifecycle(receipt: Dict[str, Any]) -> None:
     """The one stamp site for a receipt's schema generation (ADR-045 §8).
 
     Called for every append, so the non-lifecycle branch is the existing
     behaviour unchanged (``setdefault`` — a caller may pin its own version). The
     lifecycle branch is authoritative: the ledger stamps the version and the
-    provenance, the caller does not supply them.
+    provenance, the caller does not supply them. Gate and merge lines ignore the switch.
     """
     event_type = str(receipt.get("event_type") or receipt.get("event") or "").strip()
     if not is_lifecycle_event_type(event_type):
         receipt.setdefault("schema_version", CURRENT_SCHEMA_VERSION)
+        if event_type in WRITER_SHA_EVENT_TYPES:
+            receipt["writer_sha"] = _writer_sha_or_unknown()
         return
     if not lifecycle_enabled():
         raise AppendReceiptError(

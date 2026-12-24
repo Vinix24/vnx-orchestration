@@ -62,6 +62,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import gate_lane_contract
 import provider_switch
 from dispatch_spec import ReviewGateConfigError
+from ghost_receipt_filter import is_review_gate_line
 from providers.model_normalizer import comparable_model_name, is_unknown_model
 
 # Family (provider_switch) -> vendor, the model maker. A family with no entry
@@ -342,7 +343,8 @@ def _receipt_model(dispatch_id: str, data_dir: Path) -> str:
                 except ValueError:
                     # vnx-silent-except: a torn ledger line names no model; the builder model stays unknown, which fails closed
                     continue
-                if isinstance(receipt, dict) and receipt.get("dispatch_id") == dispatch_id:
+                if (isinstance(receipt, dict) and receipt.get("dispatch_id") == dispatch_id
+                        and not is_review_gate_line(receipt)):
                     latest = receipt
     except OSError:
         # vnx-silent-except: an unreadable ledger leaves the builder model unknown, which fails closed
