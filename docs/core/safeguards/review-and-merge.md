@@ -71,6 +71,8 @@ A seat is one reviewer for one PR head. These rows guard against a gate that run
 
 The reviewer seat (R-85) is the one model judgement in this group: the codex, deepseek or claude reviewer reads the diff and answers PASS or FAIL with blockers. After it stands deterministic code that does not trust the answer: the verdict is accepted only for the head it names, is booked in the round ledger before it is published, may not overwrite a decided verdict on the same head, is written atomically, and is read by the door only as a green `vnx-gate/review` check on exactly that head. No verdict means no ledger line, and the door reads the seat as unfilled.
 
+The reviewer also runs tests, and the result says how they went (OI-3542): `reviewer tests: 324 passed, 1 failed (<test id>)`, `NONE PASSED, 21 errors`, `63 errors, then 63 passed`, `1 run without a result (exit 4)` or `none run`. It is read from the run's event stream and stands in the record's `summary` and in the report before `## Gate Output`; the merge door adds it per seat when a run was red or nothing passed. It blocks nothing, because a red test can be the sandbox and not the PR. T0 reads it before accepting a pass.
+
 | id | failure prevented | mechanism | kind | fail mode | where | proof | ADR |
 |---|---|---|---|---|---|---|---|
 | <a id="r-69"></a>R-69 | A provider outage overwrites a decided, evidenced verdict on the same head (OI-1469, OI-1470). | A terminal record with complete evidence may be replaced only by another decided, evidenced one. | deterministic | closed: `ResultOverwriteRefused` (write_refused) | `scripts/lib/gate_recorder.py::_check_overwrite_guard` | `tests/test_oi1668_gate_result_head_scoped.py::test_outage_for_the_same_head_is_still_refused` | - |

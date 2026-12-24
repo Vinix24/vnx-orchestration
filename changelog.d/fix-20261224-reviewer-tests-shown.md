@@ -1,0 +1,1 @@
+- A review gate result, its report and the merge door now say what the reviewer's test runs gave (OI-3542); the line blocks nothing.
