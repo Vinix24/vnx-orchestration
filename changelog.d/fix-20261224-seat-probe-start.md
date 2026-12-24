@@ -1,0 +1,1 @@
+- The review seat's sandbox probe starts on claude 2.1.357, accepts a search tool that the CLI does not offer as `not_offered`, records why a child stopped (`child_end`), and tests the start of the child without the key before it reserves money.
