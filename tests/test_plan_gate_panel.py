@@ -2361,6 +2361,8 @@ def test_cmd_plan_gate_run_passes_filtered_panel_to_run_panel(tmp_path, monkeypa
     )
     # A PASS resolves the plan blocker; stub the resolver so unblock is honest.
     monkeypatch.setattr(planning_cli, "_resolve_plan_blocker", lambda *a, **k: True)
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)  # the pass attestation goes into the checkout the command runs in
     rc = planning_cli.cmd_plan_gate_run(args)
 
     assert rc == 0

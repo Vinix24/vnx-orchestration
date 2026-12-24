@@ -28,6 +28,8 @@ def world(tmp_path, monkeypatch):
     (base / "written").symlink_to(base / "real")
     (base / "Clïent/way-out").symlink_to(base / "out")
     (base / "loose").mkdir(), (base / "marked").mkdir()
+    (base / ".git").mkdir()
+    monkeypatch.chdir(base)  # a panel writes its attest ledgers into the checkout it runs in
     (base / "marked/.vnx-project-id").write_text("Client-A\n")
     for name, text in (("out/.vnx-project-id", "tool\n"), ("data/.vnx-project-id", "tool\n"), ("token", CANARY)):
         (base / name).write_text(text)
@@ -164,20 +166,57 @@ def test_no_boundary_file_allows_with_one_message(world, starts, capsys):
 
 RULE = {"provider_work_rules": [{"provider": "codex", "classes": ["own"], "decision": "B-20261222-0a1b2c3d"}]}
 
-@pytest.mark.parametrize("setting, status, warnings", [("observe", 1, 2), ("refuse", 4, 0), ("unreadable", 4, 0)])
-def test_the_rule_and_the_setting_hold_for_a_review(world, starts, monkeypatch, caplog, setting, status, warnings):
+def observed(world):
+    ledger = world / "data/state/content_class_observed.ndjson"
+    return [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.exists() else []
+
+@pytest.mark.parametrize("setting, status, families", [("observe", 1, ["deepseek"]), ("refuse", 4, []), ("unreadable", 4, [])])
+def test_the_rule_and_the_setting_hold_for_a_review(world, starts, monkeypatch, caplog, setting, status, families):
     bound(world, **RULE)
     monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", setting)
     gate(world, "codex_gate", "own work")
-    assert len(starts) == 1 and "content_class_observed" not in caplog.text
-    assert dispatch("deepseek-harness", "own work", "review-gate") == status and len(starts) == 1 + (status == 1)
-    assert caplog.text.count("content_class_observed: ") == warnings  # on the raw and on the enriched text
+    assert len(starts) == 1 and observed(world) == [] and "content_class_observed" not in caplog.text
+    assert dispatch("deepseek-harness", "own work", "review-gate") == status and len(starts) == 1 + len(families)
+    assert [line["provider_family"] for line in observed(world)] == families
+    dispatch("deepseek-harness", "own work", "review-gate")  # the same dispatch id: it has its line
+    assert len(observed(world)) == len(families)
 
 @pytest.mark.parametrize("name", ["codex", "deepseek-harness", "litellm:deepseek"])
 def test_an_own_review_runs_without_rules(world, starts, caplog, name):
-    assert ask(world, name, text="own work", kind="diff") is None and caplog.text.count("content_class_observed: ") == 1
+    from review_content_check import require
+    require(name, "own work", state_dir=world / "data/state", project_root=world / "out", kind="diff", start_id="s-1")
+    assert caplog.text.count("content_class_observed: ") == 1 and [line["dispatch_id"] for line in observed(world)] == ["s-1"]
+    caplog.clear()
     gate(world, "codex_gate", "own work") if name == "codex" else dispatch(name, "own work", "review-gate")
-    assert len(starts) == 1
+    assert len(starts) == 1 and len(observed(world)) == 2 and observed(world)[1]["class"] == "own"
+
+def test_a_line_that_cannot_be_written_stops_nothing_and_a_refusal_has_none(world, starts, monkeypatch, caplog):
+    monkeypatch.setattr("skill_context._inject_skill_context", lambda *a: "clean ~/Personal/x")
+    assert dispatch("codex", "clean") == 4 and observed(world) == [] and starts == []  # the first check passed, the final one did not
+    ledger = world / "data/state/content_class_observed.ndjson"
+    ledger.write_text("{broken\n")
+    row = {"project_id": "tool", "provider": "codex", "cls": "own", "source": "project_id"}
+    from content_observed import record_content_observed
+    for did in ("d-1", "d-10", "d-1"):
+        record_content_observed(ledger.parent, dispatch_id=did, **row)
+    assert [json.loads(line)["dispatch_id"] for line in ledger.read_text().splitlines()[1:]] == ["d-1", "d-10"]
+    ledger.unlink(), ledger.mkdir()
+    gate(world, "codex_gate", "own work")
+    assert len(starts) == 1 and "line not written" in caplog.text
+
+@pytest.mark.parametrize("before", [b"\xff\xfe\n", b'{"torn'])
+def test_a_damaged_ledger_does_not_lose_the_next_line(world, before):
+    ledger = world / "data/state/content_class_observed.ndjson"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    ledger.write_bytes(before)
+    from content_observed import record_content_observed
+    record_content_observed(ledger.parent, dispatch_id="d-1", project_id="tool", provider="codex", cls="own", source="x")
+    assert json.loads(ledger.read_bytes().splitlines()[-1])["dispatch_id"] == "d-1"
+
+def test_a_lock_that_cannot_be_opened_stops_nothing(world, starts, caplog):
+    (world / "data/state/content_class_observed.lock").mkdir(parents=True)
+    gate(world, "codex_gate", "own work")
+    assert len(starts) == 1 and observed(world) == [] and "line not written" in caplog.text
 
 @pytest.mark.parametrize("raises", [(content_class, "work_refusal"), (content_class, "classify_path")])
 def test_a_check_that_raises_refuses_in_every_route(world, starts, monkeypatch, raises):
@@ -203,11 +242,11 @@ def test_a_redirected_claude_seat_is_judged_by_its_host(world, monkeypatch, url,
     args = provider_dispatch._build_parser().parse_args(["--provider", "claude", "--terminal-id", "T1", "--dispatch-id", "d-1", "--instruction", f"x {text}"])
     with pytest.raises(ZeroDivisionError if begins else provider_switch.ProviderDisabledError):
         provider_dispatch._dispatch_claude_benchmark(args)
-    assert len(started) == 2 * begins
+    assert len(started) == 2 * begins and len(observed(world)) == (2 if begins and url else 0)
 
 def test_a_plan_file_that_cannot_be_read_refuses_a_redirected_seat(world, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     (world / "real/plan.md").write_bytes(b"\xff\xfe")
     for scratch in (world / "real", world / "gone"):
         with pytest.raises(RuntimeError, match=r"REJECT \[content_class_provider\].*check_failed:TypeError"):
-            plan_gate_panel._content_checked_checkout("opus", "x", world / "data", scratch)
+            plan_gate_panel._content_checked_checkout("d-1", "opus", "x", world / "data", scratch)

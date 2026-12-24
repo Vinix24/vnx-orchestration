@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
 from pathlib import Path
@@ -2138,7 +2139,8 @@ class GateRunner:
         interpreter = _run_interpreter(request_payload, self._project_root)[0] if gate == "codex_gate" else None
         if cwd and prompt:
             prompt = _fill_worktree_token(prompt, cwd, request_payload.get(WORKTREE_TOKEN_FIELD))
-        review_content_check.require(gate, prompt, kind=review_content_check.DIFF, state_dir=self._state_dir, project_root=self._project_root)
+        review_content_check.require(gate, prompt, kind=review_content_check.DIFF, state_dir=self._state_dir, project_root=self._project_root,
+                                     start_id=f"{gate}-{request_payload.get(gate_status.EXECUTION_ID_FIELD) or 'no-execution-id'}-{uuid.uuid4().hex[:8]}")
         cmd = self._build_gate_cmd(gate, binary, request_payload, scratch=scratch, cwd=cwd)
         spawn_env = None if not interpreter else {**os.environ, "VNX_REVIEW_PYTHON": interpreter}
         if scratch is not None:  # ADR-104: TMPDIR is the scratch; no bytecode in the checkout

@@ -13,6 +13,7 @@ import math
 import os
 import re
 import subprocess
+import sys
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -257,6 +258,10 @@ def _child_outcome(result, label: str, failure_context: str = "") -> "tuple[LLMO
     return LLMOutcome("ok", text=text), payload
 
 
+class _OutsideLaneRefused(Exception):
+    """The content rules (ADR-117) close the outside lane for this session; nothing was started."""
+
+
 class DeepAnalyzer:
     """LLM-based deep analysis of flagged sessions."""
 
@@ -435,7 +440,30 @@ Respond with valid JSON:
         to analyse, so the backlog replay finds it later.
         """
         summary = self._build_session_summary(jsonl_path, metrics, flags)
-        return self._routes_restricted(jsonl_path, summary, origin)
+        if self._routes_restricted(jsonl_path, summary, origin):
+            return True
+        return llm_strategy() == "deepseek-harness" and self._outside_refusal(
+            self._prompt(summary), self._switch_project(origin), metrics) is not None
+
+    def _prompt(self, summary: str) -> str:
+        return f"{self.SYSTEM_PROMPT}\n\n## Session Summary\n\n{summary}"
+
+    @staticmethod
+    def _outside_refusal(prompt: str, project_id: str, metrics: SessionMetrics) -> Optional[str]:
+        """Why the operator's rules keep this session from DeepSeek (ADR-117), or None. An exception refuses.
+
+        Judged on the project and the folder of the session, never those of this process. A session that
+        names no project is refused: ``observe`` would let its ``unknown`` through."""
+        if project_id == provider_switch.SCOPE_GLOBAL:
+            return "content_class_provider: the session names no project"
+        try:
+            place = getattr(metrics, "project_path", "")
+            log("INFO", f"step=origin cwd={place}")  # the check reads this folder and can hang there: name it first
+            sys.stdout.flush()
+            return content_class.work_refusal("deepseek-harness", text=prompt, project_id=project_id,
+                                              project_root=Path(place) if place else None)
+        except Exception as exc:
+            return f"content_class_provider: check_failed:{type(exc).__name__}"
 
     def _record_disabled_skip(self, disabled_lanes: List[str], project_id: str) -> None:
         """Every lane that ran was refused by the provider switch: a skipped session, counted
@@ -461,15 +489,20 @@ Respond with valid JSON:
                         origin: Optional[content_class.Origin] = None) -> Optional[dict]:
         self.last_defer_reason = None
         summary = self._build_session_summary(jsonl_path, metrics, flags)
-        prompt = f"{self.SYSTEM_PROMPT}\n\n## Session Summary\n\n{summary}"
+        prompt = self._prompt(summary)
         project_id = self._switch_project(origin)
 
         if self._routes_restricted(jsonl_path, summary, origin):
             return self._analyze_restricted(prompt, project_id)
 
         self.deep_open_sessions += 1
-        result_text, lane, any_attempted, last_status, last_cause, disabled_lanes = \
-            self._run_lanes(prompt, project_id)
+        try:
+            result_text, lane, any_attempted, last_status, last_cause, disabled_lanes = \
+                self._run_lanes(prompt, project_id, metrics)
+        except _OutsideLaneRefused as refused:  # a rule, not an attempt: the session is a restricted one after all
+            log("INFO", f"{refused}; the session takes the restricted path")
+            self.deep_open_sessions -= 1
+            return self._analyze_restricted(prompt, project_id)
 
         if not any_attempted and not disabled_lanes and self._lane_drops:
             self._defer_no_lane()
@@ -495,7 +528,7 @@ Respond with valid JSON:
 
         return self._finish_result(result_text, lane)
 
-    def _run_lanes(self, prompt: str, project_id: str):
+    def _run_lanes(self, prompt: str, project_id: str, metrics: SessionMetrics):
         """Try the lanes the strategy allows, in order, until one yields text.
 
         ``project_id`` is the session's project (``_switch_project``): it scopes the
@@ -506,7 +539,8 @@ Respond with valid JSON:
         (missing DEEPSEEK_API_KEY, no usable Ollama model/server) refuses before any
         subprocess starts and never flips it (fix1585-r2). ``last_status`` and
         ``last_cause`` belong to the last candidate that actually fired: the reason a
-        session ends up without a usable result (OI-1258).
+        session ends up without a usable result (OI-1258). Raises ``_OutsideLaneRefused``
+        when the content rules close the outside lane.
         """
         disabled_lanes: List[str] = []
         self._lane_drops = {}
@@ -527,6 +561,9 @@ Respond with valid JSON:
         # deepseek-harness-subscription-blocked).
         strategy = llm_strategy()
         if strategy == "deepseek-harness":
+            refusal = self._outside_refusal(prompt, project_id, metrics)
+            if refusal is not None:
+                raise _OutsideLaneRefused(refusal)
             outcome = self._launch_lane(self._try_deepseek_harness, prompt, project_id)
             if outcome.status == STATUS_SWITCHED_OFF:
                 disabled_lanes.append("deepseek-harness")

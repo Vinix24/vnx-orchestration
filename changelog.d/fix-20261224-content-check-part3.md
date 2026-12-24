@@ -1,0 +1,1 @@
+- feat(content): a review that `VNX_CONTENT_CLASS_OWN=observe` lets through writes a line in `content_class_observed.ndjson`, and the nightly analysis follows `provider_work_rules` before it sends a session to DeepSeek (AO-1b, part 3).
