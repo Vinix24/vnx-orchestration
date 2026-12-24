@@ -1,7 +1,4 @@
 """OI-1798 - the bare provider string `glm` resolves to the `zai` registry key.
-
-Own file because tests/test_constraint_enforcer.py is in scripts/ci/test_exclusions.txt
-(OI-952), so CI Profile A would never run this regression test.
 """
 from __future__ import annotations
 

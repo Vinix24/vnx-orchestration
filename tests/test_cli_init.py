@@ -36,6 +36,12 @@ def _args(tmp_path, **overrides):
     return ns
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """`vnx init` writes ~/.claude.json: never the operator's."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("user_home")))
+
+
 class TestVnxInitCli:
     def test_init_creates_claude_dir(self, tmp_path):
         rc = vnx_init(_args(tmp_path))

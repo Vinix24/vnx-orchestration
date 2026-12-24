@@ -11,6 +11,7 @@
 # OI-2589 (closing PR 1): two host-conditional gemini skips, no gemini binary; (closing PR 2): one disk-state skip and one unconditional OI-2080 skip.
 # S9b (PR #3343): three host-conditional skips, libproc exists on darwin only.
 # O1 (dlv-d2a2d8b97910): the token-dashboard jest key left with the Next.js app.
+# OI-1420 (PR #3542): thirteen host-conditional repo map skips, no tree-sitter and no networkx on the runner.
 #
 # ENTRY RULE. One key per line: a test nodeid
 # (`tests/<path>.py::<Class>::<test>[<param>]`) or a file (`tests/<path>.py`)
@@ -98,3 +99,16 @@ tests/test_harness_sandbox_containment.py::test_host_claude_version_runs_under_p
 tests/test_harness_sandbox_containment.py::test_host_lists_root_but_not_home  # host_sandbox: needs a macOS host outside any sandbox (CI has none)
 tests/test_review_read_deny.py::test_host_real_codex_sandbox_proves_the_deny  # host_sandbox: needs codex on a macOS host outside any sandbox (CI has none)
 tests/test_codex_seat_connectors.py::test_host_real_codex_lists_no_enabled_server  # host_sandbox: needs codex on a macOS host (CI has none)
+tests/test_repo_map.py::TestBuildDependencyGraph::test_cross_file_edges_created  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestBuildDependencyGraph::test_graph_is_directed  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestBuildDependencyGraph::test_imports_excluded_from_graph  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestBuildDependencyGraph::test_no_self_edges  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestBuildDependencyGraph::test_nodes_created_for_symbols  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestExtractPythonSymbols::test_extracts_classes  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestExtractPythonSymbols::test_extracts_functions  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestExtractPythonSymbols::test_extracts_imports  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestExtractPythonSymbols::test_extracts_methods  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestExtractPythonSymbols::test_extracts_signature_with_params  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestExtractPythonSymbols::test_preserves_line_numbers  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose
+tests/test_repo_map.py::TestPersonalizedBoost::test_personalization_vector_boosts_target  # OI-1420: host-conditional, the CI image has no networkx on purpose
+tests/test_repo_map.py::TestPersonalizedBoost::test_rank_symbols_empty_graph_uses_target_first  # OI-1420: host-conditional, the CI image has no tree-sitter on purpose

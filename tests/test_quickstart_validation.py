@@ -67,6 +67,12 @@ def _make_git_repo(path):
     subprocess.run(["git", "commit", "-m", "init"], cwd=str(path), capture_output=True)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """`vnx init` writes ~/.claude.json: never the operator's."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("user_home")))
+
+
 # ---------------------------------------------------------------------------
 # Install flow
 # ---------------------------------------------------------------------------

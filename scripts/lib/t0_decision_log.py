@@ -40,12 +40,15 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -339,11 +342,45 @@ def _load_cursor_state(cursor_file: Path) -> dict:
         return {"processed_lines": 0}
 
 
-def _save_cursor_state(cursor_file: Path, processed_lines: int, inode: int) -> None:
+def _save_cursor_state(cursor_file: Path, processed_lines: int, inode: int, digest: str) -> None:
     """Persist cursor with inode so source-identity changes can be detected."""
     cursor_file.parent.mkdir(parents=True, exist_ok=True)
-    state = {"processed_lines": processed_lines, "inode": inode}
-    cursor_file.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    state = {"processed_lines": processed_lines, "inode": inode, "prefix_sha256": digest}
+    atomic_write_text(cursor_file, json.dumps(state, indent=2) + "\n")
+
+
+def _prefix_digest(lines: list[str]) -> str:
+    """Identify the processed lines by content; an inode number can be reused."""
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def _resume_position(state: dict, all_lines: list[str], current_inode: int) -> int:
+    """Return the line to resume at, or 0 when the source is no longer the one read."""
+    cursor = int(state.get("processed_lines", 0))
+    saved_inode = state.get("inode")
+
+    if saved_inode is not None and saved_inode != 0 and current_inode != 0 and current_inode != saved_inode:
+        logger.warning(
+            "t0_decision_log: source file replaced (inode %d → %d) — resetting cursor to 0",
+            saved_inode,
+            current_inode,
+        )
+        return 0
+
+    if cursor > len(all_lines):
+        logger.warning(
+            "t0_decision_log: cursor %d exceeds file length %d — resetting to 0",
+            cursor,
+            len(all_lines),
+        )
+        return 0
+
+    # A cursor written before the digest existed has no key: keep its position.
+    if "prefix_sha256" in state and state["prefix_sha256"] != _prefix_digest(all_lines[:cursor]):
+        logger.warning("t0_decision_log: processed lines changed — resetting cursor to 0")
+        return 0
+
+    return cursor
 
 
 # ---------------------------------------------------------------------------
@@ -376,7 +413,6 @@ def process_events_file(
     all_lines = events_file.read_text(encoding="utf-8").splitlines()
 
     cursor_state = _load_cursor_state(cursor_file)
-    cursor = int(cursor_state.get("processed_lines", 0))
     saved_inode = cursor_state.get("inode")
 
     try:
@@ -384,23 +420,7 @@ def process_events_file(
     except OSError:
         current_inode = 0
 
-    # Inode mismatch: source file was replaced (same or greater line count) → reset
-    if saved_inode is not None and saved_inode != 0 and current_inode != 0 and current_inode != saved_inode:
-        logger.warning(
-            "t0_decision_log: source file replaced (inode %d → %d) — resetting cursor to 0",
-            saved_inode,
-            current_inode,
-        )
-        cursor = 0
-
-    # Line-count guard: also reset if cursor exceeds current file length
-    if cursor > len(all_lines):
-        logger.warning(
-            "t0_decision_log: cursor %d exceeds file length %d — source file may have been reset; reprocessing from start",
-            cursor,
-            len(all_lines),
-        )
-        cursor = 0
+    cursor = _resume_position(cursor_state, all_lines, current_inode)
 
     unprocessed = all_lines[cursor:]
 
@@ -439,9 +459,12 @@ def process_events_file(
     new_cursor = cursor + parsed_count
 
     if not dry_run:
-        upgrade_only = saved_inode is None and new_cursor == cursor
+        legacy = saved_inode is None or "prefix_sha256" not in cursor_state
+        upgrade_only = legacy and new_cursor == cursor
         if new_cursor > cursor or upgrade_only:
-            _save_cursor_state(cursor_file, new_cursor, current_inode)
+            _save_cursor_state(
+                cursor_file, new_cursor, current_inode, _prefix_digest(all_lines[:new_cursor])
+            )
         if new_cursor > cursor:
             logger.info(
                 "t0_decision_log: processed %d new events, wrote %d records",

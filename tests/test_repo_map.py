@@ -41,11 +41,24 @@ def tmp_py_file(tmp_path):
     return _make
 
 
+# The CI image ships neither tree-sitter nor networkx, on purpose.
+@pytest.fixture
+def treesitter():
+    pytest.importorskip("tree_sitter")
+    pytest.importorskip("tree_sitter_python")
+
+
+@pytest.fixture
+def networkx():
+    pytest.importorskip("networkx")
+
+
 # ---------------------------------------------------------------------------
 # test_extract_python_symbols
 # ---------------------------------------------------------------------------
 
 class TestExtractPythonSymbols:
+    @pytest.mark.usefixtures("treesitter")
     def test_extracts_functions(self, tmp_py_file):
         fp = tmp_py_file("funcs.py", """\
             def alpha(x, y):
@@ -59,6 +72,7 @@ class TestExtractPythonSymbols:
         assert "alpha" in names
         assert "beta" in names
 
+    @pytest.mark.usefixtures("treesitter")
     def test_extracts_classes(self, tmp_py_file):
         fp = tmp_py_file("classes.py", """\
             class Foo:
@@ -72,6 +86,7 @@ class TestExtractPythonSymbols:
         assert "Foo" in class_names
         assert "Bar" in class_names
 
+    @pytest.mark.usefixtures("treesitter")
     def test_extracts_methods(self, tmp_py_file):
         fp = tmp_py_file("methods.py", """\
             class MyClass:
@@ -87,6 +102,7 @@ class TestExtractPythonSymbols:
         assert "method_one" in method_names
         assert "method_two" in method_names
 
+    @pytest.mark.usefixtures("treesitter")
     def test_extracts_imports(self, tmp_py_file):
         fp = tmp_py_file("imports.py", """\
             import os
@@ -99,6 +115,7 @@ class TestExtractPythonSymbols:
         assert any("import os" in s for s in sigs)
         assert any("from pathlib import Path" in s for s in sigs)
 
+    @pytest.mark.usefixtures("treesitter")
     def test_preserves_line_numbers(self, tmp_py_file):
         fp = tmp_py_file("lines.py", """\
             def first():
@@ -112,6 +129,7 @@ class TestExtractPythonSymbols:
         assert funcs["first"] == 1
         assert funcs["second"] == 4
 
+    @pytest.mark.usefixtures("treesitter")
     def test_extracts_signature_with_params(self, tmp_py_file):
         fp = tmp_py_file("sig.py", """\
             def compute(a: int, b: str = "x") -> bool:
@@ -137,6 +155,7 @@ class TestExtractPythonSymbols:
 # test_build_dependency_graph
 # ---------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("treesitter", "networkx")
 class TestBuildDependencyGraph:
     def test_nodes_created_for_symbols(self, tmp_py_file):
         fa = tmp_py_file("mod_a.py", """\
@@ -292,6 +311,7 @@ class TestPersonalizedBoost:
         # target file only has one function; it must appear
         assert "target_unique_fn" in names
 
+    @pytest.mark.usefixtures("networkx")
     def test_personalization_vector_boosts_target(self, tmp_path):
         """Personalized PageRank should give target file at least as much weight as others."""
         import networkx as nx
@@ -312,6 +332,7 @@ class TestPersonalizedBoost:
         primary_syms = [s for s in result.ranked_symbols if "primary" in s.file_path]
         assert len(primary_syms) >= 2
 
+    @pytest.mark.usefixtures("treesitter", "networkx")
     def test_rank_symbols_empty_graph_uses_target_first(self, tmp_path):
         """When graph has no nodes, target-file symbols should come first."""
         import networkx as nx
