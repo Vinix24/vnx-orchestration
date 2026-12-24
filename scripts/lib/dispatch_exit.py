@@ -46,6 +46,7 @@ REASON_TIMEOUT = "timeout"
 REASON_DOOR_ERROR = "door_error"
 #: A ``_govern`` that raised: no report, no receipt — never the worker's outcome.
 REASON_GOVERN_ERROR = "govern_error"
+REASON_CANCELLED = "cancelled"  # ADR-112 decision 6: the lane stopped on a cancel request
 
 #: ``no_push:<reason>`` (ADR-045 §8): an end line without a ``head_sha`` names
 #: why there is none. Absence of both is not "no push" (receipt_schema refuses it).
