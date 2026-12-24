@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from wheel_build_lock import wheel_build_lock
+from wheel_source_copy import copy_checkout
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMOKE_SCRIPT = REPO_ROOT / "scripts" / "test_wheel_install.sh"
@@ -40,7 +40,7 @@ def _build_toolchain_available() -> bool:
 
 
 @pytest.mark.integration
-def test_wheel_install_smoke():
+def test_wheel_install_smoke(tmp_path):
     """Build the wheel, install into a clean venv, and assert it is a functional engine."""
     if not SMOKE_SCRIPT.is_file():
         pytest.fail(f"smoke script missing: {SMOKE_SCRIPT}")
@@ -49,14 +49,15 @@ def test_wheel_install_smoke():
     if not _build_toolchain_available():
         pytest.skip("build toolchain (build/setuptools/wheel) not installed")
 
-    with wheel_build_lock():
-        result = subprocess.run(
-            ["bash", str(SMOKE_SCRIPT)],
-            capture_output=True,
-            text=True,
-            timeout=600,
-            env={**_smoke_env(), "SMOKE_PYTHON": sys.executable},
-        )
+    # The script builds the tree it stands in, so it runs from a copy.
+    source = copy_checkout(tmp_path / "source")
+    result = subprocess.run(
+        ["bash", str(source / SMOKE_SCRIPT.relative_to(REPO_ROOT))],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        env={**_smoke_env(), "SMOKE_PYTHON": sys.executable},
+    )
 
     if result.returncode == PREFLIGHT_EXIT:
         pytest.skip(f"smoke preflight failed (env-specific):\n{result.stdout}\n{result.stderr}")
