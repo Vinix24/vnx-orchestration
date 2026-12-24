@@ -1,7 +1,7 @@
 """ADR-112 decision 5 (BS-3, part 1): the cancel request of one dispatch attempt.
 
-The claude build lane reads the request and stops its own process group. Until part 2 brings
-``vnx dispatch cancel`` nobody writes a request, so this module changes no running dispatch.
+``vnx dispatch cancel`` (``dispatch_cancel_cli``) writes the request; the claude build lane reads it
+and stops its own process group; the sweep reads it when that lane is dead.
 No ``.json`` suffix on purpose: the sweep reads every ``*.json`` beside it as an end intent.
 """
 import json
@@ -21,9 +21,9 @@ class CancelRequestError(Exception):
     """A request that may not be written, or one on disk that cannot be trusted."""
 
 
-def _check_texts(request: Dict[str, Any]) -> None:
+def check_texts(request: Dict[str, Any], names: Tuple[str, ...] = ("reason", "actor", "requested_at")) -> None:
     """1 to 500 characters without a secret; the refusal names the pattern, never the text."""
-    for name in ("reason", "actor", "requested_at"):
+    for name in names:
         value = request.get(name)
         if not isinstance(value, str) or not value.strip() or len(value) > TEXT_MAX_CHARS:
             raise CancelRequestError(f"{name} must hold 1 to {TEXT_MAX_CHARS} characters")
@@ -40,7 +40,7 @@ def write_request(state_dir: Any, project_id: str, dispatch_id: str, attempt: in
     """Publish the whole request; ``False`` when an earlier request already stands."""
     request = {"project_id": project_id, "dispatch_id": dispatch_id, "attempt": attempt,
                "reason": reason, "actor": actor, "requested_at": now_utc()}
-    _check_texts(request)
+    check_texts(request)
     return write_end_intent(request_path(state_dir, project_id, dispatch_id, attempt), request)
 
 
@@ -56,7 +56,7 @@ def read_request(state_dir: Any, project_id: str, dispatch_id: str, attempt: int
     if not isinstance(request, dict) or request.get("attempt") is True or [
             request.get(name) for name in ("project_id", "dispatch_id", "attempt")] != [project_id, dispatch_id, attempt]:
         raise CancelRequestError(f"{path} does not name this project, dispatch and attempt")
-    _check_texts(request)
+    check_texts(request)
     return request
 
 
@@ -64,6 +64,10 @@ def close_request(state_dir: Any, project_id: str, dispatch_id: str, attempt: in
     """Record once how the request ended (``honoured`` or ``came_too_late``); ``False`` when it was closed before."""
     path = request_path(state_dir, project_id, dispatch_id, attempt)
     return write_end_intent(path.with_suffix(".cancel-closed"), {"outcome": outcome, "closed_at": now_utc()})
+
+
+def is_closed(state_dir: Any, project_id: str, dispatch_id: str, attempt: int) -> bool:
+    return request_path(state_dir, project_id, dispatch_id, attempt).with_suffix(".cancel-closed").exists()
 
 
 def error_text(request: Dict[str, Any]) -> str:

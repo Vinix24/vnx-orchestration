@@ -344,6 +344,21 @@ The door refuses content a provider may not get with `content-class-provider`, o
 
 A review gate, a plan gate seat and a panel seat do not pass the door. `scripts/lib/review_content_check.py` asks `work_refusal` right before their start, so the same rules and the same setting hold; `observe` logs the WARNING there and writes no ledger line. A path that a diff names is not its content: a review text is judged for the canary only, the project root and the project id in full. A review also refuses a root that is not there, a root written below a restricted folder that links out of it, a client id in other capitals, and a project that nothing names. A refused gate seat is booked `not_executable` with reason `content_class_provider`, and no other outside provider takes it over.
 
+### 5.4 Stopping a running builder (ADR-112)
+
+`vnx dispatch cancel <dispatch-id> --reason "<text>" [--attempt N]` writes one request for the running attempt. The command signals no process: the claude lane reads the request within about 10 seconds, stops its own process group and books the attempt as `failed` with reason `cancelled`; the end line carries who asked and why in `failure_reason`. The worktree is kept. Only an explicit `--refire` starts the dispatch again, and `vnx recover` leaves the row for the T0.
+
+| Exit | Codes |
+|---|---|
+| 0 | `cancel_requested`, `already_requested` (the first reason, actor and time stand) |
+| 2 | `bad_reason` (1 to 500 characters, no secret), `bad_arguments` |
+| 3 | `unknown_dispatch`, `other_project`, `already_finished`, `other_attempt` (recorded as `dispatch_cancel_refused`), `lane_does_not_listen`, `lane_is_gone`, `worker_may_not_cancel` |
+| 4 | `cannot_tell`: the ledger, the stored spec or the request cannot be read |
+
+- **Only the claude lane listens.** A builder that a version without the reading side started does not listen either; the command cannot see that and answers `cancel_requested`.
+- After a dead lane the sweep books the same end 30 minutes after the request, without waiting for the deadline. A request of an attempt that ended by itself is closed as `came_too_late`.
+- A child that ignores SIGTERM can outlive the stop, as after a timeout: the group gets SIGKILL only when the builder itself does not exit.
+
 ## 6. Concurrency — the subscription session cap (serialize, N-slot)
 
 Every `claude` dispatch runs on `claude_headless` (`resolve_claude_lane` in `scripts/lib/dispatch_plan.py` returns it unconditionally) and holds one account-level serialization slot. The session cap is a property of the subscription, so it applies to headless runs exactly as it did to the tmux lane that was removed on 2026-09-18 (`docs/operations/TMUX_SPAWN_LANE.md`). Claude runs on **subscription** sessions, which have a concurrent-session cap **shared with every other Claude agent on the account** (production agents, other terminals). Exceeding it = the dispatch immediate-exits in ~0.1s (`rc=1`), NOT a code error.

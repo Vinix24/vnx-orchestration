@@ -557,7 +557,7 @@ MODE_V3 = "v3"
 SPEC_DIRS = ("pending", "completed", "failed")  # where a staged bundle may sit
 LIVENESS_LIVE, LIVENESS_DEAD, LIVENESS_UNKNOWN = "live", "dead", "unknown"
 _LEDGER_TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-_THE_COUNTS = ("recovered", "abandoned", "live", "unknown_liveness", "lifecycle_off_in_flight", "in_flight", "legacy_ended")
+_THE_COUNTS = ("recovered", "abandoned", "cancelled", "live", "unknown_liveness", "lifecycle_off_in_flight", "in_flight", "legacy_ended")
 #: K-6b r4 (OI-2527/OI-2530): the two item kinds of one bounded sequence.
 KIND_INTENT, KIND_ATTEMPT = "intent", "attempt"
 _THE_KINDS = (KIND_INTENT, KIND_ATTEMPT)
@@ -586,6 +586,7 @@ class SweepResult:
     budget_exhausted: bool = False  # K-6b: a bounded run stopped early and left this much
     budget_left: int = 0
     legacy_ended: int = 0  # DS-1: rows from before the start line, ended on the row only
+    cancelled: int = 0  # ADR-112: a dead lane whose cancel request stood
 
 
 LifecycleKey = Tuple[str, str, int]
@@ -681,6 +682,31 @@ def v3_in_flight(state_dir: str | Path, project_id: Optional[str] = None
     ), tuple(errors)
 
 
+def attempt_lines(state_dir: str | Path, dispatch_ids: AbstractSet[str]
+                  ) -> Tuple[Dict[LifecycleKey, Dict[str, Any]], Dict[LifecycleKey, Dict[str, Any]], List[bytes]]:
+    """``(v3 starts, ends, broken raw lines)`` of these dispatches by exact key, in one streamed pass.
+
+    No ledger is no lines, one that cannot be read raises; the caller judges a broken line.
+    """
+    starts, ends, broken = {}, {}, []
+    ledger = Path(state_dir) / LEDGER_FILENAME
+    try:
+        with ledger.open("rb") as handle:
+            for _number, raw, line, error, torn in scan_ndjson_stream(handle):
+                if error is not None:
+                    if not torn and not raw.endswith(TORN_TAIL_CLOSED):
+                        broken.append(raw)
+                    continue
+                key = lifecycle_key(line) if isinstance(line, dict) else None
+                if key is not None and key[1] in dispatch_ids and (is_v3_start(line) or is_lifecycle_end(line)):
+                    (starts if is_v3_start(line) else ends).setdefault(key, line)
+    except FileNotFoundError:
+        return {}, {}, []
+    except OSError as exc:
+        raise AppendReceiptError("ledger_unreadable", EXIT_IO_ERROR, f"cannot read {ledger}: {exc}") from exc
+    return starts, ends, broken
+
+
 def _intent_dirs(root: Path, project_id: Optional[str]) -> Tuple[List[Path], List[str]]:
     """The project intent dirs to read, plus the ones that could not be listed.
 
@@ -708,12 +734,12 @@ def _intent_dirs(root: Path, project_id: Optional[str]) -> Tuple[List[Path], Lis
     return sorted(dirs), errors
 
 
-def _intent_files(place: Path) -> Tuple[List[Path], List[str]]:
-    """The ``*.json`` intent files in *place* (not the ``*.spawn.json`` markers)."""
+def _intent_files(place: Path, suffix: str = ".json") -> Tuple[List[Path], List[str]]:
+    """The ``*.json`` intent files in *place* (not the ``*.spawn.json`` markers), or those of *suffix*."""
     try:
         with os.scandir(place) as entries:
             found = [Path(entry.path) for entry in entries
-                     if entry.name.endswith(".json") and not entry.name.endswith(".spawn.json")]
+                     if entry.name.endswith(suffix) and not entry.name.endswith(".spawn.json")]
     except FileNotFoundError:
         return [], []  # a project that never froze an intent
     except OSError as exc:
@@ -888,6 +914,57 @@ def _stamp_lifecycle_mode(state_dir: Path, row: Optional[Mapping[str, Any]],
         conn.commit()
 
 
+def _sweep_cancelled(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> Optional[str]:
+    """ADR-112 decision 6: a dead lane with a standing request ends ``failed``/``cancelled``, never ``abandoned``.
+
+    The counter, or ``None`` for today's path: no open request, or one that cannot be trusted (one warning).
+    """
+    from dispatch_cancel import CancelRequestError, error_text, is_closed, read_request, settle  # noqa: PLC0415
+    from dispatch_exit import REASON_CANCELLED, build_end_line  # noqa: PLC0415
+
+    key, grace = (state_dir, *attempt[:3]), timedelta(seconds=ABANDON_GRACE_SECONDS)
+    try:
+        request = read_request(*key)
+        if request is None or is_closed(*key):
+            return None
+        asked = _as_utc(request["requested_at"])
+        if asked > now + grace:
+            raise ValueError("requested_at lies in the future")
+    except (CancelRequestError, AppendReceiptError, OSError, ValueError) as exc:
+        logger.warning("sweep: cancel request of %s#%s ignored: %s", attempt.dispatch_id, attempt.attempt, exc)
+        return None
+    if now <= asked + grace:  # the lane may still be writing its receipt: it keeps the first word
+        return "open"
+    line = build_end_line(attempt, role=str(attempt.start_line.get("role") or ""), end_state="failed", reason=REASON_CANCELLED,
+                          failure_reason=error_text(request), no_push=f"no_push:{REASON_CANCELLED}")
+    booked = finalize(state_dir=state_dir, project_id=attempt.project_id, dispatch_id=attempt.dispatch_id,
+                      attempt=attempt.attempt, end_state="failed", end_line=line, actor="sweep",
+                      reason=line["failure_reason"], lock_timeout=SWEEP_LOCK_TIMEOUT_SECONDS)
+    if booked.status != STATUS_FINALIZED: return "open"
+    settle(key, stopped=True)
+    return "cancelled"
+
+
+def _close_ended_requests(state_dir: Path, project_id: Optional[str], errors: List[str]) -> None:
+    """ADR-112: close, once, the request of an attempt that already has its end line; that line stays."""
+    from dispatch_cancel import CAME_TOO_LATE, HONOURED, close_request, is_closed  # noqa: PLC0415
+    from dispatch_exit import REASON_CANCELLED  # noqa: PLC0415
+
+    try:
+        waiting = []
+        for place in _intent_dirs(state_dir / END_INTENT_DIRNAME, project_id)[0]:  # open_intents reports the errors
+            for path in _intent_files(place, ".cancel")[0]:
+                dispatch_id, _, number = path.stem.rpartition(".")
+                if number.isdecimal() and not is_closed(state_dir, place.name, dispatch_id, int(number)):
+                    waiting.append((place.name, dispatch_id, int(number)))
+        ends = attempt_lines(state_dir, {key[1] for key in waiting})[1] if waiting else {}
+        for key in waiting:
+            if key in ends:  # its own cancelled end line: the closer died between that line and the close
+                close_request(state_dir, *key, outcome=HONOURED if ends[key].get("reason") == REASON_CANCELLED else CAME_TOO_LATE)
+    except (AppendReceiptError, OSError) as exc:  # reported; the next tick tries again
+        errors.append(f"cancel requests of ended attempts not closed: {exc}")
+
+
 def sweep_attempt(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> Tuple[str, Optional[str], Optional[str]]:
     """Decide and book one in-flight attempt as ``(counter, source, error)``."""
     from dispatch_exit import build_end_line  # noqa: PLC0415
@@ -897,6 +974,8 @@ def sweep_attempt(state_dir: Path, attempt: InFlightAttempt, now: datetime) -> T
     verdict, _signal = liveness(state_dir, attempt)
     if verdict != LIVENESS_DEAD:
         return ("unknown_liveness" if verdict == LIVENESS_UNKNOWN else "live"), None, None
+    if (counter := _sweep_cancelled(state_dir, attempt, now)) is not None:
+        return counter, "cancel_request", None
     deadline, source = deadline_for(state_dir, attempt.start_line, row)
     started = _as_utc(attempt.start_line.get("timestamp"))
     if started is None:
@@ -1025,6 +1104,7 @@ def _collect(state_dir: Path, project_id: Optional[str], now: datetime,
             collected["sources"].append(f"{attempt.dispatch_id}#{attempt.attempt}:{source}")
         if error:
             errors.append(error)
+    _close_ended_requests(state_dir, project_id, errors)
     _end_legacy_rows(state_dir, project_id, now, budget_deadline, collected)
     return collected
 
