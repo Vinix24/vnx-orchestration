@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -566,6 +567,7 @@ def test_govern_valid_report_keeps_success_status(tmp_path, monkeypatch):
     dispatch_id = "test-govern-valid-binding"
     report_path = reports_dir / f"{dispatch_id}.md"
     report_path.write_text(VALID_REPORT, encoding="utf-8")
+    os.utime(report_path, (4102444800, 4102444800))  # after every start: this attempt's report, not an earlier one's
 
     spec = EnvelopeSpec(
         dispatch_id=dispatch_id,
