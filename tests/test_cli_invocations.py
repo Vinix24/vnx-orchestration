@@ -96,8 +96,11 @@ def _run(tmp_path, *args, recorder_body=None, **extra_env):
 
 def _wait_lines(state):
     path, deadline = state / ci.LEDGER, time.time() + 15
-    while time.time() < deadline and not path.exists():
+    held = ""
+    while time.time() < deadline and "\n" not in held:
         time.sleep(0.1)
+        held = path.read_text() if path.exists() else ""
+    assert "\n" in held, f"no complete line in {path.name}; it held {held!r}"
     time.sleep(1.5)  # a second line, if any, lands within this settle time
     return [json.loads(x) for x in path.read_text().splitlines()]
 
