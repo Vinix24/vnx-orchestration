@@ -145,3 +145,33 @@ def test_only_an_unknown_shape_from_before_the_window_is_no_finding(tmp_path, na
     section = _collect(tmp_path)
     assert [item["trace"] for item in section["unread"]] == ([] if line == STAMPED[0] else [name])
     assert ("none used" in ot.render_text(section)) is (line == STAMPED[0])
+
+
+ID = "approved round 5 (B-20261211-e20fa617)"
+SAID = 'in the chat: "yes, review #7 with the override"'
+
+
+@pytest.mark.parametrize("flip", [False, True])
+@pytest.mark.parametrize("gates,merge,lines", [
+    ([("aaa", "cap")], "cap", 1),
+    ([("aaa", ID + ": review of the fix")], ID + ": merge after review", 1),
+    ([("aaa", SAID + "; grant on the parent")], SAID + "; merging now", 1),
+    ([("aaa", "cap"), ("aaa", "cap")], "cap", 1),  # two seats of one round
+    ([("aaa", "cap"), ("bbb", "cap")], "cap", 2),  # two heads are two uses
+    ([("", "cap"), ("bbb", "cap")], "cap", 2),  # no head: joins the merge, never a gate receipt
+    ([("aaa", "flaky test")], "urgent release", 2),
+    ([("aaa", ID + ": x")], ID.replace("617", "618") + ": x", 2),
+])
+def test_an_override_the_gate_and_the_merge_record_is_one_line(tmp_path, gates, merge, lines, flip):
+    records = [{"event_type": "review_gate_result", "timestamp": f"2026-05-02T10:0{n}:00Z", "pr_number": 7,
+                "commit_sha": head, "head_sha": head, "override_b3": {"reason": reason, "carrier": "env"}}
+               for n, (head, reason) in enumerate(gates)]
+    records.append(_merged(head_sha="aaa", review_seats={"round_ledger": {"override": {
+        "reason": merge, "carrier": "flag", "applied": True}}}) | {"timestamp": "2026-05-02T11:00:00Z"})
+    _write(tmp_path, "t0_receipts.ndjson", *(records[::-1] if flip else records))
+    _write(tmp_path, "review_gates/rounds.ndjson", _round(gates[0][1], "2026-05-02T09:00:00Z"))
+    found = _collect(tmp_path)["lines"]
+    assert len(found) == lines
+    if lines == 1:
+        assert (found[0]["time"], found[0]["reason"]) == ("2026-05-02T11:00:00Z", gates[0][1] if len(gates[0][1]) <= len(merge) else merge)
+        assert found[0]["traces"] == ["t0_receipts.ndjson", "review_gates/rounds.ndjson"]

@@ -9,8 +9,9 @@ cannot be read, holds a torn line or has an unknown shape is named under
 from __future__ import annotations
 
 import json
+import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
@@ -22,6 +23,8 @@ REASON_MAX = 200
 B3_LOCK = "b3_cap"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+")
 _PR_REF = re.compile(r"PR #\d+")
+# What names one decision: a decision id, a cap verdict id, or quoted words that name a pull request.
+_DECISION = re.compile(r'\bB-\d{8}-[0-9a-f]{8}\b|\bcap-pr\d+-[0-9a-f]{12}\b|"[^"]*#\d+\b[^"]*"')
 
 
 @dataclass
@@ -32,14 +35,16 @@ class Override:
     reason: str
     by: str
     traces: List[str] = field(default_factory=list)
+    kind: str = ""  # "gate" or "merge" receipt, "" for another trace
+    head: str = ""  # the head it was used on, "" when the record names none
 
 
 def _clean(value: Any) -> str:
     return " ".join(_CONTROL.sub(" ", str(value or "")).split())
 
 
-def _make(time: Any, lock: Any, target: Any, reason: Any, by: Any = "") -> Override:
-    return Override(time, _clean(lock), _clean(target), _clean(reason), _clean(by))
+def _make(time: Any, lock: Any, target: Any, reason: Any, by: Any = "", **seen: Any) -> Override:
+    return Override(time, _clean(lock), _clean(target), _clean(reason), _clean(by), **seen)
 
 
 def _require(value: Any, kind: type, name: str) -> Any:
@@ -79,7 +84,8 @@ def _from_merge(receipt: Dict[str, Any]) -> Iterator[Override]:
     rounds = _require(seats, dict, "review_seats").get("round_ledger") or {}
     b3 = _require(rounds, dict, "round_ledger").get("override")
     if b3 is not None and _require(b3, dict, "round_ledger.override").get("applied") is not False:
-        yield _make(time, B3_LOCK, target, b3.get("reason"), b3.get("carrier"))
+        yield _make(time, B3_LOCK, target, b3.get("reason"), b3.get("carrier"), kind="merge",
+                    head=_clean(receipt.get("head_sha")))
 
 
 def _from_receipt(receipt: Dict[str, Any]) -> Iterator[Override]:
@@ -88,7 +94,8 @@ def _from_receipt(receipt: Dict[str, Any]) -> Iterator[Override]:
         yield from _from_merge(receipt)
     elif event == "review_gate_result" and receipt.get("override_b3") is not None:
         b3 = _require(receipt["override_b3"], dict, "override_b3")
-        yield _make(receipt.get("timestamp"), B3_LOCK, _target(receipt), b3.get("reason"), b3.get("carrier"))
+        yield _make(receipt.get("timestamp"), B3_LOCK, _target(receipt), b3.get("reason"), b3.get("carrier"),
+                    kind="gate", head=_clean(receipt.get("commit_sha") or receipt.get("head_sha")))
 
 
 def _from_route(record: Dict[str, Any]) -> Iterator[Override]:
@@ -165,7 +172,7 @@ def _read_ndjson(text: str, extract, project_id: str, cutoff: datetime) -> Tuple
 
 def _read_rounds(path: Path, text: str, project_id: str, cutoff: datetime) -> Tuple[List[Override], List[str]]:
     ledger = review_rounds.parse_ledger(path, text)
-    found = [_make(line.recorded_at, B3_LOCK, f"PR #{line.pr_number}", line.reason, line.set_by)
+    found = [_make(line.recorded_at, B3_LOCK, f"PR #{line.pr_number}", line.reason, line.set_by, head=line.head_sha)
              for line in ledger.overrides if not is_foreign_project({"project_id": line.project_id}, project_id)]
     rows = text.splitlines()  # the split ``parse_ledger`` numbers its lines by
     return found, [f"line {item.number}: {_clean(item.error)[:80]}" for item in ledger.bad
@@ -194,26 +201,55 @@ def _moment(value: Any) -> Optional[datetime]:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
-def _same(a: Override, b: Override) -> bool:
-    """One override seen twice. A merge record holds the reason inside its message, hence containment."""
-    if (a.lock, a.target) != (b.lock, b.target):
+def _fits(a: str, b: str, lock: str) -> bool:
+    """A merge record holds the reason inside its message, hence containment. For the B3 cap, also a
+    shared start that holds the same whole decision."""
+    if a == b or (a and b and (a in b or b in a)):
+        return True
+    shared = len(os.path.commonprefix([a, b]))
+    named = {m.span() for m in _DECISION.finditer(a)} & {m.span() for m in _DECISION.finditer(b)}
+    return lock == B3_LOCK and any(end <= shared for _, end in named)
+
+
+def _shortest(group: List[Override]) -> str:
+    """The shortest whole reason of ``group``; the newest one on a tie."""
+    return sorted((len(item.reason), n, item.reason) for n, item in enumerate(group))[0][2]
+
+
+def _joins(group: List[Override], item: Override) -> bool:
+    """Is ``item`` the override ``group`` already holds, seen once more?"""
+    first = group[0]
+    if (first.lock, first.target) != (item.lock, item.target):
         return False
-    if a.reason != b.reason and not (a.reason and b.reason and (a.reason in b.reason or b.reason in a.reason)):
-        return False
-    return b.traces[0] not in a.traces or _moment(a.time) == _moment(b.time)
+    if item.lock != B3_LOCK:
+        seen = any(name in kept.traces for kept in group for name in item.traces)
+        return _fits(_shortest(group), item.reason, item.lock) and (not seen or _moment(first.time) == _moment(item.time))
+    alike = [kept for kept in group if kept.kind == item.kind]
+    if item.kind == "gate":  # two seats of one round share a head
+        once = all(item.head and kept.head == item.head for kept in alike)
+    else:
+        once = all(_moment(kept.time) == _moment(item.time) for kept in alike)
+    return once and all(_fits(kept.reason, item.reason, item.lock) for kept in group)
 
 
 def _merge(found: List[Override]) -> List[Override]:
-    merged: List[Override] = []
-    for item in found:
-        first = next((kept for kept in merged if _same(kept, item)), None)
-        if first is None:
-            merged.append(item)
-            continue
-        first.traces += [name for name in item.traces if name not in first.traces]
-        first.by = first.by or item.by
-        first.reason = item.reason if len(item.reason) < len(first.reason) else first.reason
-    return merged
+    """One per override, in the order of ``found`` (newest first), with the newest time of each."""
+    place = {id(item): n for n, item in enumerate(found)}
+    rank = {"gate": 0, "merge": 1}  # a gate, then its merge, then what another trace adds
+    groups: List[List[Override]] = []
+    turns = sorted((rank.get(o.kind, 2) if o.lock == B3_LOCK else 0, n, o) for n, o in enumerate(found))
+    for _, _, item in turns:
+        group = next((kept for kept in groups if _joins(kept, item)), None)
+        if group is None:
+            groups.append([item])
+        else:
+            group.append(item)
+    ordered = sorted(sorted((place[id(o)], o) for o in group) for group in groups)  # places are unique
+    groups = [[o for _, o in group] for group in ordered]
+    return [replace(group[0], reason=_shortest(group),
+                    by=next((o.by for o in group if o.by), ""),
+                    traces=list(dict.fromkeys(name for o in group for name in o.traces)))
+            for group in groups]
 
 
 def collect_overrides(state_dir: Path, *, cutoff: datetime, project_id: str) -> Dict[str, Any]:
