@@ -65,21 +65,21 @@
     },
     {
       "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 20,
+      "line": 21,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 132,
+      "line": 133,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_claude_sandbox_wiring.py",
-      "line": 172,
+      "line": 173,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_work_then_govern"
@@ -156,91 +156,91 @@
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 17,
+      "line": 19,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "_worker_extra_env"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 99,
+      "line": 105,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 101,
+      "line": 106,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 101,
+      "line": 106,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "CodexAdapter"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 101,
+      "line": 106,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "ProviderAdapter"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 116,
+      "line": 124,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 118,
+      "line": 127,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 120,
+      "line": 130,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_headless_plan"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 120,
+      "line": 130,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_plan"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 154,
+      "line": 155,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 154,
+      "line": 155,
       "mechanism": "monkeypatch",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter.run"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 160,
+      "line": 161,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_headless_plan"
     },
     {
       "file": "tests/test_content_class_personal_door.py",
-      "line": 172,
+      "line": 173,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_prompt_receiver"
@@ -1493,7 +1493,7 @@
     },
     {
       "file": "tests/test_final_prompt_integrity.py",
-      "line": 374,
+      "line": 393,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_plan"
@@ -1752,42 +1752,42 @@
     },
     {
       "file": "tests/test_harness_run_cost.py",
-      "line": 547,
+      "line": 548,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_harness_run_cost.py",
-      "line": 557,
+      "line": 558,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_harness_run_cost.py",
-      "line": 571,
+      "line": 572,
       "mechanism": "direct-call",
       "module_target": "envelope_govern",
       "symbol": "_govern"
     },
     {
       "file": "tests/test_harness_run_cost.py",
-      "line": 671,
+      "line": 672,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_harness_run_cost.py",
-      "line": 733,
+      "line": 734,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_provider",
       "symbol": "_map_harness_spawn_result"
     },
     {
       "file": "tests/test_harness_run_cost.py",
-      "line": 747,
+      "line": 748,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
@@ -2627,14 +2627,14 @@
     },
     {
       "file": "tests/test_oi1869_headless_stream_per_run.py",
-      "line": 131,
+      "line": 123,
       "mechanism": "direct-call",
       "module_target": "envelope_govern_support",
       "symbol": "_archive_dispatch_events"
     },
     {
       "file": "tests/test_oi1869_headless_stream_per_run.py",
-      "line": 132,
+      "line": 124,
       "mechanism": "direct-call",
       "module_target": "envelope_govern_support",
       "symbol": "_clear_dispatch_events"
@@ -2809,21 +2809,21 @@
     },
     {
       "file": "tests/test_phantom_guard_report_only.py",
-      "line": 19,
+      "line": 20,
       "mechanism": "direct-call",
       "module_target": "envelope_govern",
       "symbol": "_govern"
     },
     {
       "file": "tests/test_phantom_guard_report_only.py",
-      "line": 20,
+      "line": 21,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_phantom_guard_report_only.py",
-      "line": 20,
+      "line": 21,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "_AdapterResult"
@@ -2837,28 +2837,28 @@
     },
     {
       "file": "tests/test_plan_gate_panel.py",
-      "line": 1334,
+      "line": 1313,
       "mechanism": "patch.object-attr",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter.run"
     },
     {
       "file": "tests/test_plan_gate_panel.py",
-      "line": 1335,
+      "line": 1314,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_plan_gate_panel.py",
-      "line": 1681,
+      "line": 1660,
       "mechanism": "patch.object-attr",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter.run"
     },
     {
       "file": "tests/test_plan_gate_panel.py",
-      "line": 1682,
+      "line": 1661,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
@@ -3081,6 +3081,55 @@
       "symbol": "_verification_from_report"
     },
     {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 21,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 21,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 109,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_append_pre_push_report"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 124,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_govern"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 128,
+      "mechanism": "patch-string",
+      "module_target": "envelope_govern",
+      "symbol": "_archive_dispatch_events"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 129,
+      "mechanism": "patch-string",
+      "module_target": "envelope_govern",
+      "symbol": "_clear_dispatch_events"
+    },
+    {
+      "file": "tests/test_refire_report_collection.py",
+      "line": 131,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_work_then_govern"
+    },
+    {
       "file": "tests/test_report_declared_status.py",
       "line": 23,
       "mechanism": "direct-call",
@@ -3292,28 +3341,28 @@
     },
     {
       "file": "tests/test_sonnet_5_5_registry_and_model_resolved.py",
-      "line": 35,
+      "line": 34,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_sonnet_5_5_registry_and_model_resolved.py",
-      "line": 36,
+      "line": 35,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_sonnet_5_5_registry_and_model_resolved.py",
-      "line": 37,
+      "line": 36,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_headless_plan"
     },
     {
       "file": "tests/test_sonnet_5_5_registry_and_model_resolved.py",
-      "line": 42,
+      "line": 41,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
@@ -3453,8 +3502,11 @@
     "dispatch_envelope::_only_untracked",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
+    "dispatch_envelope::_prompt_receiver",
     "dispatch_envelope::_publication_state",
+    "dispatch_envelope::_raw_paths",
     "dispatch_envelope::_receipts_file_for",
+    "dispatch_envelope::_refuse_content",
     "dispatch_envelope::_resolve_base_sha",
     "dispatch_envelope::_spawn_marker",
     "dispatch_envelope::_stamp_headless_start",

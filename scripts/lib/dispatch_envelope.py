@@ -134,21 +134,25 @@ def _raw_paths(plan) -> tuple:
     return tuple(dispatch_paths_raw(plan.dispatch_paths))
 
 
-def _collect_lane_report(dispatch_id, wt_path, data_dir) -> None:
+def _collect_lane_report(dispatch_id, wt_path, data_dir, attempt_started_at=None) -> None:
     if data_dir is None:
         return
     from lane_publication import collect_report  # noqa: PLC0415
     try:
-        collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir))
+        collect_report(dispatch_id=dispatch_id, wt_path=wt_path, data_dir=Path(data_dir),
+                       attempt_started_at=attempt_started_at)
     except Exception as exc:  # vnx-silent-except: logged; collection never blocks publication or governance
         logger.warning("envelope: report collection errored dispatch=%s: %s", dispatch_id, exc)
 
 
-def _append_pre_push_report(data_dir, dispatch_id, published) -> None:
+def _append_pre_push_report(data_dir, dispatch_id, published, attempt_started_at=None) -> None:
     """Show the pre-push state in the collected report (the red lines too), under its own heading."""
     path = Path(data_dir or "") / "unified_reports" / f"{dispatch_id}.md"
     if data_dir is None or not published.pre_push or not path.exists():
         return  # never create the report: a stub would stand in for the governed one
+    from governance_emit import report_predates_attempt  # noqa: PLC0415
+    if attempt_started_at is not None and report_predates_attempt(path, attempt_started_at):
+        return  # an earlier attempt's report: a write would make it look like this one's
     from atomic_io import atomic_write_text  # noqa: PLC0415
     body = "\n".join(published.pre_push_lines)
     section = f"\n\n## Pre-push check (lane)\n\npre_push: {published.pre_push}\n" + (f"\n```\n{body}\n```\n" if body else "")
@@ -159,7 +163,7 @@ def _append_pre_push_report(data_dir, dispatch_id, published) -> None:
 
 
 def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result, data_dir=None, *,
-                  remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None):
+                  remote_url=None, skip_pr=False, receipts_file=None, provider=None, terminal=None, attempt_started_at=None):
     """ADR-100 decision 3 (S3): the lane pushes the pinned commit through trusted git
     and opens the PR; enforce_pr_exists then finds both in place (a worker that already
     pushed the same sha is not an error). Returns (result, state); state is None when the
@@ -167,7 +171,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
     enforce_pr_exists never runs its own, untrusted push. Only states that hold commits
     are published. Before that, whatever the worker left as ``.vnx/report/<id>.md`` and
     ``<id>.junit.xml`` is collected into the store's unified_reports (S3b), in every state."""
-    _collect_lane_report(dispatch_id, wt_path, data_dir)  # a no-op when _work_then_govern already collected it
+    _collect_lane_report(dispatch_id, wt_path, data_dir, attempt_started_at)  # a no-op when _work_then_govern already collected it
     if state not in ("committed", "pushed"):
         return _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
                                          provider, terminal, ref), state
@@ -178,7 +182,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
         remote_url=remote_url, skip_pr=skip_pr,
     )
-    _append_pre_push_report(data_dir, dispatch_id, published)
+    _append_pre_push_report(data_dir, dispatch_id, published, attempt_started_at)
     if not published.ok:
         logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
                        dispatch_id, published.reason, published.detail)
@@ -270,7 +274,7 @@ def _enforce_push_pr(
     skip_pr: bool = False,
     work_ref: "Optional[str]" = None,
     provider: "Optional[str]" = None,
-    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None, remote_url: "Optional[str]" = None,
+    terminal: "Optional[str]" = None, data_dir: "Optional[Path]" = None, remote_url: "Optional[str]" = None, attempt_started_at=None,
 ) -> "_AdapterResult":
     """Enforce the rij-7 push+PR obligation on an envelope-lane worktree.
 
@@ -361,7 +365,7 @@ def _enforce_push_pr(
         state = _publication_state(wt_path, effective_branch, dispatch_id, base_sha)
         result, state = _lane_publish(
             state, dispatch_id, wt_path, repo_root, work_ref or effective_branch, base_sha, result, data_dir,
-            remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal)
+            remote_url=remote_url, skip_pr=skip_pr, receipts_file=receipts_file, provider=provider, terminal=terminal, attempt_started_at=attempt_started_at)
         if state is None:
             return result
         from pr_enforcement import enforce_pr_exists  # noqa: PLC0415
@@ -1290,7 +1294,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         result = run_worker()
         _prior_result = result
         end = datetime.now(timezone.utc)
-        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir)
+        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
         try:
             _phantom_diff = _resolve_phantom_diff(
                 plan.dispatch_id,
@@ -1319,7 +1323,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 provider=enriched_spec.provider,
                 terminal=enriched_spec.terminal_id,
                 data_dir=enriched_spec.data_dir,
-                remote_url=remote_url,
+                remote_url=remote_url, attempt_started_at=start,
             )
     except Exception as _work_exc:  # noqa: BLE001 — never let a close-out error skip GOVERN
         logger.exception(
@@ -1331,7 +1335,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         # success completion_text + tokens is still the worker's truth), but
         # mark the dispatch a failure so the governed receipt never reads as a
         # clean pass. If the worker never returned a result at all, build one.
-        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir)
+        _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
         result = _AdapterResult(
             returncode=_prior_result.returncode if _prior_result is not None else 1,
             completion_text=_prior_result.completion_text if _prior_result is not None else "",

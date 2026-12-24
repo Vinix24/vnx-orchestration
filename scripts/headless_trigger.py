@@ -36,6 +36,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 from completion_reading import completion_status  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
+from governance_emit import is_attempt_sidecar  # noqa: E402
 from ledger_dispatch_ends import EndWakeFilter  # noqa: E402
 
 _LOG = logging.getLogger("headless_trigger")
@@ -526,7 +527,7 @@ class ReportWatcher(FileSystemEventHandler):
         # Scan ALL unprocessed .md files (idempotency watermark — T3 requirement)
         new_files = [
             str(p) for p in self.watch_dir.rglob("*.md")
-            if str(p) not in self.trigger_state.processed_files
+            if str(p) not in self.trigger_state.processed_files and not is_attempt_sidecar(p)
         ]
         if not new_files:
             return

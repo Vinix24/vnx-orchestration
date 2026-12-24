@@ -746,13 +746,24 @@ def _read_regular(wt_path: Path, parts: "tuple[str, ...]") -> "tuple[Optional[by
             os.close(fd)
 
 
+def _set_aside_earlier_attempt(dest_dir: Path, dispatch_id: str, suffix: str, attempt_started_at) -> None:
+    """Move a store file older than this attempt aside; a failed move leaves it in place (and warns)."""
+    if attempt_started_at is None:
+        return
+    from governance_emit import report_predates_attempt, rotate_stale_report  # noqa: PLC0415
+    dest = dest_dir / f"{dispatch_id}{suffix}"
+    if report_predates_attempt(dest, attempt_started_at):
+        rotate_stale_report(dest, dest_dir, dispatch_id, suffix)
+
+
 def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts: "tuple[str, ...]" = REPORT_SUBDIR,
-                   suffixes: "tuple[str, ...]" = REPORT_SUFFIXES) -> "list[str]":
+                   suffixes: "tuple[str, ...]" = REPORT_SUFFIXES, attempt_started_at=None) -> "list[str]":
     """Copy the worker's ``.vnx/report/<id>.md`` and ``<id>.junit.xml`` into ``unified_reports/``.
 
     Only those two names, built from the lane's own *dispatch_id*. An existing file at the
     destination is never replaced (a report the worker wrote straight to the store stays
-    as it is). A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
+    as it is), except that one older than *attempt_started_at* first moves to
+    ``<id>.attempt-<n>``, when this attempt has a file to put in its place. A panel seat passes its scratch dir as *wt_path* with ``src_parts=()`` and ``suffixes=(".md",)``.
     Returns the names copied. Refusals and skips are logged, never raised.
     """
     if not _ID_RE.match(dispatch_id or "") or ".." in dispatch_id:
@@ -775,6 +786,7 @@ def collect_report(*, dispatch_id: str, wt_path: Path, data_dir: Path, src_parts
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
+                _set_aside_earlier_attempt(dest_dir, dispatch_id, suffix, attempt_started_at)  # after the new one is safe
                 os.link(tmp, dest_dir / name)  # fails when the name exists: never overwrites
                 copied.append(name)
             except FileExistsError:

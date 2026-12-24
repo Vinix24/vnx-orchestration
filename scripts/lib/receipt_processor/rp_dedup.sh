@@ -98,6 +98,8 @@ should_process_report() {
     local report_file="$1"
     local report_name
     report_name=$(basename "$report_file")
+    # <id>.attempt-<n>.md is a rotated report of an earlier attempt, never a new one.
+    [[ "$report_name" =~ \.attempt-[1-9][0-9]*\.md$ ]] && return 1
 
     # PERMANENT FIX: Use file modification time, NOT filename timestamp
     # This prevents reports with old dispatch timestamps from being rejected
