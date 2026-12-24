@@ -88,6 +88,40 @@ def test_refused_listen_and_a_directory_without_a_role(box):
     assert (listeners(box)[-1]["session"], listeners(box)[-1]["run_id"]) == (SID, None)
 
 
+TOLD = f"[vnx msg] This session holds the role {ROLE}."
+
+
+def started(box, payload=None, **extra):
+    done = run(box, "start", payload, **extra)
+    assert done.returncode == 0 and done.stderr == ""
+    return json.loads(done.stdout)["hookSpecificOutput"]  # fails on a second object
+
+
+@pytest.mark.parametrize("again", [{"session_id": "after-clear", "source": "clear"}, {"source": "compact"}],
+                         ids=["clear", "compact"])
+def test_the_text_and_the_watch_come_at_every_start(box, again):
+    first = started(box)
+    assert first["watchPaths"] == [str(bell.bell_path(messages_dir(box), ROLE))]
+    assert first["additionalContext"].startswith(TOLD) and "vnx msg send --to <role>" in first["additionalContext"]
+    assert started(box, again) == first
+
+
+def test_a_text_that_cannot_be_built_leaves_the_bell(box):
+    (copy(box) / "scripts/lib/agent_message_hint.py").write_text("raise RuntimeError('/secret/path')\n")
+    (box / "bin").mkdir()
+    (box / "bin" / "vnx").write_text(f'exec bash "{ROOT}/bin/vnx" "$@"\n')  # the copy has no ``vnx`` of its own
+    said = started(box, root=box)
+    assert said["watchPaths"] == [str(bell.bell_path(messages_dir(box), ROLE))]
+    assert said["additionalContext"] == bell.HINT_UNREADABLE and "\n" not in bell.HINT_UNREADABLE
+
+
+@pytest.mark.parametrize("where, extra", [("", {}), ("project", {"VNX_MSG_ENABLED": "0"}),
+                                          ("project", {"VNX_DISPATCH_ID": "d1"})], ids=["no-role", "off", "dispatch"])
+def test_no_output_at_all_at_either_level(home, where, extra):
+    assert result(run(home, "start", {"cwd": str(home / where)}, **extra)) == (0, "", "")
+    silent(home, where or "client", **extra)
+
+
 def break_ledger(box):
     path = messages_dir(box) / "messages.ndjson"
     path.unlink()
@@ -158,7 +192,8 @@ def test_shell_reports_when_python_or_lib_is_missing(box, tmp_path):
 
 def test_doorbell_off_stops_only_the_bell(box):
     off = {"VNX_MSG_DOORBELL": "0"}
-    assert result(run(box, "start", **off)) == (0, "", "")
+    said = started(box, **off)
+    assert "watchPaths" not in said and said["additionalContext"].startswith(TOLD)
     assert ledger(box)[-1]["action"] == "registered"
     mine = {"file_path": str(bell.bell_path(messages_dir(box), ROLE))}
     assert result(run(box, "changed", mine, **off)) == (0, "", "")
