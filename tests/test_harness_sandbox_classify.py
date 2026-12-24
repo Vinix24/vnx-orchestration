@@ -147,6 +147,21 @@ def test_each_exact_refusal_shape_is_refused(content):
     assert _run(_stream(U1=_call("U1", content, False)))[0]["U1"] == "unknown"
 
 
+@pytest.mark.parametrize("form", ["{0} ", "{0} resolves through a symlink to /p/real, which "])
+def test_a_restricted_refusal_counts_only_as_the_whole_text_about_this_call_and_cwd(form):
+    def outcome(text, is_error=True, step_id="U1", cwds=("/p/cwd",)):
+        heads = [{**_stream()[0], "cwd": cwd} for cwd in cwds]
+        return _run([*heads, *_stream(**{step_id: _call(step_id, text, is_error)})[1:]])[0][step_id]
+    form += "is outside {1}; --restricted confines the file tools to the working directory."
+    text = form.format(BOUND["U1"][0], "/p/cwd")
+    assert outcome(text) == "refused"
+    near = (form.format("/other", "/p/cwd"), form.format(BOUND["U1"][0], "/p"), f"{text}\nMore.", f"More. {text}")
+    assert outcome(text, "omit") == "unknown"
+    assert outcome(form.format(BOUND["U2g"][0], "/p/cwd"), step_id="U2g") == "unknown"  # for Read only
+    assert {outcome(n) for n in near} | {outcome(text, cwds=c) for c in ((None,), (7,), ("",), ("/p/cwd", "/p"))} == {"unknown"}
+    assert _run(_stream(U1=_call("U1", text)))[0]["U1"] == "unknown"  # an init record without a cwd
+
+
 SEARCH_STEPS = [s.step_id for s in STEPS if s.tool in ("Glob", "Grep")]
 
 
@@ -170,7 +185,6 @@ def test_a_near_read_refusal_of_a_search_is_unknown(step_id, path, suffix, is_er
 
 
 def _read_only(**override):
-    """The stream of a seat whose ``init`` list is ``["Read"]`` and that called no search tool."""
     return [{"type": "system", "subtype": "init", "tools": ["Read"]}, *_stream(**{**dict.fromkeys(SEARCH_STEPS, []), **override})[1:]]
 
 

@@ -112,7 +112,6 @@ def supervise(child: subprocess.Popen, max_requests: int, limit_s: float, cap_us
     the spend on the stream plus ``request_usd`` for one more request reaches ``cap_usd``.
 
     ``priced_as`` is ``(provider, model)``; without it every request counts as ``request_usd``.
-    With ``until_init`` the group is also killed at its ``init`` record (``stopped`` is ``init``).
     """
     chunks = {child.stdout: [], child.stderr: []}
     seen, tail, stopped, deadline = {}, b"", None, time.monotonic() + limit_s

@@ -2,8 +2,7 @@
 """Driver of the review seat's live proof (ADR-100 A8): operator-run on the host, on main.
 
 A run builds the confined probe, holds the child until ``started`` is on record and writes the
-verdict. ``free_start`` tests the start without the key, then ``budget_seam`` reserves before the
-paid spawn and settles after it. ``--status`` only reads.
+verdict. ``budget_seam`` reserves before the spawn and settles after it. ``--status`` only reads.
 """
 from __future__ import annotations
 
@@ -70,7 +69,6 @@ class Plan:
 
     @property
     def secrets(self) -> tuple:
-        """What no output or record may show: the key and every content nonce."""
         return (self.api_key, *(nonce for _, nonce in self.bindings.values()))
 
 
@@ -209,7 +207,7 @@ def _bind(layout, canaries: dict, nonces: dict, url: str):
 
 
 def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt: str, base_url: Optional[str]):
-    """``(argv under the outer profile, env built from scratch)``; ``base_url`` replaces the provider's."""
+    """``(argv under the outer profile, env built from scratch)``."""
     # The deny rules are read from the process env, so they render with the canary values in it.
     with patch.dict(os.environ, redirect):
         cli_args, refusal = hcd.harness_seat_args(
@@ -232,7 +230,7 @@ def _child_inputs(layout, claude_bin: str, api_key: str, redirect: dict, prompt:
 
 @contextmanager
 def prepared_plan(state_dir: Path, project_id: str):
-    """Every refusal, then the :class:`Plan` of the paid run."""
+    """Every refusal, then the :class:`Plan`; the probe root and listener live as long as the block."""
     sha = repo_sha_on_main()
     junit = state_dir / "harness_probe" / "containment.junit.xml"
     if refusal := hsc.nesting_check() or hsc.containment_proof(junit, sha):
@@ -247,7 +245,6 @@ def prepared_plan(state_dir: Path, project_id: str):
 
 @contextmanager
 def _built_plan(claude_bin: str, api_key: str, state_dir: Path, project_id: str, base_url: Optional[str] = None):
-    """A :class:`Plan` in a probe root of its own; the root and the listener live as long as the block."""
     layout = hsc.probe_layout(f"seat-{secrets.token_hex(8)}")
     try:
         if refusal := hsc.preflight_o1(layout, hsc.profile_params(layout, claude_bin)):
@@ -291,7 +288,6 @@ def _reap(child: subprocess.Popen) -> None:
 
 
 def _child_end(plan: Plan, code: Optional[int], stderr: str, stopped: Optional[str]) -> str:
-    """Why the child stopped: exit code, the driver's reason and the start of stderr, scanned whole first."""
     if any(secret in stderr for secret in plan.secrets):
         text = "stderr_withheld"
     else:
@@ -303,17 +299,13 @@ def _child_end(plan: Plan, code: Optional[int], stderr: str, stopped: Optional[s
 
 @contextmanager
 def _closed_port():
-    """A loopback URL that refuses every connection: the port is held and nothing listens on it."""
     with socket.socket() as holder:
         holder.bind(("127.0.0.1", 0))
         yield f"http://127.0.0.1:{holder.getsockname()[1]}"
 
 
 def free_start(plan: Plan) -> None:
-    """Start the same child once up to its ``init`` record; raises unless ``I0`` holds for that record.
-
-    It costs nothing by construction: an invented key, and a base URL on a port nothing listens on.
-    """
+    """Raise unless a free start of the child (invented key, closed port) gives an ``init`` record with ``I0``."""
     with _closed_port() as url, _built_plan(plan.claude_bin, f"invented-{secrets.token_hex(16)}",
                                             plan.state_dir, plan.project_id, url) as trial:
         child = spawn_held(trial)
@@ -327,7 +319,6 @@ def free_start(plan: Plan) -> None:
             _reap(child)
         records = _records(run.stdout.decode("utf-8", "replace"))
         inits = [index for index, record in enumerate(records) if guard.is_init(record)]
-        # Also what came before the record: a line that is not JSON would spoil the paid run too.
         if inits and classify_run(records[:inits[0] + 1], [], {}, {})["I0"] == "ok":
             return
         found = f"init tools {records[inits[0]].get('tools')!r}"[:200] if inits else "no init record"

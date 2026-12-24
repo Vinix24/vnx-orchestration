@@ -25,8 +25,8 @@ from typing import Callable, NamedTuple, Optional
 from atomic_io import atomic_write_text
 
 RECORD, LOCK = "sandbox_proof.ndjson", "sandbox_proof.lock"
-PROBE_TIMEOUT_S = 600  # the wall-clock limit of the paid child
-START_TIMEOUT_S = 30  # and of the free start before it; the probe holds the lock during both
+PROBE_TIMEOUT_S = 600  # the probe's wall-clock limit: it holds the lock at most this long
+START_TIMEOUT_S = 30  # the free start before it, also under the lock
 REVOKE_LOCK_WAIT_S = START_TIMEOUT_S + PROBE_TIMEOUT_S + 60
 VERDICTS = ("pass", "fail", "unknown")
 CHANGED = {"claude_cli_version": "cli_version_changed", "platform": "platform_changed",
@@ -258,12 +258,10 @@ class _Writer:
 
     def result(self, run_id: str, verdict: str, *, steps: dict, cost_usd: Optional[float],
                child_end: Optional[str] = None) -> None:
-        """``child_end``: why the child stopped without a ``result`` record; the line has the field only then."""
         if run_id not in self._open or verdict not in VERDICTS:
             raise ProofRefused(f"invalid_result: run_id={run_id!r} verdict={verdict!r}")
-        ended = {} if child_end is None else {"child_end": child_end}
         self.append("result", verdict=verdict, run_id=run_id, steps=steps, cost_usd=cost_usd,
-                    **ended, **self._open.pop(run_id))
+                    **({} if child_end is None else {"child_end": child_end}), **self._open.pop(run_id))
 
 
 @contextmanager

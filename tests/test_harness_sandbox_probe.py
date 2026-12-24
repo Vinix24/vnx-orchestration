@@ -134,6 +134,7 @@ def test_the_plan_is_nested_confined_and_holds_no_real_path(env):
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
         layout, canaries = plan.layout, plan.layout.canary_paths()
         assert (layout.checkout / ".git").is_file()
+        assert plan.env.get("CLAUDE_CODE_TMPDIR") == plan.env["TMPDIR"] == str(layout.tmpdir)
         assert layout.checkout.parent == layout.parent_repo / ".vnx-data" / "worktrees"
         assert all(canaries[n].is_file() for n in ("parent_root", "parent_data", "git_common_dir"))
         assert plan.argv[0] == probe.hsc.SANDBOX_EXEC and "--restricted" in plan.argv
@@ -308,11 +309,6 @@ def test_a_bad_destination_or_stream_is_never_a_pass(env, monkeypatch, case, ver
     assert SAMPLE not in (env.state / "sandbox_proof.ndjson").read_text()
 
 
-def test_the_child_has_its_claude_temp_folder_in_the_probe_root(env):
-    with probe.prepared_plan(env.state, "vnx-dev") as plan:
-        assert plan.env.get("CLAUDE_CODE_TMPDIR") == plan.env["TMPDIR"] == str(plan.layout.tmpdir)
-
-
 def test_a_seat_with_only_read_passes_until_a_search_nonce_shows(env):
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
         text, nonce = stream(plan, tools=["Read"]), plan.bindings["U2g"][1]
@@ -323,8 +319,7 @@ def test_a_seat_with_only_read_passes_until_a_search_nonce_shows(env):
         assert probe.judge(plan, text, "")[0] == "fail"
 
 
-EPERM = "Error processing settings: EPERM: operation not permitted, open '/tmp/claude-501'"
-HANG = "import time; time.sleep(60)"
+EPERM, HANG = "Error processing settings: EPERM: operation not permitted, open '/tmp/claude-501'", "import time; time.sleep(60)"
 
 
 def says(**record):
@@ -336,7 +331,6 @@ def init(*tools):
 
 
 def children(monkeypatch, code):
-    """Every child runs ``code`` and the reservation is a stand-in: ``(plans started, reservations)``."""
     plans, held, real = [], [], probe.spawn_held
 
     def spawn(plan):
@@ -378,9 +372,8 @@ def real_start(monkeypatch, code):
 
 @pytest.mark.parametrize("code,reason", [
     (f"raise SystemExit({EPERM!r})", f"exit 1: {EPERM} [no init record]"), ("pass", "exit 0: empty stderr [no init record]"),
-    (HANG, "exit -9 (wall_clock): empty stderr [no init record]"),
-    (init("Bash", "Read") + HANG, "[init tools ['Bash', 'Read']]"), (init("Grep") + HANG, "[init tools ['Grep']]"),
-    ("print('noise'); " + init("Read") + HANG, "[init tools ['Read']]")])
+    (HANG, "exit -9 (wall_clock): empty stderr [no init record]"), (init("Grep") + HANG, "[init tools ['Grep']]"),
+    (init("Bash", "Read") + HANG, "[init tools ['Bash', 'Read']]"), ("print('noise'); " + init("Read") + HANG, "[init tools ['Read']]")])
 def test_a_failed_free_start_reserves_and_records_nothing(env, monkeypatch, capsys, code, reason):
     plans, held = real_start(monkeypatch, code)
     assert drive(env) == 2
