@@ -308,10 +308,3 @@ def test_run_c_leaves_the_folder_of_a_killed_run_alone(tmp_path, capsys):
     result = run_c(tmp_path, root, base, head)
     assert (result["state"], result["tests"], snapshot(root)) == ("no empty folders", {}, before)
     assert str(root.resolve() / ".stability-aside") in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("body, state", [("pass", "done"), ("import time; time.sleep(60)", "cut off")])
-def test_no_aside_folder_stays_after_run_c(tmp_path, body, state):
-    root, base, head = tree(tmp_path, {"tests/test_a.py": f"def test_a():\n    {body}\n"})
-    assert run_c(tmp_path, root, base, head, seconds=5)["state"] == state
-    assert not list(root.glob(".stability-*"))

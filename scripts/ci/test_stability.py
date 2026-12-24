@@ -214,17 +214,6 @@ def put_back(moved: dict, holder: Path | None) -> None:
         holder.rmdir()
 
 
-def claim(root: Path) -> Path:
-    """Make the folder that keeps the content. It is also the lock: one run C per checkout."""
-    holder = root / ASIDE
-    try:
-        holder.mkdir()
-    except FileExistsError:
-        raise FileExistsError(f"{holder} is there: another run C is working here, or one was killed. What it "
-                              f"holds belongs at {' and '.join(EMPTY_DIRS)} in {root}.") from None
-    return holder
-
-
 @contextlib.contextmanager
 def empty_folders(root: Path):
     """Yield a function that leaves EMPTY_DIRS there and empty, or raises OSError.
@@ -235,7 +224,13 @@ def empty_folders(root: Path):
 
     def clear() -> None:
         nonlocal holder
-        holder = holder or claim(root)
+        if holder is None:  # this mkdir is the lock: one run C per checkout
+            try:
+                (root / ASIDE).mkdir()
+            except FileExistsError:
+                raise FileExistsError(f"{root / ASIDE} is there: another run C is working here, or one was killed. "
+                                      f"What it holds belongs at {' and '.join(EMPTY_DIRS)} in {root}.") from None
+            holder = root / ASIDE
         for path in (root / name for name in EMPTY_DIRS):
             if path not in moved:
                 try:
