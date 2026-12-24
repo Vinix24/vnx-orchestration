@@ -826,3 +826,15 @@ def test_digest_counts_a_receipt_without_project_id_as_this_projects(tmp_path):
         open_items_manager_module=_NeverCalledOIM(), project_id="proj-a",
     )
     assert result["line_verdict_counts"]["accept"] == 1
+
+
+def test_digest_carries_the_overrides_section_in_text_and_json(tmp_path, capsys):
+    now = datetime.now(timezone.utc).isoformat()
+    _write_ledger(tmp_path, _r("d1", event_type="pr_merged", pr_number=7, timestamp=now, preflight_gates=[
+        {"gate": "ci", "verdict": "GO", "overridden": True, "message": "OVERRIDE: flaky"}]))
+    argv = ["digest", "--project-id", "vnx-dev", "--state-dir", str(tmp_path)]
+
+    assert rq.main(argv + ["--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["overrides"]["lines"][0]["target"] == "PR #7"
+    assert rq.main(argv) == 0
+    assert "ci PR #7: OVERRIDE: flaky" in capsys.readouterr().out
