@@ -310,7 +310,7 @@ def test_reap_reads_the_claim_registry_under_the_dispatchers_data_dir(tmp_path, 
 
     # The existing teardown event fires, unchanged, under the documented
     # parent terminal in the dispatcher's data dir.
-    stream = dispatcher_data / "events" / f"{plan_gate_panel._PARENT_REAP_TERMINAL_ID}.ndjson"
+    stream = dispatcher_data / "events" / plan_gate_panel._PARENT_REAP_TERMINAL_ID / f"{dispatch_id}.ndjson"
     events = [json.loads(line) for line in stream.read_text().splitlines()]
     assert [e["type"] for e in events] == ["provider_teardown_worktree"]
     assert events[0]["dispatch_id"] == dispatch_id

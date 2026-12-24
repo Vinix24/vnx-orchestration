@@ -157,7 +157,7 @@ def test_backfill_uses_archive_summary(qi, tmp_path, monkeypatch):
     summary = rb.ArchiveSummary(committed=True, test_count=9, lines_changed=42,
                                 unique_files=5)
     monkeypatch.setattr(rb, "_build_archive_index",
-                        lambda: {"arch": tmp_path / "x.ndjson"})
+                        lambda: {"arch": [tmp_path / "x.ndjson"]})
     seen = []
 
     def fake_parse(path):

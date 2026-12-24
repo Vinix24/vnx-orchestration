@@ -252,8 +252,8 @@ class TestAnArchiveTheRunAlreadyHas:
 
 
 class TestTheOldSharedFile:
-    def test_a_run_never_truncates_it(self):
-        """``events/ephemeral.ndjson`` from before the change keeps its bytes: no run reaches it."""
+    def test_a_run_divides_it_and_loses_nothing(self):
+        """``events/ephemeral.ndjson`` from before the change moves into the archive of its dispatch."""
         before = _write_old_shared_stream()
         first, second = _HeadlessRun(FIRST), _HeadlessRun(SECOND)
         first.start()
@@ -263,8 +263,8 @@ class TestTheOldSharedFile:
         second.teardown()
         first.teardown()
 
-        assert (_events_dir() / f"{TERMINAL}.ndjson").read_bytes() == before
-        assert _archive_events(OLD) == []
+        assert (_events_dir() / f"{TERMINAL}.ndjson").read_bytes() == b""
+        assert _archive_events(OLD) == [json.loads(line) for line in before.splitlines()]
         assert {e["dispatch_id"] for e in _archive_events(FIRST)} == {FIRST}
 
 
@@ -444,29 +444,26 @@ class TestTheLaneTargetIsThePerRunTerminal:
             _make_vspec(provider=Provider.CLAUDE, target_slot="T1", tmp_path=tmp_path), _healthy_snapshot(),
         )
         assert plan.target_id == event_store.HEADLESS_LANE_TERMINAL == TERMINAL
-        assert plan.target_id in event_store.PER_RUN_TERMINALS
         assert dispatch_plan.HEADLESS_LANE_TERMINAL is event_store.HEADLESS_LANE_TERMINAL
 
-    def test_a_terminal_pinned_stream_is_not_per_run(self):
-        assert "T1" not in event_store.PER_RUN_TERMINALS
-        assert EventStore().live_path("T1", FIRST) == _events_dir() / "T1.ndjson"
+    def test_a_pinned_terminal_has_a_stream_per_run_too(self):
+        assert EventStore().live_path("T1", FIRST) == _events_dir() / "T1" / f"{FIRST}.ndjson"
         assert EventStore().live_path(TERMINAL, FIRST) == _events_dir() / TERMINAL / f"{FIRST}.ndjson"
 
 
 # ---------------------------------------------------------------------------
-# A terminal-pinned stream keeps its behaviour through the headless teardown
+# A pinned terminal through the headless teardown (ADR-119 decision 8)
 # ---------------------------------------------------------------------------
 
 
 class TestTerminalPinnedStream:
-    def test_the_envelope_teardown_on_t1_copies_and_truncates_the_one_file(self):
+    def test_the_envelope_teardown_on_t1_moves_the_stream_of_the_run(self):
         run = _HeadlessRun("20261017-t1-build", terminal="T1")
         run.start()
         run.answer("work")
         events_path, clear_ok = run.teardown()
 
-        live = _events_dir() / "T1.ndjson"
-        assert clear_ok is True and live.exists() and live.stat().st_size == 0
+        assert clear_ok is True and not (_events_dir() / "T1.ndjson").exists()
         assert Path(events_path) == _events_dir() / "archive" / "T1" / "20261017-t1-build.ndjson"
         assert [e["type"] for e in _archive_events("20261017-t1-build", "T1")] == SECOND_TYPES
-        assert not (_events_dir() / "T1").exists()
+        assert list((_events_dir() / "T1").iterdir()) == []

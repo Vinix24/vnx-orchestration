@@ -106,7 +106,8 @@ def test_archive_route_retry_after_interrupted_move_adds_nothing(
 
 def test_a_line_repeated_inside_one_content_is_kept_twice(store):
     line = json.dumps({"type": "text", "dispatch_id": DISPATCH, "data": {"text": "same"}})
-    live = store._terminal_path("T1")
+    live = store.live_path("T1", DISPATCH)
+    live.parent.mkdir(parents=True, exist_ok=True)
     live.write_text(f"{line}\n{line}\n")
 
     store.archive_completed_stream("T1", DISPATCH)
@@ -121,7 +122,8 @@ def test_only_the_new_lines_are_added_to_an_existing_archive(store):
     archive = store.archive_dir("T1") / f"{DISPATCH}.ndjson"
     archive.parent.mkdir(parents=True)
     archive.write_text(first)  # no final newline: the tail is not glued to it
-    live = store._terminal_path("T1")
+    live = store.live_path("T1", DISPATCH)
+    live.parent.mkdir(parents=True, exist_ok=True)
     live.write_text(f"{first}\n{second}\n")
 
     store.archive_completed_stream("T1", DISPATCH)
@@ -135,10 +137,12 @@ def test_nothing_new_leaves_the_archive_untouched(store):
     archive.parent.mkdir(parents=True)
     archive.write_text(f"{line}\n")
     before = archive.stat()
-    store._terminal_path("T1").write_text(f"{line}\n")
+    live = store.live_path("T1", DISPATCH)
+    live.parent.mkdir()
+    live.write_text(f"{line}\n")
 
     store.archive_completed_stream("T1", DISPATCH)
 
     after = archive.stat()
     assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
-    assert store._terminal_path("T1").read_text() == ""
+    assert not live.exists()

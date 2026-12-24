@@ -23,9 +23,11 @@ import logging
 import re
 import subprocess
 import sys as _sys
+import zlib
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Iterator, List, Optional, Sequence, Tuple, Union
 
 # Import PR-0 contract schemas
 _LIB = str(Path(__file__).resolve().parent)
@@ -40,6 +42,9 @@ from auto_report_contract import (  # noqa: E402  # sys.path adjusted above
 )
 
 logger = logging.getLogger(__name__)
+
+# An event file, or the lines ``dispatch_events`` read from the event store.
+EventSource = Union[Path, Sequence[str]]
 
 
 # ─── Git Extraction ──────────────────────────────────────────────────────────
@@ -267,13 +272,32 @@ def _extract_count(segment: str, pattern: re.Pattern) -> int:
 
 # ─── Event Stream Aggregation ────────────────────────────────────────────────
 
+def dispatch_events(events_dir: Path, terminal: str, dispatch_id: str) -> List[str]:
+    """The stored lines of a dispatch, archived and live; an unreadable stream is logged and gives none."""
+    from event_store import EventStore
+    try:
+        return EventStore(events_dir=events_dir).run_lines(terminal, dispatch_id)
+    except (OSError, EOFError, zlib.error) as exc:
+        logger.warning("dispatch_events: cannot read the events of %s: %s", dispatch_id, exc)
+        return []
+
+
+def _event_lines(events: EventSource) -> Iterator[str]:
+    """The lines of a file, or the lines themselves; a missing file raises ``OSError``."""
+    if isinstance(events, (str, Path)):
+        with open(events, "r", encoding="utf-8") as f:
+            yield from f
+    else:
+        yield from events
+
+
 def aggregate_event_metrics(
-    events_path: Path,
+    events_path: EventSource,
     dispatch_id: str = "",
 ) -> EventMetrics:
     """Aggregate metrics from a terminal's NDJSON event file.
 
-    Reads .vnx-data/events/T{N}.ndjson (or an archived copy). Counts
+    Reads an event file, or the lines ``dispatch_events`` gave. Counts
     tool_use, text, thinking, and error events. Computes session duration
     from first-to-last timestamp. Extracts model from the init event.
 
@@ -286,7 +310,7 @@ def aggregate_event_metrics(
     Returns:
         EventMetrics with aggregated counts and timing. Empty on any failure.
     """
-    if not events_path or not Path(events_path).exists():
+    if not events_path:
         return EventMetrics()
 
     tool_use_count = 0
@@ -298,7 +322,7 @@ def aggregate_event_metrics(
     model_used = ""
 
     try:
-        with open(events_path, "r", encoding="utf-8") as f:
+        with closing(_event_lines(events_path)) as f:
             for raw_line in f:
                 raw_line = raw_line.strip()
                 if not raw_line:
@@ -351,7 +375,7 @@ def aggregate_event_metrics(
 
 
 def extract_pytest_from_events(
-    events_path: Path,
+    events_path: EventSource,
     dispatch_id: str = "",
 ) -> Optional[TestResults]:
     """Scan tool_result events in the NDJSON file for pytest output.
@@ -367,13 +391,13 @@ def extract_pytest_from_events(
     Returns:
         TestResults from the last pytest invocation found, or None.
     """
-    if not events_path or not Path(events_path).exists():
+    if not events_path:
         return None
 
     last_result: Optional[TestResults] = None
 
     try:
-        with open(events_path, "r", encoding="utf-8") as f:
+        with closing(_event_lines(events_path)) as f:
             for raw_line in f:
                 raw_line = raw_line.strip()
                 if not raw_line:
@@ -440,7 +464,7 @@ def _compute_duration_seconds(first_ts: Optional[str], last_ts: Optional[str]) -
 
 # ─── Exit Summary Extraction ─────────────────────────────────────────────────
 
-def extract_exit_summary(events_path: Optional[Path], dispatch_id: str = "") -> str:
+def extract_exit_summary(events_path: Optional[EventSource], dispatch_id: str = "") -> str:
     """Extract the last text block from the event stream as exit summary.
 
     Workers emit a final text block summarising their work. This function
@@ -448,13 +472,13 @@ def extract_exit_summary(events_path: Optional[Path], dispatch_id: str = "") -> 
 
     Returns empty string when no text events are found.
     """
-    if not events_path or not Path(events_path).exists():
+    if not events_path:
         return ""
 
     last_text = ""
 
     try:
-        with open(events_path, "r", encoding="utf-8") as f:
+        with closing(_event_lines(events_path)) as f:
             for raw_line in f:
                 raw_line = raw_line.strip()
                 if not raw_line:
@@ -488,7 +512,7 @@ def run_extraction(
     track: str,
     gate: str,
     repo_path: Optional[Path] = None,
-    events_path: Optional[Path] = None,
+    events_path: Optional[EventSource] = None,
     exit_summary: str = "",
 ) -> ExtractionResult:
     """Compose all extractors into a single ExtractionResult.
@@ -514,7 +538,7 @@ def run_extraction(
         import os
         vnx_data = os.environ.get("VNX_DATA_DIR")
         if vnx_data:
-            events_path = Path(vnx_data) / "events" / f"{terminal}.ndjson"
+            events_path = dispatch_events(Path(vnx_data) / "events", terminal, dispatch_id)
 
     git_provenance = extract_git_provenance(repo_path)
 

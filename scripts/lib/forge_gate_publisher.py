@@ -175,10 +175,7 @@ REVIEW_RECOVERY_COMMAND_TEMPLATE = (
 _GH_TIMEOUT_SECONDS = 15
 
 #: The event stream a publication attempt leaves its NDJSON line in (ADR-005).
-#: Its OWN lane, never ``T{n}``: ``.vnx-data/events/T{n}.ndjson`` is a
-#: per-dispatch ring buffer, and appending a publication to it under the
-#: record's ``dispatch_id`` would trip ``EventStore``'s dispatch-boundary
-#: rotation and archive a running terminal's stream out from under it.
+#: Its OWN lane, never ``T{n}``: a publication is no event of the run it is about.
 FORGE_EVENT_LANE = "forge"
 
 
@@ -974,10 +971,8 @@ def _emit_publication_event(
     caller wants.
 
     ``dispatch_id`` is deliberately left empty on the envelope and carried in
-    ``data`` instead. The envelope field is what drives ``EventStore``'s
-    per-dispatch ring-buffer rotation; stamping it here would make every
-    publication from a new dispatch archive and truncate the lane, so the
-    producing dispatch is recorded as data rather than as a rotation key.
+    ``data`` instead. The envelope field is what gives an event a stream
+    of its own in ``EventStore``; a publication belongs in the lane's one stream.
     """
     try:
         from event_store import EventStore  # noqa: PLC0415

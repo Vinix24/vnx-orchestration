@@ -384,7 +384,7 @@ class TestEventStoreSafetyNet:
 
     def test_safety_net_archives_and_clears(self, monkeypatch, tmp_path):
         store = self._store_with_live_events(monkeypatch, tmp_path)
-        live = tmp_path / "events" / "T9.ndjson"
+        live = tmp_path / "events" / "T9" / "d-net-1.ndjson"
         assert live.stat().st_size > 0
 
         args = MagicMock()
@@ -392,7 +392,7 @@ class TestEventStoreSafetyNet:
         args.dispatch_id = "d-net-1"
         provider_dispatch._event_store_safety_net(store, args)
 
-        assert live.stat().st_size == 0, "live stream must be truncated"
+        assert not live.exists(), "the live stream must be gone"
         archived = tmp_path / "events" / "archive" / "T9" / "d-net-1.ndjson"
         assert archived.exists(), "events must be archived before truncation"
 
@@ -400,13 +400,13 @@ class TestEventStoreSafetyNet:
         store = self._store_with_live_events(monkeypatch, tmp_path)
         args = MagicMock()
         args.terminal_id = "T9"
-        args.dispatch_id = "d-net-2"
+        args.dispatch_id = "d-net-1"
         # Simulate _emit_governance's authoritative archive+clear:
-        store.clear("T9", archive_dispatch_id="d-net-2")
-        first = (tmp_path / "events" / "archive" / "T9" / "d-net-2.ndjson").read_text()
+        store.clear("T9", archive_dispatch_id="d-net-1")
+        first = (tmp_path / "events" / "archive" / "T9" / "d-net-1.ndjson").read_text()
         # Finally-path safety net runs afterwards — must not re-archive or fail.
         provider_dispatch._event_store_safety_net(store, args)
-        second = (tmp_path / "events" / "archive" / "T9" / "d-net-2.ndjson").read_text()
+        second = (tmp_path / "events" / "archive" / "T9" / "d-net-1.ndjson").read_text()
         assert first == second, "second clear must not overwrite the archive"
 
     def test_safety_net_never_raises(self, monkeypatch):

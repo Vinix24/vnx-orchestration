@@ -95,7 +95,7 @@ def test_backfill_archive_index_and_parse_read_gz(tmp_path, monkeypatch):
     index = rb._build_archive_index()
 
     assert set(index) == {"x"}
-    assert rb._parse_archive(index["x"]).committed is True
+    assert rb._parse_archive(*index["x"]).committed is True
 
 
 def test_backfill_archive_index_prefers_plain(tmp_path, monkeypatch):
@@ -105,7 +105,7 @@ def test_backfill_archive_index_prefers_plain(tmp_path, monkeypatch):
     _write_gz(tmp_path / "T1" / "x.ndjson.gz", _events("gz"))
     monkeypatch.setattr(rb, "ARCHIVE_DIR", tmp_path)
 
-    assert rb._build_archive_index()["x"].name == "x.ndjson"
+    assert [p.name for p in rb._build_archive_index()["x"]] == ["x.ndjson"]
 
 
 # --------------------------------------------------------------------------

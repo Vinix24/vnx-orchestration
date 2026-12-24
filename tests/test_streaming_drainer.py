@@ -144,7 +144,7 @@ class TestNormalStream:
         adapter = _EchoNormalizer()
         list(adapter.drain_stream(proc, "T1", "d-001", event_store=es))
 
-        assert es.event_count("T1") == 5
+        assert es.event_count("T1", "d-001") == 5
 
     def test_event_store_uses_explicit_dispatch_id(self, tmp_path):
         from event_store import EventStore
@@ -155,7 +155,7 @@ class TestNormalStream:
         adapter = _EchoNormalizer()
         list(adapter.drain_stream(proc, "T1", "override-dispatch", event_store=es))
 
-        stored = list(es.tail("T1"))
+        stored = list(es.tail_lane("T1"))
         assert stored[0]["dispatch_id"] == "override-dispatch"
 
 

@@ -157,8 +157,7 @@ REASON_TOO_YOUNG = "too_young"
 REASON_AGE_UNMEASURABLE = "age_unmeasurable"
 REASON_SALVAGE_FAILED = "salvage_failed"
 REASON_SALVAGE_UNVERIFIED = "salvage_unverified"
-# An empty envelope dispatch id keeps the store's boundary guard from archiving
-# a live T0 stream; the removed dispatch is named inside ``data`` instead.
+# An empty envelope dispatch id keeps the event in T0's shared stream; the removed dispatch is named inside ``data`` instead.
 TEARDOWN_EVENT_TERMINAL = "T0"
 
 

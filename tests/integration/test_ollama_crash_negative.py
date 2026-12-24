@@ -188,7 +188,7 @@ class TestErrorEventsWrittenToStore:
                 event_store=es,
             ))
 
-        stored = list(es.tail("T1"))
+        stored = list(es.tail_lane("T1"))
         assert len(stored) == 1
         assert stored[0]["type"] == "error"
         assert stored[0]["dispatch_id"] == "neg-store-001"
@@ -207,7 +207,7 @@ class TestErrorEventsWrittenToStore:
                 event_store=es,
             ))
 
-        stored = list(es.tail("T1"))
+        stored = list(es.tail_lane("T1"))
         error_events = [e for e in stored if e["type"] == "error"]
         assert len(error_events) == 1
 

@@ -53,16 +53,6 @@ def _write_live(store: EventStore, terminal: str, lines: list, run_id=None) -> P
     return path
 
 
-def test_copy_to_archive_extends_gz(store):
-    old = [_line(DISPATCH, 0)]
-    _gz_only(store, "T1", DISPATCH, old)
-    new = [_line(DISPATCH, 0), _line(DISPATCH, 1)]
-    live = _write_live(store, "T1", new)
-    dest = store._copy_to_archive(live, "T1", DISPATCH)
-    assert dest.name.endswith(".gz")
-    _assert_one_gz(store, "T1", DISPATCH, [old[0], new[1]])
-
-
 def test_archive_run_stream_extends_gz(store):
     old = [_line(DISPATCH, 0)]
     _gz_only(store, "plan-gate", DISPATCH, old)
@@ -71,18 +61,18 @@ def test_archive_run_stream_extends_gz(store):
     _assert_one_gz(store, "plan-gate", DISPATCH, [old[0], _line(DISPATCH, 1), _line(DISPATCH, 2)])
 
 
-def test_append_late_to_pinned_archive_extends_gz(store):
+def test_late_events_extend_gz(store):
     old = [_line(DISPATCH, 0)]
     _gz_only(store, "T1", DISPATCH, old)
-    _write_live(store, "T1", [_line(DISPATCH, 1)])
+    _write_live(store, "T1", [_line(DISPATCH, 1)], run_id=DISPATCH)
     store.archive_late_events("T1", DISPATCH)
     _assert_one_gz(store, "T1", DISPATCH, [old[0], _line(DISPATCH, 1)])
 
 
-def test_archive_completed_stream_pinned_branch_extends_gz(store):
+def test_archive_completed_stream_skips_what_the_gz_holds(store):
     old = [_line(DISPATCH, 0)]
     _gz_only(store, "T1", DISPATCH, old)
-    _write_live(store, "T1", [_line(DISPATCH, 0), _line(DISPATCH, 3)])
+    _write_live(store, "T1", [_line(DISPATCH, 0), _line(DISPATCH, 3)], run_id=DISPATCH)
     dest = store.archive_completed_stream("T1", DISPATCH)
     assert dest.name.endswith(".gz")
     _assert_one_gz(store, "T1", DISPATCH, [old[0], _line(DISPATCH, 3)])
@@ -96,25 +86,17 @@ def test_archive_completed_stream_run_branch_extends_gz(store):
     _assert_one_gz(store, "ephemeral", DISPATCH, [old[0], _line(DISPATCH, 4)])
 
 
-def test_dispatch_boundary_rotation_extends_gz(store):
-    prev = "d-prev"
-    _gz_only(store, "T1", prev, [_line(prev, 0)])
-    _write_live(store, "T1", [_line(prev, 1)])
-    store._rotate_at_dispatch_boundary("T1", "d-next")
-    _assert_one_gz(store, "T1", prev, [_line(prev, 0), _line(prev, 1)])
-
-
 def test_gz_without_final_newline_is_not_glued(store):
     directory = store.archive_dir("T1")
     directory.mkdir(parents=True)
     (directory / f"{DISPATCH}.ndjson.gz").write_bytes(gzip.compress(_line(DISPATCH, 0).encode()))
-    live = _write_live(store, "T1", [_line(DISPATCH, 1)])
-    store._copy_to_archive(live, "T1", DISPATCH)
+    _write_live(store, "T1", [_line(DISPATCH, 1)], run_id=DISPATCH)
+    store.archive("T1", DISPATCH)
     _assert_one_gz(store, "T1", DISPATCH, [_line(DISPATCH, 0), _line(DISPATCH, 1)])
 
 
 def test_writer_waits_for_archive_lock_taken_after_live_lock(store):
-    live = _write_live(store, "T1", [_line(DISPATCH, 1)])
+    live = _write_live(store, "T1", [_line(DISPATCH, 1)], run_id=DISPATCH)
     directory = store.archive_dir("T1")
     directory.mkdir(parents=True)
     holder = open(directory / ".archive.lock", "ab")
@@ -122,7 +104,7 @@ def test_writer_waits_for_archive_lock_taken_after_live_lock(store):
     done = threading.Event()
 
     def writer():
-        store._copy_to_archive(live, "T1", DISPATCH)
+        store.archive("T1", DISPATCH)
         done.set()
 
     thread = threading.Thread(target=writer)
@@ -183,7 +165,7 @@ def test_open_archive_text_missing_plain_and_gz_still_raises(tmp_path):
 
 
 def test_size_rotation_never_beside_a_gz_and_takes_the_lock(store):
-    store.append("T1", {"type": "t", "data": {}}, dispatch_id=DISPATCH)
+    store.append("T1", {"type": "t", "data": {}})
     store._rotation_threshold_bytes = 1
     store._rotate_on_size("T1")
     directory = store.archive_dir("T1")

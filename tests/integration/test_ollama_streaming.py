@@ -152,7 +152,7 @@ class TestEventStoreLiveWrites:
             dispatch_id="int-store-001",
             event_store=es,
         ))
-        count = es.event_count("T1")
+        count = es.event_count("T1", "int-store-001")
         assert count > 0, "EventStore received no events"
 
     def test_stored_events_have_correct_dispatch_id(self, tmp_path):
@@ -166,7 +166,7 @@ class TestEventStoreLiveWrites:
             dispatch_id="int-store-dispatch",
             event_store=es,
         ))
-        stored = list(es.tail("T1"))
+        stored = list(es.tail_lane("T1"))
         assert all(e["dispatch_id"] == "int-store-dispatch" for e in stored)
 
     def test_stored_events_have_observability_tier(self, tmp_path):
@@ -180,7 +180,7 @@ class TestEventStoreLiveWrites:
             dispatch_id="int-tier-store",
             event_store=es,
         ))
-        stored = list(es.tail("T1"))
+        stored = list(es.tail_lane("T1"))
         for ev in stored:
             assert "observability_tier" in ev
             assert ev["observability_tier"] in (1, 2)

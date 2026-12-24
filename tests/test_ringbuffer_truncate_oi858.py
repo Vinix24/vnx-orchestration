@@ -70,7 +70,7 @@ def _build_args(**overrides) -> argparse.Namespace:
 
 def _seed_live_events(events_dir: Path, terminal_id: str, dispatch_id: str, n: int = 3) -> None:
     """Write n synthetic events to the live NDJSON so clear() has content to process."""
-    live = events_dir / f"{terminal_id}.ndjson"
+    live = events_dir / terminal_id / f"{dispatch_id}.ndjson"
     live.parent.mkdir(parents=True, exist_ok=True)
     with open(live, "w") as f:
         for i in range(n):
@@ -133,7 +133,7 @@ class TestBenchmarkSafetyNet:
 
         # The key assertion: the finally block must have truncated the file
         # even though _emit_governance raised.
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{args.dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0, (
             "GAP 1 (benchmark): _dispatch_claude_benchmark had no _event_store_safety_net "
             "in its finally block. When _emit_governance raises, the event file is "
@@ -194,7 +194,7 @@ class TestWorktreeFailureSafetyNet:
             rc = fn(args)
 
         assert rc == 1, f"{dispatch_fn}: worktree failure should return 1"
-        live = tmp_events / f"{terminal_id}.ndjson"
+        live = tmp_events / terminal_id / f"{args.dispatch_id}.ndjson"
         assert not live.exists() or live.stat().st_size == 0, (
             f"GAP 2 ({dispatch_fn}): _event_store_safety_net was not called on "
             f"worktree failure. Live file has {live.stat().st_size if live.exists() else 'missing'} "
@@ -233,14 +233,14 @@ class TestOversizeConsumer:
                 "dispatch_id": "oi858-rotate-test",
             }, dispatch_id="oi858-rotate-test")
 
-        live = tmp_events / f"{terminal}.ndjson"
+        live = store.live_path(terminal, "oi858-rotate-test")
         assert live.stat().st_size <= 500 + 1000, (
             "GAP 3: live file grew unbounded. On origin/main the oversize "
             "condition was log-only; the fix must rotate (archive+truncate) so "
             "the live file stays bounded."
         )
         archives = list(
-            (tmp_events / "archive" / terminal).glob("size-rotation-*.ndjson")
+            (tmp_events / "archive" / terminal).glob("oi858-rotate-test.ndjson")
         )
         assert len(archives) > 0, (
             "GAP 3: rotation must archive the oversize stream under the "
@@ -270,7 +270,7 @@ class TestOversizeConsumer:
                 "dispatch_id": "oi858-rotate-fail",
             }, dispatch_id="oi858-rotate-fail")
 
-        flag_path = tmp_events / f"{terminal}{_OVERSIZE_FLAG_SUFFIX}"
+        flag_path = store.live_path(terminal, "oi858-rotate-fail").with_suffix(_OVERSIZE_FLAG_SUFFIX)
         assert flag_path.exists(), (
             "GAP 3: when rotation fails, the .oversize flag must be written so "
             "the still-oversize condition stays visible to the operator."
@@ -301,7 +301,8 @@ class TestOversizeConsumer:
         flags = store.oversize_flags()
         assert len(flags) > 0, "oversize_flags() must return flag files after a failed rotation"
 
-        store.clear(terminal)
+        (archive_dir / terminal).unlink()
+        store.clear(terminal, dispatch_id="oi858-flags-method")
         assert store.oversize_flags() == [], "oversize_flags() must be empty after clear"
 
 
@@ -340,7 +341,7 @@ class TestHardLimit:
                     "dispatch_id": dispatch_id,
                 }, dispatch_id=dispatch_id)
 
-            live_path = tmp_events / f"{terminal}.ndjson"
+            live_path = store.live_path(terminal, dispatch_id)
             live_size = live_path.stat().st_size if live_path.exists() else 0
             assert live_size < es_module._SIZE_HARD_LIMIT_BYTES * 2, (
                 f"GAP 4: live file grew to {live_size} bytes despite hard limit "
@@ -350,7 +351,7 @@ class TestHardLimit:
 
             # Emergency archive must exist
             archive_dir = tmp_events / "archive" / terminal
-            archives = list(archive_dir.glob("emergency-*.ndjson"))
+            archives = list(archive_dir.glob(f"{dispatch_id}.ndjson"))
             assert len(archives) > 0, (
                 "Emergency archive must be created when hard limit triggers."
             )
@@ -379,7 +380,7 @@ class TestHardLimit:
                         "dispatch_id": f"oi858-many-{d}",
                     }, dispatch_id=f"oi858-many-{d}")
 
-                live_path = tmp_events / f"{terminal}.ndjson"
+                live_path = store.live_path(terminal, f"oi858-many-{d}")
                 live_size = live_path.stat().st_size if live_path.exists() else 0
                 assert live_size < es_module._SIZE_HARD_LIMIT_BYTES * 3, (
                     f"GAP 4: after {d+1} dispatches without clear(), live file "

@@ -28,7 +28,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from append_receipt_internals.common import AppendReceiptError
 from append_receipt_internals.lifecycle import end_intent_path, lifecycle_enabled
-from atomic_io import atomic_write_json
+from atomic_io import atomic_write_json, atomic_write_text
 from coordination_db import STORE_ABSENT, STORE_UNREADABLE, db_path_from_state_dir, get_connection, store_state
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
@@ -223,6 +223,30 @@ def handover_lock_path(state_dir: str | Path, project_id: str, dispatch_id: str)
         return end_intent_path(state_dir, project_id, dispatch_id, 1).parent / f"{dispatch_id}.handover.lock"
     except AppendReceiptError as exc:
         raise StartRefused(exc.code, str(exc)) from exc
+
+
+def previous_attempt_open_path(state_dir: str | Path, project_id: str, dispatch_id: str, attempt: int) -> Path:
+    """The mark, beside the intent of *attempt*, that the stream of the attempt before it was not closed."""
+    return end_intent_path(state_dir, project_id, dispatch_id, attempt).with_suffix(".previous_attempt_open")
+
+
+def _close_previous_stream(state_dir: Path, project_id: str, dispatch_id: str, attempt: int) -> None:
+    """File the events of the attempt before *attempt* under its own name (ADR-119 decision 8).
+
+    Under the hand-over lock, after a live predecessor was refused. A failure
+    leaves the mark (``previous_attempt_open_path``) and never stops the run.
+    """
+    mark = previous_attempt_open_path(state_dir, project_id, dispatch_id, attempt)
+    try:
+        from event_store import EventStore  # noqa: PLC0415
+        EventStore(events_dir=state_dir.parent / "events").close_attempt(dispatch_id, attempt - 1)
+        mark.unlink(missing_ok=True)
+    except Exception as exc:  # vnx-silent-except: the run starts; the mark and the log keep the failure visible
+        logger.error("[dispatch_start] stream of attempt %s of %s stays open: %s", attempt - 1, dispatch_id, exc)
+        try:
+            atomic_write_text(mark, f"{exc}\n")
+        except OSError as mark_exc:  # vnx-silent-except: nothing left to write to; the log is the only trace
+            logger.error("[dispatch_start] cannot write %s: %s", mark, mark_exc)
 
 
 @contextmanager
@@ -429,6 +453,8 @@ def begin(
         with _handover_lock(state_path, project_id, dispatch_id):
             attempt = _plan_attempt(state_dir=state_path, project_id=project_id,
                                     dispatch_id=dispatch_id)
+            if attempt > 1:
+                _close_previous_stream(state_path, project_id, dispatch_id, attempt)
             handover = Handover(project_id=project_id, dispatch_id=dispatch_id, attempt=attempt,
                                 lifecycle_mode=mode, door_pid=door_pid,
                                 door_started_at=door_started, started_at=_now(), role=role)
