@@ -60,8 +60,9 @@ class Case:
 
 
 API, NOW, DAY = "api repos/{owner}/{repo}", "2026-01-15T07:30:00+00:00", "2026-01-15"  # inside the morning window
-STATE, GATES = "home/.vnx-data/vnx-dev/state", "home/.vnx-data/vnx-dev/state/review_gates"
-SPEC, RESULT = "home/.vnx-data/vnx-dev/dispatches/pending/dlv-case/dispatch-spec.json", f"{GATES}/results/@PR@-codex_gate.json"
+PROJECT = "replay-case"  # the project of the built world
+STATE, GATES = f"home/.vnx-data/{PROJECT}/state", f"home/.vnx-data/{PROJECT}/state/review_gates"
+SPEC, RESULT = f"home/.vnx-data/{PROJECT}/dispatches/pending/dlv-case/dispatch-spec.json", f"{GATES}/results/@PR@-codex_gate.json"
 RUNS = "run list --commit @HEAD@ --workflow VNX CI --limit 10 --json conclusion,headSha,status,databaseId,createdAt"
 MAIN_RUNS = "run list --branch main --workflow VNX CI --event push --limit 50 --json databaseId,headSha,status,conclusion,createdAt,attempt"
 ADRS, YAML_AT = f"{API}/contents/docs/governance/decisions?ref=main", f"{API}/contents/.vnx/branch_protection.yaml?ref=%s"
@@ -82,7 +83,7 @@ def _run(status: str = "completed", conclusion: str = "success", number: int = 1
 
 def _result(status: str) -> dict[str, Any]:
     return {"gate": "codex_gate", "pr_id": "@PR@", "pr_number": "@PR@", "status": status, "blocking_count": 0, "contract_hash": "c",
-            "report_path": "@WORLD@/report.md", "branch": "change", "commit_sha": "@HEAD@", "project_id": "vnx-dev"}
+            "report_path": "@WORLD@/report.md", "branch": "change", "commit_sha": "@HEAD@", "project_id": PROJECT}
 
 
 BASE = Case("base", gh={
@@ -264,7 +265,7 @@ def _judge(case: Case, old: dict[str, Any], new: dict[str, Any]) -> tuple[str, s
 
 
 def _saved_case(gate: str, held: dict[str, Any], receipt: dict[str, Any]) -> Case:
-    """The base world with the saved input of one refusal in it; its head, branch and report paths become those of the world."""
+    """The base world with the saved input of one refusal in it; its head, branch, project and report paths become those of the world."""
     texts, records = json.dumps(held).replace(receipt["head_sha"], "@HEAD@"), []
     gh, files, dispatch = {}, {}, str(receipt.get("dispatch_id") or "")
     if gate == "review":
@@ -274,6 +275,10 @@ def _saved_case(gate: str, held: dict[str, Any], receipt: dict[str, Any]) -> Cas
             files[f"reports/{number}.md"] = held["reports"].get(path)
         for branch in {r["branch"] for r in records if r.get("commit_sha") == receipt["head_sha"] and r.get("branch")}:
             texts = texts.replace(f'"branch": {json.dumps(branch)}', '"branch": "change"')
+        projects = {r["project_id"] for r in (*records, *held["obligations"], *held["rounds"]) if r.get("project_id")}
+        _need(len(projects) <= 1, "the saved input names more than one project")
+        for project in projects:
+            texts = texts.replace(f'"project_id": {json.dumps(project)}', f'"project_id": "{PROJECT}"')
     own = json.loads(texts)
     if gate == "ci":
         gh[RUNS] = [run for run in own["runs"] if run["workflowName"] == "VNX CI"]

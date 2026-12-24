@@ -143,6 +143,37 @@ def test_a_saved_refusal_for_another_cause_that_passes_now_is_looser():
     assert (row["how"], row["verdict"]) == ("constructed", "looser")
 
 
+def test_the_project_of_a_saved_review_does_not_change_its_row(replay, saved, tmp_path):
+    source = json.loads(next(saved.glob("review-*")).read_text())
+    record = {**source["receipt"]["preflight_gates"][0], "message": "codex_gate is afwezig voor PR #9"}
+    source["receipt"]["preflight_gates"], folder = [record], tmp_path / "projects"
+    folder.mkdir()
+    report_path = source["input"]["results"]["9-codex_gate.json"]["report_path"]
+    result = {"gate": "codex_gate", "pr_id": "9", "status": "completed", "blocking_count": 0, "contract_hash": "c",
+              "report_path": report_path, "branch": "change", "commit_sha": SHA}  # it passes now
+    project = {"project_id": "made-up-project"}
+    stamp = {"pr_number": 9, "recorded_at": "2026-01-15T07:00:00+00:00", "source": "gate"}
+    booked = [{**project, **stamp, "kind": "opened", "basis": "new", "evidence": 0},  # review_rounds.OpenedLine
+              {**project, **stamp, "head_sha": SHA, "seat": "codex_gate", "reviewer": "codex_gate", "verdict": "pass",
+               "blocking_count": 0, "report_path": report_path, "branch": "change"}]  # review_rounds.RoundLine
+    for key, own, rounds in (("bare", {}, []), ("named", project, booked)):
+        held = {**source["input"], "results": {"9-codex_gate.json": result}, "rounds": rounds, "reports": {report_path: "No findings.\n"},
+                "obligations": [{"dispatch_id": "a-private-name", "pr_id": "9", "gate": "codex_gate", **own}]}
+        (folder / f"review-{key}.json").write_text(json.dumps({**source, "refusal": key, "input": held}))
+    report, _ = replay(cases=["review_unavailable"], refusals=folder)
+    bare, named = ({name: value for name, value in row.items() if name != "key"} for row in report["refusals"])
+    assert named == bare and bare["reason"] == "the baseline says GO now"
+
+
+def test_a_saved_review_that_names_two_projects_is_unreadable_and_never_equal(saved, tmp_path):
+    source = next(saved.glob("review-*"))
+    held = json.loads(source.read_text())
+    held["input"].update(obligations=[{"project_id": "made-up-one"}], rounds=[{"project_id": "made-up-two"}])
+    (tmp_path / source.name).write_text(json.dumps(held))
+    row, case = mrd._saved(tmp_path / source.name, mrd.CASES)
+    assert (row["how"], row["verdict"], case) == ("unreadable", "not_proven", None)
+
+
 @pytest.mark.parametrize("change, how", [
     (lambda s: "{broken", "unreadable"), (lambda s: json.dumps({**s, "schema": "other"}), "unreadable"), (lambda s: json.dumps({**s, "input": {}}), "unreadable"),
     (lambda s: json.dumps({**s, "receipt": {**s["receipt"], "preflight_gates": None}}), "unreadable"),
