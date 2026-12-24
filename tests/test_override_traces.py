@@ -133,3 +133,15 @@ def test_reason_is_one_clean_line_of_at_most_200(tmp_path):
            {"timestamp": TS, "path": "a.py", "reason": "one\ntwo\x1b[31m\u202e" + "x" * 300})
     reason = _collect(tmp_path)["lines"][0]["reason"]
     assert reason.startswith("one two [31m x") and len(reason) == 200
+
+# Index 0 is older than CUTOFF, then one inside the window and one whose time cannot be read.
+STAMPED = [json.dumps(dict.fromkeys(("timestamp", "ts", "recorded_at"), at)) for at in ("2026-04-01", TS, "x")]
+
+
+@pytest.mark.parametrize("name", ["route_decisions.ndjson", "blast_radius.ndjson", "review_gates/rounds.ndjson"])
+@pytest.mark.parametrize("line", [*STAMPED, "{}", STAMPED[0][:-1]])  # the last one is torn, with the old time
+def test_only_an_unknown_shape_from_before_the_window_is_no_finding(tmp_path, name, line):
+    _write(tmp_path, name).write_text(line, encoding="utf-8")
+    section = _collect(tmp_path)
+    assert [item["trace"] for item in section["unread"]] == ([] if line == STAMPED[0] else [name])
+    assert ("none used" in ot.render_text(section)) is (line == STAMPED[0])

@@ -3,7 +3,7 @@
 Read-only: it opens the traces under one state dir and writes nothing (no lock
 file either). A trace that does not exist yet holds no lines. A trace that
 cannot be read, holds a torn line or has an unknown shape is named under
-``unread``; its readable lines are still reported.
+``unread``, except an unknown shape from before the cutoff; readable lines are still reported.
 """
 
 from __future__ import annotations
@@ -135,7 +135,17 @@ _NDJSON_TRACES: Tuple[Tuple[str, Callable[[Dict[str, Any]], Iterator[Override]]]
 _ROUNDS_TRACE = "review_gates/rounds.ndjson"
 
 
-def _read_ndjson(text: str, extract, project_id: str) -> Tuple[List[Override], List[str]]:
+def _predates(raw: str, cutoff: datetime, *names: str) -> bool:
+    """True only for a whole JSON object whose own time can be read and lies before ``cutoff``."""
+    try:
+        record = _require(json.loads(raw), dict, "line")
+    except ValueError:
+        return False
+    moment = _moment(next((record[name] for name in names if record.get(name)), None))
+    return moment is not None and moment < cutoff
+
+
+def _read_ndjson(text: str, extract, project_id: str, cutoff: datetime) -> Tuple[List[Override], List[str]]:
     found: List[Override] = []
     bad: List[str] = []
     for number, raw in enumerate(text.split("\n"), start=1):
@@ -148,18 +158,21 @@ def _read_ndjson(text: str, extract, project_id: str) -> Tuple[List[Override], L
             if not is_foreign_project(stamped, project_id):
                 found.extend(list(extract(record)))
         except ValueError as exc:
-            bad.append(f"line {number}: {_clean(exc)[:80]}")
+            if not _predates(raw, cutoff, "timestamp", "ts"):
+                bad.append(f"line {number}: {_clean(exc)[:80]}")
     return found, bad
 
 
-def _read_rounds(path: Path, text: str, project_id: str) -> Tuple[List[Override], List[str]]:
+def _read_rounds(path: Path, text: str, project_id: str, cutoff: datetime) -> Tuple[List[Override], List[str]]:
     ledger = review_rounds.parse_ledger(path, text)
     found = [_make(line.recorded_at, B3_LOCK, f"PR #{line.pr_number}", line.reason, line.set_by)
              for line in ledger.overrides if not is_foreign_project({"project_id": line.project_id}, project_id)]
-    return found, [f"line {item.number}: {_clean(item.error)[:80]}" for item in ledger.bad]
+    rows = text.splitlines()  # the split ``parse_ledger`` numbers its lines by
+    return found, [f"line {item.number}: {_clean(item.error)[:80]}" for item in ledger.bad
+                   if not _predates(rows[item.number - 1], cutoff, "recorded_at")]
 
 
-def _read_trace(path: Path, extract, project_id: str) -> Tuple[List[Override], str]:
+def _read_trace(path: Path, extract, project_id: str, cutoff: datetime) -> Tuple[List[Override], str]:
     """The overrides of one trace and, when it was not read whole, why (``""`` when it was)."""
     try:
         text = path.read_text(encoding="utf-8")
@@ -167,7 +180,8 @@ def _read_trace(path: Path, extract, project_id: str) -> Tuple[List[Override], s
         return [], ""
     except (OSError, UnicodeDecodeError) as exc:
         return [], f"cannot be read ({type(exc).__name__})"
-    found, bad = _read_rounds(path, text, project_id) if extract is None else _read_ndjson(text, extract, project_id)
+    found, bad = (_read_rounds(path, text, project_id, cutoff) if extract is None
+                  else _read_ndjson(text, extract, project_id, cutoff))
     why = f"{len(bad)} line(s) not read, first {bad[0]}" if bad else ""
     return found, why
 
@@ -209,7 +223,7 @@ def collect_overrides(state_dir: Path, *, cutoff: datetime, project_id: str) -> 
     found: List[Override] = []
     unread: List[Dict[str, str]] = []
     for name, extract in traces:
-        items, why = _read_trace(state_dir / name, extract, project_id)
+        items, why = _read_trace(state_dir / name, extract, project_id, cutoff)
         if why:
             unread.append({"trace": name, "why": why})
         for item in items:
