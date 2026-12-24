@@ -1115,7 +1115,7 @@ CONFIG_REGISTRY_SUBSYSTEMS: Dict[str, dict] = {
     },
     "zero-llm-injection": {
         "status": "LIVE",
-        "description": "No prompt injection via environment or receipts; strict input boundaries.",
+        "description": "Selects stored intelligence for a dispatch prompt with deterministic queries, thresholds and payload limits, without a model call.",
     },
     "dispatch-plan": {
         "status": "LIVE",
