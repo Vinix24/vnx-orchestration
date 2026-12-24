@@ -275,9 +275,9 @@ def test_ctrl_c_ends_the_pytest_process(tmp_path, monkeypatch):
             stability.measure(root, selection, head, SimpleNamespace(deadline=time.monotonic() + 90))
         assert marker.exists() and seen[0].returncode == -signal.SIGKILL
     finally:
-        monkeypatch.undo()
-        if seen:
-            stability.end_group(seen[0])
+        if seen and seen[0].returncode is None:
+            os.killpg(seen[0].pid, signal.SIGKILL)
+            wait(seen[0])
 
 
 def gone(pid, seconds=10):
