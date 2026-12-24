@@ -1,0 +1,1 @@
+- feat(actions): `scripts/lib/action_classes.json` decides which actions exist and which gate they pass, and any doubt in it makes the whole register unreadable; the files of the approval box and of the standing grants are security paths (ADR-118, AB-1a).

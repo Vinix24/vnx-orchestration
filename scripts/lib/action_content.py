@@ -13,23 +13,14 @@ import unicodedata
 from functools import partial
 from typing import Any, Callable, Dict, List, Mapping, NoReturn, Optional, Tuple
 
+from action_classes import ActionRefused
+
 CONTENT_INVALID, ATTACHMENTS_NOT_ALLOWED = "content_invalid", "attachments_not_allowed"
 _BAD = object()  # what a rule gives for a value that it refuses; equal to nothing else
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _ANY, _FILLED, _NOTE = r"(?s:.*)", r"(?s:.+)", r"(?s:.{1,200})"
 _ONE_LINE = r"[^\n\v\f\r\x85\u2028\u2029]*"
 _ADDRESS = r"[^@<>\s\x00-\x1f\x7f-\x9f]+@[^@<>\s\x00-\x1f\x7f-\x9f]+"
-
-
-class ActionRefused(Exception):
-    """``code`` of ADR-118 decision 12 and the ``field`` it is about, or None for the whole content."""
-
-    def __init__(self, code: str, field: Optional[str] = None) -> None:
-        super().__init__(code, field)
-        self.code, self.field = code, field
-
-    def __str__(self) -> str:
-        return self.code if self.field is None else f"{self.code}: {self.field}"
 
 
 def _invalid(*_ignored: object) -> NoReturn:
