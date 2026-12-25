@@ -1,1 +1,0 @@
-- dispatch: the claude build lane can stop a running builder on a cancel request and books it as `failed` with reason `cancelled` (ADR-112, BS-3 part 1); the command that writes the request follows in part 2.

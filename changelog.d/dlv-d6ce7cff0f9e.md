@@ -1,1 +1,0 @@
-- ADR-120: everything that waits for CI reads one shared snapshot, and the merge door asks GitHub itself (GW-0).

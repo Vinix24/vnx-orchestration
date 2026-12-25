@@ -1,1 +1,0 @@
-- The approval box has its settings (ADR-118 AB-K): `VNX_BUSINESS` (off by default) and six more keys, read only from the approved project row and the default.

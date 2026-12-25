@@ -1,1 +1,0 @@
-- test(state): the build error log tests wait for the text, not for the file (OI-3547).

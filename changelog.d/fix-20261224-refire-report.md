@@ -1,1 +1,0 @@
-- A second attempt of a dispatch now puts its own report in the store; the earlier one is kept as `<id>.attempt-<n>` (OI-3336, OI-3323).

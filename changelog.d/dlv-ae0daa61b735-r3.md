@@ -1,1 +1,0 @@
-- feat(msg): `vnx guard install --bell on|off` writes or removes the doorbell entries in the settings of every Claude Code account.

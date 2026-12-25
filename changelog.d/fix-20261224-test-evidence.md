@@ -1,1 +1,0 @@
-- A second attempt is no longer verified with the JUnit of the first, also when it dies without a report, and the red-on-base check takes new or changed test helpers to the base tree (OI-3548, OI-3566, OI-3544).

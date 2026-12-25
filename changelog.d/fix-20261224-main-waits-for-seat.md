@@ -1,1 +1,0 @@
-- fix(review): `vnx update-main` fast-forwards the main checkout after the review seats that read it, so an update no longer throws a finished review away as `harness_lane_touched_main_checkout` (OI-1900).
