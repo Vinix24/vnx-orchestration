@@ -137,6 +137,27 @@ def read(ledger: Path, project_id: str) -> al.Fold:
     return al.fold(_seen(ledger), project_id, schema=_schema(ledger))
 
 
+def _encoded(picture: al.Fold, own: Mapping[str, Any], lines: Sequence[Mapping]) -> bytes:
+    return b"".join(_tried("transition_refused", al.encode, {"revision_of": None, **line, **own, "seq": seq},
+                           own["schema"]) for seq, line in enumerate(lines, picture.last_seq + 1))
+
+
+def at_now(ledger: Path, project_id: str, now: datetime) -> tuple[al.Fold, Optional[al.Fold]]:
+    """The picture of the ledger, and the one that a sweep would give at ``now``; no line is written.
+
+    The second is None when no clock can be judged: the first has a ``code``, or the clock went back."""
+    _aware(now)
+    data, schema = _seen(ledger), _schema(ledger)
+    picture = al.fold(data, project_id, schema=schema)
+    if picture.code or _went_back(picture.last_ts, now):
+        return picture, None
+    own = {"seq": 0, "schema": schema, "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
+    swept = al.fold(data + _encoded(picture, own, _sweep(picture, own["ts"])), project_id, schema=schema)
+    if swept.code:
+        raise ActionRefused("transition_refused")
+    return picture, swept
+
+
 def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[Mapping]], *,
              now: datetime) -> al.Fold:
     """Appends the lines of the sweep, then those of ``build``, and returns the picture after them.
@@ -155,8 +176,7 @@ def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[
             if any(not isinstance(line, Mapping) or own.keys() & line.keys() or line.get("event") == "repaired"
                    for line in lines):
                 raise ValueError("a line of build is a mapping without the fields of transact, and never a repair")
-            new = b"".join(_tried("transition_refused", al.encode, {"revision_of": None, **line, **own, "seq": seq},
-                                  schema) for seq, line in enumerate(lines, picture.last_seq + 1))
+            new = _encoded(picture, own, lines)
             if new:
                 after = al.fold(data + new, project_id, schema=schema)
                 if after.code:

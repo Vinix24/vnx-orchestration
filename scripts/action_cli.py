@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action offer|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action offer|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Mapping, NoReturn, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import action_content
+import action_list
 import action_offer
 import action_operator
 import action_repair
@@ -82,8 +83,13 @@ def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
                                             now=datetime.now(timezone.utc)).unknown}
 
 
+def _list(args: argparse.Namespace) -> Mapping[str, Any]:
+    return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
+
+
 # name: what gives the answer, the help line, the required flags, and groups of switches that exclude each other
 _COMMANDS = {"offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
+             "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
              "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
 
@@ -97,9 +103,9 @@ def _parser() -> _Parser:
         for flag in flags:
             command.add_argument(flag, required=True)
         for together in switches:
-            group = command.add_mutually_exclusive_group()
+            group = command.add_mutually_exclusive_group(required="--project" in together)  # then one of them is needed
             for flag in together:
-                group.add_argument(flag, action="store_true")
+                group.add_argument(flag, action="store" if flag == "--project" else "store_true")
         command.add_argument("--json", action="store_true", help="accepted; the answer is always JSON")
     return parser
 
@@ -108,7 +114,8 @@ def _answer(argv: Optional[List[str]]) -> Tuple[int, Dict[str, Any]]:
     """The one place that turns a result, a refusal or an error into an exit code and an answer."""
     try:
         args = _parser().parse_args(argv)
-        return 0, {"contract": CONTRACT, "ok": True, **args.run(args)}
+        answer = {"contract": CONTRACT, "ok": True, **args.run(args)}  # only ``list`` says ok false, with a code
+        return 0 if answer["ok"] else exit_code(answer["code"]), answer
     except ActionRefused as error:
         extra = {name: value for name in ("field", "pattern") if (value := getattr(error, name, None)) is not None}
         code, detail = error.code, masked(str(error))
