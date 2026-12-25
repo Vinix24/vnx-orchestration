@@ -304,3 +304,10 @@ Open meetvragen blijven het echte SEO-slotgetal inclusief subprocessen buiten xd
 **Fields.** Both lines: `v`, `event`, `run_id`, `at`, `project`, `profile`, `account`, `workers`, `head`, `ready_since`, `waited_s`, `wait_reason`, `load1_start`. The `end` line also: `duration_s`, `outcome`, `exit_code`, `signal`, `cpu_s`, `mem_peak_mb`, `load1_max`, `load1_end`, `measure_ok`. A value that was not measured is null, never 0.
 
 **No free text.** Three projects and two accounts share the log, and a command line, a path or an error text can hold a secret or a client name. Each field is a number, a value from a fixed list or a checked short id; a refused value becomes `unknown` or null and is not echoed.
+
+### Reading the log
+
+- `vnx slot report [--since <date>] [--until <date>] [--json]`: waiting time, overlap and one advice. `--test-run-log <file>` adds builder test runs; `--evidence <project>=rounds|local-ci:<path>` checks completeness.
+- `vnx slot note-turn <project>`: typed by hand each time someone is given a turn.
+
+A value that was not measured is shown as not measured. The limits of the advice are the `VNX_SLOT_REPORT_*` config keys.
