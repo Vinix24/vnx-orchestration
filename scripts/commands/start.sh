@@ -419,7 +419,7 @@ TSJSON
   # PR-3: VNX_VARS list is canonical in vnx_start_runtime.py. Shell reads it
   # via Python to stay in sync. Falls back to hardcoded list if Python unavailable.
   local _vnx_vars_list
-  _vnx_vars_list="$(PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" python3 -c "from vnx_start_runtime import VNX_VARS; print(' '.join(VNX_VARS))" 2>/dev/null)" \
+  _vnx_vars_list="$(PYTHONSAFEPATH=1 PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" python3 -c "from vnx_start_runtime import VNX_VARS; print(' '.join(VNX_VARS))" 2>/dev/null)" \
     || _vnx_vars_list="PROJECT_ROOT VNX_HOME VNX_DATA_DIR VNX_STATE_DIR VNX_DISPATCH_DIR VNX_LOGS_DIR VNX_SKILLS_DIR VNX_PIDS_DIR VNX_LOCKS_DIR VNX_SOCKETS_DIR VNX_REPORTS_DIR VNX_DB_DIR"
   for _vnx_var in $_vnx_vars_list; do
     tmux set-environment -g -u "$_vnx_var" 2>/dev/null || true

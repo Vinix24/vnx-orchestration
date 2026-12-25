@@ -1,0 +1,1 @@
+- A Python file in the folder where you type a `vnx` command no longer runs inside that command, `vnx` runs the `vnx_cli` of its own checkout for `migrate`, `pool`, `dream`, `daily-metrics` and `rework-attribution`, and `scripts/ci/check_caller_folder.py` refuses a new shell line that brings it back (OI-3639).
