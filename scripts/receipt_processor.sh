@@ -811,6 +811,8 @@ if [ "${_RP_LIB_MODE:-0}" = "1" ]; then
     return 0 2>/dev/null || exit 0
 fi
 
+# bash 5 loses a signal that arrives while it parses a "$(...)": it prints "trap: line N: unexpected EOF while
+# looking for matching \`)'" and runs on (OI-3608). Whoever stops the processor sends it again or follows with SIGKILL.
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
