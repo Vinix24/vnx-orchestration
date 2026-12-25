@@ -74,9 +74,11 @@ def wait(snap: cs.CiSnapshot, pr: int, head: str, timeout_s: float, interval_s: 
         _say(reading.problem)
         since = reading.data["read_at"] >= started
         found = _judge(snap, reading, pr, head, deadline, since)
-        if found.exit == 0 or found.exit != 7 and since:
+        if found.exit in (3, 6) and not since:  # also not through ``best`` at the deadline
+            found = Result(7, "rate_limited" if reading.blocked else "incomplete")
+        if found.exit != 7:
             return found
-        best = best if late and found.exit == 7 else found
+        best = best if late else found
         if late:
             return best
         now, last = time.time(), max(reading.data["read_at"], reading.data["tried_at"])

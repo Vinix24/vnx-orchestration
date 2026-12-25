@@ -288,6 +288,17 @@ def test_wait_table(gh, capsys, name):
     assert {p.stat().st_mode & 0o777 for p in (gh.file().parent, gh.file().parent.parent)} == {0o700}
 
 
+@pytest.mark.parametrize("old", [True, False])
+@pytest.mark.parametrize("name", ["another head", "failure", "closed"])
+def test_a_deadline_gives_no_3_or_6_from_before_the_start(gh, name, old):
+    arrange, code, _ = ROWS[name]
+    arrange(gh)
+    if old:
+        gh.snapshot().read()
+        gh.now += 5
+    assert wait(gh, "--timeout", "0.02") == (7 if old else code)
+
+
 def test_wait_for_one_of_more_than_ten_heads_without_a_run(gh, capsys):
     gh.pulls({**{n: f"{n:040x}" for n in range(1, 12)}, 12: A})
     gh.runs()
