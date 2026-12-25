@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from .models import (
     SessionMetrics, SessionFlags,
@@ -31,7 +31,11 @@ from .models import (
 )
 import content_class
 import harness_run_cost
+import provider_costs
 import provider_switch
+from content_observed import record_content_observed
+from env_scrub_patterns import SUBSCRIPTION_SCRUB_KEYS, scrub_env
+from vnx_paths import refuse_real_central_store_write_under_test_runner
 from .detector import HeuristicDetector
 from claude_cli import resolve_claude_cli
 from provider_spawns.deepseek_harness_spawn import (
@@ -179,6 +183,27 @@ def _book_analysis_call(
         ended=datetime.now(timezone.utc), project_id=project_id, spawn_refused=spawn_refused,
         producer=harness_run_cost.CONVERSATION_ANALYZER_PRODUCER,
     )
+
+
+def _record_observed(seen: List[tuple], session_id: str, project_id: str) -> None:
+    """The ledger line of a session that ``observe`` lets through to DeepSeek, in the store that gets its cost line.
+
+    No line when the provider switch refuses the call. A failure warns and never stops the analysis."""
+    try:
+        if not seen or not provider_switch.decide("deepseek-harness", consumer="deep_analyzer.content_observed",
+                                                  project_id=project_id).allowed:
+            return
+        if provider_costs.cost_project_id(project_id) is None:
+            raise ValueError("the project id names no store")
+        state_dir = provider_costs.caller_costs_path(project_id).parent.parent / "state"
+        refuse_real_central_store_write_under_test_runner(state_dir)
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        log("WARNING", f"content_class_observed line of session {session_id} not written ({type(exc).__name__})")
+        return
+    for cls, source in seen:
+        record_content_observed(state_dir, dispatch_id=session_id, project_id=project_id,
+                                provider="deepseek-harness", cls=cls, source=source)
 
 
 @dataclass(frozen=True)
@@ -435,21 +460,23 @@ Respond with valid JSON:
                                origin: Optional[content_class.Origin] = None) -> bool:
         """True when ``analyze_session`` would send this session down the restricted path.
 
-        Side-effect-free: no LLM call, no write, no counter or ``last_status`` change. It only
-        reads the transcript. The runner uses it to mark a restricted session it had no budget
-        to analyse, so the backlog replay finds it later.
+        No LLM call, no file write, no counter or ``last_status`` change, no line or WARNING of ``observe``.
+        It reads the transcript, the boundary file, the project registry, the settings and the marker files
+        of the session's folder, and logs that folder before it reads there. The runner uses it to mark a
+        restricted session it had no budget to analyse, so the backlog replay finds it later.
         """
         summary = self._build_session_summary(jsonl_path, metrics, flags)
         if self._routes_restricted(jsonl_path, summary, origin):
             return True
         return llm_strategy() == "deepseek-harness" and self._outside_refusal(
-            self._prompt(summary), self._switch_project(origin), metrics) is not None
+            self._prompt(summary), self._switch_project(origin), metrics, quiet=True) is not None
 
     def _prompt(self, summary: str) -> str:
         return f"{self.SYSTEM_PROMPT}\n\n## Session Summary\n\n{summary}"
 
     @staticmethod
-    def _outside_refusal(prompt: str, project_id: str, metrics: SessionMetrics) -> Optional[str]:
+    def _outside_refusal(prompt: str, project_id: str, metrics: SessionMetrics, *,
+                         observed: Optional[Callable[[str, str], None]] = None, quiet: bool = False) -> Optional[str]:
         """Why the operator's rules keep this session from DeepSeek (ADR-117), or None. An exception refuses.
 
         Judged on the project and the folder of the session, never those of this process. A session that
@@ -461,7 +488,8 @@ Respond with valid JSON:
             log("INFO", f"step=origin cwd={place}")  # the check reads this folder and can hang there: name it first
             sys.stdout.flush()
             return content_class.work_refusal("deepseek-harness", text=prompt, project_id=project_id,
-                                              project_root=Path(place) if place else None)
+                                              project_root=Path(place) if place else None,
+                                              observed=observed, quiet=quiet)
         except Exception as exc:
             return f"content_class_provider: check_failed:{type(exc).__name__}"
 
@@ -561,9 +589,11 @@ Respond with valid JSON:
         # deepseek-harness-subscription-blocked).
         strategy = llm_strategy()
         if strategy == "deepseek-harness":
-            refusal = self._outside_refusal(prompt, project_id, metrics)
+            seen: List[tuple] = []
+            refusal = self._outside_refusal(prompt, project_id, metrics, observed=lambda *found: seen.append(found))
             if refusal is not None:
                 raise _OutsideLaneRefused(refusal)
+            _record_observed(seen, metrics.session_id, project_id)
             outcome = self._launch_lane(self._try_deepseek_harness, prompt, project_id)
             if outcome.status == STATUS_SWITCHED_OFF:
                 disabled_lanes.append("deepseek-harness")
@@ -884,6 +914,8 @@ Respond with valid JSON:
     def _try_claude_max(prompt: str, project_id: Optional[str] = None) -> LLMOutcome:
         """Run the subscription lane under a fresh session id and book the call (K4b).
 
+        The child gets no key, no other host and no cloud switch (``SUBSCRIPTION_SCRUB_KEYS``): it also
+        analyses the sessions that may only go to Claude.
         ``project_id`` is the project of the session being analysed and lands on the
         ledger line (``None``: no session context, the booker's own resolution applies;
         ``SCOPE_GLOBAL``: the session names no project, the call is not booked).
@@ -903,6 +935,7 @@ Respond with valid JSON:
                 capture_output=True,
                 text=True,
                 timeout=90,
+                env=scrub_env(os.environ, SUBSCRIPTION_SCRUB_KEYS),
             )
         except FileNotFoundError:
             # The binary is absent from PATH — a launchd job inherits no shell

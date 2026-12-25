@@ -33,7 +33,7 @@ belongs to which client, for the approval box (ADR-118 decision 9). ``action_acc
 The dispatch door asks ``work_refusal`` (ADR-117). Claude and local models get everything. For any other provider, codex included,
 no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``provider_exceptions``); the rest needs a row in
 ``provider_work_rules`` (``provider``, ``classes``, ``decision``) or ``VNX_CONTENT_CLASS_OWN=observe``. The envelope asks it again
-on the final prompt, right before the start; the other routes follow in AO-1b part 2. Known limits: a fact without a path, and what a worker reads (sandbox).
+on the final prompt, right before the start, and so do the review seats and the nightly analysis. Known limits: a fact without a path, and what a worker reads (sandbox).
 The analyzer sends restricted content to Claude only, or to DeepSeek by an exception for the project id that alone gave the class.
 
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
@@ -105,6 +105,8 @@ SRC_MARKER_UNREADABLE = "marker_unreadable"
 SRC_TEXT_PATH = "text_path"
 SRC_CANARY = "canary"
 SRC_PROJECT_ID = "project_id"
+SRC_ROOT_MISSING = "check_failed:project_root_missing"
+SRC_UNNAMED = "check_failed:project_unnamed"
 
 # The only providers that may get personal content; every other string is an outside provider.
 PERSONAL_PROVIDERS: FrozenSet[str] = frozenset({"claude", "local-gemma"})
@@ -877,8 +879,47 @@ def _own_work_refused(project_id: Optional[str]) -> bool:
                                                use_default_resolver=False, strict_resolver=True)[0] != "observe"
 
 
+def _written_origin(place: Path, boundary: Boundary) -> Optional[Origin]:
+    """The class of ``place`` as written, absolute but not resolved: a link below a restricted root may lead out of it."""
+    written = _folded(Path(os.path.abspath(os.path.expanduser(place))))
+    roots = (*((PERSONAL, r) for r in boundary.personal_roots), *((CLIENT, r) for r in boundary.client_roots), *boundary.written_roots)
+    under = {cls for cls, r in roots if _under(written, _folded(r))}
+    if PERSONAL in under:
+        return Origin(PERSONAL, None, SRC_PERSONAL_ROOT)
+    return Origin(CLIENT, None, SRC_CLIENT_ROOT) if under else None
+
+
+def _respelled_client(origins: List[Origin], places: List[Optional[Path]], boundary: Boundary) -> bool:
+    """True when the given id, a marker or the registry names a client id in other capitals.
+    ``origins`` is what ``_work_origins`` made of them: the id first, then ``places`` in order."""
+    ids = {o.project_id for o in origins if o.project_id}
+    for origin, place in zip(origins[1:], places):
+        if place is not None and origin.source in (SRC_REGISTRY, SRC_HOME, SRC_NONE):  # no marker: every entry for this folder counts
+            ids.update(_registry_ids(_real(place), None, folded=True))
+    clients = {_fold(item) for item in boundary.client_project_ids}
+    return any(_fold(pid) in clients for pid in ids - boundary.client_project_ids)
+
+
+def _always_closed(project_id: Optional[str], root: Optional[Path], places: List[Path], origins: List[Origin],
+                   boundary: Boundary) -> List[Origin]:
+    """What no exception, rule or setting opens for an outside provider: a place that only as written is below a restricted
+    root, a client id in other capitals, a root that is not there, and work that nothing names. A path may still have to be made."""
+    judged = [root, *places]
+    found = [origin for place in judged if place is not None and (origin := _written_origin(place, boundary))]
+    if _respelled_client(origins, judged, boundary):
+        found.append(Origin(CLIENT, None, SRC_CLIENT_PROJECT_ID))
+    if root is not None:
+        try:
+            Path(root).expanduser().resolve(strict=True)
+        except (FileNotFoundError, NotADirectoryError):  # any other error comes through, and ``work_refusal`` refuses
+            found.append(Origin(UNKNOWN, None, SRC_ROOT_MISSING))
+    if not project_id and not origins[1].project_id:  # the second origin is the root's: its marker or its registry entry
+        found.append(Origin(UNKNOWN, None, SRC_UNNAMED))
+    return found
+
+
 def _decide_work(provider: str, text: str, project_id: Optional[str], root: Optional[Path], paths: Iterable,
-                 boundary: Boundary, observed: Optional[Callable[[str, str], None]]) -> Optional[str]:
+                 boundary: Boundary, observed: Optional[Callable[[str, str], None]], quiet: bool) -> Optional[str]:
     family = _family(provider)
     if family == "tooling":  # calls no model
         return None
@@ -895,6 +936,8 @@ def _decide_work(provider: str, text: str, project_id: Optional[str], root: Opti
     closed = origins if family is None else [o for o in origins if o.cls in DISPATCH_RESTRICTED and not any(
         _family(name) == family and exception_applies(o, name, boundary)
         for name in allowed_exception_providers(o.project_id, boundary))]
+    if family not in ("claude", "local"):
+        closed = [*_always_closed(project_id, root, places, origins, boundary), *closed]  # first: of two equals it names the cause
     origin = most_restrictive_origin(*(closed or origins))
     say = partial(_content_line, origin.cls, provider, project_id, origin.source)
     if closed:
@@ -903,7 +946,8 @@ def _decide_work(provider: str, text: str, project_id: Optional[str], root: Opti
         return None
     if _own_work_refused(project_id):
         return say("no rule opens this for this provider; use Claude or a local model, or ask the operator for a rule")
-    logger.warning("%s", say("no rule for this provider; let through by VNX_CONTENT_CLASS_OWN=observe", "content_class_observed"))
+    if not quiet:
+        logger.warning("%s", say("no rule for this provider; let through by VNX_CONTENT_CLASS_OWN=observe", "content_class_observed"))
     if observed is not None:
         observed(origin.cls, origin.source)
     return None
@@ -911,14 +955,15 @@ def _decide_work(provider: str, text: str, project_id: Optional[str], root: Opti
 
 def work_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path],
                  paths: Iterable = (), boundary: Optional[Boundary] = None,
-                 observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
+                 observed: Optional[Callable[[str, str], None]] = None, quiet: bool = False) -> Optional[str]:
     """Why ``provider`` may not get this work (ADR-117), masked, or None. Never raises: what cannot be decided is refused.
-    ``observed`` gets class and source when ``observe`` lets work without a rule through."""
+    ``observed`` gets class and source when ``observe`` lets work without a rule through; ``quiet`` leaves out its WARNING,
+    for a question that no start follows."""
     if isinstance(provider, str) and provider in PERSONAL_PROVIDERS:
         return None
     try:
         return _decide_work(provider, text, project_id, project_root, paths,
-                            boundary if boundary is not None else load_boundary(), observed)
+                            boundary if boundary is not None else load_boundary(), observed, quiet)
     except Exception as exc:  # fail closed: a check that cannot decide refuses, whatever the setting
         return _content_line(UNKNOWN, provider, project_id, f"check_failed:{type(exc).__name__}",
                              "the content could not be checked; use Claude or a local model")

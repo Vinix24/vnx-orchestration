@@ -1188,3 +1188,44 @@ def test_the_operator_rules_send_a_session_down_the_restricted_path(world, monke
         stats = _run(world)
     assert (spies.sessions(spies.deepseek), spies.sessions(spies.claude)) == (([sid], []) if lane == "deepseek" else ([], [sid]))
     assert (stats.deep_attempts, stats.deep_failures) == (1, 0)
+
+
+@pytest.mark.parametrize("off, blocked", [(False, False), (True, False), (False, True)])
+def test_a_session_that_observe_lets_through_has_one_line_in_its_own_store(world, monkeypatch, caplog, capsys, off, blocked):
+    monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", "observe")
+    monkeypatch.setenv("VNX_DATA_HOME", str(world["tmp"] / "stores"))
+    monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT")  # as the nightly run: no pinned store
+    if off:
+        monkeypatch.setenv("VNX_OVERRIDE_PROVIDER_DEEPSEEK", "off")
+    ledger = world["tmp"] / "stores/proj-a/state/content_class_observed.ndjson"
+    if blocked:
+        ledger.mkdir(parents=True)  # a directory cannot be appended to
+    path = _write_session(world["projects"], "-fabric", "s-1", cwd=world["fabric"])
+    metrics, messages = SessionParser().parse_file(path)
+    from conversation_analyzer.detector import HeuristicDetector
+    asked = (path, metrics, HeuristicDetector().detect_patterns(metrics, messages), content_class_origin(metrics))
+    assert DeepAnalyzer().would_route_restricted(*asked) is False
+    assert "content_class_observed" not in caplog.text and (blocked or not ledger.exists())
+    with Spies() as spies:
+        for night in (1, 2):
+            DeepAnalyzer().analyze_session(*asked)
+            assert caplog.text.count("content_class_observed: ") == night
+    assert spies.sessions(spies.deepseek) == ["s-1", "s-1"]
+    if off or blocked:
+        assert not ledger.is_file() and ("line not written" in caplog.text) is blocked
+        return
+    [line] = map(json.loads, ledger.read_text().splitlines())
+    assert {"dispatch_id": "s-1", "project_id": "proj-a", "provider_family": "deepseek", "class": "own"}.items() <= line.items()
+    assert list(world["tmp"].rglob("content_class_observed.ndjson")) == [ledger]
+
+
+def test_the_claude_call_cannot_be_redirected(monkeypatch):
+    closed = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+    for name in closed:
+        monkeypatch.setenv(name, "1")
+    run = MagicMock(return_value=MagicMock(returncode=0, stdout=_suggestion_text(), stderr=""))
+    monkeypatch.setattr(da_module.subprocess, "run", run)
+    monkeypatch.setattr(da_module, "_book_analysis_call", lambda **_: None)
+    assert DeepAnalyzer._try_claude_max("prompt").status == "ok"
+    child = run.call_args.kwargs.get("env") or dict(os.environ)
+    assert not set(closed) & set(child) and (child["PATH"], child["HOME"]) == (os.environ["PATH"], os.environ["HOME"])

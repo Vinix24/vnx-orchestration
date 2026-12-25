@@ -3214,6 +3214,13 @@
       "symbol": "EnvelopeSpec"
     },
     {
+      "file": "tests/test_review_content_check.py",
+      "line": 283,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_refuse_content"
+    },
+    {
       "file": "tests/test_role_applied_provider_lane.py",
       "line": 46,
       "mechanism": "direct-call",

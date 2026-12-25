@@ -1,6 +1,7 @@
 """Content check before a review start (ADR-117 decision 3). Folders are invented; no process starts."""
 import contextlib, io, json, subprocess, sys, unicodedata
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -250,3 +251,57 @@ def test_a_plan_file_that_cannot_be_read_refuses_a_redirected_seat(world, monkey
     for scratch in (world / "real", world / "gone"):
         with pytest.raises(RuntimeError, match=r"REJECT \[content_class_provider\].*check_failed:TypeError"):
             plan_gate_panel._content_checked_checkout("d-1", "opus", "x", world / "data", scratch)
+
+FOUR = [  # (what, project id, root, dispatch paths, source): what stopped a review and went on as a dispatch
+    ("id", "Client-A", "out", [], "client_project_id"), ("marker", "tool", "marked", [], "client_project_id"),
+    ("registry", "tool", "listed", [], "client_project_id"), ("marker of a path", "tool", "out", ["../marked/a"], "client_project_id"),
+    ("written", "tool", "Clïent/way-out", [], "client_root"), ("written personal", "tool", "Personal/way-out", [], "personal_root"),
+    ("written path", "tool", "out", ["../CLÏENT/way-out/a:read"], "client_root"),
+    ("no root", "tool", "gone", [], "check_failed:project_root_missing"), ("no name", None, "loose", [], "check_failed:project_unnamed")]
+CALLERS = ("review", "door", "envelope")
+
+@pytest.fixture
+def judged(world, monkeypatch):
+    """What each of the three callers of ``work_refusal`` says about one piece of work: a refusal text or None."""
+    import dispatch_cli, dispatch_envelope, dispatch_worktree_isolation
+    (world / "Personal/way-out").symlink_to(world / "out"), (world / "listed").mkdir(), (world / ".vnx").mkdir()
+    (world / ".vnx/projects.json").write_text(json.dumps({"projects": [
+        {"project_id": pid, "path": str(world / "listed")} for pid in ("first", "CLIENT-A")]}))
+    bound(world, provider_exceptions={"client-a": ["deepseek"], "Client-A": ["deepseek"], "CLIENT-A": ["deepseek"]})
+    (world / "clean.md").write_text("clean")
+    monkeypatch.setattr(dispatch_envelope, "_govern", lambda *a, **k: (None, None))
+    monkeypatch.setattr(dispatch_envelope, "_pre_spawn_failure", lambda *a, error, **k: error)
+
+    def _judged(caller, provider, project, root, paths):
+        monkeypatch.setattr(dispatch_worktree_isolation, "resolve_consumer_project_root", lambda: world / root)
+        if caller == "review":  # it has no dispatch paths: the folder of the path is its root
+            return ask(world, provider, project, str(Path(root, paths[0].split(":")[0]).parent) if paths else root)
+        if caller == "door":
+            plan = SimpleNamespace(provider=SimpleNamespace(value=provider), dispatch_paths=paths, instruction_file=world / "clean.md")
+            return getattr(dispatch_cli._content_class_verdict(plan, project_id=project), "reason", None)
+        spec = SimpleNamespace(model="m", instruction="clean", state_dir=world / "nowhere", dispatch_id="d-1")
+        return dispatch_envelope._refuse_content(spec, provider, None, paths, project_id=project)
+    return _judged
+
+@pytest.mark.parametrize("caller", CALLERS)
+@pytest.mark.parametrize("what, project, root, paths, source", FOUR, ids=[row[0] for row in FOUR])
+def test_what_stops_a_review_stops_a_dispatch(world, judged, caller, what, project, root, paths, source):
+    for provider in ("codex", "deepseek-harness"):
+        said = judged(caller, provider, project, root, paths)
+        assert said and f"provider={provider} " in said and f"source={source}: " in said and str(world) not in said, provider
+    assert judged(caller, "claude", project, root, paths) is None
+    if caller == "door":  # a local model by another name than ``local-gemma``, and a tool that calls no model
+        assert [judged(caller, name, project, root, paths) for name in ("litellm:ollama/x", "ci_gate")] == [None, None]
+    (world / "boundary.json").unlink()
+    assert [judged(caller, provider, project, root, paths) for provider in ("codex", "deepseek-harness")] == [None, None]
+
+@pytest.mark.parametrize("caller", CALLERS)
+@pytest.mark.parametrize("project, root, paths, providers", [("tool", "out", [], ["codex", "deepseek-harness"]), ("client-a", "out", [], ["deepseek-harness"]),
+    ("tool", "out", ["not/there/yet.py:write"], ["codex", "deepseek-harness"]), (None, "out", [], ["codex", "deepseek-harness"])])
+def test_what_stays_open_under_observe(world, judged, caller, project, root, paths, providers):
+    paths = [] if caller == "review" else paths  # a review names no path that is still to be made
+    assert [judged(caller, provider, project, root, paths) for provider in providers] == [None] * len(providers)
+
+def test_work_without_a_root_needs_an_id(world):
+    ask_work = lambda pid: content_class.work_refusal("codex", text="", project_id=pid, project_root=None)
+    assert ask_work("tool") is None and "source=check_failed:project_unnamed" in ask_work(None) and "project_unnamed" in ask_work("")

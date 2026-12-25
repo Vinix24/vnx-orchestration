@@ -137,6 +137,7 @@ No two builds that run at the same time edit the same file. A test of every buil
 | AO-P | `content_class.py`, `dispatch_cli.py`, `dispatch_envelope.py` | - | the rules, the setting |
 | AO-1a | `content_class.py`, `dispatch_cli.py`, `config_registry.py` | AO-0, AO-P | `dispatch_envelope.py`, message rules |
 | AO-1b | `dispatch_envelope.py`, `plan_gate_panel.py`, `deep_analyzer.py`, and the starts of the review seats: `gate_runner.py`, `claude_gate_lane.py`, `provider_dispatch.py` | AO-1a | `content_class.py`, the rules |
+| AO-1b part 4 | `content_class.py`, `review_content_check.py`, `content_observed.py`, `env_scrub_patterns.py`, `deep_analyzer.py`, and the scrub constant of `claude_gate_lane.py` | AO-1b | `dispatch_cli.py`, `dispatch_envelope.py`, the setting |
 | AO-3 | `scripts/permission_posture_report.py`, and `find_widenings` in `permission_policy.py` | AO-0 | `compose_policy`, any project file |
 | AO-4 | `permission_policy.py`, `vnx_worker_permissions_merge.py`, the call in `worker_permissions._with_policy` and in `pre_merge_gate._policy_at_merge_base` | AO-3 | `permission_posture_report.py`, the enforcement setting |
 | AO-5 | `scripts/probe_agent_layout.sh`, `scripts/permission_posture_report.py` | AO-3 | `permission_harness_map.py`, the enforcement setting |

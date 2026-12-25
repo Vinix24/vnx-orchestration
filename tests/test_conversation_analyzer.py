@@ -61,7 +61,7 @@ with patch.dict(os.environ, {
 @pytest.fixture(autouse=True)
 def _no_content_rule(monkeypatch):
     """These tests are about the lanes; their sessions name no project, which the content rules refuse (test_analyzer_inhoudsgrens.py)."""
-    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a: None)
+    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a, **k: None)
 
 
 def _store_pins() -> dict:

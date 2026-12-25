@@ -110,7 +110,7 @@ def test_the_envelope_checks_prompt_project_and_paths(lane, base_url, via, refus
     monkeypatch.setattr(env, "_enforce_push_pr", lambda **kwargs: kwargs["result"])
     monkeypatch.setattr(env, "_prepare", lambda spec: f"{spec.instruction}\n{added}")
     plan = _make_claude_plan(tmp_path) if lane == "headless" else _make_provider_plan(tmp_path)
-    repo.mkdir()
+    repo.mkdir(), (repo / ".vnx-project-id").write_text("loose")  # work that nothing names is refused
     for name in ("Personal", "Client"):
         added = f"{tmp_path}/{name}/diary.md {SECRET}" if via in ("text", "raises") else "Summarize it"
         folder, state, data = tmp_path / name, tmp_path / name / "state", tmp_path / name / "data"
