@@ -462,4 +462,4 @@ def test_models_without_a_cache_read_price_do_not_bill_cache_tokens():
 @pytest.fixture(autouse=True)
 def _no_content_rule(monkeypatch):
     """These tests are about the lanes; their sessions name no project, which the content rules refuse (test_analyzer_inhoudsgrens.py)."""
-    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a: None)
+    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a, **k: None)

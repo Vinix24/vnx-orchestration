@@ -1,5 +1,4 @@
 """Content check before a review gate, plan gate or panel seat starts (ADR-117 decision 3): the rules of ``content_class.work_refusal``."""
-import os
 import sys
 from pathlib import Path
 from typing import Callable, Optional
@@ -39,21 +38,6 @@ def _boundary() -> cc.Boundary:
         raise ReadDenyUnavailable(cc._rule_rows(data, "provider_work_rules", cc._provider_work_row)[1] or "it changed or is no file")
     return boundary
 
-def _kept(project_id: Optional[str], root: Path, boundary: cc.Boundary) -> Optional[tuple]:
-    """(class, source) of what ``work_refusal`` lets through and a review does not, or None: a root that only as written is under
-    a restricted root, and a client id in other capitals. Raises on a root that is not there and when nothing names the project."""
-    written = cc._folded(Path(os.path.abspath(root)))
-    roots = [*((cc.PERSONAL, r) for r in boundary.personal_roots), *((cc.CLIENT, r) for r in boundary.client_roots), *boundary.written_roots]
-    under = {cls for cls, r in roots if cc._under(written, cc._folded(r))}
-    if under:
-        return (cc.PERSONAL, cc.SRC_PERSONAL_ROOT) if cc.PERSONAL in under else (cc.CLIENT, cc.SRC_CLIENT_ROOT)
-    Path(root).resolve(strict=True)
-    ids = {project_id, cc.classify_path(root, boundary, quiet=True).project_id} - {None, ""}
-    if not ids: raise LookupError("no project id")
-    clients = {cc._fold(item) for item in boundary.client_project_ids}
-    respelled = any(cc._fold(pid) in clients for pid in ids - boundary.client_project_ids)
-    return (cc.CLIENT, cc.SRC_CLIENT_PROJECT_ID) if respelled else None
-
 def review_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path], kind: Optional[str] = None,
                    boundary: Optional[cc.Boundary] = None, observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
     """Why ``provider`` may not start on ``text`` (masked; never the text or a path), or None. Never raises: an exception refuses.
@@ -70,9 +54,7 @@ def review_refusal(provider: str, *, text: str, project_id: Optional[str], proje
         project_root = project_root or Path(resolve_paths()["PROJECT_ROOT"])
         if not isinstance(text, str): raise TypeError("no text")
         if kind == DIFF and not (boundary.canary_token and boundary.canary_token in text): text = ""
-        if (kept := _kept(project_id, project_root, boundary)) is None:
-            return cc.work_refusal(provider, text=text, project_id=project_id, project_root=project_root, boundary=boundary, observed=observed)
-        cls, source, advice = *kept, _ADVICE
+        return cc.work_refusal(provider, text=text, project_id=project_id, project_root=project_root, boundary=boundary, observed=observed)
     except ReadDenyUnavailable as exc:
         cls, source, problem = cc.UNKNOWN, "boundary_file_unusable", str(exc).removeprefix(f"{_READ_DENY}: ")
         advice = f"the content boundary file exists but cannot be used ({problem}); the operator repairs it; until then use a Claude or local seat"

@@ -46,6 +46,14 @@ DEFAULT_SCRUB_KEY_PATTERNS: frozenset = frozenset({
     "ANTHROPIC_AUTH_TOKEN",
 })
 
+# For a claude start that must reach the subscription of this machine: the review seat and the nightly analysis.
+# The default set already removes the keys and tokens (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN);
+# ANTHROPIC_* adds the redirect (ANTHROPIC_BASE_URL) and every model or header override, and the two cloud
+# switches would bill another account.
+SUBSCRIPTION_SCRUB_KEYS: frozenset = frozenset(
+    DEFAULT_SCRUB_KEY_PATTERNS | {"ANTHROPIC_*", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}
+)
+
 
 def scrub_env(env: Mapping[str, str], patterns: Iterable[str]) -> Dict[str, str]:
     """Return a copy of *env* with every key matching *patterns* removed.

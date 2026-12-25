@@ -30,7 +30,7 @@ def _end_torn_line(path: Path) -> None:
 
 
 def record_content_observed(state_dir: Path, *, dispatch_id: str, project_id: Optional[str], provider: str, cls: str, source: str) -> None:
-    """One line per dispatch or review start, read and appended under one lock. A failure warns and never stops the start."""
+    """One line per dispatch, review start or analysed session, read and appended under one lock. A failure warns and never stops the start."""
     try:
         import provider_switch
         from deliverable_predecessor_gate import append_lines

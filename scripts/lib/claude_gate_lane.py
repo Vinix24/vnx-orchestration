@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS
+from env_scrub_patterns import SUBSCRIPTION_SCRUB_KEYS
 import event_store
 from worker_permissions import MCP_NAMESPACE_DENY
 
@@ -70,14 +70,6 @@ SEAT_TERMINAL = event_store.HARNESS_SEAT_TERMINAL
 SEAT_ROLE = "review-gate"
 # The fabric's canonical class for reviewer work (phantom_guard.REVIEW_TASK_CLASSES).
 SEAT_TASK_CLASS = "research_structured"
-
-# Never in the seat's environment. DEFAULT_SCRUB_KEY_PATTERNS already removes the
-# keys and tokens (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN);
-# ANTHROPIC_* adds the redirect (ANTHROPIC_BASE_URL) and every model or header
-# override, and the two cloud switches would bill another account.
-SUBSCRIPTION_SCRUB_KEYS: frozenset = frozenset(
-    DEFAULT_SCRUB_KEY_PATTERNS | {"ANTHROPIC_*", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}
-)
 
 # The seat's tools, the whole set. In claude 2.1.308 ``--tools`` makes only these
 # built-in tools exist in the session and ``--allowedTools`` pre-approves them:
