@@ -65,6 +65,7 @@ LISTED = {
     "scripts/benchmark/field-tests/runners/scorer.py:_llm_judge_code_quality": LATER + "benchmark output to the kimi judge",
     "scripts/probes/harness_sandbox_probe.py:run_recorded.launch": "the sandbox probe sends its own fixed prompt",
     "scripts/probes/harness_sandbox_probe.py:free_start": "the same fixed prompt, to a closed port on this machine",
+    "scripts/probes/rehearse_seat_probe.py:_run_child": "the same fixed prompt, to a stand-in on this machine",
     **{f"scripts/llm_benchmark.py:{name}": LOCAL + "ollama, the benchmark's own prompts"
        for name in ("_run_ollama_retry", "check_ollama_available", "list_ollama_models", "run_ollama")},
 }

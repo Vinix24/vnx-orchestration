@@ -1,1 +1,0 @@
-- fix(receipts): the contract check runs again for a dispatch with lifecycle lines. It is read from the ledger, waits for a successful end line of the same attempt, is done once per attempt, and is tried at most five times after an error. The pattern adoption stays off for these dispatches until a next change.

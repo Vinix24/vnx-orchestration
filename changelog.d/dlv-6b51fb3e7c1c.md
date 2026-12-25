@@ -1,1 +1,0 @@
-- A `SendMessage` to a session that holds a role now gets a user-level hint to use `vnx msg send` (never a refusal), the start text counts the class of the sender folder, and the new `agent-messages` skill lists the commands.

@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
-from slot import slot_activation, slot_memory, slot_shadow
+from slot import slot_activation, slot_memory, slot_report, slot_shadow
 from slot import slot_liveness as liveness
 from slot.slot_admission import (AdmissionInvalid, StateCorrupt, _event, _grown, _make_lease,
                                  check_token, decide_round, free_slots, is_safe, nested_plan)
@@ -40,7 +40,10 @@ USAGE = """usage: vnx slot doctor
        vnx slot status
        vnx slot release <lease-id:token> [--project-id <id>]
        vnx slot mode show
-       vnx slot mode set off|observe|enforce --project-id <id>"""
+       vnx slot mode set off|observe|enforce --project-id <id>
+       vnx slot report [--since <date>] [--until <date>] [--json] [--test-run-log <project>=<file>]
+                       [--evidence <project>=rounds|local-ci:<path>]... [--log-dir <dir>]
+       vnx slot note-turn <project> [--log-dir <dir>]"""
 _WAIT, _OFF = object(), object()
 
 
@@ -617,6 +620,8 @@ COMMANDS = {"acquire": cmd_acquire, "run": cmd_run, "release": cmd_release, "sta
 
 def main(argv: list, **seams: Any) -> int:
     """``seams`` (tests): ``store``, ``log`` and any ``Ctx`` field; the default store is the host store."""
+    if argv[:1] and argv[0] in ("report", "note-turn"):  # no store, no policy
+        return slot_report.main(argv)
     try:
         store = seams.pop("store", None) or SlotStore()
     except SlotError as exc:

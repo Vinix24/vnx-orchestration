@@ -1,1 +1,0 @@
-- fix(closure): a quoted [BLOCKING] or `severity: blocking` inside an advisory message no longer counts as a rejection; the normalized findings section is read by its written structure, and a disagreeing `Blocking count` takes the larger value (OI-3445).

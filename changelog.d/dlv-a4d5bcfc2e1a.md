@@ -1,1 +1,0 @@
-- Slot: `scripts/slot_client/vnx_heavy_run.py` runs a heavy command unchanged and records its wait, duration, load, CPU and memory as two NDJSON lines. It takes no slot and holds nothing back (ADR-062).

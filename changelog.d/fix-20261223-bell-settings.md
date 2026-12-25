@@ -1,1 +1,0 @@
-- feat(msg): this repository registers the doorbell hook for session start, session end and a changed bell file, and the T0 role says what a ring is. Nothing rings while `VNX_MSG_ENABLED` is off.

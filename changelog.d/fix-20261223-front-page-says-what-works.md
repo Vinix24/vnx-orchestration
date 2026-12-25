@@ -1,1 +1,0 @@
-- Docs and package metadata (OI-3420, OI-3366): the README, the lanes page and the quickstart say that only Claude builds and that a builder needs macOS, no text offers the retired key `VNX_DISPATCH_LEGACY` as a rollback any more, `vnx.env.example` lists only variables the code reads, and `install-remote.sh` clones the repository under its current name.

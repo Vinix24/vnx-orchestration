@@ -45,6 +45,19 @@ _REF = {
     "grant": re.compile(r"^grant:([0-9a-f]{64})\Z"),
 }
 RULEGAP_ACCEPT, RULEGAP_REJECT = "accept", "reject"  # ADR-107: the whole answer vocabulary of a rulegap point
+# The one list of what ``answer`` takes: per kind the quote the morning agenda prints (None: the proposal's copy block).
+ANSWER_QUOTES = {"antwoord": "...", "pr": "...", "proposal": "later", "rulegap": RULEGAP_ACCEPT, "grant": None}
+# What the agenda says with a point: how a refused kind closes, or what else a printed quote could have been.
+REF_NOTES = {
+    "dlv": "closes once its dispatch leaves proposed or its track is done",
+    "oi": "closes once the open item is closed, done, deferred or wontfix",
+    "track": "closes once the track reaches the phase in the ref, or is done",
+    "config": "closes once that project config key is changed",
+    "verdict": "closes once the cap verdict point for the same ref is decided",
+    "msg": "closes once the message leaves the waiting state",
+    "proposal": 'later only defers, "afgewezen" rejects; approve in your own terminal: vnx daily-metrics approve <id> --action "..."',
+    "rulegap": f"the command records {RULEGAP_ACCEPT}; the other answer is {RULEGAP_REJECT}",
+}
 OI_ANSWERED = frozenset({"closed", "done", "deferred", "wontfix"})
 MAX_QUOTE = 300
 
@@ -61,6 +74,13 @@ def parse_ref(text: Any) -> Tuple[str, Tuple[str, ...]]:
                     break
                 return kind, found.groups()
     raise RefRefused("ref is not one of: " + ", ".join(FORMS))
+
+def answer_kind(ref: str) -> Optional[str]:
+    """The kind of a ref that ``answer`` takes, else None; a ``grant:`` ref counts only in its exact form."""
+    kind, colon, _ = ref.partition(":")
+    if not colon or kind not in ANSWER_QUOTES or (kind == "grant" and not _REF["grant"].match(ref)):
+        return None
+    return kind
 
 def normalise_question(vraag: str) -> str:
     """Lower case, whitespace collapsed to one space, nothing else (ADR-076 decision 3)."""
@@ -171,22 +191,25 @@ def _rulegap_quote_refusal(ref: str, quote: Any) -> Optional[str]:
     return None
 
 def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_id: str, quote: Any,
-                    grant: bool) -> Optional[str]:
+                    grant: bool, stamp: str) -> Optional[str]:
     """Why ``answer`` (``--grant`` when ``grant``) is refused on this ledger, or None; run before and under the lock."""
     point = points.get(point_id) or {}
     ref = str(point.get("ref"))
     newer = [p["revisie"] for p in _pr_points({"points": points}, ref) if p["revisie"] > point["revisie"]] if ref.startswith("pr:") else []
     mine = [ln for ln in lines if ln.get("point_id") == point_id]
     for_grant = bool(_REF["grant"].match(ref))
-    shown = any(ln["kind"] == "presented" and ln["kanaal"] != "cli" for ln in mine)
+    shown = [oq.parse_ts(ln["ts"]) for ln in mine if ln["kind"] == "presented" and ln["kanaal"] != "cli"]
+    at = oq.parse_ts(stamp)  # of the answer line; `standing_grants.accept` wants the presentation strictly before it
+    before = at is not None and any(one is not None and one < at for one in shown)
     for failed, why in ((not point, "the point does not exist"), (point.get("state") != "open", "the point is closed"),
                         (any(ln["kind"] == "answer" for ln in mine), "the point is already answered"),
                         (grant and not ref.startswith("pr:"), "--grant needs a pr:<n> point"),
-                        (not for_grant and not ref.startswith(("antwoord:", "pr:", "proposal:", "rulegap:")), "only an antwoord:, pr:, proposal:, rulegap: or grant: point is answered here; the source decides the others"),
+                        (answer_kind(ref) is None, f"only a point with a {', '.join(k + ':' for k in ANSWER_QUOTES)} ref is answered here; the source decides the others"),
                         (bool(_rulegap_quote_refusal(ref, quote)), str(_rulegap_quote_refusal(ref, quote))),
                         (bool(newer), f"revision {max(newer or [0])} of {ref} replaces this point"),
                         (not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_QUOTE, f"the quote is empty or over {MAX_QUOTE} characters"),
                         (for_grant and not shown, "a grant: point needs to be presented to the operator on a channel other than cli"),
+                        (for_grant and not before, "a grant: point needs to be presented before the second of the answer; try again in a second"),
                         (grant and not shown, "--grant needs the point presented to the operator on a channel other than cli"),
                         (grant and (point.get("ceiling") is None or point.get("reason") is None),
                          "--grant needs a ceiling and a reason on the point")):
@@ -206,15 +229,15 @@ def answer(project_id: str, point_id: str, *, quote: str, vastgelegd_door: str, 
     if grant or _REF["grant"].match(str(points.get(point_id, {}).get("ref"))):
         import operator_queue_grant as qg  # lazy, only when needed: it loads the size measurement
         qg.check_actor(env, isatty)
-    why = _answer_refusal(points, lines, point_id, quote, grant)
+    stamp = now or oq._now()
+    why = _answer_refusal(points, lines, point_id, quote, grant, stamp)
     if why:
         raise oq.QueueRefused(why)
-    stamp = now or oq._now()
     fields = {"point_id": point_id, "citaat": quote, "vastgelegd_door": vastgelegd_door}
     if grant:
         fields["grant"] = qg.measure_grant(project_id, points[point_id], stamp)
     return oq.append_line(project_id, "answer", fields, now=stamp, state_dir=state_dir,
-                          guard=lambda points, lns: _answer_refusal(points, lns, point_id, quote, grant))
+                          guard=lambda points, lns: _answer_refusal(points, lns, point_id, quote, grant, stamp))
 
 def _answer_ts(project_id: str, pid: str, state_dir: Optional[Path]) -> Optional[str]:
     return next((r["ts"] for r in oq.answers(project_id, state_dir=state_dir) if r.get("point_id") == pid), None)

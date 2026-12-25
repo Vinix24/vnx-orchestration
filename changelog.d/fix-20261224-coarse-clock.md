@@ -1,1 +1,0 @@
-- A report written within 50 ms before the recorded attempt start is no longer refused as `before_attempt` (coarse Linux file clock, OI-3567).

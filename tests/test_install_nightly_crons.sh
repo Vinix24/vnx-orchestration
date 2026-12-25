@@ -87,6 +87,8 @@ printf '=== Hermetic test: install_nightly_crons.sh ===\n\n'
 
 # ── First run ───────────────────────────────────────────────────────────────────
 printf 'First run:\n'
+printf '30 2 * * * cd %s && python3 scripts/compact_state.py --mode all >> .vnx-data/logs/compact_state.log 2>&1\n' \
+    "$REPO_ROOT" > "$CRON_FILE"  # the entry of before --state-dir: replaced, not kept
 VNX_HOME="$REPO_ROOT" bash "$REPO_ROOT/scripts/install_nightly_crons.sh" > /dev/null 2>&1 || {
     printf '  FAIL: install_nightly_crons.sh exited non-zero on first run\n'
     FAILURES=$((FAILURES + 1))
@@ -94,6 +96,8 @@ VNX_HOME="$REPO_ROOT" bash "$REPO_ROOT/scripts/install_nightly_crons.sh" > /dev/
 
 printf '\nChecking all three entries are present:\n'
 assert_contains "$CRON_FILE" "compact_state.py" "compact_state entry present"
+assert_count "$CRON_FILE" "compact_state.py" 1 "the entry without a store is replaced"
+assert_contains "$CRON_FILE" "compact_state.py --mode all --state-dir $HOME/.vnx-data/" "compact_state names the central store"
 assert_contains "$CRON_FILE" "rotate_shadow_ledger.sh" "shadow rotation entry present"
 assert_contains "$CRON_FILE" "nightly_intelligence_pipeline.sh" "intel pipeline entry present"
 

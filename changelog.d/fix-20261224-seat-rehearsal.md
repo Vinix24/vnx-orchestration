@@ -1,0 +1,1 @@
+- A free rehearsal of the seat probe (`scripts/probes/rehearse_seat_probe.py`), and ADR-100 says who may start the paid run.

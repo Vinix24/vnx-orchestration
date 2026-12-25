@@ -1,1 +1,0 @@
-- Gate cost lines: a review run the budget refused books a measured zero, and a run that ended without a report books the tokens its own receipt holds.
