@@ -41,7 +41,7 @@ USAGE = """usage: vnx slot doctor
        vnx slot release <lease-id:token> [--project-id <id>]
        vnx slot mode show
        vnx slot mode set off|observe|enforce --project-id <id>
-       vnx slot report [--since <date>] [--until <date>] [--json] [--test-run-log <file>]
+       vnx slot report [--since <date>] [--until <date>] [--json] [--test-run-log <project>=<file>]
                        [--evidence <project>=rounds|local-ci:<path>]... [--log-dir <dir>]
        vnx slot note-turn <project> [--log-dir <dir>]"""
 _WAIT, _OFF = object(), object()

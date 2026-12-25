@@ -75,16 +75,33 @@ def test_test_run_log_yield_and_one_count_for_one_gate(tmp_path):
                               local_line(500, "START y"), local_line(600, "DONE y rc=yield"),
                               local_line(700, "START own waited=0min"), local_line(800, "DONE own rc=1"),
                               local_line(900, "WAIT z")]))
-    got = report(tmp_path, lines("a"), test_log=log)
+    got = report(tmp_path, lines("a"), test_log=f"vnx-dev={log}")
     own = got["projects"]["vnx-dev"]["profiles"]["test-round"]
     assert own["outcomes"] == {"failed": 1}
     assert own["waited_s"]["not_measured"] == 1
 
 
+def test_a_test_run_of_another_project_is_not_the_same_gate(tmp_path):
+    log = tmp_path / "slot.log"
+    log.write_text("\n".join([local_line(1, "START same"), local_line(99, "DONE same rc=0")]))
+    got = report(tmp_path, lines("a"), test_log=f"seo={log}")
+    assert got["projects"]["seo"]["profiles"]["test-round"]["outcomes"] == {"ok": 1}
+
+
+@pytest.mark.parametrize("value", ["{log}", "={log}", "Not A Project={log}", "seo=", ""])
+def test_a_test_run_log_without_a_valid_project(tmp_path, capsys, value):
+    log = tmp_path / "slot.log"
+    log.write_text("")
+    spec = value.format(log=log)
+    assert slot_cli.main(["report", "--test-run-log", spec, "--log-dir", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert "<project>=<file>" in err and str(log) not in err and "Not A Project" not in err
+
+
 def test_a_window_over_new_year(tmp_path):
     log = tmp_path / "slot.log"
     log.write_text("31-12 23:59:00 START n\n01-01 00:01:00 DONE n rc=0\n")
-    (run,) = rep.read_test_runs(log, date(2026, 12, 20), date(2027, 1, 10))
+    (run,) = rep.read_test_runs(log, date(2026, 12, 20), date(2027, 1, 10), "vnx-dev")
     assert run["duration_s"] == 120
 
 
@@ -137,7 +154,7 @@ def test_exit_codes_without_a_store(tmp_path, capsys):
     assert slot_cli.main(["report", "--since", "nonsense", *log]) == 2
     assert slot_cli.main(["report", "--evidence", f"seo=local-ci:{tmp_path}/absent", *log]) == 1
     assert slot_cli.main(["report", "--evidence", f"seo=rounds:{tmp_path}/absent", *log]) == 1
-    assert slot_cli.main(["report", "--test-run-log", f"{tmp_path}/absent", *log]) == 1
+    assert slot_cli.main(["report", "--test-run-log", f"seo={tmp_path}/absent", *log]) == 1
     assert slot_cli.main(["report", "--log-dir", f"{tmp_path}/absent"]) == 1
     assert "Not A Project" not in capsys.readouterr().err
 

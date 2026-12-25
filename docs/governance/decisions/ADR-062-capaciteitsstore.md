@@ -307,7 +307,7 @@ Open meetvragen blijven het echte SEO-slotgetal inclusief subprocessen buiten xd
 
 ### Reading the log
 
-- `vnx slot report [--since <date>] [--until <date>] [--json]`: waiting time, overlap and red gates that later turned green. `--test-run-log <file>` adds builder test runs; `--evidence <project>=rounds|local-ci:<path>` checks completeness.
+- `vnx slot report [--since <date>] [--until <date>] [--json]`: waiting time, overlap and red gates that later turned green. `--test-run-log <project>=<file>` adds builder test runs of that project; `--evidence <project>=rounds|local-ci:<path>` checks completeness.
 - `vnx slot note-turn <project>`: typed by hand each time someone is given a turn.
 
 A value that was not measured is shown as not measured.

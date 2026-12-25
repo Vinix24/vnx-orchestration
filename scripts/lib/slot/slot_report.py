@@ -117,13 +117,25 @@ def _local_epoch(match, since, until):
     return None
 
 
-def read_test_runs(path, since, until):
-    """Builder test runs of vnx-dev. Weight and waiting time are not measured."""
+def _split_test_log(spec):
+    """(project, path) of a test-run log. A refusal never echoes the value."""
+    form = "--test-run-log needs <project>=<file>"
+    match = re.fullmatch(r"([^=]+)=(.+)", spec)
+    if not match:
+        raise ValueError(form)
+    try:
+        return _project(match.group(1)), match.group(2)
+    except ValueError:
+        raise ValueError(form) from None
+
+
+def read_test_runs(path, since, until, project):
+    """Builder test runs of one project. Weight and waiting time are not measured."""
     open_runs, runs = {}, []
 
     def add(start, end, outcome, no_start=False):
         runs.append(dict.fromkeys(NUMBERS + ("head", "measure_ok"), None) | {
-            "project": "vnx-dev", "profile": "test-round", "wait_reason": "unknown", "source": "test-log",
+            "project": project, "profile": "test-round", "wait_reason": "unknown", "source": "test-log",
             "start": start, "end": end, "outcome": outcome, "no_start": no_start,
             "duration_s": None if end is None or no_start else end - start})
 
@@ -149,9 +161,9 @@ def read_test_runs(path, since, until):
 
 
 def _same_gate(test, heavy):
-    """True when at least nine tenths of the test run lie within one heavy vnx-dev record."""
+    """True when at least nine tenths of the test run lie within one heavy record of its project."""
     return test["end"] is not None and any(
-        h["project"] == "vnx-dev" and h["end"] is not None
+        h["project"] == test["project"] and h["end"] is not None
         and h["start"] <= test["end"] and test["start"] <= h["end"]
         and min(test["end"], h["end"]) - max(test["start"], h["start"]) >= 0.9 * (test["end"] - test["start"])
         for h in heavy)
@@ -266,8 +278,9 @@ def build_report(log_dir, since, until, today, test_log=None, evidence=()):
     runs, skipped = read_runs(log_dir, since, until)
     turns, bad_turns = _months(log_dir, "turns", since, until, _stamped("project"))
     turns = [t for t in turns if since <= _day(_epoch(t["at"])) <= until]
-    if test_log:
-        runs += [t for t in read_test_runs(test_log, since, until) if not _same_gate(t, runs)]
+    if test_log is not None:
+        project, path = _split_test_log(test_log)
+        runs += [t for t in read_test_runs(path, since, until, project) if not _same_gate(t, runs)]
     mark_neighbours(runs)
     count, not_judged = red_then_green(runs)
     seen = [_day(r["start"]) for r in runs]
