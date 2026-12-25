@@ -384,7 +384,7 @@ action_content.sha256(content: object) -> str
 action_content.differs_in(approved: Mapping, read_back: Mapping) -> tuple[str, ...]
 action_output.masked(value: object) -> str                       # never raises; the fixed text on failure
 action_output.check_content(row, *, data_class, project_id, project_root, provider, content) -> str  # the recorded class
-action_ledger.fold(data: bytes, project_id: str) -> Fold         # .proposals, .last_seq, .last_ts, .damaged; the reader names damage, it does not raise
+action_ledger.fold(data: bytes, project_id: str) -> Fold         # .proposals, .last_seq, .last_ts, .damaged, .missing, .lost, .last_repair; the reader names damage, it does not raise
 action_ledger.waits(proposal, now, unclaimed_h) -> tuple[str, ...]  # the `decisions` of decision 12
 action_ledger_write.transact(ledger: Path, project_id: str, build: Callable[[Fold], Sequence[Mapping]], *, now) -> Fold
 action_accounts.check(project_id, client_ref, account_ref, *, mode) -> None  # the codes of decision 9
