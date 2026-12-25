@@ -1,0 +1,1 @@
+- The overview of agents also reads Codex sessions (ADR-121, part 3): `scripts/lib/agent_turns_codex.py` turns the rollout files of the last 14 days into pointers, and a review seat or builder is never shown as a question of the operator.

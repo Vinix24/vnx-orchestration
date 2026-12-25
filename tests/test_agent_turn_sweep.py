@@ -24,10 +24,12 @@ from test_agent_turns_claude import AGENT, END, NOTICE, PLANTED, TYPED, home, pr
 NOW = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
 ASK = [user(**TYPED), said("x"), END]
 OFF = {"turns": 0, "not_read": 0, "busy": False, "enabled": False}
+ABSENT = "agent_turns_absent"  # an adapter that is not built
 
 
 @pytest.fixture
-def on(home):  # noqa: F811
+def on(home, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sweep, "ADAPTERS", ("agent_turns_claude", ABSENT))
     at.turns_dir().mkdir(parents=True)
     (at.turns_dir() / sweep.SWITCH).touch()
     return home
@@ -53,7 +55,7 @@ def test_a_round_writes_the_turns_and_a_second_one_only_its_sweep_line(on):
     put(on, ASK)
     result, fold = run()
     assert result == {"turns": 1, "not_read": 1, "busy": False, "enabled": True}
-    assert set(fold.last_read) == {AGENT} and fold.not_read == {"agent_turns_codex": "adapter_absent"}
+    assert set(fold.last_read) == {AGENT} and fold.not_read == {ABSENT: "adapter_absent"}
     before = (at.turns_dir() / at.LEDGER).read_bytes()
     assert run(5)[0]["turns"] == 0 and (at.turns_dir() / at.LEDGER).read_bytes()[len(before):].count(b"\n") == 1
     with at.writer(at.turns_dir(), wait_s=0):
@@ -96,7 +98,7 @@ def test_an_adapter_that_fails_keeps_what_it_gave_and_is_taken_back_later(on):
     _result, fold = run()
     assert ids(fold) == {"s-1"} and fold.not_read["agent_turns_claude"] == "file_unreadable"
     loop.unlink()
-    assert set(run(5)[1].not_read) == {"agent_turns_codex"}
+    assert set(run(5)[1].not_read) == {ABSENT}
 
 
 def test_a_round_stops_at_its_limit_and_the_next_goes_on_with_the_oldest(on, monkeypatch):
@@ -112,7 +114,7 @@ def test_a_round_stops_at_its_limit_and_the_next_goes_on_with_the_oldest(on, mon
     monkeypatch.setattr(sweep, "_clock", lambda: clock[0])
     _result, fold = run()
     assert order == ["a", "b"] and ids(fold) == {"a", "b"}
-    assert fold.last_read == {} and set(fold.not_read) == {"agent_turns_codex"}  # left over is neither
+    assert fold.last_read == {} and set(fold.not_read) == {ABSENT}  # left over is neither
     run(5), run(10)
     assert order == ["a", "b", "c", "a", "b", "a"]
     (at.turns_dir() / sweep.ORDER_FILE).write_text("{")  # only the order is lost
