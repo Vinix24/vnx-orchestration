@@ -19,9 +19,11 @@ logger = logging.getLogger(__name__)
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent.parent)
 _LIB_DIR = str(Path(__file__).resolve().parent)
-for _p in (_LIB_DIR, _SCRIPTS_DIR):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+# Appended, never in front: scripts/daily_metrics.py must not shadow the scripts/lib/daily_metrics/ package.
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
 
 QI_DB_FILENAME = "quality_intelligence.db"
 _DISPATCH_BRANCH_PREFIX = "dispatch/"
