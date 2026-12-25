@@ -24,7 +24,11 @@ cohort queries measure. Two more optional keys hold the operator's rules for age
     "own_message_senders": [{"dir": "~/some/folder", "decision": "B-20261222-0a1b2c3d"}]
 
 Without a matching row the answer is no. A malformed one of these two keys closes that key
-(``BoundaryRuleError``) and leaves every other field as it was.
+(``BoundaryRuleError``) and leaves every other field as it was. ``client_account_rules`` works the same way: which account
+belongs to which client, for the approval box (ADR-118 decision 9). ``action_accounts`` judges a pair against it::
+
+    "client_account_rules": [{"project": "proj-a", "client": "client-a", "accounts": ["mailbox-a"], "trial": false,
+                              "decision": "B-20261223-0a1b2c3d"}]
 
 The dispatch door asks ``work_refusal`` (ADR-117). Claude and local models get everything. For any other provider, codex included,
 no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``provider_exceptions``); the rest needs a row in
@@ -138,6 +142,14 @@ class ProviderClassRule:
 
 
 @dataclass(frozen=True)
+class ClientAccountRule:
+    project: str
+    client: Optional[str]  # None: the project's own accounts
+    accounts: Tuple[str, ...]
+    trial: bool
+
+
+@dataclass(frozen=True)
 class Boundary:
     configured: bool
     client_roots: Tuple[Path, ...] = ()
@@ -160,6 +172,8 @@ class Boundary:
     provider_work_rules: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
     # ``unusable``: the file is there, but a root, a client id or a work rule in it may be missing here.
     file_state: Literal["good", "missing", "unusable"] = "good"
+    client_account_rules: Tuple[ClientAccountRule, ...] = ()
+    client_account_rules_error: str = ""  # closes the approval box, not the file
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -275,6 +289,32 @@ def _rule_rows(data: dict, key: str, parse: Callable[[object], object]) -> Tuple
     return rows, ""
 
 
+def _client_account_row(row: object) -> Optional[ClientAccountRule]:
+    """The rule in one row; None when the row is malformed."""
+    from action_ledger import _REF  # the one form of an opaque id; here, so that only a file with the key loads the ledger
+    if not _has_fields(row, {"project", "client", "accounts", "trial", "decision"}):
+        return None
+    project, client, accounts, trial = row["project"], row["client"], row["accounts"], row["trial"]
+    if not _REF(project) or not (client is None or _REF(client)) or not isinstance(trial, bool):
+        return None
+    if not isinstance(accounts, list) or not accounts or not all(map(_REF, accounts)):
+        return None
+    return ClientAccountRule(project, client, tuple(accounts), trial) if len(set(accounts)) == len(accounts) else None
+
+
+def _client_account_fields(data: dict) -> Dict[str, object]:
+    key = "client_account_rules"
+    rules, error = _rule_rows(data, key, _client_account_row)
+    first: Dict[Tuple[str, Optional[str], str], int] = {}
+    for number, rule in enumerate(rules, 1):
+        for account in rule.accounts:
+            # One pair in two rows: nobody can say whether it is a trial.
+            earlier = first.setdefault((rule.project, rule.client, account), number)
+            if earlier != number and not error:
+                error = f"{key} is malformed: rows {earlier} and {number} bind the same account"
+    return {key: () if error else rules, f"{key}_error": error}
+
+
 def _message_rule_fields(data: dict) -> Dict[str, object]:
     rules, rules_error = _rule_rows(data, "provider_class_rules", _provider_class_row)
     senders, senders_error = _rule_rows(data, "own_message_senders", _own_sender_row)
@@ -350,6 +390,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         file_state="good" if usable else "unusable",
         provider_work_rules=work_rules,
         **_message_rule_fields(data),
+        **_client_account_fields(data),
     )
 
 
