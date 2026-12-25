@@ -439,6 +439,7 @@ class TestDeadlineFallback(_Base):
 SKILL = "rspoolskill"
 MARKER = "RS4-POOL-SKILL-MARKER-7c31"
 SKILL_DID = "20261027-pool-skill"
+REFS = {"base_ref": "origin/main", "work_ref": "dispatch/first", "pr_id": "14"}  # a restage keeps them (OI-3575)
 
 
 class TestSpecSkillDelivery(_Base):
@@ -460,7 +461,7 @@ class TestSpecSkillDelivery(_Base):
             "target_profile": {"provider": provider, "role": role,
                                "model": "kimi-k3" if provider == "kimi" else "sonnet"},
         }), encoding="utf-8")
-        spec = {"schema_version": 1, "deadline_seconds": 900}
+        spec = {"schema_version": 1, "deadline_seconds": 900, **REFS}
         if skill is not None:
             spec["skill"] = skill
         (d / "dispatch-spec.json").write_text(json.dumps(spec), encoding="utf-8")
@@ -505,6 +506,7 @@ class TestSpecSkillDelivery(_Base):
         self.assertEqual(result, EXIT_OK)
         self.assertEqual(seen.get("skill"), SKILL,
                          f"the door was staged without the spec's skill: {sorted(seen)}")
+        self.assertEqual({name: seen.get(name) for name in REFS}, REFS)
 
     def test_the_provider_lane_is_told_the_skill(self):
         self._spec(SKILL, provider="kimi")
@@ -512,7 +514,7 @@ class TestSpecSkillDelivery(_Base):
         with patch.object(pool_worker_runner, "_deliver_provider",
                           side_effect=lambda *a, **kw: (seen.update(kw), EXIT_OK)[1]):
             self.assertEqual(self._run(), EXIT_OK)
-        self.assertEqual(seen.get("skill"), SKILL)
+        self.assertEqual((seen.get("skill"), seen.get("refs")), (SKILL, REFS))
 
 
 def _fake_project_root(tmp_path):

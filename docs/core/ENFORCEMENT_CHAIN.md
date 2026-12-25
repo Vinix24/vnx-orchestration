@@ -63,6 +63,9 @@ spec cannot hide another folder's scan failure. A missing `dispatches/` director
 still counts as no spec. No spec or an absent `base_ref` field prints
 one WARNING naming the dispatch and lets the other checks proceed. A missing field
 does not hide a mismatch in another spec. `--dry-run` makes the same decision.
+A round (a spec whose `work_ref` or `pr_id` is this PR and whose `base_ref` is the PR's
+head branch, OI-3575) names no target: the check follows `parent_dispatch`, at most ten
+steps, to the first spec that does. Without one it prints the same WARNING.
 There is no override: retarget the PR with `gh pr edit --base` or correct the spec.
 A refusal writes no `pr_merged` receipt and makes no merge call.
 

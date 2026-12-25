@@ -769,8 +769,39 @@ def _plain_base_ref(value: Any) -> str:
     return branch
 
 
+def _is_round_on_head(spec: Any, pr_number: int, pr_head: Any) -> bool:
+    """A round of this PR on its own head branch; every identity it carries must name this PR, and one must."""
+    from pr_enforcement import _normalize_work_ref
+    if not isinstance(spec, dict) or type(spec.get("schema_version", 1)) is not int or spec.get("schema_version", 1) != 1:
+        return False
+    work_ref, pr_id = spec.get("work_ref"), spec.get("pr_id")
+    named = [] if work_ref is None else [isinstance(work_ref, str) and _normalize_work_ref(work_ref) == pr_head]
+    if isinstance(pr_id, str) and pr_id.strip().isdecimal():
+        named.append(int(pr_id) == pr_number)
+    return bool(named) and all(named) and "base_ref" in spec and _plain_base_ref(spec["base_ref"]) == pr_head
+
+
+def _target_dispatch(dispatch_id: str, pr_number: int, pr_head: Any, data_dir: Path) -> Optional[str]:
+    """The id whose specs name the PR's target: a round on the head names none, so its first parent that is no such
+    round (at most ten steps, no id twice), else None. Anything but a clean round is returned for the strict check."""
+    seen: List[str] = []
+    while dispatch_id and dispatch_id not in seen and len(seen) <= 10:
+        seen.append(dispatch_id)
+        paths, _ = dispatch_spec_paths(dispatch_id, data_dir=data_dir.resolve())
+        if not paths or any(path.resolve() != path for path in paths):
+            return dispatch_id
+        specs = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+        if not all(_is_round_on_head(spec, pr_number, pr_head) for spec in specs):
+            return dispatch_id
+        parents = [spec.get("parent_dispatch") for spec in specs]
+        if any(p != parents[0] or not (p is None or isinstance(p, str)) for p in parents):
+            raise ValueError(f"unusable parent_dispatch in the specs of {dispatch_id}: {parents}")
+        dispatch_id = parents[0]
+    return None
+
+
 def _check_dispatch_base_ref(
-    pr_number: int, pr_base: Any, dispatch_id: str, *, data_dir: Path,
+    pr_number: int, pr_base: Any, dispatch_id: str, *, data_dir: Path, pr_head: Any = None,
 ) -> Dict[str, Any]:
     """Compare PR baseRefName with every staged spec's base_ref for this dispatch.
 
@@ -778,11 +809,15 @@ def _check_dispatch_base_ref(
     agreement; NO-GO base_ref_mismatch on disagreement (including conflicting
     specs); GO with one WARNING when no spec or a base_ref field is absent.
     Invalid/unreadable evidence is NO-GO base_ref_unverifiable, never a warning.
+    A round that starts on *pr_head* answers through its parents (``_target_dispatch``).
     """
     missing, bases = [], {}
     try:
-        paths, why = (dispatch_spec_paths(dispatch_id, data_dir=data_dir.resolve())
-                      if dispatch_id else ([], "no dispatch id supplied"))
+        asked_id = _target_dispatch(dispatch_id, pr_number, pr_head, data_dir)
+        if asked_id != dispatch_id and dispatch_id:
+            _plain_base_ref(pr_base)  # an unreadable target stays refused, also when no parent answers
+        paths, why = (dispatch_spec_paths(asked_id, data_dir=data_dir.resolve()) if asked_id else
+                      ([], "no parent of this round names a target" if dispatch_id else "no dispatch id supplied"))
         if paths is None:
             raise ValueError(why)
         for path in paths:
@@ -803,7 +838,7 @@ def _check_dispatch_base_ref(
             if len(expected) > 1 or actual not in expected:
                 asked = repr(next(iter(expected))) if len(expected) == 1 else str(bases)
                 return dict(_door_gate("NO-GO", f"base_ref_mismatch: PR #{pr_number} targets {actual!r}, "
-                                       f"dispatch {dispatch_id} asked for {asked}"), reason_code="base_ref_mismatch")
+                                       f"dispatch {asked_id} asked for {asked}"), reason_code="base_ref_mismatch")
     except (OSError, UnicodeError, ValueError) as exc:
         return dict(_door_gate("NO-GO", f"base_ref_unverifiable: dispatch {dispatch_id}: {exc}"),
                     reason_code="base_ref_unverifiable")
@@ -821,7 +856,7 @@ def _apply_dispatch_base_ref(
     if gate["verdict"] == "GO":
         base_gate = _check_dispatch_base_ref(
             args.pr, (pr_data or {}).get("baseRefName"), args.dispatch_id,
-            data_dir=Path(ensure_env()["VNX_DATA_DIR"]),
+            data_dir=Path(ensure_env()["VNX_DATA_DIR"]), pr_head=(pr_data or {}).get("headRefName"),
         )
         if base_gate["verdict"] != "GO":
             return dict(gate, **base_gate)

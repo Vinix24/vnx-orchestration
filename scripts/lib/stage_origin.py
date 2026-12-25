@@ -23,6 +23,9 @@ for _p in (_LIB_DIR, _SCRIPTS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from dispatch_worktree_isolation import resolve_consumer_project_root  # noqa: E402
+from pr_enforcement import _normalize_work_ref  # noqa: E402
+
 QI_DB_FILENAME = "quality_intelligence.db"
 _DISPATCH_BRANCH_PREFIX = "dispatch/"
 
@@ -44,6 +47,39 @@ def _pr_head_branch(pr_number: int, project_root: Path) -> str:
     if not isinstance(branch, str) or not branch.strip():
         raise ValueError(f"origin_pr {pr_number}: gh returned no head branch")
     return branch.strip()
+
+
+def _round_head(work_ref: Optional[str], pr_id: Optional[str], project_root: Optional[Path]) -> Optional[str]:
+    """Head branch of the round ``work_ref`` or a decimal ``pr_id`` names, None without a round; raises ValueError."""
+    if (work_ref or "").strip():
+        if branch := _normalize_work_ref(work_ref):
+            return branch
+        raise ValueError(f"work_ref {work_ref!r} names no branch")
+    if not (isinstance(pr_id, str) and pr_id.strip().isdecimal()):  # a plan id is no PR number
+        return None
+    try:
+        return _pr_head_branch(int(pr_id), project_root or resolve_consumer_project_root())
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ValueError(f"pr_id {pr_id.strip()}: the head branch of the PR is unknown: {exc}") from exc
+
+
+def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: Optional[str],
+                       project_root: Optional[Path] = None) -> str:
+    """The ref a dispatch starts on: a given ``base_ref`` (one WARN line when it is not the head of the round), else
+    the head of its round, else ``origin/main``. An unreadable head raises ValueError, never main (OI-3575).
+    Without ``project_root`` GitHub is asked for the project the worktree is made in."""
+    given = (base_ref or "").strip()
+    try:
+        head = _round_head(work_ref, pr_id, project_root)
+    except ValueError as exc:
+        if not given:
+            raise
+        print(f"[stage] WARN base_ref {given} is used, not compared with the PR: {exc}", file=sys.stderr)
+        return given
+    if given and head and _normalize_work_ref(given) != head:
+        print(f"[stage] WARN base_ref {given} is not origin/{head}, the head branch of this round: "
+              "the worker starts without the changes of the PR", file=sys.stderr)
+    return given or (f"origin/{head}" if head else "origin/main")
 
 
 def _origin_from_oi(origin_oi: str, state_dir: Path) -> str:

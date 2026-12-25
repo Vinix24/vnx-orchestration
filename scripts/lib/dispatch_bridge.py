@@ -65,7 +65,7 @@ from dispatch_spec import (  # noqa: E402
     retired_gate_hint,
 )
 from skill_prefix import resolve_skill_dir, skill_search_paths  # noqa: E402
-from stage_origin import record_declared_edge  # noqa: E402
+from stage_origin import record_declared_edge, resolve_round_base  # noqa: E402
 from rework_attribution import ROUND_CAUSES  # noqa: E402
 
 # Legacy provider/mode strings → the closed Provider enum value. Legacy callers
@@ -774,7 +774,7 @@ def stage_spec_bundle(
     gate: str = "",
     dispatch_paths: tuple[dict, ...] = (),
     deadline_seconds: int = 3600,
-    base_ref: str = "origin/main",
+    base_ref: Optional[str] = None,  # omitted: stage_origin.resolve_round_base
     target_id_override: Optional[str] = None,
     requires_mcp: bool = False,
     allow_headless: bool = False,
@@ -839,7 +839,7 @@ def stage_spec_bundle(
     difficulty_block = _require_difficulty(difficulty, len(dispatch_paths), deadline_seconds)
     # 6. a named skill must exist in a skill tree BEFORE the bundle is written.
     skill = _require_known_skill(skill)
-    permission_policy_digest = policy_digest_for_role(role)  # P5: proven BEFORE any write
+    permission_policy_digest, base_ref = policy_digest_for_role(role), resolve_round_base(base_ref, work_ref, pr_id)  # BEFORE any write
 
     # 7. a docs dispatch carries the configured style file (refused unreadable, BEFORE any write).
     # Also sees the FINAL paths: docs-only metadata paths make this a docs dispatch.
@@ -892,7 +892,7 @@ def stage_spec_bundle(
         # (raw.get("track_id")) exactly like the other chain-link fields above.
         "track_id": (track_id or "").strip() or None,
         "deadline_seconds": int(deadline_seconds),
-        "base_ref": base_ref or "origin/main",
+        "base_ref": base_ref,
         "isolation": "worktree",
         "requires_mcp": bool(requires_mcp),
         "target_id_override": target_id_override or None,
@@ -1156,8 +1156,8 @@ def deliver_via_door(
     fix-forward onto an existing PR branch (``vnx dispatch-agent``) lands the
     same spec fields the internal callers already stage directly. All three
     default to None, which ``stage_spec_bundle`` resolves exactly like an
-    omitted kwarg (``base_ref`` -> "origin/main", ``pr_id``/``work_ref`` ->
-    None) — byte-identical prior behavior for a caller that never passes them.
+    omitted kwarg (``base_ref`` -> ``stage_origin.resolve_round_base``,
+    ``pr_id``/``work_ref`` -> None).
 
     ``skill`` (OI-2372): the spec-bound skill the caller already knows (the pool
     worker reads it back from the claimed dispatch's ``dispatch-spec.json``). It is
@@ -1179,7 +1179,7 @@ def deliver_via_door(
         gate=gate,
         pr_id=pr_id,
         work_ref=work_ref,
-        base_ref=base_ref if base_ref is not None else "origin/main",
+        base_ref=base_ref,
         project_id=project_id,
         deadline_seconds=deadline_seconds if deadline_seconds is not None else 3600,
         skill=skill,
@@ -1214,7 +1214,8 @@ def main(argv: Optional[list] = None) -> int:
 
 def _add_ref_args(parser) -> None:
     """The ref flags of ``stage``; they reach the spec as ``base_ref`` / ``work_ref`` / ``pr_id``."""
-    parser.add_argument("--base-ref", default="origin/main", dest="base_ref")
+    parser.add_argument("--base-ref", default=None, dest="base_ref",
+                        help="default: the head branch of --work-ref or of PR --pr-id, else origin/main")
     parser.add_argument("--work-ref", default=None, dest="work_ref")
     parser.add_argument("--pr-id", default=None, dest="pr_id")
 

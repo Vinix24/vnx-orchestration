@@ -17,8 +17,7 @@ Covers:
   2. vnx_dispatch_agent: explicit --base-ref/--work-ref/--pr-id -> deliver_via_door
      receives all three.
   3. dispatch_bridge.deliver_via_door: threads base_ref/work_ref/pr_id through to
-     bridge_dispatch, defaulting base_ref None -> "origin/main" (byte-identical to
-     pre-change behavior since stage_spec_bundle's own default is "origin/main").
+     bridge_dispatch; an omitted base_ref stays None, only staging fills it (OI-3575).
   4. End-to-end: an explicit --base-ref/--work-ref/--pr-id reaches the staged
      dispatch-spec.json (the actual lane-call payload).
   5. End-to-end: omitting all three produces a spec identical to before this change
@@ -184,16 +183,15 @@ class TestDeliverViaDoorRefFlagsDefault:
         return captured
 
     def test_omitted_kwargs_default_to_prior_behavior(self, monkeypatch):
-        """Callers that never pass base_ref/work_ref/pr_id at all (byte-identical to
-        pre-change call sites) must reproduce the exact prior defaults."""
+        """A caller that passes none of the three hands on None; staging fills the base (OI-3575)."""
         captured = self._capture_bridge_kwargs(monkeypatch)
-        assert captured.get("base_ref") == "origin/main"
+        assert captured.get("base_ref") is None
         assert captured.get("pr_id") is None
         assert captured.get("work_ref") is None
 
-    def test_explicit_none_base_ref_defaults_to_origin_main(self, monkeypatch):
+    def test_explicit_none_base_ref_stays_none(self, monkeypatch):
         captured = self._capture_bridge_kwargs(monkeypatch, base_ref=None)
-        assert captured.get("base_ref") == "origin/main"
+        assert captured.get("base_ref") is None
 
     def test_explicit_values_passed_through(self, monkeypatch):
         captured = self._capture_bridge_kwargs(
