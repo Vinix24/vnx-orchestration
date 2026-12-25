@@ -76,12 +76,13 @@ def home(tmp_path, monkeypatch):
 
 
 def read(home, *lines, **kw):
-    put(home, lines, **kw)
-    (session,) = codex.discover()
-    return codex.read_turns(session, None)
+    file = put(home, lines, **kw)  # not through discover: that leaves out a worker
+    return codex.read_turns(at.Session("codex", "s-1", file, codex.session_folder(file), "unknown"), None)
 
 
-def test_the_contract(home):
+def test_the_contract(home, monkeypatch):
+    monkeypatch.setattr(codex, "LEAVE_OUT_WORKERS", False)
+
     def write_session(folder):
         put(folder, [start(trigger="exec"), user("review this"), said("fine"), END], "gate", source="exec")
         return put(folder, [
@@ -101,7 +102,12 @@ def test_the_contract(home):
     (user(ROTATION), "cli", "user", "automatic"),
     (user(metadata={}), "cli", "user", None), (user(metadata={"user_input_order": None}), "cli", "user", None),
     (user(metadata=["user_input_order"]), "cli", "user", None), (user(metadata={}), "exec", "exec", None),
-    (user(TAGGED), "cli", "user", None), (user(INSTRUCTIONS), "cli", "user", None),
+    *((user(text), "cli", "user", "unknown") for text in (TAGGED, INSTRUCTIONS, "\n <b>", "#")),
+    *((user(text), source, "user", "worker") for text in (TAGGED, INSTRUCTIONS) for source in ("exec", SUBAGENT)),
+    *((user(text, {}), source, "user", None)
+      for text in (TAGGED, INSTRUCTIONS) for source in ("cli", "exec", SUBAGENT)),
+    (user(TAGGED), "vscode", "queue", "unknown"), (user(TAGGED), "cli", "exec", "worker"),
+    (user(TAGGED), None, "user", "unknown"),
     (message("developer", {"type": "input_text", "text": "x"}, metadata={"user_input_order": 1}), "cli", "user", None),
     (user(), "new", "user", "unknown"), (user(), None, "user", "unknown"), (user(), {}, "user", "unknown"),
     (user(), ["cli"], "user", "unknown"), (user(), "cli", "new", "unknown"), (user(), "cli", None, "unknown"),
@@ -206,6 +212,23 @@ def test_discover_gives_recent_files_of_the_codex_home(home, monkeypatch):
     for value in (str(home / "other"), "~/other"):
         monkeypatch.setenv("CODEX_HOME", value)
         assert [session.session_id for session in codex.discover()] == ["elsewhere"]
+
+
+@pytest.mark.parametrize("leave_out, found", [(None, {"typed", "new", "none", "list", "other"}), (False, {
+    "typed", "new", "none", "list", "other", "gate", "builder"})])
+def test_discover_leaves_out_workers_and_only_those(home, monkeypatch, leave_out, found):
+    if leave_out is not None:  # None: the switch as it ships
+        monkeypatch.setattr(codex, "LEAVE_OUT_WORKERS", leave_out)
+    for name, source in (("typed", "cli"), ("gate", "exec"), ("builder", SUBAGENT), ("new", "executor"), ("none", None),
+                         ("list", ["exec", "subagent"]), ("other", {"new": "subagent"})):
+        put(home, [], name, source=source)
+    assert {session.session_id for session in codex.discover()} == found == set(codex.liveness())
+
+
+def test_discover_reads_the_first_line_once(home, monkeypatch):
+    file, reads, read_lines = put(home, []), [], at.read_lines
+    monkeypatch.setattr(at, "read_lines", lambda path, position: reads.append(path) or read_lines(path, position))
+    assert [session.cwd for session in codex.discover()] == [Path("/work/desk")] and reads == [file]
 
 
 def test_a_folder_or_file_that_cannot_be_read_raises_after_the_others(home, monkeypatch):

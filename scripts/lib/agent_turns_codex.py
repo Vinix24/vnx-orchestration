@@ -15,6 +15,7 @@ from operator_steering_source import is_automatic
 
 HARNESS = "codex"
 MAX_AGE_S = 14 * 86400
+LEAVE_OUT_WORKERS = True  # 1541 of 1558 measured sessions, read by nobody; the contract test sets this to False
 TEXT_PART = {"user": "input_text", "assistant": "output_text"}  # `developer` is the harness speaking
 INTERACTIVE, BY_HAND = ("cli", "vscode"), ("user", "queue")
 STARTS, COMPLETES, ABORTS = "task_started", "task_complete", "turn_aborted"
@@ -68,11 +69,20 @@ def _meta(file: Path) -> Optional[Dict[str, Any]]:
     return payload if known else None
 
 
+def _folder(meta: Mapping[str, Any]) -> Optional[Path]:
+    cwd = meta.get("cwd")
+    return Path(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
+
+
 def session_folder(file: Path) -> Optional[Path]:
     """The folder the session started in; ``None`` when the first line is no ``session_meta`` or names no absolute
     folder. A file that is gone or cannot be read raises ``NotRead``: that is not a session without a folder."""
-    cwd = (_meta(file) or {}).get("cwd")
-    return Path(cwd) if isinstance(cwd, str) and os.path.isabs(cwd) else None
+    return _folder(_meta(file) or {})
+
+
+def _is_worker(source: Any) -> bool:
+    """A review seat or a builder. Only a positive mark counts: a session with a source nobody knows is shown."""
+    return source == "exec" or "subagent" in _dict(source)
 
 
 def _sessions_dir() -> Path:
@@ -81,7 +91,7 @@ def _sessions_dir() -> Path:
 
 
 def discover() -> Iterator[at.Session]:
-    """Every recent rollout file that is a session. What cannot be looked at raises, after the rest."""
+    """Every recent rollout file that is a session of no worker. What cannot be looked at raises, after the rest."""
     failures: List[Exception] = []
     seen, oldest = set(), time.time() - MAX_AGE_S
     for folder, _folders, names in os.walk(_sessions_dir(), onerror=failures.append):
@@ -92,12 +102,12 @@ def discover() -> Iterator[at.Session]:
                 if file in seen or not stat.S_ISREG(info.st_mode) or info.st_mtime < oldest:
                     continue
                 seen.add(file)
-                meta, cwd = _meta(file), session_folder(file)
+                meta = _meta(file)
             except (OSError, at.NotRead) as exc:
                 failures.append(exc)
                 continue
-            if meta is not None:
-                yield at.Session(HARNESS, meta["id"], file, cwd, "unknown")  # Codex has no account slot of ADR-090
+            if meta is not None and not (LEAVE_OUT_WORKERS and _is_worker(meta.get("source"))):
+                yield at.Session(HARNESS, meta["id"], file, _folder(meta), "unknown")  # no account slot of ADR-090
     for failure in failures:  # no sessions folder yet, or a file that was removed meanwhile, is no failure
         if not isinstance(failure, FileNotFoundError) and getattr(failure, "code", None) != "file_gone":
             raise failure
@@ -114,10 +124,10 @@ def _origin(line: Mapping[str, Any], source: Any, trigger: Any) -> Optional[str]
     text = _text(message)
     if message.get("role") != "user" or _dict(line.get("metadata")).get("user_input_order") is None:
         return None
-    if (text or "").lstrip().startswith(("<", "#")):  # a tag of the harness or an instructions file
-        return None
-    if source == "exec" or "subagent" in _dict(source) or trigger == "exec":
+    if _is_worker(source) or trigger == "exec":
         return "worker"
+    if (text or "").lstrip().startswith(("<", "#")):
+        return "unknown"  # looks like a tag of the harness or an instructions file, but the order says it was sent
     parts = _parts(message)
     if text is None and not (parts and all(part.get("type") == "input_image" for part in parts)):
         return "unknown"  # no text that can be read, and not just a picture either
