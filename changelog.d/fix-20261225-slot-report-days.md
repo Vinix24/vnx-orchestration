@@ -1,0 +1,1 @@
+- `vnx slot report` without `--since` now starts at the first recorded day (trial runs do not count) instead of a fixed date in January 2027.
