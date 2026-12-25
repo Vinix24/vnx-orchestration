@@ -1,0 +1,1 @@
+- Approval box (ADR-118): the operator binds accounts to clients with `client_account_rules` in the content boundary file, and `action_accounts.check_pair` refuses every other pair. Nothing calls it yet.
