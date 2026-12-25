@@ -414,7 +414,9 @@ def test_maybe_trigger_state_rebuild_reaper_logs_a_real_crash_end_to_end(
     actually crashes, and confirm the background reaper appends evidence —
     the third outcome (fired-and-failed) that used to not exist in the code."""
     fake_repo = tmp_path / "fake_repo"
-    (fake_repo / "scripts").mkdir(parents=True)
+    (fake_repo / "scripts" / "lib").mkdir(parents=True)
+    for name in ("state_rebuild_trigger.py", "event_outcome_semantics.py"):
+        shutil.copy(LIB_DIR / name, fake_repo / "scripts" / "lib")
     (fake_repo / "scripts" / "build_t0_state.py").write_text(
         "import sys\nsys.exit(9)\n", encoding="utf-8",
     )

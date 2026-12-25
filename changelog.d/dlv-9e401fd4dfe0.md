@@ -1,0 +1,1 @@
+- feat(grants): `vnx grant propose`, `list`, `accept` and `revoke` ask for a standing grant in the operator inbox, list its state, record the answer and take it back (ADR-116, SG-2 part 3). Nothing runs under a grant yet.

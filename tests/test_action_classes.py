@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -136,3 +137,17 @@ def test_row_gives_only_an_open_action(load):
 def test_the_security_paths(path, kind):
     assert smart_router.security_path_kind(path) == kind
     assert pr_size_policy.is_security_path(path, ()) is (kind is not None)
+
+
+def test_the_exit_table_is_the_one_of_the_adr():
+    text = (ROOT / "docs/governance/decisions/ADR-118-approval-box.md").read_text(encoding="utf-8")
+    claim = text.split("**`claim` tests in this order", 1)[1].split("\n", 1)[0]
+    expected = {}
+    for line in text.split("| Exit | Codes |\n|---|---|\n", 1)[1].split("\n\n", 1)[0].splitlines():
+        number, cell = re.fullmatch(r"\| (\d+)[^|]*\|(.*)\|", line).groups()
+        # Every code has an underscore; a state, a mode or a command in the same text has none.
+        for code in re.findall(r"`([a-z]+(?:_[a-z]+)+)`", claim if "the list of decision 6" in cell else cell):
+            assert expected.setdefault(code, int(number)) == int(number)
+    assert len(expected) > 40 and ac.EXIT_CODES == expected
+    assert {code: ac.exit_code(code) for code in expected} == expected
+    assert [ac.exit_code(code) for code in ("invented_code", "", None, 0, ["box_off"])] == [1] * 5

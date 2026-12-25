@@ -599,7 +599,7 @@ def test_an_unreadable_receipt_ledger_books_unknown_and_says_so(store, caplog):
     with caplog.at_level(logging.WARNING, logger="panel_leg_cost"):
         assert panel_leg_cost.stored_receipt_token_usage(
             store["state_dir"], provider=PROVIDER, dispatch_id="deepseek-gate-pr4242-1",
-            project_id=PROJECT) is None
+            project_id=PROJECT) == {}
 
     assert "unreadable" in caplog.text
 

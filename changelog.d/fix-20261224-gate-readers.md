@@ -1,0 +1,1 @@
+- Gate readers: a cut-off reviewer test run is red, a B3 rounds override made after a review of another head keeps its own line, and a started run with conflicting or unreadable usage, a quoted takeover refusal or a stall is booked as unknown instead of zero (OI-3551, OI-3549, OI-3546).

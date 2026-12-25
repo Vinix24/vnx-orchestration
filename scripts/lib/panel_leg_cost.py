@@ -235,7 +235,8 @@ def stored_receipt_token_usage(state_dir: Path, *, provider: str, dispatch_id: o
     """The usage the lane recorded on this run's own receipt in ``<state_dir>/t0_receipts.ndjson``.
 
     Exact ``dispatch_id`` and ``provider``; a receipt that names another project is not
-    this run's. Receipts that disagree, or an unreadable ledger, give ``None``.
+    this run's. ``None`` means no receipt counts anything. Receipts that disagree, or an
+    unreadable ledger, give ``{}``: usage that is unknown, so never a zero (ADR-063).
     """
     if provider not in harness_run_cost.BILLING_BY_PROVIDER or not isinstance(dispatch_id, str) or not dispatch_id:
         return None
@@ -250,10 +251,10 @@ def stored_receipt_token_usage(state_dir: Path, *, provider: str, dispatch_id: o
                 found.append(usage)
     except OSError as exc:
         logger.warning("panel_leg_cost: receipts for %s unreadable (%s): %s", dispatch_id, type(exc).__name__, exc)
-        return None
+        return {}
     if len(found) > 1:
         logger.warning("panel_leg_cost: receipts for %s disagree on usage; booked as unknown", dispatch_id)
-        return None
+        return {}
     return found[0] if found else None
 
 

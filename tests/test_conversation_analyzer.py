@@ -58,6 +58,12 @@ with patch.dict(os.environ, {
 # Helpers
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _no_content_rule(monkeypatch):
+    """These tests are about the lanes; their sessions name no project, which the content rules refuse (test_analyzer_inhoudsgrens.py)."""
+    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a: None)
+
+
 def _store_pins() -> dict:
     """The conftest's store-isolation env pins, for tests that clear os.environ.
 

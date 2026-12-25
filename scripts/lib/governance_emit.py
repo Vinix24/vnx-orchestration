@@ -901,6 +901,10 @@ def report_predates_attempt(
     return time_predates_attempt(mtime, attempt_started_at)
 
 
+# Linux stamps files with the coarse kernel clock, up to one tick behind datetime.now() (OI-3567).
+ATTEMPT_CLOCK_SLACK_S = 0.05
+
+
 def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[datetime, int, float]) -> bool:
     """The one rule for "older than the attempt"; ``None`` (no time read) is not older."""
     if isinstance(attempt_started_at, datetime):
@@ -911,7 +915,7 @@ def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[date
         raise TypeError(
             f"attempt_started_at must be a datetime or epoch seconds, got {attempt_started_at!r}"
         )
-    return mtime is not None and mtime < started
+    return mtime is not None and mtime < started - ATTEMPT_CLOCK_SLACK_S
 
 
 def is_attempt_sidecar(path: Union[str, Path]) -> bool:
@@ -962,14 +966,19 @@ def _rotation_blocks_emit(
 ) -> bool:
     """OI-3064/OI-3323: rotate a report older than the attempt, valid or not; True = keep it, stop.
 
-    Returns True only when a rotation was needed but failed (the caller then
-    returns the existing report). Without *attempt_started_at* nothing rotates.
+    An older JUnit moves too, first and also without a report, so a fresh report is
+    never verified with it (OI-3566). True only when a needed move failed (the caller
+    then writes nothing). Without *attempt_started_at* nothing moves.
     """
-    if overwrite or attempt_started_at is None or not report_path.exists():
+    if overwrite or attempt_started_at is None:
         return False
-    if not report_predates_attempt(report_path, attempt_started_at):
+    if report_path.exists() and not report_predates_attempt(report_path, attempt_started_at):
         return False
-    return rotate_stale_report(report_path, reports_dir, dispatch_id) is None
+    junit = reports_dir / f"{dispatch_id}.junit.xml"
+    if report_predates_attempt(junit, attempt_started_at):
+        if rotate_stale_report(junit, reports_dir, dispatch_id, ".junit.xml") is None:
+            return True
+    return report_path.exists() and rotate_stale_report(report_path, reports_dir, dispatch_id) is None
 
 
 def _warn_report_store_split_brain(report_path: Path, dispatch_id: str, data_dir: Path) -> None:
@@ -1027,7 +1036,7 @@ def emit_unified_report(
 
     *attempt_started_at* (OI-3064): when THIS attempt began, a ``datetime`` or
     epoch seconds. A stale report (mtime before it), valid or not, is
-    rotated to ``<id>.attempt-<n>.md`` and the fresh one takes its place; any
+    rotated to ``<id>.attempt-<n>.md`` (an older JUnit to ``.junit.xml``) and the fresh one takes its place; any
     other existing report follows the rules here. Without it, nothing rotates.
 
     When *body_override* is provided, that exact markdown string is written as

@@ -1,0 +1,1 @@
+- docs(adr): ADR-121, the overview of agents reads the session files of each harness, keeps a pointer and a hash per turn and never the text (AV-1); no code uses it yet.

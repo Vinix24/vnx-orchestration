@@ -171,14 +171,16 @@ def _rulegap_quote_refusal(ref: str, quote: Any) -> Optional[str]:
     return None
 
 def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_id: str, quote: Any,
-                    grant: bool) -> Optional[str]:
+                    grant: bool, stamp: str) -> Optional[str]:
     """Why ``answer`` (``--grant`` when ``grant``) is refused on this ledger, or None; run before and under the lock."""
     point = points.get(point_id) or {}
     ref = str(point.get("ref"))
     newer = [p["revisie"] for p in _pr_points({"points": points}, ref) if p["revisie"] > point["revisie"]] if ref.startswith("pr:") else []
     mine = [ln for ln in lines if ln.get("point_id") == point_id]
     for_grant = bool(_REF["grant"].match(ref))
-    shown = any(ln["kind"] == "presented" and ln["kanaal"] != "cli" for ln in mine)
+    shown = [oq.parse_ts(ln["ts"]) for ln in mine if ln["kind"] == "presented" and ln["kanaal"] != "cli"]
+    at = oq.parse_ts(stamp)  # of the answer line; `standing_grants.accept` wants the presentation strictly before it
+    before = at is not None and any(one is not None and one < at for one in shown)
     for failed, why in ((not point, "the point does not exist"), (point.get("state") != "open", "the point is closed"),
                         (any(ln["kind"] == "answer" for ln in mine), "the point is already answered"),
                         (grant and not ref.startswith("pr:"), "--grant needs a pr:<n> point"),
@@ -187,6 +189,7 @@ def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_i
                         (bool(newer), f"revision {max(newer or [0])} of {ref} replaces this point"),
                         (not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_QUOTE, f"the quote is empty or over {MAX_QUOTE} characters"),
                         (for_grant and not shown, "a grant: point needs to be presented to the operator on a channel other than cli"),
+                        (for_grant and not before, "a grant: point needs to be presented before the second of the answer; try again in a second"),
                         (grant and not shown, "--grant needs the point presented to the operator on a channel other than cli"),
                         (grant and (point.get("ceiling") is None or point.get("reason") is None),
                          "--grant needs a ceiling and a reason on the point")):
@@ -206,15 +209,15 @@ def answer(project_id: str, point_id: str, *, quote: str, vastgelegd_door: str, 
     if grant or _REF["grant"].match(str(points.get(point_id, {}).get("ref"))):
         import operator_queue_grant as qg  # lazy, only when needed: it loads the size measurement
         qg.check_actor(env, isatty)
-    why = _answer_refusal(points, lines, point_id, quote, grant)
+    stamp = now or oq._now()
+    why = _answer_refusal(points, lines, point_id, quote, grant, stamp)
     if why:
         raise oq.QueueRefused(why)
-    stamp = now or oq._now()
     fields = {"point_id": point_id, "citaat": quote, "vastgelegd_door": vastgelegd_door}
     if grant:
         fields["grant"] = qg.measure_grant(project_id, points[point_id], stamp)
     return oq.append_line(project_id, "answer", fields, now=stamp, state_dir=state_dir,
-                          guard=lambda points, lns: _answer_refusal(points, lns, point_id, quote, grant))
+                          guard=lambda points, lns: _answer_refusal(points, lns, point_id, quote, grant, stamp))
 
 def _answer_ts(project_id: str, pid: str, state_dir: Optional[Path]) -> Optional[str]:
     return next((r["ts"] for r in oq.answers(project_id, state_dir=state_dir) if r.get("point_id") == pid), None)

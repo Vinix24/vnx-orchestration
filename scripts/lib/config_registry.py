@@ -130,6 +130,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_STATE_REBUILD_NICE": _e(
+        "VNX_STATE_REBUILD_NICE", "integer", "15", "dispatch",
+        "Niceness added to the state rebuild and to the SessionStart reconcile.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_STATE_REBUILD_TIMEOUT_S": _e(
+        "VNX_STATE_REBUILD_TIMEOUT_S", "integer", "900", "dispatch",
+        "Seconds one state rebuild may take before its process group is ended.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_CLOSEOUT_COMMAND_TIMEOUT": _e(
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
@@ -576,6 +582,24 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "ADR-116: days with no end.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_MAX_DAYS": _e("VNX_STANDING_GRANTS_MAX_DAYS", "integer", "30", "gate",
         "ADR-116: most days of a grant.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_BUSINESS": _e("VNX_BUSINESS", "enum", "off", "gate",
+        "ADR-118 (row). off: the box takes no offer, claim, decision, withdrawal or probe. shadow: everything except "
+        "a claim. trial: a claim only for a trial pair. on: a claim for every other pair.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE",
+        allowed_values=("off", "shadow", "trial", "on")),
+    "VNX_ACTION_EXPIRY_H": _e("VNX_ACTION_EXPIRY_H", "integer", "72", "gate",
+        "ADR-118: hours until a proposal expires.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_APPROVAL_TTL_H": _e("VNX_ACTION_APPROVAL_TTL_H", "integer", "24", "gate",
+        "ADR-118: hours an approval stands.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_UNCLAIMED_H": _e("VNX_ACTION_UNCLAIMED_H", "integer", "24", "gate",
+        "ADR-118: hours until an unclaimed offer waits for the operator.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_CLAIM_LEASE_S": _e("VNX_ACTION_CLAIM_LEASE_S", "integer", "900", "gate",
+        "ADR-118: seconds a claim is leased.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_PROBE_MAX_AGE_H": _e("VNX_ACTION_PROBE_MAX_AGE_H", "integer", "36", "gate",
+        "ADR-118: most hours since the last passed probe.", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_ACTION_CONTENT_DIR": _e("VNX_ACTION_CONTENT_DIR", "string", "", "gate",
+        "ADR-118: folder for content files; empty gives content_missing.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "
