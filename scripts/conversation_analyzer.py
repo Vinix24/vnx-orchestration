@@ -52,6 +52,7 @@ def _write_heartbeat(args, stats, run_status, run_error):
             details["deep_disabled_skips"] = stats.deep_disabled_skips
             details["deep_config_skips"] = stats.deep_config_skips
             details["deep_no_lane_deferred"] = stats.deep_no_lane_deferred
+            details["account_counts"] = dict(stats.account_counts)
             causes = getattr(stats, "deep_failure_causes", None)
             if causes:
                 details["failure_causes"] = causes

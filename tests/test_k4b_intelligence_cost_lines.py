@@ -127,7 +127,7 @@ def _analyze_one_session(store, tmp_path, monkeypatch, project: str | None) -> d
                                        total_output_tokens=5000, tool_calls_total=20)
     result = DeepAnalyzer().analyze_session(
         _session_jsonl(tmp_path), metrics, da_module.SessionFlags(),
-        origin=SimpleNamespace(project_id=project),
+        origin=SimpleNamespace(project_id=project, cls="fabric"),
     )
     assert result is not None and "suggestions" in result
     return result

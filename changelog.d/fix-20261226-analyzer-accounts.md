@@ -1,0 +1,1 @@
+- The nightly analysis runs the sessions of a client group on the Claude account of that group (`session_accounts` in the content boundary file); a client session without a row is deferred (OI-3572).

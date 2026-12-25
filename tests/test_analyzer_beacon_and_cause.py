@@ -349,7 +349,7 @@ def test_restricted_deferral_with_claude_down_records_no_failure_cause(monkeypat
     stdout = json.dumps({"is_error": True, "result": "API Error: 402 Insufficient Balance"})
     monkeypatch.setattr(da_module.subprocess, "run", MagicMock(return_value=_fail_run(stdout)))
     analyzer = DeepAnalyzer()
-    assert analyzer._analyze_restricted("prompt") is None
+    assert analyzer._analyze_restricted("prompt", None, da_module.AccountChoice("no group")) is None
     assert analyzer.deep_failures == 0
     assert analyzer.deep_failure_causes == {}
     assert analyzer.deep_restricted_deferred == 1

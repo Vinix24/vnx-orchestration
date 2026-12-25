@@ -21,6 +21,7 @@ class DigestGenerator:
             f"- **{run_stats.sessions_deep}** sessies diep geanalyseerd (LLM)",
             f"- **{run_stats.deep_attempts}** diepte-pogingen, **{run_stats.deep_failures}** zonder bruikbaar resultaat",
             *self._degraded_lines(run_stats),
+            *(f"- Account {group}: **{n}**" for group, n in sorted(run_stats.account_counts.items())),
             f"- **{len(run_stats.suggestions)}** nieuwe verbeter-suggesties",
             f"- **{run_stats.total_tokens:,}** output tokens totaal",
             "",
