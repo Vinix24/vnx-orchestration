@@ -130,6 +130,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_STATE_REBUILD_NICE": _e(
+        "VNX_STATE_REBUILD_NICE", "integer", "15", "dispatch",
+        "Niceness added to the state rebuild and to the SessionStart reconcile.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_STATE_REBUILD_TIMEOUT_S": _e(
+        "VNX_STATE_REBUILD_TIMEOUT_S", "integer", "900", "dispatch",
+        "Seconds one state rebuild may take before its process group is ended.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_CLOSEOUT_COMMAND_TIMEOUT": _e(
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,
