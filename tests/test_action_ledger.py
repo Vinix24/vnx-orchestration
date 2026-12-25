@@ -2,7 +2,6 @@
 
 import json
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -256,9 +255,45 @@ def test_the_example_line_of_the_adr():
     assert al.proposal_id("proj-a", "draft-4711") == "A-92ccdbf7cfcde770"
 
 
-def test_a_long_ledger_is_not_slow():
-    ids = {n: al.proposal_id(P, f"k-{n}") for n in range(1, 20_001)}
+def fold_events(count):
+    """Folds ``count`` rule lines and returns the trace events of the frames in ``al``."""
+    ids = {n: al.proposal_id(P, f"k-{n}") for n in range(1, count + 1)}
     data = b"".join(raw({**lines("rule")[0], "seq": n, "idempotency_key": f"k-{n}", "proposal_id": own,
                          "chain_id": own}) for n, own in ids.items())
-    start = time.process_time()
-    assert al.fold(data, P).last_seq == 20_000 and time.process_time() - start < 2
+    events = 0
+
+    def trace(frame, event, arg):
+        nonlocal events
+        if frame.f_code.co_filename != al.__file__:
+            return None
+        events += 1
+        return trace
+
+    previous = sys.gettrace()
+    try:
+        sys.settrace(trace)
+        got = al.fold(data, P)
+    finally:
+        sys.settrace(previous)
+    assert (got.code, got.last_seq) == (None, count)
+    return events
+
+
+def extra_events_per_line():
+    short, middle, long = (fold_events(n) for n in (100, 200, 400))
+    return (middle - short) / 100, (long - middle) / 200
+
+
+def test_a_long_ledger_costs_the_same_per_line():
+    """It finds a loop over the earlier lines in this module, and not a copy inside one built-in call."""
+    first, second = extra_events_per_line()
+    assert first > 0 and first == second
+
+
+def test_the_measure_sees_a_loop_over_the_earlier_lines(monkeypatch):
+    source = "def step(proposals, line):\n    for _ in proposals:\n        pass\n    real(proposals, line)\n"
+    namespace = {"real": al._step}
+    exec(compile(source, al.__file__, "exec"), namespace)
+    monkeypatch.setattr(al, "_step", namespace["step"])
+    first, second = extra_events_per_line()
+    assert first < second
