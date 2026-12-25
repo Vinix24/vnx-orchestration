@@ -1,0 +1,1 @@
+- The SessionStart auto-close tick skips the reconcile within `VNX_SESSION_RECONCILE_INTERVAL_S` (default 1800 s) after a good run (OI-3447).

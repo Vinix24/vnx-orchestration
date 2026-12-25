@@ -133,6 +133,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_STATE_REBUILD_NICE": _e(
         "VNX_STATE_REBUILD_NICE", "integer", "15", "dispatch",
         "Niceness added to the state rebuild and to the SessionStart reconcile.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SESSION_RECONCILE_INTERVAL_S": _e(
+        "VNX_SESSION_RECONCILE_INTERVAL_S", "integer", "1800", "dispatch",
+        "Seconds after a good SessionStart reconcile in which the next start skips it; 0 always runs. A failed "
+        "run does not count.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_STATE_REBUILD_TIMEOUT_S": _e(
         "VNX_STATE_REBUILD_TIMEOUT_S", "integer", "900", "dispatch",
         "Seconds one state rebuild may take before its process group is ended.", subsystem="headless-dispatch-routing", status="ACTIVATE"),
