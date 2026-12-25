@@ -1,1 +1,0 @@
-- fix(daily-metrics): a run attempt GitHub answers unusably is named once in the `ci_runs` beacon and no longer keeps it on `fail` for two weeks; more than `VNX_CI_RUNS_MAX_UNREADABLE` (default 5) of them, and every other failed read, still fail (OI-3501).

@@ -785,20 +785,6 @@ def _record_switch_refusal(
     )
 
 
-def _record_content_observed(plan: "ExecutionPlan", project_id: Optional[str], state_dir: Path, cls: str, source: str) -> None:
-    """One locked line in ``content_class_observed.ndjson``. A failed append warns and never stops the dispatch."""
-    try:
-        import provider_switch
-        from deliverable_predecessor_gate import append_lines
-        from secret_patterns import mask
-        line = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "dispatch_id": plan.dispatch_id,
-                "project_id": project_id or "unresolved", "class": cls, "source": source,
-                "provider_family": provider_switch.family_of(plan.provider.value)}
-        append_lines(state_dir / "content_class_observed.ndjson", [{key: mask(value) for key, value in line.items()}])
-    except Exception as exc:
-        logger.warning("[dispatch_cli] content_class_observed line not written (%s)", type(exc).__name__)
-
-
 def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str], observed: Any = None) -> Optional[Reject]:
     """Which provider may get this work (ADR-117). The envelope asks the same again on the final prompt."""
     from content_class import content_paths, work_refusal
@@ -830,7 +816,9 @@ def _lane_verdict(
     (``_record_switch_refusal``), the dry-run writes nothing. A known-rejected lane is refused
     ``lane-known-rejected``.
     """
-    observed = None if dry_run else lambda *found: _record_content_observed(plan, project_id, state_dir, *found)
+    from content_observed import record_content_observed
+    observed = None if dry_run else lambda cls, source: record_content_observed(
+        state_dir, dispatch_id=plan.dispatch_id, project_id=project_id, provider=plan.provider.value, cls=cls, source=source)
     content_reject = _content_class_verdict(plan, project_id=project_id, observed=observed)
     if content_reject is not None:
         if not dry_run:

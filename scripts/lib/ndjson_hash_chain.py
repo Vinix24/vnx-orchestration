@@ -15,13 +15,17 @@ not a replacement.
 from __future__ import annotations
 
 import fcntl
+import gzip
 import hashlib
+import io
 import json
 import os
+import re
+import zlib
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, NamedTuple
 
 
 GENESIS_HASH = "0" * 64  # Sentinel for first entry in chain
@@ -33,6 +37,7 @@ GENESIS_HASH = "0" * 64  # Sentinel for first entry in chain
 # (ADR-005 append-only preserved) and without flipping the fleet-wide integrity
 # check RED on the first post-flip receipt.
 EPOCH_MARKER_TYPE = "chain_epoch_start"
+EPOCH_ANCHORED_TYPE = "chain_epoch_anchored"  # no marker: it says that git holds an anchor for ``epoch`` (ADR-034)
 
 
 def canonical_json(obj: dict) -> str:
@@ -201,24 +206,163 @@ def append_epoch_marker(path: Path, epoch: int) -> str:
         return _append_epoch_marker_locked(path, epoch)
 
 
-def _append_epoch_marker_locked(path: Path, epoch: int) -> str:
+def _append_epoch_marker_locked(path: Path, epoch: int, *, anchored: bool = False) -> str:
     """Body of ``append_epoch_marker``, minus lock acquisition.
 
     Caller MUST already hold ``ledger_lock_path(path)``'s flock. Exists so
     ``seal_and_commit_origin`` can open a new epoch inside its own
     already-held critical section without a second, self-deadlocking
-    ``flock()`` call (ADR-034 §4).
+    ``flock()`` call (ADR-034 §4); it passes ``anchored``, which keeps the nightly rotation away.
     """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    marker, written = epoch_marker_bytes(path.read_bytes() if path.exists() else b"", epoch, anchored=anchored)
+    with path.open("ab") as f:
+        f.write(written)
+        f.flush()
+        os.fsync(f.fileno())
+    return compute_entry_hash(marker)
+
+
+def epoch_marker_bytes(ledger: bytes, epoch: int, *, anchored: bool = False) -> tuple[dict, bytes]:
+    """The marker for ``epoch``, naming the epoch it closes (ADR-119), and the bytes to append, a torn tail closed."""
+    closer = _tail_closer(ledger)
     marker = {
         "type": EPOCH_MARKER_TYPE,
         "epoch": epoch,
         "epoch_ts": datetime.now(timezone.utc).isoformat(),
         "prev_hash": GENESIS_HASH,
+        **split_epochs(ledger + closer)[-1].facts(), **({"anchored": True} if anchored else {}),
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(marker) + "\n")
-    return compute_entry_hash(marker)
+    return marker, closer + json.dumps(marker).encode("utf-8") + b"\n"
+
+
+def _tail_closer(ledger: bytes) -> bytes:
+    if not ledger or ledger.endswith(b"\n"):
+        return b""
+    return b"\n" if _tail_entry(ledger.rsplit(b"\n", 1)[-1]) is not None else _TORN_TAIL_MARK + b"\n"
+
+
+def anchored_epochs(ledger: bytes) -> list:
+    """Every epoch that a line of the ledger calls anchored: a marker with the flag, or an entry of its own."""
+    entries = [_tail_entry(raw) or {} for raw in ledger.split(b"\n") if b"chain_epoch_" in raw]
+    return [entry.get("epoch") for entry in entries if entry.get("type") == EPOCH_ANCHORED_TYPE
+            or (entry.get("type") == EPOCH_MARKER_TYPE and entry.get("anchored", False) is not False)]
+
+
+def record_anchored_epoch_locked(path: Path, epoch: int) -> int:
+    """Append the ``chain_epoch_anchored`` entry, unless the ledger has it; the epoch. Caller holds the lock."""
+    ledger = path.read_bytes()
+    if epoch not in anchored_epochs(ledger):
+        closer = _tail_closer(ledger)
+        entry = {"type": EPOCH_ANCHORED_TYPE, "epoch": epoch, "timestamp": datetime.now(timezone.utc).isoformat(),
+                 "prev_hash": split_epochs(ledger + closer)[-1].facts()["prev_epoch_tail_hash"]}
+        with path.open("ab") as f:
+            f.write(closer + json.dumps(entry).encode("utf-8") + b"\n")
+    return epoch
+
+
+class LedgerEpoch(NamedTuple):
+    """One epoch: its bytes from its marker up to the next one. Epoch 0 has no marker."""
+    number: int | None  # None: the marker carries no usable number
+    marker: dict | None
+    raw: bytes
+
+    def facts(self) -> dict:
+        """What the marker after this epoch must say about it."""
+        tail = next((e for e in map(_tail_entry, reversed(self.raw.split(b"\n"))) if e is not None), None)
+        return {"prev_epoch": self.number, "prev_epoch_lines": self.raw.count(b"\n"),
+                "prev_epoch_tail_hash": None if tail is None else compute_entry_hash(tail),
+                "prev_epoch_sha256": hashlib.sha256(self.raw).hexdigest()}
+
+
+def split_epochs(ledger: bytes) -> list[LedgerEpoch]:
+    """The epochs in file order, never an empty list; an empty epoch 0 before a marker is left out."""
+    cuts, at, words = [(0, None)], 0, EPOCH_MARKER_TYPE.encode("ascii")
+    while (hit := ledger.find(words, at)) >= 0:
+        start, end = ledger.rfind(b"\n", 0, hit) + 1, ledger.find(b"\n", hit)
+        at = end + 1 if end >= 0 else len(ledger)
+        entry = _tail_entry(ledger[start:at].rstrip(b"\n"))
+        if entry is not None and entry.get("type") == EPOCH_MARKER_TYPE:
+            cuts.append((start, entry))
+    epochs = []
+    for (start, marker), end in zip(cuts, [cut[0] for cut in cuts[1:]] + [len(ledger)]):
+        number = 0 if marker is None else marker.get("epoch")
+        usable = marker is None or (type(number) is int and number >= 1)
+        epochs.append(LedgerEpoch(number if usable else None, marker, ledger[start:end]))
+    return epochs[1:] if len(epochs) > 1 and not epochs[0].raw else epochs
+
+
+MARKER_UNBOUND = "marker_without_prev_epoch"  # a marker from before ADR-119
+_BINDING_REASONS = {"prev_epoch": "epoch_number_mismatch", "prev_epoch_lines": "epoch_lines_mismatch",
+                    "prev_epoch_tail_hash": "epoch_tail_hash_mismatch", "prev_epoch_sha256": "epoch_sha256_mismatch"}
+
+
+def epoch_binding_problems(closed: LedgerEpoch, marker: dict) -> list[str]:
+    """Why ``marker`` does not vouch for the epoch before it; an empty list says that it does."""
+    if not any(name in marker for name in _BINDING_REASONS):
+        return [MARKER_UNBOUND]
+    if closed.number is None or marker.get("epoch") != closed.number + 1:
+        return ["epoch_number_mismatch"]
+    return [_BINDING_REASONS[name] for name, value in closed.facts().items()
+            if type(marker.get(name, ...)) is not type(value) or marker[name] != value]
+
+
+SEGMENT_DATED, SEGMENT_EPOCH, SEGMENT_LIVE = "dated", "epoch", "live"
+
+
+class LedgerSegment(NamedTuple):
+    """One file of a ledger. ``read`` raises ``OSError`` for a missing or damaged archive, never empty bytes."""
+    path: Path
+    kind: str
+    epoch: int | None = None
+    snapshot: bytes | None = None  # the live file, as it was before the archives were listed
+
+    def read(self) -> bytes:
+        if self.snapshot is not None:
+            return self.snapshot
+        try:
+            with gzip.open(self.path, "rb") as fh:
+                data = fh.read()
+        except (EOFError, zlib.error) as exc:
+            raise OSError(f"cannot decompress {self.path}: {exc}") from exc
+        if not data.endswith(b"\n"):  # only the live file may hold a torn tail
+            raise OSError(f"{self.path} is empty or ends inside a line")
+        return data
+
+
+def epoch_archive_path(path: Path, epoch: int) -> Path:
+    return path.parent / "archive" / f"{path.stem}_epoch-{epoch:06d}.ndjson.gz"
+
+
+def ledger_segments(path: Path) -> list[LedgerSegment]:
+    """The dated archives, the epoch archives in order, then the live file, always (ADR-119 decision 11). It is read
+    first: a rotation hides nothing. An epoch in both counts from the live file. A gap below a later epoch is listed."""
+    folder = path.parent / "archive"
+    try:
+        live = path.read_bytes()
+    except FileNotFoundError:
+        live = b""
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        names = []
+    in_live = split_epochs(live)
+    found = {name: re.fullmatch(re.escape(path.stem) + r"_epoch-(\d{6,})\.ndjson\.gz", name) for name in names
+             if name.startswith(f"{path.stem}_") and name.endswith(".ndjson.gz")}
+    numbers = {int(match[1]) for match in found.values() if match} - ({e.number for e in in_live} if live else set())
+    numbers |= set(range(1, max([in_live[0].number or 0, *numbers])))
+    oldest = in_live[0]
+    if 1 in numbers and 0 not in numbers:  # only its marker says whether there was an epoch 0
+        try:
+            with gzip.open(epoch_archive_path(path, 1), "rb") as fh:
+                oldest = split_epochs(fh.readline())[0]
+        except (OSError, EOFError, zlib.error):  # vnx-silent-except: it is in the list, and its own read raises
+            pass
+    if oldest.number == 1 and (oldest.marker or {}).get("prev_epoch_lines", 0) != 0:
+        numbers.add(0)
+    return [*(LedgerSegment(folder / name, SEGMENT_DATED) for name, match in found.items() if not match),
+            *(LedgerSegment(epoch_archive_path(path, n), SEGMENT_EPOCH, n) for n in sorted(numbers)),
+            LedgerSegment(path, SEGMENT_LIVE, in_live[0].number, live)]
 
 
 def _read_last_hash(path: Path) -> str | None:
@@ -410,7 +554,7 @@ def append_chains(tail_state: str, *, state_dir: Path | None = None) -> bool:
     return tail_state == TAIL_CHAINING or chain_receipts_variable_on(state_dir=state_dir)
 
 
-def verify_chain(path: Path) -> tuple[bool, list[dict], str]:
+def verify_chain(path: Path, data: bytes | None = None) -> tuple[bool, list[dict], str]:
     """Verify the hash-chain integrity of an NDJSON ledger (ADR-029 epoch-aware).
 
     Returns (is_valid, violations_list, status) where status is one of:
@@ -442,14 +586,15 @@ def verify_chain(path: Path) -> tuple[bool, list[dict], str]:
 
     violations_list contains dicts with: line_number and one of
     expected_prev_hash/actual_prev_hash, 'error', or 'note'.
+    ``data``, from ``verify_ledger``, is walked instead of the file: the bytes of an archive.
     """
     entries: list[tuple[int, dict]] = []
     parse_errors: list[dict] = []
 
-    if not path.exists() or path.stat().st_size == 0:
+    if data is None and (not path.exists() or path.stat().st_size == 0):
         return (True, [], "unchained")
 
-    with path.open("r", encoding="utf-8") as f:
+    with path.open("r", encoding="utf-8") if data is None else io.TextIOWrapper(io.BytesIO(data), "utf-8") as f:
         for line_no, line in enumerate(f, start=1):
             line = line.strip()
             if not line:
@@ -533,6 +678,43 @@ def verify_chain(path: Path) -> tuple[bool, list[dict], str]:
     if saw_prefix or saw_marker:
         return (True, [], "verified-segmented")
     return (True, [], "verified")
+
+
+def verify_ledger(path: Path) -> tuple[bool, list[dict], str]:
+    """``verify_chain`` for a ledger and its archives (ADR-119 decision 11). Every marker is checked against the epoch
+    before it (unbound ones pass only inside a file); a violation names its ``segment``. Dated: read, not verified."""
+    segments = ledger_segments(path)
+    archived = any(segment.kind == SEGMENT_EPOCH for segment in segments)
+    violations: list[dict] = []
+    before: LedgerEpoch | None = None  # the last epoch of the segment before; None: none, or unreadable
+    for segment in segments:
+        try:
+            data = segment.read()
+            if segment.kind == SEGMENT_DATED:
+                continue
+            _ok, found, status = verify_chain(segment.path, data)
+        except (OSError, UnicodeDecodeError) as exc:
+            if segment.kind == SEGMENT_LIVE:
+                raise
+            reason = "archive_missing" if isinstance(exc, FileNotFoundError) else "archive_unreadable"
+            violations.append({"segment": segment.path.name, "reason": reason, "error": str(exc)})
+            before = None
+            continue
+        epochs = split_epochs(data)
+        reasons = []
+        if segment.kind == SEGMENT_EPOCH and (len(epochs) != 1 or epochs[0].number != segment.epoch):
+            reasons.append("epoch_number_mismatch")  # the name and the content disagree
+        if segment.kind == SEGMENT_LIVE and archived and epochs[0].marker is None:
+            reasons.append("live_without_marker" if data else "live_missing")
+        if before is not None and epochs[0].marker is not None:
+            reasons += epoch_binding_problems(before, epochs[0].marker)
+        for closed, epoch in zip(epochs, epochs[1:]):
+            reasons += [r for r in epoch_binding_problems(closed, epoch.marker or {}) if r != MARKER_UNBOUND]
+        violations += [{"segment": segment.path.name, **item} for item in [*found, *({"reason": r} for r in reasons)]]
+        before = epochs[-1]
+    if violations:
+        return False, violations, "broken"
+    return True, [], "verified-segmented" if archived else status
 
 
 def walk_chain(path: Path) -> Iterator[tuple[int, dict, str]]:

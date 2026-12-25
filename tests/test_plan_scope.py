@@ -594,6 +594,10 @@ def test_security_path_lists_are_pinned():
         ("scripts/lib/operator_queue_grant.py", "inbox-import"),
         ("scripts/lib/operator_queue_inbox.py", "inbox-import"),
         ("scripts/lib/operator_queue_steering_verdict.py", "inbox-import"),
+        ("scripts/lib/action_", "action-box"),
+        ("scripts/action_cli.py", "action-box"),
+        ("scripts/lib/standing_grant", "standing-grant"),
+        ("scripts/grant_cli.py", "standing-grant"),
     )
     assert getattr(smart_router, "_SECURITY_DIR_NAMES", None) == (("hooks", "hooks"),)
     assert getattr(smart_router, "_SECURITY_NAME_MARKERS", None) == (

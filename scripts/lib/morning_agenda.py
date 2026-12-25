@@ -7,27 +7,22 @@ Read-only. Anything it cannot read raises ``AgendaUnreadable`` with the reason; 
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import operator_queue as oq
+import operator_queue_ask as qa
 from operator_queue_dream_analyzer import REVIEW_SUFFIX
 from morning_snapshot import _load_snapshot, _snapshot_path, decision_status
 
 SCHEMA = "morning_agenda/1"
 TOP_KEYS = ("schema", "project_id", "day", "snapshot_written_at", "points")
 POINT_KEYS = ("point_id", "project_id", "source", "ref", "question", "advice", "classification",
-              "age_seconds", "status", "decide_command")
+              "age_seconds", "status", "decide_command", "close_note")
 SOURCES = {1: "promote", 2: "decision", 3: "dream", 4: "analyzer", 5: "steering", 6: "permission",
            7: "cap_verdict", 8: "question"}
 STATUSES = ("open", "decided")
-# Mirrors the ref rule of operator_queue_ask.answer; tests/test_morning_round_cli.py runs answer() for every ref form to pin it.
-ANSWERABLE_REF_PREFIXES = ("antwoord:", "pr:", "grant:")
-_GRANT_REF = re.compile(r"grant:([0-9a-f]{64})\Z")
-
-
 class AgendaUnreadable(ValueError):
     """No agenda can be shown: no snapshot, an unreadable snapshot or ledger, or a point the ledger lacks."""
 
@@ -35,13 +30,13 @@ class AgendaUnreadable(ValueError):
 def decide_command(source: str, point_id: str, ref: str) -> Optional[str]:
     """The command that carries out the decision, as the source dictates; None where the source has no command."""
     if source in ("decision", "question"):  # `inbox answer` refuses every other ref: the source decides those
-        granted = _GRANT_REF.match(ref)
-        if not ref.startswith(ANSWERABLE_REF_PREFIXES) or (ref.startswith("grant:") and not granted):
+        kind = qa.answer_kind(ref)
+        if kind is None:
             return None
-        quote = "..."
-        if granted:  # the operator types the exact copy block; ``ask`` opened the point with this text and no other
+        quote = qa.ANSWER_QUOTES[kind]
+        if quote is None:  # the operator types the exact copy block; ``ask`` opened the point with this text and no other
             import standing_grants  # lazy: only a grant: point needs it
-            quote = standing_grants.copy_block(granted.group(1))
+            quote = standing_grants.copy_block(ref.partition(":")[2])
         return f'vnx inbox answer {point_id} --quote "{quote}"'
     if ref.startswith("project:"):  # a fleet point routed here as project:<owner>/<ref>: the owner's store decides it, not this one
         return None
@@ -60,6 +55,12 @@ def decide_command(source: str, point_id: str, ref: str) -> Optional[str]:
     if source == "analyzer" and form == "archival":  # `vnx learning approve` refuses to run without the gate token and a reason
         return f'vnx learning approve {bare} --approval-id "..." --reason "..."'
     return None
+
+
+def close_note(source: str, ref: str) -> Optional[str]:
+    """One sentence on how the point gets closed or answered differently; None where the code has nothing to add."""
+    kind, colon, _ = ref.partition(":")
+    return qa.REF_NOTES.get(kind) if colon and source in ("decision", "question") else None
 
 
 def _age(asked_at: Any, now: datetime) -> Optional[int]:
@@ -95,6 +96,7 @@ def build_agenda(project_id: str, day: str, *, state_dir: Path, now: datetime) -
             "classification": item.get("klasse") or None,
             "age_seconds": _age(ledger_point.get("asked_at"), now), "status": decided,
             "decide_command": decide_command(source, pid, str(item.get("ref"))),
+            "close_note": close_note(source, str(item.get("ref"))),
         })
     return {"schema": SCHEMA, "project_id": project_id, "day": day, "snapshot_written_at": written,
             "points": points}
@@ -106,5 +108,6 @@ def render_text(agenda: Dict[str, Any]) -> str:
         age = "?" if p["age_seconds"] is None else f"{p['age_seconds']}s"
         line = (f"{p['point_id']} {p['source']} {p['classification'] or 'unclassified'} {age} "
                 f"{p['status']}: {p['question']}")
-        lines.append(line + (f" | advice: {p['advice']}" if p["advice"] else ""))
+        line += f" | advice: {p['advice']}" if p["advice"] else ""
+        lines.append(line + (f" | {p['close_note']}" if p["close_note"] else ""))
     return "\n".join(lines)

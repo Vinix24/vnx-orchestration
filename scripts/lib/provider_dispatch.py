@@ -417,13 +417,13 @@ def _enrich_instruction(args: argparse.Namespace) -> str:
 
 def _content_checked(args: argparse.Namespace, text: str, *, final: bool = True) -> str:
     """``text`` when the lane's provider may get it, else ``ContentRefused``; litellm is judged on the model it calls, and
-    the final text of a Claude start on the host that receives it."""
+    the final text of a Claude start on the host that receives it. Only the final check writes the observe line."""
     model, provider = vars(args).get("_litellm_model"), getattr(args, "provider", None)
     if final and provider == "claude":
         from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
         provider = _prompt_receiver("claude-subprocess", args.model)
     review_content_check.require(
-        f"litellm:{model}" if model else provider, text, state_dir=_resolve_state_dir(),
+        f"litellm:{model}" if model else provider, text, state_dir=_resolve_state_dir(), start_id=args.dispatch_id if final else None,
         kind=review_content_check.DIFF if getattr(args, "role", None) == "review-gate" else None)
     return text
 

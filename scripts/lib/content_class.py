@@ -813,6 +813,17 @@ def _work_origins(text: str, project_id: Optional[str], root: Optional[Path], pa
     return [replace(o, cls=OWN) if o.cls == FABRIC and o.project_id not in registered else o for o in found]
 
 
+def work_signals(texts: Iterable[str], *, project_id: Optional[str], project_root: Optional[Path],
+                 boundary: Boundary) -> Tuple[Origin, ...]:
+    """Every signal of ``_work_origins``: the id, the root and what each text names, not only the strictest.
+    For a caller that judges each on its own (ADR-118). An error comes through, and the caller refuses. It does not
+    look at ``boundary.file_state``: without a good file a missing signal says nothing."""
+    if isinstance(texts, (str, bytes)):  # its characters would be judged one by one, and none names a folder
+        raise TypeError("texts is a list of texts, not one text")
+    named = [origin for text in texts for origin in _text_origins(text, boundary)]
+    return (*_work_origins("", project_id, project_root, [], boundary), *named)
+
+
 def _own_work_refused(project_id: Optional[str]) -> bool:
     """False only when ``VNX_CONTENT_CLASS_OWN`` reads as exactly ``observe``."""
     import config_registry

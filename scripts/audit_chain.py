@@ -14,7 +14,7 @@ for the --project-root repo and the --anchor-ref branch, and seals only when it 
 confirmed. A copy of the ledger is verified with the identity of production by
 passing the same --project-id/--project-root/--anchor-ref and a --data-dir whose
 relative layout matches (copy at <dir>/state/t0_receipts.ndjson, --data-dir <dir>).
-``verify`` without any identity argument walks the epochs only and checks no anchor.
+``verify`` without any identity argument walks the epochs, of the archives too, and checks no anchor.
 """
 import argparse
 import dataclasses
@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import chain_origin_anchor as coa  # noqa: E402
-from ndjson_hash_chain import verify_chain, walk_chain  # noqa: E402
+from ndjson_hash_chain import verify_ledger, walk_chain  # noqa: E402
 from project_root import resolve_central_data_dir, resolve_project_id, resolve_project_root  # noqa: E402
 
 
@@ -113,7 +113,7 @@ def _resolve_identity(args):
 
 def _cmd_verify(args):
     if not any((args.project_id, args.project_root, args.data_dir, args.anchor_ref_given)):
-        ok, violations, status = verify_chain(args.path)
+        ok, violations, status = verify_ledger(args.path)
         payload, code = _verify_report(args.path, ok, violations, status)
         payload["anchor_checked"] = False
         return payload, code
@@ -122,6 +122,10 @@ def _cmd_verify(args):
         args.path.expanduser(), project_root=root, project_id=project_id,
         project_data_dir=data_dir, anchor_ref=args.anchor_ref,
     )
+    if ok:  # the anchor walk reads the live file only
+        ledger_ok, found, ledger_status = verify_ledger(args.path.expanduser())
+        if not ledger_ok:
+            ok, violations, status = ledger_ok, found, ledger_status
     payload, code = _verify_report(args.path, ok, violations, status)
     payload.update(anchor_checked=True, ledger_identity=identity,
                    anchor=dataclasses.asdict(provenance) if provenance else None)

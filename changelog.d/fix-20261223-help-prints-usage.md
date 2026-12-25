@@ -1,1 +1,0 @@
-- fix(cli): `bin/vnx <command> --help` prints usage in every mode and never runs the command; a command without arguments, and `vnx update`, now refuse an unknown option with exit 2 (OI-3448, OI-3494, OI-3498).

@@ -1,5 +1,6 @@
 """morning round D2c: vnx morning-round agenda and the pinned schema morning_agenda/1."""
 import json
+import shlex
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import morning_agenda as ma
 import morning_snapshot as ag
 import operator_queue as oq
+import operator_queue_ask as oqa
 
 P, DAY = "proj-a", "2026-11-19"
 GRANT = "grant:" + "ab" * 32
@@ -162,7 +164,6 @@ def test_archival_command_parses_in_the_real_cli(monkeypatch):
 def test_every_decide_command_parses_in_the_real_cli(source, ref, monkeypatch):
     cmd = ma.decide_command(source, "p1", ref)
     assert cmd, source
-    import shlex
     argv = shlex.split(cmd)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     if argv[:2] == ["vnx", "deliverable"]:
@@ -206,28 +207,49 @@ def test_every_decide_command_parses_in_the_real_cli(source, ref, monkeypatch):
         assert (captured["ns"].command, captured["ns"].ids) == ("accept", "1")
 
 
-def test_decide_command_is_printed_only_for_a_ref_the_inbox_answers(tmp_path, monkeypatch):
-    import operator_queue_ask as oqa
+# one sample ref per kind of ``parse_ref``: (bron, ref, extra of the point)
+SAMPLES = {"antwoord": (8, "antwoord:0123456789ab", None), "pr": (2, "pr:3073", {"ceiling": 5, "reason": "one_working_unit"}),
+           "proposal": (2, "proposal:abc123def456", None), "rulegap": (2, "rulegap:backend-developer:NSF:a_rule", None),
+           "grant": (2, GRANT, None), "dlv": (2, "dlv:abc", None), "oi": (2, "oi:7", None), "track": (2, "track:t1:done", None),
+           "config": (2, "config:k", None), "verdict": (2, "verdict:v1", None), "msg": (2, "msg:M-0123456789abcdef:no_ack", None)}
+
+
+@pytest.mark.parametrize("kind", sorted(oqa._REF))
+def test_every_ref_kind_gets_a_command_that_closes_it_or_is_refused(kind, tmp_path, monkeypatch):
+    assert kind in SAMPLES, f"ref kind {kind!r} has no sample here: add it, and to ANSWER_QUOTES or REF_NOTES"
+    bron, ref, extra = SAMPLES[kind]
+    assert oqa.parse_ref(ref)[0] == kind
     sd = tmp_path / "state"
     monkeypatch.setenv("CLAUDE_ROLE", "orchestrator")
-    refs = {"antwoord:0123456789ab": (8, None), "pr:3073": (2, {"ceiling": 5, "reason": "one_working_unit"}), "oi:7": (2, None),
-            "track:t1": (2, None), "config:k": (2, None), "verdict:v1": (2, None), GRANT: (2, None)}
-    seen = {}
-    for ref, (bron, extra) in refs.items():
-        assert oq.open_point(P, bron=bron, ref=ref, vraag="q", sluit_bij="x", opened_by="t", state_dir=sd, extra=extra)
-        seen[ref] = oq.point_id(P, bron, ref, 1)
-        oq.append_line(P, "presented", {"point_id": seen[ref], "kanaal": "mc", "sessie": "s"}, state_dir=sd)
-    for ref, pid in seen.items():
-        source = "question" if ref.startswith("antwoord:") else "decision"
-        cmd = ma.decide_command(source, pid, ref)
-        if ref.startswith(ma.ANSWERABLE_REF_PREFIXES):
-            quote = f"grant {'ab' * 6} accept" if ref == GRANT else "..."
-            assert cmd == f'vnx inbox answer {pid} --quote "{quote}"', ref
-            assert oqa.answer(P, pid, quote="yes", vastgelegd_door="t", state_dir=sd), ref
-        else:
-            assert cmd is None, ref
-            with pytest.raises(oq.QueueRefused, match="the source decides"):
-                oqa.answer(P, pid, quote="yes", vastgelegd_door="t", state_dir=sd)
+    assert oq.open_point(P, bron=bron, ref=ref, vraag="q", sluit_bij="x", opened_by="t", state_dir=sd, extra=extra)
+    pid = oq.point_id(P, bron, ref, 1)
+    oq.append_line(P, "presented", {"point_id": pid, "kanaal": "mc", "sessie": "s"}, now="2026-12-01T08:00:00Z", state_dir=sd)
+    source = ma.SOURCES[bron]
+    cmd = ma.decide_command(source, pid, ref)
+    if cmd is None:
+        with pytest.raises(oq.QueueRefused, match="the source decides"):
+            oqa.answer(P, pid, quote="yes", vastgelegd_door="t", state_dir=sd)
+        assert ma.close_note(source, ref), f"ref kind {kind!r} has no command and no note on how it closes"
+        return
+    import inbox_cli
+    argv = shlex.split(cmd)
+    assert argv[:3] == ["vnx", "inbox", "answer"], cmd
+    assert inbox_cli.main(["--project-id", P, "--state-dir", str(sd), "--logdir", str(tmp_path / "log"), *argv[2:]]) == 0
+    oqa.read_asked(P, data_root=tmp_path, state_dir=sd)
+    assert oq.read_state(P, state_dir=sd)["points"][pid]["state"] != "open", f"ref kind {kind!r} stays open after: {cmd}"
+
+
+def test_the_ref_kinds_of_parse_ref_answer_and_the_agenda_match():
+    known, answered, noted = set(oqa._REF), set(oqa.ANSWER_QUOTES), set(oqa.REF_NOTES)
+    assert not known - answered - noted, f"ref kinds without a command or a note: {known - answered - noted}"
+    assert not (answered | noted) - known, f"ref kinds parse_ref does not know: {(answered | noted) - known}"
+
+
+def test_the_note_reaches_the_agenda_text(env):
+    sd, _, _ = env
+    agenda = ma.build_agenda(P, DAY, state_dir=sd, now=NOW)
+    agenda["points"][0]["close_note"] = ma.close_note("decision", "oi:7")
+    assert ma.render_text(agenda).splitlines()[1].endswith(" | " + oqa.REF_NOTES["oi"])
 
 
 def test_point_missing_on_the_second_read_is_agenda_unreadable(env, monkeypatch):

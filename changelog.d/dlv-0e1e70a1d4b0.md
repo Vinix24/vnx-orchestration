@@ -1,1 +1,0 @@
-- Builder prompts give one instruction for commit, push, tests and state writes; the security-engineer role remediates instead of auditing.

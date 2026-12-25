@@ -263,7 +263,7 @@ def test_unknown_status_exits_nonzero_and_names_it(
     spec = importlib.util.spec_from_file_location("audit_chain_under_test", _AUDIT_CHAIN)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    monkeypatch.setattr(mod, "verify_chain", lambda p: (True, [], "mystery-state"))
+    monkeypatch.setattr(mod, "verify_ledger", lambda p: (True, [], "mystery-state"))
     monkeypatch.setattr(sys, "argv", ["audit_chain.py", "verify", str(tmp_path / "x")])
 
     try:

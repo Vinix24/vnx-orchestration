@@ -2,10 +2,11 @@
 import os
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import content_class as cc
 import provider_switch as ps
+from content_observed import record_content_observed
 from review_read_deny import REASON as _READ_DENY, ReadDenyUnavailable, checked_boundary
 from vnx_paths import project_id_from_state_dir, resolve_paths
 
@@ -54,9 +55,9 @@ def _kept(project_id: Optional[str], root: Path, boundary: cc.Boundary) -> Optio
     return (cc.CLIENT, cc.SRC_CLIENT_PROJECT_ID) if respelled else None
 
 def review_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path], kind: Optional[str] = None,
-                   boundary: Optional[cc.Boundary] = None) -> Optional[str]:
+                   boundary: Optional[cc.Boundary] = None, observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
     """Why ``provider`` may not start on ``text`` (masked; never the text or a path), or None. Never raises: an exception refuses.
-    ``project_root`` None is the project of this process. ``work_refusal`` holds the rules."""
+    ``project_root`` None is the project of this process. ``work_refusal`` holds the rules; ``observed`` is passed on to it."""
     try:
         if is_inside(provider) or cc._family(provider) == ps.TOOLING: return None
         boundary = boundary or _boundary()
@@ -70,7 +71,7 @@ def review_refusal(provider: str, *, text: str, project_id: Optional[str], proje
         if not isinstance(text, str): raise TypeError("no text")
         if kind == DIFF and not (boundary.canary_token and boundary.canary_token in text): text = ""
         if (kept := _kept(project_id, project_root, boundary)) is None:
-            return cc.work_refusal(provider, text=text, project_id=project_id, project_root=project_root, boundary=boundary)
+            return cc.work_refusal(provider, text=text, project_id=project_id, project_root=project_root, boundary=boundary, observed=observed)
         cls, source, advice = *kept, _ADVICE
     except ReadDenyUnavailable as exc:
         cls, source, problem = cc.UNKNOWN, "boundary_file_unusable", str(exc).removeprefix(f"{_READ_DENY}: ")
@@ -79,7 +80,12 @@ def review_refusal(provider: str, *, text: str, project_id: Optional[str], proje
         cls, source, advice = cc.UNKNOWN, f"check_failed:{type(exc).__name__}", f"the content could not be checked; {_ADVICE}"
     return cc._content_line(cls, provider, project_id, source, advice)
 
-def require(provider: str, text: str, *, state_dir: Path, project_root: Optional[Path] = None, kind: Optional[str] = None) -> None:
-    """Right before a start: raise ``ContentRefused`` when ``provider`` may not get ``text``. ``state_dir`` names the project."""
-    reason = review_refusal(provider, text=text, project_id=project_id_from_state_dir(state_dir), project_root=project_root, kind=kind)
+def require(provider: str, text: str, *, state_dir: Path, project_root: Optional[Path] = None, kind: Optional[str] = None,
+            start_id: Optional[str] = None) -> None:
+    """Right before a start: raise ``ContentRefused`` when ``provider`` may not get ``text``. ``state_dir`` names the project.
+    ``start_id``: this is the last check before the start, so work that ``observe`` lets through gets its ledger line."""
+    project_id, seen = project_id_from_state_dir(state_dir), []
+    reason = review_refusal(provider, text=text, project_id=project_id, project_root=project_root, kind=kind, observed=lambda *found: seen.append(found))
     if reason: raise ContentRefused(reason)
+    for cls, source in seen if start_id else ():
+        record_content_observed(state_dir, dispatch_id=start_id, project_id=project_id, provider=provider, cls=cls, source=source)

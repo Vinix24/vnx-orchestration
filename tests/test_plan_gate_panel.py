@@ -43,6 +43,14 @@ _REAL_SUBPROCESS_RUN = subprocess.run
 
 
 @pytest.fixture(autouse=True)
+def _stand_in_checkout(tmp_path_factory, monkeypatch):
+    """A plan-gate run writes its attest ledgers into the checkout it runs in; never into this one."""
+    root = tmp_path_factory.mktemp("checkout")
+    (root / ".git").mkdir()
+    monkeypatch.chdir(root)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_seat_ledger(monkeypatch, tmp_path):
     """Give every test its own seat/round ledger.
 

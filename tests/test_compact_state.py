@@ -662,9 +662,9 @@ def _receipts_rotating_report(capsys: pytest.CaptureFixture[str]) -> dict:
 # ---------------------------------------------------------------------------
 
 def _chained_ledger(state: Path, lines: int) -> Path:
-    """A ``lines``-line ledger written by the repo's chain writer (marker included)."""
+    """A ``lines``-line chained ledger that was never sealed; a sealed one rotates (test_ledger_epoch_rotation.py)."""
     live = state / "t0_receipts.ndjson"
-    nhc.append_epoch_marker(live, 1)
+    live.write_text('{"seq": -1, "event_type": "task_complete"}\n', encoding="utf-8")
     for seq in range(lines - 1):
         nhc.append_chained_entry(live, {"seq": seq, "event_type": "task_complete"})
     return live

@@ -39,6 +39,12 @@ from provider_spawns.deepseek_harness_spawn import build_harness_argv, build_har
 NOTICE = "[claude-code:unrecognized_model] {\"model\":\"deepseek-flash\",\"query_source\":\"sdk\"}"
 
 
+@pytest.fixture(autouse=True)
+def _no_content_rule(monkeypatch):
+    """These tests are about the lanes; their sessions name no project, which the content rules refuse (test_analyzer_inhoudsgrens.py)."""
+    monkeypatch.setattr(DeepAnalyzer, "_outside_refusal", lambda *a: None)
+
+
 def _load_cli():
     spec = importlib.util.spec_from_file_location("analyzer_cli_r2", SCRIPTS / "conversation_analyzer.py")
     with patch.dict(os.environ, _import_env):

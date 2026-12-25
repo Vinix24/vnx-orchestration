@@ -1,1 +1,0 @@
-- The rotation spawner starts the fresh T0 with an explicit `--effort` level (`VNX_T0_ROTATE_EFFORT`, default `xhigh`), so a new model version behind `opus` no longer drops it to its own default.

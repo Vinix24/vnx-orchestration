@@ -24,7 +24,8 @@ from dispatch_lifecycle import (  # its table, its grace, its parser: never a co
 )
 from coordination_db import DISPATCH_TRANSITIONS, TERMINAL_DISPATCH_STATES  # never a copy
 from ledger_end_line import end_line
-from ndjson_io import NdjsonCorruptionError, read_ndjson_strict
+from ndjson_hash_chain import ledger_segments
+from ndjson_io import NdjsonCorruptionError, read_ndjson_strict, read_ndjson_strict_bytes
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 from actor_class import ACTOR_CLASSES
 from vnx_paths import project_id_from_state_dir
@@ -98,6 +99,17 @@ def _key(line: dict, loose: bool = False):
     return (pid, did, attempt) if loose or (pid and did and attempt) else None
 
 
+def _ledger_lines(path: Path) -> list:
+    """Every record of the ledger, archives first (ADR-119 decision 11); a missing or broken one is ``Unmeasured``."""
+    lines = []
+    try:
+        for segment in ledger_segments(path):
+            lines += read_ndjson_strict_bytes(segment.read(), source=segment.path)
+    except (NdjsonCorruptionError, OSError) as exc:
+        raise Unmeasured(f"cannot read {path} with its archives: {exc}") from exc
+    return lines
+
+
 def _records(state_dir: Path, repo: str, activation, project: str):
     """In-scope v3 starts and ends by key, the unknown-provenance keys, the problems.
 
@@ -105,13 +117,7 @@ def _records(state_dir: Path, repo: str, activation, project: str):
     so an attempt's one end is read through ``ledger_end_line.end_line`` without
     rescanning the ledger and without an excluded line deciding it.
     """
-    path = state_dir / LEDGER_FILENAME
-    try:
-        lines = read_ndjson_strict(path)  # a torn tail is no record; a hole is no evidence
-    except NdjsonCorruptionError as exc:
-        raise Unmeasured(f"{exc}; the count is not measurable") from exc
-    except OSError as exc:
-        raise Unmeasured(f"cannot read {path}: {exc}") from exc
+    lines = _ledger_lines(state_dir / LEDGER_FILENAME)
     starts, ends, unknown, problems, records = {}, {}, [], [], {}
     for line in lines:
         if not isinstance(line, dict):
@@ -354,11 +360,9 @@ def _sql_entries(state_dir: Path, table: str, where: str = "", params: tuple = (
 
 
 def _ndjson_lines(path: Path, event_type=None) -> list:
-    """The object lines of an NDJSON store (optionally of one event type); an absent file has none."""
-    if not path.exists():
-        return []
+    """The object lines of an NDJSON store (optionally of one event type), and of the ledger's archives."""
     try:
-        lines = read_ndjson_strict(path)
+        lines = _ledger_lines(path) if path.name == LEDGER_FILENAME else read_ndjson_strict(path)
     except (NdjsonCorruptionError, OSError) as exc:
         raise Unmeasured(f"cannot read {path}: {exc}; coverage is not measurable") from exc
     return [ln for ln in lines if isinstance(ln, dict)

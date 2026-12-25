@@ -216,6 +216,22 @@ def _shortest(group: List[Override]) -> str:
     return sorted((len(item.reason), n, item.reason) for n, item in enumerate(group))[0][2]
 
 
+def _heads_fit(group: List[Override], item: Override) -> bool:
+    """May the heads of ``item`` and ``group`` belong to one B3 use?
+
+    The build door writes its rounds record (kind "") with the head on which the cap fell. The round then
+    makes a commit, and the review door (gate receipt) and the merge door (merge record) write that new
+    head. So a rounds record with another head is the same use only when it came first. A gate receipt
+    and a merge record of two heads are two uses.
+    """
+    other = [kept for kept in group if kept.kind != item.kind and kept.head and item.head and kept.head != item.head]
+    if not other or item.kind:
+        return not other
+    moment = _moment(item.time)
+    seen = [_moment(kept.time) for kept in group if kept.kind]
+    return moment is not None and all(at is not None and moment < at for at in seen)
+
+
 def _joins(group: List[Override], item: Override) -> bool:
     """Is ``item`` the override ``group`` already holds, seen once more?"""
     first = group[0]
@@ -224,6 +240,8 @@ def _joins(group: List[Override], item: Override) -> bool:
     if item.lock != B3_LOCK:
         seen = any(name in kept.traces for kept in group for name in item.traces)
         return _fits(_shortest(group), item.reason, item.lock) and (not seen or _moment(first.time) == _moment(item.time))
+    if not _heads_fit(group, item):
+        return False
     alike = [kept for kept in group if kept.kind == item.kind]
     if item.kind == "gate":  # two seats of one round share a head
         once = all(item.head and kept.head == item.head for kept in alike)

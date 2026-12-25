@@ -1,1 +1,0 @@
-- fix(receipt-processor): SIGTERM now ends the processor (exit 143, SIGINT 130), the singleton lock file is never removed, the first heartbeat is written before the startup scan, and that scan runs one `find` per directory instead of a `stat` per report. The launchd job gets `ExitTimeOut` 30 (RP-1, OI-3424).

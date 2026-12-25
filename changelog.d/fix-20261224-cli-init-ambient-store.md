@@ -1,1 +1,0 @@
-- fix(tests): the init and doctor round trip in `tests/test_cli_init.py` no longer depends on a `.vnx-data` folder in the checkout.

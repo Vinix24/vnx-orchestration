@@ -1,1 +1,0 @@
-- docs(adr): amend ADR-064 and ADR-041 with the rule for a granted PASS past the B3 cap that survives a merge of main: carry on tree proof, single consumption kept, shadow first under VNX_REVIEW_CARRY, B3-3 build in three parts (OI-3438).

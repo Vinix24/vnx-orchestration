@@ -322,6 +322,16 @@ Four steps stay operator actions. VNX does not do them for you:
 
 ## Rollback procedure
 
+### Migrations in release v1.14.0
+
+Release 1.14.0 migrates no store: no new migration file, no `user_version` change
+(`runtime_coordination.db` stays at 39, `quality_intelligence.db` at 37) and no table or
+column change. Do not re-pin to 1.13.2 once a chained receipts ledger was rotated per epoch:
+1.13.2 does not read the archives. What a re-pin does to the message ledger and the standing
+grants ledger is in the "Migrations and rollback" paragraphs of the
+[1.14.0 section of the CHANGELOG](../../CHANGELOG.md); those paragraphs are the source
+and are not copied here.
+
 ### Migrations in release v1.13.0
 
 Release 1.13.0 migrates no store: no new migration file, no `user_version` change

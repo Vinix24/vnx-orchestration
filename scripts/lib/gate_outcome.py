@@ -529,7 +529,8 @@ def _attempt_ref(record: Mapping[str, Any], pr_ref: str) -> str:
 
 # A run under one of these reasons started: refusal words in its text are quoted, not the door's.
 _STARTED_REASONS = frozenset({
-    "timeout", "stall", "exit_nonzero", "harness_lane_exit_nonzero", "validation_failed", "gate_execution_degenerate",
+    "timeout", "stall", "stalled", "exit_nonzero", "harness_lane_exit_nonzero", "validation_failed",
+    "gate_execution_degenerate",
 })
 
 
@@ -551,8 +552,8 @@ def _attempt_usage(record: Mapping[str, Any], *, state_dir: Path, provider: str)
     """The usage fields of this run's :class:`harness_run_cost.AttemptRun`.
 
     Usage wins: the run's report, else its receipt. Without usage, a refusal the
-    door names in the failure text is ``refused`` (a measured zero); anything
-    else stays a run with unknown usage.
+    door names in ``reason_detail`` is ``refused`` (a measured zero); anything
+    else, conflicting receipts included, stays a run with unknown usage.
     """
     import harness_run_cost  # noqa: PLC0415 — sibling module
     import panel_leg_cost  # noqa: PLC0415 — sibling module
@@ -565,10 +566,10 @@ def _attempt_usage(record: Mapping[str, Any], *, state_dir: Path, provider: str)
         project_id=harness_run_cost.ledger_project_id(state_dir),
     )
     if usage is None and str(record.get("reason") or "") not in _STARTED_REASONS:
-        for field_name in ("reason_detail", "failure_reason"):
-            refusal = harness_run_cost.door_refusal_reason(record.get(field_name))
-            if refusal:
-                return {"outcome": harness_run_cost.ATTEMPT_REFUSED, "reason": refusal}
+        # Not ``failure_reason``: a takeover puts an earlier gate's refusal there.
+        refusal = harness_run_cost.door_refusal_reason(record.get("reason_detail"))
+        if refusal:
+            return {"outcome": harness_run_cost.ATTEMPT_REFUSED, "reason": refusal}
     return {"token_usage": usage}
 
 

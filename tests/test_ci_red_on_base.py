@@ -47,6 +47,7 @@ def _git(repo, *args):
 def _commit_all(root, *commits):
     """One commit per ``{path: text}``; a ``Path`` value is committed as a symlink to that path and
     ``DELETE`` as the removal of that path."""
+    root.mkdir(exist_ok=True)
     _git(root, "init")
     for index, sources in enumerate(commits):
         for name, content in sources.items():
@@ -396,3 +397,22 @@ def test_a_one_sided_row_without_full_evidence_is_not_cleared(lacking, having, e
 ])
 def test_the_parameter_part_of_a_nodeid(nodeid, function):
     assert rl.parametrized_function(nodeid) == function
+
+
+def test_a_new_helper_goes_along_and_changed_code_does_not(tmp_path):
+    test = ("import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).parents[1] / 'scripts'))\n"
+            "from tool import VALUE\n\n\ndef test_it(expected):\n    assert VALUE == expected\n")
+    conftest = ("import pytest\nfrom checkout_guard import WANTED\n\n\n@pytest.fixture\ndef expected():\n"
+                "    return WANTED\n")
+    head = {"scripts/tool.py": "VALUE = 2\n", "tests/checkout_guard.py": "WANTED = 2\n",
+            "tests/conftest.py": conftest, "tests/test_tool.py": test}
+    repo = _commit_all(tmp_path / "repo", {"scripts/tool.py": "VALUE = 1\n"}, head)
+    done, verdict = _run(repo, tmp_path, ["tests/test_tool.py"])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [entry["verdict"] for entry in verdict["tests"]] == ["behavior"]
+    assert "helper files copied to base: tests/checkout_guard.py\n" in done.stdout
+
+
+def test_an_unreadable_diff_is_not_an_empty_list_of_helpers(repo):
+    with pytest.raises(rl.InputError, match="git diff of tests/ failed"):
+        rl.changed_helpers(repo, "no-such-rev", "HEAD", [])

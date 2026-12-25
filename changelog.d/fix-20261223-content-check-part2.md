@@ -1,1 +1,0 @@
-- feat(content): a review gate, a plan gate, a panel seat and a redirected Claude seat follow the operator's content rules (`provider_work_rules`, `VNX_CONTENT_CLASS_OWN`) right before the start (ADR-117, AO-1b part 2).
