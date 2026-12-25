@@ -130,15 +130,6 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
-    # ADR-062 (A2): limits of the advice of `vnx slot report`, read by scripts/lib/slot/slot_report.py.
-    **{key: _e(key, "integer", default, "gate", text, scope="global", minimum=1,
-               subsystem="headless-dispatch-routing", status="ACTIVATE")
-       for key, default, text in (
-           ("VNX_SLOT_REPORT_TURNS_PER_WEEK", "10", "Noted turns per week from which the advice is part B."),
-           ("VNX_SLOT_REPORT_WAIT_MINUTES", "10", "Median waiting minutes above which the advice is part B."),
-           ("VNX_SLOT_REPORT_RED_THEN_GREEN", "2", "Red-then-green gates from which the advice is part B."),
-           ("VNX_SLOT_REPORT_MIN_DAYS", "14", "Days of log before there is an advice."),
-           ("VNX_SLOT_REPORT_MIN_GATES", "30", "Gates before there is an advice."))},
     "VNX_CLOSEOUT_COMMAND_TIMEOUT": _e(
         "VNX_CLOSEOUT_COMMAND_TIMEOUT", "integer", "600", "gate", "Seconds one declared check: command of `objective closeout --run-commands` may take "
         "(10 to 7200). A value outside the range runs no command.", minimum=10,

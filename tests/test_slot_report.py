@@ -103,49 +103,30 @@ def test_a_head_in_only_one_source(tmp_path, kind):
     assert got["completeness"]["seo"] == "completeness not measured"
 
 
-def many(count=30, **more):
-    """Green gates of two projects over 15 days, without overlap."""
-    return [lines(f"g{i}", i * 43200, project=("seo", "vnx-dev")[i % 2], **more) for i in range(count)]
-
-
-def advice(tmp_path, runs, turns=1):
-    (tmp_path / "turns-2027-01.ndjson").write_text(
-        "".join(json.dumps({"v": 1, "at": iso(0), "project": "seo"}) + "\n" for _ in range(turns)))
-    return report(tmp_path, *runs, today=date(2027, 1, 18))["advice"]
-
-
-def test_stop_when_no_rule_holds_and_each_rule_alone(tmp_path):
-    assert advice(tmp_path, many())["verdict"] == "stop at part A"
-    for runs, turns, name in ((many(), 30, "turns_per_week"), (many(waited_s=601), 1, "median_wait_minutes")):
-        got = advice(tmp_path, runs, turns)
-        assert got["verdict"] == "go on to part B"
-        assert [n for n, r in got["rules"].items() if r["holds"]] == [name]
-
-
 def red_case(head, at, alone_red_too=False):
     out = [lines(head + "r", at, outcome="failed", head=head), lines(head + "n", at + 10, project="seo"),
            lines(head + "g", at + 2000, head=head)]
     return out + ([lines(head + "s", at + 1000, outcome="failed", head=head)] if alone_red_too else [])
 
 
-@pytest.mark.parametrize("alone, count, verdict", [(False, 2, "go on to part B"), (True, 1, "stop at part A")])
-def test_red_next_to_work_and_then_green(tmp_path, alone, count, verdict):
-    got = advice(tmp_path, many() + red_case("1111111", 5000) + red_case("2222222", 9000, alone))
-    assert got["rules"]["red_then_green"]["value"] == count
-    assert got["verdict"] == verdict
+@pytest.mark.parametrize("alone, count", [(False, 2), (True, 1)])
+def test_red_next_to_work_and_then_green(tmp_path, alone, count):
+    headless = [lines("h", 13000, outcome="failed", head=None), lines("hn", 13010, project="seo")]
+    got = report(tmp_path, *red_case("1111111", 5000), *red_case("2222222", 9000, alone), *headless)
+    assert got["red_then_green"] == {"count": count, "not_judged": 1}
 
 
-@pytest.mark.parametrize("runs, turns, missing", [
-    (many(30)[:20], 1, "days"), (many(29), 1, "gates 29 of 30"),
-    ([lines(f"s{i}", i * 43200) for i in range(30)], 1, "projects with gates 1 of 2"),
-    (many(), 0, "rule turns_per_week not measured"),
-    (many(waited_s=None), 1, "rule median_wait_minutes not measured")])
-def test_not_enough_data(tmp_path, runs, turns, missing):
-    (tmp_path / "turns-2027-01.ndjson").write_text(
-        "".join(json.dumps({"v": 1, "at": iso(0), "project": "seo"}) + "\n" for _ in range(turns)))
-    today = date(2027, 1, 10) if missing == "days" else date(2027, 1, 18)
-    verdict = report(tmp_path, *runs, today=today)["advice"]["verdict"]
-    assert verdict.startswith("not enough data") and missing in verdict
+def test_other_kinds_of_round_lines_are_not_damage(tmp_path):
+    verdict = {"head_sha": "1234567aa", "seat": "codex", "recorded_at": iso(5)}
+    other = [{"kind": kind, "recorded_at": iso(5), "head_sha": "7654321aa"} for kind in ("opened", "override")]
+    source = tmp_path / "rounds"
+    source.write_text("\n".join([json.dumps(r) for r in (verdict, *other)]))
+    spec = f"vnx-dev=rounds:{source}"
+    assert rep.read_evidence(spec, SINCE, SINCE) == ("vnx-dev", {"1234567"}, 0)
+    damaged = [json.dumps({"head_sha": "1111111aa", "recorded_at": iso(5)}), '{"head_sha":"22',
+               json.dumps(verdict | {"kind": "unheard_of", "head_sha": "3333333aa"})]
+    source.write_text(source.read_text() + "\n" + "\n".join(damaged))
+    assert rep.read_evidence(spec, SINCE, SINCE) == ("vnx-dev", {"1234567"}, 3)
 
 
 def test_exit_codes_without_a_store(tmp_path, capsys):

@@ -15,14 +15,12 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 
-import config_registry
 from slot.host_paths import default_paths
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "slot_client"))
 import vnx_heavy_run as client  # the contract of the log
 
 SINCE = date(2027, 1, 4)
-TURN_REASONS = ("other_project", "load", "operating_turn")
 OUTCOMES = ("ok", "failed", "signal", "not_started")
 NUMBERS = ("waited_s", "duration_s", "cpu_s", "mem_peak_mb", "load1_max", "workers")
 TEST_LINE = re.compile(r"(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) (START|DONE) (\S+)(.*)")
@@ -224,42 +222,11 @@ def red_then_green(runs):
     return count, unjudged
 
 
-def _limit(name):
-    return int(config_registry.get(name))
-
-
-def advice(runs, turns, days):
-    """The three rules, each True, False or None (not measured), and the verdict."""
-    heavy = [r for r in runs if r["source"] == "heavy"]
-    weekly = round(turns * 7 / days, 2) if turns and days else None
-    rule_a = None if weekly is None else weekly >= _limit("VNX_SLOT_REPORT_TURNS_PER_WEEK")
-    longest, gap = None, not heavy
-    for project in {r["project"] for r in heavy}:
-        mine = [r for r in heavy if r["project"] == project and r["waited_s"] is not None]
-        gap = gap or not mine
-        waits = [r["waited_s"] for r in mine if r["wait_reason"] in TURN_REASONS]
-        if waits:
-            longest = max(longest or 0, round(median(waits) / 60, 2))
-    over = longest is not None and longest > _limit("VNX_SLOT_REPORT_WAIT_MINUTES")
-    rule_b = True if over else None if gap else False
-    count, unjudged = red_then_green(runs)
-    enough = count >= _limit("VNX_SLOT_REPORT_RED_THEN_GREEN")
-    rule_c = True if enough else None if unjudged or not any(r["profile"] == "gate" for r in runs) else False
-    rules = {"turns_per_week": (weekly, rule_a), "median_wait_minutes": (longest, rule_b),
-             "red_then_green": (count, rule_c)}
-    gates = [r for r in runs if r["profile"] == "gate"]
-    missing = ["%s %d of %d" % (what, have, need) for what, have, need in (
-        ("days", days, _limit("VNX_SLOT_REPORT_MIN_DAYS")), ("gates", len(gates), _limit("VNX_SLOT_REPORT_MIN_GATES")),
-        ("projects with gates", len({r["project"] for r in gates}), 2)) if have < need]
-    answers = [answer for _, answer in rules.values()]
-    if not missing and True in answers:
-        verdict = "go on to part B"
-    elif not missing and None not in answers:
-        verdict = "stop at part A"
-    else:
-        missing += ["rule %s not measured" % name for name, (_, answer) in rules.items() if answer is None]
-        verdict = "not enough data: " + ", ".join(missing)
-    return {"rules": {name: {"value": v, "holds": h} for name, (v, h) in rules.items()}, "verdict": verdict}
+def _round_line(record):
+    """A line of the review-round ledger. One with a ``kind`` is no verdict; an unknown kind is refused."""
+    if record.get("kind") is not None:
+        return record["kind"] in ("opened", "override")
+    return bool(record["seat"] and record["head_sha"][:7]) and _epoch(record["recorded_at"]) is not None
 
 
 def read_evidence(spec, since, until):
@@ -270,9 +237,8 @@ def read_evidence(spec, since, until):
     project, kind, path = match.groups()
     if kind == "rounds":
         os.stat(path)  # a missing file is an error here, not an empty month
-        rows, skipped = _records(Path(path), lambda r: bool(r["seat"] and r["head_sha"][:7])
-                                 and _epoch(r["recorded_at"]) is not None)
-        found = [(_epoch(r["recorded_at"]), r["head_sha"]) for r in rows]
+        rows, skipped = _records(Path(path), _round_line)
+        found = [(_epoch(r["recorded_at"]), r["head_sha"]) for r in rows if r.get("kind") is None]
     else:
         matches = filter(None, map(CI_FILE.fullmatch, os.listdir(path)))
         found, skipped = [(_epoch(m.group(1)), m.group(2)) for m in matches], 0
@@ -303,12 +269,14 @@ def build_report(log_dir, since, until, today, test_log=None, evidence=()):
     if test_log:
         runs += [t for t in read_test_runs(test_log, since, until) if not _same_gate(t, runs)]
     mark_neighbours(runs)
+    count, not_judged = red_then_green(runs)
     seen = [_day(r["start"]) for r in runs]
     days = max((last - min(seen)).days + 1, 0) if seen else 0
     return {"since": str(since), "until": str(until), "days_with_log": days,
             "skipped_lines": {"runs": skipped, "turns": bad_turns},
             "noted_turns": len(turns), "projects": summarise(runs),
-            "completeness": completeness(runs, evidence, since, until), "advice": advice(runs, len(turns), days)}
+            "red_then_green": {"count": count, "not_judged": not_judged},
+            "completeness": completeness(runs, evidence, since, until)}
 
 
 def _lines(value, indent=""):
