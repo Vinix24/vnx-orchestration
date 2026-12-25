@@ -263,7 +263,7 @@ LOSS = {
     "no line of three": (O + A + Y, {ID, NEXT}), "two": (hurt(O) + A + hurt(C) + Y, {ID, NEXT}),
     "half": (O + A + C[:-9] + b"#\n", {ID}), "half a head": (O + A + C[:20] + b"#\n", {ID}),
     "no newline": (O + A + C[:-1] + b"#\n", {ID}),
-    "repaired": (O + hurt(A) + C + Y + hurt(mended(O + hurt(A) + C + Y)), {ID}),
+    "repaired": (O + hurt(A) + C + Y + hurt(mended(O + hurt(A) + C + Y)), {ID, NEXT}),
     "gone before a refused line": (O + A + M, {ID}), "an unknown one before it": (O + A + hurt(REVISED), {ID, NEXT})}
 
 
@@ -283,6 +283,17 @@ def test_a_repair_frees_no_claim(name):
     data += other("k-3", got.last_seq + 1)
     data += al.encode({**lines("rule claim")[1], "proposal_id": new, "seq": got.last_seq + 2, "ts": at(6)})
     assert al.fold(data, P).code is None and al.fold(data, P).proposals[new].state == "claimed"
+
+
+def test_a_damaged_repair_may_have_covered_any_proposal():
+    """A backup without the claim, ``repaired`` with basis ``restored``, and then damage in that line (OI-3614)."""
+    line = mended(O + A, basis="restored", unknown=[ID])
+    torn = [O + A + line[:end] + b"#\n" for end in range(1, len(line))]
+    changed = [line[:n] + bytes([line[n] ^ 1]) + line[n + 1:] for n in range(len(line))]
+    changed = [O + A + one + (b"" if one.endswith(b"\n") else b"#\n") for one in changed]
+    seen = [data for data in changed if al.fold(data, P).code]  # another digit in ``ts`` can be a good line
+    assert (len(seen), len(changed)) == (218, 228) and all(al.fold(data, P).code for data in torn)
+    assert {al.fold(data + mended(data), P).proposals[ID].state for data in seen + torn} == {"unknown"}
 
 
 NARROW, GAP = O + hurt(A) + C + Y, O + A + Y + b"x\n"

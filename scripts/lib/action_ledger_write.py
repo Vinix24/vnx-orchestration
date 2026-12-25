@@ -93,11 +93,20 @@ def _append(ledger: Path, payload: bytes) -> None:
         os.close(folder)
 
 
+def _aware(now: datetime) -> None:
+    if now.utcoffset() is None:
+        raise ValueError("now needs a time zone")
+
+
+def _went_back(last_ts: Optional[str], now: datetime) -> bool:
+    return last_ts is not None and (al._parse_ts(last_ts) - now).total_seconds() > MAX_BACK_S
+
+
 def _stamp(last_ts: Optional[str], now: datetime) -> str:
     """Now as a ``ts``, never before the last one, so that a passed limit stays passed."""
     now = now.astimezone(timezone.utc).replace(microsecond=0)
     last = al._parse_ts(last_ts) if last_ts else now
-    if (last - now).total_seconds() > MAX_BACK_S:
+    if _went_back(last_ts, now):
         raise ActionRefused("clock_went_back")
     return max(last, now).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -114,13 +123,18 @@ def _sweep(picture: al.Fold, stamp: str) -> list[dict[str, Any]]:
     return lines
 
 
-def read(ledger: Path, project_id: str) -> al.Fold:
-    """The picture under the shared lock. No ledger: an empty one, and no file is made. No folder: a refusal."""
+def _seen(ledger: Path) -> bytes:
+    """The bytes under the shared lock. No ledger: none, and no file is made. No folder: a refusal."""
     _schema(ledger)
     if _tried("ledger_unreadable", _absent, ledger):
-        return al.fold(b"", project_id)
+        return b""
     with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_SH):
-        return al.fold(_tried("ledger_unreadable", _load, ledger), project_id)
+        return _tried("ledger_unreadable", _load, ledger)
+
+
+def read(ledger: Path, project_id: str) -> al.Fold:
+    """The picture of what ``_seen`` gives."""
+    return al.fold(_seen(ledger), project_id)
 
 
 def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[Mapping]], *,
@@ -129,8 +143,7 @@ def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[
 
     ``build`` gets the picture after the sweep. When it refuses, the lines of the sweep stay: they are true anyway."""
     schema = _schema(ledger)
-    if now.utcoffset() is None:
-        raise ValueError("now needs a time zone")
+    _aware(now)
     with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_EX):
         data = _tried("ledger_unreadable", _load, ledger)
         picture = al.fold(data, project_id)
