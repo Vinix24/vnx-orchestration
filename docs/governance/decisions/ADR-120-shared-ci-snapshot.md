@@ -31,13 +31,13 @@ Reason: two logins can see different repositories, so one login's view must neve
 Reason: a half or mixed reading would look like a fact.
 
 **4. A refresh is two REST calls** (open pull requests, runs of the workflow), 100 a page, both with the `ETag` of the last answer. A head that is not among the runs gets one call of its own, at most ten per refresh, the longest waiting first. The others are `incomplete`, which is not `no_run`.
-Reason: the cost of a refresh stays bounded and does not grow with the number of waiters. That a `304` answer does not count against the primary limit is to be measured in the build.
+Reason: the cost of a refresh stays bounded and does not grow with the number of waiters. A `304` answer does not count against the primary limit: `X-Ratelimit-Used` stayed the same for both calls (measured 2026-12-24).
 
 **5. Nobody waits longer than they asked.** A refresh has 20 seconds. A waiter tries for the lock no longer than its own deadline and then ends as not known, with the reason `refresh_busy`.
 Reason: a slow or stuck refresh by another process must not stretch a caller's deadline.
 
 **6. Words for not knowing.** `no_run`, `incomplete`, `rate_limited`, `refresh_busy` and `unreadable` are never success and never failure. On a rate limit the file gets `blocked_until` from the response header, and nobody calls before it. A secondary limit without a reset time waits 60 seconds, doubling to 15 minutes. `not_found` needs proof: a complete answer without the pull request, for a repository that could be read. No access is `failed`.
-Reason: a missing answer says nothing about CI. The names and meaning of the reset and retry headers, and how a secondary limit shows itself, are to be measured in the build.
+Reason: a missing answer says nothing about CI. The reset stands in `X-Ratelimit-Reset`, in epoch seconds, next to `X-Ratelimit-Remaining` (measured 2026-12-24). A refused answer is documented by GitHub, not measured: 403 or 429 with `X-Ratelimit-Remaining: 0` for the primary limit, and with `Retry-After` or without any header for a secondary one.
 
 **7. The merge door never reads the snapshot.** It asks GitHub itself, at the moment of the merge, for the exact head. The snapshot only says when asking is worth it.
 Reason: a stale or changed file can then make someone wait too long or try too early, and can let nothing through.
