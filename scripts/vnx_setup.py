@@ -30,6 +30,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 from vnx_paths import ensure_env, resolve_paths
+from vnx_install import PACKAGES_ONLY_EXIT
 
 # ---------------------------------------------------------------------------
 # Colors
@@ -98,7 +99,7 @@ def step_prereq_check(paths: Dict[str, str]) -> SetupStep:
             [sys.executable, str(install_validator), "--check", "--json"],
             capture_output=True, text=True, timeout=30,
         )
-        if result.returncode == 0:
+        if result.returncode in (0, PACKAGES_ONLY_EXIT):
             checks = json.loads(result.stdout)
             fails = sum(1 for c in checks if c["status"] == "fail")
             warns = sum(1 for c in checks if c["status"] == "warn")

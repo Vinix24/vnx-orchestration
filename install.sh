@@ -106,7 +106,10 @@ if [ "$DO_CHECK" = true ]; then
 fi
 
 # Run prereq check before install (non-blocking for backward compat)
-if ! _check_prereqs; then
+# Exit 3 = only Python packages are missing: the user can install those afterwards.
+prereq_rc=0
+_check_prereqs || prereq_rc=$?
+if [ "$prereq_rc" -ne 0 ] && [ "$prereq_rc" -ne 3 ]; then
   echo ""
   echo "WARNING: Prerequisites not fully met. Install may produce a broken setup."
   echo "Run 'install.sh --check' for details, or press Enter to continue anyway."
@@ -412,3 +415,9 @@ log "    $TARGET_VNX_DIR/bin/vnx init"
 log "    $TARGET_VNX_DIR/bin/vnx doctor"
 log "    $TARGET_VNX_DIR/bin/vnx register"
 log "    $TARGET_VNX_DIR/bin/vnx install-shell-helper"
+
+# Repeat the missing packages last, judged from the installed tree. Prints nothing
+# when all are there; its exit code must not fail a finished install.
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$TARGET_VNX_DIR/scripts/vnx_install.py" --packages || true
+fi
