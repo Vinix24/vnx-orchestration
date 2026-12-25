@@ -31,21 +31,26 @@ class AccountChoice:
 
 def choose_account(origin: Optional[content_class.Origin], cwd: str, texts: Callable[[], Iterable[str]],
                    boundary: content_class.Boundary) -> AccountChoice:
-    """A client session takes the row of its folder, any other that of the client paths its texts name."""
+    """The rows of every client path the texts name and, for a client session, that of its folder.
+
+    Rows with different config dirs are mixed, also next to a path without a row. Rows that share
+    one config dir take that account; ``row`` is then the first of them.
+    """
+    try:
+        rows = set().union(*(content_class.client_rows_named(text, boundary) for text in texts()))
+    except (OSError, ValueError):
+        return AccountChoice("unreadable transcript", refusal=TRANSCRIPT_UNREADABLE)
     if origin is not None and origin.cls == content_class.CLIENT:
-        rows = {content_class.session_account_row(cwd, boundary)}
-    else:
-        try:
-            rows = set().union(*(content_class.client_rows_named(text, boundary) for text in texts()))
-        except (OSError, ValueError):
-            return AccountChoice("unreadable transcript", refusal=TRANSCRIPT_UNREADABLE)
-        if not rows:
-            return AccountChoice("no group")
-    if len(rows) > 1:
+        rows.add(content_class.session_account_row(cwd, boundary))
+    if not rows:
+        return AccountChoice("no group")
+    numbers = sorted(rows - {None})
+    config_dirs = {boundary.session_accounts[number - 1].config_dir for number in numbers}
+    if len(config_dirs) > 1:
         return AccountChoice("several groups", refusal=MIXED_ACCOUNTS)
-    row = rows.pop()
-    if row is None:
+    if None in rows:
         return AccountChoice("no row", refusal=NO_ACCOUNT_ROW)
-    config_dir = boundary.session_accounts[row - 1].config_dir
+    config_dir = config_dirs.pop()
+    group = f"{'row' if len(numbers) == 1 else 'rows'} {', '.join(map(str, numbers))}"
     missing = config_dir is not None and not config_dir.is_dir()
-    return AccountChoice(f"row {row}", config_dir, ACCOUNT_DIR_MISSING if missing else "", row)
+    return AccountChoice(group, config_dir, ACCOUNT_DIR_MISSING if missing else "", numbers[0])

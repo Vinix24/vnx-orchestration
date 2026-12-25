@@ -106,13 +106,80 @@ def test_client_session_without_a_row_and_two_groups_start_nothing(accounts, cap
     analyzer = ConversationAnalyzer(accounts["db"])
     analyzer.connect()
     analyzer.run(dry_run=True)
-    assert "no row deferred: 3" in capsys.readouterr().out
+    assert "no row deferred: 4" in capsys.readouterr().out
     stats = _run(accounts)
     assert accounts["started"]() == {}
     assert _reasons(accounts) == {"s-norow": "no_account_row", "s-two": "mixed_accounts",
-                                  "s-half": "mixed_accounts", "s-climb": "no_account_row",
+                                  "s-half": "no_account_row", "s-climb": "no_account_row",
                                   "s-alike": "no_account_row"}
-    assert stats.account_counts == {"no row deferred": 3, "several groups deferred": 2}
+    assert stats.account_counts == {"no row deferred": 4, "several groups deferred": 1}
+
+
+def _tool_call(text):
+    content = [{"type": "tool_use", "name": "Read", "input": {"file_path": text}}]
+    return {"type": "assistant", "message": {"content": content}}
+
+
+@pytest.mark.parametrize("where", ["prompt", "summary", "tool_input"])
+def test_client_session_that_names_another_account_starts_nothing(accounts, where):
+    a, named = accounts["groups"]["group-a"], f"{accounts['groups']['group-b']}/notes.md"
+    # An ``isMeta`` record is in the summary but not in the classified transcript.
+    text = {"prompt": named, "summary": {"content": named, "isMeta": True}, "tool_input": "hello"}[where]
+    _write_session(accounts["projects"], "-s", "s-a", cwd=a, texts=(text,),
+                   extra_records=(_tool_call(named),) if where == "tool_input" else ())
+    _run(accounts)
+    assert accounts["started"]() == {}
+    assert _reasons(accounts) == {"s-a": "mixed_accounts"}
+
+
+def test_client_session_that_names_a_path_without_a_row_starts_nothing(accounts):
+    groups = accounts["groups"]
+    accounts["session"]("s-a", groups["group-a"], f"read {groups['group-c']}/notes.md")
+    _run(accounts)
+    assert accounts["started"]() == {}
+    assert _reasons(accounts) == {"s-a": "no_account_row"}
+
+
+@pytest.mark.parametrize("config", ["~/.claude-second", "default"])
+def test_two_groups_on_one_account_start_on_it(accounts, config):
+    groups = accounts["groups"]
+    accounts["rows"]([accounts["row"]("group-a", config), accounts["row"]("group-b", config)])
+    accounts["session"]("s-client", groups["group-a"], f"read {groups['group-b']}/notes.md")
+    accounts["session"]("s-fabric", accounts["fabric"], f"{groups['group-a']}/x and {groups['group-b']}/y")
+    stats = _run(accounts)
+    expected = None if config == "default" else accounts["second"]
+    assert accounts["started"]() == {"s-client": expected, "s-fabric": expected}
+    assert stats.account_counts == {f"rows 1, 2 -> {config}": 2}
+
+
+def test_a_symlinked_client_root_takes_the_row_in_either_spelling(accounts):
+    old = accounts["home"] / "old-clients"
+    old.symlink_to(accounts["client"])
+    data = json.loads(accounts["boundary_file"].read_text())
+    data["client_roots"] = [str(old), str(accounts["client"])]
+    accounts["boundary_file"].write_text(json.dumps(data))
+    for name, root in (("old", old), ("new", accounts["client"]), ("tilde", Path("~/old-clients"))):
+        for group, tail in (("a", "group-a"), ("inner", "group-a/internal"), ("norow", "group-c")):
+            accounts["session"](f"s-{group}-{name}", accounts["fabric"], f"read {root}/{tail}/notes.md")
+    _run(accounts)
+    started = accounts["started"]()
+    assert started == {f"s-{group}-{name}": config for name in ("old", "new", "tilde")
+                       for group, config in (("a", accounts["second"]), ("inner", None))}
+    assert {sid for sid, reason in _reasons(accounts).items() if reason == "no_account_row"} == {
+        "s-norow-old", "s-norow-new", "s-norow-tilde"}
+
+
+def test_client_session_with_an_unreadable_transcript_starts_nothing(accounts, monkeypatch):
+    accounts["session"]("s-a", accounts["groups"]["group-a"])
+
+    def unreadable(path):
+        raise PermissionError("no access")
+        yield
+
+    monkeypatch.setattr(DeepAnalyzer, "_iter_transcript_lines", staticmethod(unreadable))
+    _run(accounts)
+    assert accounts["started"]() == {}
+    assert _reasons(accounts) == {"s-a": "transcript_unreadable"}
 
 
 def test_a_failed_account_does_not_stop_the_other_and_asks_no_other_provider(accounts, monkeypatch):

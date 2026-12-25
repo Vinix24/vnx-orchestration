@@ -802,21 +802,41 @@ def session_account_row(path: Optional[os.PathLike], boundary: Boundary) -> Opti
     return max(found)[1] if found else None
 
 
+def _row_spellings(rule: SessionAccountRule, written: Iterable[Path]) -> List[Path]:
+    """The real root, the root as written, and the root below each written client root that leads to it."""
+    spellings = [rule.root, rule.written]
+    for client_root in written:
+        real = _real(client_root)
+        if _under(_folded(rule.root), _folded(real)):
+            spellings.append(client_root.joinpath(*rule.root.parts[len(real.parts):]))
+    return spellings
+
+
+@lru_cache(maxsize=16)
+def _session_patterns(client: Tuple[Path, ...], written: Tuple[Path, ...], accounts: Tuple[SessionAccountRule, ...],
+                      homes: Tuple[Path, ...]) -> tuple:
+    """Per text pass (as written, folded): the pattern of a client path and (depth, row, pattern) per row."""
+    clients = tuple(map(_short_spelling, (*client, *written)))
+    spellings = [(len(rule.root.parts), number, _row_spellings(rule, written))
+                 for number, rule in enumerate(accounts, 1)]
+    return tuple(
+        (_root_regex(map(spell, clients), homes),
+         tuple((depth, number, _root_regex(map(spell, roots), homes, own=True))
+               for depth, number, roots in spellings))
+        for spell in (_short_spelling, _folded))
+
+
 def client_rows_named(text: str, boundary: Boundary) -> Set[Optional[int]]:
     """The ``session_accounts`` rows of every client path the text names, as written and folded.
     None stands for a path without a row, also one that climbs with ``..``: it need not end where it starts."""
     homes = (_home(), _short_spelling(Path.home()))
-    written = (path for cls, path in boundary.written_roots if cls == CLIENT)
-    clients = tuple(map(_short_spelling, (*boundary.client_roots, *written)))
+    written = tuple(path for cls, path in boundary.written_roots if cls == CLIENT)
+    patterns = _session_patterns(boundary.client_roots, written, boundary.session_accounts, homes)
     folded_text = unicodedata.normalize("NFC", text.replace("~/", f"{_home()}/")).casefold()
     named: Set[Optional[int]] = set()
-    for haystack, spell in ((text, _short_spelling), (folded_text, _folded)):
-        client = _root_regex(map(spell, clients), homes)
+    for haystack, (client, rows) in zip((text, folded_text), patterns):
         if client is None:
             continue
-        rows = [(len(rule.root.parts), number,
-                 _root_regex([spell(rule.root), spell(rule.written)], homes, own=True))
-                for number, rule in enumerate(boundary.session_accounts, 1)]
         for match in client.finditer(haystack):
             start = match.start()
             tail = re.compile(r"""[^\s'"`<>;|]*""").match(haystack, start).group()
