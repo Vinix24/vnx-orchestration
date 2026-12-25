@@ -8,6 +8,7 @@ import config_registry
 import standing_grants
 
 _WHOLE = re.compile(r"[0-9]{1,9}")  # longer than nine digits is no real time in hours or seconds
+_MAX_H = 87_600  # ten years; more hours can overflow a ``datetime``
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,8 @@ def read(project_id: str, state_dir: Path) -> Settings:
 
     def number(key: str) -> int:
         text = value(key)
-        if isinstance(text, str) and _WHOLE.fullmatch(text) and int(text) >= 1:
+        most = _MAX_H if key.endswith("_H") else 10**9
+        if isinstance(text, str) and _WHOLE.fullmatch(text) and 1 <= int(text) <= most:
             return int(text)
         return int(config_registry.CONFIG_REGISTRY[key].default)
 

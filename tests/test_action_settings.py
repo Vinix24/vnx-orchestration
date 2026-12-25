@@ -78,6 +78,15 @@ def test_a_wrong_number_gives_the_default(tmp_path, value):
     assert action_settings.read(PID, tmp_path) == DEFAULTS
 
 
+def test_more_than_ten_years_of_hours_gives_the_default_and_seconds_stay(tmp_path):
+    for value, hours, seconds in (("9" * 9, (72, 24, 24, 36), 999_999_999), ("87601", (72, 24, 24, 36), 87_601),
+                                  ("87600", (87_600,) * 4, 87_600)):
+        row(tmp_path, {key: value for key in NUMBERS})
+        got = action_settings.read(PID, tmp_path)
+        assert (got.expiry_h, got.approval_ttl_h, got.unclaimed_h, got.probe_max_age_h) == hours
+        assert got.claim_lease_s == seconds
+
+
 @pytest.mark.parametrize("value", ["", b"box"])
 def test_an_empty_or_unreadable_folder_is_none(tmp_path, value):
     row(tmp_path, {FOLDER: value})
