@@ -216,3 +216,19 @@ def test_a_file_the_adapter_does_not_understand_is_format_unknown(home):
     for session in sessions:
         with pytest.raises(at.NotRead, match="format_unknown"):
             claude.read_turns(session, None)
+
+
+@pytest.mark.parametrize("line, text", [
+    (user("typed text"), "typed text"), (user([{"type": "text", "text": "in a block"}]), "in a block"),
+    (absorbed(prompt="queued text"), "queued text"), (said("one", "two"), "one\ntwo"),
+    (said("said", type="tool_use", name="x", text="not this"), "said"), (CHOICE, None), (RESULT, None), (END, None),
+    (user("  "), None), ({"type": "mode"}, None)])
+def test_line_text(line, text):
+    assert claude.line_text(json.dumps(line).encode()) == text
+
+
+def test_line_text_of_no_json_and_the_folder_of_a_session(tmp_path):
+    assert claude.line_text(b"{half") is None is claude.line_text(b"[1]")
+    assert claude.session_folder(put(tmp_path, [])) == Path("/work/desk")
+    assert claude.session_folder(put(tmp_path, [], name="s-2", head=[])) is None
+    assert claude.session_folder(tmp_path / "absent.jsonl") is None

@@ -69,6 +69,11 @@ store is already changed or the artifact is already sealed.
 was not written, `5` the ledger is unreadable or `status` found an error, `6` `disabled` or `sweep_stale`, `69` the module
 of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAGES.md`; the contract is ADR-115.
 
+### Overview of agents (`vnx agents`, `scripts/agents_cli.py`)
+
+`0` done, `1` unexpected, `2` wrong arguments, `3` refused (agent not in the ledger, `show` without a terminal or of a
+restricted folder, nothing unread to mark), `4` not written (lock or write), `5` ledger unreadable.
+
 ### Waiting for CI (`vnx ci`, `scripts/ci_cli.py`)
 
 `vnx ci wait` ends with one line on stdout; the first word on stderr is a fixed code. The contract is ADR-120.

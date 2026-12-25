@@ -1,0 +1,1 @@
+- `vnx agents` (with `show`, `seen` and `--json`) shows which agents wait for you and which answers are unread; text only on a terminal and never of a restricted folder (ADR-121 part 4).
