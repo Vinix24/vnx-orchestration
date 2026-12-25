@@ -1,0 +1,1 @@
+- `vnx objective closeout` judges a track's own plan point from its link row in the store instead of reporting it unmeasured; ADR-101 names `worktree_root_contains_checkout` and the planner skill gives a complete `vnx inbox ask` command (OI-3584, OI-3334, OI-3415).

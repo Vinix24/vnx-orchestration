@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import objective_reconcile
+import plan_gate_enforcement
 import schema_manifest
 import track_closeout_review
 import track_done_when
@@ -325,6 +326,23 @@ def _judge_item(conn: sqlite3.Connection, project_id: str, track_id: str, item: 
     return _finding(FAIL, oi_id, f"unknown status {status!r}")
 
 
+def _judge_plan_point(conn: sqlite3.Connection, project_id: str, track_id: str, oi_id: str) -> Finding:
+    """The track's own plan point lives in its link row only; open or cleared as ``objective show`` reads it."""
+    row = conn.execute(
+        "SELECT * FROM track_open_items WHERE track_id = ? AND project_id = ? AND oi_id = ? "
+        "AND link_type = 'blocks'", (track_id, project_id, oi_id)).fetchone()
+    if row is None or "resolved_at" not in row.keys():
+        return _finding(UNMEASURED, oi_id, "no 'blocks' link row with resolved_at to judge")
+    resolved_at = row["resolved_at"]
+    review = plan_gate_enforcement.classify_review_state(open_plan_blocker=resolved_at is None, decision_ref=None)
+    if review != plan_gate_enforcement.CLEARED:
+        return _finding(FAIL, oi_id, "plan not read")
+    if not isinstance(resolved_at, str) or not resolved_at.strip():
+        return _finding(UNMEASURED, oi_id, f"unreadable resolved_at {resolved_at!r}")
+    reason = row["resolution_reason"] if "resolution_reason" in row.keys() else None
+    return _finding(PASS, oi_id, str(reason or "").strip() or f"resolved {resolved_at}, no reason recorded")
+
+
 def _read_items(state_dir: Path, project_id: str) -> Optional[Dict[str, Dict[str, Any]]]:
     """This project's items by id; None when the store is absent or unreadable."""
     from open_items_manager import read_items
@@ -346,10 +364,12 @@ def check_open_items(conn: sqlite3.Connection, state_dir: Path, project_id: str,
         return _check("open_items", [_finding(UNMEASURED, "-", "open_items.json is absent or unreadable")])
     dispatch_ids = {r["dispatch_id"] for r in conn.execute(
         "SELECT dispatch_id FROM dispatches WHERE project_id = ? AND track = ?", (project_id, track_id))}
-    wanted = set(_track_oi_ids(conn, project_id, track_id))
-    wanted |= {i for i, item in items.items() if item.get("origin_dispatch_id") in dispatch_ids}
+    linked = set(_track_oi_ids(conn, project_id, track_id))
+    wanted = linked | {i for i, item in items.items() if item.get("origin_dispatch_id") in dispatch_ids}
+    plan_point = plan_gate_enforcement.plan_blocker_oi(track_id)
     findings = [
-        _judge_item(conn, project_id, track_id, items[i]) if i in items
+        _judge_plan_point(conn, project_id, track_id, i) if i == plan_point and i in linked
+        else _judge_item(conn, project_id, track_id, items[i]) if i in items
         else _finding(UNMEASURED, i, "linked to the track but not in open_items.json")
         for i in sorted(wanted)
     ]

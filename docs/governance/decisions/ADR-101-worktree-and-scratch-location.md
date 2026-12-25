@@ -2,6 +2,7 @@
 
 **Status:** Proposed 2026-12-02 (track `scratch-volume`, deliverable SV-0, dispatch `dlv-fe2915c2b7fb`). (open: track scratch-volume)
 **Date:** 2026-12-02
+**Amended:** 2026-12-25, decisions 2 and 3: the third reason code `worktree_root_contains_checkout` and the two readings of "unreadable" (dispatch fix-20261225-closeout-plan-point, OI-3334)
 **Decided by:** plan v3 `claudedocs/specs/scratch-volume/plan.md` (gitignored, not in the repo), sections "Approach", "Herziening v3 (plan-gate 21-11)", "Nulmeting (operating, 21-11)", "Symlink getoetst" and "Uitrol per project (SV-5), voorwaarden". Plan-gate 2026-11-21: codex REVISE (seven points), tiebreaker deepseek-v4-pro START with one required change; v3 takes the stricter form of that change (no move). This ADR records those decisions; it does not reopen them.
 **Cross-refs:** ADR-087 (one configuration surface; decision 2 scope, decision 3 precedence chain, decision 5 two-phase bootstrap), ADR-063 (unknown is never zero), ADR-100 (builder sandbox, reserved for track `bouwer-sandbox` S2; this ADR decides nothing that belongs there).
 
@@ -33,6 +34,9 @@ The resolver has exactly three outcomes for each key:
 | Key unset (no layer gives a value) | The default: `<repo>/.vnx-data/worktrees`, or for `VNX_DISPATCH_TMP_ROOT` no per-dispatch TMPDIR |
 | Key set and readable | That value, with `{project}` filled in |
 | A configuration layer is unreadable (strict read) | Refusal with reason code `worktree_root_unreadable` |
+| A registered or claimed worktree would add a discovery root that is or contains the main checkout | Refusal with reason code `worktree_root_contains_checkout` |
+
+The last row is raised by `resolve_worktree_location` while it collects `discovery_roots` (decision 3), not while it reads a key: such a root would count everything beside the repo as a worktree.
 
 - An unreadable configuration is not an unset key. It is read with `strict_resolver=True` and never resolves to the default, because the default is the old root and writing there would hide the fault (ADR-063).
 - The part of the value before `{project}` is the **storage parent** (on the reference machine the `worktrees/` directory on the separate volume). If the storage parent does not exist, the resolver refuses with `worktree_root_parent_missing`: the volume is not mounted, and that is no licence to fall back. This holds on another machine and in CI too: a key that is set but points at a missing parent refuses.
@@ -48,7 +52,7 @@ The resolver has exactly three outcomes for each key:
 - `discovery_roots`: where readers and cleaners look. It holds the create root plus every old root that still carries a worktree or a claim.
 
 - Every creator uses only `create_root`. Every reader (inventory, T0 state, doctor, audits, scope and path checks) and every cleaner uses all of `discovery_roots`.
-- An old root drops out of `discovery_roots` only when a measurement shows it holds no worktree listed by `git worktree list` and no claim in the claims directory. `vnx doctor` shows that measurement (SV-3a). An unreadable measurement keeps the root in the list.
+- An old root drops out of `discovery_roots` only when a measurement shows it holds no worktree listed by `git worktree list` and no claim in the claims directory. `vnx doctor` shows that measurement (SV-3a). An unreadable measurement keeps the root in the list. That is a different reading from an unreadable configuration: an unreadable measurement of one old root only keeps that root listed, while an unreadable configuration makes `resolve_worktree_location` refuse the whole resolution with `worktree_root_unreadable`.
 - The end of an old root is therefore not tied to the rollout (SV-5): kept or dirty worktrees can outlive the switch, and their root stays a discovery root until it is measured empty.
 - Repo identity is derived through git, never from the path name. The three name-based checks (`subprocess_adapter._record_worktree_pgid`, the rmtree fallback of `gate_worktree.remove_gate_worktree`, `dispatch_worktree_isolation._repo_root_from_worktree_path`) use `git rev-parse --git-common-dir` from the worktree. The rmtree fallback then checks containment against `discovery_roots` instead of the parent directory's name.
 
