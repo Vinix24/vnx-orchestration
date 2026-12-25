@@ -150,15 +150,20 @@ Kimi, gemini and litellm keep their clocks. Codex, deepseek and glm have no buil
 - **`kill` by hand:** leaves a dispatch without a reason on its receipt.
 - **An end state `cancelled`:** every reader of the closed set would have to learn it, for what `reason` already says.
 
+## Settled in the build
+
+The numbers are those the open points had. Point 2 was settled in part 1 of BS-3 (`dlv-1bc688da3e11`), points 3 to 5 in part 2 (`dlv-da58a20ea860`).
+
+2. **First request wins.** The request is published whole with `os.link`, as the end intent is, because that call refuses an existing file and a rename replaces it.
+3. **End state after a dead lane.** The sweep books `failed` with reason `cancelled` once the request is `ABANDON_GRACE_SECONDS` old, without waiting for the deadline, because the operator asked for the stop and nothing may retry it, while the grace leaves the first word to a lane that is still writing its receipt.
+4. **The command.** `cancel` is a first word of `scripts/commands/dispatch.sh`, like `stage` and before the retired-key check, so nothing in the environment can block a cancel; a dispatch with the literal id `cancel` is only reachable with `--spec-file`.
+5. **Recovery.** `vnx recover` leaves a `failed_delivery` row whose own attempt ended as `cancelled`, and an in-flight row (`running`, or `delivering`, where the door leaves a building dispatch) whose v3 attempt is live or unknown, because the first is the T0's decision and the second may be a builder at work; with an unreadable ledger it moves neither.
+
 ## Open points
 
 The plan does not fit the code here. The build named settles each one before it starts; none is decided by this ADR.
 
 1. **BS-2 has no lane.** It names codex, and deepseek and glm if they have a caller; the door refuses all three. What is left is the text in `DISPATCH_RULES.md`.
-2. **BS-3, first request wins.** An atomic rename replaces an existing file, so two requests at once can both succeed. The end intent of ADR-045 uses `os.link` for this (`append_receipt_internals/lifecycle.py:384`).
-3. **BS-3, end state after a dead lane.** The sweep books `abandoned` with a fixed reason (`dispatch_lifecycle.py:897`), while decision 6 says a cancel ends as `failed`.
-4. **BS-3, the command.** `scripts/commands/dispatch.sh` reads `cancel` as a dispatch id, and `--reason` belongs to `--override-b3` (`dispatch_cli.py:5099`).
-5. **BS-3, recovery.** `vnx recover` moves every `failed_delivery` row to `recovered` (`vnx_recovery_phases.py:376`), also a cancelled one, and marks a `running` row `timed_out` after 300 s without looking at liveness.
 6. **BS-1, the queue point.** The queue has no reference form for a dispatch warning (`operator_queue_ask.py:34`) and no line kind that updates a point (`operator_queue.py:39`). `live_work` items have no warning field (`build_t0_state.py:1178`).
 7. **BS-1, the slot wait.** A waiter for a claude slot gives up after 14,400 s because no holder could last longer (`dispatch_serialization.py:101`). That reason no longer holds.
 8. **BS-1, gaps.** The claude lane sees no sequence number in the stream; the one in the archive is its own. A lost event cannot be seen, only a line that does not parse.

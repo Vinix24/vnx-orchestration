@@ -1,0 +1,1 @@
+- dispatch: `vnx dispatch cancel <id> --reason "<text>"` stops a running claude builder and books it as `cancelled`; the sweep and `vnx recover` respect the cancel, and recover no longer times out a builder that is still running (ADR-112, BS-3 part 2).

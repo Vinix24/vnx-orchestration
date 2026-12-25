@@ -117,7 +117,7 @@ def build_end_line(
     handover: Any, *, role: str, end_state: str, reason: Optional[str] = None,
     head_sha: Optional[str] = None, no_push: Optional[str] = None,
     spawned_at: Optional[str] = None, session_id: Optional[str] = None,
-    timestamp: Optional[str] = None,
+    timestamp: Optional[str] = None, failure_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The end line for this attempt, keyed on the hand-over (ADR-045 §2/§8).
 
@@ -140,7 +140,7 @@ def build_end_line(
     }
     for key, value in (("head_sha", head_sha), ("no_push", no_push),
                        ("spawned_at", spawned_at), ("session_id", session_id),
-                       ("reason", reason)):
+                       ("reason", reason), ("failure_reason", failure_reason)):
         if value:
             line[key] = value
     return line
@@ -149,7 +149,7 @@ def build_end_line(
 def finalize_exit(
     handover: Any, *, state_dir: Any, status: Any, reason: Optional[str] = None,
     timed_out: bool = False, wt_path: Any = None, spawned_at: Optional[str] = None,
-    session_id: Optional[str] = None, actor: str = "lifecycle",
+    session_id: Optional[str] = None, actor: str = "lifecycle", failure_reason: Optional[str] = None,
 ) -> Optional[LifecycleResult]:
     """Publish this exit's one end line; ``None`` means "nothing to finalize".
 
@@ -169,7 +169,7 @@ def finalize_exit(
     line = build_end_line(
         handover, role=handover.role, end_state=end_state, reason=reason, head_sha=head_sha,
         no_push=None if head_sha else f"{NO_PUSH_PREFIX}{absent}",
-        spawned_at=spawned_at, session_id=session_id,
+        spawned_at=spawned_at, session_id=session_id, failure_reason=failure_reason,
     )
     try:
         return finalize(
@@ -200,4 +200,6 @@ def finalize_lane_exit(
         timed_out=bool(getattr(result, "timed_out", False)), reason=reason,
         wt_path=wt_path, spawned_at=spawned_at,
         session_id=getattr(result, "session_id", None),
+        # ADR-112: only a cancel puts its text on the end line, with who asked for it and why
+        failure_reason=result.error if getattr(result, "cancelled", None) else None,
     )
