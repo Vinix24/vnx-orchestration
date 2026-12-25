@@ -63,8 +63,13 @@ Rules:
   Fill in the concrete options for the deliverable, such as the destinations for T4.
 - Only touched classes get a question. When none is touched, the plan says
   `Clarify: none, no T1-T8 class touched` and moves on.
-- Ask through `vnx inbox ask --bron vraag`. Use as few points as possible: one point per
-  deliverable, never more than five open at once.
+- Ask with this command; the question (`--vraag`) is at most 200 characters:
+
+  ```bash
+  vnx inbox ask --bron vraag --ref antwoord --vraag "<deliverable>: <closed question> Advice: <option>" --sluit-bij "the operator's answer"
+  ```
+
+  Use as few points as possible: one point per deliverable, never more than five open at once.
 - PR decomposition starts only after every question has an operator answer. No answer, or an
   answer that picks none of the options, is not a decision.
 - Write every answer into the plan under the deliverable as a decision, with the answer quoted

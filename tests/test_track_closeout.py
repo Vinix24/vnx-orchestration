@@ -25,6 +25,7 @@ import planning_cli  # noqa: E402
 import track_closeout  # noqa: E402
 import tracks as tracks_lib  # noqa: E402
 from fixtures.closure_track_fixture import build_tracks_db  # noqa: E402
+from test_track_done_when import repo  # noqa: E402,F401
 
 PROJECT = "proj-a"
 TRACK = "trk"
@@ -409,3 +410,62 @@ def test_cli_text_json_and_exit_codes(state, capsys):
     assert planning_cli.main(["objective", "closeout", TRACK, "--project-id", PROJECT,
                               "--state-dir", str(state.parent / "missing")]) == 2
     assert "nothing measured" in capsys.readouterr().err
+
+
+# the plan point: a row of track_open_items, never a line of open_items.json (OI-3584)
+
+PLAN = f"OI-PLAN-{TRACK}"
+
+
+def _plan_link(sd: Path, track: str = TRACK, oi_id: str = PLAN) -> None:
+    _sql(sd, "INSERT INTO track_open_items (track_id, project_id, oi_id, link_type, link_source) "
+             "VALUES (?, ?, ?, 'blocks', 'manual')", (track, PROJECT, oi_id))
+
+
+def _plan_resolve(sd: Path, track: str = TRACK) -> None:
+    tracks_lib.unlink_open_item(sd, track, PROJECT, f"OI-PLAN-{track}", "blocks", reason="read by one seat")
+
+
+def _open_items(sd: Path) -> Dict[str, Any]:
+    return _by_name(_closeout(sd))["open_items"]
+
+
+@pytest.mark.parametrize("resolved,code,expected", [
+    (True, 0, "pass OI-PLAN-trk read by one seat"), (False, 1, "fail OI-PLAN-trk plan not read")])
+def test_the_plan_point_decides_the_exit_code_of_a_complete_track(state, repo, monkeypatch, resolved, code, expected):
+    _sql(state, "UPDATE tracks SET goal_state = ?, metadata_json = ?",
+         ("check: `git --version`", '{"plan_scope": "light"}'))
+    _plan_link(state)
+    if resolved:
+        _plan_resolve(state)
+    result = track_closeout.run_closeout(state, PROJECT, TRACK, repo_root=repo, run_commands=True)
+    assert expected in _detail(_by_name(result)["open_items"])
+    assert result["exit_code"] == code, result["checks"]
+
+
+@pytest.mark.parametrize("oi_id", ["OI-404", "OI-PLAN-other"])
+def test_a_linked_id_that_is_not_in_the_file_stays_unmeasured(state, oi_id):
+    _plan_link(state, oi_id=oi_id)
+    assert f"unmeasured {oi_id} linked to the track but not in open_items.json" in _detail(_open_items(state))
+
+
+def test_the_plan_row_of_another_track_does_not_count(state):
+    _track(state, "other", pr_ref=None)
+    _plan_link(state, track="other")
+    _plan_link(state)
+    _plan_resolve(state)
+    assert _open_items(state)["status"] == "pass"
+    _sql(state, "UPDATE track_open_items SET resolved_at = NULL WHERE track_id = ?", (TRACK,))
+    _sql(state, "UPDATE track_open_items SET resolved_at = '2026-01-01T00:00:00Z' WHERE track_id = 'other'")
+    assert _open_items(state)["status"] == "fail"
+
+
+@pytest.mark.parametrize("damage", [
+    "UPDATE track_open_items SET link_type = 'warns'",
+    "UPDATE track_open_items SET resolved_at = ''",
+    "ALTER TABLE track_open_items RENAME COLUMN resolved_at TO closed_at"])
+def test_a_plan_row_that_cannot_be_judged_is_unmeasured(state, damage):
+    _plan_link(state)
+    _sql(state, damage)
+    found = _open_items(state)
+    assert found["status"] == "unmeasured" and PLAN in _detail(found)
