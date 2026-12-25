@@ -77,6 +77,7 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     # `vnx msg` (ADR-115) and `vnx agents` are machine-wide: both run outside any project too, so the mode of the
     # project it happens to stand in may not change its outcome.
     "msg", "agents",
+    "action",  # ADR-118: a service calls it from any folder, and `--project` names the project
 })
 
 TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({

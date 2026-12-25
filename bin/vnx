@@ -465,6 +465,7 @@ Process commands (visibility and control):
                      Which agents wait for you and which answers are unread (docs/core/AGENT_OVERVIEW.md)
   msg send|inbox|ack|update|show|status|listen|release|sweep [--json]
                      Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
+  action offer --project <id>  Offer the action on stdin to the approval box; the answer is JSON (ADR-118)
   grant propose|list|accept|revoke [--json]  Standing grants: ask, read, record the answer, take back (ADR-116)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
   morning-round tick [--project-id <id>] [--dry-run]  Start the morning round per project (idempotent per day)
@@ -2880,6 +2881,9 @@ main() {
       ;;
     msg)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/msg_cli.py" "$@"
+      ;;
+    action)
+      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/action_cli.py" "$@"
       ;;
     grant)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/grant_cli.py" "$@"
