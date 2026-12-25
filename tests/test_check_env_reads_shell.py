@@ -170,3 +170,60 @@ def _cost(lines: int):  # steps and characters for one logical line of ``lines``
 def test_scan_cost_grows_with_the_text_not_with_its_square():
     (steps, chars), (steps_4, chars_4) = _cost(50), _cost(200)
     assert steps_4 < 8 * steps and chars_4 < 8 * chars  # linear is 4, quadratic is 16
+
+
+@pytest.mark.parametrize("text", [
+    "echo printenv VNX_NEW", 'echo "x" printenv VNX_NEW', "echo test -v VNX_NEW", "echo [ -v VNX_NEW ]",
+    "log printenv VNX_NEW", "echo [[ -v VNX_NEW ]]", "echo a \\\n printenv VNX_NEW", "echo 'x;' printenv VNX_NEW",
+    'echo "a\nb" printenv VNX_NEW', "echo \\; printenv VNX_NEW", "echo >&2 printenv VNX_NEW",
+    "echo &>f printenv VNX_NEW", "echo >|f printenv VNX_NEW", "echo $(date) printenv VNX_NEW",
+    "echo `date` printenv VNX_NEW", "echo <(date) printenv VNX_NEW", "echo then printenv VNX_NEW",
+    "echo A=1 printenv VNX_NEW", "cat <<EOF printenv VNX_NEW\nb\nEOF", "env -u -u echo printenv VNX_NEW",
+])
+def test_an_argument_is_no_read(tmp_path, text):
+    assert _run(tmp_path, f"{text}\n").findings == []
+
+
+@pytest.mark.parametrize("text", [
+    "printenv VNX_NEW", "  printenv VNX_NEW", "true; printenv VNX_NEW", "true | printenv VNX_NEW",
+    "true & printenv VNX_NEW", "true && [[ -v VNX_NEW ]]", "false || [ -v VNX_NEW ]", "(printenv VNX_NEW)",
+    "{ printenv VNX_NEW; }", "x=`printenv VNX_NEW`", "x=$(printenv VNX_NEW)", 'echo "$(printenv VNX_NEW)"',
+    "diff <(printenv VNX_NEW) f", "case $1 in\n  a) printenv VNX_NEW ;;\nesac", "case $1 in (a) printenv VNX_NEW;; esac",
+    "x=$(case $1 in a) printenv VNX_NEW;; esac)", "f() { printenv VNX_NEW; }", "f() printenv VNX_NEW",
+    "! test -v VNX_NEW", "if ! test -v VNX_NEW; then :; fi", "if true; then printenv VNX_NEW; fi",
+    "if a; then b; else printenv VNX_NEW; fi", "if a; then b; elif [ -v VNX_NEW ]; then :; fi",
+    "for i in 1; do printenv VNX_NEW; done", "while test -v VNX_NEW; do :; done",
+    "until [[ ! -v VNX_NEW ]]; do :; done", "time -p printenv VNX_NEW", "command printenv VNX_NEW",
+    "builtin test -v VNX_NEW", "exec -a n printenv VNX_NEW", "env -i printenv VNX_NEW",
+    "env -u HOME B=2 printenv VNX_NEW", "nohup printenv VNX_NEW", "ls | xargs -0 -n 1 printenv VNX_NEW",
+    "xargs -I {} printenv VNX_NEW", "A=1 printenv VNX_NEW", 'A="a b" B+=$(date) printenv VNX_NEW',
+    "A=$((1+1)) printenv VNX_NEW", "then_ \\\n  ; printenv VNX_NEW", "env \\\n -i printenv VNX_NEW",
+    "cat <<EOF\nb\nEOF\nprintenv VNX_NEW", "cat <<EOF\n$(printenv VNX_NEW)\nEOF",
+])
+def test_every_command_start_is_read(tmp_path, text):
+    assert {(f.layer, f.name) for f in _run(tmp_path, f"{text}\n").findings} == {(6, "VNX_NEW")}
+
+
+def test_a_dollar_in_an_argument_stays_a_read(tmp_path):
+    assert [f.name for f in _run(tmp_path, "echo printenv $VNX_NEW\n").findings] == ["VNX_NEW"]
+
+
+@pytest.mark.parametrize("body,name", [("echo $VNX_NEW", "VNX_NEW"), ("echo 'open", "<file>")])
+def test_a_listed_key_allows_its_own_finding_only(tmp_path, body, name, capsys, monkeypatch):
+    text = f"f() {{\n  {body}\n}}\n"
+    [finding] = _run(tmp_path, text).findings
+    assert finding.message.endswith(f"list s.sh:f:{name} in env_read_dynamic.txt")
+    allowed = _run(tmp_path, text, cfg=_cfg(dynamic={f"s.sh:f:{name}": "r"}))
+    assert (allowed.findings, allowed.allowed) == ([], 1)
+    for other in (f"s.sh:g:{name}", "s.sh:f:VNX_OTHER", f"o.sh:f:{name}", "s.sh:f"):
+        report = _run(tmp_path, text, cfg=_cfg(dynamic={other: "r"}))
+        assert (report.findings, report.allowed) == ([finding], 0)
+    monkeypatch.setattr(cer, "run", lambda: allowed)
+    assert cer.main() == 0
+    assert "notice: 1 shell finding(s) allowed by env_read_dynamic.txt" in capsys.readouterr().out
+
+
+def test_a_key_without_a_reason_is_refused(tmp_path):
+    (tmp_path / "list.txt").write_text("s.sh:f:VNX_NEW\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="has no reason"):
+        cer.load_list(tmp_path / "list.txt")

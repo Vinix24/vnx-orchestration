@@ -1,1 +1,1 @@
-- CI: the env-read check now also covers shell files and the Python inside their heredocs and `-c` strings; a new unregistered `VNX_*` read there fails (PR-9b).
+- CI: the env-read check now also covers shell files and the Python inside their heredocs and `-c` strings; a new unregistered `VNX_*` read there fails (PR-9b). `printenv` and `-v` count only where a command starts, and a false alarm can be allowed per file, function and name, with a reason, in `env_read_dynamic.txt`.

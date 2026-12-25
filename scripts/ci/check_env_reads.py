@@ -11,6 +11,8 @@ Shell files (``*.sh`` and extensionless files with a shell shebang, outside ``te
 scanned by ``env_reads_shell.py``; their Python goes through the layers above. Direct reads of a
 register key from a shell file are counted, not failed (PR-9c).
 A register key read from ``os.environ`` outside the register modules fails unless allowlisted.
+A shell read of an unknown name, or shell text that is not understood, passes when ``env_read_dynamic.txt``
+holds ``<file>:<function>:<name>`` (name ``<file>`` for text that is not understood).
 List files hold ``<key> <reason>`` lines; an absent marker, wrapper or dynamic list is empty. An allowlist name no tracked non-test file mentions is stale.
 """
 from __future__ import annotations
@@ -65,6 +67,7 @@ class Report:
     stale: list
     shell_register: int = 0
     unparsed: list = field(default_factory=list)
+    allowed: int = 0  # shell findings of layer 6 that a ``file:function:name`` key let through
 
 
 def _optional_list(path: Path) -> dict:  # only a path that is not there is empty; a dangling link still raises
@@ -343,19 +346,27 @@ def _check_python_block(item, rel: str, cfg: Config, trees: dict, report: Report
             report.findings.append(replace(finding, line=item.line if item.function == "flat" else finding.line + offset))
 
 
+def _shell_finding(item, rel: str, name: str, message: str, cfg: Config, report: Report):
+    entry = f"{rel}:{item.function}:{name}"
+    if entry in cfg.dynamic:
+        report.allowed += 1
+    else:
+        report.findings.append(Finding(rel, item.line, 6, name, f"{message}; list {entry} in env_read_dynamic.txt"))
+
+
 def check_shell(source: str, rel: str, cfg: Config, trees: dict, report: Report):
     for item in env_reads_shell.scan(source):
         if item.kind == "python":
             _check_python_block(item, rel, cfg, trees, report)
         elif item.kind == "lexfail":
-            report.findings.append(Finding(rel, item.line, 6, "<file>", f"shell text not understood: {item.value}"))
+            _shell_finding(item, rel, "<file>", f"shell text not understood: {item.value}", cfg, report)
         elif item.kind == "composed":
             if f"{rel}:{item.function}" not in cfg.dynamic:
                 message = f"composed name; list {rel}:{item.function} in env_read_dynamic.txt"
                 report.findings.append(Finding(rel, item.line, 4, item.value, message))
         elif not _known(item.value, cfg):
             message = "read of a name that is not in the register or on the allowlist"
-            report.findings.append(Finding(rel, item.line, 6, item.value, message))
+            _shell_finding(item, rel, item.value, message, cfg, report)
         elif item.value in cfg.registry:
             report.shell_register += 1
 
@@ -384,6 +395,8 @@ def main() -> int:
     for where in report.unparsed:
         print(f"notice: {where}: Python block does not parse; only its quoted names were checked")
     print(f"check_env_reads: {report.shell_register} direct register key read(s) in shell files (not failed)")
+    if report.allowed:
+        print(f"notice: {report.allowed} shell finding(s) allowed by env_read_dynamic.txt")
     for finding in report.findings:
         print(finding)
     print(f"check_env_reads: {len(report.findings)} finding(s), {len(report.stale)} stale allowlist name(s)")

@@ -3,8 +3,10 @@
 ``scan(text)`` yields ``(kind, line, value, function)``: ``read`` (value is the name), ``composed``
 (a name built at run time), ``python`` (source of a heredoc or ``-c`` word) and ``lexfail``
 (the file could not be followed to its end, so there is no verdict on it).
+``printenv`` and ``-v`` count only in command position: at a command start, after a keyword, prefix or assignment.
 Not followed: a command word split by quotes, ``eval``, variable or substituted Python, a split heredoc delimiter,
-``printenv`` operands after a substitution with a space, ``(`` or backtick.
+``printenv`` operands after a substitution with a space, ``(`` or backtick; a command after a leading redirection,
+after another prefix (``sudo``, ``timeout``), or in a ``case`` inside a quoted ``$(...)``.
 """
 from __future__ import annotations
 
@@ -22,6 +24,15 @@ _ESCAPES = dict(zip("abeEfnrtv\\'\"?", "\a\b\x1b\x1b\f\n\r\t\v\\'\"?"))
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([A-Za-z_]\w*)\3")
 _TEST = re.compile(r"(?:(printenv)|\[\[?[ \t]+(?:![ \t]+)?-v|test[ \t]+-v)[ \t]+")
 _OPERAND = re.compile(r"""[ \t]*(?!#)((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s;|&<>()`'"\\])+)""")
+_BLANK = r"(?:[ \t]|\\\n)"
+_WORD = r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|\\[^\n]|\$\(\((?:[^()])*\)\)|\$\([^()]*\)|`[^`]*`|[^\s"'\\;|&()<>`])"""
+# An option that takes an operand must take it: one way to read each text, so no exponential backtracking.
+_OPTION = rf"(?:-[uCaEInPLsd]{_BLANK}+(?!-){_WORD}+|(?!-[uCaEInPLsd][ \t])-{_WORD}*)"
+# What may stand between the start of a command and ``printenv``, ``[ -v`` or ``test -v``.
+_PREFIX = re.compile(
+    rf"{_BLANK}*(?:(?:(?:!|if|then|else|elif|do|while|until|function{_BLANK}+[\w:-]+"
+    rf"|(?:time|command|builtin|exec|env|nohup|xargs)(?:{_BLANK}+{_OPTION})*)"
+    rf"|[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?={_WORD}*){_BLANK}+)*", re.S)
 _BARE = re.compile(r"(?<![\w$])VNX_\w+(?![\w$])(?!\s*=(?!=))")
 _PYTHON = r"(?:\bpython[\d.]*|\$\{?\w*(?:PY|py)\w*\}?)"
 _DASH_C = re.compile(_PYTHON + r"[\"']?[^|;&\n]*\s-[A-Za-z]*c[ \t]*$")
@@ -110,6 +121,8 @@ class _Scanner:
         self.depth = 0  # the stack depth of that word; deeper text belongs to a substitution
         self.newlines = [m.start() for m in re.finditer("\n", text)]
         self.logical = (0, -1, text, None)  # the logical line that was joined last, in this scan only
+        self.start = 0  # where the current command starts
+        self.outer = []  # per open ``(`` or backtick: the start to go back to, None: a new command follows it
 
     def view(self, i: int):
         """``(view, lo, pos, raw)``: the logical line of ``i``, where it starts and where ``i`` is."""
@@ -130,6 +143,27 @@ class _Scanner:
         line = self.line(i)
         self.items.append(Item(kind, line, value, self.owners[min(line, len(self.owners)) - 1]))
 
+    def open_command(self, kind: str, start: int, outer: int | None):
+        self.stack.append(kind)
+        self.outer.append(outer)
+        self.start = start
+
+    def close_command(self, end: int):
+        self.stack.pop()
+        outer = self.outer.pop()
+        self.start = end if outer is None else outer
+
+    def commands(self, i: int) -> bool:
+        """Whether the word at ``i`` stands where the shell starts a command."""
+        return _PREFIX.fullmatch(self.text, self.start, i) is not None
+
+    def separates(self, i: int) -> bool:
+        """``;|&{`` that ends a command; not the ``&`` or ``|`` of a redirection."""
+        c, before, after = self.text[i], self.text[i - 1:i], self.text[i + 1:i + 2]
+        if c == "{":
+            return after in (" ", "\t", "\n")
+        return c == ";" or (c in "|&" and before not in ("<", ">") and not (c == "&" and after == ">"))
+
     def quoted(self) -> bool:
         return next(s for s in reversed(self.stack) if s != "param") in ("dq", "heredoc")
 
@@ -139,7 +173,7 @@ class _Scanner:
             self.stack.append("arith")
             return raw(p + 3)
         if text.startswith("$(", p):
-            self.stack.append("paren")
+            self.open_command("paren", raw(p + 2), self.start)
             return raw(p + 2)
         if text.startswith("$'", p) and not self.quoted():
             return self.ansi(i, raw(p + 2))
@@ -235,7 +269,7 @@ class _Scanner:
         if c == "$":
             return self.dollar(i)
         if c == "`":
-            self.stack.pop() if top == "tick" else self.stack.append("tick")
+            self.close_command(self.start) if top == "tick" else self.open_command("tick", i + 1, self.start)
         elif top == "heredoc":
             pass
         elif c == '"':
@@ -280,7 +314,8 @@ class _Scanner:
         """Comments, parentheses, arithmetic and heredocs: only outside quotes and ``${...}``."""
         top, c = self.stack[-1], self.text[i]
         if c == "\n" and top != "arith":  # a line end is not part of the next line, also after a comment
-            return self.bodies(i + 1) if self.heredocs else i + 1
+            self.start = self.bodies(i + 1) if self.heredocs else i + 1
+            return self.start
         text, lo, p, raw = self.view(i)
         if top == "arith":
             found = _BARE.match(text, p)
@@ -304,13 +339,16 @@ class _Scanner:
         elif text.startswith("((", p):
             self.stack.append("arith")
             return raw(p + 2)
-        elif found := _TEST.match(text, p):
+        elif (found := _TEST.match(text, p)) and self.commands(i):
             (self.operands if found[1] else self.test_word)(i, text, found.end())
             return raw(found.end())
         if c == "(":
-            self.stack.append("paren")
+            # A substitution or array gives back the outer command; after any other ``)`` a new one starts.
+            self.open_command("paren", i + 1, self.start if self.text[i - 1:i] in ("$", "<", ">", "=") else None)
         elif c == ")" and self.stack[-1] == "paren":
-            self.stack.pop()
+            self.close_command(i + 1)
+        elif c == ")" or self.separates(i):
+            self.start = i + 1
         return i + 1
 
 
