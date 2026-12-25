@@ -444,6 +444,7 @@ def test_dev_checkout_warns_on_pin_divergence(central_store, execv_spy, fake_hom
     branch where 'pin found, running version diverges' produced zero
     output."""
     (central_store / "v1.3.0" / ".vnx-install-mode").unlink()
+    (central_store / "v1.3.0" / ".git").mkdir()
     project = fake_home / "project"
     _pin(project, "v1.2.0")
     submap = project / "sub"
@@ -510,3 +511,20 @@ def test_main_invokes_reexec_first(monkeypatch):
         main_mod.main()
     assert excinfo.value.code == 0
     assert calls == ["reexec"]
+
+
+def test_engine_without_version_file_reports_what_the_cli_prints(tmp_path):
+    from vnx_cli import __version__
+
+    assert _reexec._running_version(tmp_path) == __version__
+
+
+def test_unreadable_version_file_gives_no_version_and_no_command(tmp_path, capsys):
+    """A VERSION that exists and cannot be read is not replaced by another number."""
+    (tmp_path / "VERSION").mkdir()
+
+    _reexec._warn_unhonored_pin("1.2.0", tmp_path, tmp_path)
+
+    err = capsys.readouterr().err
+    assert _reexec._running_version(tmp_path) is None
+    assert "could not be read" in err and "echo" not in err
