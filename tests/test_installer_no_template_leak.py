@@ -55,6 +55,7 @@ SHIPPED_SOURCE_DIRS = [
     "configs",
     "templates",
     "hooks",
+    "vnx_cli",
     "schemas",
     "docs/core",
     "docs/intelligence",

@@ -1,0 +1,1 @@
+- A fresh `install.sh` ships `vnx_cli`, and `vnx init` reports a failed or timed-out settings merge as FAIL instead of passing silently (OI-3641).

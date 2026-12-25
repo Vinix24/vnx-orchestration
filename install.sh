@@ -136,6 +136,7 @@ SHIP_PATHS=(
   "schemas"
   "configs"
   "hooks"
+  "vnx_cli"
   "README.md"
   "LICENSE"
   "CONTRIBUTING.md"
