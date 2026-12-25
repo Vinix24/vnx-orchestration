@@ -307,8 +307,8 @@ def test_a_writer_refuses_a_file_that_is_not_ours(trio, tmp_path, monkeypatch, n
 def test_the_name_the_mode_and_the_files_of_a_new_ledger(tmp_path):
     new, probe, other = (tmp_path / f"{name}.ndjson" for name in ("action_proposals", "action_probe", "other"))
     assert w.read(new, P) == al.fold(b"", P) and not list(tmp_path.glob("*.ndjson*"))
-    refused("transition_refused", put, probe, 1, NEW)  # the reader does not know the lines of the probe yet
-    assert put(new, 1).last_seq == 0 and not new.exists() and not probe.exists()
+    assert put(new, 1).last_seq == put(probe, 1).last_seq == 0 and not new.exists() and not probe.exists()
+    assert put(probe, 1, NEW).last_seq == 1 and b'"schema":"action_probe/1"' in probe.read_bytes()
     put(new, 1, NEW)
     assert {one.stat().st_mode & 0o777 for one in tmp_path.glob("*.ndjson*")} == {0o600}
     later = datetime(2027, 1, 2, tzinfo=timezone.utc)

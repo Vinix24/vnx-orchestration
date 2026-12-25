@@ -1,0 +1,1 @@
+- The reader and the one writer of the approval box know the ledger of the probe, `action_probe.ndjson`: a `probe_result` line must prove its own result, and a repair empties the results, so the claims stay closed until the next passed run (ADR-118, OI-3615).

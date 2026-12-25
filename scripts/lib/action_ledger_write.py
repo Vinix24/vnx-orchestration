@@ -16,7 +16,7 @@ import action_ledger as al
 from action_classes import ActionRefused
 
 LOCK_WAIT_S, MAX_BACK_S = 10.0, 300
-_SCHEMAS = {"action_proposals.ndjson": "action_proposal/1", "action_probe.ndjson": "action_probe/1"}
+_SCHEMAS = {"action_proposals.ndjson": al.PROPOSAL, "action_probe.ndjson": al.PROBE}
 
 
 def _tried(code: str, work: Callable[..., Any], *args: Any) -> Any:
@@ -134,7 +134,7 @@ def _seen(ledger: Path) -> bytes:
 
 def read(ledger: Path, project_id: str) -> al.Fold:
     """The picture of what ``_seen`` gives."""
-    return al.fold(_seen(ledger), project_id)
+    return al.fold(_seen(ledger), project_id, schema=_schema(ledger))
 
 
 def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[Mapping]], *,
@@ -146,7 +146,7 @@ def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[
     _aware(now)
     with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_EX):
         data = _tried("ledger_unreadable", _load, ledger)
-        picture = al.fold(data, project_id)
+        picture = al.fold(data, project_id, schema=schema)
         if picture.code:
             raise ActionRefused(picture.code)
         own = {"seq": 0, "schema": schema, "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
@@ -155,10 +155,10 @@ def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[
             if any(not isinstance(line, Mapping) or own.keys() & line.keys() or line.get("event") == "repaired"
                    for line in lines):
                 raise ValueError("a line of build is a mapping without the fields of transact, and never a repair")
-            new = b"".join(_tried("transition_refused", al.encode, {"revision_of": None, **line, **own, "seq": seq})
-                           for seq, line in enumerate(lines, picture.last_seq + 1))
+            new = b"".join(_tried("transition_refused", al.encode, {"revision_of": None, **line, **own, "seq": seq},
+                                  schema) for seq, line in enumerate(lines, picture.last_seq + 1))
             if new:
-                after = al.fold(data + new, project_id)
+                after = al.fold(data + new, project_id, schema=schema)
                 if after.code:
                     raise ActionRefused("transition_refused")
                 _tried("write_failed", _append, ledger, new)
