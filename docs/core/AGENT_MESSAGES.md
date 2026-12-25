@@ -49,7 +49,7 @@ unreadable, `--json` gives `counts` and `messages` `null` and exits 5.
 | Code | Meaning |
 |---|---|
 | 0 | done; also an `inbox` that withheld text |
-| 1 | unexpected error, or a sweep that reported errors; nothing may be assumed |
+| 1 | unexpected error, a sweep that reported errors, or a round over the agent sessions that failed; nothing may be assumed |
 | 2 | wrong arguments |
 | 3 | refused; the reason code is the first word on stderr |
 | 4 | the ledger could not be written or locked: no success, no ring |
@@ -60,6 +60,17 @@ unreadable, `--json` gives `counts` and `messages` `null` and exits 5.
 While the switch is off, `send`, `ack`, `update` and `listen` refuse and write nothing; the reading commands,
 `release` and `sweep` keep working. The first write after turning it on needs a sweep by a named runner of at most
 `VNX_MSG_SWEEP_FRESH_S` seconds old.
+
+## The round over the agent sessions
+
+After the messages, also when that round failed, `vnx msg sweep` writes pointers to the turns of agent sessions, never
+text, to `~/.vnx-data/_agent_turns/turns.ndjson` (ADR-121). It is off until that folder holds a file named `enabled`. A
+failure is one masked line on stderr. Sessions in a dispatch worktree are left out; which folders those are follows from
+the project the command runs in, so run the timer in a project checkout.
+
+A script that types in a terminal leaves the marks of a person. Name its fixed opening in `automatic_openings.json` in
+the same folder: a JSON list of at most 50 strings of 4 to 80 characters. With a list that is not valid, no question
+counts as typed.
 
 ## The doorbell
 
