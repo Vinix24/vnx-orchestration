@@ -114,6 +114,11 @@ def _extract_pr_id(text: str) -> Optional[str]:
     return None
 
 
+def _declared_base(text: str) -> Optional[str]:
+    """None (the head of the PR) only under a ``PR-ID:`` header; a PR named in prose makes no round."""
+    return None if _PR_ID_RE.search(text) else "origin/main"
+
+
 def parse_dispatch_metadata(path: Path) -> Optional[DispatchMeta]:
     """Extract TARGET, Track, Role, Gate, PR-ID from dispatch .md header."""
     try:
@@ -536,7 +541,7 @@ def _deliver(
             ),
             instruction_text=meta.raw_instruction, dispatch_id=meta.dispatch_id,
             role=meta.role, target_slot=meta.target_terminal, provider="claude",
-            model=model, pr_id=meta.pr_id,
+            model=model, pr_id=meta.pr_id, base_ref=_declared_base(meta.raw_instruction),
         )
         return bool(success), eff_terminal, eff_generation
     except Exception as exc:

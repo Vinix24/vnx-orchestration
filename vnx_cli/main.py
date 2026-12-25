@@ -580,9 +580,8 @@ def _register_dispatch_agent_subparser(subparsers: argparse.Action) -> None:
         dest="base_ref",
         metavar="REF",
         help=(
-            "git ref the dispatch worktree branches from (default: unset, "
-            "which preserves the lane's current origin/main default). Use for "
-            "a fix-forward that must branch from a non-main ref."
+            "git ref the dispatch worktree branches from (default: the head "
+            "branch of --work-ref, else of PR --pr-id, which is then the --work-ref too, else origin/main)"
         ),
     )
     dispatch_parser.add_argument(

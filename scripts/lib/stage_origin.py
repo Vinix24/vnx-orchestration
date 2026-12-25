@@ -25,6 +25,9 @@ if _LIB_DIR not in sys.path:
 if _SCRIPTS_DIR not in sys.path:
     sys.path.append(_SCRIPTS_DIR)
 
+from dispatch_worktree_isolation import resolve_consumer_project_root  # noqa: E402
+from pr_enforcement import _normalize_work_ref  # noqa: E402
+
 QI_DB_FILENAME = "quality_intelligence.db"
 _DISPATCH_BRANCH_PREFIX = "dispatch/"
 
@@ -35,17 +38,54 @@ def _read_oi_items(state_dir: Path) -> dict:
     return manager.read_items(state_dir)
 
 
-def _pr_head_branch(pr_number: int, project_root: Path) -> str:
+def _pr_head_branch(pr_number: int, project_root: Path, *, open_only: bool = False) -> str:
     """Head branch of a PR via ``gh pr view``; raises ValueError with the reason on any failure."""
     from pr_queue_state import _run_gh  # noqa: PLC0415
 
-    data, error = _run_gh(project_root, "pr", "view", str(pr_number), "--json", "headRefName")
+    data, error = _run_gh(project_root, "pr", "view", str(pr_number), "--json", "headRefName,state")
     if error:
         raise ValueError(f"origin_pr {pr_number}: cannot read the head branch from gh ({error})")
     branch = data.get("headRefName") if isinstance(data, dict) else None
     if not isinstance(branch, str) or not branch.strip():
         raise ValueError(f"origin_pr {pr_number}: gh returned no head branch")
+    if open_only and data.get("state") != "OPEN":
+        raise ValueError(f"PR {pr_number} is {str(data.get('state') or 'unknown').lower()}: give --base-ref origin/main for new work")
     return branch.strip()
+
+
+def _round_head(work_ref: Optional[str], pr_id: Optional[str], project_root: Optional[Path]) -> Optional[str]:
+    """Head branch of the round ``work_ref`` or a decimal ``pr_id`` names, None without a round; raises ValueError."""
+    if (work_ref or "").strip():
+        if branch := _normalize_work_ref(work_ref):
+            return branch
+        raise ValueError(f"work_ref {work_ref!r} names no branch")
+    if not (isinstance(pr_id, str) and pr_id.strip().isdecimal()):  # a plan id is no PR number
+        return None
+    try:
+        return _pr_head_branch(int(pr_id), project_root or resolve_consumer_project_root(), open_only=True)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ValueError(f"pr_id {pr_id.strip()}: the head branch of the PR is unknown: {exc}") from exc
+
+
+def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: Optional[str],
+                       project_root: Optional[Path] = None) -> "tuple[str, Optional[str]]":
+    """``(base_ref, work_ref)``. Base: the given one (WARN when not the head of the round), else that head, else ``origin/main``; no usable head
+    raises ValueError, never main (OI-3575). Work ref: the given one, else the head of ``pr_id`` when starting on it. GitHub: ``project_root``, else consumer."""
+    given = (base_ref or "").strip()
+    try:
+        head = _round_head(work_ref, pr_id, project_root)
+    except ValueError as exc:
+        if not given:
+            raise
+        print(f"[stage] WARN base_ref {given} is used, not compared with the PR: {exc}", file=sys.stderr)
+        return given, work_ref
+    if given and head and _normalize_work_ref(given) != head:
+        print(f"[stage] WARN base_ref {given} is not origin/{head}, the head branch of this round: "
+              "the worker starts without the changes of the PR", file=sys.stderr)
+    elif head and head != "main" and not (work_ref or "").strip():  # a PR from a main (a fork) never makes a push onto main
+        print(f"[stage] work_ref {head}: this round is delivered on the branch of PR {pr_id.strip()}", file=sys.stderr)
+        work_ref = head
+    return given or (f"origin/{head}" if head else "origin/main"), work_ref
 
 
 def _origin_from_oi(origin_oi: str, state_dir: Path) -> str:
