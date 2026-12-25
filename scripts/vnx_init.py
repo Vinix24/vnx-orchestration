@@ -483,6 +483,8 @@ def _pretrust_gemini(project_root: Path) -> None:
 # Step: bootstrap hooks
 # ---------------------------------------------------------------------------
 
+REGEN_TIMEOUT_SECONDS = 15
+
 def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     """Deploy SessionStart hook and trigger settings merge."""
     project_root = Path(paths["PROJECT_ROOT"])
@@ -499,20 +501,33 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     shutil.copy2(str(shipped_hook), str(target_hook))
     os.chmod(str(target_hook), 0o755)
 
-    # Trigger settings merge via shell (regen-settings uses bash libs)
-    vnx_bin = Path(paths["VNX_HOME"]) / "bin" / "vnx"
-    if vnx_bin.exists():
-        try:
-            subprocess.run(
-                [str(vnx_bin), "regen-settings", "--merge", "--no-backup"],
-                capture_output=True, timeout=15,
-                env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
-                     "VNX_HOME": paths["VNX_HOME"]},
-            )
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            pass
-
+    failure = _merge_settings(paths)
+    if failure:
+        return StepResult("hooks", FAIL, f"{failure}; repair with: vnx regen-settings --merge")
     return StepResult("hooks", PASS, f"Deployed: {target_hook}")
+
+
+def _merge_settings(paths: Dict[str, str]) -> Optional[str]:
+    """Run the settings merge (bash libs); return why it failed, or None."""
+    vnx_bin = Path(paths["VNX_HOME"]) / "bin" / "vnx"
+    try:
+        proc = subprocess.run(
+            [str(vnx_bin), "regen-settings", "--merge", "--no-backup"],
+            capture_output=True, text=True, errors="replace", timeout=REGEN_TIMEOUT_SECONDS,
+            env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
+                 "VNX_HOME": paths["VNX_HOME"]},
+        )
+    except subprocess.TimeoutExpired:
+        return f"regen-settings timed out after {REGEN_TIMEOUT_SECONDS}s"
+    except OSError as exc:
+        return f"regen-settings could not start: {exc}"[:200]
+    lines = proc.stderr.strip().splitlines()
+    last = lines[-1].strip()[:200] if lines else "no stderr output"
+    if proc.returncode != 0:
+        return f"regen-settings exit {proc.returncode}: {last}"
+    if not (Path(paths["PROJECT_ROOT"]) / ".claude" / "settings.json").is_file():
+        return f"regen-settings wrote no .claude/settings.json: {last}"
+    return None
 
 
 # ---------------------------------------------------------------------------
