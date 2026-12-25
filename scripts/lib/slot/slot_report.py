@@ -49,7 +49,7 @@ def _records(path, valid):
     out, skipped = [], 0
     for line in filter(None, raw.split(b"\n")):
         try:
-            record = json.loads(line)
+            record = json.loads(line, parse_constant={}.__getitem__)  # NaN, Infinity: refused
             if not valid(record):
                 raise ValueError("not a record")
             out.append(record)
@@ -225,14 +225,14 @@ def red_then_green(runs):
 
 
 def _limit(name):
-    return int(config_registry.get("VNX_SLOT_REPORT_" + name))
+    return int(config_registry.get(name))
 
 
 def advice(runs, turns, days):
     """The three rules, each True, False or None (not measured), and the verdict."""
     heavy = [r for r in runs if r["source"] == "heavy"]
     weekly = round(turns * 7 / days, 2) if turns and days else None
-    rule_a = None if weekly is None else weekly >= _limit("TURNS_PER_WEEK")
+    rule_a = None if weekly is None else weekly >= _limit("VNX_SLOT_REPORT_TURNS_PER_WEEK")
     longest, gap = None, not heavy
     for project in {r["project"] for r in heavy}:
         mine = [r for r in heavy if r["project"] == project and r["waited_s"] is not None]
@@ -240,16 +240,16 @@ def advice(runs, turns, days):
         waits = [r["waited_s"] for r in mine if r["wait_reason"] in TURN_REASONS]
         if waits:
             longest = max(longest or 0, round(median(waits) / 60, 2))
-    over = longest is not None and longest > _limit("WAIT_MINUTES")
+    over = longest is not None and longest > _limit("VNX_SLOT_REPORT_WAIT_MINUTES")
     rule_b = True if over else None if gap else False
     count, unjudged = red_then_green(runs)
-    enough = count >= _limit("RED_THEN_GREEN")
+    enough = count >= _limit("VNX_SLOT_REPORT_RED_THEN_GREEN")
     rule_c = True if enough else None if unjudged or not any(r["profile"] == "gate" for r in runs) else False
     rules = {"turns_per_week": (weekly, rule_a), "median_wait_minutes": (longest, rule_b),
              "red_then_green": (count, rule_c)}
     gates = [r for r in runs if r["profile"] == "gate"]
     missing = ["%s %d of %d" % (what, have, need) for what, have, need in (
-        ("days", days, _limit("MIN_DAYS")), ("gates", len(gates), _limit("MIN_GATES")),
+        ("days", days, _limit("VNX_SLOT_REPORT_MIN_DAYS")), ("gates", len(gates), _limit("VNX_SLOT_REPORT_MIN_GATES")),
         ("projects with gates", len({r["project"] for r in gates}), 2)) if have < need]
     answers = [answer for _, answer in rules.values()]
     if not missing and True in answers:
@@ -381,5 +381,5 @@ def main(argv, out=print):
             out(json.dumps(report, indent=2) if args.json else "\n".join(_lines(report)))
     except (OSError, ValueError) as exc:
         print("vnx slot %s: %s" % (args.command, exc), file=sys.stderr)
-        return 1 if isinstance(exc, OSError) or args.command == "report" else 2
+        return 1 if isinstance(exc, OSError) else 2
     return 0

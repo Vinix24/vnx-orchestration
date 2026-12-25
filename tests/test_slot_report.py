@@ -45,9 +45,10 @@ def gates(rep_dict, project="vnx-dev"):
 
 def test_a_torn_line_and_a_start_without_an_end(tmp_path):
     bad_version = lines("x")[0].replace('"v": 1', '"v": 2')
-    got = report(tmp_path, lines("a"), ['{"v":1,"ev', bad_version, '{"v":1}'], lines("b", 200, None),
+    got = report(tmp_path, lines("a"), ['{"v":1,"ev', bad_version, '{"v":1}', *lines("n", waited_s=float("nan"))[:1]],
+                 lines("b", 200, None),
                  lines("c", 300)[1:])
-    assert got["skipped_lines"]["runs"] == 3
+    assert got["skipped_lines"]["runs"] == 4
     assert gates(got)["outcomes"] == {"ok": 2, "unknown": 1}
     assert gates(got)["end_without_start"] == 1
 
