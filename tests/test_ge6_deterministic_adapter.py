@@ -24,6 +24,7 @@ Nothing here mocks the adapter under test.
 
 from __future__ import annotations
 
+import functools
 import json
 import subprocess
 import sys
@@ -42,6 +43,7 @@ import gate_recorder  # noqa: E402
 import gate_request_handler  # noqa: E402
 import gate_runner  # noqa: E402
 import wiring_gate  # noqa: E402
+from append_receipt_internals import lifecycle  # noqa: E402
 from gate_executor import GateExecutorMixin  # noqa: E402
 from gate_request_handler import GateRequestHandlerMixin  # noqa: E402
 
@@ -172,9 +174,12 @@ def test_the_wiring_gate_produces_its_outcome_without_a_gh_subprocess(tmp_path, 
 
 def test_the_ci_gate_produces_its_outcome_without_a_gh_subprocess(store, monkeypatch):
     seen: list[list[str]] = []
+    real_run = subprocess.run
 
     def _recorder(argv, *a, **kwargs):
         seen.append([str(part) for part in argv])
+        if argv[0] != "gh":
+            return real_run(argv, *a, **kwargs)
         return mock.Mock(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", _recorder)
@@ -196,11 +201,21 @@ def test_the_ci_gate_produces_its_outcome_without_a_gh_subprocess(store, monkeyp
 
 def _gh_checks(monkeypatch):
     monkeypatch.setattr("gate_executor.shutil.which", lambda *a, **k: "/usr/bin/gh")
-    monkeypatch.setattr("gate_executor.subprocess.run", lambda *a, **k: mock.Mock(
-        returncode=0, stdout=json.dumps(_CHECKS), stderr=""))
+    real_run = subprocess.run
+
+    def _run(argv, *a, **kwargs):
+        if argv[0] != "gh":  # the patch is process-wide: git must keep its own answer
+            return real_run(argv, *a, **kwargs)
+        return mock.Mock(returncode=0, stdout=json.dumps(_CHECKS), stderr="")
+
+    monkeypatch.setattr("gate_executor.subprocess.run", _run)
 
 
 def test_the_outcome_lands_once_through_the_one_writer(store, monkeypatch):
+    # A cold cache of its own: the line written here is the first to ask git for the commit.
+    monkeypatch.setattr(lifecycle, "writer_sha", functools.lru_cache(maxsize=1)(lifecycle.writer_sha.__wrapped__))
+    monkeypatch.setattr(lifecycle, "_gate_probe_failed", False)
+    checkout_head = _git(ROOT, "rev-parse", "HEAD")  # read before the stand-in is in place
     _gh_checks(monkeypatch)
     writer = _Writers(store)
     request = {
@@ -220,6 +235,7 @@ def test_the_outcome_lands_once_through_the_one_writer(store, monkeypatch):
     ]
     assert [r["event_type"] for r in receipts] == ["review_gate_result"], "exactly one receipt"
     assert receipts[0]["status"] == "failed"
+    assert receipts[0]["writer_sha"] == checkout_head, "the gh stand-in answered git"
     requests = sorted(p.name for p in store["requests_dir"].iterdir() if p.suffix == ".json")
     assert requests == [f"pr-{PR}-ci_gate.json"], "exactly one request"
     on_disk = json.loads((store["requests_dir"] / f"pr-{PR}-ci_gate.json").read_text())

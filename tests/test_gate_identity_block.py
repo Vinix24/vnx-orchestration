@@ -1,4 +1,5 @@
 """V-9: a gate line names the reviewed dispatch, the reviewer and the commit that wrote it (ADR-119)."""
+import functools
 import json
 import subprocess
 import sys
@@ -141,9 +142,9 @@ def test_git_that_does_not_answer_is_probed_once_and_refuses_only_the_start_line
         raise subprocess.TimeoutExpired("git", 10)
 
     monkeypatch.setenv("VNX_LEDGER_LIFECYCLE", switch)
-    monkeypatch.setattr(lifecycle, "writer_sha", REAL_WRITER_SHA)
+    # A cache of its own: emptying the shared one lets a later test refill it for the whole process.
+    monkeypatch.setattr(lifecycle, "writer_sha", functools.lru_cache(maxsize=1)(REAL_WRITER_SHA.__wrapped__))
     monkeypatch.setattr(lifecycle, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
-    REAL_WRITER_SHA.cache_clear()
     _answer(env, _ask(), dispatch_id=DID)
     emit_governance_receipt("pr_merged", receipt_kind="state_mutation", status="success", dispatch_id=DID)
     for name in ("review_gate_request", "review_gate_result", "pr_merged"):
