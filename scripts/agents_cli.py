@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""vnx agents [show|seen <agent>] [--json]: reads the turns ledger (ADR-121). Exit codes: docs/EXIT_CODES.md.
-No text of a question or an answer is written anywhere: it goes to a terminal or nowhere."""
+"""vnx agents [show|seen <agent>] [--json]: reads the turns ledger (ADR-121) and writes its text to a terminal only."""
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import importlib.util
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -59,7 +59,6 @@ def _masked(text: str) -> str:
 
 
 def _screen(text: str, cut: int = None) -> str:
-    """The one way of a text to the screen: escape, mask, cut, mark."""
     text = "".join(c if c == "\n" or c.isprintable() else c.encode("unicode_escape").decode() for c in text)
     return "\n".join("    | " + line for line in _masked(text)[:cut].split("\n"))
 
@@ -87,7 +86,6 @@ def _unread(fold: at.Fold) -> dict:
 
 
 def _adapters() -> dict:
-    """harness -> its adapter, for those that are installed."""
     modules = {name: importlib.import_module(name) for name in sweep.ADAPTERS if importlib.util.find_spec(name)}
     return {getattr(module, "HARNESS", name): module for name, module in modules.items()}
 
@@ -98,7 +96,8 @@ def _restricted(fold: at.Fold, agent: str, adapters: dict) -> bool:
         boundary = cc.load_boundary()
         if boundary.file_state != "good":
             return boundary.file_state != "missing"
-        files = {(t.harness, t.question_ref.file) for t in fold.turns.values() if _name(t) == agent}
+        files = {(t.harness, t.question_ref.file) for t in fold.turns.values() if _name(t) == agent
+                 and os.path.lexists(t.question_ref.file)}
         for harness, file in sorted(files):
             find = getattr(adapters.get(harness), "session_folder", None)
             folder = find(Path(file)) if find else None
@@ -179,7 +178,6 @@ def _open_points(project: str) -> tuple:
 
 
 def _entry(fold: at.Fold, agent: str, unread: list, now: datetime) -> dict:
-    """One agent of the overview: a fixed list of fields, none of them a text."""
     turns = _shown(fold, agent)
     newest = turns[-1] if turns else None
     project = next((t.project_id for t in reversed(list(fold.turns.values()))

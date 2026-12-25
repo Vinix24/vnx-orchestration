@@ -14,6 +14,7 @@ Only questions that you typed, or whose origin is unknown (marked), are shown an
 - `unknown`: it cannot be told, for instance because the session died in the middle of a turn.
 
 An answer is read when you type a later question in that session, or run `seen`. A newer answer is unread again.
+At first use, each session's last answer of the past 14 days is unread; `vnx agents seen <agent>` clears it once per agent.
 
 The list says when the newest sweep is older than 15 minutes, never ran, or is off. What could not be
 read has a code (`not_read`, `live_work_*`, `inbox_*`) and is never shown as zero.
@@ -30,9 +31,9 @@ absent or breaks a rule, every agent is `unnamed` and `names` says `absent` or `
 ## When no text is shown
 - Output that is not a terminal (a pipe, a file, the shell of an agent): `show` refuses.
 - A session of the agent runs in a `client` or `personal` folder of `~/.vnx/content_boundary.json`, its folder is
-  not known (also: its session file is gone), a project marker cannot be read, or that file is there and cannot be used.
+  not known, a project marker cannot be read, or that file is there and cannot be used.
 - **Without a boundary file nothing is restricted.** Put this in it, with your own folders:
 ```json
 {"version": 1, "client_roots": ["~/work/clients"], "personal_roots": ["~/private"], "client_project_ids": []}
 ```
-A line that no longer matches reads `changed`, a session file that is gone `gone`. Secrets are masked.
+A line that no longer matches reads `changed`, a removed session file `gone` (not restricted). Secrets are masked.

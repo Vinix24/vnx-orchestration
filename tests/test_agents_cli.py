@@ -19,8 +19,7 @@ import operator_queue  # noqa: E402
 import secret_patterns  # noqa: E402
 
 PLANTED, SLUG = "the lighthouse keeps a purple ledger", "purple-ledger-planted"
-# Put together here, so that no line of this file has the shape of a secret.
-SECRET = "ghp_" + "a1B2" * 9
+SECRET = "ghp_" + "a1B2" * 9  # put together here: no line of this file has the shape of a secret
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
@@ -109,8 +108,8 @@ def test_json_fields_and_names(home, capsys, monkeypatch):
     data = overview(capsys, monkeypatch)
     assert sorted(a["name"] for a in data["agents"]) == ["aa/t0", "lantern", "role_unknown", "unnamed", "unnamed"]
     assert set(data["agents"][0]) == {
-        "name", "state", "asked_at", "answered_at", "unread", "last_read", "not_read", "live_dispatches",
-        "live_work_not_read", "open_points", "inbox_not_read"}
+        "name", "state", "asked_at", "answered_at", "unread", "last_read", "not_read",
+        "live_dispatches", "live_work_not_read", "open_points", "inbox_not_read"}
     assert data["schema"] == "agents_overview/1"
 
 
@@ -128,10 +127,11 @@ def test_a_secret_is_masked_also_across_the_cut(home, capsys, monkeypatch):
 
 def test_a_free_folder_control_characters_and_a_failing_mask(home, capsys, monkeypatch):
     boundary(home)
+    turn(home, session="s-0", folder=home / "work", ago=90).unlink()
     turn(home, PLANTED, "red \x1b[31m text\rover", folder=home / "work")
     assert PLANTED in run(capsys, monkeypatch)[1] and copies(home) == []
     _code, out, _err = run(capsys, monkeypatch, "show", "desk/t0")
-    assert PLANTED in out and copies(home) == []
+    assert PLANTED in out and "| gone" in out and copies(home) == []
     assert "\x1b" not in out and "\r" not in out and "\\x1b[31m" in out
     def broken(_text):
         raise RuntimeError(PLANTED)
@@ -141,13 +141,12 @@ def test_a_free_folder_control_characters_and_a_failing_mask(home, capsys, monke
 
 
 def boundary(home):
-    put(home / ".vnx" / "content_boundary.json", {
-        "version": 1, "client_roots": [str(home / "clients")], "personal_roots": [str(home / "private")],
-        "client_project_ids": ["invented-client"]})
+    put(home / ".vnx" / "content_boundary.json", {"version": 1, "client_roots": [str(home / "clients")],
+        "personal_roots": [str(home / "private")], "client_project_ids": ["invented-client"]})
 
 
 @pytest.mark.parametrize("form", ("client_root", "personal_root", "client_id", "unknown_folder", "unusable",
-                                  "one_of_two"))
+                                  "one_of_two", "beside_a_removed_one"))
 def test_no_text_of_a_restricted_folder(home, capsys, monkeypatch, form):
     folder = home / {"personal_root": "private", "client_id": "work"}.get(form, "clients") / "x"
     if form == "client_id":
@@ -157,6 +156,8 @@ def test_no_text_of_a_restricted_folder(home, capsys, monkeypatch, form):
         put(home / ".vnx" / "content_boundary.json", "{")
         folder = home / "work"
     file = turn(home, PLANTED, folder=folder)
+    if form == "beside_a_removed_one":
+        turn(home, session="s-0", folder=home / "work", ago=90).unlink()
     if form == "unknown_folder":
         file.write_text(file.read_text().replace('"cwd"', '"other"'))
     if form == "one_of_two":
