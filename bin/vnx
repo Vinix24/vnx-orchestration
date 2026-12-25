@@ -466,6 +466,7 @@ Process commands (visibility and control):
   msg send|inbox|ack|update|show|status|listen|release|sweep [--json]
                      Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
   action offer --project <id>  Offer the action on stdin to the approval box; the answer is JSON (ADR-118)
+  action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   grant propose|list|accept|revoke [--json]  Standing grants: ask, read, record the answer, take back (ADR-116)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
   morning-round tick [--project-id <id>] [--dry-run]  Start the morning round per project (idempotent per day)

@@ -158,6 +158,7 @@ The bytes are one JSON object with exactly the fields of its kind: keys sorted, 
 **8. Only the operator approves, rejects, withdraws, resolves or repairs.** A T0 may not do it instead.
 
 - The gate is: `actor_class.derive` gives `operator`, `VNX_AGENT_ID` is not set, and stdin and stdout are both a terminal; else `actor_not_operator`. For `decide` the operator types the first 8 hex of the hash, for `withdraw`, `resolve` and `repair` the whole proposal id or project id; else `confirmation_differs`. Stops: an agent that decides by mistake through a tool call.
+- **`repair` asks in this order:** the arguments, the project, the gate, and only then the ledger. Before the question it shows on stderr the file name, the basis, the number of damaged parts and of missing numbers, and every proposal id that becomes `unknown`; no text of the ledger. When other ids would become `unknown` after the answer, it is `confirmation_differs` and nothing is written. No flag or variable skips the question.
 - `decide` reads the content file, checks its hash, and prints it before it asks. Control and bidirectional characters are shown as codes. Without the file it is `content_missing`, with another hash `content_file_differs`.
 - **`decide` and `withdraw` are built only when the first real `outward` action is chosen** (AB-5b). Until then `probe.noop` leaves `open` through `resolve` or its expiry. `resolve` and `list` do not depend on them.
 - **What it proves:** the command ran with a terminal and without the marks of an agent. It does not prove who typed. An agent with an unsandboxed shell can forge it, or append a line itself. A sandboxed builder cannot reach the store. **The box stops mistakes and silent widening, not a hostile process.**
@@ -342,7 +343,7 @@ At most 300 changed lines per row, tests included. All rows are `01_code_generat
 | AB-4 | `scripts/lib/action_accounts.py`, the key in `content_class.py` | AB-P | a client on a foreign account passes |
 | AB-5a | `scripts/action_cli.py` with `offer`, `scripts/lib/action_offer.py`, `bin/vnx`, `scripts/lib/vnx_mode.py`, `vnx_cli/commands/action.py`, `docs/EXIT_CODES.md` | AB-1b, AB-3b, AB-4 | an offer of a refused class leaves a line |
 | AB-5c | `list` and `classes`: `scripts/lib/action_list.py` | AB-5a | an unreadable ledger shows as zero open |
-| AB-3c | `repair` and the lost offer: `scripts/lib/action_repair.py` | AB-5a | a repair makes a claimed proposal claimable |
+| AB-3c | `repair` and the lost offer: `scripts/lib/action_repair.py`, `scripts/lib/action_operator.py` | AB-5a | a repair makes a claimed proposal claimable |
 | AB-6a | `claim`: `scripts/lib/action_claim.py` | AB-3c, AB-5c | a kill after the claim allows a second one; a `rule` claim after 24 hours is refused |
 | AB-6b | `result`: `scripts/lib/action_result.py` | AB-6a | a draft with another recipient ends as `executed` |
 | AB-6c | `resolve` and `sweep`: `scripts/lib/action_resolve.py` | AB-6b | `resolve` can choose `executed` |

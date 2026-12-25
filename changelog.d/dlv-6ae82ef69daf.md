@@ -1,0 +1,1 @@
+- Approval box (ADR-118): `vnx action repair --project <id> [--restored | --clock] [--probe]` repairs a damaged ledger. Only the operator can run it, at a terminal and after typing the project id; it shows first which proposals become `unknown`. A damaged ledger of the probe can now be repaired too (OI-3630).

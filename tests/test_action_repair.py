@@ -22,17 +22,25 @@ def now(minute, second=0):
     return datetime(2027, 1, 1, 9, tzinfo=timezone.utc) + timedelta(minutes=minute, seconds=second)
 
 
+@pytest.fixture(params=["proposals", "probe"])
+def either(request, tmp_path):
+    """Each of the two ledgers, and the bytes of a test with the schema of that one."""
+    old, new = b'"action_proposal/', b'"action_probe/' if request.param == "probe" else b'"action_proposal/'
+    return tmp_path / f"action_{request.param}.ndjson", lambda data: data.replace(old, new)
+
+
 def mend(ledger, basis, minute=20, second=0, expected=None):
     """``repair`` with what ``plan`` shows, unless ``expected`` is given."""
     when = now(minute, second)
-    shown = r.plan(ledger, P, basis=basis, now=when) if expected is None else expected
+    shown = r.plan(ledger, P, basis=basis, now=when).unknown if expected is None else expected
     return r.repair(ledger, P, basis=basis, expected=shown, now=when)
 
 
 @pytest.mark.parametrize("data", [O + A + C + X, O + A + hurt(C)], ids=["claimed", "claim-damaged"])
 @pytest.mark.parametrize("basis, minute", [("damaged", 20), ("restored", 20), ("clock", -10)])
-def test_a_repair_never_makes_a_claimed_proposal_claimable(ledger, data, basis, minute):
-    ledger.write_bytes(data)
+def test_a_repair_never_makes_a_claimed_proposal_claimable(either, data, basis, minute):
+    ledger, own = either
+    ledger.write_bytes(own(data))
     got = mend(ledger, basis, minute)
     assert got.unknown == (ID,) and got.fold.proposals[ID].state == "unknown" and got.fold == w.read(ledger, P)
     refused("transition_refused", put, ledger, minute, line("claim"))
@@ -41,7 +49,7 @@ def test_a_repair_never_makes_a_claimed_proposal_claimable(ledger, data, basis, 
 def test_a_stop_at_every_byte_of_a_repair(ledger, monkeypatch):
     half = O + A + C[:-9]
     ledger.write_bytes(half)
-    assert r.plan(ledger, P, basis="damaged", now=now(20)) == (ID,) and ledger.read_bytes() == half
+    assert r.plan(ledger, P, basis="damaged", now=now(20)).unknown == (ID,) and ledger.read_bytes() == half
     mend(ledger, "damaged")
     whole = ledger.read_bytes()
     assert whole == half + b"#\n" + mended(half + b"#\n", ts=at(20))
@@ -75,8 +83,10 @@ def test_the_line_says_what_the_reader_computed(ledger, name):
     (b"", "damaged", 20, "nothing_to_repair"), (b"", "clock", 20, "nothing_to_repair"),
     (O + X, "damaged", 20, "confirmation_differs"), (O, "restored", 20, "confirmation_differs"),
     (O, "clock", -10, "confirmation_differs")])
-def test_the_first_refusal_wins_and_nothing_is_written(ledger, monkeypatch, data, basis, minute, code):
+def test_the_first_refusal_wins_and_nothing_is_written(either, monkeypatch, data, basis, minute, code):
     """``expected`` is wrong in every case, so each earlier code also wins from ``confirmation_differs``."""
+    ledger, data = either[0], either[1](data)
+
     def both(want):
         refused(want, mend, ledger, basis, minute, 0, [NEXT])
         if want != "confirmation_differs":
@@ -95,7 +105,7 @@ def test_the_first_refusal_wins_and_nothing_is_written(ledger, monkeypatch, data
 def test_a_ledger_that_is_not_there(ledger):
     for basis, shown in (("damaged", None), ("damaged", []), ("clock", None), ("clock", [])):
         refused("nothing_to_repair", mend, ledger, basis, 20, 0, shown)
-    assert r.plan(ledger, P, basis="restored", now=now(20)) == () and not list(ledger.parent.glob("action_*"))
+    assert r.plan(ledger, P, basis="restored", now=now(20)).unknown == () and not list(ledger.parent.glob("action_*"))
     refused("confirmation_differs", mend, ledger, "restored", 20, 0, [ID])
     got = mend(ledger, "restored")
     assert (got.unknown, got.fold.last_seq, got.fold.last_repair) == ((), 1, at(20))
@@ -129,7 +139,7 @@ def test_what_the_operator_saw(ledger):
 def test_a_claim_by_another_process_after_the_plan(ledger, monkeypatch, steps):
     """The claim comes in just before the exclusive lock, so the ids must be those of the bytes under it."""
     ledger.write_bytes(O + A)
-    real, shown = w._lock, r.plan(ledger, P, basis="restored", now=now(5))
+    real, shown = w._lock, r.plan(ledger, P, basis="restored", now=now(5)).unknown
 
     def after_the_other(path, mode):
         child = SPAWN.Process(target=put, args=(path, 5, *steps))
@@ -150,15 +160,13 @@ def test_a_claim_by_another_process_after_the_plan(ledger, monkeypatch, steps):
 def test_a_line_that_the_reader_refuses_is_not_written(ledger, monkeypatch):
     real = al.fold
     ledger.write_bytes(O + A + X)
-    for module, name, wrong in ((r, "_ids", lambda _picture, _basis: ()), (al, "fold", lambda data, project: replace(
-            real(data, project), proposals=real(O + A, project).proposals))):
+    for module, name, wrong in ((r, "_ids", lambda _picture, _basis: ()), (
+            al, "fold", lambda data, project, **own: replace(real(data, project, **own),
+                                                             proposals=real(O + A, project).proposals))):
         with monkeypatch.context() as patch:
             patch.setattr(module, name, wrong)
             refused("internal_error", mend, ledger, "damaged", 20, 0, [ID])
         assert ledger.read_bytes() == O + A + X
-    probe = ledger.with_name("action_probe.ndjson")  # the reader does not know the lines of the probe yet
-    refused("internal_error", mend, probe, "restored", 20, 0, [])
-    assert not probe.exists()
 
 
 def test_a_wrong_call_is_a_value_error(ledger):
