@@ -1,0 +1,1 @@
+- The approval box has its one writer, `action_ledger_write.transact`: it holds the lock, sets the clock, writes the passed limits first and lets the reader check every new line (ADR-118, AB-3b).

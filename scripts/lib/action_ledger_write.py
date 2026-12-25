@@ -1,20 +1,21 @@
-"""The files of the approval ledger (ADR-118 decisions 1 and 7): the lock, and the reading under it.
+"""The one writer of the approval ledger (ADR-118 decisions 1, 5 and 7).
 
-Here stands only ``read``; the one writer, ``transact``, comes in part 2. A file that is not ours or cannot be read is
-a refusal and never an empty ledger."""
+It never truncates and never tries again: a stop leaves nothing, whole lines, or a damaged line that every command
+refuses. The reader itself checks new lines, so there is no second copy of a rule here."""
 from __future__ import annotations
 
 import fcntl
 import os
 import stat
 import time
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO, Callable
+from typing import Any, BinaryIO, Callable, Mapping, Optional, Sequence
 
 import action_ledger as al
 from action_classes import ActionRefused
 
-LOCK_WAIT_S = 10.0
+LOCK_WAIT_S, MAX_BACK_S = 10.0, 300
 _SCHEMAS = {"action_proposals.ndjson": "action_proposal/1", "action_probe.ndjson": "action_probe/1"}
 
 
@@ -76,6 +77,43 @@ def _absent(ledger: Path) -> bool:
     return False
 
 
+def _append(ledger: Path, payload: bytes) -> None:
+    with _open(ledger, os.O_WRONLY | os.O_APPEND | os.O_CREAT, "ab") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        while payload:
+            written = os.write(handle.fileno(), payload)
+            if written <= 0:
+                raise OSError("the write made no progress")
+            payload = payload[written:]
+        os.fsync(handle.fileno())
+    folder = os.open(ledger.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _stamp(last_ts: Optional[str], now: datetime) -> str:
+    """Now as a ``ts``, never before the last one, so that a passed limit stays passed."""
+    now = now.astimezone(timezone.utc).replace(microsecond=0)
+    last = al._parse_ts(last_ts) if last_ts else now
+    if (last - now).total_seconds() > MAX_BACK_S:
+        raise ActionRefused("clock_went_back")
+    return max(last, now).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sweep(picture: al.Fold, stamp: str) -> list[dict[str, Any]]:
+    """At most one line per proposal, in the order of the ledger. A limit has passed when now equals it."""
+    lines = []
+    for own, one in picture.proposals.items():
+        limits = (("expired", "clock_passed", ("open", "approved"), one.offered["expires_at"]),
+                  ("approval_lapsed", "approval_lapsed", ("approved",), one.approval_expires_at),
+                  ("lease_passed", "lease_passed", ("claimed",), one.lease_until))
+        lines += [{"proposal_id": own, "event": event, "reason": reason} for event, reason, states, limit in limits
+                  if one.state in states and limit is not None and limit <= stamp][:1]
+    return lines
+
+
 def read(ledger: Path, project_id: str) -> al.Fold:
     """The picture under the shared lock. No ledger: an empty one, and no file is made. No folder: a refusal."""
     _schema(ledger)
@@ -83,3 +121,33 @@ def read(ledger: Path, project_id: str) -> al.Fold:
         return al.fold(b"", project_id)
     with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_SH):
         return al.fold(_tried("ledger_unreadable", _load, ledger), project_id)
+
+
+def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[Mapping]], *,
+             now: datetime) -> al.Fold:
+    """Appends the lines of the sweep, then those of ``build``, and returns the picture after them.
+
+    ``build`` gets the picture after the sweep. When it refuses, the lines of the sweep stay: they are true anyway."""
+    schema = _schema(ledger)
+    if now.utcoffset() is None:
+        raise ValueError("now needs a time zone")
+    with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_EX):
+        data = _tried("ledger_unreadable", _load, ledger)
+        picture = al.fold(data, project_id)
+        if picture.code:
+            raise ActionRefused(picture.code)
+        own = {"seq": 0, "schema": schema, "project_id": project_id, "ts": _stamp(picture.last_ts, now)}
+        for make in (lambda before: _sweep(before, own["ts"]), build):
+            lines = list(make(picture))
+            if any(not isinstance(line, Mapping) or own.keys() & line.keys() or line.get("event") == "repaired"
+                   for line in lines):
+                raise ValueError("a line of build is a mapping without the fields of transact, and never a repair")
+            new = b"".join(_tried("transition_refused", al.encode, {"revision_of": None, **line, **own, "seq": seq})
+                           for seq, line in enumerate(lines, picture.last_seq + 1))
+            if new:
+                after = al.fold(data + new, project_id)
+                if after.code:
+                    raise ActionRefused("transition_refused")
+                _tried("write_failed", _append, ledger, new)
+                data, picture = data + new, after
+        return picture
