@@ -340,9 +340,9 @@ def test_a_session_without_a_project_is_decided_globally(switch, harness):
     """The process project (VNX_PROJECT_ID=proj-x, on) does not stand in for the session's."""
     switch(global_off=["deepseek"], project_on={PROJECT_X: ["deepseek"]})
     analyzer, result = _analyze(content_class.Origin(content_class.FABRIC, None, content_class.SRC_NONE))
-    assert result is None and _launch_calls(harness) == [] and analyzer.deep_disabled_skips == 1
+    assert analyzer.restricted_claude_calls == 1 and analyzer.deep_disabled_skips == 0  # AO-1b: never sent out, so never switched
     analyzer, result = _analyze(None)
-    assert result is None and _launch_calls(harness) == [] and analyzer.deep_disabled_skips == 1
+    assert analyzer.restricted_claude_calls == 1 and analyzer.deep_disabled_skips == 0
 
 
 def test_a_disabled_lane_is_not_a_failure_or_a_config_gap(switch, harness):

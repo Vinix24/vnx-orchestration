@@ -1166,3 +1166,25 @@ def test_oi2021_the_last_line_before_each_parse_and_origin_read_names_the_path(
     assert kinds[first_run:].count("parse") >= 1
     for kind, expected, last in seen:
         assert last.endswith(expected), (kind, expected, last)
+
+
+@pytest.mark.parametrize("setting, sid, lane", [
+    ("observe", "s-fabric", "deepseek"), ("refuse", "s-fabric", "claude"), ("observe", "s-loose", "claude"), ("raises", "s-fabric", "claude")])
+def test_the_operator_rules_send_a_session_down_the_restricted_path(world, monkeypatch, setting, sid, lane):
+    """AO-1b: judged on the project of the session (``VNX_PROJECT_ID`` of this process has a rule here), never a failed attempt."""
+    import content_class
+    monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", setting)
+    monkeypatch.setenv("VNX_GLOBAL_CONFIG_FILE", str(world["tmp"] / "global.json"))
+    registry = world["home"] / ".vnx/projects.json"
+    registry.parent.mkdir()
+    registry.write_text(json.dumps({"projects": [{"project_id": "vnx-dev", "path": str(world["projects"])}]}))
+    rule = {"provider": "deepseek", "classes": ["fabric"], "decision": "B-20261222-0a1b2c3d"}
+    world["boundary_file"].write_text(json.dumps({**json.loads(world["boundary_file"].read_text()), "provider_work_rules": [rule]}))
+    if setting == "raises":
+        monkeypatch.setattr(content_class, "work_refusal", lambda *a, **k: 1 / 0)
+    (world["home"] / "loose").mkdir()
+    _write_session(world["projects"], "-x", sid, cwd=world["fabric"] if sid == "s-fabric" else world["home"] / "loose")
+    with Spies() as spies:
+        stats = _run(world)
+    assert (spies.sessions(spies.deepseek), spies.sessions(spies.claude)) == (([sid], []) if lane == "deepseek" else ([], [sid]))
+    assert (stats.deep_attempts, stats.deep_failures) == (1, 0)

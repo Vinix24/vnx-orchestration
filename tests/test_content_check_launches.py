@@ -16,7 +16,7 @@ ENVELOPE = LIB + "dispatch_envelope.py:"
 # A caller in these files only passes the prompt on, so it is a start itself and its own callers count.
 FOLLOWED = (LIB + "provider_spawns/", LIB + "envelope_adapters_")
 TABLES = (ENVELOPE + "LaneRouter", LIB + "adapters/__init__.py:resolve_adapter")  # these hand out a start by name
-DISPATCH = LIB + "provider_dispatch.py:"
+DISPATCH, ANALYZER = LIB + "provider_dispatch.py:", "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer."
 BEHIND = {  # caller: (the call that holds the check, the start it must stand before), in the caller or in the function named third
     ENVELOPE + "run_envelope": ("_refuse_content", "run"), ENVELOPE + "run_envelope_plan": ("_isolated_worktree", "run"),
     ENVELOPE + "run_envelope_headless_plan": ("_worktree_with_inputs", "run"),
@@ -24,12 +24,14 @@ BEHIND = {  # caller: (the call that holds the check, the start it must stand be
        for lane in ("codex", "deepseek_harness", "gemini", "glm_harness", "kimi", "litellm")},
     DISPATCH + "_dispatch_claude_benchmark": ("_enrich_instruction", "spawn_claude"),
     LIB + "plan_gate_panel.py:_run_claude_headless_seat": ("_content_checked_checkout", "run"),
-    "scripts/gate_runner.py:GateRunner._run_in_review_scratch": ("require", "Popen", "_run_with_stall_detection")}
+    "scripts/gate_runner.py:GateRunner._run_in_review_scratch": ("require", "Popen", "_run_with_stall_detection"),
+    ANALYZER + "_run_lanes": ("_outside_refusal", "_launch_lane")}
 LEADS_TO = {  # a call of BEHIND: the file it stands in and the check it makes
     "_isolated_worktree": (ENVELOPE, "_refuse_content"), "_worktree_with_inputs": (ENVELOPE, "_isolated_worktree"),
     "_refuse_content": (ENVELOPE, "work_refusal"), "_enrich_instruction": (DISPATCH, "_content_checked"),
     "_content_checked": (DISPATCH, "require"), "_content_checked_checkout": (LIB + "plan_gate_panel.py:", "require"),
-    "require": (LIB + "review_content_check.py:", "review_refusal"), "review_refusal": (LIB + "review_content_check.py:", "work_refusal")}
+    "require": (LIB + "review_content_check.py:", "review_refusal"), "review_refusal": (LIB + "review_content_check.py:", "work_refusal"),
+    "_outside_refusal": (ANALYZER, "work_refusal")}
 LATER = "open, and not in the ADR's list for part 2: "
 LOCAL = "a model on this machine: "
 KNOWN = """_litellm_agentic_runner:main _litellm_runner:main claude_spawn:spawn_claude codex_adapter:stream_events
@@ -45,7 +47,6 @@ LISTED = {
     ENVELOPE + "<module>": "the lane table; only LaneRouter reads it, and that is counted as a start",
     LIB + "provider_dispatch.py:_dispatch_local_gemma": LOCAL + "gemma",
     LIB + "claude_gate_lane.py:run_claude_seat": "it scrubs every ANTHROPIC_* variable, so nothing can redirect it: proved below",
-    "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._run_lanes": "open: only its own stricter rule holds, not yet the operator's rules",
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._ollama_lane": LOCAL + "the nightly analysis on ollama",
     LIB + "subprocess_dispatch_internals/delivery.py:deliver_via_subprocess": LATER + "the legacy T1-T3 route, a redirected Claude",
     LIB + "headless_dispatch_daemon.py:_deliver": LATER + "the headless daemon starts an adapter outside the door",
