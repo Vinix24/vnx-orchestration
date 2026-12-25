@@ -69,7 +69,7 @@ def local_line(seconds, rest):
     return (T0 + timedelta(seconds=seconds)).astimezone().strftime("%d-%m %H:%M:%S ") + rest
 
 
-def test_test_run_log_yield_and_one_count_for_one_gate(tmp_path):
+def test_test_run_log_yield_and_a_run_within_a_gate_is_kept_and_named(tmp_path):
     log = tmp_path / "slot.log"
     log.write_text("\n".join([local_line(1, "START same"), local_line(99, "DONE same rc=0"),
                               local_line(500, "START y"), local_line(600, "DONE y rc=yield"),
@@ -77,8 +77,42 @@ def test_test_run_log_yield_and_one_count_for_one_gate(tmp_path):
                               local_line(900, "WAIT z")]))
     got = report(tmp_path, lines("a"), test_log=f"vnx-dev={log}")
     own = got["projects"]["vnx-dev"]["profiles"]["test-round"]
-    assert own["outcomes"] == {"failed": 1}
-    assert own["waited_s"]["not_measured"] == 1
+    assert own["outcomes"] == {"failed": 1, "ok": 1}
+    assert own["waited_s"]["not_measured"] == 2
+    assert got["projects"]["vnx-dev"]["may_be_counted_twice"] == 1
+
+
+@pytest.mark.parametrize("profile, overlapped, unmeasured, twice", [
+    ("builder", 2, 0, 0), ("migration", 2, 0, 0), ("trial", 2, 0, 0), ("unknown", 2, 0, 0),
+    ("gate", 0, 2, 1), ("test-round", 0, 2, 1)])
+def test_a_test_run_within_a_record_stays_in_the_report(tmp_path, profile, overlapped, unmeasured, twice):
+    log = tmp_path / "slot.log"
+    log.write_text("\n".join([local_line(1, "START in"), local_line(99, "DONE in rc=1")]))
+    got = report(tmp_path, lines("a", profile=profile), test_log=f"vnx-dev={log}")
+    mine = got["projects"]["vnx-dev"]
+    assert sum(group["runs"] for group in mine["profiles"].values()) == 2
+    assert mine["profiles"]["test-round"]["outcomes"].get("failed") == 1
+    assert (mine["overlapped"], mine["overlap_not_measured"], mine.get("may_be_counted_twice")) == (
+        overlapped, unmeasured, twice)
+
+
+@pytest.mark.parametrize("test_more, heavy_more, expected", [
+    ({}, {}, True), ({"end": 120}, {}, False), ({"end": None}, {}, False), ({}, {"end": None}, False),
+    ({}, {"profile": None}, False), ({}, {"source": None}, False), ({"source": "heavy"}, {}, False),
+    ({}, {"project": "seo"}, False)])
+def test_what_may_be_one_run(test_more, heavy_more, expected):
+    test = {"project": "vnx-dev", "source": "test-log", "start": 1, "end": 99} | test_more
+    heavy = {"project": "vnx-dev", "source": "heavy", "profile": "gate", "start": 0, "end": 100} | heavy_more
+    assert rep._may_be_one_run(test, heavy) is expected
+
+
+def test_a_third_run_across_a_possible_pair_is_overlap(tmp_path):
+    log = tmp_path / "slot.log"
+    log.write_text("\n".join([local_line(1, "START in"), local_line(99, "DONE in rc=1")]))
+    got = report(tmp_path, lines("a"), lines("c", 50, project="seo"), test_log=f"vnx-dev={log}")
+    mine = got["projects"]["vnx-dev"]
+    assert (mine["overlapped"], mine["overlap_not_measured"], mine["may_be_counted_twice"]) == (2, 0, 1)
+    assert got["projects"]["seo"]["may_be_counted_twice"] == 0
 
 
 def test_a_test_run_of_another_project_is_not_the_same_gate(tmp_path):

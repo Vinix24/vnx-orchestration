@@ -160,26 +160,30 @@ def read_test_runs(path, since, until, project):
     return [r for r in runs if since <= _day(r["start"]) <= until]
 
 
-def _same_gate(test, heavy):
-    """True when at least nine tenths of the test run lie within one heavy record of its project."""
-    return test["end"] is not None and any(
-        h["project"] == test["project"] and h["end"] is not None
-        and h["start"] <= test["end"] and test["start"] <= h["end"]
-        and min(test["end"], h["end"]) - max(test["start"], h["start"]) >= 0.9 * (test["end"] - test["start"])
-        for h in heavy)
+def _may_be_one_run(test, heavy):
+    """A guess by project, profile and time, as the two logs share no id."""
+    if not (test["project"] == heavy["project"] and test["source"] == "test-log" and heavy["source"] == "heavy"
+            and heavy["profile"] in ("gate", "test-round") and test["end"] is not None and heavy["end"] is not None
+            and heavy["start"] <= test["end"] and test["start"] <= heavy["end"]):
+        return False
+    shared = min(test["end"], heavy["end"]) - max(test["start"], heavy["start"])
+    return shared >= 0.9 * (test["end"] - test["start"])
 
 
 def mark_neighbours(runs):
-    """``next_to``: True (overlaps), None (a run without an end may have overlapped), False."""
+    """``next_to``: True (overlaps), None (may have overlapped: a run without an end, or a possible double), False."""
     for run in runs:
-        others = [o for o in runs if o is not run]
         if run["end"] is None:
             run["next_to"] = None
-        elif any(o["end"] is not None and o["start"] < run["end"] and run["start"] < o["end"] for o in others):
+            continue
+        others = [o for o in runs if o is not run]
+        across = [o for o in others if o["end"] is not None and o["start"] < run["end"] and run["start"] < o["end"]]
+        double = [_may_be_one_run(run, o) or _may_be_one_run(o, run) for o in across]
+        if not all(double):
             run["next_to"] = True
         else:
             open_before = any(o["end"] is None and run["start"] - 86400 < o["start"] < run["end"] for o in others)
-            run["next_to"] = None if open_before else False
+            run["next_to"] = None if double or open_before else False
 
 
 def _stats(values):
@@ -213,6 +217,7 @@ def summarise(runs):
                          for p in sorted({r["profile"] for r in mine})},
             "overlapped": sum(r["next_to"] is True for r in mine),
             "overlap_not_measured": sum(r["next_to"] is None for r in mine),
+            "may_be_counted_twice": sum(any(_may_be_one_run(r, h) for h in mine) for r in mine),
             "red_gates": {label: sum(r["next_to"] is value for r in red)
                           for label, value in (("with_work", True), ("without_work", False), ("not_measured", None))}}
     return out
@@ -280,7 +285,7 @@ def build_report(log_dir, since, until, today, test_log=None, evidence=()):
     turns = [t for t in turns if since <= _day(_epoch(t["at"])) <= until]
     if test_log is not None:
         project, path = _split_test_log(test_log)
-        runs += [t for t in read_test_runs(path, since, until, project) if not _same_gate(t, runs)]
+        runs += read_test_runs(path, since, until, project)
     mark_neighbours(runs)
     count, not_judged = red_then_green(runs)
     seen = [_day(r["start"]) for r in runs]
