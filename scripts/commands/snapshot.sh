@@ -16,6 +16,6 @@ HELP
     return 0
   fi
 
-  PYTHONPATH="${VNX_HOME}/scripts/lib:${PYTHONPATH:-}" \
+  PYTHONPATH="${VNX_HOME}/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" \
     python3 "${VNX_HOME}/scripts/lib/vnx_snapshot.py" snapshot "${@:-.}"
 }

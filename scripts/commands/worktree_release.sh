@@ -97,7 +97,7 @@ HELP
     py_args+=("--json")
   fi
 
-  PYTHONPATH="$lib_dir:${PYTHONPATH:-}" "$python_bin" "${py_args[@]}"
+  PYTHONPATH="$lib_dir${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" "${py_args[@]}"
   local rc=$?
 
   if [ "$apply" -eq 1 ] && [ $rc -eq 0 ]; then

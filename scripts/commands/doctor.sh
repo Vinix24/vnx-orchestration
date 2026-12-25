@@ -121,7 +121,7 @@ _doctor_check_settings() {
         failed=1
       fi
     elif command -v python3 &>/dev/null; then
-      if python3 -c "import json; json.load(open('$settings_file'))" 2>/dev/null; then
+      if PYTHONSAFEPATH=1 python3 -c "import json; json.load(open('$settings_file'))" 2>/dev/null; then
         log "[doctor] OK settings: valid JSON"
       else
         err "[doctor] settings.json is not valid JSON"
@@ -177,7 +177,7 @@ _doctor_check_worktree() {
       # Check snapshot freshness (warn if >14 days old)
       if command -v python3 >/dev/null 2>&1 && [ -n "$snap_date" ]; then
         local days_old
-        days_old=$(python3 -c "
+        days_old=$(PYTHONSAFEPATH=1 python3 -c "
 from datetime import datetime, timezone
 try:
     snap = datetime.fromisoformat('$snap_date'.replace('Z','+00:00'))
@@ -209,7 +209,7 @@ cmd_doctor() {
   # Falls back to inline bash if Python entrypoint is unavailable.
   local doctor_script="$VNX_HOME/scripts/vnx_doctor.py"
   if command -v python3 >/dev/null 2>&1 && [ -f "$doctor_script" ]; then
-    PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" python3 "$doctor_script" "$@"
+    PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$doctor_script" "$@"
     return $?
   fi
 
@@ -365,7 +365,7 @@ cmd_doctor() {
       elif [ "$runtime_verbose" -eq 1 ]; then
         runtime_args="$runtime_args --verbose"
       fi
-      if ! PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" python3 "$runtime_script" $runtime_args; then
+      if ! PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" python3 "$runtime_script" $runtime_args; then
         failed=1
       fi
     else
