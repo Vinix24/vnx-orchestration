@@ -158,6 +158,26 @@ def _text(content: Any) -> Optional[str]:
     return content if isinstance(content, str) else None
 
 
+def line_text(raw: bytes) -> Optional[str]:
+    """The text of one raw question or answer line, else None. It does not mask: the caller masks."""
+    line = _parse(raw)
+    if line is None:
+        return None
+    holder, text = _dict(line.get("attachment")), None
+    if line.get("type") == "attachment" and holder.get("type") == "queued_command":
+        text = _text(holder.get("prompt"))
+    elif line.get("type") == "user":
+        text = _text(_dict(line.get("message")).get("content"))
+    elif line.get("type") == "assistant":
+        text = _text([block for block in _blocks(line) if block.get("type") == "text"])
+    return text if text and text.strip() else None
+
+
+def session_folder(file: Path) -> Optional[Path]:
+    """The folder in which the session of this file runs, as ``discover`` finds it; None when the file does not say."""
+    return _cwd_and_owner(file)[0]
+
+
 def _by_text(text: str, openings: Tuple[str, ...]) -> Optional[str]:
     """``automatic`` or ``unknown`` when a rule knows the text, else None."""
     text = text.strip()

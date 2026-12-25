@@ -148,3 +148,9 @@ def check_adapter(adapter: ModuleType, write_session: Callable[[Path], Path], tm
 - The sweep takes the lock with `wait_s=0` and stops on `Busy`. `seen` waits at most 5 seconds and then exits non-zero.
 - `_sweep` calls `run` after the round of the messages, also when that round failed. A failure of `run` gives a masked line on stderr and a non-zero exit, and changes nothing about the messages.
 - Tests give `turns_dir` a folder under `tmp_path` and never read a real session file.
+
+**Amendment 2026-12-25 (part 4, the commands).**
+- Each adapter also has `line_text(raw)`, the text of one line, and `session_folder(file)`: only the adapter knows the format.
+- `show` reads the text at that moment and keeps it nowhere. Text goes to a real terminal only; a pipe or a file gets none.
+- No text of a folder that the content boundary file restricts, and none either when that file cannot be used.
+- Without a boundary file there is no such limit.
