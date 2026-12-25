@@ -30,8 +30,7 @@ from identity_block import LOOKUP_FAILED
 from start_line_lookup import latest_start_line
 from test_k9_lifecycle_count import (  # noqa: F401  (the count's own fixtures and real writers)
     PROJECT, START, _begin, _count, _finish, _handover, _hermetic_append, _insert_row, data_dir, git_repo, lifecycle_on,
-    state_dir, writer_sha,
-)
+    state_dir, writer_sha)
 
 CAP = 5
 NO_ANCHOR = lambda live_file: None  # git is asked in tests/test_chain_origin_anchor.py
@@ -84,7 +83,7 @@ def _damage(archive: Path, how: str) -> None:
     archive.unlink()
     if how != "missing":
         archive.write_bytes({"unreadable": gzip.compress(raw)[:-12], "line": gzip.compress(raw[:raw[:-1].rindex(b"\n") + 1]),
-                             "byte": gzip.compress(raw.replace(b'"seq": 0', b'"seq": 7', 1))}[how])
+                             "byte": gzip.compress(raw.replace(b'"seq": 0', b'"seq": 7', 1)), "torn": gzip.compress(raw[:-5])}[how])
 
 
 def _freeze(ledger: Path, dispatch_id: str) -> dict:
@@ -93,9 +92,8 @@ def _freeze(ledger: Path, dispatch_id: str) -> dict:
     line = contract.prepare_end_line(dispatch_exit.build_end_line(
         handover, role=handover.role, end_state="completed", head_sha="c" * 7), ledger_path=ledger)
     path = contract.end_intent_path(ledger.parent, PROJECT, dispatch_id, 1)
-    assert contract.write_end_intent(path, contract.build_end_intent(
-        project_id=PROJECT, dispatch_id=dispatch_id, attempt=1, end_state="completed", end_line=line,
-        ledger_path=ledger, ledger_offset=ledger.stat().st_size))
+    assert contract.write_end_intent(path, contract.build_end_intent(project_id=PROJECT, dispatch_id=dispatch_id,
+        attempt=1, end_state="completed", end_line=line, ledger_path=ledger, ledger_offset=ledger.stat().st_size))
     return contract.load_end_intent(path)
 
 
@@ -193,9 +191,8 @@ class TestEpochRotation:
         assert json.loads(ledger.read_bytes().splitlines()[-1])["tag"] == "waited"
         assert [list(v)[1] for v in nhc.verify_ledger(ledger)[1]] == ["line_number"] and _archive(ledger).exists()
 
-    @pytest.mark.parametrize("case,expected", [
-        ("old_marker", "receipts_epoch_not_bound"), ("changed_line", "receipts_epoch_not_bound")])
-    def test_a_ledger_that_may_not_rotate_keeps_its_bytes(self, ledger, capsys, case, expected):
+    @pytest.mark.parametrize("case", ["old_marker", "changed_line"])
+    def test_a_ledger_that_may_not_rotate_keeps_its_bytes(self, ledger, capsys, case):
         _due(ledger)
         nhc.append_epoch_marker(ledger, 3)
         lines = [json.loads(raw) for raw in ledger.read_bytes().splitlines()]
@@ -206,7 +203,7 @@ class TestEpochRotation:
         ledger.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
         before = ledger.read_bytes()
         code, events = _step(ledger, capsys)
-        assert (code, events[-1]["code"]) == (1, expected)
+        assert (code, events[-1]["code"]) == (1, "receipts_epoch_not_bound")
         assert ledger.read_bytes() == before and not _archive(ledger).parent.exists()
 
     def test_a_dry_run_names_every_step_and_writes_nothing(self, ledger, capsys):
@@ -227,7 +224,7 @@ class TestEpochRotation:
 
     @pytest.mark.parametrize("how,reason", [
         ("missing", "archive_missing"), ("unreadable", "archive_unreadable"), ("byte", "epoch_sha256_mismatch"),
-        ("line", "epoch_lines_mismatch"), ("live_gone", "live_missing"), ("live_replaced", "live_without_marker")])
+        ("line", "epoch_lines_mismatch"), ("torn", "archive_unreadable"), ("live_gone", "live_missing"), ("live_replaced", "live_without_marker")])
     def test_each_kind_of_damage_is_broken_with_its_own_reason_for_every_caller(self, ledger, monkeypatch, how, reason):
         monkeypatch.setenv("VNX_HASH_CHAIN_REQUIRED", "0")
 
@@ -247,7 +244,7 @@ class TestEpochRotation:
         assert (ok, status, next(v["reason"] for v in violations if "reason" in v)) == (False, "broken", reason)
         assert _callers() == (1, "RED", "finding")
 
-    @pytest.mark.parametrize("how", ["unreadable", "missing"])
+    @pytest.mark.parametrize("how", ["unreadable", "missing", "torn"])
     def test_no_reader_changes_its_answer_after_a_rotation(self, store, git_repo, monkeypatch, how):
         state = store.parent
         monkeypatch.setenv("VNX_PROJECT_ID", PROJECT)
@@ -295,7 +292,6 @@ class TestEpochRotation:
         assert cs.compact_receipts(store.parent) == 0 and b"d-late" not in store.read_bytes()
         result = lifecycle.recover(state_dir=store.parent, project_id=PROJECT, dispatch_id="d-late", attempt=1)
         assert result.published_at and result.line_status == lifecycle.LINE_ALREADY_IN_LEDGER
-
         nhc.append_chained_entry(store, json.loads(document["line"]))  # a second one, in the live file
         with pytest.raises(AppendReceiptError, match="carries 2 parseable"):
             lifecycle._verify_the_end_line(store, document)
@@ -305,3 +301,21 @@ class TestEpochRotation:
         _damage(_archive(store), "unreadable")
         with pytest.raises(AppendReceiptError, match="cannot read the ledger"):
             lifecycle._find_end_line(store, dict(document, dispatch_id="d-lat"))  # not known is never "not landed"
+
+    def test_an_archive_that_ends_inside_its_end_line_refuses_a_second_one(self, store):
+        document = _freeze(store, "d-torn")
+        lifecycle._append_end_line(document)
+        with store.open("ab") as handle:
+            handle.write(b'{"dispatch_id": "d-torn"')  # a torn tail in the live file is no failure
+        assert lifecycle._find_end_line(store, document)["dispatch_id"] == "d-torn"
+        store.write_bytes(store.read_bytes().rsplit(b"\n", 1)[0] + b"\n")
+        nhc.append_epoch_marker(store, 2)
+        _fill(store)
+        assert cs.compact_receipts(store.parent) == 0 and b"d-torn" not in store.read_bytes()
+        _damage(_archive(store), "torn")
+        before = store.read_bytes()
+        with pytest.raises(AppendReceiptError, match="ends inside a line"):
+            lifecycle._find_end_line(store, document)
+        with pytest.raises(AppendReceiptError, match="ends inside a line"):
+            lifecycle.recover(state_dir=store.parent, project_id=PROJECT, dispatch_id="d-torn", attempt=1)
+        assert store.read_bytes() == before

@@ -26,11 +26,9 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 from project_root import resolve_data_dir, resolve_project_id, resolve_project_root
 import dispatch_lifecycle as lifecycle
 import state_writer
-from ndjson_hash_chain import (
-    SEGMENT_EPOCH, TAIL_CHAINING, ChainedLedgerRefused, LedgerEpoch, LedgerSegment, _append_epoch_marker_locked,
-    _ledger_locked, anchored_epochs, carries_epoch_marker, epoch_archive_path, epoch_binding_problems,
-    epoch_marker_bytes, ledger_lock_path, read_ledger_tail, refuse_chained_locked, split_epochs,
-)
+from ndjson_hash_chain import (SEGMENT_EPOCH, TAIL_CHAINING, ChainedLedgerRefused, LedgerEpoch, LedgerSegment,
+    _append_epoch_marker_locked, _ledger_locked, anchored_epochs, carries_epoch_marker, epoch_archive_path,
+    epoch_binding_problems, epoch_marker_bytes, ledger_lock_path, read_ledger_tail, refuse_chained_locked, split_epochs)
 from vnx_paths import project_id_from_state_dir, refuse_real_central_store_write_under_test_runner
 
 INTELLIGENCE_ARCHIVE_MIN_MB = 50
@@ -286,8 +284,7 @@ class RotationStopped(RuntimeError):
 
 
 def _refuse_a_git_anchor(live_file: Path) -> None:
-    """Stop when git holds an anchor for this ledger or does not say (ADR-034). It asks the checkout of this script,
-    which must be that of the store's project, and it fetches: never call it with the append lock held."""
+    """Stop when git holds an anchor or does not say (ADR-034). It fetches in this checkout: never under the lock."""
     try:
         from chain_origin_anchor import ledger_identity, read_git_anchors_for_identity
         root = resolve_project_root(__file__)
@@ -334,8 +331,7 @@ def _put_bytes(path: Path, content: bytes) -> None:
 
 
 def _archive_epoch(archive: Path, raw: bytes, *, dry_run: bool) -> None:
-    """Put one epoch in its archive and read it back. An equal archive is that of a run that stopped
-    before the live file; a different or unreadable one stops the rotation, and stays."""
+    """Archive one epoch and read it back; an equal archive is that of a stopped run, another or unreadable one stays."""
     if not os.path.lexists(archive):
         if dry_run:
             return
@@ -610,8 +606,7 @@ def main() -> int:
         action="store_true",
         help="Describe what would be done without mutating any files",
     )
-    parser.add_argument("--state-dir", type=Path, default=None,
-                        help="State directory of the store to compact (default: that of this checkout's data dir)")
+    parser.add_argument("--state-dir", type=Path, default=None, help="Store to compact (default: this checkout's)")
     args = parser.parse_args()
 
     state_dir = args.state_dir.expanduser().resolve() if args.state_dir else resolve_data_dir(__file__) / "state"

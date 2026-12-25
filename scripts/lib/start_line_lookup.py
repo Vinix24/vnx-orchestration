@@ -33,8 +33,7 @@ def latest_start_line(project_id: str, dispatch_id: str, state_dir: Any) -> Unio
                 found = _highest_attempt(handle, project_id, dispatch_id)
         archives = () if found else reversed(ledger_segments(ledger)[:-1])  # the last one is the live file
         for segment in archives:
-            whole = io.BytesIO(segment.read() + b"\n")  # an archive has no torn tail
-            if found := _highest_attempt(whole, project_id, dispatch_id):
+            if found := _highest_attempt(io.BytesIO(segment.read()), project_id, dispatch_id):
                 break
         return found
     except Exception as exc:  # vnx-broad-except: the caller books an audit line; the failure is its answer

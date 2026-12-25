@@ -224,16 +224,14 @@ def _append_epoch_marker_locked(path: Path, epoch: int, *, anchored: bool = Fals
 
 
 def epoch_marker_bytes(ledger: bytes, epoch: int, *, anchored: bool = False) -> tuple[dict, bytes]:
-    """The marker that opens ``epoch`` after ``ledger`` and names the one it closes (ADR-119), and the bytes to
-    append. A torn tail is closed first, as ``idempotency._close_a_torn_tail`` does, in the closed epoch."""
+    """The marker for ``epoch``, naming the epoch it closes (ADR-119), and the bytes to append, a torn tail closed."""
     closer = _tail_closer(ledger)
     marker = {
         "type": EPOCH_MARKER_TYPE,
         "epoch": epoch,
         "epoch_ts": datetime.now(timezone.utc).isoformat(),
         "prev_hash": GENESIS_HASH,
-        **split_epochs(ledger + closer)[-1].facts(),
-        **({"anchored": True} if anchored else {}),
+        **split_epochs(ledger + closer)[-1].facts(), **({"anchored": True} if anchored else {}),
     }
     return marker, closer + json.dumps(marker).encode("utf-8") + b"\n"
 
@@ -324,9 +322,12 @@ class LedgerSegment(NamedTuple):
             return self.snapshot
         try:
             with gzip.open(self.path, "rb") as fh:
-                return fh.read()
+                data = fh.read()
         except (EOFError, zlib.error) as exc:
             raise OSError(f"cannot decompress {self.path}: {exc}") from exc
+        if data and not data.endswith(b"\n"):  # only the live file may hold a torn tail
+            raise OSError(f"{self.path} ends inside a line")
+        return data
 
 
 def epoch_archive_path(path: Path, epoch: int) -> Path:
@@ -334,9 +335,8 @@ def epoch_archive_path(path: Path, epoch: int) -> Path:
 
 
 def ledger_segments(path: Path) -> list[LedgerSegment]:
-    """The dated archives, the epoch archives in order, then the live file, always (ADR-119 decision 11). It is
-    read first, so a rotation in between hides nothing. An epoch in both places comes from the live file only, and
-    an archive that must exist because a later epoch does is listed also when it is missing."""
+    """The dated archives, the epoch archives in order, then the live file, always (ADR-119 decision 11). It is read
+    first: a rotation hides nothing. An epoch in both counts from the live file. A gap below a later epoch is listed."""
     folder = path.parent / "archive"
     try:
         live = path.read_bytes()
@@ -681,9 +681,8 @@ def verify_chain(path: Path, data: bytes | None = None) -> tuple[bool, list[dict
 
 
 def verify_ledger(path: Path) -> tuple[bool, list[dict], str]:
-    """``verify_chain`` for a ledger and its archives, with the same answers (ADR-119 decision 11). Every marker is
-    checked against the epoch before it; one from before ADR-119 passes only inside a file. A violation names its
-    ``segment`` and, outside the walk itself, a ``reason``. A dated archive is read and never verified."""
+    """``verify_chain`` for a ledger and its archives (ADR-119 decision 11). Every marker is checked against the epoch
+    before it (unbound ones pass only inside a file); a violation names its ``segment``. Dated: read, not verified."""
     segments = ledger_segments(path)
     archived = any(segment.kind == SEGMENT_EPOCH for segment in segments)
     violations: list[dict] = []

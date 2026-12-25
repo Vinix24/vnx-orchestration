@@ -153,20 +153,16 @@ def _ledger_size(ledger: Path) -> int:
             "ledger_unreadable", EXIT_IO_ERROR, f"cannot stat the ledger {ledger}: {exc}") from exc
 
 
-def _end_lines_for_key(ledger: Path, document: Mapping[str, Any], *, live_is_enough: bool
-                       ) -> List[Dict[str, Any]]:
-    """Every parseable end record for this intent's key, in the live file or an archive.
-
-    With ``live_is_enough`` a line in the live file leaves the archives closed. A broken line with this
-    ``dispatch_id`` (it may be the end line, OI-2528) and an unreadable archive refuse: not known.
+def _end_lines_for_key(ledger: Path, document: Mapping[str, Any], *, live_is_enough: bool) -> List[Dict[str, Any]]:
+    """Every parseable end record for this intent's key; with ``live_is_enough`` a live line leaves the archives closed.
+    A broken line with this ``dispatch_id`` (it may be the end line, OI-2528) and an unreadable archive refuse.
     """
     dispatch_id = str(document["dispatch_id"])
     wanted = (document["project_id"], dispatch_id, document["attempt"])
     found: List[Dict[str, Any]] = []
     try:
         for segment in reversed(ledger_segments(ledger)):
-            found += [line for line in read_ndjson_strict_naming(
-                          segment.read(), dispatch_id, source=segment.path)
+            found += [line for line in read_ndjson_strict_naming(segment.read(), dispatch_id, source=segment.path)
                       if isinstance(line, dict) and is_lifecycle_end(line)
                       and (line.get("project_id"), line.get("dispatch_id"), line.get("attempt")) == wanted]
             if found and live_is_enough:
@@ -221,8 +217,7 @@ def _append_end_line(document: Mapping[str, Any], *,
         return LINE_ALREADY_IN_LEDGER
 
 
-def _verify_the_end_line(ledger: Path, document: Mapping[str, Any], *,
-                         just_appended: bool = False) -> None:
+def _verify_the_end_line(ledger: Path, document: Mapping[str, Any], *, just_appended: bool = False) -> None:
     """Step 3b: the ledger, not the append's return, proves the record landed.
 
     The append's ``appended`` status only says what the append layer believes

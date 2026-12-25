@@ -772,9 +772,8 @@ def test_t21_partial_seal_push_failed_after_commit_resumes_not_noop(git_repo, tm
     assert ledger.read_text().count("chain_epoch_anchored") == 1
 
 
-@pytest.mark.parametrize("case,code", [
-    ("sealed_first", "receipts_anchored_ledger"), ("opened_by_the_anchor", "receipts_anchored_ledger"),
-    ("git_only", "receipts_anchored_ledger"), ("unreadable", "receipts_anchor_unknown"),
+@pytest.mark.parametrize("case,code", [("sealed_first", "receipts_anchored_ledger"), ("opened_by_the_anchor",
+    "receipts_anchored_ledger"), ("git_only", "receipts_anchored_ledger"), ("unreadable", "receipts_anchor_unknown"),
     ("other_project", "receipts_anchor_unknown"), ("not_anchored", "receipts_epochs_done")])
 def test_an_anchored_ledger_never_rotates(git_repo, tmp_path, monkeypatch, capsys, case, code):
     ledger, data_dir = _ledger_and_data_dir(tmp_path)
@@ -805,8 +804,7 @@ def test_an_anchored_ledger_never_rotates(git_repo, tmp_path, monkeypatch, capsy
     assert json.loads(capsys.readouterr().err.splitlines()[-1])["code"] == code
     rotated = case == "not_anchored"
     assert exit_code == (0 if rotated else 1) and (ledger.parent / "archive").exists() == rotated
-    assert rotated or ledger.read_bytes() == before
-    assert len(asked) == (1 if case in ("git_only", "unreadable", "not_anchored") else 0)
+    assert (rotated or ledger.read_bytes() == before) and len(asked) == int(case in ("git_only", "unreadable", "not_anchored"))
 
 
 def test_t11_double_run_is_noop_new_epoch_produces_new_record(git_repo, tmp_path):

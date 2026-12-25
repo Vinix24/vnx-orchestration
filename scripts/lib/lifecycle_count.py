@@ -24,7 +24,7 @@ from dispatch_lifecycle import (  # its table, its grace, its parser: never a co
 )
 from coordination_db import DISPATCH_TRANSITIONS, TERMINAL_DISPATCH_STATES  # never a copy
 from ledger_end_line import end_line
-from ndjson_hash_chain import SEGMENT_LIVE, ledger_segments
+from ndjson_hash_chain import ledger_segments
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict, read_ndjson_strict_bytes
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 from actor_class import ACTOR_CLASSES
@@ -100,13 +100,11 @@ def _key(line: dict, loose: bool = False):
 
 
 def _ledger_lines(path: Path) -> list:
-    """Every record of the ledger, archives first (ADR-119 decision 11); a missing or broken one is ``Unmeasured``.
-    Only the live file may end in a torn tail: an archive gets the newline that rules one out."""
+    """Every record of the ledger, archives first (ADR-119 decision 11); a missing or broken one is ``Unmeasured``."""
     lines = []
     try:
         for segment in ledger_segments(path):
-            data = segment.read() if segment.kind == SEGMENT_LIVE else segment.read() + b"\n"
-            lines += read_ndjson_strict_bytes(data, source=segment.path)
+            lines += read_ndjson_strict_bytes(segment.read(), source=segment.path)
     except (NdjsonCorruptionError, OSError) as exc:
         raise Unmeasured(f"cannot read {path} with its archives: {exc}") from exc
     return lines
