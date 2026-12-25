@@ -204,7 +204,7 @@ def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_i
     for failed, why in ((not point, "the point does not exist"), (point.get("state") != "open", "the point is closed"),
                         (any(ln["kind"] == "answer" for ln in mine), "the point is already answered"),
                         (grant and not ref.startswith("pr:"), "--grant needs a pr:<n> point"),
-                        (answer_kind(ref) is None, f"only a point of kind {', '.join(ANSWER_QUOTES)} is answered here; the source decides the others"),
+                        (answer_kind(ref) is None, f"only a point with a {', '.join(k + ':' for k in ANSWER_QUOTES)} ref is answered here; the source decides the others"),
                         (bool(_rulegap_quote_refusal(ref, quote)), str(_rulegap_quote_refusal(ref, quote))),
                         (bool(newer), f"revision {max(newer or [0])} of {ref} replaces this point"),
                         (not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_QUOTE, f"the quote is empty or over {MAX_QUOTE} characters"),
