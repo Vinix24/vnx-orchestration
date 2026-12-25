@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "scripts" / "lib")]
 
+import agent_turns  # noqa: E402,F401  (loaded with the real roles module, before a test puts its fake there)
 import msg_cli  # noqa: E402
 from cli_invocations import build_vorm  # noqa: E402
 from test_agent_messages import World, am, ledger, put, sent, tear  # noqa: E402
