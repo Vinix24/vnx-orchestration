@@ -99,7 +99,7 @@ def test_a_ledger_that_changes_after_the_question(home):
     (WHOLE.replace(b"proposal/1", b"proposal/2"), [], no("ledger_newer", 78)),
     (WHOLE.replace(b"2020-", b"9020-"), [], no("clock_went_back")),
     (WHOLE.replace(b"2020-", b"9020-"), ["--clock"], (0, {"unknown": [ID]})),
-    (WHOLE, ["--restored"], (0, {"unknown": [ID]}))])
+    (WHOLE, ["--restored"], (0, {"unknown": [ID]}))], ids=range(6))
 def test_each_basis_and_a_refusal_before_the_question(home, data, argv, want):
     ledger(home).write_bytes(data)
     code, answer, shown = run(home, *argv)
