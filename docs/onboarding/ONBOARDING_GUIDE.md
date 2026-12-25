@@ -162,6 +162,10 @@ python3 -m pip install --upgrade vnx-orchestration
 vnx version
 ```
 
+A project with a `.vnx-version` pin that differs from the installed package
+prints one `[vnx] this project pins VNX ...` line on stderr, with the command
+that moves the pin to the package. `vnx` never writes the pin file itself.
+
 ### Operator command not found
 
 Make sure you are in the cloned `vnx-orchestration` repository root and use the

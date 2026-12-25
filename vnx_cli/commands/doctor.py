@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """vnx doctor — validate prerequisites and project structure."""
 
+import contextlib
 import json
 import logging
 import os
@@ -306,7 +307,7 @@ def _check_install_mode(project_dir: Path) -> Check:
     Comparison note (fix-forward on OI-1678, glm-gate finding): ``pin`` and
     ``active`` are compared through ``_reexec._normalize_version`` — the
     exact same normalization the startup re-exec applies (in
-    ``_resolve_pinned_dir`` / ``_warn_diverged_dev_checkout``) before it
+    ``_resolve_pinned_dir`` / ``_warn_unhonored_pin``) before it
     decides whether a pin is honored, reused here rather than reimplemented
     so the two can never drift apart. Without it a pin written without the
     decorative ``v`` (e.g. ``1.5.0``) that names the SAME install as a
@@ -930,6 +931,28 @@ def _under_root(path: Path, root: Path) -> bool:
     return resolved == root or root in resolved.parents
 
 
+@contextlib.contextmanager
+def _project_store_env(project_dir: Path, data_root: Path):
+    """Point engine code that takes no project argument at ``--project-dir``'s store (OI-3592).
+
+    ``config_runtime.get`` otherwise derives the store from the place of the code, which
+    in a package install is site-packages. The environment is restored on exit.
+    """
+    state_before = os.environ.get("VNX_STATE_DIR")
+    project_before = os.environ.get("VNX_PROJECT_ID")
+    os.environ["VNX_STATE_DIR"] = str(data_root / "state")
+    os.environ["VNX_PROJECT_ID"] = _engine.derive_project_id(project_dir)
+    try:
+        yield
+    finally:
+        os.environ.pop("VNX_STATE_DIR", None)
+        os.environ.pop("VNX_PROJECT_ID", None)
+        if state_before is not None:
+            os.environ["VNX_STATE_DIR"] = state_before
+        if project_before is not None:
+            os.environ["VNX_PROJECT_ID"] = project_before
+
+
 def _check_worktree_roots(project_dir: Path, data_root: Path) -> list[Check]:
     """Per old worktree root: how many worktrees and claims still lie in it (ADR-101, SV-3a).
 
@@ -949,7 +972,8 @@ def _check_worktree_roots(project_dir: Path, data_root: Path) -> list[Check]:
         return _result(FAIL, f"could not load the worktree location modules: {exc}")
 
     try:
-        roots = discovery_roots(project_dir)
+        with _project_store_env(project_dir, data_root):
+            roots = discovery_roots(project_dir)
     except WorktreeLocationError as exc:
         return _result(FAIL, str(exc))
     create_root, old_roots = roots[0], roots[1:]

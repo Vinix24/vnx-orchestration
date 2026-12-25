@@ -1,0 +1,1 @@
+- After a pip upgrade `vnx` names the installed version and the command that moves the pin, and `vnx doctor` reads the store of `--project-dir` instead of the installed package (OI-3591, OI-3592).
