@@ -135,6 +135,7 @@ def encode(line: Mapping[str, Any]) -> bytes:
         _need(lost or (out["state"], out["reason"], out["gate"]) in _OFFERS, "state")
         _need(own == proposal_id(out["project_id"], out["idempotency_key"]), "proposal_id")
         _need(out["revision_of"] is not None or out["chain_id"] == own, "chain_id")
+        _need(out["revision_of"] != own, "revision_of")
         out["producer"] = {name: out["producer"][name] for name in _PRODUCER}
     else:
         _need(out["revision_of"] is None, "revision_of")

@@ -101,6 +101,7 @@ def test_every_wrong_value_in_a_line_is_refused(name):
     ("offer", {"proposal_id": NEXT}, "proposal_id"), ("offer", {"idempotency_key": "k-2"}, "proposal_id"),
     ("offer", {"project_id": "proj-b"}, "proposal_id"), ("lost", {"proposal_id": NEXT}, "proposal_id"),
     ("offer", {"chain_id": NEXT}, "chain_id"), ("next", {"revision_of": None}, "chain_id"),
+    ("lost", {"revision_of": ID}, "revision_of"),
     *((name, {"revision_of": NEXT}, "revision_of") for name in STEP if STEP[name][0] != "offered"),
     ("done", {"reason": "readback_missing"}, "reason"), ("done", {"state": "open"}, "reason"),
     ("fail", {"reason": None}, "reason"), ("fail", {"reason": "readback_missing"}, "reason"),
@@ -197,7 +198,7 @@ def test_every_wrong_value_is_damage(road):
         # A text may hold a NUL, and a higher schema is ``ledger_newer``: that one has its own test.
         bad += [{**line, name: value} for value in values if (name, value) != ("text", "\x00")
                 and value != "action_proposal/2"]
-    for one in bad:
+    for one in [*bad, {**line, "state": "unknown", "reason": "offer_lost", "revision_of": ID}]:  # "offer": itself
         damaged_last(good, raw(one))
 
 
