@@ -265,6 +265,8 @@ def judged(world, monkeypatch):
     """What each of the three callers of ``work_refusal`` says about one piece of work: a refusal text or None."""
     import dispatch_cli, dispatch_envelope, dispatch_worktree_isolation
     (world / "Personal/way-out").symlink_to(world / "out"), (world / "listed").mkdir(), (world / ".vnx").mkdir()
+    if not (world / "CLÏENT").exists():  # Linux: another folder; on a Mac it is the same one
+        (world / "CLÏENT").mkdir(), (world / "CLÏENT/way-out").symlink_to(world / "out")
     (world / ".vnx/projects.json").write_text(json.dumps({"projects": [
         {"project_id": pid, "path": str(world / "listed")} for pid in ("first", "CLIENT-A")]}))
     bound(world, provider_exceptions={"client-a": ["deepseek"], "Client-A": ["deepseek"], "CLIENT-A": ["deepseek"]})
