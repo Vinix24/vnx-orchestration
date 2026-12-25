@@ -16,7 +16,6 @@ sys.path.insert(0, str(LIB))
 
 import state_rebuild_trigger as srt
 
-# Records its start and end, then waits for the file the test makes.
 _STAND_IN = """import os, pathlib, subprocess, sys, time
 data = pathlib.Path(os.environ["VNX_STATE_DIR"]).parent
 def note(line):
@@ -81,20 +80,51 @@ def test_events_during_a_build_give_exactly_one_more(tmp_path, engine, events) -
 def test_a_hung_build_is_ended_with_its_children_and_the_next_one_builds(tmp_path, engine) -> None:
     engine(VNX_STATE_REBUILD_TIMEOUT_S="5").wait(timeout=60)
     _, build, _, child = _lines(tmp_path)[0]
-    for pid in (build, child):
-        _until(lambda: subprocess.run(["kill", "-0", pid], capture_output=True).returncode)
+    _until(lambda: _gone(build) and _gone(child))
     assert "5 s time limit" in (tmp_path / "logs" / "build_t0_state.err").read_text()
     (tmp_path / "go").touch(), engine().wait(timeout=60)
     assert [line[0] for line in _lines(tmp_path)] == ["start", "start", "end"]
 
 
-def test_a_killed_runner_leaves_no_lock_behind(tmp_path, engine) -> None:
+def _gone(pid: str) -> bool:
+    return subprocess.run(["kill", "-0", pid], capture_output=True).returncode != 0
+
+
+def _kill_the_runner(tmp_path, engine) -> tuple:
     first = engine()
     _until(lambda: _lines(tmp_path))
     _, build, runner, child = _lines(tmp_path)[0]
     os.kill(int(runner), signal.SIGKILL)
-    os.killpg(int(build), signal.SIGKILL)
     first.wait(timeout=60)
+    return build, child
+
+
+def test_a_build_without_its_runner_keeps_the_lock(tmp_path, engine) -> None:
+    build, _ = _kill_the_runner(tmp_path, engine)
+    second = engine()
+    _until(lambda: second.poll() is not None or len(_lines(tmp_path)) > 1)
+    assert [line[0] for line in _lines(tmp_path)] == ["start"] and not _gone(build)
+    (tmp_path / "go").touch()
+    _until(lambda: _gone(build))
+    engine().wait(timeout=60)
+    assert [line[0] for line in _lines(tmp_path)] == ["start", "end", "start", "end"]
+
+
+def test_a_hung_build_without_its_runner_ends_by_itself(tmp_path, engine) -> None:
+    script = tmp_path / "engine" / "scripts" / "lib" / "state_rebuild_trigger.py"
+    # The alarm is due 10 s after the start, the runner's own limit after 900 s.
+    script.write_text(script.read_text().replace("_ORPHAN_EXTRA_S = 30", "_ORPHAN_EXTRA_S = -890"))
+    build, child = _kill_the_runner(tmp_path, engine)
+    _until(lambda: _gone(build))
+    (tmp_path / "go").touch(), engine().wait(timeout=60)
+    assert [line[0] for line in _lines(tmp_path)] == ["start", "start", "end"]
+    os.kill(int(child), signal.SIGKILL)  # was alive all the time and held no lock
+
+
+def test_a_killed_runner_and_build_leave_no_lock_behind(tmp_path, engine) -> None:
+    build, _ = _kill_the_runner(tmp_path, engine)
+    os.killpg(int(build), signal.SIGKILL)
+    _until(lambda: _gone(build))
     engine()
     _until(lambda: len(_lines(tmp_path)) == 2)
 
@@ -111,7 +141,7 @@ def test_a_request_between_the_last_look_and_the_release_is_built(tmp_path, monk
         return taken
 
     monkeypatch.setattr(srt, "_take_request", take)
-    monkeypatch.setattr(srt, "_build_once", builds.append)
+    monkeypatch.setattr(srt, "_build_once", lambda *args: builds.append(args))
     (tmp_path / srt._REQUEST).touch()
     srt._main(["--run", "--state-dir", str(tmp_path)])
     assert len(builds) == 2 and refused.call_args.args == (3,)
