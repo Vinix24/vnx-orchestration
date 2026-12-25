@@ -74,6 +74,10 @@ of the subcommand is not installed. The full table is in `docs/core/AGENT_MESSAG
 `0` done, `1` unexpected, `2` wrong arguments, `3` refused (agent not in the ledger, `show` without a terminal or of a
 restricted folder, nothing unread to mark), `4` not written (lock or write), `5` ledger unreadable.
 
+### Approval box (`vnx action`, `scripts/action_cli.py`)
+
+The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_CODES`. No JSON on stdout: repeat the call.
+
 ### Waiting for CI (`vnx ci`, `scripts/ci_cli.py`)
 
 `vnx ci wait` ends with one line on stdout; the first word on stderr is a fixed code. The contract is ADR-120.

@@ -1982,6 +1982,11 @@ def _register_agents_subparser(subparsers: argparse.Action) -> None:
     register_agents_subparser(subparsers)
 
 
+def _register_action_subparser(subparsers: argparse.Action) -> None:
+    from vnx_cli.commands.action import register_action_subparser
+    register_action_subparser(subparsers)
+
+
 def _register_receipt_subparser(subparsers: argparse.Action) -> None:
     """`vnx receipt show` — the receipts of one dispatch, read through scripts/receipt_query.py."""
     from vnx_cli.commands.receipt import register_receipt_subparser
@@ -2164,6 +2169,7 @@ def main() -> None:
     _register_costs_subparser(subparsers)
     _register_msg_subparser(subparsers)
     _register_agents_subparser(subparsers)
+    _register_action_subparser(subparsers)
     _register_receipt_subparser(subparsers)
 
     args = parser.parse_args()
