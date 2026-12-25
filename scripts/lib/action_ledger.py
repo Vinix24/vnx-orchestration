@@ -99,6 +99,8 @@ _FIELDS = {event: {**_FIRST, **fields} for event, fields in {
         "reasons": _many(_one("observed_half_absent", *_UNSEEN, *("check_failed:" + name for name in _CHECKS))),
         "vnx_half": _object(_VNX_HALF), "observed_half": _object(_OBSERVED_HALF), "day_result": _RUN,
         "row": _object(_ROW), "good_until": _opt(_time)}}.items()}
+OFFERED, OFFERED_PRODUCER = _FIELDS["offered"], _PRODUCER  # field to check, for ``action_offer``
+REVISABLE = ("open", "approved", "rejected", "expired", "dead_letter")  # what a successor may refer to
 _RESULTS = {"executed": (None,), "dead_letter": ("service_refused", "thread_gone", "login_failed"),
             "unknown": ("readback_missing", "readback_unreadable", "readback_differs", "executor_unsure")}
 _OFFERS = {("open", None, "operator"), ("approved", None, "log"), ("approved", None, "rule")}
@@ -254,8 +256,8 @@ def _offer(proposals: Dict[str, Proposal], line: Dict[str, Any]) -> None:
     # A lost offer has no ``chain_id`` to compare with: its successor starts a chain, as after an unknown id.
     _need(line["chain_id"] == ((old.offered["chain_id"] if old else None) or own), "chain_id")
     # The one before a lost offer may be lost too, or claimed since: that is no reason to refuse the line.
-    _need(ref is None or line["state"] == "unknown" or (old and old.successor is None and old.state in (
-        "open", "approved", "rejected", "expired", "dead_letter")), "revision_of")
+    _need(ref is None or line["state"] == "unknown" or (old and old.successor is None and old.state in REVISABLE),
+          "revision_of")
     if old:
         old = proposals[ref] = replace(old, successor=old.successor or own)
         if old.state in _STEPS["offered"]:
