@@ -57,7 +57,7 @@ def home(tmp_path, monkeypatch):
     root = Path(os.path.realpath(tmp_path))
     for name, value in (("HOME", root), ("VNX_ACCOUNT_DIRS", "[]"), ("VNX_OVERRIDE_MSG_ROLES_FILE", root / "roles.json")):
         monkeypatch.setenv(name, str(value))
-    for name in ("CLAUDE_CONFIG_DIR", "VNX_GLOBAL_CONFIG_FILE"):
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "VNX_GLOBAL_CONFIG_FILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(at, "turns_dir", lambda: root / "turns")
     role = {"role": AGENT, "dir": "/work/desk", "accounts": ["vnx"], "max_class": "own"}
