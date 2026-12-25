@@ -33,6 +33,7 @@ import schema_migration
 import tracks as tracks_lib
 import track_reconciler
 from vnx_cli.commands import track as track_command
+from vnx_cli.main import main as vnx_main
 
 from fixtures.dispatches_schema_fixture import ensure_dispatches_columns
 
@@ -327,6 +328,18 @@ class TestTrackDoneCommand:
         assert rows[-1] == ("done", "shipped", "operator")
         out = capsys.readouterr().out
         assert "Closed cmd" in out and "Reason: shipped" in out
+
+    def test_done_track_and_missing_reason_keep_exit_codes(self, state_dir, monkeypatch):
+        assert _run_done(state_dir, monkeypatch, pr_ref="#7") == 0
+        again = argparse.Namespace(
+            track_subcommand="done", track_id="cmd", project_id=PROJECT_ID,
+            reason="again", project_dir=".")
+        assert track_command.vnx_track(again) == 0
+        assert [r[1] for r in _phase_and_history(state_dir)[1] if r[0] == "done"] == ["shipped"]
+        monkeypatch.setattr(sys, "argv", ["vnx", "track", "done", "cmd", "--project-id", PROJECT_ID])
+        with pytest.raises(SystemExit) as refused:
+            vnx_main()
+        assert refused.value.code == 2
 
 
 # ---------------------------------------------------------------------------
