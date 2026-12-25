@@ -279,7 +279,7 @@ A refusal has the form of decision 12, with `probe_form` added. When both halves
 **13. Settings.** `VNX_BUSINESS` is the switch per project: `off` (default), `shadow`, `trial`, `on`. It is read only from the approved project row and the default, as in ADR-116 decision 9. No environment variable or global file turns it on, or an agent could. An unknown value or an unreadable store is `off`.
 
 - `off`: `offer`, `claim`, `decide`, `withdraw` and `probe` give `box_off`. `classes`, `list`, `result`, `resolve`, `repair` and `sweep` work, so a claim that is open can still end. `shadow`: everything except a claim. `trial`: a claim only for a `trial` pair. `on`: a claim for every other pair.
-- Integers from 1, else the default: `VNX_ACTION_EXPIRY_H` 72, `VNX_ACTION_APPROVAL_TTL_H` 24 (O4), `VNX_ACTION_UNCLAIMED_H` 24, `VNX_ACTION_CLAIM_LEASE_S` 900, `VNX_ACTION_PROBE_MAX_AGE_H` 36. Nobody has measured these. `VNX_ACTION_CONTENT_DIR` is a path; empty gives `content_missing`.
+- Integers from 1, and hours up to 87,600 (ten years), else the default: `VNX_ACTION_EXPIRY_H` 72, `VNX_ACTION_APPROVAL_TTL_H` 24 (O4), `VNX_ACTION_UNCLAIMED_H` 24, `VNX_ACTION_CLAIM_LEASE_S` 900, `VNX_ACTION_PROBE_MAX_AGE_H` 36. Nobody has measured these. `VNX_ACTION_CONTENT_DIR` is a path; empty gives `content_missing`.
 
 **Turning it on is a milestone, not the result of the last merge.** Each step to `shadow`, `trial` and `on` has its own approval id. Before `on`, T0 shows the operator the evidence for these six. A missing or unreadable piece keeps the box where it is.
 
@@ -386,6 +386,7 @@ action_output.masked(value: object) -> str                       # never raises;
 action_output.check_content(row, *, data_class, project_id, project_root, provider, content) -> str  # the recorded class
 action_ledger.fold(data: bytes, project_id: str) -> Fold         # .proposals, .last_seq, .last_ts, .damaged, .missing, .lost, .last_repair; the reader names damage, it does not raise
 action_ledger.waits(proposal, now, unclaimed_h) -> tuple[str, ...]  # the `decisions` of decision 12
+action_ledger_write.read(ledger: Path, project_id: str) -> Fold  # under the shared lock; no ledger is an empty picture
 action_ledger_write.transact(ledger: Path, project_id: str, build: Callable[[Fold], Sequence[Mapping]], *, now) -> Fold
 action_accounts.check(project_id, client_ref, account_ref, *, mode) -> None  # the codes of decision 9
 action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_account, now) -> Claim
