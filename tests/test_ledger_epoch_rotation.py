@@ -83,7 +83,7 @@ def _damage(archive: Path, how: str) -> None:
     archive.unlink()
     if how != "missing":
         archive.write_bytes({"unreadable": gzip.compress(raw)[:-12], "line": gzip.compress(raw[:raw[:-1].rindex(b"\n") + 1]),
-                             "byte": gzip.compress(raw.replace(b'"seq": 0', b'"seq": 7', 1)), "torn": gzip.compress(raw[:-5])}[how])
+                             "byte": gzip.compress(raw.replace(b'"seq": 0', b'"seq": 7', 1)), "torn": gzip.compress(raw[:-5]), "empty": b""}[how])
 
 
 def _freeze(ledger: Path, dispatch_id: str) -> dict:
@@ -224,7 +224,7 @@ class TestEpochRotation:
 
     @pytest.mark.parametrize("how,reason", [
         ("missing", "archive_missing"), ("unreadable", "archive_unreadable"), ("byte", "epoch_sha256_mismatch"),
-        ("line", "epoch_lines_mismatch"), ("torn", "archive_unreadable"), ("live_gone", "live_missing"), ("live_replaced", "live_without_marker")])
+        ("line", "epoch_lines_mismatch"), ("torn", "archive_unreadable"), ("empty", "archive_unreadable"), ("live_gone", "live_missing"), ("live_replaced", "live_without_marker")])
     def test_each_kind_of_damage_is_broken_with_its_own_reason_for_every_caller(self, ledger, monkeypatch, how, reason):
         monkeypatch.setenv("VNX_HASH_CHAIN_REQUIRED", "0")
 
@@ -244,7 +244,7 @@ class TestEpochRotation:
         assert (ok, status, next(v["reason"] for v in violations if "reason" in v)) == (False, "broken", reason)
         assert _callers() == (1, "RED", "finding")
 
-    @pytest.mark.parametrize("how", ["unreadable", "missing", "torn"])
+    @pytest.mark.parametrize("how", ["unreadable", "missing", "torn", "empty"])
     def test_no_reader_changes_its_answer_after_a_rotation(self, store, git_repo, monkeypatch, how):
         state = store.parent
         monkeypatch.setenv("VNX_PROJECT_ID", PROJECT)
@@ -302,17 +302,17 @@ class TestEpochRotation:
         with pytest.raises(AppendReceiptError, match="cannot read the ledger"):
             lifecycle._find_end_line(store, dict(document, dispatch_id="d-lat"))  # not known is never "not landed"
 
-    def test_an_archive_that_ends_inside_its_end_line_refuses_a_second_one(self, store):
+    @pytest.mark.parametrize("how", ["torn", "empty"])
+    def test_an_archive_that_ends_inside_its_end_line_refuses_a_second_one(self, store, how):
         document = _freeze(store, "d-torn")
         lifecycle._append_end_line(document)
-        with store.open("ab") as handle:
-            handle.write(b'{"dispatch_id": "d-torn"')  # a torn tail in the live file is no failure
+        store.write_bytes(store.read_bytes() + b'{"dispatch_id": "d-torn"')  # a torn tail in the live file is no failure
         assert lifecycle._find_end_line(store, document)["dispatch_id"] == "d-torn"
         store.write_bytes(store.read_bytes().rsplit(b"\n", 1)[0] + b"\n")
         nhc.append_epoch_marker(store, 2)
         _fill(store)
         assert cs.compact_receipts(store.parent) == 0 and b"d-torn" not in store.read_bytes()
-        _damage(_archive(store), "torn")
+        _damage(_archive(store), how)
         before = store.read_bytes()
         with pytest.raises(AppendReceiptError, match="ends inside a line"):
             lifecycle._find_end_line(store, document)

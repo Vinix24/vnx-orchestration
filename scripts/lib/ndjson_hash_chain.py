@@ -325,8 +325,8 @@ class LedgerSegment(NamedTuple):
                 data = fh.read()
         except (EOFError, zlib.error) as exc:
             raise OSError(f"cannot decompress {self.path}: {exc}") from exc
-        if data and not data.endswith(b"\n"):  # only the live file may hold a torn tail
-            raise OSError(f"{self.path} ends inside a line")
+        if not data.endswith(b"\n"):  # only the live file may hold a torn tail
+            raise OSError(f"{self.path} is empty or ends inside a line")
         return data
 
 
