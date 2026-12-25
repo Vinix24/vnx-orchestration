@@ -1156,8 +1156,7 @@ def deliver_via_door(
     fix-forward onto an existing PR branch (``vnx dispatch-agent``) lands the
     same spec fields the internal callers already stage directly. All three
     default to None, which ``stage_spec_bundle`` resolves exactly like an
-    omitted kwarg (``base_ref``/``work_ref`` ->
-    ``stage_origin.resolve_round_base``, ``pr_id`` -> None).
+    omitted kwarg (``base_ref``/``work_ref`` -> ``stage_origin.resolve_round_base``, ``pr_id`` -> None).
 
     ``skill`` (OI-2372): the spec-bound skill the caller already knows (the pool
     worker reads it back from the claimed dispatch's ``dispatch-spec.json``). It is

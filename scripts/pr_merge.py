@@ -782,8 +782,7 @@ def _is_round_on_head(spec: Any, pr_number: int, pr_head: Any) -> bool:
 
 
 def _target_dispatch(dispatch_id: str, pr_number: int, pr_head: Any, data_dir: Path) -> Optional[str]:
-    """The id whose specs name the PR's target: a round on the head names none, so its first parent that is no such
-    round (at most ten steps, no id twice), else None. Anything but a clean round is returned for the strict check."""
+    """The id whose specs name the target: *dispatch_id*, else its first parent that is no clean round (ten steps, no id twice), else None."""
     seen: List[str] = []
     while dispatch_id and dispatch_id not in seen and len(seen) <= 10:
         seen.append(dispatch_id)
@@ -809,7 +808,6 @@ def _check_dispatch_base_ref(
     agreement; NO-GO base_ref_mismatch on disagreement (including conflicting
     specs); GO with one WARNING when no spec or a base_ref field is absent.
     Invalid/unreadable evidence is NO-GO base_ref_unverifiable, never a warning.
-    A round that starts on *pr_head* answers through its parents (``_target_dispatch``).
     """
     missing, bases = [], {}
     try:

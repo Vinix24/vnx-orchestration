@@ -148,7 +148,7 @@ def test_stage_first_dispatch_with_pr_id_and_no_work_ref_gets_no_parent(tmp_path
     """(c) A first dispatch that already carries a pr_id (e.g. a review-round
     followup on its OWN PR) but no work_ref is not a fix-forward — no lineage is
     enforced or invented from pr_id alone."""
-    monkeypatch.setattr("stage_origin._pr_head_branch", lambda number, root: "feature/x")
+    monkeypatch.setattr("stage_origin._pr_head_branch", lambda number, root, **_: "feature/x")
     spec_file = _stage(tmp_path, pr_id="1234")
     payload = _payload(spec_file)
     assert payload["pr_id"] == "1234"

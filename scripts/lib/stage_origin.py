@@ -36,16 +36,18 @@ def _read_oi_items(state_dir: Path) -> dict:
     return manager.read_items(state_dir)
 
 
-def _pr_head_branch(pr_number: int, project_root: Path) -> str:
+def _pr_head_branch(pr_number: int, project_root: Path, *, open_only: bool = False) -> str:
     """Head branch of a PR via ``gh pr view``; raises ValueError with the reason on any failure."""
     from pr_queue_state import _run_gh  # noqa: PLC0415
 
-    data, error = _run_gh(project_root, "pr", "view", str(pr_number), "--json", "headRefName")
+    data, error = _run_gh(project_root, "pr", "view", str(pr_number), "--json", "headRefName,state")
     if error:
         raise ValueError(f"origin_pr {pr_number}: cannot read the head branch from gh ({error})")
     branch = data.get("headRefName") if isinstance(data, dict) else None
     if not isinstance(branch, str) or not branch.strip():
         raise ValueError(f"origin_pr {pr_number}: gh returned no head branch")
+    if open_only and data.get("state") != "OPEN":
+        raise ValueError(f"PR {pr_number} is {str(data.get('state') or 'unknown').lower()}: give --base-ref origin/main for new work")
     return branch.strip()
 
 
@@ -58,16 +60,15 @@ def _round_head(work_ref: Optional[str], pr_id: Optional[str], project_root: Opt
     if not (isinstance(pr_id, str) and pr_id.strip().isdecimal()):  # a plan id is no PR number
         return None
     try:
-        return _pr_head_branch(int(pr_id), project_root or resolve_consumer_project_root())
+        return _pr_head_branch(int(pr_id), project_root or resolve_consumer_project_root(), open_only=True)
     except (ValueError, OSError, RuntimeError) as exc:
         raise ValueError(f"pr_id {pr_id.strip()}: the head branch of the PR is unknown: {exc}") from exc
 
 
 def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: Optional[str],
                        project_root: Optional[Path] = None) -> "tuple[str, Optional[str]]":
-    """``(base_ref, work_ref)``. Base: the given one (WARN when it is not the head of the round), else that head, else
-    ``origin/main``; an unreadable head raises ValueError, never main (OI-3575). Work ref: the given one, else the head
-    of PR ``pr_id`` when the dispatch starts on it. GitHub is asked for ``project_root``, else the consumer project."""
+    """``(base_ref, work_ref)``. Base: the given one (WARN when not the head of the round), else that head, else ``origin/main``; no usable head
+    raises ValueError, never main (OI-3575). Work ref: the given one, else the head of ``pr_id`` when starting on it. GitHub: ``project_root``, else consumer."""
     given = (base_ref or "").strip()
     try:
         head = _round_head(work_ref, pr_id, project_root)

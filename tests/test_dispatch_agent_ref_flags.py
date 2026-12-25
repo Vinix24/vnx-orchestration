@@ -183,7 +183,6 @@ class TestDeliverViaDoorRefFlagsDefault:
         return captured
 
     def test_omitted_kwargs_default_to_prior_behavior(self, monkeypatch):
-        """A caller that passes none of the three hands on None; staging fills the base (OI-3575)."""
         captured = self._capture_bridge_kwargs(monkeypatch)
         assert captured.get("base_ref") is None
         assert captured.get("pr_id") is None
