@@ -26,13 +26,11 @@ case "$*" in
   "config get user"*) cat login; exit 0;; *"user --jq"*) echo Env-One; exit 0;;
   *rate_limit*) f=limit;; *head_sha=*) f=own;; *"/pulls?"*) f=pulls;; *"/runs?"*) f=runs;; *) f=pull;;
 esac
-echo "$f" >> calls
-while [ -e hang ]; do sleep 0.05; done
+echo "$f" >> calls; while [ -e hang ]; do sleep 0.05; done
 tag=$(cat $f.etag 2>/dev/null)
 case "$*" in *"If-None-Match: $tag"*) [ -n "$tag" ] && {
   printf 'HTTP/2.0 304 Not Modified\r\nEtag: %s\r\n\r\n' "$tag"; echo "gh: HTTP 304" >&2; exit 1; };; esac
-cat $f; [ -e $f.err ] || exit 0
-cat $f.err >&2; exit 1
+cat $f; [ -e $f.err ] || exit 0; cat $f.err >&2; exit 1
 """
 PROG = f"import sys, pathlib; sys.path[:0] = {sys.path[:2]!r}; import ci_snapshot as cs; s = cs.CiSnapshot(pathlib.Path(sys.argv[1]))\n"
 
@@ -224,7 +222,6 @@ def test_no_module_of_the_merge_path_imports_the_snapshot():
         assert nodes and not [n for n in nodes if "ci_snapshot" in ast.unparse(n)], name
 
 
-# ``vnx ci``: the command on top of the snapshot.
 WAIT = "import ci_cli; sys.exit(ci_cli.wait(s, int(sys.argv[2]), sys.argv[3], 60, interval_s=1.0).exit)"
 
 
@@ -243,8 +240,7 @@ def rerun(gh):
 def one_304(gh, moving):
     gh.pulls({12: A}, etag='W/"p"')
     gh.runs(run(A, "queued"), etag='W/"r"')
-    change = {"runs": lambda: gh.runs(run(A), etag='"r2"'), "pulls": lambda: gh.pulls({12: B}, etag='"p2"'), "": lambda: None}
-    gh.steps = [change[moving]]
+    gh.steps = [{"runs": lambda: gh.runs(run(A), etag='"r2"'), "pulls": lambda: gh.pulls({12: B}, etag='"p2"'), "": lambda: None}[moving]]
 
 
 ROWS = {
@@ -305,6 +301,19 @@ def test_wait_for_one_of_more_than_ten_heads_without_a_run(gh, capsys):
     assert wait(gh, "--timeout", "0.4") == 7 and "incomplete" in capsys.readouterr().out
     gh.answer("own", {"workflow_runs": [run(A)]})
     assert wait(gh) == 0 and gh.calls().count("own") == 20
+
+
+@pytest.mark.parametrize("cost", [1, 30])
+def test_the_calls_before_the_wait_count_against_its_timeout(gh, monkeypatch, cost):
+    def slow(command, real=subprocess.run, **kw):
+        if {"remote", "config"} & set(command):  # the two calls of the constructor
+            gh.now += min(cost, kw["timeout"])
+            if cost > kw["timeout"]:
+                raise subprocess.TimeoutExpired(command, kw["timeout"])
+        return real(command, **kw)
+    gh.runs(run(A, "in_progress"))
+    monkeypatch.setattr(cs.subprocess, "run", slow)
+    assert wait(gh, "--timeout", "0.1") == 7 and gh.now - 1_800_000_000 <= 6
 
 
 def test_a_lock_that_is_never_given_back(gh, capsys):

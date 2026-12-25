@@ -113,11 +113,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
+    deadline = time.monotonic() + args.timeout * 60 if args.command == "wait" else None
     try:
-        snap = cs.CiSnapshot(args.project_root or resolve_project_root(__file__))
+        snap = cs.CiSnapshot(args.project_root or resolve_project_root(__file__), deadline=deadline)
         if args.command == "status":
             return _status(snap, args.refresh, args.json)
-        result = wait(snap, args.pr, args.head, args.timeout * 60)
+        result = wait(snap, args.pr, args.head, deadline - time.monotonic())
     except cs.NotKnown as exc:
         _say(exc)
         result = Result(7, exc.code)

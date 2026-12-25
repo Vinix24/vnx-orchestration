@@ -74,9 +74,10 @@ def _exhausted_until(body: Any) -> int:
     return int(core["reset"]) if core["remaining"] == 0 else 0
 
 
-def _line(command: List[str]) -> str:
+def _line(command: List[str], deadline: Optional[float]) -> str:
     try:
-        done = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=REFRESH_S)
+        done = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=REFRESH_S if deadline is None else max(min(REFRESH_S, deadline - time.monotonic()), 0))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise NotKnown("failed", f"{command[0]}: {type(exc).__name__}") from exc
     if done.returncode != 0:
@@ -136,12 +137,12 @@ def _reading(data: Mapping[str, Any], max_age_s: float, problem: Optional[NotKno
 
 class CiSnapshot:
     """Raises NotKnown when the project has no GitHub origin, gh has no login or the folder is not private."""
-    def __init__(self, project_root: Path, *, workflow: str = WORKFLOW):
-        origin = _ORIGIN.fullmatch(_line(["git", "-C", str(project_root), "remote", "get-url", "origin"]))
+    def __init__(self, project_root: Path, *, workflow: str = WORKFLOW, deadline: Optional[float] = None):
+        origin = _ORIGIN.fullmatch(_line(["git", "-C", str(project_root), "remote", "get-url", "origin"], deadline))
         # The config answers without a call. A token in the environment can belong to another login, so that one is asked.
         asked = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         self.login = _line(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"] if asked
-                           else ["gh", "config", "get", "user", "-h", "github.com"]).lower()
+                           else ["gh", "config", "get", "user", "-h", "github.com"], deadline).lower()
         if not origin or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", self.login):
             raise NotKnown("failed", "no GitHub login" if origin else "no GitHub origin")
         self.repo, self.workflow = origin.group(1).lower(), workflow
