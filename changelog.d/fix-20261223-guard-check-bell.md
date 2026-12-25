@@ -1,1 +1,0 @@
-- `vnx guard check` reports the doorbell entries per account and fails when the bell is on but half, differing, duplicate or without its hook file.

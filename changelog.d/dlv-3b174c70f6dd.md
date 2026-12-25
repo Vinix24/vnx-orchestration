@@ -1,1 +1,0 @@
-- fix(linux): the dashboard lock age reads `stat -c %Y` before `stat -f %m`, and `tests/test_no_bsd_first_stat.py` refuses a new BSD-first `stat` in any tracked shell file (LX-2).

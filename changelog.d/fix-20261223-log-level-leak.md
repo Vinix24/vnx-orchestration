@@ -1,1 +1,0 @@
-- fix(permissions): the posture report and the two scope analysis scripts lower the worker_permissions log level only when run as a program, so importing or calling them no longer silences its warnings.

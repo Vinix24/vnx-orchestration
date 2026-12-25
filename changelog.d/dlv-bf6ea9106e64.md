@@ -1,1 +1,0 @@
-- feat(audit): review-gate request and result lines name the project, the track, parent and role of the dispatch under review, and the provider and model of the reviewer; these lines and `pr_merged` carry `writer_sha`, and a repeated request for a new head is a line of its own (ADR-119, V-9).

@@ -1,1 +1,0 @@
-- docs(adr): ADR-119 (proposed) decides the identity block per ledger line, one event stream per dispatch with a hash on the end line, and the rotation of a chained ledger at an epoch boundary, with the order: rotation in a release first, then the seal.

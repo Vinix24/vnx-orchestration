@@ -1,1 +1,0 @@
-- docs(adr): ADR-117 records two registers for agents, the content boundary per provider for dispatched work, exceptions outside the project for wider permissions, and what counts as proof that a harness enforces a prohibition.

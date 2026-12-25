@@ -1,1 +1,0 @@
-- feat(actions): `fold` in `scripts/lib/action_ledger.py` reads the ledger of the approval box: every step of the table, and each damaged line by offset, length and hash (ADR-118, AB-3a part 1b); nothing calls it yet.

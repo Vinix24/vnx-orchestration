@@ -1,1 +1,0 @@
-- The long-ledger test of the action ledger counts executed lines instead of processor seconds, so it gives the same answer on every machine.
