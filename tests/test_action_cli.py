@@ -70,12 +70,12 @@ def no(code, exits=2, **more):
     return exits, {"code": code, "detail": ": ".join([code, *more.values()][:2]), **more}
 
 
-@pytest.mark.parametrize("entry", [[str(ROOT / "bin/vnx")], [sys.executable, "-m", "vnx_cli.main"]], ids=["bin", "pip"])
+@pytest.mark.parametrize("entry", [[f"{ROOT}/bin/vnx"], [sys.executable, "-Pm", "vnx_cli.main"]], ids=["bin", "pip"])
 def test_both_entries_answer_and_only_the_named_project_gets_the_line(home, entry):
     (home / "mode.json").write_text('{"mode": "starter"}')
-    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(home), "PYTHONPATH": str(ROOT),
-           "VNX_DATA_DIR": str(home), "VNX_DATA_DIR_EXPLICIT": "1"}
-
+    (home / "proj-b/argparse.py").write_text("raise SystemExit(99)")  # the caller's folder runs no code
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(home),
+           "VNX_DATA_DIR": str(home), "VNX_DATA_DIR_EXPLICIT": "1", "PYTHONPATH": str(ROOT) if entry[1:] else ""}
     def run(stdin):
         done = subprocess.run([*entry, "action", *ARGS], input=stdin, env=env, capture_output=True, timeout=60)
         return answered(home, done.returncode, done.stdout, done.stderr)

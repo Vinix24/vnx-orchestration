@@ -2883,7 +2883,7 @@ main() {
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/msg_cli.py" "$@"
       ;;
     action)
-      PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/action_cli.py" "$@"
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/action_cli.py" "$@"
       ;;
     grant)
       PYTHONPATH="$VNX_HOME/scripts/lib:${PYTHONPATH:-}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/grant_cli.py" "$@"
