@@ -39,3 +39,8 @@ scripts/routing_preflight.py:resolve_terminal_model name handed in by the caller
 scripts/routing_preflight.py:resolve_terminal_provider name handed in by the caller: env_key
 vnx_cli/commands/migrate.py:_refuse_ambient_tenant name handed in by the caller: key
 vnx_cli/commands/update.py:_cutover_max_behind_commits name handed in by the caller: override_key
+bin/vnx:<module> shell indirection over a fixed list of path variables
+scripts/lib/vnx_paths.sh:<module> shell indirection over a fixed list of path variables
+scripts/check_env_isolation.sh:<module> shell indirection over the names in VNX_VARS
+scripts/lib/routing_preflight.sh:vnx_resolve_terminal_provider composed name: VNX_<terminal>_PROVIDER
+scripts/lib/routing_preflight.sh:vnx_resolve_terminal_model composed name: VNX_<terminal>_MODEL
