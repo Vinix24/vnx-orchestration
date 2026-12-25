@@ -96,14 +96,22 @@ def _object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
 
 def load() -> Register:
     """The register of the regular file beside this module, or ``register_unreadable``; never a part of it."""
-    data, raw, flags = b"", None, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # never wait for a pipe
+    data, flags = b"", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # never wait for a pipe
     try:
         with open(_FILE, "rb", opener=lambda name, _flags: os.open(name, flags)) as handle:
             if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 data = handle.read()
-                raw = json.loads(data.decode("utf-8"), object_pairs_hook=_object)
-    except (OSError, ValueError, RecursionError):
-        raw = None  # refused below, outside the except: the error holds the path or the input
+    except OSError:
+        data = b""  # refused by the parser, outside the except: the error holds the path
+    return _parse(data)
+
+
+def _parse(data: bytes) -> Register:
+    """The one parser, also for the register at a merge base."""
+    try:
+        raw = json.loads(data.decode("utf-8"), object_pairs_hook=_object)
+    except (ValueError, RecursionError):
+        raw = None  # refused below, outside the except: the error holds the input
     _need(isinstance(raw, dict) and raw.keys() == _TOP, "file")
     _need(type(raw["version"]) is int and raw["version"] == 1, "version")  # True and 1.0 equal 1
     _need(isinstance(raw["classes"], dict), "classes")
@@ -122,3 +130,27 @@ def row(register: Register, action: object) -> Row:
     if found is None or found.open is not True:
         raise ActionRefused("action_unknown" if found is None else "action_not_open")
     return found
+
+
+# The one table from code to exit code. Exit 0 belongs to an answer, never to a code. Exit 2 stands here in the
+# order of the ADR: any command, offer, claim (decision 6), result, decide with withdraw and resolve, repair.
+_EXIT_2 = """
+box_off input_invalid project_unknown register_unreadable clock_went_back proposal_unknown transition_refused
+actor_not_operator confirmation_differs
+action_unknown action_not_open use_dispatch_door content_invalid attachments_not_allowed content_class_refused
+content_holds_secret account_rules_unreadable client_unbound account_mismatch idempotency_conflict revision_refused
+already_revised
+claims_closed register_changed account_not_observed pair_not_for_mode probe_stale content_changed already_claimed
+state_unknown already_ended approval_lapsed not_approved
+claim_mismatch claimed_content_differs difference_seen
+already_decided content_missing content_file_differs content_unsafe content_not_fully_visible
+nothing_to_repair
+""".split()
+EXIT_CODES: Mapping[str, int] = MappingProxyType({
+    "lock_timeout": 1, "write_failed": 1, "internal_error": 1,
+    "ledger_damaged": 78, "ledger_newer": 78, "ledger_unreadable": 78, **dict.fromkeys(_EXIT_2, 2)})
+
+
+def exit_code(code: object) -> int:
+    """The exit code of a refusal; a code that is not in the table is 1, never 0."""
+    return EXIT_CODES.get(code, 1) if isinstance(code, str) else 1
