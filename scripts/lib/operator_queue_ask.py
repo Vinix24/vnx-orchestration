@@ -45,6 +45,19 @@ _REF = {
     "grant": re.compile(r"^grant:([0-9a-f]{64})\Z"),
 }
 RULEGAP_ACCEPT, RULEGAP_REJECT = "accept", "reject"  # ADR-107: the whole answer vocabulary of a rulegap point
+# The one list of what ``answer`` takes: per kind the quote the morning agenda prints (None: the proposal's copy block).
+ANSWER_QUOTES = {"antwoord": "...", "pr": "...", "proposal": "later", "rulegap": RULEGAP_ACCEPT, "grant": None}
+# What the agenda says with a point: how a refused kind closes, or what else a printed quote could have been.
+REF_NOTES = {
+    "dlv": "closes once its dispatch leaves proposed or its track is done",
+    "oi": "closes once the open item is closed, done, deferred or wontfix",
+    "track": "closes once the track reaches the phase in the ref, or is done",
+    "config": "closes once that project config key is changed",
+    "verdict": "closes once the cap verdict point for the same ref is decided",
+    "msg": "closes once the message leaves the waiting state",
+    "proposal": 'later only defers, "afgewezen" rejects; approve in your own terminal: vnx daily-metrics approve <id> --action "..."',
+    "rulegap": f"the command records {RULEGAP_ACCEPT}; the other answer is {RULEGAP_REJECT}",
+}
 OI_ANSWERED = frozenset({"closed", "done", "deferred", "wontfix"})
 MAX_QUOTE = 300
 
@@ -61,6 +74,13 @@ def parse_ref(text: Any) -> Tuple[str, Tuple[str, ...]]:
                     break
                 return kind, found.groups()
     raise RefRefused("ref is not one of: " + ", ".join(FORMS))
+
+def answer_kind(ref: str) -> Optional[str]:
+    """The kind of a ref that ``answer`` takes, else None; a ``grant:`` ref counts only in its exact form."""
+    kind, colon, _ = ref.partition(":")
+    if not colon or kind not in ANSWER_QUOTES or (kind == "grant" and not _REF["grant"].match(ref)):
+        return None
+    return kind
 
 def normalise_question(vraag: str) -> str:
     """Lower case, whitespace collapsed to one space, nothing else (ADR-076 decision 3)."""
@@ -184,7 +204,7 @@ def _answer_refusal(points: Dict[str, Any], lines: List[Dict[str, Any]], point_i
     for failed, why in ((not point, "the point does not exist"), (point.get("state") != "open", "the point is closed"),
                         (any(ln["kind"] == "answer" for ln in mine), "the point is already answered"),
                         (grant and not ref.startswith("pr:"), "--grant needs a pr:<n> point"),
-                        (not for_grant and not ref.startswith(("antwoord:", "pr:", "proposal:", "rulegap:")), "only an antwoord:, pr:, proposal:, rulegap: or grant: point is answered here; the source decides the others"),
+                        (answer_kind(ref) is None, f"only a point with a {', '.join(k + ':' for k in ANSWER_QUOTES)} ref is answered here; the source decides the others"),
                         (bool(_rulegap_quote_refusal(ref, quote)), str(_rulegap_quote_refusal(ref, quote))),
                         (bool(newer), f"revision {max(newer or [0])} of {ref} replaces this point"),
                         (not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_QUOTE, f"the quote is empty or over {MAX_QUOTE} characters"),

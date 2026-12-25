@@ -1,0 +1,1 @@
+- The morning agenda takes the ref kinds `vnx inbox answer` accepts from one list, so `proposal:` and `rulegap:` points get a command; a new `close_note` field says how the other kinds close (OI-3558).
