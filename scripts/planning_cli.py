@@ -48,6 +48,8 @@ File import + advisory drift (ADR-047: the tracks DB is the only plan source):
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import logging
 import os
@@ -3559,6 +3561,12 @@ def _track_blocks_promotion(
     return True
 
 
+def _operator_only_kind(row: Any) -> Optional[str]:
+    """The output kind of the row when no agent ever promotes it (learning, dreaming), else None."""
+    kind = row["output_kind"] if "output_kind" in row.keys() else None
+    return kind if kind in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS else None
+
+
 def _promotion_refusal(
     state_dir: Path, project_id: str, row: Any, track_id: Optional[str],
 ) -> tuple[Optional[str], dict]:
@@ -3572,8 +3580,7 @@ def _promotion_refusal(
     cls = actor_class.derive()
     if cls == actor_class.OPERATOR:
         return None, {}
-    kind = row["output_kind"] if "output_kind" in row.keys() else None
-    if kind in tracks_lib.OPERATOR_ONLY_OUTPUT_KINDS:
+    if kind := _operator_only_kind(row):
         return f"output_kind {kind!r} is never promoted by an agent (actor class {cls!r})", {}
     mandate, why = _promotion_mandate(state_dir, project_id)
     if mandate is None:
@@ -3782,13 +3789,16 @@ def _promotion_grant(project_id: str, track_id: str) -> "plan_gate_enforcement.P
         return absent
 
 
-def cmd_deliverable_promote(args: argparse.Namespace) -> int:
-    state_dir = _resolve_state_dir(args.state_dir)
-    project_id = args.project_id
-    dispatch_id = args.dispatch_id
-
+def _promote_deliverable(
+    state_dir: Path, project_id: str, dispatch_id: str, may_promote: Callable[..., tuple[Optional[str], dict]],
+    actor: str = "operator", reason: str = "operator gate: proposed -> ready",
+) -> Optional[str]:
+    """The one body of ``cmd_deliverable_promote`` and ``promote_under_grant``: None when promoted, else the refusal without ids
+    (stderr gets the text of the command). ``may_promote(conn, row, track_id)`` gives ``(refusal, metadata)``.
+    Read, update and event are one transaction under the write lock; without the commit everything is rolled back."""
     conn = _db_conn(state_dir)
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM dispatches WHERE dispatch_id = ? AND project_id = ?",
             (dispatch_id, project_id),
@@ -3799,7 +3809,7 @@ def cmd_deliverable_promote(args: argparse.Namespace) -> int:
                 f"Dispatch not found: {dispatch_id!r} (project {project_id!r})",
                 file=sys.stderr,
             )
-            return 1
+            return "not_startable: no such deliverable"
 
         current_state = row["state"]
         if current_state != "proposed":
@@ -3808,40 +3818,43 @@ def cmd_deliverable_promote(args: argparse.Namespace) -> int:
                 f"expected state 'proposed', found {current_state!r}",
                 file=sys.stderr,
             )
-            return 1
+            return "not_startable: the state is not proposed"
 
         # PM plan-first lock (PM-SKILL-DESIGN-2026-06-20 step 3): refuse promotion
         # while the deliverable's track is blocked. Graceful: a deliverable with
         # no track, or a track whose gate is clear, is not gated here.
         track_id = row["track"] if _has_col(conn, "dispatches", "track") else None
         if track_id and _track_blocks_promotion(state_dir, project_id, dispatch_id, track_id):
-            return 1
+            return "promote_refused: the track is blocked"
 
-        refusal, grant_meta = _promotion_refusal(state_dir, project_id, row, track_id)
+        refusal, grant_meta = may_promote(conn, row, track_id)
         if refusal:
             print(f"Cannot promote {dispatch_id!r}: {refusal}", file=sys.stderr)
-            return 1
+            return refusal
 
         now = _now_utc()
         has_oaa = _has_col(conn, "dispatches", "operator_approved_at")
         if has_oaa:
-            conn.execute(
+            changed = conn.execute(
                 """
                 UPDATE dispatches
                 SET state = 'ready', operator_approved_at = ?, updated_at = ?
-                WHERE dispatch_id = ? AND project_id = ?
+                WHERE dispatch_id = ? AND project_id = ? AND state = 'proposed'
                 """,
                 (now, now, dispatch_id, project_id),
-            )
+            ).rowcount
         else:
-            conn.execute(
+            changed = conn.execute(
                 """
                 UPDATE dispatches
                 SET state = 'ready', updated_at = ?
-                WHERE dispatch_id = ? AND project_id = ?
+                WHERE dispatch_id = ? AND project_id = ? AND state = 'proposed'
                 """,
                 (now, dispatch_id, project_id),
-            )
+            ).rowcount
+        if changed != 1:
+            print(f"Cannot promote dispatch {dispatch_id!r}: no row changed", file=sys.stderr)
+            return "not_startable: no row changed"
 
         _append_coordination_event(
             conn,
@@ -3849,16 +3862,70 @@ def cmd_deliverable_promote(args: argparse.Namespace) -> int:
             dispatch_id=dispatch_id,
             from_state="proposed",
             to_state="ready",
-            **_derived_actor("operator", grant_meta),
-            reason="operator gate: proposed -> ready",
+            **_derived_actor(actor, grant_meta),
+            reason=reason,
             project_id=project_id,
         )
         conn.commit()
     finally:
         conn.close()
+    return None
 
-    print(f"Promoted {dispatch_id}: proposed -> ready")
+
+def cmd_deliverable_promote(args: argparse.Namespace) -> int:
+    state_dir, project_id = _resolve_state_dir(args.state_dir), args.project_id
+    if _promote_deliverable(state_dir, project_id, args.dispatch_id, lambda _conn, row, track_id: _promotion_refusal(
+            state_dir, project_id, row, track_id)) is not None:
+        return 1
+    print(f"Promoted {args.dispatch_id}: proposed -> ready")
     return 0
+
+
+def _standing_grant_refusal(
+    conn: sqlite3.Connection, state_dir: Path, project_id: str, row: Any, grant_id: str, execution: int,
+) -> Optional[str]:
+    """Why this process may not promote ``row`` under this claim (ADR-116), or None when every condition holds."""
+    import standing_grants as sg  # lazy: only a promote under a grant needs it
+    if sg.enabled(project_id, state_dir) is not True:
+        return "disabled: standing grants are not on for this project"
+    if actor_class.derive() != actor_class.T0:
+        return "role_unknown: only a T0 promotes under a grant"
+    if _operator_only_kind(row):
+        return "promote_refused: this output kind is never promoted by an agent"
+    if not _has_table(conn, "coordination_events"):
+        return "promote_refused: the promotion cannot be recorded"
+    try:
+        started, fold = sg._own_start(), sg.read_fold(state_dir, project_id)  # the ledger last: a revocation counts
+    except sg.GrantError as exc:
+        return f"{exc.code}: the grants ledger or the start of this process cannot be read"
+    grant = fold.grants.get(grant_id)
+    claim = fold.executions.get((grant_id, execution)) if type(execution) is int else None  # True == 1
+    if grant is None:
+        return "unknown_grant: the ledger holds no such grant"
+    if claim is None or fold.proposals[grant.proposal_sha256].action != sg.PLAN_TASK or claim.item_id != row["dispatch_id"]:
+        return "item_not_in_scope: this execution is no claim for this deliverable"
+    if claim.outcome is not None:
+        return "promote_refused: this execution has an outcome"
+    if (claim.pid, claim.pid_started) != (os.getpid(), started):  # the exact text: another zone refuses, never lets through
+        return "promote_refused: the claim is of another process"
+    return "revoked: the grant is taken back" if grant.revoked_at is not None else None
+
+
+def promote_under_grant(
+    state_dir: Path, project_id: str, dispatch_id: str, *, grant_id: str, execution: int,
+) -> Optional[str]:
+    """Promote the deliverable of an open claim of this process (ADR-116); the refusal, None when promoted.
+    No command calls this yet. It raises and prints nothing; a refusal starts with a code and names no path, role or id."""
+    try:
+        if not (state_dir / tracks_lib.DB_FILENAME).is_file():
+            return "not_startable: there is no planning database"  # connecting would create one
+        with contextlib.redirect_stderr(io.StringIO()):  # the text of the command names ids
+            return _promote_deliverable(state_dir, project_id, dispatch_id, lambda conn, row, _track: (
+                _standing_grant_refusal(conn, state_dir, project_id, row, grant_id, execution),
+                {"standing_grant": {"grant_id": grant_id, "execution": execution}}),
+                actor_class.T0, "standing grant: proposed -> ready")
+    except Exception as exc:  # vnx-silent-except: the type is the refusal; the open transaction is rolled back
+        return f"internal_error: {type(exc).__name__}"
 
 
 def cmd_deliverable_close(args: argparse.Namespace) -> int:
