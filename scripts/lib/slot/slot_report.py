@@ -21,9 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "slot_client"))
 import vnx_heavy_run as client  # the contract of the log
 
 SINCE = date(2027, 1, 4)
+DAY_S = 86400  # how far a run reaches: the context around the window, and a run without start or end
 OUTCOMES = ("ok", "failed", "signal", "not_started")
 NUMBERS = ("waited_s", "duration_s", "cpu_s", "mem_peak_mb", "load1_max", "workers")
-TEST_LINE = re.compile(r"(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) (START|DONE) (\S+)(.*)")
+TEST_LINE = re.compile(r"(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) ((?:LIGHT-)?(?:START|DONE)) (\S+)(.*)")
 CI_FILE = re.compile(r"local_ci_full_(\d{8}T\d{6}Z)_HEAD_([0-9a-fA-F]{7,40})\.log")
 
 
@@ -36,6 +37,10 @@ def _epoch(text):
 
 def _day(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).date()
+
+
+def _in_window(runs, since, until):
+    return [r for r in runs if since <= _day(r["start"]) <= until]
 
 
 def _records(path, valid):
@@ -85,7 +90,10 @@ def _months(log_dir, prefix, since, until, valid):
 
 
 def read_runs(log_dir, since, until):
-    """(runs that began in the window, skipped lines)."""
+    """(runs that began in the window, skipped lines).
+
+    The skipped lines are those of every month file read, also the month of a context day.
+    """
     if not log_dir.is_dir():
         raise OSError("log directory is missing: %s" % log_dir)
     records, skipped = _months(log_dir, "runs", since, until, _valid_run)
@@ -99,9 +107,8 @@ def read_runs(log_dir, since, until):
         run["end"] = _epoch(end["at"]) if end else None
         run["start"] = _epoch(start["at"]) if start else run["end"] - (end["duration_s"] or 0)
         run["source"] = "heavy"
-        if since <= _day(run["start"]) <= until:
-            runs.append(run)
-    return runs, skipped
+        runs.append(run)
+    return _in_window(runs, since, until), skipped
 
 
 def _local_epoch(match, since, until):
@@ -133,9 +140,9 @@ def read_test_runs(path, since, until, project):
     """Builder test runs of one project. Weight and waiting time are not measured."""
     open_runs, runs = {}, []
 
-    def add(start, end, outcome, no_start=False):
+    def add(start, end, outcome, profile, no_start=False):
         runs.append(dict.fromkeys(NUMBERS + ("head", "measure_ok"), None) | {
-            "project": project, "profile": "test-round", "wait_reason": "unknown", "source": "test-log",
+            "project": project, "profile": profile, "wait_reason": "unknown", "source": "test-log",
             "start": start, "end": end, "outcome": outcome, "no_start": no_start,
             "duration_s": None if end is None or no_start else end - start})
 
@@ -146,23 +153,26 @@ def read_test_runs(path, since, until, project):
             continue
         kind, name, rest = match.group(6, 7, 8)
         rc = re.search(r"\brc=(\w+)", rest)
-        if kind == "START":
-            if name in open_runs:
-                add(open_runs[name], None, "unknown")
-            open_runs[name] = at
+        profile = "test-round-light" if kind.startswith("LIGHT-") else "test-round"
+        key = (profile, name)  # a light start pairs with a light end only
+        if kind.endswith("START"):
+            if key in open_runs:
+                add(open_runs[key], None, "unknown", profile)
+            open_runs[key] = at
             continue
-        start = open_runs.pop(name, None)
+        start = open_runs.pop(key, None)
         if not (rc and rc.group(1) == "yield"):
             outcome = "unknown" if not rc else "ok" if rc.group(1) == "0" else "failed"
-            add(at if start is None else start, at, outcome, start is None)
-    for start in open_runs.values():
-        add(start, None, "unknown")
-    return [r for r in runs if since <= _day(r["start"]) <= until]
+            add(at if start is None else start, at, outcome, profile, start is None)
+    for (profile, _), start in open_runs.items():
+        add(start, None, "unknown", profile)
+    return _in_window(runs, since, until)
 
 
 def _may_be_one_run(test, heavy):
     """A guess by project, profile and time, as the two logs share no id."""
     if not (test["project"] == heavy["project"] and test["source"] == "test-log" and heavy["source"] == "heavy"
+            and test["profile"] == "test-round"  # a light round runs beside heavy work, never as it
             and heavy["profile"] in ("gate", "test-round") and test["end"] is not None and heavy["end"] is not None
             and heavy["start"] <= test["end"] and test["start"] <= heavy["end"]):
         return False
@@ -170,8 +180,21 @@ def _may_be_one_run(test, heavy):
     return shared >= 0.9 * (test["end"] - test["start"])
 
 
+def _start_unknown(run):
+    """An end line alone without a duration: ``start`` then only holds the end."""
+    return run["no_start"] and run["duration_s"] is None
+
+
+def _may_have_overlapped(run, others):
+    """For a run with an end and no proven overlap: whether a missing start or end leaves it open."""
+    if _start_unknown(run):
+        return True
+    return any(o["end"] is None and run["start"] - DAY_S < o["start"] < run["end"]
+               or _start_unknown(o) and run["start"] < o["end"] <= run["end"] + DAY_S for o in others)
+
+
 def mark_neighbours(runs):
-    """``next_to``: True (overlaps), None (may have overlapped: a run without an end, or a possible double), False."""
+    """``next_to``: True (overlaps), None (may have overlapped: a start or end not known, or a possible double), False."""
     for run in runs:
         if run["end"] is None:
             run["next_to"] = None
@@ -182,8 +205,7 @@ def mark_neighbours(runs):
         if not all(double):
             run["next_to"] = True
         else:
-            open_before = any(o["end"] is None and run["start"] - 86400 < o["start"] < run["end"] for o in others)
-            run["next_to"] = None if double or open_before else False
+            run["next_to"] = None if double or _may_have_overlapped(run, others) else False
 
 
 def _stats(values):
@@ -223,12 +245,14 @@ def summarise(runs):
     return out
 
 
-def red_then_green(runs):
-    """(red gates next to other work with only green later on that head, red gates that cannot be judged)."""
-    gates = sorted((r for r in runs if r["profile"] == "gate"), key=lambda r: r["start"])
+def red_then_green(runs, since, until):
+    """(red gates of the window next to other work with only green later on that head, red gates that cannot be judged)."""
+    by_start = sorted((r["start"], n, r) for n, r in enumerate(runs) if r["profile"] == "gate")
+    gates = [r for _, _, r in by_start]
     count = unjudged = 0
+    judged = _in_window(gates, since, until)
     for index, red in enumerate(gates):
-        if red["outcome"] != "failed" or red["next_to"] is False:
+        if red not in judged or red["outcome"] != "failed" or red["next_to"] is False:
             continue
         if red["next_to"] is None or not red["head"]:
             unjudged += 1
@@ -263,36 +287,44 @@ def read_evidence(spec, since, until):
 
 
 def completeness(runs, specs, since, until):
+    """A head of the window is missing only when the other side lacks it in the window and the day on either side."""
+    day = timedelta(seconds=DAY_S)
     sources = {}
     for spec in specs:
         project, heads, skipped = read_evidence(spec, since, until)
-        entry = sources.setdefault(project, [set(), 0])
+        entry = sources.setdefault(project, [set(), set(), 0])
         entry[0] |= heads
-        entry[1] += skipped
-    out = {project: "completeness not measured" for project in {r["project"] for r in runs} - set(sources)}
-    for project, (heads, skipped) in sources.items():
-        mine = [r for r in runs if r["project"] == project and r["source"] == "heavy"]
+        entry[1] |= read_evidence(spec, since - day, until + day)[1]
+        entry[2] += skipped
+    kept = _in_window(runs, since, until)
+    out = {project: "completeness not measured" for project in {r["project"] for r in kept} - set(sources)}
+    for project, (heads, around, skipped) in sources.items():
+        mine = [r for r in kept if r["project"] == project and r["source"] == "heavy"]
         logged = {r["head"][:7] for r in mine if r["head"]}
-        out[project] = {"only_in_log": sorted(logged - heads), "only_in_source": sorted(heads - logged),
+        logged_around = {r["head"][:7] for r in runs
+                         if r["project"] == project and r["source"] == "heavy" and r["head"]}
+        out[project] = {"only_in_log": sorted(logged - around), "only_in_source": sorted(heads - logged_around),
                         "runs_without_head": sum(not r["head"] for r in mine), "skipped_source_lines": skipped}
     return out
 
 
 def build_report(log_dir, since, until, today, test_log=None, evidence=()):
     last = min(until, today)
-    runs, skipped = read_runs(log_dir, since, until)
+    day = timedelta(seconds=DAY_S)
+    runs, skipped = read_runs(log_dir, since - day, until + day)  # context: overlap, later green, second source
     turns, bad_turns = _months(log_dir, "turns", since, until, _stamped("project"))
     turns = [t for t in turns if since <= _day(_epoch(t["at"])) <= until]
     if test_log is not None:
         project, path = _split_test_log(test_log)
-        runs += read_test_runs(path, since, until, project)
+        runs += read_test_runs(path, since - day, until + day, project)
     mark_neighbours(runs)
-    count, not_judged = red_then_green(runs)
-    seen = [_day(r["start"]) for r in runs]
+    count, not_judged = red_then_green(runs, since, until)
+    kept = _in_window(runs, since, until)
+    seen = [_day(r["start"]) for r in kept]
     days = max((last - min(seen)).days + 1, 0) if seen else 0
     return {"since": str(since), "until": str(until), "days_with_log": days,
             "skipped_lines": {"runs": skipped, "turns": bad_turns},
-            "noted_turns": len(turns), "projects": summarise(runs),
+            "noted_turns": len(turns), "projects": summarise(kept),
             "red_then_green": {"count": count, "not_judged": not_judged},
             "completeness": completeness(runs, evidence, since, until)}
 

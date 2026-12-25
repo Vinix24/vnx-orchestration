@@ -101,7 +101,7 @@ def test_a_test_run_within_a_record_stays_in_the_report(tmp_path, profile, overl
     ({}, {"profile": None}, False), ({}, {"source": None}, False), ({"source": "heavy"}, {}, False),
     ({}, {"project": "seo"}, False)])
 def test_what_may_be_one_run(test_more, heavy_more, expected):
-    test = {"project": "vnx-dev", "source": "test-log", "start": 1, "end": 99} | test_more
+    test = {"project": "vnx-dev", "source": "test-log", "profile": "test-round", "start": 1, "end": 99} | test_more
     heavy = {"project": "vnx-dev", "source": "heavy", "profile": "gate", "start": 0, "end": 100} | heavy_more
     assert rep._may_be_one_run(test, heavy) is expected
 
@@ -199,3 +199,84 @@ def test_the_reader_reads_what_the_client_writes(tmp_path):
     today = datetime.now(timezone.utc).date()
     runs, skipped = rep.read_runs(tmp_path, today - timedelta(1), today)
     assert skipped == 0 and [(r["outcome"], r["no_start"]) for r in runs] == [("ok", False)]
+
+
+DAY_TWO = 14 * 3600  # seconds from T0 to 5 January 00:00
+
+
+def day_report(tmp_path, since, until, *runs, **kw):
+    """Both lines of a run go in the file of the month it began in, as the client writes them."""
+    months = {}
+    for run in runs:
+        months.setdefault(json.loads(run[0])["at"][:7], []).extend(run)
+    for month, records in months.items():
+        (tmp_path / f"runs-{month}.ndjson").write_text("\n".join(records) + "\n")
+    return rep.build_report(tmp_path, since, until, date(2027, 3, 31), **kw)
+
+
+def round_log(tmp_path, *entries):
+    log = tmp_path / "slot.log"
+    log.write_text("\n".join(local_line(seconds, rest) for seconds, rest in entries))
+    return f"vnx-dev={log}"
+
+
+@pytest.mark.parametrize("source", ["heavy", "test-log"])
+def test_work_from_before_the_window_is_overlap(tmp_path, source):
+    gate = lines("g", DAY_TWO, 60, outcome="failed")
+    work, kw = [lines("w", DAY_TWO - 60, 180, project="seo")], {}
+    if source == "test-log":
+        work, kw = [], {"test_log": round_log(tmp_path, (DAY_TWO - 60, "START w"), (DAY_TWO + 120, "DONE w rc=0"))}
+    got = day_report(tmp_path, date(2027, 1, 5), date(2027, 1, 5), gate, *work, **kw)
+    assert got["projects"]["vnx-dev"]["red_gates"] == {"with_work": 1, "without_work": 0, "not_measured": 0}
+    assert list(got["projects"]) == ["vnx-dev"] and gates(got)["runs"] == 1
+    assert list(got["projects"]["vnx-dev"]["profiles"]) == ["gate"] and got["days_with_log"] == 1
+
+
+def test_a_run_across_the_end_of_a_month(tmp_path):
+    midnight = 27 * 86400 + DAY_TWO  # 1 February 00:00
+    across = lines("a", midnight - 60, 180)
+    beside = lines("b", midnight + 30, 30, project="seo")
+    first = day_report(tmp_path, SINCE, date(2027, 1, 31), across, beside)
+    assert gates(first)["outcomes"] == {"ok": 1} and gates(first)["duration_s"]["max"] == 180
+    assert list(first["projects"]) == ["vnx-dev"]
+    second = day_report(tmp_path, date(2027, 2, 1), date(2027, 2, 28), across, beside)
+    assert list(second["projects"]) == ["seo"] and second["projects"]["seo"]["overlapped"] == 1
+
+
+def test_green_the_day_after_the_window_counts(tmp_path):
+    red = lines("r", DAY_TWO - 600, outcome="failed")
+    got = day_report(tmp_path, SINCE, SINCE, red, lines("n", DAY_TWO - 590, project="seo"),
+                     lines("g", DAY_TWO + 600))
+    assert got["red_then_green"] == {"count": 1, "not_judged": 0}
+    assert gates(got)["runs"] == 1
+
+
+@pytest.mark.parametrize("asked, key", [(SINCE, "only_in_log"), (date(2027, 1, 5), "only_in_source")])
+def test_a_verdict_after_midnight_belongs_to_the_gate_before_it(tmp_path, asked, key):
+    source = tmp_path / "rounds"
+    source.write_text(json.dumps({"head_sha": "abcdef012345", "seat": "codex", "recorded_at": iso(DAY_TWO + 180)}))
+    got = day_report(tmp_path, asked, asked, lines("a", DAY_TWO - 120), evidence=[f"vnx-dev=rounds:{source}"])
+    assert got["completeness"]["vnx-dev"][key] == []
+
+
+def test_light_rounds_are_a_group_of_their_own(tmp_path):
+    spec = round_log(tmp_path, (0, "START n"), (10, "LIGHT-START n"), (40, "LIGHT-DONE n rc=0"),
+                         (100, "DONE n rc=1"))
+    got = day_report(tmp_path, SINCE, SINCE, test_log=spec)
+    groups = got["projects"]["vnx-dev"]["profiles"]
+    assert {p: (g["outcomes"], g["duration_s"]["max"]) for p, g in groups.items()} == {
+        "test-round": ({"failed": 1}, 100), "test-round-light": ({"ok": 1}, 30)}
+
+
+def test_a_light_round_within_a_gate_is_overlap_and_never_that_gate(tmp_path):
+    spec = round_log(tmp_path, (10, "LIGHT-START n"), (40, "LIGHT-DONE n rc=0"))
+    mine = day_report(tmp_path, SINCE, SINCE, lines("a"), test_log=spec)["projects"]["vnx-dev"]
+    assert (mine["overlapped"], mine["may_be_counted_twice"]) == (2, 0)
+
+
+@pytest.mark.parametrize("earlier, unmeasured", [(False, 1), (True, 2)])
+def test_a_run_with_an_unknown_start_cannot_say_no_overlap(tmp_path, earlier, unmeasured):
+    spec = round_log(tmp_path, (500, "DONE n rc=0"))
+    runs = [lines("a")] if earlier else []
+    mine = day_report(tmp_path, SINCE, SINCE, *runs, test_log=spec)["projects"]["vnx-dev"]
+    assert (mine["overlapped"], mine["overlap_not_measured"]) == (0, unmeasured)
