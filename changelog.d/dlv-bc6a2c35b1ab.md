@@ -1,0 +1,1 @@
+- The content check of the approval box (ADR-118 decision 4): `action_output.check_content` refuses content whose class or secret may not pass, and `action_output.masked` is the one way out for a text. Nothing calls them yet.
