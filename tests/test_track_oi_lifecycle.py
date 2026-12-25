@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import argparse
 import json
 import sqlite3
 import subprocess
@@ -23,13 +24,15 @@ _LIB = _ROOT / "scripts" / "lib"
 _SCRIPTS = _ROOT / "scripts"
 _MIGRATIONS = _ROOT / "schemas" / "migrations"
 
-for p in (_LIB, _SCRIPTS):
+for p in (_LIB, _SCRIPTS, _ROOT):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import objective_reconcile
 import schema_migration
 import tracks as tracks_lib
 import track_reconciler
+from vnx_cli.commands import track as track_command
 
 from fixtures.dispatches_schema_fixture import ensure_dispatches_columns
 
@@ -242,6 +245,88 @@ class TestTrackDone:
                 state_dir, "feat-7", PROJECT_ID, "done",
                 actor="operator", reason="skip active"
             )
+
+
+# ---------------------------------------------------------------------------
+# D1b: the `vnx track done` command asks for close evidence
+# ---------------------------------------------------------------------------
+
+def _run_done(state_dir, monkeypatch, *, pr_state="MERGED", gh="ok", pr_ref=None, work=None, blocker=None):
+    """Run the command on track 'cmd' with a stand-in for the GitHub read."""
+    tracks_lib.create_track(state_dir, "cmd", PROJECT_ID, "T", "G", phase="active")
+    conn = sqlite3.connect(str(state_dir / "runtime_coordination.db"))
+    delivery = (_MIGRATIONS / "0032_track_pr_delivery.sql").read_text(encoding="utf-8")
+    schema_migration.apply_script_if_below(conn, 32, delivery)
+    conn.execute("UPDATE tracks SET pr_ref = ? WHERE track_id = 'cmd'", (pr_ref,))
+    if work:
+        conn.execute(
+            "INSERT INTO dispatches (dispatch_id, project_id, state, track) VALUES (?, ?, ?, 'cmd')",
+            ("d-open", PROJECT_ID, work))
+    conn.commit()
+    conn.close()
+    if blocker:
+        tracks_lib.link_open_item(state_dir, "cmd", PROJECT_ID, blocker, "blocks", "manual")
+    view = None if pr_state is None else {"state": pr_state, "mergedAt": "2026-01-01T00:00:00Z"}
+    monkeypatch.setattr(objective_reconcile, "_resolve_gh_binary", lambda: "gh")
+    monkeypatch.setattr(objective_reconcile, "_detect_gh", lambda *a, **k: gh)
+    monkeypatch.setattr(objective_reconcile, "_gh_pr_view", lambda *a, **k: view)
+    monkeypatch.setattr(objective_reconcile, "_get_repo_key", lambda *a: "repo")
+    monkeypatch.setattr(track_reconciler, "_load_merged_pr_numbers", lambda *a, **k: frozenset())
+    monkeypatch.setattr(track_command, "_state_dir_for", lambda args: state_dir)
+    return track_command.vnx_track(argparse.Namespace(
+        track_subcommand="done", track_id="cmd", project_id=PROJECT_ID,
+        reason="shipped", project_dir="."))
+
+
+def _phase_and_history(state_dir):
+    conn = sqlite3.connect(str(state_dir / "runtime_coordination.db"))
+    phase = conn.execute("SELECT phase FROM tracks WHERE track_id = 'cmd'").fetchone()[0]
+    rows = conn.execute(
+        "SELECT to_phase, reason, actor FROM track_phase_history "
+        "WHERE track_id = 'cmd' ORDER BY id").fetchall()
+    conn.close()
+    return phase, rows
+
+
+class TestTrackDoneCommand:
+    def _assert_refused(self, state_dir, capsys, rc, *named):
+        err = capsys.readouterr().err
+        assert rc == 2
+        phase, rows = _phase_and_history(state_dir)
+        assert phase == "active"
+        assert not [r for r in rows if r[0] == "done"]
+        base = f"vnx objective close cmd --project-id {PROJECT_ID}"
+        order = ["NOT closed", *named, f"{base} --apply --approval-id <id>",
+                 f'{base} --attest "<reason>" --apply --approval-id <id>']
+        positions = [err.index(text) for text in order]
+        assert positions == sorted(positions)
+        return err
+
+    def test_open_deliverable_refused(self, state_dir, monkeypatch, capsys):
+        rc = _run_done(state_dir, monkeypatch, work="proposed")
+        self._assert_refused(state_dir, capsys, rc, "d-open")
+
+    def test_open_blocker_item_refused(self, state_dir, monkeypatch, capsys):
+        rc = _run_done(state_dir, monkeypatch, pr_ref="#7", blocker="OI-B1")
+        self._assert_refused(state_dir, capsys, rc, "'blocked'", "OI-B1")
+
+    def test_open_pr_refused(self, state_dir, monkeypatch, capsys):
+        rc = _run_done(state_dir, monkeypatch, pr_ref="#7", pr_state="OPEN")
+        self._assert_refused(state_dir, capsys, rc, "Open PRs: #7")
+
+    @pytest.mark.parametrize("gh,pr_state", [("auth_failed", "MERGED"), ("ok", None)])
+    def test_github_unreadable_refused(self, state_dir, monkeypatch, capsys, gh, pr_state):
+        rc = _run_done(state_dir, monkeypatch, pr_ref="#7", gh=gh, pr_state=pr_state)
+        err = self._assert_refused(state_dir, capsys, rc, "GitHub could not be read", "#7")
+        assert "not 'done'" not in err
+
+    def test_merged_prs_close_with_reason(self, state_dir, monkeypatch, capsys):
+        assert _run_done(state_dir, monkeypatch, pr_ref="#7,#8") == 0
+        phase, rows = _phase_and_history(state_dir)
+        assert phase == "done"
+        assert rows[-1] == ("done", "shipped", "operator")
+        out = capsys.readouterr().out
+        assert "Closed cmd" in out and "Reason: shipped" in out
 
 
 # ---------------------------------------------------------------------------
