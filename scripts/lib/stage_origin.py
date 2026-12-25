@@ -64,10 +64,10 @@ def _round_head(work_ref: Optional[str], pr_id: Optional[str], project_root: Opt
 
 
 def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: Optional[str],
-                       project_root: Optional[Path] = None) -> str:
-    """The ref a dispatch starts on: a given ``base_ref`` (one WARN line when it is not the head of the round), else
-    the head of its round, else ``origin/main``. An unreadable head raises ValueError, never main (OI-3575).
-    Without ``project_root`` GitHub is asked for the project the worktree is made in."""
+                       project_root: Optional[Path] = None) -> "tuple[str, Optional[str]]":
+    """``(base_ref, work_ref)``. Base: the given one (WARN when it is not the head of the round), else that head, else
+    ``origin/main``; an unreadable head raises ValueError, never main (OI-3575). Work ref: the given one, else the head
+    of PR ``pr_id`` when the dispatch starts on it. GitHub is asked for ``project_root``, else the consumer project."""
     given = (base_ref or "").strip()
     try:
         head = _round_head(work_ref, pr_id, project_root)
@@ -75,11 +75,14 @@ def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: 
         if not given:
             raise
         print(f"[stage] WARN base_ref {given} is used, not compared with the PR: {exc}", file=sys.stderr)
-        return given
+        return given, work_ref
     if given and head and _normalize_work_ref(given) != head:
         print(f"[stage] WARN base_ref {given} is not origin/{head}, the head branch of this round: "
               "the worker starts without the changes of the PR", file=sys.stderr)
-    return given or (f"origin/{head}" if head else "origin/main")
+    elif head and not (work_ref or "").strip():
+        print(f"[stage] work_ref {head}: this round is delivered on the branch of PR {pr_id.strip()}", file=sys.stderr)
+        work_ref = head
+    return given or (f"origin/{head}" if head else "origin/main"), work_ref
 
 
 def _origin_from_oi(origin_oi: str, state_dir: Path) -> str:

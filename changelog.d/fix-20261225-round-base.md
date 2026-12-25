@@ -1,1 +1,1 @@
-- A round on an existing PR (`--work-ref`, or a decimal `--pr-id`) starts on the head branch of that PR instead of `origin/main`, an unreadable PR refuses the staging, and the merge door reads the target of such a round from its parent (OI-3575).
+- A round on an existing PR (`--work-ref`, or a decimal `--pr-id`) starts on the head branch of that PR instead of `origin/main`, a round that only names its PR is also delivered on that branch, an unreadable PR refuses the staging, and the merge door reads the target of such a round from its parent (OI-3575).

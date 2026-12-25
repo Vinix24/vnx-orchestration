@@ -581,7 +581,7 @@ def _register_dispatch_agent_subparser(subparsers: argparse.Action) -> None:
         metavar="REF",
         help=(
             "git ref the dispatch worktree branches from (default: the head "
-            "branch of --work-ref or of the PR --pr-id names, else origin/main)"
+            "branch of --work-ref, else of PR --pr-id, which is then the --work-ref too, else origin/main)"
         ),
     )
     dispatch_parser.add_argument(

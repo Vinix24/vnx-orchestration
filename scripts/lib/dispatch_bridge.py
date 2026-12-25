@@ -839,7 +839,7 @@ def stage_spec_bundle(
     difficulty_block = _require_difficulty(difficulty, len(dispatch_paths), deadline_seconds)
     # 6. a named skill must exist in a skill tree BEFORE the bundle is written.
     skill = _require_known_skill(skill)
-    permission_policy_digest, base_ref = policy_digest_for_role(role), resolve_round_base(base_ref, work_ref, pr_id)  # BEFORE any write
+    permission_policy_digest, given_ref, (base_ref, work_ref) = policy_digest_for_role(role), work_ref, resolve_round_base(base_ref, work_ref, pr_id)  # BEFORE any write
 
     # 7. a docs dispatch carries the configured style file (refused unreadable, BEFORE any write).
     # Also sees the FINAL paths: docs-only metadata paths make this a docs dispatch.
@@ -848,7 +848,7 @@ def stage_spec_bundle(
 
     # 8. resolve the lineage BEFORE any write (D2, ADR-071 besluit 3): work_ref or a named origin fills parent_dispatch.
     parent_dispatch, edge_kind, edge_evidence, edge_parent = _stage_lineage(
-        dispatch_id, work_ref, parent_dispatch, origin_oi, origin_pr, root, round_cause)
+        dispatch_id, given_ref if (parent_dispatch or "").strip() or origin_oi or origin_pr else work_ref, parent_dispatch, origin_oi, origin_pr, root, round_cause)
 
     # 9. anchor the pending root and create the bundle dir (symlink-escape guards).
     bundle_dir = _make_bundle_dir(root, staging_id)
@@ -1156,8 +1156,8 @@ def deliver_via_door(
     fix-forward onto an existing PR branch (``vnx dispatch-agent``) lands the
     same spec fields the internal callers already stage directly. All three
     default to None, which ``stage_spec_bundle`` resolves exactly like an
-    omitted kwarg (``base_ref`` -> ``stage_origin.resolve_round_base``,
-    ``pr_id``/``work_ref`` -> None).
+    omitted kwarg (``base_ref``/``work_ref`` ->
+    ``stage_origin.resolve_round_base``, ``pr_id`` -> None).
 
     ``skill`` (OI-2372): the spec-bound skill the caller already knows (the pool
     worker reads it back from the claimed dispatch's ``dispatch-spec.json``). It is
@@ -1214,8 +1214,7 @@ def main(argv: Optional[list] = None) -> int:
 
 def _add_ref_args(parser) -> None:
     """The ref flags of ``stage``; they reach the spec as ``base_ref`` / ``work_ref`` / ``pr_id``."""
-    parser.add_argument("--base-ref", default=None, dest="base_ref",
-                        help="default: the head branch of --work-ref or of PR --pr-id, else origin/main")
+    parser.add_argument("--base-ref", default=None, dest="base_ref", help="default: head branch of --work-ref or of PR --pr-id, else origin/main")
     parser.add_argument("--work-ref", default=None, dest="work_ref")
     parser.add_argument("--pr-id", default=None, dest="pr_id")
 
