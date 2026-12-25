@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -228,3 +229,47 @@ class TestCurrentT0TemplateIsClean:
             "This means the wave2a-7 fix is incomplete or a new violation was introduced.\n"
             f"stdout: {result.stdout}\nstderr: {result.stderr}"
         )
+
+
+# ---------------------------------------------------------------------------
+# 4. Shipped instructions send work through the door (ADR-024)
+# ---------------------------------------------------------------------------
+
+LANE_SCRIPTS = ("subprocess_dispatch.py", "provider_dispatch.py")
+
+
+def _help(tmp_path: Path, *command: str) -> str:
+    env = dict(os.environ, VNX_DATA_DIR=str(tmp_path), VNX_DATA_DIR_EXPLICIT="1")
+    result = subprocess.run(
+        [*command, "--help"], capture_output=True, text=True, cwd=str(REPO_ROOT), env=env
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_no_shipped_instruction_names_a_lane_script():
+    """A file under templates/, agents/ or examples/ never names a lane script."""
+    violations = [
+        f"{path.relative_to(REPO_ROOT)}: {name}"
+        for root in ("templates", "agents", "examples")
+        for path in sorted((REPO_ROOT / root).rglob("*"))
+        if path.is_file() and "__pycache__" not in path.parts
+        for name in LANE_SCRIPTS
+        if name.encode() in path.read_bytes()
+    ]
+    assert not violations, "Send work through `vnx dispatch`:\n" + "\n".join(violations)
+
+
+def test_door_commands_named_by_t0_template_exist(tmp_path):
+    content = T0_TEMPLATE.read_text()
+    for named in ("vnx dispatch stage", "--dry-run", "vnx dispatch-agent --agent"):
+        assert named in content
+
+    door = str(REPO_ROOT / "bin" / "vnx")
+    assert "--dry-run" in _help(tmp_path, door, "dispatch")
+    stage = _help(tmp_path, door, "dispatch", "stage")
+    for flag in ("--instruction", "--dispatch-id", "--role", "--slot"):
+        assert flag in stage
+    agent = _help(tmp_path, sys.executable, "-m", "vnx_cli.main", "dispatch-agent")
+    for flag in ("--agent", "--instruction"):
+        assert flag in agent

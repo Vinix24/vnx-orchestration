@@ -137,16 +137,15 @@ python3 scripts/validate_skill.py --list
 
 ## 6. Headless T1 Dispatch
 
-T1 is a headless backend-developer. Dispatch via:
+All work that ends in a change goes through the door (`docs/core/DISPATCH_RULES.md` §12):
 ```bash
-python3 scripts/lib/subprocess_dispatch.py \
-  --terminal-id T1 \
-  --dispatch-id <id> \
-  --model sonnet \
-  --instruction "<task>"
+vnx dispatch stage --instruction <file> --dispatch-id <id> --role backend-developer --slot T1
+vnx dispatch <dispatch-id> --dry-run
+vnx dispatch <dispatch-id>
 ```
 
-T1 receipts arrive in `t0_receipts.ndjson` with `source="subprocess"`.
+In a pip-installed project use `vnx dispatch-agent --agent <name> --instruction "<task>"`.
+The door chooses the lane; never start a lane script or `claude -p` for work with a PR.
 
 ## 7. Decision Output Rules
 
