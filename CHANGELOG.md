@@ -119,7 +119,7 @@ Off by default. This is everything the release ships off or in observe mode.
 
 The doorbell hooks have no key of their own at user level: they are absent until `vnx guard install --bell on`.
 
-What 1.14.0 does not claim yet. A standing grant can be proposed, listed, accepted and revoked, and it cannot be used yet; its switch is off. Running one and the morning report come in 1.15.0. One identity block per dispatch is an ADR with its first readers. The review gate lines carry the block, and the other writers follow. The rotation of the receipts ledger works and stays unscheduled until every reader reads the archives too. The overview of agents is an ADR without code.
+What 1.14.0 does not claim yet. A standing grant can be proposed, listed, accepted and revoked, and it cannot be used yet; its switch is off. Running one and the morning report are planned for a later release. One identity block per dispatch is an ADR with its first readers. The review gate lines carry the block, and the other writers follow. The rotation of the receipts ledger works and stays unscheduled until every reader reads the archives too. The overview of agents is an ADR without code.
 
 Migrations and rollback. None. `git diff --stat v1.13.0..HEAD -- schemas scripts/lib/migrations scripts/quality_db_init.py` prints nothing. `git diff v1.13.0..HEAD -U0 -- '*.py' '*.sql' '*.sh' ':!tests' | grep -i -E '^[-+].*(CREATE TABLE|ALTER TABLE|user_version|RENAME)'` prints 13 lines, all about renaming files or a git flag; none touches a table, a column or a schema version. `HIGHEST_QI_VERSION` is 37 in v1.13.0 and in `HEAD`. No existing row changes and no down path is needed.
 
