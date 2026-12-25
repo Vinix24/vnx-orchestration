@@ -67,10 +67,19 @@ def _load(ledger: Path) -> bytes:
         return b""  # only a file that is not there is an empty ledger
 
 
+def _absent(ledger: Path) -> bool:
+    """No entry in a folder that is there. The content does not count: an empty file can have a writer at work."""
+    try:
+        os.lstat(ledger)
+    except FileNotFoundError:
+        return os.path.isdir(ledger.parent)
+    return False
+
+
 def read(ledger: Path, project_id: str) -> al.Fold:
     """The picture under the shared lock. No ledger: an empty one, and no file is made. No folder: a refusal."""
     _schema(ledger)
-    if not _tried("ledger_unreadable", _load, ledger) and os.path.isdir(ledger.parent):
+    if _tried("ledger_unreadable", _absent, ledger):
         return al.fold(b"", project_id)
     with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_SH):
         return al.fold(_tried("ledger_unreadable", _load, ledger), project_id)

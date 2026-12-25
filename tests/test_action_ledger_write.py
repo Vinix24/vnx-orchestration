@@ -39,8 +39,10 @@ def hold(ledger, mode, together):
         together.wait(60)
 
 
+@pytest.mark.parametrize("held", [LINES, []], ids=["full", "zero-bytes"])
 @pytest.mark.parametrize("mode", [fcntl.LOCK_EX, fcntl.LOCK_SH])
-def test_a_writer_with_the_lock_is_a_timeout_and_two_readers_do_not_wait(ledger, monkeypatch, mode):
+def test_a_writer_with_the_lock_is_a_timeout_and_two_readers_do_not_wait(ledger, monkeypatch, mode, held):
+    ledger.write_bytes(b"".join(held))
     monkeypatch.setattr(w, "LOCK_WAIT_S", 0.2)
     together = SPAWN.Barrier(2)
     child = SPAWN.Process(target=hold, args=(ledger, mode, together))
@@ -51,10 +53,10 @@ def test_a_writer_with_the_lock_is_a_timeout_and_two_readers_do_not_wait(ledger,
         refused("lock_timeout", w.read, ledger, P)
         assert 0.2 <= time.monotonic() - start < 9
     else:
-        assert w.read(ledger, P).last_seq == 3
+        assert w.read(ledger, P).last_seq == len(held)
     together.wait(60)
     child.join()
-    assert child.exitcode == 0 and w.read(ledger, P).last_seq == 3
+    assert child.exitcode == 0 and w.read(ledger, P).last_seq == len(held)
 
 
 def test_the_picture_is_of_the_bytes_under_the_lock_and_the_lock_is_free_after_it(ledger, monkeypatch):
@@ -80,8 +82,8 @@ def test_a_file_that_is_not_ours_is_unreadable(ledger, tmp_path, monkeypatch, na
         target.chmod(0)
     elif kind == "absent":
         ledger = tmp_path / "absent" / ledger.name
-    elif kind == "owner":  # ``read`` opens the ledger first, then the lock
-        owners = iter([me, me + 1] if name else [me + 1])
+    elif kind == "owner":  # ``read`` opens the lock first, then the ledger, each once
+        owners = iter([me + 1] if name else [me, me + 1])
         monkeypatch.setattr(w.os, "geteuid", lambda: next(owners))
     else:
         target.rename(tmp_path / "kept")
@@ -90,6 +92,13 @@ def test_a_file_that_is_not_ours_is_unreadable(ledger, tmp_path, monkeypatch, na
     start = time.monotonic()
     refused("ledger_unreadable", w.read, ledger, P)
     assert time.monotonic() - start < 9 and not (tmp_path / "absent").exists()
+
+
+def test_an_entry_that_cannot_be_looked_up_is_unreadable_and_not_absent(ledger, monkeypatch):
+    def denied(path):
+        raise PermissionError(13, "denied", str(path))
+    monkeypatch.setattr(w.os, "lstat", denied)
+    refused("ledger_unreadable", w.read, ledger, P)
 
 
 def test_no_ledger_is_an_empty_picture_and_makes_no_file(tmp_path):
@@ -114,7 +123,10 @@ def test_a_damaged_ledger_gives_its_picture_with_the_code(ledger):
         assert got.code == code and got == al.fold(data, project) and ledger.read_bytes() == data
 
 
-def test_a_missing_lock_file_is_made_for_this_user_only(ledger):
+@pytest.mark.parametrize("held", [LINES, []], ids=["full", "zero-bytes"])
+def test_a_missing_lock_file_is_made_for_this_user_only(ledger, held):
+    ledger.write_bytes(b"".join(held))
     lock = ledger.with_name(ledger.name + ".lock")
     lock.unlink()
-    assert w.read(ledger, P).last_seq == 3 and lock.stat().st_mode & 0o777 == 0o600 and lock.read_bytes() == b""
+    assert w.read(ledger, P) == al.fold(b"".join(held), P)
+    assert lock.stat().st_mode & 0o777 == 0o600 and lock.read_bytes() == b""
