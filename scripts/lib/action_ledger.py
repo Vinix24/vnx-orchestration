@@ -269,8 +269,8 @@ class _Picture:
         self.damaged.append(damage)
         head = _HEAD.match(raw)
         own, event, ref = (part and part.decode() for part in head.groups()) if head else (None, None, None)
-        if own is ref is None and event in ("repaired", "probe_result"):
-            return
+        if own is ref is None and event == "probe_result":
+            return  # a damaged ``repaired`` line is not here: it may have covered any proposal
         if event == "offered" and own:
             readable = ref is None or ref in self.proposals or ref in self.offers
             self.offers.setdefault(own, ref)

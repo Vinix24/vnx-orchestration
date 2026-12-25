@@ -1,0 +1,1 @@
+- A damaged approval ledger can be repaired without freeing a claim: `action_repair.plan` shows what becomes `unknown`, `action_repair.repair` writes the one `repaired` line, and a damaged `repaired` line now counts as a line that cannot be read (ADR-118, AB-3c, OI-3614).
