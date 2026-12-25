@@ -901,6 +901,10 @@ def report_predates_attempt(
     return time_predates_attempt(mtime, attempt_started_at)
 
 
+# Linux stamps files with the coarse kernel clock, up to one tick behind datetime.now() (OI-3567).
+ATTEMPT_CLOCK_SLACK_S = 0.05
+
+
 def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[datetime, int, float]) -> bool:
     """The one rule for "older than the attempt"; ``None`` (no time read) is not older."""
     if isinstance(attempt_started_at, datetime):
@@ -911,7 +915,7 @@ def time_predates_attempt(mtime: Optional[float], attempt_started_at: Union[date
         raise TypeError(
             f"attempt_started_at must be a datetime or epoch seconds, got {attempt_started_at!r}"
         )
-    return mtime is not None and mtime < started
+    return mtime is not None and mtime < started - ATTEMPT_CLOCK_SLACK_S
 
 
 def is_attempt_sidecar(path: Union[str, Path]) -> bool:
