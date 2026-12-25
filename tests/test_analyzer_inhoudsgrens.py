@@ -99,6 +99,10 @@ def _by_session(db_path):
     return {r["session_id"]: r for r in _rows(db_path)}
 
 
+def _default_rows(*roots):
+    return [{"root": str(root), "config_dir": "default", "decision": "B-20261224-0a1b2c3d"} for root in roots]
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     home = tmp_path / "home"
@@ -119,6 +123,7 @@ def world(tmp_path, monkeypatch):
         "client_roots": [str(client_root)],
         "personal_roots": [str(personal_root)],
         "client_project_ids": [],
+        "session_accounts": _default_rows(client_root / "acme", pa),
     }))
     monkeypatch.setenv("HOME", str(home))
     pin_boundary(monkeypatch, str(boundary_file))
@@ -330,6 +335,7 @@ def _grant_client_a(world):
         "personal_roots": [str(world["personal"])],
         "client_project_ids": ["client-a-engine"],
         "provider_exceptions": {"client-a-engine": ["deepseek"]},
+        "session_accounts": _default_rows(world["client"] / "acme", world["pa"]),
     }))
 
 
@@ -928,7 +934,7 @@ def test_f8_transcript_restricted_session_is_deferred_then_replayed_on_claude(wo
     assert _mine(world, "s-mid")["deep_analysis_json"] is not None
 
 
-def test_f9_unreadable_transcript_at_routing_time_is_restricted(world, monkeypatch):
+def test_f9_unreadable_transcript_at_routing_time_is_restricted_and_has_no_account(world, monkeypatch):
     _write_session(world["projects"], "-fabric", "s-plain", cwd=world["fabric"])
 
     def unreadable(path):
@@ -939,7 +945,8 @@ def test_f9_unreadable_transcript_at_routing_time_is_restricted(world, monkeypat
     with Spies() as spies:
         _run(world)
     spies.deepseek.assert_not_called()
-    assert spies.sessions(spies.claude) == ["s-plain"]
+    spies.claude.assert_not_called()  # its paths are unknown, so no login is its own
+    assert _by_session(world["db"])["s-plain"]["deep_deferred_reason"] == "transcript_unreadable"
 
 
 def test_f9_a_line_that_is_not_json_is_skipped_and_does_not_restrict(world):
@@ -968,6 +975,7 @@ def test_g6_nested_client_project_in_the_registry_never_reaches_deepseek(world):
         "client_roots": [str(world["client"])],
         "personal_roots": [str(world["personal"])],
         "client_project_ids": ["client-x-id"],
+        "session_accounts": _default_rows(nested),
     }))
     _write_session(world["projects"], "-nested", "s-nested", cwd=nested)
     with Spies() as spies:

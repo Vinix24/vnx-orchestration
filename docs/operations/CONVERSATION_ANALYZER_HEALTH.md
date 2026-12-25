@@ -23,6 +23,13 @@ a fresh balance measurement at failure time. A refused preflight records its
 `key_missing`, `balance_low`, or `balance_unavailable` reason in the cause counters.
 Unavailable, malformed, and non-finite balances refuse the spawn.
 
+## Claude account per client group
+
+Restricted sessions run on the login of their client group (`session_accounts`): the rows of every client path
+in the text and, for a client session, of its folder; groups on one login share it. Without a usable one nothing
+starts: `no_account_row`, `mixed_accounts`, `account_dir_missing` or `transcript_unreadable`. A failed login
+defers only its own sessions. `--dry-run`, summary, digest and beacon (`account_counts`) count per row.
+
 ## Configuration
 
 Analyzer, digest, receipt-classifier and Ollama settings resolve through `config_runtime`:

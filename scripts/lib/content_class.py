@@ -30,6 +30,9 @@ belongs to which client, for the approval box (ADR-118 decision 9). ``action_acc
     "client_account_rules": [{"project": "proj-a", "client": "client-a", "accounts": ["mailbox-a"], "trial": false,
                               "decision": "B-20261223-0a1b2c3d"}]
 
+``session_accounts`` is the Claude login per client group (a folder or ``default``; the deepest root wins)::
+    "session_accounts": [{"root": "~/work/clients/group-a", "config_dir": "~/.claude-second", "decision": "B-20261224-0a1b2c3d"}]
+
 The dispatch door asks ``work_refusal`` (ADR-117). Claude and local models get everything. For any other provider, codex included,
 no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``provider_exceptions``); the rest needs a row in
 ``provider_work_rules`` (``provider``, ``classes``, ``decision``) or ``VNX_CONTENT_CLASS_OWN=observe``. The envelope asks it again
@@ -121,6 +124,7 @@ _CANARY_RE = re.compile(r"^[A-Za-z0-9]{16,}$")
 # A path in free text ends at whitespace or a quote/bracket/punctuation delimiter. What follows a
 # root is concrete when it is not empty and its first component holds no glob character.
 _CONCRETE_TAIL = r"""(?![^\s'"`<>()\[\]{},;|/]*[*?])[^\s'"`<>()\[\]{},;|]"""
+_ROOT_END = r"""(?![^\s'"`<>()\[\]{},;|/\\.:!?*]|\.[\w-])"""
 
 
 @dataclass(frozen=True)
@@ -152,6 +156,13 @@ class ClientAccountRule:
 
 
 @dataclass(frozen=True)
+class SessionAccountRule:
+    root: Path  # realpath
+    written: Path  # as the file writes it, for a text that uses that spelling
+    config_dir: Optional[Path]  # None: the default login; else exactly the value the CLI gets
+
+
+@dataclass(frozen=True)
 class Boundary:
     configured: bool
     client_roots: Tuple[Path, ...] = ()
@@ -176,6 +187,8 @@ class Boundary:
     file_state: Literal["good", "missing", "unusable"] = "good"
     client_account_rules: Tuple[ClientAccountRule, ...] = ()
     client_account_rules_error: str = ""  # closes the approval box, not the file
+    session_accounts: Tuple[SessionAccountRule, ...] = ()
+    session_accounts_error: str = ""
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -317,6 +330,30 @@ def _client_account_fields(data: dict) -> Dict[str, object]:
     return {key: () if error else rules, f"{key}_error": error}
 
 
+def _session_account_row(row: object) -> Optional[SessionAccountRule]:
+    """The rule in one row; None when the row is malformed (a relative folder names no fixed place)."""
+    if not _has_fields(row, {"root", "config_dir", "decision"}) or not _is_string_list([row["root"], row["config_dir"]]):
+        return None
+    try:
+        root = Path(os.path.expanduser(row["root"]))
+        config = None if row["config_dir"] == "default" else Path(os.path.expanduser(row["config_dir"]))
+        if not root.is_absolute() or (config is not None and not config.is_absolute()):
+            return None
+        # The CLI keeps one login per value of CLAUDE_CONFIG_DIR: naming the default folder there finds none.
+        default = config is None or _folded(_real(config)) == _folded(_real(Path.home() / ".claude"))
+        return SessionAccountRule(_real(root), root, None if default else config)
+    except ValueError:
+        return None
+
+
+def _session_account_fields(data: dict) -> Dict[str, object]:
+    key = "session_accounts"
+    rules, error = _rule_rows(data, key, _session_account_row)
+    if len({_folded(rule.root) for rule in rules}) != len(rules):
+        rules, error = (), f"{key} is malformed: two rows name one root"
+    return {key: rules, f"{key}_error": error}
+
+
 def _message_rule_fields(data: dict) -> Dict[str, object]:
     rules, rules_error = _rule_rows(data, "provider_class_rules", _provider_class_row)
     senders, senders_error = _rule_rows(data, "own_message_senders", _own_sender_row)
@@ -393,6 +430,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         provider_work_rules=work_rules,
         **_message_rule_fields(data),
         **_client_account_fields(data),
+        **_session_account_fields(data),
     )
 
 
@@ -693,11 +731,12 @@ def _any_form(name: str) -> str:
     return f"(?:{re.escape(name)}|{chars})"
 
 
-def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...]) -> Optional[re.Pattern]:
+def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...], *, own: bool = False) -> Optional[re.Pattern]:
     """One pattern for every spelling of these roots, each with a concrete path below it.
 
     It starts at a literal ``/``, which keeps the scan of a whole transcript fast: the part below
     the home directory is looked for first, and only then what stands before that slash.
+    With ``own`` the root itself counts too, without anything below it.
     """
     below: Set[str] = set()
     outside: Set[str] = set()
@@ -712,11 +751,14 @@ def _root_regex(roots: Iterable[Path], homes: Tuple[Path, ...]) -> Optional[re.P
                 below.add("".join(_any_form(part) + "/" for part in root.parts[depth:]))
         if not inside:
             outside.add("".join(_any_form(part) + "/" for part in root.parts[1:]))
-    branches = [f"(?:{form}){_CONCRETE_TAIL}" for form in sorted(outside)]
+    def ended(form: str) -> str:
+        return f"(?:{form[:-1]}){_ROOT_END}" if own else f"(?:{form}){_CONCRETE_TAIL}"
+
+    branches = [ended(form) for form in sorted(outside)]
     if below:
         forms = {unicodedata.normalize(f, b) for b in before for f in ("NFC", "NFD")} | before
         behind = "|".join(f"(?<={re.escape(form)}/)" for form in sorted(forms))
-        branches.append(f"(?=(?:{'|'.join(sorted(below))}){_CONCRETE_TAIL})(?:{behind})")
+        branches.append(f"(?=(?:{'|'.join(map(ended, sorted(below)))}))(?:{behind})")
     return re.compile(f"/(?:{'|'.join(branches)})", re.IGNORECASE) if branches else None
 
 
@@ -748,6 +790,59 @@ def classify_text(text: Optional[str], boundary: Boundary) -> Optional[Origin]:
         if pattern.search(text):
             return Origin(cls, None, SRC_TEXT_PATH)
     return None
+
+
+def session_account_row(path: Optional[os.PathLike], boundary: Boundary) -> Optional[int]:
+    """Position (from 1) of the ``session_accounts`` row with the deepest root above ``path``, or None."""
+    if not str(path or "").strip():
+        return None
+    place = _folded(_real(path))
+    found = [(len(rule.root.parts), number) for number, rule in enumerate(boundary.session_accounts, 1)
+             if _under(place, _folded(rule.root))]
+    return max(found)[1] if found else None
+
+
+def _row_spellings(rule: SessionAccountRule, written: Iterable[Path]) -> List[Path]:
+    """The real root, the root as written, and the root below each written client root that leads to it."""
+    spellings = [rule.root, rule.written]
+    for client_root in written:
+        real = _real(client_root)
+        if _under(_folded(rule.root), _folded(real)):
+            spellings.append(client_root.joinpath(*rule.root.parts[len(real.parts):]))
+    return spellings
+
+
+@lru_cache(maxsize=16)
+def _session_patterns(client: Tuple[Path, ...], written: Tuple[Path, ...], accounts: Tuple[SessionAccountRule, ...],
+                      homes: Tuple[Path, ...]) -> tuple:
+    """Per text pass (as written, folded): the pattern of a client path and (depth, row, pattern) per row."""
+    clients = tuple(map(_short_spelling, (*client, *written)))
+    spellings = [(len(rule.root.parts), number, _row_spellings(rule, written))
+                 for number, rule in enumerate(accounts, 1)]
+    return tuple(
+        (_root_regex(map(spell, clients), homes),
+         tuple((depth, number, _root_regex(map(spell, roots), homes, own=True))
+               for depth, number, roots in spellings))
+        for spell in (_short_spelling, _folded))
+
+
+def client_rows_named(text: str, boundary: Boundary) -> Set[Optional[int]]:
+    """The ``session_accounts`` rows of every client path the text names, as written and folded.
+    None stands for a path without a row, also one that climbs with ``..``: it need not end where it starts."""
+    homes = (_home(), _short_spelling(Path.home()))
+    written = tuple(path for cls, path in boundary.written_roots if cls == CLIENT)
+    patterns = _session_patterns(boundary.client_roots, written, boundary.session_accounts, homes)
+    folded_text = unicodedata.normalize("NFC", text.replace("~/", f"{_home()}/")).casefold()
+    named: Set[Optional[int]] = set()
+    for haystack, (client, rows) in zip((text, folded_text), patterns):
+        if client is None:
+            continue
+        for match in client.finditer(haystack):
+            start = match.start()
+            tail = re.compile(r"""[^\s'"`<>;|]*""").match(haystack, start).group()
+            found = [(depth, number) for depth, number, own in rows if own.match(haystack, start)]
+            named.add(max(found)[1] if found and ".." not in tail.split("/") else None)
+    return named
 
 
 def most_restrictive(classes: Iterable[Optional[str]]) -> str:

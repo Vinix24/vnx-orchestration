@@ -179,6 +179,7 @@ class RunStats:
     deep_restricted_claude: int = 0
     deep_restricted_deferred: int = 0
     deep_no_lane_deferred: int = 0
+    account_counts: Dict[str, int] = field(default_factory=dict)
     suggestions: List[dict] = field(default_factory=list)
 
 

@@ -419,6 +419,7 @@ class ConversationAnalyzer:
         stats.deep_restricted_claude = self.deep.deep_restricted_claude
         stats.deep_restricted_deferred = self.deep.deep_restricted_deferred
         stats.deep_no_lane_deferred = self.deep.deep_no_lane_deferred
+        stats.account_counts = dict(self.deep.account_counts)
 
     def _stored_no_lane_backlog(self) -> int:
         """Stored no-lane deferrals this run can replay: they count against the Claude cost brake."""
@@ -543,10 +544,13 @@ class ConversationAnalyzer:
                               session_rows: List[dict]) -> int:
         if dry_run:
             _log_step(f"step=parse {jsonl_path}")
-            metrics, _ = self.parser.parse_file(jsonl_path)
+            metrics, messages = self.parser.parse_file(jsonl_path)
             log("INFO", f"  [DRY RUN] tokens={metrics.total_output_tokens:,} "
                         f"tools={metrics.tool_calls_total}")
-            origin_cls = self._classify_origin(metrics).cls
+            origin = self._classify_origin(metrics)
+            self.deep.preview_account(jsonl_path, metrics,
+                                      self.detector.detect_patterns(metrics, messages), origin)
+            origin_cls = origin.cls
             stats.sessions_by_origin[origin_cls] = stats.sessions_by_origin.get(origin_cls, 0) + 1
             stats.sessions_analyzed += 1
             stats.total_tokens += metrics.total_output_tokens
@@ -595,6 +599,8 @@ class ConversationAnalyzer:
               f"{stats.deep_restricted_deferred} deferred")
         if stats.deep_no_lane_deferred:
             print(f"Deep Deferred:     {stats.deep_no_lane_deferred} (no_eligible_lane)")
+        for group, n in sorted(stats.account_counts.items()):
+            print(f"Account:           {group}: {n}")
         if stats.sessions_by_origin:
             by_origin = ", ".join(f"{cls} x{n}" for cls, n in sorted(stats.sessions_by_origin.items()))
             print(f"Sessions by origin: {by_origin}")

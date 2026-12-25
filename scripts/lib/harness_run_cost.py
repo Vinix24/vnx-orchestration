@@ -496,7 +496,7 @@ def record_builder_run(
 def record_classifier_run(
     *, provider: str, model: str, session_id: str, started: datetime, ended: datetime,
     project_id: Optional[str] = None, spawn_refused: Optional[str] = None,
-    producer: str = CLASSIFIER_PRODUCER,
+    producer: str = CLASSIFIER_PRODUCER, claude_projects_dir: Optional[Path] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Book one intelligence call on ``provider`` — a classifier call by default — fail-open.
 
@@ -520,6 +520,7 @@ def record_classifier_run(
         record = record_builder_run(
             run, project_id=project_id or ledger_project_id(None),
             producer=producer, dispatch_id=session_id, role=INTELLIGENCE_ROLE,
+            claude_projects_dir=claude_projects_dir,
         )
     except (cost_ledger.CostLedgerRefusal, cost_ledger.CostLedgerWriteError, OSError) as exc:
         reason = f"{type(exc).__name__}: {exc}"

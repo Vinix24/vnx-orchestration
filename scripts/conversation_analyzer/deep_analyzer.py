@@ -37,6 +37,7 @@ from content_observed import record_content_observed
 from env_scrub_patterns import SUBSCRIPTION_SCRUB_KEYS, scrub_env
 from vnx_paths import refuse_real_central_store_write_under_test_runner
 from .detector import HeuristicDetector
+from .accounts import ACCOUNT_DIR_MISSING, AccountChoice, choose_account
 from claude_cli import resolve_claude_cli
 from provider_spawns.deepseek_harness_spawn import (
     build_harness_argv,
@@ -156,6 +157,7 @@ def _reported_model(payload: Optional[dict], default: str) -> str:
 def _book_analysis_call(
     *, provider: str, model: str, session_id: str, started: datetime,
     project_id: Optional[str] = None, spawn_refused: Optional[str] = None,
+    config_dir: Optional[Path] = None,
 ) -> None:
     """Book one analyzer call on the cost ledger (K4b), fail-open.
 
@@ -182,6 +184,7 @@ def _book_analysis_call(
         provider=provider, model=model, session_id=session_id, started=started,
         ended=datetime.now(timezone.utc), project_id=project_id, spawn_refused=spawn_refused,
         producer=harness_run_cost.CONVERSATION_ANALYZER_PRODUCER,
+        claude_projects_dir=None if config_dir is None else config_dir / "projects",
     )
 
 
@@ -365,14 +368,15 @@ class DeepAnalyzer:
         self.claude_calls = 0
         self.deep_restricted_claude = 0
         self.deep_restricted_deferred = 0
-        self._restricted_claude_down = False
+        self._restricted_down: set = set()  # failed logins (config dir, None = default)
+        self.account_counts: Dict[str, int] = {}
+        self._warned_rows: set = set()
         # ``auto``: why claude is unavailable for the rest of the run ("" = still usable).
         self._auto_claude_down = ""
         self._no_lane_warned = False
 
     def restricted_budget_left(self) -> bool:
-        return (not self._restricted_claude_down
-                and self.restricted_claude_calls < restricted_claude_cap())
+        return self.restricted_claude_calls < restricted_claude_cap()
 
     def replay_may_call_claude(self, deferred_reason: Optional[str], deep_remaining: int) -> bool:
         """Whether the replay of a stored deferral may call Claude, for open and restricted alike.
@@ -384,10 +388,10 @@ class DeepAnalyzer:
             return False
         return deferred_reason == REASON_NO_ELIGIBLE_LANE or self.restricted_budget_left()
 
-    def _call_claude(self, prompt: str, project_id: Optional[str]) -> LLMOutcome:
+    def _call_claude(self, prompt: str, project_id: Optional[str], config_dir: Optional[Path] = None) -> LLMOutcome:
         """The one claude-max call site: every call is counted before it starts."""
         self.claude_calls += 1
-        return self._try_claude_max(prompt, project_id=project_id)
+        return self._try_claude_max(prompt, project_id=project_id, config_dir=config_dir)
 
     def _record_failure(self, reason: str, cause: str = "") -> None:
         self.deep_failures += 1
@@ -459,7 +463,10 @@ Respond with valid JSON:
                            origin: Optional[content_class.Origin]) -> bool:
         """The whole restricted-routing decision: origin, transcript content and summary text."""
         boundary = content_class.load_boundary()
-        return (self.route_for_origin(origin, boundary) == "restricted"
+        # A claude lane of the open path knows no group: a client session takes the restricted one.
+        client_on_claude = (origin is not None and origin.cls == content_class.CLIENT
+                            and llm_strategy() in ("auto", "claude-only"))
+        return (client_on_claude or self.route_for_origin(origin, boundary) == "restricted"
                 or self._transcript_is_restricted(jsonl_path, boundary)
                 or content_class.classify_text(summary, boundary) is not None)
 
@@ -533,7 +540,7 @@ Respond with valid JSON:
         project_id = self._switch_project(origin)
 
         if self._routes_restricted(jsonl_path, summary, origin):
-            return self._analyze_restricted(prompt, project_id)
+            return self._restricted_for(jsonl_path, metrics, summary, prompt, project_id, origin)
 
         self.deep_open_sessions += 1
         try:
@@ -542,7 +549,7 @@ Respond with valid JSON:
         except _OutsideLaneRefused as refused:  # a rule, not an attempt: the session is a restricted one after all
             log("INFO", f"{refused}; the session takes the restricted path")
             self.deep_open_sessions -= 1
-            return self._analyze_restricted(prompt, project_id)
+            return self._restricted_for(jsonl_path, metrics, summary, prompt, project_id, origin)
 
         if not any_attempted and not disabled_lanes and self._lane_drops:
             self._defer_no_lane()
@@ -696,15 +703,57 @@ Respond with valid JSON:
         self.last_status = "ok"
         return parsed
 
-    def _defer_restricted(self, reason: str, kind: str = "claude_unavailable") -> None:
+    def _account_for(self, jsonl_path: Path, metrics: SessionMetrics, summary: str,
+                     origin: Optional[content_class.Origin]) -> AccountChoice:
+        boundary = content_class.load_boundary()
+        if boundary.session_accounts_error and "key" not in self._warned_rows:
+            self._warned_rows.add("key")
+            log("WARNING", f"{boundary.session_accounts_error}; no client session has an account")
+
+        def texts() -> List[str]:
+            found = [summary]
+            if self._transcript_is_restricted(jsonl_path, boundary, seen=found.append):
+                raise OSError("transcript unreadable")
+            return found
+
+        return choose_account(origin, metrics.project_path, texts, boundary)
+
+    def preview_account(self, jsonl_path: Path, metrics: SessionMetrics, flags: SessionFlags,
+                        origin: content_class.Origin) -> None:
+        if not (self.should_deep_analyze(metrics, flags)
+                and self.would_route_restricted(jsonl_path, metrics, flags, origin)):
+            return
+        summary = self._build_session_summary(jsonl_path, metrics, flags)
+        account = self._account_for(jsonl_path, metrics, summary, origin)
+        self._count_account(account, bool(account.refusal))
+
+    def _count_account(self, account: AccountChoice, deferred: bool) -> None:
+        key = account.count_key(deferred)
+        self.account_counts[key] = self.account_counts.get(key, 0) + 1
+
+    def _restricted_for(self, jsonl_path: Path, metrics: SessionMetrics, summary: str, prompt: str,
+                        project_id: str, origin: Optional[content_class.Origin]) -> Optional[dict]:
+        account = self._account_for(jsonl_path, metrics, summary, origin)
+        result = self._analyze_restricted(prompt, project_id, account)
+        self._count_account(account, self.last_status == "restricted_deferred")
+        return result
+
+    def _defer_for_account(self, account: AccountChoice) -> None:
+        missing = account.refusal == ACCOUNT_DIR_MISSING
+        if missing and account.row not in self._warned_rows:
+            self._warned_rows.add(account.row)
+            log("WARNING", f"The config dir of session_accounts row {account.row} does not exist; "
+                           f"its sessions are deferred")
+        self._defer_restricted(account.refusal, account.refusal, quiet=missing)
+
+    def _defer_restricted(self, reason: str, kind: str = "claude_unavailable", quiet: bool = False) -> None:
         self.deep_restricted_deferred += 1
         self.last_status = "restricted_deferred"
         self.last_defer_reason = kind
-        log("WARNING", f"Restricted session deferred to the next night ({reason}); "
-                       f"no other provider is tried")
+        log("INFO" if quiet else "WARNING", f"Restricted session deferred to the next night ({reason}); "
+                                            f"no other provider is tried")
 
-    def _analyze_restricted(self, prompt: str,
-                            project_id: Optional[str] = None) -> Optional[dict]:
+    def _analyze_restricted(self, prompt: str, project_id: Optional[str], account: AccountChoice) -> Optional[dict]:
         """Deep analysis of restricted content: Claude only, capped, deferred instead of lost.
 
         ``project_id`` is the project of the session being analysed, forwarded to the
@@ -712,11 +761,14 @@ Respond with valid JSON:
         Never deepseek, glm, kimi or ollama. Over the cap, or with Claude unavailable before a call
         (quota, auth, timeout, missing CLI), the session is deferred: not analysed, not an
         attempt, not a failure. A call that ran and returned empty output is an attempt and a
-        failure, and the session keeps its deferral marker so it is retried. Once Claude has failed this run the remaining restricted sessions are
-        deferred without another call.
+        failure, and the session keeps its deferral marker so it is retried. Once a login has failed this run the remaining
+        sessions of that login are deferred without another call.
         """
         cap = restricted_claude_cap()
-        if self._restricted_claude_down:
+        if account.refusal:
+            self._defer_for_account(account)
+            return None
+        if account.config_dir in self._restricted_down:
             self._defer_restricted("claude unavailable this run")
             return None
         if self.restricted_claude_calls >= cap:
@@ -725,9 +777,9 @@ Respond with valid JSON:
 
         self.restricted_claude_calls += 1
         try:
-            outcome = self._call_claude(prompt, project_id)
+            outcome = self._call_claude(prompt, project_id, account.config_dir)
         except Exception as exc:
-            self._restricted_claude_down = True
+            self._restricted_down.add(account.config_dir)
             self._defer_restricted(f"claude raised {type(exc).__name__}")
             return None
 
@@ -747,7 +799,7 @@ Respond with valid JSON:
             log("ERROR", "Deep analysis failed: empty")
             self._defer_restricted("claude returned empty output", "claude_empty")
             return None
-        self._restricted_claude_down = True
+        self._restricted_down.add(account.config_dir)
         self._defer_restricted(f"claude {outcome.status}"
                                + (f" ({outcome.cause})" if outcome.cause else ""))
         return None
@@ -841,13 +893,14 @@ Respond with valid JSON:
         return cls._SYSTEM_REMINDER.sub("", content)
 
     def _transcript_is_restricted(self, jsonl_path: Path,
-                                  boundary: content_class.Boundary) -> bool:
+                                  boundary: content_class.Boundary,
+                                  seen: Optional[Callable[[str], None]] = None) -> bool:
         """True when the transcript names a restricted path or holds the canary.
 
         Signal: the full text of every user prompt (minus ``isMeta`` records and
         ``<system-reminder>`` blocks) and the JSON input of every assistant ``tool_use``.
         ``tool_result`` items, attachments and assistant text are not classified. Scans line
-        by line and stops at the first hit. A line that is not JSON is skipped; a transcript
+        by line and stops at the first hit (``seen`` takes every text instead). A line that is not JSON is skipped; a transcript
         that cannot be read fails closed.
         """
         try:
@@ -871,7 +924,9 @@ Respond with valid JSON:
                 else:
                     continue
                 for text in texts:
-                    if content_class.classify_text(text, boundary) is not None:
+                    if seen is not None:
+                        seen(text)
+                    elif content_class.classify_text(text, boundary) is not None:
                         return True
         except (OSError, ValueError):
             log("WARNING", "Transcript unreadable at routing time; session treated as restricted")
@@ -923,11 +978,13 @@ Respond with valid JSON:
         return "\n".join(lines)
 
     @staticmethod
-    def _try_claude_max(prompt: str, project_id: Optional[str] = None) -> LLMOutcome:
+    def _try_claude_max(prompt: str, project_id: Optional[str] = None,
+                        config_dir: Optional[Path] = None) -> LLMOutcome:
         """Run the subscription lane under a fresh session id and book the call (K4b).
 
         The child gets no key, no other host and no cloud switch (``SUBSCRIPTION_SCRUB_KEYS``): it also
         analyses the sessions that may only go to Claude.
+        ``config_dir`` is the login of the client group; None takes ``CLAUDE_CONFIG_DIR`` out.
         ``project_id`` is the project of the session being analysed and lands on the
         ledger line (``None``: no session context, the booker's own resolution applies;
         ``SCOPE_GLOBAL``: the session names no project, the call is not booked).
@@ -938,6 +995,10 @@ Respond with valid JSON:
         claude_bin = resolve_claude_cli() or "claude"
         session_id = str(uuid.uuid4())
         started = datetime.now(timezone.utc)
+        env = scrub_env(os.environ, SUBSCRIPTION_SCRUB_KEYS)
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        if config_dir is not None:
+            env["CLAUDE_CONFIG_DIR"] = str(config_dir)
         try:
             result = subprocess.run(
                 [claude_bin, "-p", "--output-format", "json", *DEEP_ANALYSIS_PRINT_FLAGS,
@@ -947,7 +1008,7 @@ Respond with valid JSON:
                 capture_output=True,
                 text=True,
                 timeout=90,
-                env=scrub_env(os.environ, SUBSCRIPTION_SCRUB_KEYS),
+                env=env,
             )
         except FileNotFoundError:
             # The binary is absent from PATH — a launchd job inherits no shell
@@ -970,7 +1031,7 @@ Respond with valid JSON:
         _book_analysis_call(
             provider="claude", model=_reported_model(payload, CLAUDE_MAX_MODEL),
             session_id=session_id, started=started, project_id=project_id,
-            spawn_refused=spawn_refused,
+            spawn_refused=spawn_refused, config_dir=config_dir,
         )
         return outcome
 

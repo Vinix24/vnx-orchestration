@@ -118,6 +118,8 @@ With enforcement on, `mismatch` is HOLD and `evidence_refused` is `SKIPPED_UNVER
 
 The last four never count as good, and the report shows each of them apart. `qualified` in `permission_posture_report.lane_rows` means today that a record matches the matrix. That is no proof of a prohibition, so AO-5 reports its outcome in a field of its own, `proof`.
 
+**The account per group.** The nightly analysis runs the work of a client group on the Claude login that the operator names for it in `session_accounts` of the boundary file. The rows of a session are those of every client path its text names and, for a client session, that of its folder. A path or client folder without a row, rows with different config dirs, an unreadable transcript or a row whose config dir is missing defers the session; groups on one login share it. A deferred session never falls back to the default login, a second account or another provider.
+
 ## What this does not do
 
 - It does not switch on the enforcement of builder permissions. That stays the operator's decision (ADR-057 § 7). Until then a lane does not refuse a forbidden write path; AO-4 settles which boundary holds, AO-5 measures whether a lane enforces it.
