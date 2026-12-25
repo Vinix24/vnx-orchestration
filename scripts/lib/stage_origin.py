@@ -79,7 +79,7 @@ def resolve_round_base(base_ref: Optional[str], work_ref: Optional[str], pr_id: 
     if given and head and _normalize_work_ref(given) != head:
         print(f"[stage] WARN base_ref {given} is not origin/{head}, the head branch of this round: "
               "the worker starts without the changes of the PR", file=sys.stderr)
-    elif head and not (work_ref or "").strip():
+    elif head and head != "main" and not (work_ref or "").strip():  # a PR from a main (a fork) never makes a push onto main
         print(f"[stage] work_ref {head}: this round is delivered on the branch of PR {pr_id.strip()}", file=sys.stderr)
         work_ref = head
     return given or (f"origin/{head}" if head else "origin/main"), work_ref

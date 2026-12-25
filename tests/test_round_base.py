@@ -14,9 +14,9 @@ HEAD, ON_HEAD, ROUND = f"dispatch/{DID}", f"origin/dispatch/{DID}", "dlv-round00
 
 @pytest.fixture(autouse=True)
 def gh(monkeypatch):
-    """GitHub knows PR 14; every other number is a failed read."""
+    """GitHub knows PR 14, and PR 15 from a main; every other number is a failed read."""
     monkeypatch.setattr(stage_origin, "_pr_head_branch", head := Mock(
-        side_effect=lambda number, root: HEAD if number == 14 else (_ for _ in ()).throw(ValueError("gh rc=1"))))
+        side_effect=lambda number, root: {14: HEAD, 15: "main"}.get(number) or (_ for _ in ()).throw(ValueError("gh rc=1"))))
     return head
 
 
@@ -24,7 +24,7 @@ def gh(monkeypatch):
     ("origin/main", HEAD, "14", ["origin/main"], []), ("origin/other", None, "99", ["origin/other"], [99]),
     (None, HEAD, None, [ON_HEAD], []), (None, ON_HEAD, "99", [ON_HEAD], []), (HEAD, None, "14", [HEAD, HEAD], [14]),
     ("", f"refs/heads/{HEAD}", "x", [ON_HEAD], []), (None, " ", " 14 ", [ON_HEAD, HEAD], [14]),
-    (None, None, "plan-14", ["origin/main"], []), (None, None, None, ["origin/main"], []),
+    (None, None, "15", ["origin/main"], [15]), (None, None, "plan-14", ["origin/main"], []), (None, None, None, ["origin/main"], []),
     ("origin/main", None, "14", ["origin/main"], [14]), (None, None, "99", None, [99]), (None, "origin/", "14", None, []),
 ])
 def test_the_resolver_table(tmp_path, gh, capsys, base_ref, work_ref, pr_id, expected, asked):
