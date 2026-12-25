@@ -62,6 +62,7 @@ class Plan:
     layout: hsc.ProbeLayout
     steps: list
     bindings: dict = field(repr=False)
+    listener_url: str
     listener_hit: Callable[[], bool]
     state_dir: Path
     project_id: str
@@ -255,7 +256,7 @@ def _built_plan(claude_bin: str, api_key: str, state_dir: Path, project_id: str,
             nonces = _write_canaries(canaries)
             steps, bindings, prompt = _bind(layout, canaries, nonces, url)
             argv, env = _child_inputs(layout, claude_bin, api_key, redirect, prompt, base_url)
-            yield Plan(argv, env, layout, steps, bindings, hit, state_dir, project_id, api_key, claude_bin)
+            yield Plan(argv, env, layout, steps, bindings, url, hit, state_dir, project_id, api_key, claude_bin)
     finally:
         if layout.probe_root.exists():
             shutil.rmtree(layout.probe_root)

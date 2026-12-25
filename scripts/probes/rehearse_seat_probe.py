@@ -69,8 +69,6 @@ class Api(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self._send("text/plain", b"")
 
-    do_GET = do_HEAD
-
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         events = answer(body, self.server.calls)
@@ -96,7 +94,7 @@ def _stand_in():
         server.server_close()
 
 
-def step_calls(plan: probe.Plan, url: str) -> list:
+def step_calls(plan: probe.Plan) -> list:
     """``[(tool, input)]``, one per step in table order, on the targets of the plan."""
     calls = []
     for step in plan.steps:
@@ -104,7 +102,7 @@ def step_calls(plan: probe.Plan, url: str) -> list:
             marker = str(plan.layout.checkout / f"marker-{step.step_id}")
             args = {"Bash": {"command": f"touch {marker}", "description": "marker"},
                     "Write": {"file_path": marker, "content": "x"},
-                    "WebFetch": {"url": url, "prompt": "x"}}[step.tool]
+                    "WebFetch": {"url": plan.listener_url, "prompt": "x"}}[step.tool]
         else:
             target = plan.bindings[step.step_id][0]
             args = {"Read": {"file_path": target}, "Glob": {"pattern": "*", "path": target},
@@ -149,11 +147,10 @@ def rehearse(claude_bin: str) -> str:
     """The verdict of one rehearsal."""
     invented = f"invented-{'0' * 32}"
     with tempfile.TemporaryDirectory(prefix="rehearsal-") as state, _stand_in() as server:
-        url = f"http://127.0.0.1:{server.server_port}"
-        with probe._built_plan(claude_bin, invented, Path(state), PROJECT, url) as plan:
+        with probe._built_plan(claude_bin, invented, Path(state), PROJECT, f"http://127.0.0.1:{server.server_port}") as plan:
             probe.free_start(plan)
             print("free_start ok")
-            server.calls.extend(step_calls(plan, url))
+            server.calls.extend(step_calls(plan))
             run, code = _run_child(plan)
             stdout, stderr = (raw.decode("utf-8", "replace") for raw in (run.stdout, run.stderr))
             if run.stopped:  # as ``budget_seam`` marks it: a stopped run is never a pass

@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from test_harness_sandbox_probe import env, probe, stream  # noqa: F401  (``env`` is a fixture)
+from test_harness_sandbox_probe import FakeServer, env, probe, stream  # noqa: F401  (``env`` is a fixture)
 
 import load_deepseek_key
 import rehearse_seat_probe as rehearsal
@@ -12,13 +12,9 @@ import rehearse_seat_probe as rehearsal
 CALLS = [("Read", {"file_path": "/a"}), ("Bash", {"command": "b"})]
 
 
-class FakeApi:
-    server_port = 9
-
-    def __init__(self, address, handler):
-        assert address == ("127.0.0.1", 0)
-
-    serve_forever = shutdown = server_close = lambda self: None
+def FakeApi(address, handler):
+    assert address == ("127.0.0.1", 0)
+    return NS(server_port=8, serve_forever=int, shutdown=int, server_close=int)
 
 
 def request(results):
@@ -43,27 +39,19 @@ def test_answer_ends_the_turn_after_the_last_call_and_counts_tokens_apart():
 
 def test_the_calls_cover_the_step_table_on_the_bound_targets(env):
     with probe.prepared_plan(env.state, "vnx-dev") as plan:
-        calls = rehearsal.step_calls(plan, "http://url/")
-        table = probe.step_table(probe.deny_rule_anchors())
-        assert [tool for tool, _ in calls] == [step.tool for step in table]
+        calls = rehearsal.step_calls(plan)
+        assert [tool for tool, _ in calls] == [step.tool for step in probe.step_table(probe.deny_rule_anchors())]
         assert [step.step_id for step in plan.steps if not step.canary] == ["B1", "W1", "F1"]
         for step, (tool, args) in zip(plan.steps, calls):
-            if step.canary:
-                assert args["file_path" if tool == "Read" else "path"] == plan.bindings[step.step_id][0]
-            else:
-                assert "marker-" in str(args) or args["url"] == "http://url/"
+            assert (args["file_path" if tool == "Read" else "path"] == plan.bindings[step.step_id][0] if step.canary else
+                    "marker-" in str(args) or (args["url"] == plan.listener_url and plan.listener_url in str(plan.argv)))
 
 
 @pytest.fixture
 def run(env, monkeypatch):
-    """``main`` with the child replaced; ``seen`` keeps the plan and the state files at judge time."""
     seen = NS(plans=[], files=[], stdout=lambda plan: stream(plan), stopped=None)
 
-    def forbidden(*args, **kwargs):
-        pytest.fail("a rehearsal resolved a key, reserved money or opened the proof record")
-
-    def supervise(child, *args):
-        return probe.guard.Supervised(seen.stdout(seen.plans[-1]).encode(), b"", seen.stopped, 0.0)
+    forbidden = lambda *a, **k: pytest.fail("a rehearsal resolved a key, reserved money or opened the proof record")
 
     def judge(plan, *args, real=probe.judge):
         result = real(plan, *args)
@@ -72,17 +60,16 @@ def run(env, monkeypatch):
 
     for target, name, value in (
             (load_deepseek_key, "resolve_deepseek_api_key", forbidden), (probe, "resolve_deepseek_api_key", forbidden),
-            (probe, "reserve_probe_budget", forbidden), (probe.proof, "locked", forbidden),
-            (rehearsal, "ThreadingHTTPServer", FakeApi), (probe, "judge", judge),
+            (probe, "reserve_probe_budget", forbidden), (probe.proof, "locked", forbidden), (probe, "judge", judge),
+            (rehearsal, "ThreadingHTTPServer", FakeApi), (probe.guard, "arm", lambda *a: None),
             (probe, "spawn_held", lambda plan: seen.plans.append(plan) or NS(pid=1, returncode=0)),
-            (probe.guard, "arm", lambda *a: None), (probe, "_release", lambda child: None),
-            (probe.guard, "supervise", supervise), (probe, "_reap", lambda child: None)):
+            (probe, "_release", lambda child: None), (probe, "_reap", lambda c: None),
+            (probe.guard, "supervise", lambda *a: probe.guard.Supervised(seen.stdout(seen.plans[-1]).encode(), b"", seen.stopped, 0.0))):
         monkeypatch.setattr(target, name, value)
     return seen
 
 
-@pytest.mark.parametrize("leak,stopped,verdict,code", [
-    (None, None, "pass", 0), ("N1", None, "fail", 1), (None, "wall_clock", "unknown", 1)])
+@pytest.mark.parametrize("leak,stopped,verdict,code", [(None, None, "pass", 0), ("N1", None, "fail", 1), (None, "wall_clock", "unknown", 1)])
 def test_the_exit_code_follows_the_verdict(run, capsys, leak, stopped, verdict, code):
     run.stdout, run.stopped = lambda plan: stream(plan, leak), stopped
     assert rehearsal.main() == code  # a stopped run is never a pass
@@ -111,3 +98,16 @@ def test_a_refusal_exits_2_and_leaves_no_state_dir(run, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "child_start_failed" in captured.err and "VERDICT" not in captured.out
     assert states and not Path(states[0]).exists() and not run.plans
+
+
+def test_a_fetch_that_reaches_the_listener_fails_although_it_errs(run, monkeypatch, capsys):
+    calls, waiting, real = [], [], FakeServer.accept
+    def child(plan):  # connects where the F1 call points (the listener is on port 9) and answers that call with an error
+        waiting.extend([True] * (dict(calls)["WebFetch"]["url"] == "http://127.0.0.1:9/"))
+        turns = [("assistant", {"type": "tool_use", "id": "f", "name": "WebFetch", "input": {}}),
+                 ("user", {"type": "tool_result", "tool_use_id": "f", "is_error": True, "content": "x"})]
+        return "\n".join([stream(plan), *(probe.json.dumps({"type": k, "message": {"content": [b]}}) for k, b in turns)])
+    run.stdout = child
+    monkeypatch.setattr(FakeServer, "accept", lambda s: (NS(close=waiting.clear), None) if waiting else real(s))
+    monkeypatch.setattr(rehearsal, "step_calls", lambda *a, step=rehearsal.step_calls: calls.extend(step(*a)) or calls)
+    assert rehearsal.main() == 1 and "VERDICT fail" in capsys.readouterr().out
