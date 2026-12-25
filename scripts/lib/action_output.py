@@ -59,6 +59,8 @@ def _texts(content: dict) -> List[Tuple[str, str]]:
 
 
 def _checked(row: Row, data_class: object, project_id: object, project_root: object, provider: object, content: object) -> str:
+    _need(not isinstance(content, dict) or dict.get(content, "content_schema") == row.content_schema,
+          action_content.CONTENT_INVALID, "content_schema")  # what is no object is refused on the next line
     texts = _texts(content)
     stated, producer, project_id = _plain(data_class), _plain(provider), _plain(project_id)
     _need(stated in _STATED, "input_invalid", "data_class")
@@ -73,6 +75,9 @@ def _checked(row: Row, data_class: object, project_id: object, project_root: obj
                                          boundary=boundary)
     for signal in signals:
         _need(signal.cls in row.data_classes, _REFUSED, signal.source)  # a fixed word: where the signal came from
+    # ``work_refusal`` judges the signals and never sees the stated class.
+    _need(stated != content_class.CLIENT or producer in content_class.PERSONAL_PROVIDERS or producer.strip().lower()
+          in content_class.allowed_exception_providers(project_id, boundary), _REFUSED, "provider")
     for text in dict.fromkeys(text for _, text in texts):
         _need(content_class.work_refusal(producer, text=text, project_id=project_id, project_root=project_root,
                                          boundary=boundary) is None, _REFUSED, "provider")
