@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import io
 import json
 import logging
 import os
@@ -678,15 +679,15 @@ def v3_in_flight(state_dir: str | Path, project_id: Optional[str] = None
 
 def attempt_lines(state_dir: str | Path, dispatch_ids: AbstractSet[str]
                   ) -> Tuple[Dict[LifecycleKey, Dict[str, Any]], Dict[LifecycleKey, Dict[str, Any]], List[bytes]]:
-    """``(v3 starts, ends, broken raw lines)`` of these dispatches by exact key, in one streamed pass.
+    """``(v3 starts, ends, broken raw lines)`` of these dispatches by exact key, archives and live file.
 
-    No ledger is no lines, one that cannot be read raises; the caller judges a broken line.
+    No ledger is no lines; a live file or an archive that cannot be read raises; the caller judges a broken line.
     """
     starts, ends, broken = {}, {}, []
     ledger = Path(state_dir) / LEDGER_FILENAME
     try:
-        with ledger.open("rb") as handle:
-            for _number, raw, line, error, torn in scan_ndjson_stream(handle):
+        for segment in ledger_segments(ledger):  # one segment in memory at a time; only the live one may be torn
+            for _number, raw, line, error, torn in scan_ndjson_stream(io.BytesIO(segment.read())):
                 if error is not None:
                     if not torn and not raw.endswith(TORN_TAIL_CLOSED):
                         broken.append(raw)
@@ -694,8 +695,6 @@ def attempt_lines(state_dir: str | Path, dispatch_ids: AbstractSet[str]
                 key = lifecycle_key(line) if isinstance(line, dict) else None
                 if key is not None and key[1] in dispatch_ids and (is_v3_start(line) or is_lifecycle_end(line)):
                     (starts if is_v3_start(line) else ends).setdefault(key, line)
-    except FileNotFoundError:
-        return {}, {}, []
     except OSError as exc:
         raise AppendReceiptError("ledger_unreadable", EXIT_IO_ERROR, f"cannot read {ledger}: {exc}") from exc
     return starts, ends, broken

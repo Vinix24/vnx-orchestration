@@ -1,4 +1,5 @@
 """BS-3 part 2 (ADR-112): ``vnx dispatch cancel``, and what the sweep and recover do with a cancel."""
+import gzip
 import hashlib
 import json
 import os
@@ -11,10 +12,12 @@ from pathlib import Path
 import pytest
 import test_dispatch_cancel as part1  # puts scripts/lib on the path
 import test_k6_sweep as k6
+import test_ledger_epoch_rotation as rotation
 from test_dispatch_cancel import _short_interval  # noqa: F401
 from test_k6_sweep import _hermetic_append, data_dir, state_dir  # noqa: F401
 import dispatch_cancel as dc
 import dispatch_cancel_cli as cli
+import compact_state as cs
 import dispatch_lifecycle as lifecycle
 import dispatch_outcome_classifier as classifier
 import dispatch_start
@@ -253,3 +256,43 @@ def test_recover_moves_no_failed_delivery_row_on_evidence_it_cannot_read(state_d
 def test_the_cancel_prefix_wins_over_every_keyword_of_the_classifier():
     assert classifier._map_captured_reason(f"{dc.CANCELLED_PREFIX} by t0: {WHY}, phantom") == "cancelled"
     assert classifier._map_captured_reason(f"timeout after {dc.CANCELLED_PREFIX}") == "deadline-kill" and "failed⟨cancelled⟩" in classifier.CLOSED_OUTCOMES
+
+
+def _rotate(state, monkeypatch, **end):
+    """A finished attempt whose start and end the real rotation moved to the epoch 1 archive."""
+    monkeypatch.setattr(cs, "_refuse_a_git_anchor", lambda live_file: None)
+    monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", rotation.CAP)
+    ledger = k6._ledger(state)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    rotation.nhc.append_epoch_marker(ledger, 1)
+    _start(state), _end(state, **end)
+    rotation._due(ledger)
+    assert cs.compact_receipts(state) == 0 and DID.encode() not in ledger.read_bytes()
+    return rotation._archive(ledger)
+
+
+@pytest.mark.parametrize("both_places", [False, True])  # True: a rotation that stopped halfway
+def test_a_cancelled_attempt_in_an_archive_stays_cancelled(state_dir, monkeypatch, capsys, both_places):
+    k6._insert_row(state_dir, state="failed_delivery", attempt_count=1)
+    archive = _rotate(state_dir, monkeypatch, **CANCELLED)
+    if both_places:
+        ledger = k6._ledger(state_dir)
+        ledger.write_bytes(gzip.decompress(archive.read_bytes()) + ledger.read_bytes())
+    recovered, _, review, errors = _recover(state_dir)
+    assert (recovered, review, errors, k6._row(state_dir)["state"]) == (set(), [DID], [], "failed_delivery")
+    (action,) = rr.RuntimeReconciler(state_dir, rr.ReconcilerConfig(auto_recover_dispatches=True)).run(dry_run=True).needs_review
+    assert "Cancelled on request" in action.reason
+    assert cli.main([DID, "--reason", WHY, "--attempt", "1"]) == 3
+    assert "already_finished: attempt 1 already ended as failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("how", ["missing", "unreadable", "empty"])
+def test_a_damaged_archive_is_never_read_as_not_cancelled(state_dir, monkeypatch, capsys, how):
+    k6._insert_row(state_dir, state="failed_delivery", attempt_count=1)
+    rotation._damage(_rotate(state_dir, monkeypatch, **CANCELLED), how)
+    if how == "missing":  # only a later epoch tells the reader that epoch 1 has to exist
+        assert not rotation._archive(k6._ledger(state_dir)).exists()
+    assert cli.main([DID, "--reason", WHY, "--attempt", "1"]) == 4
+    assert "cannot_tell: " in capsys.readouterr().out and not list(state_dir.rglob("*.cancel"))
+    recovered, _, review, errors = _recover(state_dir)
+    assert (recovered, review, len(errors), k6._row(state_dir)["state"]) == (set(), [], 1, "failed_delivery")
