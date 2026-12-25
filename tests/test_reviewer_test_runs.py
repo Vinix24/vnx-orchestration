@@ -40,9 +40,21 @@ def _depth(*runs, **kw):
     ([(CONFTEST, 4), ("2 passed in 1s\n", 0)], "1 run without a result (exit 4), then 2 passed"),
     ([("no tests ran in 0.01s\n", 5)], "NONE PASSED, no tests ran"),
     ([], "none run"),
+    ([(".\n1 passed in 1s\n", 2)], "1 passed (exit 2)"),
 ])
 def test_sentence(runs, expected):
     assert gate_depth.reviewer_tests(_depth(*runs))[0] == f"reviewer tests: {expected}"
+
+
+@pytest.mark.parametrize("code, attention", [(2, True), (None, False), (0, False)])
+def test_a_cut_off_run_needs_attention(code, attention):
+    assert gate_depth.reviewer_tests(_depth(("1 passed in 1s\n", code)))[1] is attention
+
+
+@pytest.mark.parametrize("code", [None, "0", False])
+def test_an_exit_code_that_is_no_zero_is_red(code):
+    run = {"summary": True, "passed": 1, "failed": 0, "errors": 0, "skipped": 0, "not_passed": [], "exit_code": code}
+    assert gate_depth.reviewer_tests(gate_depth.from_dict({"test_runs": [run]}))[1] is True
 
 
 @pytest.mark.parametrize("command", ["cat pytest.log", "/bin/zsh -lc 'rg \"x|pytest\" tests'", "pytest --version"])

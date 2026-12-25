@@ -48,6 +48,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 import cost_ledger  # noqa: E402
+import gate_outcome  # noqa: E402
 import gate_runner  # noqa: E402
 import harness_run_cost  # noqa: E402
 import kimi_gate  # noqa: E402
@@ -459,3 +460,30 @@ def test_a_permission_error_reading_the_ledger_does_not_change_the_codex_gate_ve
         if r.levelno == logging.WARNING and r.name == "harness_run_cost"
     ]
     assert "PermissionError" in warning.getMessage()
+
+
+# ---------------------------------------------------------------------------
+# OI-3546: a started run is never booked as a measured zero
+# ---------------------------------------------------------------------------
+
+_REFUSAL = "delivery_refused: the door refused the spawn"
+
+
+def _receipt(tokens: int) -> dict:
+    return {"dispatch_id": "run-1", "provider": "deepseek-harness",
+            "token_usage": {"input": tokens, "output": tokens}}
+
+
+@pytest.mark.parametrize("record,receipts", [
+    ({"reason": "harness_lane_dispatch_error", "reason_detail": _REFUSAL}, [_receipt(1), _receipt(2)]),
+    ({"reason": "harness_lane_dispatch_error", "failure_reason": _REFUSAL}, []),
+    ({"reason": "stalled", "reason_detail": _REFUSAL}, []),
+], ids=["conflicting-receipts", "takeover-annotation", "stalled"])
+def test_a_started_run_is_not_booked_as_a_refusal(store, record, receipts):
+    (store.state / "t0_receipts.ndjson").write_text(
+        "".join(json.dumps(r) + "\n" for r in receipts), encoding="utf-8")
+
+    fields = gate_outcome._attempt_usage(
+        {"dispatch_id": "run-1", **record}, state_dir=store.state, provider="deepseek-harness")
+
+    assert not fields.get("token_usage") and "outcome" not in fields
