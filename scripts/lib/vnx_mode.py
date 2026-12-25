@@ -74,9 +74,9 @@ TIER_STARTER_OPERATOR: FrozenSet[str] = frozenset({
     "pre-push-check",
     # `vnx config` (PR-10a): list/get/explain/get --raw only read, so safe in both modes.
     "config",
-    # `vnx msg` (ADR-115) is machine-wide: a service runs it outside any project, so the mode of the
+    # `vnx msg` (ADR-115) and `vnx agents` are machine-wide: both run outside any project too, so the mode of the
     # project it happens to stand in may not change its outcome.
-    "msg",
+    "msg", "agents",
 })
 
 TIER_OPERATOR_ONLY: FrozenSet[str] = frozenset({

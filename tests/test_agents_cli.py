@@ -44,7 +44,6 @@ def put(path, text):
 
 def turn(home, question="a question", answer="an answer", agent="desk/t0", session="s-1", folder=None, ago=60,
          origin="typed", state=None, project=None, harness="claude_code"):
-    """One more turn: its lines in the session file and its pointers in the ledger."""
     file = home / "sessions" / f"{session}.jsonl"
     if not file.exists():
         put(file, json.dumps({"type": "system", "cwd": str(folder or home / "work")}) + "\n")
@@ -107,8 +106,7 @@ def test_json_fields_and_names(home, capsys, monkeypatch):
     put(home / ".vnx" / "agent_names.json", names_file(["aa/t0"], bb="lantern"))
     data = overview(capsys, monkeypatch)
     assert sorted(a["name"] for a in data["agents"]) == ["aa/t0", "lantern", "role_unknown", "unnamed", "unnamed"]
-    assert set(data["agents"][0]) == {
-        "name", "state", "asked_at", "answered_at", "unread", "last_read", "not_read",
+    assert set(data["agents"][0]) == {"name", "state", "asked_at", "answered_at", "unread", "last_read", "not_read",
         "live_dispatches", "live_work_not_read", "open_points", "inbox_not_read"}
     assert data["schema"] == "agents_overview/1"
 
@@ -300,7 +298,8 @@ def test_refusals_and_a_damaged_ledger(home, capsys, monkeypatch):
 def test_both_entries_in_a_real_process(home, command):
     turn(home)
     put(home / ".vnx-data" / "_agent_turns" / at.LEDGER, (home / "turns" / at.LEDGER).read_text())
-    env = {**os.environ, "HOME": str(home), "PYTHONPATH": str(REPO)}
+    data = put(home / "data" / "mode.json", {"mode": "starter"}).parent  # bin/vnx refuses by the mode in this file
+    env = dict(os.environ, HOME=str(home), PYTHONPATH=str(REPO), VNX_DATA_DIR=str(data), VNX_DATA_DIR_EXPLICIT="1")
     done = subprocess.run([*command, "agents", "--json"], capture_output=True, text=True, env=env, cwd=REPO)
     assert done.returncode == 0, done.stderr
     assert [a["name"] for a in json.loads(done.stdout)["agents"]] == ["unnamed"]

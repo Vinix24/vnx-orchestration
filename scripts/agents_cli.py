@@ -121,8 +121,7 @@ def _texts(wanted: list, adapters: dict) -> dict:
             found[(harness, ref)] = (None, "not shown")
     for file, refs in files.items():
         last, lines = max(ref.line for _harness, ref in refs), {}
-        numbers = {ref.line for _harness, ref in refs}
-        why = "changed"
+        numbers, why = {ref.line for _harness, ref in refs}, "changed"
         try:
             for position, raw in at.read_lines(Path(file), None):
                 if position.line in numbers:
@@ -134,14 +133,12 @@ def _texts(wanted: list, adapters: dict) -> dict:
         for harness, ref in refs:
             digest, raw = lines.get(ref.line, (None, b""))
             text = adapters[harness].line_text(raw) if digest == ref.sha256 else None
-            missing = "not shown" if digest == ref.sha256 else why
-            found[(harness, ref)] = (text, None if text is not None else missing)
+            found[(harness, ref)] = (text, None if text is not None else "not shown" if digest == ref.sha256 else why)
     return found
 
 
 def _printed(entry: tuple, cut: int = None) -> str:
-    text, why = entry
-    return _screen(text, cut) if why is None else f"    | {why}"
+    return _screen(entry[0], cut) if entry[1] is None else f"    | {entry[1]}"
 
 
 def _live_work(project: str, now: datetime) -> tuple:
@@ -178,8 +175,7 @@ def _open_points(project: str) -> tuple:
 
 
 def _entry(fold: at.Fold, agent: str, unread: list, now: datetime) -> dict:
-    turns = _shown(fold, agent)
-    newest = turns[-1] if turns else None
+    newest = (_shown(fold, agent) or [None])[-1]
     project = next((t.project_id for t in reversed(list(fold.turns.values()))
                     if _name(t) == agent and t.project_id), None)
     live, live_why = _live_work(project, now) if project else (None, None)
@@ -344,8 +340,7 @@ def _run(argv: list) -> None:
         if args.cmd == "seen":
             return _seen(directory, fold, args.agent, now)
     except (NdjsonCorruptionError, OSError) as exc:
-        where = f"{type(exc).__name__} {getattr(exc, 'line_number', '')}"
-        raise Stop(5, f"the ledger is unreadable: {where}") from None
+        raise Stop(5, f"the ledger is unreadable: {type(exc).__name__} {getattr(exc, 'line_number', '')}") from None
     overview = _overview(fold, now)
     return _as_json(overview) if args.json else _print_overview(fold, overview)
 
