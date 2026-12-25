@@ -128,9 +128,13 @@ mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
         TIMEOUT_BIN="gtimeout"
     fi
 
-    # Low priority for the reconcile calls, the same setting as the state rebuild.
-    NICE_N="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import state_rebuild_trigger as t
-print(t.setting("VNX_STATE_REBUILD_NICE") or 0)' "$ROOT/scripts/lib" 2>/dev/null)"
+    # Low priority for the reconcile calls (the same setting as the state rebuild)
+    # and the least time between two good runs. No answer means 0 for both.
+    SETTINGS="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import state_rebuild_trigger as t
+print(t.setting("VNX_STATE_REBUILD_NICE") or 0, t.setting("VNX_SESSION_RECONCILE_INTERVAL_S") or 0)' "$ROOT/scripts/lib" 2>/dev/null)"
+    NICE_N="${SETTINGS%% *}"
+    INTERVAL_S="${SETTINGS##* }"
+    [[ "$INTERVAL_S" =~ ^[0-9]{1,12}$ ]] || INTERVAL_S=0
     # ── Session lifetime binding (OI-873/OI-877, second defense line) ────────
     # Record this worker's own pid in a per-session marker so the SessionEnd
     # hook can kill EXACTLY this worker's process tree when the session that
@@ -200,6 +204,23 @@ except Exception:
         MODE="apply"
     fi
 
+    # A session starts every 20 to 60 minutes and one reconcile takes minutes of a
+    # full core (OI-3447): skip when the last good apply is younger than the interval.
+    # Only a whole number that is not in the future counts; anything else runs.
+    LAST_OK_FILE="$LOCK_FILE.last_ok"
+    if [ "$MODE" = "apply" ]; then
+        LAST_OK="$(cat "$LAST_OK_FILE" 2>/dev/null)" || LAST_OK=""
+        NOW="$(date +%s)"
+        if [[ "$LAST_OK" =~ ^[0-9]{1,12}$ && "$NOW" =~ ^[0-9]+$ ]]; then
+            AGE=$((NOW - 10#$LAST_OK))
+            if [ "$AGE" -ge 0 ] && [ "$AGE" -lt "$((10#$INTERVAL_S))" ]; then
+                echo "[$STAMP] session-reconcile: skipped, last good run ${AGE}s ago" >>"$LOG" 2>&1
+                vnx_flock_release
+                exit 0
+            fi
+        fi
+    fi
+
     # Streak is still computed + logged for observability (no longer gates the flip).
     # PR #1247 fix-forward finding (codex gate, reproduced against this exact
     # helper: streak_met=no captured_PIPESTATUS0=0 expected_deadline=124): bash
@@ -255,6 +276,13 @@ sys.exit(0 if d.get("flip_criterion_met") else 1)' 2>/dev/null
         echo "[$STAMP] session-reconcile: reconcile KILLED at ${DEADLINE_SECS}s deadline (mode=$MODE) — was still running, not a normal failure" >>"$LOG" 2>&1
     elif [ "$RECONCILE_RC" -ne 0 ]; then
         echo "[$STAMP] session-reconcile: reconcile FAILED (mode=$MODE) exit=$RECONCILE_RC" >>"$LOG" 2>&1
+    elif [ "$MODE" = "apply" ]; then
+        # Temporary name and rename: a reader never sees half a number.
+        LAST_OK_TMP="$LAST_OK_FILE.tmp.$SELF_PID"
+        if ! { date +%s >"$LAST_OK_TMP" && mv -f "$LAST_OK_TMP" "$LAST_OK_FILE"; } 2>>"$LOG"; then
+            rm -f "$LAST_OK_TMP"
+            echo "[$STAMP] session-reconcile: last good run not recorded, the next start runs again" >>"$LOG" 2>&1
+        fi
     fi
 
     vnx_flock_release
