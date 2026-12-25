@@ -280,3 +280,78 @@ def test_a_run_with_an_unknown_start_cannot_say_no_overlap(tmp_path, earlier, un
     runs = [lines("a")] if earlier else []
     mine = day_report(tmp_path, SINCE, SINCE, *runs, test_log=spec)["projects"]["vnx-dev"]
     assert (mine["overlapped"], mine["overlap_not_measured"]) == (0, unmeasured)
+
+
+DECEMBER = -5 * 86400  # 30 December 2026, seconds from T0
+
+
+def write_month(tmp_path, month, *runs, tail=""):
+    (tmp_path / f"runs-{month}.ndjson").write_text("\n".join(x for r in runs for x in r) + "\n" + tail)
+
+
+def run_main(capsys, log_dir, *args, today=date(2027, 1, 10)):
+    """(exit code, text output) of ``vnx slot report`` on one day."""
+    out = []
+    code = rep.main(["report", "--log-dir", str(log_dir), *args], out.append, today=today)
+    capsys.readouterr()
+    return code, "".join(out)
+
+
+def period(capsys, log_dir, *args, **kw):
+    code, text = run_main(capsys, log_dir, "--json", *args, **kw)
+    assert code == 0
+    got = json.loads(text)
+    return got["since"], got["until"], got["days_with_log"]
+
+
+def two_months(tmp_path, tail=""):
+    write_month(tmp_path, "2026-12", lines("t", DECEMBER - 86400, profile="trial"), lines("a", DECEMBER), tail=tail)
+    write_month(tmp_path, "2027-01", lines("b", 0, profile="test-round"))
+
+
+def test_without_since_the_period_starts_at_the_first_recorded_day(tmp_path, capsys):
+    two_months(tmp_path)
+    (tmp_path / "runs-2026-13.ndjson").write_text("not read")
+    (tmp_path / "runs-2020-01.ndjson.bak").write_text("not read")
+    assert period(capsys, tmp_path) == ("2026-12-30", "2027-01-10", 12)
+    assert "no runs recorded yet" not in run_main(capsys, tmp_path)[1]
+
+
+@pytest.mark.parametrize("profile", ["gate", "test-round"])
+def test_a_later_month_gives_the_start_when_the_oldest_holds_only_trials(tmp_path, capsys, profile):
+    write_month(tmp_path, "2026-12", lines("t", DECEMBER, profile="trial"))
+    write_month(tmp_path, "2027-01", lines("a", profile=profile))
+    assert period(capsys, tmp_path) == ("2027-01-04", "2027-01-10", 7)
+
+
+@pytest.mark.parametrize("trials", [True, False])
+def test_a_log_without_a_counted_run_gives_today(tmp_path, capsys, trials):
+    if trials:
+        write_month(tmp_path, "2026-12", lines("t", DECEMBER, profile="trial"))
+    assert period(capsys, tmp_path) == ("2027-01-10", "2027-01-10", 0)
+    assert run_main(capsys, tmp_path)[1].startswith("no runs recorded yet\n")
+    assert period(capsys, tmp_path, "--until", "2027-01-02") == ("2027-01-02", "2027-01-02", 0)
+
+
+def test_a_missing_log_folder_stays_an_error(tmp_path, capsys):
+    assert run_main(capsys, tmp_path / "absent") == (1, "")
+
+
+def test_a_torn_last_line_in_the_oldest_month(tmp_path, capsys):
+    two_months(tmp_path, tail='{"v":1,"ev')
+    got = json.loads(run_main(capsys, tmp_path, "--json")[1])
+    assert (got["since"], got["skipped_lines"]["runs"]) == ("2026-12-30", 1)
+
+
+@pytest.mark.parametrize("until, expected", [("2026-12-20", ("2026-12-20", "2026-12-20", 0)),
+                                             ("2027-01-02", ("2026-12-30", "2027-01-02", 4))])
+def test_until_alone(tmp_path, capsys, until, expected):
+    two_months(tmp_path)
+    assert period(capsys, tmp_path, "--until", until) == expected
+
+
+def test_since_given_is_used_as_it_is(tmp_path, capsys):
+    two_months(tmp_path)
+    assert period(capsys, tmp_path, "--since", "2027-01-01") == ("2027-01-01", "2027-01-10", 7)
+    assert period(capsys, tmp_path, "--since", "2027-02-01") == ("2027-02-01", "2027-02-01", 0)
+    assert run_main(capsys, tmp_path, "--since", "2027-01-05", "--until", "2027-01-04")[0] == 2

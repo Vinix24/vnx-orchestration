@@ -20,7 +20,7 @@ from slot.host_paths import default_paths
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "slot_client"))
 import vnx_heavy_run as client  # the contract of the log
 
-SINCE = date(2027, 1, 4)
+RUN_FILE = re.compile(r"runs-([1-9][0-9]{3})-(0[1-9]|1[0-2])\.ndjson")
 DAY_S = 86400  # how far a run reaches: the context around the window, and a run without start or end
 OUTCOMES = ("ok", "failed", "signal", "not_started")
 NUMBERS = ("waited_s", "duration_s", "cpu_s", "mem_peak_mb", "load1_max", "workers")
@@ -109,6 +109,31 @@ def read_runs(log_dir, since, until):
         run["source"] = "heavy"
         runs.append(run)
     return _in_window(runs, since, until), skipped
+
+
+def first_recorded_day(log_dir, today):
+    """Day of the earliest run up to today that is no trial run, or None when the log holds none."""
+    if not log_dir.is_dir():
+        raise OSError("log directory is missing: %s" % log_dir)
+    matches = filter(None, map(RUN_FILE.fullmatch, os.listdir(log_dir)))
+    months = [date(int(m.group(1)), int(m.group(2)), 1) for m in matches]
+    if not months:
+        return None
+    # a day of margin: an end line alone puts the start at its end minus the duration
+    runs, _ = read_runs(log_dir, min(months) - timedelta(seconds=DAY_S), today)
+    return min((_day(r["start"]) for r in runs if r["profile"] != "trial"), default=None)
+
+
+def _period(args, today):
+    """(since, until, whether the search for a first recorded day found none)."""
+    if args.since is not None:
+        until = args.until or max(today, args.since)
+        if until < args.since:
+            raise ValueError("--until is before --since")
+        return args.since, until, False
+    first = first_recorded_day(args.log_dir, today)
+    until = args.until or today
+    return min(first or today, until), until, first is None
 
 
 def _local_epoch(match, since, until):
@@ -369,7 +394,7 @@ def _parser():
     parser = argparse.ArgumentParser(prog="vnx slot")
     commands = parser.add_subparsers(dest="command", required=True)
     report = commands.add_parser("report")
-    report.add_argument("--since", type=date.fromisoformat, default=SINCE)
+    report.add_argument("--since", type=date.fromisoformat)
     report.add_argument("--until", type=date.fromisoformat)
     report.add_argument("--json", action="store_true")
     report.add_argument("--test-run-log")
@@ -380,7 +405,7 @@ def _parser():
     return parser
 
 
-def main(argv, out=print):
+def main(argv, out=print, today=None):
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:
@@ -391,12 +416,11 @@ def main(argv, out=print):
             _append(args.log_dir, "turns", {"v": 1, "at": at, "project": _project(args.project)})
             out("turn noted")
         else:
-            today = datetime.now(timezone.utc).date()
-            until = args.until or max(today, args.since)
-            if until < args.since:
-                raise ValueError("--until is before --since")
-            report = build_report(args.log_dir, args.since, until, today, args.test_run_log, args.evidence)
-            out(json.dumps(report, indent=2) if args.json else "\n".join(_lines(report)))
+            today = today or datetime.now(timezone.utc).date()
+            since, until, nothing = _period(args, today)
+            report = build_report(args.log_dir, since, until, today, args.test_run_log, args.evidence)
+            note = ["no runs recorded yet"] if nothing else []
+            out(json.dumps(report, indent=2) if args.json else "\n".join([*note, *_lines(report)]))
     except (OSError, ValueError) as exc:
         print("vnx slot %s: %s" % (args.command, exc), file=sys.stderr)
         return 1 if isinstance(exc, OSError) else 2
