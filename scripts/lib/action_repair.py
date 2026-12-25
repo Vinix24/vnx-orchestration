@@ -17,6 +17,7 @@ from action_classes import ActionRefused
 
 @dataclass(frozen=True)
 class Repair:
+    before: al.Fold  # the picture that the line answers, with the damage
     fold: al.Fold  # the picture after the line
     unknown: Tuple[str, ...]  # the proposals that became unknown
 
@@ -48,25 +49,25 @@ def _time(picture: al.Fold, basis: str, now: datetime) -> str:
 def _made(data: bytes, schema: str, project_id: str, basis: str, now: datetime) -> Tuple[bytes, Repair]:
     """The bytes to append, a closing of a half last line included, and the answer after them."""
     closing = b"#\n" if data and not data.endswith(b"\n") else b""
-    before = al.fold(data + closing, project_id)
+    before = al.fold(data + closing, project_id, schema=schema)
     stamp, unknown = _time(before, basis, now), _ids(before, basis)
     new = closing + w._tried("internal_error", al.encode, {
         "proposal_id": None, "event": "repaired", "revision_of": None, "seq": before.last_seq + 1, "schema": schema,
         "project_id": project_id, "ts": stamp, "basis": basis, "missing_seq": before.missing, "unknown": unknown,
-        "damaged": [{"offset": d.offset, "length": d.length, "sha256": d.sha256} for d in before.damaged]})
-    after = al.fold(data + new, project_id)
+        "damaged": [{"offset": d.offset, "length": d.length, "sha256": d.sha256} for d in before.damaged]}, schema)
+    after = al.fold(data + new, project_id, schema=schema)
     # Against ``before``: a proposal can be ``unknown`` since this same second without this line.
     turned = {own: one for own, one in after.proposals.items() if one != before.proposals.get(own)}
     if after.code is not None or turned.keys() != set(unknown) \
             or any((one.state, one.state_since) != ("unknown", stamp) for one in turned.values()):
         raise ActionRefused("internal_error")
-    return new, Repair(after, unknown)
+    return new, Repair(before, after, unknown)
 
 
-def plan(ledger: Path, project_id: str, *, basis: str, now: datetime) -> Tuple[str, ...]:
-    """The ids that ``repair`` would make ``unknown``, or its refusal. It writes nothing."""
+def plan(ledger: Path, project_id: str, *, basis: str, now: datetime) -> Repair:
+    """What ``repair`` would do now, or its refusal. It writes nothing."""
     _asked(basis, now)
-    return _made(w._seen(ledger), w._schema(ledger), project_id, basis, now)[1].unknown
+    return _made(w._seen(ledger), w._schema(ledger), project_id, basis, now)[1]
 
 
 def repair(ledger: Path, project_id: str, *, basis: str, expected: Sequence[str], now: datetime) -> Repair:

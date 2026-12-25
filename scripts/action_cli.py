@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action offer (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action offer|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import action_content
 import action_offer
+import action_operator
+import action_repair
 from action_classes import ActionRefused, exit_code
 from action_output import masked
 from agent_message_roles import load_roles, role_for
@@ -65,18 +67,39 @@ def _offer(args: argparse.Namespace) -> Mapping[str, Any]:
                                                  state_dir=state_dir, role=_role(), now=datetime.now(timezone.utc)))
 
 
-# name: what gives the answer, the help line and the required flags
-_COMMANDS = {"offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",))}
+def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The gate comes before the first read, and only the ids that the operator saw become ``unknown``."""
+    _project_root(args.project)
+    action_operator.need_operator()
+    ledger = state_dir_for(args.project) / ("action_probe.ndjson" if args.probe else "action_proposals.ndjson")
+    basis = "restored" if args.restored else "clock" if args.clock else "damaged"
+    shown = action_repair.plan(ledger, args.project, basis=basis, now=datetime.now(timezone.utc))
+    lines = [f"Repair of {ledger.name}, basis {basis}.",
+             f"Damaged parts: {len(shown.before.damaged)}. Missing numbers: {len(shown.before.missing)}.",
+             f"Proposals that become unknown: {len(shown.unknown)}.", *(f"  {own}" for own in shown.unknown)]
+    action_operator.need_typed("\n".join(lines) + "\nType the project id to repair: ", args.project)
+    return {"unknown": action_repair.repair(ledger, args.project, basis=basis, expected=shown.unknown,
+                                            now=datetime.now(timezone.utc)).unknown}
+
+
+# name: what gives the answer, the help line, the required flags, and groups of switches that exclude each other
+_COMMANDS = {"offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
+             "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
+                        ("--restored", "--clock"), ("--probe",))}
 
 
 def _parser() -> _Parser:
     parser = _Parser(prog="vnx action", allow_abbrev=False)
     commands = parser.add_subparsers(required=True)
-    for name, (run, text, flags) in _COMMANDS.items():
+    for name, (run, text, flags, *switches) in _COMMANDS.items():
         command = commands.add_parser(name, help=text, allow_abbrev=False)
         command.set_defaults(run=run)
         for flag in flags:
             command.add_argument(flag, required=True)
+        for together in switches:
+            group = command.add_mutually_exclusive_group()
+            for flag in together:
+                group.add_argument(flag, action="store_true")
         command.add_argument("--json", action="store_true", help="accepted; the answer is always JSON")
     return parser
 

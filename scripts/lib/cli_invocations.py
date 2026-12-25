@@ -25,7 +25,7 @@ LEDGER = "cli_invocations.ndjson"
 FIELDS = "schema ts invocation_id project_id vorm actor_class exit_code duration_ms".split()
 #: bin/vnx main() case labels + vnx_cli/main.py subparsers + the subcommands of `vnx msg` (pinned by tests); any other word is a placeholder.
 KNOWN_SUBCOMMANDS = tuple("""
-accept action grant offer propose
+accept action grant offer propose repair
 ack activate add agents analyze-sessions approve attest backfill backfill-reason batch bootstrap-hooks bootstrap-skills
 bootstrap-terminals check ci cleanup close closeout config context-manifest cost-report costs daily-metrics decide-rule decide-steering
 deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor done dream drift fabric-audit finish-worktree fireable gate
