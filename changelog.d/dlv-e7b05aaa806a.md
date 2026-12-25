@@ -1,0 +1,1 @@
+- ci: `scripts/ci/test_stability.py` runs the test files a PR touches in other company, order and load, when you start it by hand; it gives advice and blocks nothing.

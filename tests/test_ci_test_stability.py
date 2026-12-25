@@ -1,0 +1,320 @@
+"""scripts/ci/test_stability.py on small trees, with real pytest runs."""
+import contextlib
+import importlib.util
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+CI = REPO / "scripts" / "ci"
+sys.path.insert(0, str(CI))
+
+import test_stability as stability  # noqa: E402
+
+# CI has pytest-xdist and runs with 4 workers; a host without it runs the same trees without.
+WORKERS = 4 if importlib.util.find_spec("xdist") else 0
+PASSES = "def test_ok():\n    pass\n"
+
+
+def git(root, *args):
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    return subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True, text=True).stdout
+
+
+def commit(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "c")
+    return git(root, "rev-parse", "HEAD").strip()
+
+
+def tree(tmp_path, changed, before=None, excluded=()):
+    root = tmp_path / "tree"
+    root.mkdir()
+    git(root, "init", "-q")
+    profile = (CI / "profile_a_pytest_args.sh").read_text()
+    base = commit(root, {
+        stability.PROFILE: profile.replace("XDIST_WORKERS=4", f"XDIST_WORKERS={WORKERS}"),
+        stability.EXCLUSIONS: "".join(f"{name}\n" for name in excluded),
+        stability.SERIAL: "", **(before or {})})
+    head = commit(root, changed)
+    (tmp_path / "paths.txt").write_text(git(root, "diff", "--name-only", base, head))
+    return root, base, head
+
+
+def run(tmp_path, root, base, head, *extra, code=0):
+    output = tmp_path / "out.json"
+    done = subprocess.run(
+        [sys.executable, str(CI / "test_stability.py"), "--root", str(root), "--base", base, "--head", head,
+         "--paths-file", str(tmp_path / "paths.txt"), "--output", str(output),
+         "--load-processes", "1", "--load-seconds", "2", *extra],
+        capture_output=True, text=True, env={k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")})
+    assert done.returncode == code, done.stdout + done.stderr
+    return json.loads(output.read_text()), done
+
+
+def test_needs_its_neighbour_is_unstable_and_the_command_repeats_it(tmp_path):
+    needers = "".join(f"def test_needs_{i}():\n    assert STATE\n\n" for i in range(7))
+    text = f"STATE = []\n\n{needers}def test_provides():\n    STATE.append(1)\n"
+    root, base, head = tree(tmp_path, {"tests/test_order.py": text})
+    report, done = run(tmp_path, root, base, head)
+    assert report["verdict"] == "unstable"
+    row = next(r for r in report["rows"] if "A" in r["runs"])
+    assert row["verdict"] == "unstable" and "::warning::test stability: unstable" in done.stdout
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    shim.chmod(0o755)
+    again = subprocess.run(row["command"], shell=True, cwd=root, capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"})
+    assert again.returncode == 1 and row["test"] in again.stdout
+
+
+def test_leftover_folder_is_found_in_c_only(tmp_path):
+    text = ("import os\n\ndef test_cache():\n    assert not os.path.isdir('.vnx-data') or os.listdir('.vnx-data')\n"
+            "    os.makedirs('.vnx-data/cache', exist_ok=True)\n")
+    root, base, head = tree(tmp_path, {"tests/test_cache.py": text})
+    report, _ = run(tmp_path, root, base, head)
+    assert [(r["verdict"], r["runs"]) for r in report["rows"]] == [("unstable", ["C"])]
+    command = report["rows"][0]["command"]
+    assert command.startswith("mkdir .vnx-data build && ")  # it stops on a folder that is there
+    assert subprocess.run(command, shell=True, cwd=root, capture_output=True).returncode != 0
+
+
+def test_always_failing_is_broken(tmp_path):
+    root, base, head = tree(tmp_path, {"tests/test_bad.py": "def test_bad():\n    assert False, 'SECRETOUTPUT'\n"})
+    report, _ = run(tmp_path, root, base, head)
+    assert report["verdict"] == "broken"
+    assert report["rows"][0]["runs"] == list(stability.RUNS)
+    assert "SECRETOUTPUT" not in json.dumps(report) + stability.summary_of(report)
+
+
+def test_over_the_limit_keeps_the_freed_file_and_names_the_rest(tmp_path):
+    changed = {f"tests/test_n{i:02}.py": PASSES + "# x\n" * (20 - i) for i in range(14)}
+    root, base, head = tree(tmp_path, {**changed, "tests/test_freed.py": PASSES + "# one line\n",
+                                       stability.EXCLUSIONS: ""},
+                            before={"tests/test_freed.py": PASSES}, excluded=["tests/test_freed.py"])
+    report, _ = run(tmp_path, root, base, head)
+    assert report["verdict"] == "partial"
+    assert len(report["files_run"]) == 13 and "tests/test_freed.py" in report["files_run"]
+    assert sorted(report["files_left_out"]) == ["tests/test_n12.py", "tests/test_n13.py"]
+
+
+def test_lists_taken_off_quarantine_included_and_still_excluded_left_out(tmp_path):
+    profile = (CI / "profile_a_pytest_args.sh").read_text()
+    root, base, head = tree(
+        tmp_path,
+        {stability.PROFILE: profile.replace("not TestFlagGateClaude and ", ""), stability.SERIAL: "",
+         "tests/test_still.py": PASSES},
+        before={"tests/test_flag.py": "class TestFlagGateClaude:\n    pass\n",
+                "tests/test_serial.py": PASSES, stability.SERIAL: "tests/test_serial.py::test_ok\n"},
+        excluded=["tests/test_still.py"])
+    selection = stability.select(root, base, head, tmp_path / "paths.txt")
+    assert selection["files"] == ["tests/test_flag.py", "tests/test_serial.py"]
+    assert selection["left_out"] == {"tests/test_still.py": "still on test_exclusions.txt"}
+
+
+# The controller ends before the record is written, with and without xdist (a crashed worker is a failed test).
+VANISH = ("import os\n\ndef pytest_sessionfinish(session):\n"
+          "    if not hasattr(session.config, 'workerinput'):\n        os._exit(0)\n")
+
+
+@pytest.mark.parametrize("changed,extra", [
+    ({"tests/test_gone.py": "import time\n\ndef test_slow():\n    time.sleep(30)\n"}, ["--budget-seconds", "2"]),
+    ({"tests/test_gone.py": PASSES, "tests/conftest.py": VANISH}, []),
+    ({"tests/test_gone.py": PASSES}, ["--budget-seconds", "0"]),
+], ids=["cut off", "no record", "not started"])
+def test_a_cut_off_or_unreadable_run_is_never_stable(tmp_path, changed, extra):
+    root, base, head = tree(tmp_path, changed)
+    report, done = run(tmp_path, root, base, head, *extra, code=3)
+    assert report["verdict"] == "not_measured" and "**Run A did not test anything: " in done.stdout
+
+
+def test_an_unknown_or_missing_run_state_is_not_stable():
+    assert stability.verdict_of([], ["done"], False) == "stable"
+    for states in ([], [None], [""], ["weird"], ["done", "cut off"], ["not started"]):
+        assert stability.verdict_of([], states, False) == "not_measured", states
+    for bad in ({}, {"state": None}, {"state": ""}, {"state": "weird"}):
+        assert stability.exit_code({"runs": {"A": {"state": "done"}, "B1": bad}}) == 3, bad
+
+
+@pytest.mark.parametrize("record", [None, "{", "{}", '{"exitstatus": null, "collected": [], "outcomes": {}}',
+                                    '{"exitstatus": 9, "collected": [], "outcomes": {}}',
+                                    '{"exitstatus": 0, "collected": ["t::a"], "outcomes": {}}'])
+def test_a_missing_or_partial_record_is_unreadable(tmp_path, record):
+    path = tmp_path / "record.json"
+    if record is not None:
+        path.write_text(record)
+    assert stability.read_record(path, 0)[0] == "unreadable"
+
+
+@pytest.mark.parametrize("broken", ["", 'QUARANTINE_K="x or y"'])
+def test_unusable_input_exits_2(tmp_path, broken):
+    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
+    (root / stability.PROFILE).write_text(broken)
+    args = ["--root", str(root), "--head", head, "--paths-file", str(tmp_path / "paths.txt"), "--base"]
+    assert stability.main([*args, base]) == 2
+    (root / stability.PROFILE).write_text((CI / "profile_a_pytest_args.sh").read_text())
+    assert stability.main([*args, "nosuchrev"]) == 2  # git failed
+
+
+def test_shuffle_order_follows_the_seed_and_is_off_without_it(tmp_path):
+    (tmp_path / "test_many.py").write_text("".join(f"def test_{i}():\n    pass\n" for i in range(12)))
+
+    def order(*extra):
+        done = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p",
+             "shuffle_order", f"--rootdir={tmp_path}", str(tmp_path / "test_many.py"), *extra],
+            capture_output=True, text=True, check=True, env={**os.environ, "PYTHONPATH": str(CI)})
+        return [line for line in done.stdout.splitlines() if "::" in line]
+
+    assert order("--shuffle-seed=1") == order("--shuffle-seed=1") != order("--shuffle-seed=2")
+    assert [line.rsplit("_", 1)[1] for line in order()] == [str(i) for i in range(12)]
+
+
+def run_c(tmp_path, root, base, head, seconds=60):
+    selection = stability.select(root, base, head, tmp_path / "paths.txt")
+    options = SimpleNamespace(deadline=time.monotonic() + seconds)
+    return stability.one_run(root, selection, "C", head, options, [])
+
+
+def test_each_process_of_run_c_starts_from_empty_folders(tmp_path):
+    text = ("import os\n\ndef test_empty():\n    for name in ('.vnx-data', 'build'):\n"
+            "        assert os.listdir(name) == []\n        os.mkdir(name + '/left')\n")
+    root, base, head = tree(tmp_path, {"tests/test_a.py": text, "tests/test_s.py": text,
+                                       stability.SERIAL: "tests/test_s.py\n"})
+    result = run_c(tmp_path, root, base, head)
+    assert sorted(result["tests"].values()) == ["passed", "passed"]
+    assert not any((root / name).exists() for name in stability.EMPTY_DIRS)
+
+
+def content(path):
+    if path.is_symlink():
+        return "link", os.readlink(path), content(path.resolve())
+    if path.is_dir():
+        return {child.name: content(child) for child in path.iterdir()}
+    return path.read_bytes() if path.exists() else None
+
+
+@pytest.mark.parametrize("kind", ["folder", "empty folder", "file", "symlink", "dangling symlink"])
+def test_what_stands_there_is_not_touched_and_run_c_does_not_start(tmp_path, kind):
+    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
+    name, target = root / ".vnx-data", tmp_path / "target"
+    if "symlink" in kind:
+        name.symlink_to(target)
+    holder = target if kind == "symlink" else name
+    if kind == "file":
+        name.write_text("mine")
+    elif kind != "dangling symlink":
+        holder.mkdir()
+        if kind != "empty folder":
+            (holder / "keep").write_text("mine")
+    before = content(name), content(root / "build")
+    report, done = run(tmp_path, root, base, head, code=3)
+    assert (content(name), content(root / "build")) == before
+    states = {run_name: r["state"] for run_name, r in report["runs"].items()}
+    assert states == {**dict.fromkeys(stability.RUNS, "done"), "C": "no empty folders"}
+    assert report["verdict"] == "not_measured"
+    assert f".vnx-data stood in {root.resolve()}" in done.stderr
+    summary = done.stdout[done.stdout.index("### Test stability"):].splitlines()  # after what pytest prints
+    assert summary[2].startswith("**Run C did not test anything: .vnx-data stood in ")
+
+
+def test_a_root_that_cannot_be_listed_is_not_taken_for_empty(tmp_path):
+    with pytest.raises(OSError):
+        stability.measure(tmp_path / "gone", {"files": []}, "head", None)
+
+
+@pytest.mark.parametrize("broken", ["mkdir", "rmtree"])
+def test_an_os_error_on_the_folders_of_run_c_is_no_empty_folders(tmp_path, monkeypatch, broken):
+    root, base, head = tree(tmp_path, {"tests/test_clean.py": PASSES})
+    owner = Path if broken == "mkdir" else stability.shutil
+    real = getattr(owner, broken)
+
+    def fail(path, *args, **kwargs):
+        if Path(path) == root / "build":
+            raise PermissionError("denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(owner, broken, fail)
+    assert run_c(tmp_path, root, base, head)["state"] == "no empty folders"
+
+
+def test_ctrl_c_ends_the_pytest_process(tmp_path, monkeypatch):
+    marker = tmp_path / "started"
+    text = ("import time\n\ndef test_writes():\n    for _ in range(3000):\n"
+            f"        open('.vnx-data/keep', 'w').write('theirs')\n        open({str(marker)!r}, 'w').close()\n"
+            "        time.sleep(0.02)\n")
+    root, base, head = tree(tmp_path, {"tests/test_writes.py": text})
+    (root / ".vnx-data").mkdir()
+    (root / ".vnx-data" / "keep").write_text("mine")
+    selection = stability.select(root, base, head, tmp_path / "paths.txt")  # git waits too: before the patch
+    wait, seen = subprocess.Popen.wait, []
+
+    def interrupted(process, timeout=None):
+        if seen:
+            return wait(process, timeout)
+        seen.append(process)
+        deadline = time.monotonic() + 60
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "wait", interrupted)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            stability.measure(root, selection, head, SimpleNamespace(deadline=time.monotonic() + 90))
+        assert marker.exists() and seen[0].returncode == -signal.SIGKILL
+    finally:
+        if seen and seen[0].returncode is None:
+            os.killpg(seen[0].pid, signal.SIGKILL)
+            wait(seen[0])
+
+
+def gone(pid, seconds=10):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_a_process_left_behind_by_a_test_is_ended(tmp_path):
+    marker = tmp_path / "pid"
+    text = ("import subprocess, sys\n\ndef test_leaves():\n"
+            "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            f"    open({str(marker)!r}, 'w').write(str(child.pid))\n")
+    root, base, head = tree(tmp_path, {"tests/test_leaves.py": text})
+    settings = stability.select(root, base, head, tmp_path / "paths.txt")["settings"]
+    args = stability.pytest_args(settings, None, ["tests/test_leaves.py"], 0)
+    try:
+        assert stability.run_pytest(root, args, time.monotonic() + 60)[0] == "done"
+        assert gone(int(marker.read_text()))
+    finally:
+        if marker.exists() and not gone(int(marker.read_text()), 0.1):
+            os.kill(int(marker.read_text()), signal.SIGKILL)
+
+
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError, OSError])
+def test_only_a_group_that_is_gone_is_passed_over(monkeypatch, error):
+    process = subprocess.Popen([sys.executable, "-c", ""], start_new_session=True)
+    process.wait()
+
+    def killpg(*_args):
+        raise error("other")
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    with pytest.raises(OSError) if error is OSError else contextlib.nullcontext():
+        stability.end_group(process)
