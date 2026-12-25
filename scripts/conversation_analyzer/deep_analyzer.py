@@ -206,6 +206,15 @@ def _record_observed(seen: List[tuple], session_id: str, project_id: str) -> Non
                                 provider="deepseek-harness", cls=cls, source=source)
 
 
+def _nearest_folder(place: Path) -> Path:
+    """``place``, or the nearest folder above it that is there. One that cannot be looked at raises: it is not gone."""
+    try:
+        os.stat(os.path.join(place, ""))  # with the separator at the end a file is no folder
+        return place
+    except (FileNotFoundError, NotADirectoryError):
+        return _nearest_folder(place.parent)
+
+
 @dataclass(frozen=True)
 class LLMOutcome:
     """Result of one LLM-invocation attempt, with the failure mode explicit.
@@ -480,15 +489,18 @@ Respond with valid JSON:
         """Why the operator's rules keep this session from DeepSeek (ADR-117), or None. An exception refuses.
 
         Judged on the project and the folder of the session, never those of this process. A session that
-        names no project is refused: ``observe`` would let its ``unknown`` through."""
+        names no project is refused: ``observe`` would let its ``unknown`` through. A folder that is gone (a removed
+        worktree) is judged on the nearest folder above it that is there and on its path as the session wrote it."""
         if project_id == provider_switch.SCOPE_GLOBAL:
             return "content_class_provider: the session names no project"
         try:
             place = getattr(metrics, "project_path", "")
             log("INFO", f"step=origin cwd={place}")  # the check reads this folder and can hang there: name it first
             sys.stdout.flush()
+            root = _nearest_folder(Path(place)) if place else None
+            written = [] if root is None or root == Path(place) else [Path(getattr(metrics, "cwd", "") or place)]
             return content_class.work_refusal("deepseek-harness", text=prompt, project_id=project_id,
-                                              project_root=Path(place) if place else None,
+                                              project_root=root, paths=written,
                                               observed=observed, quiet=quiet)
         except Exception as exc:
             return f"content_class_provider: check_failed:{type(exc).__name__}"

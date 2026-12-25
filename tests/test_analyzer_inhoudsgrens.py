@@ -1190,8 +1190,8 @@ def test_the_operator_rules_send_a_session_down_the_restricted_path(world, monke
     assert (stats.deep_attempts, stats.deep_failures) == (1, 0)
 
 
-@pytest.mark.parametrize("off, blocked", [(False, False), (True, False), (False, True)])
-def test_a_session_that_observe_lets_through_has_one_line_in_its_own_store(world, monkeypatch, caplog, capsys, off, blocked):
+@pytest.mark.parametrize("off, blocked, gone", [(False, False, False), (False, False, True), (True, False, False), (False, True, False)])
+def test_a_session_that_observe_lets_through_has_one_line_in_its_own_store(world, monkeypatch, caplog, capsys, off, blocked, gone):
     monkeypatch.setenv("VNX_CONTENT_CLASS_OWN", "observe")
     monkeypatch.setenv("VNX_DATA_HOME", str(world["tmp"] / "stores"))
     monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT")  # as the nightly run: no pinned store
@@ -1200,7 +1200,10 @@ def test_a_session_that_observe_lets_through_has_one_line_in_its_own_store(world
     ledger = world["tmp"] / "stores/proj-a/state/content_class_observed.ndjson"
     if blocked:
         ledger.mkdir(parents=True)  # a directory cannot be appended to
-    path = _write_session(world["projects"], "-fabric", "s-1", cwd=world["fabric"])
+    (worktree := world["fabric"] / "trees/wt").mkdir(parents=True)
+    path = _write_session(world["projects"], "-fabric", "s-1", cwd=worktree)
+    if gone:  # removed after its merge: the same lane and the same line
+        os.removedirs(worktree)  # up to the project, which has its marker
     metrics, messages = SessionParser().parse_file(path)
     from conversation_analyzer.detector import HeuristicDetector
     asked = (path, metrics, HeuristicDetector().detect_patterns(metrics, messages), content_class_origin(metrics))
@@ -1215,8 +1218,12 @@ def test_a_session_that_observe_lets_through_has_one_line_in_its_own_store(world
         assert not ledger.is_file() and ("line not written" in caplog.text) is blocked
         return
     [line] = map(json.loads, ledger.read_text().splitlines())
-    assert {"dispatch_id": "s-1", "project_id": "proj-a", "provider_family": "deepseek", "class": "own"}.items() <= line.items()
+    assert {"dispatch_id": "s-1", "project_id": "proj-a", "provider_family": "deepseek", "class": "own",
+            "source": "project_id"}.items() <= line.items()
     assert list(world["tmp"].rglob("content_class_observed.ndjson")) == [ledger]
+    with patch.object(os, "stat", side_effect=PermissionError):  # what cannot be looked at is not gone
+        refusal = DeepAnalyzer._outside_refusal("x", "proj-a", metrics)
+    assert "check_failed:PermissionError" in str(refusal)
 
 
 def test_the_claude_call_cannot_be_redirected(monkeypatch):
@@ -1229,3 +1236,15 @@ def test_the_claude_call_cannot_be_redirected(monkeypatch):
     assert DeepAnalyzer._try_claude_max("prompt").status == "ok"
     child = run.call_args.kwargs.get("env") or dict(os.environ)
     assert not set(closed) & set(child) and (child["PATH"], child["HOME"]) == (os.environ["PATH"], os.environ["HOME"])
+
+
+@pytest.mark.parametrize("where, project, why", [
+    ("BUSINESS/clients/acme/wt", "proj-a", "source=client_root"), ("Personal/health/wt", "proj-a", "source=personal_root"),
+    ("BUSINESS/clients/link/wt", "proj-a", "source=client_root"), ("dev/wt", da_module.provider_switch.SCOPE_GLOBAL, "names no project")])
+def test_a_removed_folder_that_was_restricted_stays_so(world, where, project, why):
+    (world["client"] / "link").symlink_to(world["fabric"])  # leads out of the client root
+    path = _write_session(world["projects"], "-x", "s-1", cwd=world["home"] / where)
+    with Spies() as spies:
+        _run(world)
+    assert (spies.sessions(spies.deepseek), spies.sessions(spies.claude)) == ([], ["s-1"])
+    assert why in DeepAnalyzer._outside_refusal("x", project, SessionParser().parse_file(path)[0])

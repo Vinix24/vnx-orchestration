@@ -344,7 +344,7 @@ The door refuses content a provider may not get with `content-class-provider`, o
 
 A review gate, a plan gate seat and a panel seat do not pass the door. `scripts/lib/review_content_check.py` asks `work_refusal` right before their start, so the same rules and the same setting hold; a start that `observe` lets through writes its own line in that ledger. A path that a diff names is not its content: a review text is judged for the canary only, the project root and the project id in full. A refused gate seat is booked `not_executable` with reason `content_class_provider`, and no other outside provider takes it over.
 
-The nightly analysis asks `work_refusal` before it sends a session to DeepSeek. A session that `observe` lets through writes one line, with the session id as `dispatch_id`, in the ledger of its own project. Its Claude call starts without the variables of `SUBSCRIPTION_SCRUB_KEYS`, so no `ANTHROPIC_BASE_URL` can redirect it.
+The nightly analysis asks `work_refusal` before it sends a session to DeepSeek. A session that `observe` lets through writes one line, with the session id as `dispatch_id`, in the ledger of its own project. A session whose folder is gone (a removed worktree) is judged on the nearest folder above it that is there and on its path as the session wrote it; a folder that cannot be looked at stays refused. Its Claude call starts without the variables of `SUBSCRIPTION_SCRUB_KEYS`, so no `ANTHROPIC_BASE_URL` can redirect it.
 
 ### 5.4 Stopping a running builder (ADR-112)
 
