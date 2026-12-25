@@ -2,6 +2,7 @@
 
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,8 @@ STEP = {
     "observe": ("observed", {"claim": 0, "final_sha256": OTHER}),
     "expire": ("expired", {"reason": "clock_passed", "ts": at(40)}),
     "lapse": ("approval_lapsed", {"reason": "approval_lapsed", "ts": at(40)}),
-    "lease": ("lease_passed", {"reason": "lease_passed", "ts": at(40)})}
+    "lease": ("lease_passed", {"reason": "lease_passed", "ts": at(40)}),
+    "mend": ("repaired", {"proposal_id": None, "basis": "damaged", "damaged": [], "missing_seq": [1], "unknown": []})}
 
 
 def lines(road, **last):
@@ -71,7 +73,8 @@ NEAR = {"ts": ["2027-02-30T09:00:00Z", "2027-1-01T09:00:00Z", at(9) + "\n"], "se
                                                 "observed_account")},
         "content_sha256": ["A" * 64, "a" * 63], "revision_of": ["A-1"], "differs_in": [["to", "to"], ["zq"], "to"],
         "schema": ["action_probe/1", "action_proposal/0", "action_proposal/2"],
-        "event": ["repaired", "probe_result"], "producer": [
+        "damaged": [[{"offset": 0, "length": 1}], [{"offset": -1, "length": 1, "sha256": SHA}]], "unknown": [["A-1"]],
+        "missing_seq": [[0]], "event": ["repaired", "probe_result"], "producer": [
             {**OFFER["producer"], **own} for own in ({"model": None}, {"x": 1}, {"account": "a@example.org"})]}
 NULLABLE = {"revision_of", "reason", "client_ref", "account_ref", "expires_at", "observed_account", "readback_sha256",
             "result_ref"}
@@ -85,7 +88,8 @@ def test_every_wrong_value_in_a_line_is_refused(name):
     bad += [{**line, "extra": 1}, None, [], {}]
     for field in line:
         values = [1.5, True, "", {}, [1], "\x00", 10**400] + NEAR.get(field, []) + ([] if field in NULLABLE else [None])
-        bad += [{**line, field: value} for value in values if (field, value) != ("text", "\x00")]
+        bad += [{**line, field: value} for value in values if (field, value) != ("text", "\x00")
+                and repr(value) != repr(line[field])]
     for one in bad:
         with pytest.raises(ValueError):
             al.encode(one)
@@ -123,7 +127,7 @@ def damaged_last(good, bad):
     assert before.code is None and got.code == "ledger_damaged", bad
     found = [(d.offset, d.length, d.sha256) for d in got.damaged]
     assert found == [(len(good), len(bad), al.hashlib.sha256(bad).hexdigest())]
-    assert (got.proposals, got.last_seq, got.last_ts) == (before.proposals, before.last_seq, before.last_ts)
+    assert (got.proposals, got.last_seq, got.last_ts) == (before.proposals, before.last_seq + 1, before.last_ts)
 
 
 # The table of decision 5 by hand: road to a state -> that state and every good step with the state after it.
@@ -177,7 +181,7 @@ THERE = al.proposal_id("proj-b", "k-1")
     *((road, {"ts": at(29)}) for road in ("offer expire", "offer approve lapse", "rule claim lease")),
     ("offer approve claim", {"ts": at(30)}), ("offer approve", {"ts": at(30)}), ("offer approve", {"ts": at(0)}),
     ("rule claim lease differ", {"reason": "readback_missing", "differs_in": []}), ("offer next", {"chain_id": NEXT}),
-    ("offer approve", {"seq": 1}), ("offer approve", {"seq": 3}), ("offer approve", {"proposal_id": NEXT}),
+    ("offer approve", {"seq": 1}), ("offer approve", {"seq": 1003}), ("offer approve", {"proposal_id": NEXT}),
     ("offer", {"project_id": "proj-b", "proposal_id": THERE, "chain_id": THERE})])
 def test_a_condition_that_the_lines_show(road, last):
     *good, bad = map(al.encode, lines(road, **last))
@@ -221,13 +225,130 @@ def test_a_torn_claim_never_counts():
 def test_a_newer_schema_wins_over_damage():
     rule, claim, done = map(al.encode, lines("rule claim done"))
     newer = raw({**lines("rule claim")[1], "schema": "action_proposal/12", "more": 1})
-    for data, count in ((rule + newer, 0), (rule + b"x\n" + newer + claim + b"y\n", 2), (rule + newer + b"x\n", 1)):
+    for data, count, last in ((rule + newer, 0, 1), (rule + b"x\n" + newer + claim + b"y\n", 2, 2),
+                              (rule + newer + b"x\n", 1, 1)):
         got = al.fold(data, P)
-        assert (got.code, len(got.damaged), got.last_seq) == ("ledger_newer", count, 1)
+        assert (got.code, len(got.damaged), got.last_seq) == ("ledger_newer", count, last)
         assert got.proposals[ID].state == "approved"
     assert al.fold(rule + newer[:-1], P).code == "ledger_damaged"
-    got = al.fold(rule + done + claim + b"x\n", P)  # the claim is good in itself, but nothing is a step after damage
-    assert [d.offset for d in got.damaged] == [len(rule), len(rule + done + claim)] and got.proposals[ID].claim is None
+    got = al.fold(rule + done + claim + b"x\n", P)  # the result used up number 2, so the claim comes too late
+    assert [d.why for d in got.damaged] == ["step", "seq", "json"] and got.proposals[ID].claim is None
+
+
+def other(key, seq, **last):
+    own = al.proposal_id(P, key)
+    return al.encode({**lines("rule")[0], "idempotency_key": key, "proposal_id": own, "chain_id": own, "seq": seq,
+                      "ts": at(5), **last})
+
+
+def mended(data, **last):
+    """The ``repaired`` line that the picture of ``data`` asks for; ``last`` replaces fields."""
+    got = al.fold(data, P)
+    parts = [{"offset": d.offset, "length": d.length, "sha256": d.sha256} for d in got.damaged]
+    return al.encode({**lines("mend")[0], "seq": got.last_seq + 1, "ts": got.last_ts or at(0), "damaged": parts,
+                      "missing_seq": list(got.missing), "unknown": list(got.lost), **last})
+
+
+def hurt(line, old=b'"seq"'):
+    return line.replace(old, b"?" * len(old), 1)
+
+
+O, A, C, M = map(al.encode, lines("offer approve claim mend"))
+Y, HEAD = other("k-2", 4), b'"event"'
+REVISED = al.encode({**lines("offer approve next")[2], "revision_of": al.proposal_id(P, "k-9"), "state": "unknown",
+                     "reason": "offer_lost"})
+LOSS = {
+    "offered": (hurt(O) + A + C + Y, {ID, NEXT}), "approved": (O + hurt(A) + C + Y, {ID}),
+    "claimed": (O + A + hurt(C) + Y, {ID}), "claimed, whose is lost": (O + A + hurt(C, HEAD) + Y, {ID, NEXT}),
+    "no line of three": (O + A + Y, {ID, NEXT}), "two": (hurt(O) + A + hurt(C) + Y, {ID, NEXT}),
+    "half": (O + A + C[:-9] + b"#\n", {ID}), "half a head": (O + A + C[:20] + b"#\n", {ID}),
+    "no newline": (O + A + C[:-1] + b"#\n", {ID}),
+    "repaired": (O + hurt(A) + C + Y + hurt(mended(O + hurt(A) + C + Y)), {ID}),
+    "gone before a refused line": (O + A + M, {ID}), "an unknown one before it": (O + A + hurt(REVISED), {ID, NEXT})}
+
+
+@pytest.mark.parametrize("name", LOSS)
+def test_a_repair_frees_no_claim(name):
+    data, lost = LOSS[name]
+    before = al.fold(data, P)
+    assert (before.code, before.lost) == ("ledger_damaged", tuple(sorted(lost)))
+    data += mended(data)
+    got = al.fold(data, P)
+    assert (got.code, got.damaged, got.missing, got.lost, got.last_repair) == (None, (), (), (), got.last_ts)
+    for own, now in got.proposals.items():
+        assert now.state == ("unknown" if own in lost else "approved")
+        assert own not in lost or (now.reason, now.state_since, now.claim, now.lease_until, now.approval_expires_at) \
+            == ("ledger_repaired", got.last_ts, None, None, None)
+    new = al.proposal_id(P, "k-3")
+    data += other("k-3", got.last_seq + 1)
+    data += al.encode({**lines("rule claim")[1], "proposal_id": new, "seq": got.last_seq + 2, "ts": at(6)})
+    assert al.fold(data, P).code is None and al.fold(data, P).proposals[new].state == "claimed"
+
+
+NARROW, GAP = O + hurt(A) + C + Y, O + A + Y + b"x\n"
+PARTS = json.loads(mended(NARROW))["damaged"]
+
+
+@pytest.mark.parametrize("data, last", [
+    *((NARROW, last) for last in (
+        {"unknown": []}, {"unknown": sorted([ID, NEXT])}, {"unknown": [ID, ID]}, {"damaged": PARTS[:1]},
+        {"damaged": PARTS[::-1]}, *({"damaged": [PARTS[0], {**PARTS[1], **own}]} for own in (
+            {"sha256": SHA}, {"offset": 1}, {"length": 1})),
+        {"missing_seq": [3]}, {"basis": "restored"}, {"basis": "clock"}, {"ts": at(1)}, {"seq": 6})),
+    (GAP, {"missing_seq": []}), (GAP, {"unknown": [ID]}), (O, {"basis": "restored"}), (O, {"basis": "clock"}),
+    (O, {"unknown": [ID]}), (O, {"basis": "restored", "unknown": [ID], "ts": at(0)})],
+    ids=lambda one: "-".join(one) if isinstance(one, dict) else str(len(one)))
+def test_a_repair_that_says_something_else_is_damage(data, last):
+    before, bad = al.fold(data, P), mended(data, **last)
+    got = al.fold(data + bad, P)
+    assert got.damaged[:-1] == before.damaged and got.damaged[-1].why == "repair" and got.last_repair is None
+    assert (got.proposals, got.missing) == (before.proposals, before.missing) and set(before.lost) <= set(got.lost)
+    assert al.fold(data + bad + mended(data + bad), P).code is None
+    got = al.fold(O + other("k-2", 1002), P)
+    assert (got.code, got.damaged, got.missing) == ("ledger_damaged", (), tuple(range(2, 1002)))
+
+
+def test_the_other_bases_and_one_step_back_in_time():
+    for basis in ("restored", "clock"):
+        two = O + other("k-2", 2)
+        got = al.fold(two + mended(two, basis=basis, unknown=sorted([ID, NEXT])), P)
+        assert got.code is None and {own.state for own in got.proposals.values()} == {"unknown"}
+    back = O + mended(O, basis="clock", unknown=[ID], ts=at(0))
+    assert al.fold(back, P).last_ts == at(0) and al.fold(back + other("k-2", 3, ts=at(0)), P).code is None
+    damaged_last(back, other("k-2", 3, ts="2027-01-01T08:59:59Z"))
+    differs = b"".join(map(al.encode, lines("rule claim differ")))
+    got = al.fold(differs + mended(differs, basis="restored"), P).proposals[ID]
+    assert (got.reason, got.difference_seen, got.claim) == ("readback_differs", True, 2)
+
+
+def test_a_lost_offer_can_only_be_resolved():
+    data = hurt(O) + mended(hurt(O))
+    own = al.fold(data, P).proposals[ID].offered
+    assert own.keys() == lines("offer")[0].keys()
+    assert {k: v for k, v in own.items() if v is not None} == {"proposal_id": ID, "project_id": P}
+    for name in ("done", "differ"):
+        damaged_last(data, al.encode(lines(f"rule claim {name}")[-1]))
+    for name, state in HANDS.items():
+        assert al.fold(data + al.encode(lines(f"rule claim {name}")[-1]), P).proposals[ID].state == state
+    dead = data + al.encode(lines("rule claim dead")[-1])
+    assert al.fold(dead + al.encode({**lines("rule claim dead next")[-1], "chain_id": NEXT}), P).code is None
+    data = O + hurt(al.encode(lines("offer next")[1]))
+    assert al.fold(data + mended(data), P).proposals[NEXT].offered["revision_of"] == ID
+
+
+# road: the choices one second before 24 hours after the offer, and at that moment
+DUE = {"rule": ((), al._BY_HAND), "log": ((), al._BY_HAND), "rule void": ((), al._BY_HAND),
+       **{road: (("done_by_hand",),) * 2 for road in ("offer", "offer approve void", "offer approve lapse")}}
+
+
+@pytest.mark.parametrize("road", TABLE)
+def test_what_waits_for_the_operator(road):
+    own, limit = folded(road).proposals[ID], datetime(2027, 1, 2, 9, 1, tzinfo=timezone.utc)
+    want = (("done_by_hand", "dead_letter"),) * 2 if own.state == "unknown" else DUE.get(road, ((), ()))
+    assert (al.waits(own, limit - timedelta(seconds=1), 24), al.waits(own, limit, 24)) == want
+    for now in (None, datetime(2027, 1, 2)):
+        with pytest.raises(ValueError):
+            al.waits(own, now, 24)
 
 
 def test_what_a_proposal_holds():
@@ -255,11 +376,12 @@ def test_the_example_line_of_the_adr():
     assert al.proposal_id("proj-a", "draft-4711") == "A-92ccdbf7cfcde770"
 
 
-def fold_events(count):
+def fold_events(count, broken=False):
     """Folds ``count`` rule lines and returns the trace events of the frames in ``al``."""
     ids = {n: al.proposal_id(P, f"k-{n}") for n in range(1, count + 1)}
     data = b"".join(raw({**lines("rule")[0], "seq": n, "idempotency_key": f"k-{n}", "proposal_id": own,
                          "chain_id": own}) for n, own in ids.items())
+    data = data.replace(b'"seq"', b'"seQ"') if broken else data
     events = 0
 
     def trace(frame, event, arg):
@@ -275,7 +397,7 @@ def fold_events(count):
         got = al.fold(data, P)
     finally:
         sys.settrace(previous)
-    assert (got.code, got.last_seq) == (None, count)
+    assert (got.code, got.last_seq, len(got.lost)) == (("ledger_damaged", count, count) if broken else (None, count, 0))
     return events
 
 
@@ -288,6 +410,8 @@ def test_a_long_ledger_costs_the_same_per_line():
     """It finds a loop over the earlier lines in this module, and not a copy inside one built-in call."""
     first, second = extra_events_per_line()
     assert first > 0 and first == second
+    short, middle, long = (fold_events(n, broken=True) for n in (500, 1000, 2000))
+    assert 0 < (middle - short) / 500 == (long - middle) / 1000
 
 
 def test_the_measure_sees_a_loop_over_the_earlier_lines(monkeypatch):

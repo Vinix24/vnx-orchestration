@@ -1,0 +1,1 @@
+- The reader of the approval box takes a `repaired` line only when it says exactly what the reader computed itself, and `waits` gives the choices of the operator (ADR-118, AB-3a part 2).
