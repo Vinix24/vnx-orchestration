@@ -211,7 +211,7 @@ def test_every_decide_command_parses_in_the_real_cli(source, ref, monkeypatch):
 SAMPLES = {"antwoord": (8, "antwoord:0123456789ab", None), "pr": (2, "pr:3073", {"ceiling": 5, "reason": "one_working_unit"}),
            "proposal": (2, "proposal:abc123def456", None), "rulegap": (2, "rulegap:backend-developer:NSF:a_rule", None),
            "grant": (2, GRANT, None), "dlv": (2, "dlv:abc", None), "oi": (2, "oi:7", None), "track": (2, "track:t1:done", None),
-           "config": (2, "config:k", None), "verdict": (2, "verdict:v1", None), "msg": (2, "msg:M-0123456789abcdef:no_ack", None)}
+           "config": (2, "config:k", None), "verdict": (2, "verdict:v1", None), "msg": (2, "msg:M-0123456789abcdef:no_ack", None), "action": (2, "action:A-0123456789abcdef", None)}
 
 
 @pytest.mark.parametrize("kind", sorted(oqa._REF))

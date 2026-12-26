@@ -11,7 +11,7 @@ import json
 import re
 import sqlite3
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,7 +32,7 @@ except ImportError:  # vnx-silent-except: imported as scripts.lib.operator_queue
 
 BRON = {"promote": 1, "besluit": 2, "vraag": 8}
 FORMS = ("dlv:<id>", "oi:<id>", "track:<id>:<fase>", "config:<sleutel>", "verdict:<id>", "antwoord:<hash>", "pr:<n>", "proposal:<id>",
-         "rulegap:<role>:<class>:<mechanism>", "msg:<message_id>:<reason>", "grant:<proposal_sha256>")
+         "rulegap:<role>:<class>:<mechanism>", "msg:<message_id>:<reason>", "grant:<proposal_sha256>", "action:<proposal_id>")
 _ID = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _REF = {
     "dlv": re.compile(rf"^dlv:({_ID})$"), "oi": re.compile(rf"^oi:({_ID})$"),
@@ -42,7 +42,7 @@ _REF = {
     "proposal": re.compile(r"^proposal:([0-9a-f]{12})\Z"),
     "rulegap": re.compile(r"^rulegap:([A-Za-z0-9][A-Za-z0-9_-]*):(KC|NSF|NSL|EI|TP|RACE|OTHER):([a-z][a-z0-9_]*)\Z"),
     "msg": re.compile(r"^msg:(M-[0-9a-f]{16}):(no_ack|unknown|stale)\Z"),
-    "grant": re.compile(r"^grant:([0-9a-f]{64})\Z"),
+    "grant": re.compile(r"^grant:([0-9a-f]{64})\Z"), "action": re.compile(r"^action:(A-[0-9a-f]{16})\Z"),
 }
 RULEGAP_ACCEPT, RULEGAP_REJECT = "accept", "reject"  # ADR-107: the whole answer vocabulary of a rulegap point
 # The one list of what ``answer`` takes: per kind the quote the morning agenda prints (None: the proposal's copy block).
@@ -55,6 +55,7 @@ REF_NOTES = {
     "config": "closes once that project config key is changed",
     "verdict": "closes once the cap verdict point for the same ref is decided",
     "msg": "closes once the message leaves the waiting state",
+    "action": "closes once the proposal no longer waits in the approval box; end it by hand with a command of its copy block",
     "proposal": 'later only defers, "afgewezen" rejects; approve in your own terminal: vnx daily-metrics approve <id> --action "..."',
     "rulegap": f"the command records {RULEGAP_ACCEPT}; the other answer is {RULEGAP_REJECT}",
 }
@@ -62,7 +63,7 @@ OI_ANSWERED = frozenset({"closed", "done", "deferred", "wontfix"})
 MAX_QUOTE = 300
 
 class RefRefused(ValueError):
-    """The ref is not one of the forms of ADR-076, its amendments, ADR-115 and ADR-116, or its point may not open."""
+    """The ref is not one of the forms of ADR-076, its amendments, ADR-115, ADR-116 and ADR-118, or its point may not open."""
 
 def parse_ref(text: Any) -> Tuple[str, Tuple[str, ...]]:
     """``(kind, parts)`` of a ref; raises RefRefused naming the forms for anything else."""
@@ -103,6 +104,8 @@ def ask(project_id: str, *, bron: str, ref: str, vraag: str, sluit_bij: str, kop
     if bron == "vraag" and ref == "antwoord":
         ref = question_ref(vraag)
     kind, parts = parse_ref(ref)
+    if kind == "action":  # its copy block goes into a terminal, so nobody else gives the text
+        raise RefRefused("the approval box opens an action:<proposal_id> point itself")
     if kind == "dlv":
         _dlv_refusal(project_id, parts[0], data_root)
     if bron == "promote" and kind != "dlv":
@@ -277,6 +280,7 @@ class _Source:
                  state_dir: Optional[Path] = None) -> None:
         self.project_id, self.sdir, self.now, self.state_dir, self._conn = project_id, sdir, now, state_dir, None
         self.cap_read: Optional[Dict[str, Any]] = None
+        self.actions: Optional[Tuple[Any, str]] = None  # what ``_standing_actions`` gives, once per source
 
     def conn(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -450,6 +454,29 @@ def _eval_grant(src: _Source, sha: str, point: Dict[str, Any]) -> tuple:
         return ("unknown", "the reader has no time to compare with expires_at")
     return ("closed", "vervallen", f"expired {expires_at}", "onbekend") if now >= end else _OPEN
 
+def _standing_actions(src: _Source) -> Tuple[Any, str]:
+    """``(what stands in the approval ledger, "")``, or ``(None, why)``; the why is a code or a type, never a path."""
+    try:
+        now = datetime.now(timezone.utc) if src.now is None else oq.parse_ts(src.now)
+        if now is None:
+            return None, "the reader has no time to judge the approval ledger with"
+        point = importlib.import_module("action_point")  # lazy: it imports operator_queue
+        where = Path(src.state_dir) if src.state_dir is not None else oq.state_dir_for(src.project_id)
+        return point.standing(src.project_id, where, now), ""
+    except Exception as exc:  # ActionRefused is a plain Exception: let through, it would stop every other point
+        return None, f"the approval ledger gives no answer ({getattr(exc, 'code', type(exc).__name__)})"
+
+def _eval_action(src: _Source, proposal_id: str) -> tuple:
+    """ADR-118 decision 12: open while the operator has a choice, closed on the state; no answer is never a close."""
+    if src.actions is None:
+        src.actions = _standing_actions(src)
+    picture, why = src.actions
+    if picture is None or proposal_id not in picture:
+        return ("unknown", why or f"{proposal_id} is not in the approval ledger")
+    proposal, choices = picture[proposal_id]
+    outcome = "vervallen" if proposal.state == "expired" else "beantwoord"
+    return _OPEN if choices else ("closed", outcome, f"approval ledger: {proposal_id}.state={proposal.state}", "onbekend")
+
 def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: Optional[Path]) -> tuple:
     try:
         kind, parts = parse_ref(point["ref"])
@@ -465,7 +492,7 @@ def _evaluate(src: _Source, project_id: str, point: Dict[str, Any], state_dir: O
             ts = _answer_ts(project_id, point["point_id"], state_dir)
             return _OPEN if ts is None else ("closed", "beantwoord", ts, "t0_namens_operator")
         evaluator = {"dlv": _eval_dlv, "oi": _eval_oi, "track": _eval_track, "config": _eval_config,
-                     "verdict": _eval_verdict, "pr": _eval_pr, "msg": _eval_msg, "grant": _eval_grant}.get(kind)
+                     "verdict": _eval_verdict, "pr": _eval_pr, "msg": _eval_msg, "grant": _eval_grant, "action": _eval_action}.get(kind)
         if evaluator in (_eval_track, _eval_config, _eval_verdict, _eval_pr, _eval_msg, _eval_grant):
             return evaluator(src, *parts, point)
         if evaluator:

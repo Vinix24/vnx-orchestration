@@ -413,6 +413,8 @@ action_screen.lines(proposal, approved, read_back) -> tuple[str, ...]  # each va
 action_screen.screen(folder, proposal, *, row, project_id, project_root, boundary) -> tuple[str, ...]  # for `resolve`: a refusal is a line with its code, and then no content
 action_screen.closing(proposal, outcome) -> tuple[str, ...]       # our own words again, after the content
 action_screen.fold(shown, width) -> tuple[str, ...]               # no line wider than `width` cells; each next part starts with `  | `
+action_point.standing(project_id, state_dir: Path, now) -> Mapping[str, tuple[Proposal, tuple[str, ...]]]  # as after a sweep, each with its `waits`; ActionRefused when the ledger gives no answer
+action_point.open_missing(project_id, *, state_dir: Path, now) -> tuple[str, ...]  # one inbox point per waiting proposal without an open one, the oldest first; closes nothing
 action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
 ```
 
