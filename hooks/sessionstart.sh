@@ -188,18 +188,11 @@ ${_top_items}"
       # writes — absent, not zeroed, when that beacon was never written.
       T0_LIFECYCLE=$(jq -r '.lifecycle.line // empty' "$_ci_file" 2>/dev/null || true)
 
-      # OI-3660: builds without a review verdict. Nothing on `ok` or in an index without the field.
-      T0_REVIEW_SILENCE=$(jq -r 'select((.review_silence.status // "ok") != "ok") | .review_silence.line // empty' "$_ci_file" 2>/dev/null || true)
-
       T0_STATE_SECTION="${T0_OPEN_ITEMS:-No open items data}
 ${T0_CONTRACT_INVALID}"
       if [ -n "$T0_LIFECYCLE" ]; then
         T0_STATE_SECTION="${T0_STATE_SECTION}
 ${T0_LIFECYCLE}"
-      fi
-      if [ -n "$T0_REVIEW_SILENCE" ]; then
-        T0_STATE_SECTION="${T0_STATE_SECTION}
-${T0_REVIEW_SILENCE}"
       fi
 
       # operator-vragen-tot-antwoord Q5 (ADR-076 besluit 10): the open points come from the

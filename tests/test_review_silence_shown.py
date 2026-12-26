@@ -1,9 +1,6 @@
 """OI-3660 part 2: missing reviews are shown, and a finished build is not written off. Every id is invented."""
 import json
-import os
-import subprocess
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
@@ -13,7 +10,6 @@ import review_silence as rs
 from gate_obligations import obligation_path, register_obligation
 from vnx_cli.commands import doctor
 
-ROOT = Path(__file__).resolve().parent.parent
 GATE, BUILD = "codex_gate", "01_code_generation"
 
 
@@ -144,28 +140,6 @@ def test_two_hundred_obligations_read_the_receipts_once(state, monkeypatch):
     assert (len(reads), confirms) == (1, [])
     runner.run(state)
     assert (len(reads), confirms) == (1, [])
-
-
-def _hook_output(tmp_path, index):
-    project = tmp_path / "project"
-    (project / ".claude" / "terminals" / "T0").mkdir(parents=True)
-    data = tmp_path / "vnx-data"
-    (data / "state").mkdir(parents=True)
-    (data / "state" / "t0_index.json").write_text(json.dumps(index))
-    env = {**os.environ, "PROJECT_ROOT": str(project), "VNX_HOME": str(ROOT), "VNX_DATA_DIR": str(data),
-           "VNX_DATA_DIR_EXPLICIT": "1", "VNX_SKIP_PROJECT_HOOK": "0", "VNX_SILENT_DEGRADED": "1",
-           "VNX_PROJECT_ID": "proj", "HOME": str(tmp_path / "home")}
-    env.pop("VNX_STATE_DIR", None)
-    out = subprocess.run(["bash", str(ROOT / "hooks" / "sessionstart.sh")], cwd=str(project / ".claude" / "terminals" / "T0"),
-                         env=env, capture_output=True, text=True, timeout=60)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
-
-
-@pytest.mark.parametrize("status, shown", [("silent", True), ("off", True), ("unmeasured", True), ("ok", False), (None, False)])
-def test_the_session_start_shows_the_line(tmp_path, status, shown):
-    index = {"review_silence": {"status": status, "line": "reviews: invented line"}} if status else {}
-    assert ("reviews: invented line" in _hook_output(tmp_path, index)) is shown
 
 
 def _doctor(state):
