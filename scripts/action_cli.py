@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,7 @@ import action_list
 import action_offer
 import action_operator
 import action_repair
+import action_result
 from action_classes import ActionRefused, exit_code
 from action_output import masked
 from agent_message_roles import load_roles, role_for
@@ -79,6 +81,15 @@ def _claim(args: argparse.Namespace) -> Mapping[str, Any]:
         observed_account=args.observed_account, project_root=root, now=datetime.now(timezone.utc)))
 
 
+def _result(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The real ledger, as for ``claim``. No setting is read, so what was claimed can also end with the box ``off``."""
+    _project_root(args.project)
+    claim = int(args.claim) if re.fullmatch("[1-9][0-9]{0,15}", args.claim) else None  # None is refused as ``claim``
+    return dataclasses.asdict(action_result.result(
+        state_dir_for(args.project) / "action_proposals.ndjson", args.project, args.proposal_id, claim=claim,
+        outcome=args.outcome, data=_stdin(), now=datetime.now(timezone.utc)))
+
+
 def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
     """The gate comes before the first read, and only the ids that the operator saw become ``unknown``."""
     _project_root(args.project)
@@ -113,6 +124,8 @@ _COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate
              "offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
              "claim": (_claim, "claim an approved proposal once, with its content on stdin; act only on exit 0",
                        ("proposal_id", "--project"), ("--observed-account",)),
+             "result": (_result, "say what became of a claim, on stdin; exit 0 is a written line, so read the state",
+                        ("proposal_id", "--project", "--claim", "--outcome")),
              "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
              "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
