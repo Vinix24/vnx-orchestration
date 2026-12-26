@@ -2774,6 +2774,15 @@ def _review_silence_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
         return {"status": "unmeasured", "line": f"reviews: unmeasured ({type(exc).__name__}: {exc})"[:300]}
 
 
+def _logins_section() -> Dict[str, Any]:
+    """OI-3664: when each claude login ends; an error is ``unseen``, never a raise."""
+    try:
+        import login_notice  # noqa: PLC0415
+        return login_notice.measure(now=_now_utc())
+    except Exception as exc:  # vnx-silent-except: reported as status=unseen in the section itself
+        return {"status": "unseen", "logins": [], "renew": None, "line": f"logins: not measured ({type(exc).__name__})"}
+
+
 def _lifecycle_count_index_summary(state_dir: Path) -> Dict[str, Any]:
     """ADR-045 K-9 rule 6: the count beacon, compact, for the SessionStart briefing.
 
@@ -2910,9 +2919,8 @@ def build_t0_state(
 
     # Fabric-freshness: resolve the tracks store ONCE (the central per-project
     # SSOT, with local fallback) and use it for BOTH the reconcile AND the
-    # canonical projection, so the snapshot is internally coherent — the
-    # freshness marker and canonical_tracks never reflect different stores.
-    # (Migration 0028 / the derived_status column is applied out-of-band by
+    # canonical projection, so the freshness marker and canonical_tracks never
+    # reflect different stores. (Migration 0028 / derived_status is applied by
     # migrate_future_system.py, NOT by _init_and_check_db; a store without it
     # degrades to a precondition_unmet marker.)
     tracks_store = _resolve_tracks_store(state_dir, project_id)
@@ -2937,6 +2945,7 @@ def build_t0_state(
     memory_ledger = _build_memory_ledger(state_dir)  # geheugen-in-de-store M4
     review_silence = _review_silence_section(project_id, state_dir)  # OI-3660: before the inbox, it can open a point
     operator_inbox = _build_operator_inbox(project_id, state_dir)  # operator-vragen-tot-antwoord Q5
+    logins = _logins_section()  # OI-3664
     besluiten = _build_besluiten(project_id, state_dir)  # besluitenregister B4
     permission_proposals = _permission_open_view(state_dir, project_id)  # permissieblokkades-leren L6
     elapsed = time.monotonic() - start
@@ -2971,6 +2980,7 @@ def build_t0_state(
         "lifecycle_count": lifecycle_count,
         "memory_ledger": memory_ledger,
         "review_silence": review_silence,
+        "logins": logins,
         "operator_inbox": operator_inbox,
         "besluiten": besluiten,
         "_strategic_state_heavy": strategic_state_heavy,
@@ -3140,8 +3150,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
-        # D5: live_work replaces terminals, queue.active and active_dispatches.
-        # The headless lane uses no terminals and never writes dispatches/active/.
+        # D5: live_work replaces terminals, queue.active and active_dispatches (headless).
         "queue": {
             "pending": queues.get("pending_count", 0),
             "open_prs": None if pr_unavailable else len(pr_queue.get("open_prs") or []),
@@ -3157,6 +3166,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
         "contract_invalid": _contract_invalid_index_summary(state.get("contract_invalid")),
         "lifecycle": state.get("lifecycle_count") or {},
         "review_silence": {key: (state.get("review_silence") or {}).get(key, "unmeasured") for key in ("status", "line")},
+        "logins": {key: (state.get("logins") or {}).get(key, "unseen") for key in ("status", "line")},
         "last_rebuild_seconds": state.get("_build_seconds"),
         "operator_inbox": state.get("operator_inbox")
         or {"status": "error", "reason": "operator_inbox missing from the state"},

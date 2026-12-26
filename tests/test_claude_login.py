@@ -37,25 +37,34 @@ def cli(tmp_path, monkeypatch, real_claude_login):
     bin_dir = tmp_path / "standin"
     bin_dir.mkdir()
     out, seen = tmp_path / "answer.txt", tmp_path / "seen.json"
+    folders, log = tmp_path / "folders.json", tmp_path / "calls.ndjson"
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
 
-    def install(text="", *, code=0, sleep=0):
+    def install(text="", *, code=0, sleep=0, per_folder=None):
+        """``per_folder`` answers by CLAUDE_CONFIG_DIR ("" for a call without it)."""
         out.write_text(text, encoding="utf-8")
+        folders.write_text(json.dumps(per_folder or {}), encoding="utf-8")
         script = bin_dir / "claude"
         script.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys, time\n"
             "note = {'argv': sys.argv[1:], 'env': dict(os.environ), 'cwd': os.getcwd(), 'stdin': sys.stdin.read()}\n"
             f"json.dump(note, open({str(seen)!r}, 'w'))\n"
+            f"open({str(log)!r}, 'a').write(json.dumps(note) + '\\n')\n"
             f"time.sleep({sleep})\n"
-            f"sys.stdout.write(open({str(out)!r}, encoding='utf-8').read())\n"
+            f"per = json.load(open({str(folders)!r}, encoding='utf-8'))\n"
+            "asked = os.environ.get('CLAUDE_CONFIG_DIR', '')\n"
+            f"sys.stdout.write(per[asked] if asked in per else open({str(out)!r}, encoding='utf-8').read())\n"
             f"sys.exit({code})\n",
             encoding="utf-8",
         )
         script.chmod(0o755)
 
-    return NS(install=install, seen=lambda: json.loads(seen.read_text(encoding="utf-8")), bin=bin_dir)
+    def calls():
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+    return NS(install=install, seen=lambda: json.loads(seen.read_text(encoding="utf-8")), calls=calls, bin=bin_dir)
 
 
 def _read(now=_NOW):
@@ -115,8 +124,8 @@ def test_a_good_login_is_one_line(cli, capsys, answer, says):
 
 
 @pytest.mark.parametrize("answer,code,says", [
-    (_answer(False), 1, "is signed out"),
-    (_answer(False, "not a date"), 1, "is signed out"),
+    (_answer(False), 1, "no login is visible for"),
+    (_answer(False, "not a date"), 1, "no login is visible for"),
     (_answer(ends_at="2020-01-02T03:04:00Z"), 0, "ended on 2020-01-02 03:04 UTC"),
 ])
 def test_a_login_that_is_over_is_refused(cli, capsys, answer, code, says):

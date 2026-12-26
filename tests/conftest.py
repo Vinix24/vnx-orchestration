@@ -726,7 +726,7 @@ def _claude_login_off(monkeypatch: pytest.MonkeyPatch):
 
     real = claude_login.read
     off = claude_login.Login("unmeasured", None, "off in tests")
-    monkeypatch.setattr(claude_login, "read", lambda env, *, now: off)
+    monkeypatch.setattr(claude_login, "read", lambda env, *, now, timeout=None: off)
     return real
 
 

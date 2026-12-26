@@ -700,9 +700,8 @@ def _claude_login_verdict() -> "ReachabilityVerdict":
     check is made anew at every start.
     """
     import claude_login  # noqa: PLC0415
-    from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env  # noqa: PLC0415
 
-    env = scrub_env(os.environ, DEFAULT_SCRUB_KEY_PATTERNS)
+    env = claude_login.builder_env(os.environ)
     login = claude_login.read(env, now=datetime.now(timezone.utc))
     folder = env.get("CLAUDE_CONFIG_DIR")
     which = f"the claude login of config folder {folder}" if folder else "the default claude login"
@@ -710,12 +709,13 @@ def _claude_login_verdict() -> "ReachabilityVerdict":
     ends = login.ends_at.strftime("%Y-%m-%d %H:%M UTC") if login.ends_at else None
     if login.state in ("ended", "signed_out"):
         if login.state == "ended":
-            what = f"ended on {ends}"
+            what = f"{which} ended on {ends}"
         else:
-            what = "is signed out" + (f" (end date {ends})" if ends else "")
+            what = (f"no login is visible for {which} from here: it is signed out, or USER, PATH "
+                    "or the keychain is missing in this environment" + (f" (end date {ends})" if ends else ""))
         return ReachabilityVerdict(
             block=True, code="claude-login-ended",
-            reason=f"{which} {what}. No builder is started. Renew it with: {renew}",
+            reason=f"{what}. No builder is started. Renew it with: {renew}",
         )
     if login.state == "ending":
         note = f"[dispatch_cli] [WARN] {which} ends on {ends}. Renew it with: {renew}"

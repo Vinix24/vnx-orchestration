@@ -14,7 +14,9 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Mapping, Optional
+from typing import Dict, Mapping, Optional
+
+from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env
 
 # ``loginExpiresAt`` is the LAST of two dates: the CLI says a login ends "between" two dates
 # three days apart (measured on two logins, and in the example of its documentation).
@@ -65,18 +67,25 @@ def _judge(answer: object, now: datetime) -> Login:
     return Login("ending" if ends_at - now < ENDING_WINDOW else "good", ends_at, "")
 
 
-def read(env: Mapping[str, str], *, now: datetime) -> Login:
-    """The login of ``claude`` as a child with exactly ``env`` would see it. Never raises."""
+def builder_env(environ: Mapping[str, str]) -> Dict[str, str]:
+    """``environ`` as a builder gets it: without the names the lane scrubs."""
+    return scrub_env(environ, DEFAULT_SCRUB_KEY_PATTERNS)
+
+
+def read(env: Mapping[str, str], *, now: datetime, timeout: Optional[float] = None) -> Login:
+    """The login of ``claude`` as a child with exactly ``env`` would see it. Never raises.
+    ``timeout`` is the time limit in seconds; the default is 10."""
+    limit = _TIMEOUT_SECONDS if timeout is None else timeout
     try:
         done = subprocess.run(
             ["claude", "auth", "status", "--json"], env=dict(env),
             cwd=env.get("HOME") or os.path.expanduser("~"), stdin=subprocess.DEVNULL,
-            capture_output=True, timeout=_TIMEOUT_SECONDS,
+            capture_output=True, timeout=limit,
         )
     except FileNotFoundError:  # vnx-silent-except: returned as unmeasured; the door prints why
         return _unmeasured("no claude binary")
     except subprocess.TimeoutExpired:  # vnx-silent-except: returned as unmeasured; the door prints why
-        return _unmeasured(f"no answer within {_TIMEOUT_SECONDS} seconds")
+        return _unmeasured(f"no answer within {limit} seconds")
     except Exception:  # vnx-silent-except: returned as unmeasured; the text could quote the answer, so it is dropped
         return _unmeasured("the command could not run")
     # The exit code is not looked at: without a login it is 1, with the answer on stdout all the same.

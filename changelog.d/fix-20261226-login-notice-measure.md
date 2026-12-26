@@ -1,0 +1,1 @@
+- The T0 state (`logins`) and `vnx doctor` (`claude:login`) say when each claude login ends, a week ahead; the door now says "no login is visible from here" instead of "is signed out" (OI-3664, part 2a).
