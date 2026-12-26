@@ -135,6 +135,8 @@ class Proposal:
     difference_seen: bool = False
     differs_in: Tuple[str, ...] = ()
     successor: Optional[str] = None
+    result_ref: Optional[str] = None  # of its last ``result`` line
+    final_sha256: Optional[str] = None  # of its last ``observed`` line
 
 
 @dataclass(frozen=True)
@@ -309,6 +311,10 @@ def _step(proposals: Dict[str, Proposal], line: Dict[str, Any]) -> None:
         new.update(voided=True, reason="content_changed")
     if line.get("differs_in"):
         new.update(difference_seen=True, differs_in=tuple(line["differs_in"]))
+    if event == "result":
+        new["result_ref"] = line["result_ref"]
+    if event == "observed":
+        new["final_sha256"] = line["final_sha256"]
     proposals[line["proposal_id"]] = replace(own, **new)
 
 
