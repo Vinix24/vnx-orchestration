@@ -43,7 +43,9 @@ class TestRunsClean:
         data_dir = tmp_path / "data"
         env = {
             k: v for k, v in os.environ.items()
-            if k not in ("VNX_CANONICAL_ROOT", "VNX_PROJECT_ID", "VNX_DISPATCH_PATHS")
+            if k not in ("VNX_CANONICAL_ROOT", "VNX_PROJECT_ID", "VNX_DISPATCH_PATHS",
+                         # OI-3664: with a tmp HOME and without these, the build asks no real login.
+                         "CLAUDE_CONFIG_DIR", "VNX_ACCOUNT_DIRS")
         }
         # Own state only: nothing under the real ~/.vnx-data may be read or written.
         env.update({
