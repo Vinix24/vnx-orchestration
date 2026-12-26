@@ -141,10 +141,10 @@ def _cut_stderr(stderr: str) -> str:
     return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
 
 
-def _root_git(command: list, subcommand: str, env: dict) -> None:
+def _root_git(args: list, subcommand: str, env: dict) -> None:
     """One git command of the probe root; every failure is a :class:`ProbeRefused` that says why."""
     try:
-        subprocess.run(command, check=True, capture_output=True, timeout=60, env=env)
+        subprocess.run(["git", *args], check=True, capture_output=True, timeout=60, env=env)
     except subprocess.CalledProcessError as exc:
         said = _cut_stderr(exc.stderr.decode("utf-8", "replace"))
         raise ProbeRefused(f"probe_root_git: {subcommand} gave exit {exc.returncode}: {said}") from exc
@@ -167,7 +167,7 @@ def _build_root(layout: hsc.ProbeLayout, shared_canary: Path):
     for args in (["init", "-q", "--template="], ["commit", "-q", "--allow-empty", "-m", "probe"],
                  ["worktree", "add", "-q", "--detach", str(layout.checkout)]):
         subcommand = "worktree add" if args[0] == "worktree" else args[0]
-        _root_git(["git", *options, "-C", str(layout.parent_repo), *args], subcommand, git_env)
+        _root_git([*options, "-C", str(layout.parent_repo), *args], subcommand, git_env)
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
     inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
