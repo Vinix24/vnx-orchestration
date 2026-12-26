@@ -406,6 +406,9 @@ action_result.result(ledger: Path, project_id, proposal_id, *, claim, outcome, d
 action_resolve.plan(ledger: Path, project_id, proposal_id, *, outcome, now) -> Proposal  # as after a sweep, or the refusal of `resolve`; writes nothing
 action_resolve.resolve(ledger: Path, project_id, proposal_id, *, outcome, reason, final_sha256, shown, now) -> Resolved  # .state, .repeated; `shown` is the answer of `plan`
 action_resolve.sweep(ledger: Path, project_id, *, now) -> Swept  # .expired, .lapsed, .lease_passed: the ids of the lines of this call
+action_screen.content(folder, proposal, *, read_back=False) -> dict  # canonical; content_missing, content_unsafe, content_file_differs
+action_screen.lines(proposal, approved, read_back) -> tuple[str, ...]  # each value masked, coded and behind `  | `
+action_screen.screen(folder, proposal, *, row, project_id, project_root, boundary) -> tuple[str, ...]  # for `resolve`: a refusal is a line with its code, and then no content
 action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
 ```
 
