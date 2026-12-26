@@ -60,6 +60,7 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.7`` adds ``review_silence`` (OI-3660) and ``logins`` (OI-3664): status and line.
   - t0_index.json schema ``t0_index/1.6`` (permissieblokkades-leren L6) adds ``permission_proposals``: the open
     proposals and notifications of the proposal store, at most 5 plus ``more``; an unreadable store is
     ``available: false`` with a reason.
@@ -2774,11 +2775,11 @@ def _review_silence_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
         return {"status": "unmeasured", "line": f"reviews: unmeasured ({type(exc).__name__}: {exc})"[:300]}
 
 
-def _logins_section() -> Dict[str, Any]:
-    """OI-3664: when each claude login ends; an error is ``unseen``, never a raise."""
+def _logins_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
+    """OI-3664: when each claude login ends, and the one inbox point of this machine; an error is ``unseen``, never a raise."""
     try:
         import login_notice  # noqa: PLC0415
-        return login_notice.measure(now=_now_utc())
+        return login_notice.refresh(project_id, state_dir, now=_now_utc())
     except Exception as exc:  # vnx-silent-except: reported as status=unseen in the section itself
         return {"status": "unseen", "logins": [], "renew": None, "line": f"logins: not measured ({type(exc).__name__})"}
 
@@ -2944,8 +2945,8 @@ def build_t0_state(
     lifecycle_count = _lifecycle_count_index_summary(state_dir)
     memory_ledger = _build_memory_ledger(state_dir)  # geheugen-in-de-store M4
     review_silence = _review_silence_section(project_id, state_dir)  # OI-3660: before the inbox, it can open a point
+    logins = _logins_section(project_id, state_dir)  # OI-3664: before the inbox, it can open a point
     operator_inbox = _build_operator_inbox(project_id, state_dir)  # operator-vragen-tot-antwoord Q5
-    logins = _logins_section()  # OI-3664
     besluiten = _build_besluiten(project_id, state_dir)  # besluitenregister B4
     permission_proposals = _permission_open_view(state_dir, project_id)  # permissieblokkades-leren L6
     elapsed = time.monotonic() - start
@@ -3146,7 +3147,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.6",
+        "schema": "t0_index/1.7",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],

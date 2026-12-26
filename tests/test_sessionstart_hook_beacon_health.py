@@ -168,6 +168,13 @@ def test_the_session_start_shows_the_review_silence_line(tmp_path, monkeypatch, 
     assert ("reviews: invented line" in ctx) is shown, ctx
 
 
+@pytest.mark.parametrize("status, shown", [("ending", True), ("ended", True), ("good", False), ("unseen", False), (None, False)])
+def test_the_session_start_shows_the_login_line(tmp_path, monkeypatch, status, shown):
+    index = {"logins": {"status": status, "line": "logins: invented line"}} if status else {}
+    ctx = _context_with_index(tmp_path, monkeypatch, json.dumps(index))
+    assert ("logins: invented line" in ctx) is shown, ctx
+
+
 def test_an_index_that_is_no_json_gives_no_review_line(tmp_path, monkeypatch):
     text = '{"review_silence": {"status": "silent", "line": "reviews: invented line"'
     assert "reviews: invented line" not in _context_with_index(tmp_path, monkeypatch, text)

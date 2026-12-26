@@ -204,3 +204,7 @@ expiry and automatic creation of proposal points belong to M5b; M5a does not imp
 ## Amendment (2026-12-26): the state builder writes a point when the reviews are silent (OI-3660)
 
 `scripts/lib/review_silence.py` counts the builds since the last review verdict. From `VNX_REVIEW_SILENCE_LIMIT` on the reviews are silent, and while they are there is one open point: bron 8, ref `config:VNX_REVIEW_SILENCE_OFF`, `opened_by` `review-silence`. A verdict closes it as `beantwoord`; the limit or a date off closes it as `vervallen`; the reader of source 8 closes it when the setting changed. When it is closed and the reviews are still silent, or silent again, the next state build opens a new one with the next `revisie`, whatever closed the last one. An open point stays as it is, so a build adds no second one. `build_t0_state` writes this point itself, for this one source only: the measurement costs 0.12 s on a ledger of 230 MB. It still runs no other reader and writes no `presented` line.
+
+## Amendment (2026-12-26): the state builder writes a point when a Claude login ends (OI-3664)
+
+`scripts/lib/login_notice.py` opens one point, `VNX_LOGIN_NOTICE_DAYS` before the first end date: bron 8, ref `config:VNX_LOGIN_NOTICE_DAYS`, `opened_by` `login-notice`. The owner is the first project in `~/.vnx/projects.json`, because a login belongs to the machine; without a readable registry each project is its own owner. A new end date of that folder closes it as `beantwoord`; the setting (0, or fewer days) as `vervallen`; a login that is not seen changes nothing.

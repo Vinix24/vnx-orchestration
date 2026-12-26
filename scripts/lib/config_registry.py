@@ -632,6 +632,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "inbox point (row; 1 to 100, else 20).", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_REVIEW_SILENCE_OFF": _e("VNX_REVIEW_SILENCE_OFF", "string", "", "gate", "`<YYYY-MM-DD> <reason>`: no review silence signal through "
         "that day in UTC (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    # No ``minimum``: it would make a value that does not count look like a store that cannot be read.
+    "VNX_LOGIN_NOTICE_DAYS": _e("VNX_LOGIN_NOTICE_DAYS", "integer", "7", "gate", "Days before the first end date of a claude login that "
+        "its inbox point opens (row; 0 to 30, else 7; 0 is no point).", approval=True, subsystem="governance-enforcement-stack",
+        status="ACTIVATE", read_site_wired=True),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "

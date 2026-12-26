@@ -144,7 +144,7 @@ def test_index_carries_permission_proposals_capped_at_five_with_more(state):
     assert view["available"] and view["total"] == 7 and view["more"] == 2 and len(view["items"]) == 5
     assert view["items"][0]["rule"].startswith("Bash(cmd") and view["items"][0]["kind"] == "permissie"
     index = bts._build_t0_index({"permission_proposals": view})
-    assert index["schema"] == "t0_index/1.6" and index["permission_proposals"] == view
+    assert index["schema"] == "t0_index/1.7" and index["permission_proposals"] == view
 
 
 def test_index_marks_an_unreadable_store_and_a_missing_section(state):

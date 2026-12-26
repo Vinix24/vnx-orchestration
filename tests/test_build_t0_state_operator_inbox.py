@@ -131,7 +131,7 @@ def test_failing_summary_read_is_an_error_and_the_rest_of_the_index_is_built(env
     monkeypatch.setattr(oq, "read_inbox_summary", boom)
     doc = bts.build_t0_state(state, dispatches)
     assert doc["operator_inbox"] == {"status": "error", "reason": "RuntimeError: summary exploded"}
-    assert bts._build_t0_index(doc)["schema"] == "t0_index/1.6"
+    assert bts._build_t0_index(doc)["schema"] == "t0_index/1.7"
 
 
 # ── the hook ────────────────────────────────────────────────────────────────

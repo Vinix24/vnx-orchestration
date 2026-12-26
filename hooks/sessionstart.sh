@@ -191,6 +191,9 @@ ${_top_items}"
       # OI-3660: builds without a review verdict. Nothing on `ok` or in an index without the field.
       T0_REVIEW_SILENCE=$(jq -r 'select((.review_silence.status // "ok") != "ok") | .review_silence.line // empty' "$_ci_file" 2>/dev/null || true)
 
+      # OI-3664: a claude login that ends within days or has ended. Nothing on `good`, `unseen` or without the field.
+      T0_LOGINS=$(jq -r 'select(.logins.status == "ending" or .logins.status == "ended") | .logins.line // empty' "$_ci_file" 2>/dev/null || true)
+
       T0_STATE_SECTION="${T0_OPEN_ITEMS:-No open items data}
 ${T0_CONTRACT_INVALID}"
       if [ -n "$T0_LIFECYCLE" ]; then
@@ -200,6 +203,10 @@ ${T0_LIFECYCLE}"
       if [ -n "$T0_REVIEW_SILENCE" ]; then
         T0_STATE_SECTION="${T0_STATE_SECTION}
 ${T0_REVIEW_SILENCE}"
+      fi
+      if [ -n "$T0_LOGINS" ]; then
+        T0_STATE_SECTION="${T0_STATE_SECTION}
+${T0_LOGINS}"
       fi
 
       # operator-vragen-tot-antwoord Q5 (ADR-076 besluit 10): the open points come from the
