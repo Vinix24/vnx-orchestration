@@ -507,8 +507,7 @@ def classify_failure(
     # scan that instead so it is never silently discarded.
     signal_text = error.lower() if error else completion.lower()
 
-    named = _classify_named_ends(signal_text, error, completion, provider)
-    if named is not None:
+    if (named := _classify_named_ends(signal_text, error, completion, provider)) is not None:
         return named
 
     # ── credit / balance exhaustion ────────────────────────────────────────

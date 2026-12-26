@@ -28,7 +28,8 @@ import test_k5b_governed_end_state as k5b  # noqa: E402
 import weekly_digest  # noqa: E402
 from append_receipt_internals import payload  # noqa: E402
 from dispatch_spec import Provider  # noqa: E402
-from failure_classification import classify_failure, stopped_on_login  # noqa: E402
+import failure_classification  # noqa: E402  (by attribute, so the old code runs the tests)
+from failure_classification import classify_failure  # noqa: E402
 from provider_dispatch import _PROVIDER_LANE_COOLDOWN_FAILURE_CLASSES  # noqa: E402
 from provider_spawns.claude_spawn import ClaudeSpawnResult  # noqa: E402
 from providers.smart_router.tier_routing import escalate_tier  # noqa: E402
@@ -209,7 +210,7 @@ def test_a_refusal_followed_by_a_real_failure_is_that_failure():
     refused = {"dispatch_id": "d", "failure_class": "login_ended", "delivery_state": "delivery_refused",
                "status": "blocked"}
     failed = {"dispatch_id": "d", "failure_class": "unknown", "status": "failed", "failure_reason": "red"}
-    assert stopped_on_login([refused]) and not stopped_on_login([refused, failed])
+    assert failure_classification.stopped_on_login([refused]) and not failure_classification.stopped_on_login([refused, failed])
     assert learning_failure_class.classify_failure([refused, failed]) == "failed"
     assert dispatch_outcome_classifier._classify_receipts([refused, failed]) == ("failure", "red")
 
@@ -228,7 +229,7 @@ def test_a_refused_fire_is_booked_once_and_the_same_id_fires_after_the_renewal(c
         assert (line["failure_class"], line["delivery_state"]) == ("login_ended", "delivery_refused")
         assert line["failure_reason"].startswith("login_ended: the default claude login ended on ")
         assert cqs_calculator.calculate_cqs(line, None)["cqs"] is None
-        assert stopped_on_login([line])
+        assert failure_classification.stopped_on_login([line])
 
         cli.install(_answer(ends_at="2999-01-01T00:00:00Z"))
         assert dispatch_cli.run_dispatch(pending.spec, dry_run=False) == 0
