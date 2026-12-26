@@ -39,9 +39,10 @@ def verdict(state, hours, seat="codex_gate", outcome="pass", pr=None, **other):
         blocking_count=int(outcome == "fail"), report_path="r.md", dispatch_id="r", recorded_at=iso(hours), **other))
 
 
-def setting(state, name, value):
+def setting(state, name, value, hours=0):
     with sqlite3.connect(state / "runtime_coordination.db") as conn:
-        config_store_db.set_config(conn, PID, name, value, actor="op", approval_id="a")
+        event = config_store_db.set_config(conn, PID, name, value, actor="op", approval_id="a")["event_id"]
+        conn.execute("UPDATE project_config_audit SET changed_at = ? WHERE event_id = ?", (iso(hours), event))
 
 
 def look(state, hours=1000):  # (status, builds, the points, the line)
@@ -50,12 +51,10 @@ def look(state, hours=1000):  # (status, builds, the points, the line)
 
 
 def test_one_point_per_silence(state):
-    builds(state, 1, 19)
-    assert look(state, 19)[:3] == ("ok", 19, [])
-    for n in range(20, 41):
+    for n in range(1, 41):
         builds(state, n, n)
-        assert look(state, n)[:3] == ("silent", n, [("open", 1)]) and len(oq.read_lines(PID, state_dir=state)) == 1
-    assert f"{rs.OFF} '<YYYY-MM-DD> <reason>' --project-id {PID}" in oq.read_lines(PID, state_dir=state)[0]["kopieerblok"]
+        assert look(state, n)[:3] == (("silent", n, [("open", 1)]) if n >= 20 else ("ok", n, []))
+    assert [f"{rs.OFF} '<YYYY-MM-DD> <reason>' --project-id {PID}" in line["kopieerblok"] for line in oq.read_lines(PID, state_dir=state)] == [True]
     verdict(state, 41), builds(state, 42, 61)  # nobody looked in between: the old point closes and the new one opens in one go
     assert look(state, 61)[:3] == ("silent", 20, [("beantwoord", 1), ("open", 2)])
 
@@ -72,15 +71,18 @@ def test_a_verdict_of_each_seat_closes_the_point_and_the_others_do_not(state, se
     assert oq.read_lines(PID, state_dir=state)[-1]["bewijs"] == f"verdict {outcome} of {seat} on PR 25, {iso(24)}"
 
 
-def test_the_setting_its_reader_and_the_days_off(state):
-    builds(state, 1, 20), look(state, 20), setting(state, rs.OFF, "without a date")
-    ask.read_asked(PID, state_dir=state, data_root=state.parent)  # closes the point: the setting changed
-    assert look(state, 21)[:3] == ("silent", 20, [("beantwoord", 1)])  # the same silence opens no other one
-    setting(state, rs.OFF, "2026-01-07 reviews run elsewhere")
-    assert look(state, 71.9999)[:3] == ("off", 20, [("beantwoord", 1)])
-    assert [look(state, hours)[:3] for hours in (72, 90)] == [("silent", 20, [("beantwoord", 1), ("open", 2)])] * 2
-    setting(state, rs.OFF, "2026-01-09 and longer")
-    assert look(state, 91)[:3] == ("off", 20, [("beantwoord", 1), ("vervallen", 2)])
+@pytest.mark.parametrize("name, value, then, status, first, closed", [
+    (rs.OFF, "<YYYY-MM-DD> <reason>", "<YYYY-MM-DD> <reason>", "silent", "open", "beantwoord"),  # the copy block, not filled in
+    (rs.LIMIT, "50", "50", "ok", "vervallen", "vervallen"), (rs.OFF, "2026-01-09 why", "", "off", "vervallen", "vervallen")])
+def test_the_setting_its_reader_and_the_days_off(state, name, value, then, status, first, closed):
+    builds(state, 1, 20), look(state, 20), setting(state, name, value, 21)
+    assert look(state, 22)[:3] == (status, 20, [(first, 1)])
+    setting(state, name, then, 23), builds(state, 21, 70)
+    for _ in range(2):  # the reader closes an open point 1, because the setting changed, and leaves point 2 open
+        ask.read_asked(PID, state_dir=state, data_root=state.parent)
+        assert look(state, 70)[:3] == ("silent", 70, [(closed, 1), ("open", 2)])
+    setting(state, rs.OFF, "2026-01-07 reviews run elsewhere", 71)
+    assert [look(state, hours)[2][1:] for hours in (71.9999, 72, 90)] == [[("vervallen", 2)], *[[("vervallen", 2), ("open", 3)]] * 2]
 
 
 @pytest.mark.parametrize("name, value, why", [

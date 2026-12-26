@@ -107,21 +107,19 @@ def measure(project_id: str, state_dir: Path, *, now: datetime, receipts: Option
 
 
 def sync_inbox(project_id: str, state_dir: Path, state: Dict[str, Any], now: datetime) -> None:
-    """One point per silence, open or closed; an older one closes on the state."""
+    """While the reviews are ``silent`` there is one open point, whatever closed the last one; one of an older silence closes."""
     lines, last = oq.read_lines(project_id, state_dir=state_dir), state["last_verdict"]
     where = {"now": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "state_dir": state_dir}
     own = {one["point_id"] for one in lines if one["kind"] == "opened" and one["opened_by"] == OPENED_BY}
     same = [one for one in oq._fold(lines).values() if (one["bron"], one["ref"]) == (BRON, REF)]
-    since, wanted = oq.parse_ts(state["since"]), state["status"] == "silent"
-    for point in (one for one in same if one["point_id"] in own):
-        if state["status"] == "silent" and (since is None or oq.parse_ts(point["asked_at"]) >= since):
-            wanted = False  # this silence has its point
-        elif point["state"] == "open":
-            outcome, proof = "vervallen", f"signal off until {state['off_until']}" if state["status"] == "off" else state["line"]
-            if last and oq.parse_ts(last["at"]) >= oq.parse_ts(point["asked_at"]):
-                outcome, proof = "beantwoord", f"verdict {last['verdict']} of {last['seat']} on PR {last['pr']}, {last['at']}"
-            oq.close_point(project_id, point["point_id"], uitkomst=outcome, bewijs=proof, beantwoord_door=OPENED_BY, **where)
-    if wanted:
+    for point in (one for one in same if one["point_id"] in own and one["state"] == "open"):
+        if state["status"] == "silent" and oq.parse_ts(point["asked_at"]) >= oq.parse_ts(state["since"] or point["asked_at"]):
+            return  # this silence has its open point
+        outcome, proof = "vervallen", f"signal off until {state['off_until']}" if state["status"] == "off" else state["line"]
+        if last and oq.parse_ts(last["at"]) >= oq.parse_ts(point["asked_at"]):
+            outcome, proof = "beantwoord", f"verdict {last['verdict']} of {last['seat']} on PR {last['pr']}, {last['at']}"
+        oq.close_point(project_id, point["point_id"], uitkomst=outcome, bewijs=proof, beantwoord_door=OPENED_BY, **where)
+    if state["status"] == "silent":
         seen = f"the last was {last['seat']} on PR {last['pr']}, {last['at']}" if last else "there never was one"
         oq.open_point(project_id, bron=BRON, ref=REF, opened_by=OPENED_BY, revisie=max((p["revisie"] for p in same), default=0) + 1, **where,
                       vraag=f"{state['builds']} builds without a review verdict; {seen}. Get the reviews running or switch the signal off."[:200],
