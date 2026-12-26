@@ -76,7 +76,7 @@ restricted folder, nothing unread to mark), `4` not written (lock or write), `5`
 
 ### Approval box (`vnx action`, `scripts/action_cli.py`)
 
-The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_CODES`. No JSON on stdout: repeat the call.
+The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_CODES`. `probe` also gives `3` (`partial`) and `4` (`failed`), decision 11. No JSON on stdout: repeat the call.
 
 ### Waiting for CI (`vnx ci`, `scripts/ci_cli.py`)
 

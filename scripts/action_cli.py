@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|resolve|sweep|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|resolve|sweep|repair|probe (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -24,6 +24,7 @@ import action_list
 import action_offer
 import action_operator
 import action_point
+import action_probe
 import action_repair
 import action_resolve
 import action_result
@@ -38,6 +39,7 @@ from operator_queue import state_dir_for
 from vnx_ids import PROJECT_ID_RE
 
 CONTRACT, MAX_STDIN = "vnx-action/1", 1024 * 1024
+RUN_EXIT = {"passed": 0, "partial": 3, "failed": 4}  # decision 11: ``ok`` is true for each, because the run is recorded
 ANSWERED_WAIT_S, SWEEP_WAIT_S = 2.0, 10.0  # for the inbox: a claim needs its exit code within the lease, a timer has time
 
 
@@ -54,7 +56,7 @@ def _project_root(project_id: str) -> Path:
     return root
 
 
-def _stdin() -> Dict[str, Any]:
+def _stdin(refusal: str = "input_invalid") -> Dict[str, Any]:
     """The one JSON object on stdin. A terminal is refused, so the command never waits for a person."""
     try:
         data = b"" if sys.stdin.isatty() else sys.stdin.buffer.read(MAX_STDIN + 1)
@@ -62,7 +64,7 @@ def _stdin() -> Dict[str, Any]:
             return action_content.parse(data)
     except (ActionRefused, OSError, ValueError, AttributeError):  # a closed stdin is None
         pass  # vnx-silent-except: refused on the next line, outside the except
-    raise ActionRefused("input_invalid", "stdin")
+    raise ActionRefused(refusal, "stdin")
 
 
 def _role() -> Optional[str]:
@@ -157,6 +159,15 @@ def _list(args: argparse.Namespace) -> Mapping[str, Any]:
     return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
 
 
+def _probe(args: argparse.Namespace) -> Mapping[str, Any]:
+    """For a timer: no terminal and no operator. Without ``--observed`` stdin is not touched. With it None never reaches
+    ``run``, which reads None as a run without the observed half."""
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    observed = _stdin("observed_invalid") if args.observed else None
+    return action_probe.run(observed, project_id=args.project, project_root=root, state_dir=state_dir,
+                            trigger=args.trigger, now=datetime.now(timezone.utc))
+
+
 def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
     """The register alone, with the field names of its file: no project, store, terminal or operator."""
     found = action_classes.load()
@@ -180,7 +191,9 @@ _COMMANDS = {"classes": (_classes, False, "which actions exist, with the class a
                          ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
              "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
              "repair": (_repair, True, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
-                        ("--restored", "--clock"), ("--probe",))}
+                        ("--restored", "--clock"), ("--probe",)),
+             "probe": (_probe, False, "test the box with made-up content; for a timer: 0 passed, 3 partial, 4 failed",
+                       ("--project", "--trigger"), ("--observed",))}  # its ledger is not the box, so it opens no point
 
 
 def _parser() -> _Parser:
@@ -214,20 +227,27 @@ def _to_open(args: Optional[argparse.Namespace], code: str = "", field: Optional
     return None if flag or code in ("project_unknown", "actor_not_operator") else args.project
 
 
+def _head(argv: Optional[List[str]]) -> Dict[str, Any]:
+    """What every answer starts with. It is read from the words, because wrong flags leave nothing else to read."""
+    words = (word for word in (sys.argv[1:] if argv is None else argv) if not word.startswith("-"))
+    return {"contract": CONTRACT, **({"probe_form": action_probe._FORM} if next(words, None) == "probe" else {})}
+
+
 def _answer(argv: Optional[List[str]]) -> Tuple[int, Dict[str, Any], Optional[str]]:
     """The one place that turns a result, a refusal or an error into an exit code and an answer; the last is ``_to_open``."""
-    args = None
+    args, head = None, _head(argv)
     try:
         args = _parser().parse_args(argv)
-        answer = {"contract": CONTRACT, "ok": True, **args.run(args)}  # only ``list`` says ok false, with a code
-        return 0 if answer["ok"] else exit_code(answer["code"]), answer, _to_open(args)
+        answer = {**head, "ok": True, **args.run(args)}  # only ``list`` says ok false, with a code
+        done = RUN_EXIT[answer["result"]] if "probe_form" in head else 0  # another word is an error, never 0
+        return done if answer["ok"] else exit_code(answer["code"]), answer, _to_open(args)
     except ActionRefused as error:
         extra = {name: value for name in ("field", "pattern") if (value := getattr(error, name, None)) is not None}
         code, detail = error.code, masked(str(error))
     except Exception as error:  # the type only: its text can hold content or a path
         extra, code, detail = {}, "internal_error", type(error).__name__
         _tell(detail)
-    return (exit_code(code), {"contract": CONTRACT, "ok": False, "code": code, "detail": detail, **extra},
+    return (exit_code(code), {**head, "ok": False, "code": code, "detail": detail, **extra},
             _to_open(args, code, extra.get("field")))
 
 
