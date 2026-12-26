@@ -120,6 +120,8 @@ The last four never count as good, and the report shows each of them apart. `qua
 
 **The account per group.** The nightly analysis runs the work of a client group on the Claude login that the operator names for it in `session_accounts` of the boundary file. The rows of a session are those of every client path its text names and, for a client session, that of its folder. A path or client folder without a row, rows with different config dirs, an unreadable transcript or a row whose config dir is missing defers the session; groups on one login share it. A deferred session never falls back to the default login, a second account or another provider.
 
+**Clients that said no.** The operator's refusal list, named by `client_refusal_list` in the boundary file, is the one source for a client's no to AI; the analysis copies it nowhere. A session that names such a client goes to no model on any lane, and an unusable list closes the analysis instead of letting it run without the list.
+
 ## What this does not do
 
 - It does not switch on the enforcement of builder permissions. That stays the operator's decision (ADR-057 § 7). Until then a lane does not refuse a forbidden write path; AO-4 settles which boundary holds, AO-5 measures whether a lane enforces it.

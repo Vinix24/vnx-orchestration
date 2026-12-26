@@ -180,6 +180,9 @@ class RunStats:
     deep_restricted_deferred: int = 0
     deep_no_lane_deferred: int = 0
     account_counts: Dict[str, int] = field(default_factory=dict)
+    deep_client_refused: int = 0
+    refusal_state: str = ""
+    refusal_waiting: int = 0
     suggestions: List[dict] = field(default_factory=list)
 
 
@@ -201,11 +204,11 @@ def deep_none_attempted(stats: "RunStats | None") -> bool:
 
     Deferred restricted sessions, config gaps and switched-off lanes all leave
     ``deep_attempts`` at 0 without a failure; the run analysed nothing it was asked to
-    (OI-2043). Not a failure (``fail`` stays for all-failed runs) but not ``ok`` either.
+    (OI-2043). A session of a client that said no was not due. Not a failure (``fail`` stays for all-failed runs) but not ``ok`` either.
     """
     if stats is None or stats.deep_attempts > 0:
         return False
-    return (stats.deep_restricted_deferred + stats.deep_config_skips
+    return (stats.deep_restricted_deferred - stats.deep_client_refused + stats.deep_config_skips
             + stats.deep_disabled_skips + stats.deep_no_lane_deferred) > 0
 
 

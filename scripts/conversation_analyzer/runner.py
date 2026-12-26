@@ -359,6 +359,7 @@ class ConversationAnalyzer:
         run_date = datetime.now().strftime("%Y-%m-%d")
         stats = RunStats()
         self.deep.reset_restricted_run()
+        self.deep.load_refusals()  # the beacon and digest name a bad list, also in a night without sessions
 
         boundary = content_class.load_boundary()
         if not boundary.configured:
@@ -386,7 +387,7 @@ class ConversationAnalyzer:
         if not sessions:
             log("INFO", "Nothing to analyze")
             self._copy_deep_counters(stats)
-            if not dry_run and stats.suggestions:
+            if not dry_run and (stats.suggestions or stats.refusal_state):
                 self._finalize_run(stats, session_rows, run_date)
             return stats
 
@@ -420,6 +421,8 @@ class ConversationAnalyzer:
         stats.deep_restricted_deferred = self.deep.deep_restricted_deferred
         stats.deep_no_lane_deferred = self.deep.deep_no_lane_deferred
         stats.account_counts = dict(self.deep.account_counts)
+        stats.deep_client_refused = self.deep.deep_client_refused
+        stats.refusal_state = self.deep.refusal_state
 
     def _stored_no_lane_backlog(self) -> int:
         """Stored no-lane deferrals this run can replay: they count against the Claude cost brake."""
@@ -577,10 +580,21 @@ class ConversationAnalyzer:
                       run_date: str):
         digest_id = f"digest_{run_date}"
         self._store_suggestions(stats.suggestions, digest_id)
+        stats.refusal_waiting = self._count_waiting(stats.refusal_state)
         markdown = self.digest_gen.generate(run_date, stats, session_rows, self.db_path)
         digest_path = self.digest_gen.write_digest(markdown, run_date)
         self._store_digest(run_date, stats, markdown, digest_path)
         log("SUCCESS", f"Digest written to: {digest_path}")
+
+    def _count_waiting(self, reason: str) -> int:
+        """Stored sessions that wait for the refusal list to be repaired."""
+        if not reason:
+            return 0
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM session_analytics WHERE project_id = ? "
+            "AND deep_deferred_reason = ? AND deep_analysis_json IS NULL",
+            (self._resolve_project_id(), reason),
+        ).fetchone()[0]
 
     def _print_summary(self, stats: RunStats, dry_run: bool, run_date: str):
         print(f"\n{Colors.GREEN}{'=' * 70}")

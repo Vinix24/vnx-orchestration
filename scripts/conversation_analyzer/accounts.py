@@ -10,6 +10,7 @@ NO_ACCOUNT_ROW = "no_account_row"
 MIXED_ACCOUNTS = "mixed_accounts"
 ACCOUNT_DIR_MISSING = "account_dir_missing"
 TRANSCRIPT_UNREADABLE = "transcript_unreadable"
+NO_GROUP = "no group"
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,11 @@ class AccountChoice:
     config_dir: Optional[Path] = None
     refusal: str = ""
     row: Optional[int] = None
+
+    @property
+    def has_client(self) -> bool:
+        """The session names a client path or works in a client folder (or could not be read)."""
+        return self.group != NO_GROUP
 
     def count_key(self, deferred: bool) -> str:
         if deferred:
@@ -43,7 +49,7 @@ def choose_account(origin: Optional[content_class.Origin], cwd: str, texts: Call
     if origin is not None and origin.cls == content_class.CLIENT:
         rows.add(content_class.session_account_row(cwd, boundary))
     if not rows:
-        return AccountChoice("no group")
+        return AccountChoice(NO_GROUP)
     numbers = sorted(rows - {None})
     config_dirs = {boundary.session_accounts[number - 1].config_dir for number in numbers}
     if len(config_dirs) > 1:

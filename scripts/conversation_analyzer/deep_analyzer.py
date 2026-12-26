@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from .models import (
     SessionMetrics, SessionFlags,
@@ -37,7 +37,8 @@ from content_observed import record_content_observed
 from env_scrub_patterns import SUBSCRIPTION_SCRUB_KEYS, scrub_env
 from vnx_paths import refuse_real_central_store_write_under_test_runner
 from .detector import HeuristicDetector
-from .accounts import ACCOUNT_DIR_MISSING, AccountChoice, choose_account
+from . import client_refusals
+from .accounts import ACCOUNT_DIR_MISSING, AccountChoice, choose_account, TRANSCRIPT_UNREADABLE
 from claude_cli import resolve_claude_cli
 from provider_spawns.deepseek_harness_spawn import (
     build_harness_argv,
@@ -371,6 +372,9 @@ class DeepAnalyzer:
         self._restricted_down: set = set()  # failed logins (config dir, None = default)
         self.account_counts: Dict[str, int] = {}
         self._warned_rows: set = set()
+        # The worst state of the client refusal list seen this run, and the sessions a no held back.
+        self.refusal_state = ""
+        self.deep_client_refused = 0
         # ``auto``: why claude is unavailable for the rest of the run ("" = still usable).
         self._auto_claude_down = ""
         self._no_lane_warned = False
@@ -538,6 +542,11 @@ Respond with valid JSON:
         summary = self._build_session_summary(jsonl_path, metrics, flags)
         prompt = self._prompt(summary)
         project_id = self._switch_project(origin)
+
+        refusal = self._refusal_for(jsonl_path, metrics, summary, origin)
+        if refusal:  # before the choice of path: such a session goes to nobody
+            self._defer_for_refusal(refusal)
+            return None
 
         if self._routes_restricted(jsonl_path, summary, origin):
             return self._restricted_for(jsonl_path, metrics, summary, prompt, project_id, origin)
@@ -720,12 +729,69 @@ Respond with valid JSON:
 
     def preview_account(self, jsonl_path: Path, metrics: SessionMetrics, flags: SessionFlags,
                         origin: content_class.Origin) -> None:
-        if not (self.should_deep_analyze(metrics, flags)
-                and self.would_route_restricted(jsonl_path, metrics, flags, origin)):
+        if not self.should_deep_analyze(metrics, flags):
             return
         summary = self._build_session_summary(jsonl_path, metrics, flags)
+        refusal = self._refusal_for(jsonl_path, metrics, summary, origin)
+        if refusal:
+            self._count_refusal(refusal)
+            return
+        if not self.would_route_restricted(jsonl_path, metrics, flags, origin):
+            return
         account = self._account_for(jsonl_path, metrics, summary, origin)
         self._count_account(account, bool(account.refusal))
+
+    def load_refusals(self) -> Optional[client_refusals.Refusals]:
+        """The refusal list as it is now; a list that cannot be trusted is warned about once per run."""
+        refusals = client_refusals.load_refusals(content_class.load_boundary())
+        if refusals is None or not refusals.state:
+            return refusals
+        if refusals.state not in self._warned_rows:
+            self._warned_rows.add(refusals.state)
+            log("WARNING", f"{refusals.state}: {refusals.error}; sessions wait until the list is repaired")
+        if self.refusal_state != client_refusals.UNUSABLE:
+            self.refusal_state = refusals.state
+        return refusals
+
+    def _refusal_for(self, jsonl_path: Path, metrics: SessionMetrics, summary: str,
+                     origin: Optional[content_class.Origin]) -> str:
+        """Why the refusal list holds this session back, or "" when it does not."""
+        refusals = self.load_refusals()
+        if refusals is None:
+            return ""
+        if refusals.state == client_refusals.UNUSABLE:
+            return refusals.state
+        try:
+            if refusals.state == client_refusals.INCOMPLETE:
+                account = self._account_for(jsonl_path, metrics, summary, origin)
+                if account.refusal == TRANSCRIPT_UNREADABLE:
+                    return TRANSCRIPT_UNREADABLE
+                if account.has_client:
+                    return refusals.state
+            if refusals.named_in(self._refusal_texts(jsonl_path, metrics, summary)):
+                return client_refusals.CLIENT_REFUSED
+        except (OSError, ValueError):
+            return TRANSCRIPT_UNREADABLE
+        return ""
+
+    def _refusal_texts(self, jsonl_path: Path, metrics: SessionMetrics, summary: str) -> Iterator[str]:
+        yield from client_refusals.folder_spellings(metrics.project_path, metrics.cwd)
+        yield summary
+        for kind, value in self._classified_records(jsonl_path):
+            if kind == "user":
+                yield value
+            else:
+                yield from client_refusals.input_strings(value)
+
+    def _count_refusal(self, reason: str) -> None:
+        key = "unreadable transcript deferred" if reason == TRANSCRIPT_UNREADABLE else reason
+        self.account_counts[key] = self.account_counts.get(key, 0) + 1
+
+    def _defer_for_refusal(self, reason: str) -> None:
+        self._defer_restricted(reason, reason, quiet=True)
+        self._count_refusal(reason)
+        if reason == client_refusals.CLIENT_REFUSED:
+            self.deep_client_refused += 1
 
     def _count_account(self, account: AccountChoice, deferred: bool) -> None:
         key = account.count_key(deferred)
@@ -904,34 +970,34 @@ Respond with valid JSON:
         that cannot be read fails closed.
         """
         try:
-            for line in self._iter_transcript_lines(jsonl_path):
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(record, dict):
-                    continue
-                kind = record.get("type")
-                if kind == "user":
-                    texts = [self._user_prompt_text(record)]
-                elif kind == "assistant":
-                    content = (record.get("message") or {}).get("content")
-                    texts = [
-                        json.dumps(item.get("input"), ensure_ascii=False)
-                        for item in (content if isinstance(content, list) else [])
-                        if isinstance(item, dict) and item.get("type") == "tool_use"
-                    ]
-                else:
-                    continue
-                for text in texts:
-                    if seen is not None:
-                        seen(text)
-                    elif content_class.classify_text(text, boundary) is not None:
-                        return True
+            for kind, value in self._classified_records(jsonl_path):
+                text = value if kind == "user" else json.dumps(value, ensure_ascii=False)
+                if seen is not None:
+                    seen(text)
+                elif content_class.classify_text(text, boundary) is not None:
+                    return True
         except (OSError, ValueError):
             log("WARNING", "Transcript unreadable at routing time; session treated as restricted")
             return True
         return False
+
+    def _classified_records(self, jsonl_path: Path) -> Iterator[tuple]:
+        """("user", prompt text) and ("tool", input) of the transcript; a line that is not JSON is skipped."""
+        for line in self._iter_transcript_lines(jsonl_path):
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            kind = record.get("type")
+            if kind == "user":
+                yield "user", self._user_prompt_text(record)
+            elif kind == "assistant":
+                content = (record.get("message") or {}).get("content")
+                for item in content if isinstance(content, list) else []:
+                    if isinstance(item, dict) and item.get("type") == "tool_use":
+                        yield "tool", item.get("input")
 
     def _build_session_summary(self, jsonl_path: Path,
                                metrics: SessionMetrics,

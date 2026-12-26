@@ -39,6 +39,10 @@ no rule or setting opens ``DISPATCH_RESTRICTED`` (``client`` only through ``prov
 on the final prompt, right before the start, and so do the review seats and the nightly analysis. Known limits: a fact without a path, and what a worker reads (sandbox).
 The analyzer sends restricted content to Claude only, or to DeepSeek by an exception for the project id that alone gave the class.
 
+``client_refusal_list`` (optional) is the absolute path (``~`` allowed) of the list of clients that said no to AI. Another
+program owns that list; it is never copied here, and the nightly analysis reads it (``conversation_analyzer/client_refusals.py``)::
+    "client_refusal_list": "~/.config/example/refusals.yaml"
+
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
 exception: callers decide what unconfigured means (the analyzer treats every session as
 restricted; ``personal_refusal`` allows a missing file and refuses one it cannot use).
@@ -189,6 +193,8 @@ class Boundary:
     client_account_rules_error: str = ""  # closes the approval box, not the file
     session_accounts: Tuple[SessionAccountRule, ...] = ()
     session_accounts_error: str = ""
+    client_refusal_list: Optional[Path] = None
+    client_refusal_list_error: str = ""
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -354,6 +360,17 @@ def _session_account_fields(data: dict) -> Dict[str, object]:
     return {key: rules, f"{key}_error": error}
 
 
+def _refusal_list_fields(data: dict) -> Dict[str, object]:
+    key = "client_refusal_list"
+    if key not in data:
+        return {}
+    raw = data[key]
+    path = os.path.expanduser(raw) if isinstance(raw, str) else ""
+    if not os.path.isabs(path):
+        return {f"{key}_error": f"{key} is not an absolute path"}
+    return {key: Path(path)}
+
+
 def _message_rule_fields(data: dict) -> Dict[str, object]:
     rules, rules_error = _rule_rows(data, "provider_class_rules", _provider_class_row)
     senders, senders_error = _rule_rows(data, "own_message_senders", _own_sender_row)
@@ -431,6 +448,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         **_message_rule_fields(data),
         **_client_account_fields(data),
         **_session_account_fields(data),
+        **_refusal_list_fields(data),
     )
 
 
