@@ -159,10 +159,11 @@ def at_now(ledger: Path, project_id: str, now: datetime) -> tuple[al.Fold, Optio
 
 
 def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[Mapping]], *,
-             now: datetime) -> al.Fold:
+             now: datetime, wrote: Optional[list[Mapping]] = None) -> al.Fold:
     """Appends the lines of the sweep, then those of ``build``, and returns the picture after them.
 
-    ``build`` gets the picture after the sweep. When it refuses, the lines of the sweep stay: they are true anyway."""
+    ``build`` gets the picture after the sweep. When it refuses, the lines of the sweep stay: they are true anyway.
+    ``wrote`` gets the lines of this call once they are on disk, those of the sweep too."""
     schema = _schema(ledger)
     _aware(now)
     with _tried("ledger_unreadable", _lock, ledger, fcntl.LOCK_EX):
@@ -183,4 +184,6 @@ def transact(ledger: Path, project_id: str, build: Callable[[al.Fold], Sequence[
                     raise ActionRefused("transition_refused")
                 _tried("write_failed", _append, ledger, new)
                 data, picture = data + new, after
+                if wrote is not None:
+                    wrote.extend(lines)
         return picture

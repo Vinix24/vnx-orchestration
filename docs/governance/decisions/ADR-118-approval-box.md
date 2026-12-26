@@ -115,6 +115,7 @@ The bytes are one JSON object with exactly the fields of its kind: keys sorted, 
 | `executed` | `executed` | `observed` | executor | the final hash, after an edit in the mail program |
 
 - **Every waiting state has a way out.** The operator can leave `unknown` with `resolve`, which cannot choose `executed`. `claimed` becomes `unknown` when its lease passes. `open` and `approved` have `resolve`, a revision and, with an expiry, the clock.
+- **`resolve` on a `claimed` proposal is `transition_refused`**, because the executor may be at work; after the lease it is `unknown` and can be resolved.
 - **Two clocks.** The proposal has `expires_at`, set by VNX: now plus `VNX_ACTION_EXPIRY_H`, or `null` for never when the recorded class is `client` (O5). The approval has its own time, `VNX_ACTION_APPROVAL_TTL_H` (O4).
 - **The time of an approval holds for the gate `operator` only.** For `log` and `rule`, `claim` checks the rule again at that moment, also after 24 hours. Stops: a draft that can never be claimed again because nobody can renew a rule.
 - **A `log` or `rule` proposal that is not claimed `VNX_ACTION_UNCLAIMED_H` after its offer waits for the operator**, with reason `not_claimed`, or `content_changed` when it was voided. It stands in `list`, in `open_total` and in the inbox. It never disappears silently.
@@ -253,6 +254,9 @@ A refusal has the form of decision 12, with `probe_form` added. When both halves
 - **The stdin of `result`** has exactly `claimed`, `read_back`, `observed_account`, `result_ref`, `reason`, each `null` when it does not apply. `executed` needs the first four; a missing read-back or account gives `readback_missing`. `not_started` needs one of its three reasons. `observed` takes the sent mail in `read_back` and records its hash on an `executed` proposal; it changes no state, and on any other proposal it is `transition_refused`. `readback_differs` as `reason` is `input_invalid`: VNX finds a difference itself. `observed_account` and `result_ref` go into the ledger, so one that is no opaque id, or that looks like a secret, is `input_invalid`.
 - **How `result` answers.** `--claim` is a whole number from 1 in digits only; the project and stdin are read before the ledger, and the switch is not read, so it also works on `off`. Exit 0 says that the line is written, or that it stood there already, not that the action went well: `unknown` is exit 0 with `ok` `true`, so the caller reads `state`. No flag leads to the ledger of the probe.
 - **Repeating.** The same decision, result or resolve again gives `repeated: true` and exit 0. Another one is `already_decided` for `decide`, `already_ended` for the others. The same result has the same claim, state, reason, `differs_in` and `result_ref`, and for `observed` the same final hash. Another `result_ref` on an `executed` proposal may be a second draft, so it is `already_ended`.
+- **The same resolve** is the same outcome on a proposal that a `resolved` line ended; another reason or final hash changes nothing, the first line stays. A `dead_letter` of a `result` gives `already_ended`.
+- **What `resolve` takes:** a reason of 1 to 500 characters, stored masked, and a final hash, which without a value is `not_readable`; with `dead_letter` there is no hash. Else `input_invalid`.
+- **`resolve` ends only what the operator saw.** When the proposal changed after it was shown, the answer is `confirmation_differs` and no `resolved` line is written. Only the moment `state_since` may differ, because the sweep sets it.
 - **An item** has `proposal_id`, `project_id`, `chain_id`, `class`, `action`, `description`, `content_sha256`, `content_ref`, `data_class`, `ts`, `expires_at`, `state`, `state_since`, `reason`, `differs_in`, `decisions` and `command`. The description is the fixed sentence of the register, because a sentence of the producer could hold a client name. The words of the operator stay in the ledger, masked.
 - **`decisions`** holds the choices once the item waits for the operator, else it is empty. `unknown`, and a `log` or `rule` proposal that waited too long: `done_by_hand`, `dead_letter`. `open` in `outward`: `done_by_hand`, and with AB-5b `approve` (never after `content_changed`) and `reject`. `command` is the whole command with the project and without the hash. `resolve` also works before an item waits.
 - **`open_total`** is the number of items with a non-empty `decisions`. It is `null` unless every source that is not `off` is `read`. `list` never cuts off, writes nothing, and computes clocks and lease at that moment.
@@ -395,10 +399,13 @@ action_ledger.fold(data: bytes, project_id: str, *, schema="action_proposal/1") 
 action_ledger.Proposal                                           # also .result_ref of the last `result` line and .final_sha256 of the last `observed` line, else None
 action_ledger.waits(proposal, now, unclaimed_h) -> tuple[str, ...]  # the `decisions` of decision 12
 action_ledger_write.read(ledger: Path, project_id: str) -> Fold  # under the shared lock; no ledger is an empty picture
-action_ledger_write.transact(ledger: Path, project_id: str, build: Callable[[Fold], Sequence[Mapping]], *, now) -> Fold
+action_ledger_write.transact(ledger: Path, project_id: str, build: Callable[[Fold], Sequence[Mapping]], *, now, wrote=None) -> Fold  # a list `wrote` gets the lines of this call
 action_accounts.check(project_id, client_ref, account_ref, *, mode) -> None  # the codes of decision 9
 action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_account, project_root, now) -> Claim  # .claim, .lease_until
 action_result.result(ledger: Path, project_id, proposal_id, *, claim, outcome, data, now) -> Result  # .state, .reason, .differs_in, .repeated; reads no setting
+action_resolve.plan(ledger: Path, project_id, proposal_id, *, outcome, now) -> Proposal  # as after a sweep, or the refusal of `resolve`; writes nothing
+action_resolve.resolve(ledger: Path, project_id, proposal_id, *, outcome, reason, final_sha256, shown, now) -> Resolved  # .state, .repeated; `shown` is the answer of `plan`
+action_resolve.sweep(ledger: Path, project_id, *, now) -> Swept  # .expired, .lapsed, .lease_passed: the ids of the lines of this call
 action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
 ```
 
