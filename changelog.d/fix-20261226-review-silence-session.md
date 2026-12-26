@@ -1,0 +1,1 @@
+- The session start now shows the review-silence line from t0_index.json (OI-3660, part 3).

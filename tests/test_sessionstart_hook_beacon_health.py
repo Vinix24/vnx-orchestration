@@ -146,6 +146,39 @@ def _write_beacon(data_dir: Path, component: str, status: str, age_seconds: floa
     (health_dir / f"{component}.json").write_text(json.dumps(payload), encoding="utf-8")
 
 
+def _context_with_index(tmp_path: Path, monkeypatch, index_text: str) -> str:
+    """Run the hook from a T0 terminal whose t0_index.json holds `index_text`."""
+    _clean_env(monkeypatch)
+    t0_dir = _make_terminal_project(tmp_path)
+    data = tmp_path / "vnx-data"
+    (data / "state").mkdir(parents=True)
+    (data / "state" / "t0_index.json").write_text(index_text, encoding="utf-8")
+    env = {**os.environ, "PROJECT_ROOT": str(tmp_path / "project"), "VNX_HOME": str(REPO),
+           "VNX_DATA_DIR": str(data), "VNX_DATA_DIR_EXPLICIT": "1", "VNX_SKIP_PROJECT_HOOK": "0",
+           "VNX_SILENT_DEGRADED": "1", "VNX_PROJECT_ID": "proj", "HOME": str(tmp_path / "home")}
+    return _run_hook(t0_dir, env)["hookSpecificOutput"]["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "status, shown", [("silent", True), ("off", True), ("unmeasured", True), ("ok", False), (None, False)]
+)
+def test_the_session_start_shows_the_review_silence_line(tmp_path, monkeypatch, status, shown):
+    index = {"review_silence": {"status": status, "line": "reviews: invented line"}} if status else {}
+    ctx = _context_with_index(tmp_path, monkeypatch, json.dumps(index))
+    assert ("reviews: invented line" in ctx) is shown, ctx
+
+
+def test_an_index_that_is_no_json_gives_no_review_line(tmp_path, monkeypatch):
+    text = '{"review_silence": {"status": "silent", "line": "reviews: invented line"'
+    assert "reviews: invented line" not in _context_with_index(tmp_path, monkeypatch, text)
+
+
+def test_the_review_line_arrives_unchanged(tmp_path, monkeypatch):
+    line = 'reviews: a "quoted" part, a back\\slash and $HOME'
+    index = {"review_silence": {"status": "silent", "line": line}}
+    assert line in _context_with_index(tmp_path, monkeypatch, json.dumps(index))
+
+
 class TestBeaconHealthDigest:
     def test_fail_beacon_surfaces_in_sessionstart_context(self, tmp_path, monkeypatch):
         """The named consumer (Klaar-wanneer #1): a fail beacon must appear in
