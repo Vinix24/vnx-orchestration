@@ -1,0 +1,1 @@
+- Test harness: a test that replaces `os.write` no longer reaches the resource tracker of multiprocessing.
