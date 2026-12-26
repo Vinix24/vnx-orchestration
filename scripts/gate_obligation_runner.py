@@ -237,6 +237,7 @@ runner fulfils them:
         + _LIVE_HEAD_READS_PER_GATE_LAUNCH * gate_launches        (<= 2 each)
         + min(per_obligation_fallbacks, _FALLBACK_CALL_CAP_PER_TICK)   (<= 20)
         + min(terminal_bookings, _LIVE_CONFIRM_CAP_PER_TICK)     (<= 20)
+        + open_heads (only with a quiet time above 0, item 17)
 
       The per-obligation fallback — used only when the snapshot failed or is
       suspect — is capped per tick; past the cap every lookup answers
@@ -275,6 +276,12 @@ runner fulfils them:
       it can never reach ``escalate``/``not_executable`` through deferrals. A
       GENUINE failure (gh missing, timed out, an unrecognised reply) keeps
       today's ``unresolvable``/``escalate`` path exactly.
+  17. OI-3649: ``VNX_GATE_OBLIGATION_QUIET_MINUTES`` (default 0, off) defers a
+      launch on an OPEN PR whose head commit is younger than the value, by
+      ``commit.committer.date``: the moment of the commit, not of the push, so a
+      commit made long before its push is reviewed at once. An unreadable date
+      (one WARNING) or ``--force-rerun`` does not wait. The setting only delays:
+      the obligation stays pending and the merge door is unchanged.
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
 900s); also safe to run manually at any time — fulfilment is idempotent
@@ -306,6 +313,8 @@ from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
+import config_registry
+import config_runtime
 import gate_run_guard
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
@@ -348,6 +357,7 @@ from forge_project_target import project_checkout_path as _project_checkout_path
 _LOG = logging.getLogger("gate_obligation_runner")
 
 _GH_TIMEOUT_SECONDS = 20
+_QUIET_MINUTES_KEY = "VNX_GATE_OBLIGATION_QUIET_MINUTES"
 
 # An obligation whose PR can't be resolved because the environment is wrong
 # (repo unattributable, no GitHub remote, gh unusable) is a config FAULT, not a
@@ -969,6 +979,9 @@ class _GithubSnapshot:
         self._prs_fetched_at: Optional[float] = None
         self._refs: Optional[Set[str]] = None
         self._refs_loaded = False
+        # OI-3649: the project's quiet time and one commit-date read per head.
+        self.quiet_minutes = 0
+        self._commit_dates: Dict[str, Any] = {}
         # The tick's per-obligation fallback cap (OI-2459 round 2). Carried by
         # the snapshot because the snapshot IS the tick's GitHub context.
         self.fallback = _FallbackBudget()
@@ -1038,6 +1051,15 @@ class _GithubSnapshot:
             return False, None
         return True, None
 
+    def commit_date(self, sha: str) -> Any:
+        """The committer date of ``sha``, or None (one WARNING) when it cannot be used."""
+        if sha not in self._commit_dates:
+            data = _gh_json(
+                ["api", f"repos/{self.owner_repo}/commits/{sha}"], budget=self.fallback,
+            )
+            self._commit_dates[sha] = _parse_commit_date(data, sha)
+        return self._commit_dates[sha]
+
     def branch_refs(self) -> Optional[Set[str]]:
         """Every ``refs/heads/dispatch/*`` ref on GitHub; None when the call failed.
 
@@ -1065,6 +1087,70 @@ class _GithubSnapshot:
                         refs.add(item["ref"])
                 self._refs = refs
         return self._refs
+
+
+def _utc_now() -> Any:
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    return datetime.now(timezone.utc)
+
+
+def _parse_commit_date(data: Any, sha: str) -> Any:
+    """``commit.committer.date`` as an aware datetime in the past, else None with a WARNING."""
+    from datetime import datetime  # noqa: PLC0415
+
+    try:
+        text = data["commit"]["committer"]["date"]
+        date = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+        if date.tzinfo is None:
+            raise ValueError("no time zone")
+        if date > _utc_now():
+            raise ValueError("date in the future")
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        _LOG.warning(
+            "gate_obligation_runner: no usable commit date for %s (%s: %s) — the review "
+            "starts without a quiet wait", sha[:8], type(exc).__name__, exc,
+        )
+        return None
+    return date
+
+
+def _read_quiet_minutes(state_dir: Path) -> int:
+    """The quiet time of the project whose store is ``state_dir``; unusable counts as 0."""
+    try:
+        resolver, project_id = None, None
+        if config_runtime.autowire(state_dir=state_dir):
+            resolver, project_id = config_runtime.strict_resolver()
+        value, source = config_registry.resolve_with_source(
+            _QUIET_MINUTES_KEY, project_id, resolver, use_default_resolver=False,
+        )
+        if source in config_registry.ERROR_SOURCES:
+            raise ValueError(source)
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        _LOG.warning("gate_obligation_runner: %s unusable (%s), no quiet wait", _QUIET_MINUTES_KEY, exc)
+        return 0
+
+
+def _quiet_wait_decision(
+    pr_number: Optional[int], snapshot: Optional[_GithubSnapshot],
+) -> Optional[Dict[str, Any]]:
+    """A deferral while the PR head is younger than the quiet time, else None (OI-3649)."""
+    if snapshot is None or snapshot.quiet_minutes <= 0:
+        return None
+    sha = _pr_head_sha_for_gate(pr_number, snapshot)
+    if sha is DEFERRED:
+        return _deferred_decision(f"PR #{pr_number} head lookup skipped by the fallback budget")
+    if not sha:
+        _LOG.warning("gate_obligation_runner: PR #%s head unknown, no quiet wait", pr_number)
+    date = snapshot.commit_date(sha) if sha else None
+    age_seconds = (_utc_now() - date).total_seconds() if date else None
+    if age_seconds is None or age_seconds >= snapshot.quiet_minutes * 60:
+        return None
+    return {**_deferred_decision(
+        f"PR #{pr_number} head {sha[:8]} is {int(age_seconds // 60)} minutes old, younger "
+        f"than the quiet time of {snapshot.quiet_minutes} minutes ({_QUIET_MINUTES_KEY})"
+    ), "quiet_wait": True}
 
 
 def _new_github_snapshot(owner_repo: Optional[str]) -> Optional[_GithubSnapshot]:
@@ -1110,7 +1196,10 @@ def _tick_github_context(
     resolves, in which case every lookup keeps today's unresolvable path.
     """
     owner_repo = _resolve_github_owner_repo(state_dir)
-    return owner_repo, _new_github_snapshot(owner_repo)
+    snapshot = _new_github_snapshot(owner_repo)
+    if snapshot is not None:
+        snapshot.quiet_minutes = _read_quiet_minutes(state_dir)
+    return owner_repo, snapshot
 
 
 def _pr_from_github(
@@ -3304,7 +3393,7 @@ def _pr_state_decision(
             "is booked, re-checked next tick (OI-2461)"
         )
     if pr_state == "OPEN":
-        return {"kind": "attempt_gate"}
+        return _quiet_wait_decision(pr_number, snapshot) or {"kind": "attempt_gate"}
     if pr_state in ("MERGED", "CLOSED"):
         return _pr_retire_decision(pr_number, owner_repo, pr_state, lookup, snapshot)
     return _pr_state_unknown_decision(pr_number, owner_repo, lookup, attempts)
@@ -3903,8 +3992,11 @@ def _apply_force_rerun(
 
     Only a decision in :data:`_FORCEABLE_DECISIONS`, only for a resolved PR,
     and only when gh confirms the PR is still OPEN: a merged or closed PR keeps
-    its rescue, and so does a PR whose state cannot be read.
+    its rescue, and so does a PR whose state cannot be read. A quiet wait
+    (OI-3649) is passed too: the operator asked for the run now.
     """
+    if force_rerun and decision.get("quiet_wait"):
+        return {"kind": "attempt_gate", "forced_over": "quiet_wait"}
     if not force_rerun or decision["kind"] not in _FORCEABLE_DECISIONS:
         return decision
     if resolution.status != RESOLUTION_RESOLVED or not resolution.pr_number:

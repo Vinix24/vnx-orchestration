@@ -657,6 +657,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "PR-CI workflow names, comma-separated (ADR-097 section 1; owner M3a). Empty means "
         "every workflow with a PR run counts.", scope="project",
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_GATE_OBLIGATION_QUIET_MINUTES": _e(
+        "VNX_GATE_OBLIGATION_QUIET_MINUTES", "integer", "0", "gate",
+        "OI-3649: minutes a PR head must be old (by commit date) before the gate obligation "
+        "runner starts a review of it. 0 starts at once. Must be an integer >= 0.",
+        scope="project", minimum=0,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_CI_RECORD_MAX_CALLS": _e(
         "VNX_CI_RECORD_MAX_CALLS", "integer", "1000", "gate",
         "GitHub call budget per project per night for ci_run/1 collection (ADR-097 section 3; "
