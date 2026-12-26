@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|resolve|sweep|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|resolve|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -135,13 +135,6 @@ def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
         final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
 
 
-def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
-    """For a timer: no terminal, no operator and no switch."""
-    _project_root(args.project)
-    return dataclasses.asdict(action_resolve.sweep(state_dir_for(args.project) / "action_proposals.ndjson", args.project,
-                                                   now=datetime.now(timezone.utc)))
-
-
 def _list(args: argparse.Namespace) -> Mapping[str, Any]:
     return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
 
@@ -166,7 +159,6 @@ _COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate
              "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
              "resolve": (_resolve, "say how a proposal ended; only the operator, at a terminal",
                          ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
-             "sweep": (_sweep, "close what has passed its time; for a timer", ("--project",)),
              "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
 

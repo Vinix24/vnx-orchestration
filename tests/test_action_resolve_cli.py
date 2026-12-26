@@ -1,19 +1,17 @@
-"""``vnx action resolve`` and ``sweep`` (ADR-118 decisions 5, 8 and 12) with a stand-in for the terminal; a real one is in
+"""``vnx action resolve`` (ADR-118 decisions 5, 8 and 12) with a stand-in for the terminal; a real one is in
 ``test_action_repair_cli``. The home, ids and texts are invented."""
 import io
 import json
 import os
 import shlex
-import subprocess
 import sys
 import unicodedata
 from types import SimpleNamespace
 
 import pytest
-from test_action_claim_cli import CLAIM, box, env, mode, says  # noqa: F401  box is a fixture
-from test_action_cli import INPUT, ROOT, action_cli, answered, call, home, ledger, no, setting, w  # noqa: F401
-from test_action_ledger import ID, NEXT, P, al
-from test_action_ledger_write import trio  # noqa: F401  a fixture
+from test_action_claim_cli import CLAIM, box, mode, says  # noqa: F401  box is a fixture
+from test_action_cli import INPUT, action_cli, answered, call, home, ledger, no, setting, w  # noqa: F401
+from test_action_ledger import ID, NEXT, P
 from test_action_list import made
 from test_action_offer import MAIL, OWN
 from test_action_result_cli import RESULT, saw
@@ -136,28 +134,6 @@ def test_a_fold_keeps_every_character_and_the_width_is_never_a_variable(monkeypa
         assert action_operator.columns() == want
 
 
-@pytest.mark.parametrize("change, differs", [({}, ["account"]), ({"text": "Friday."}, ["account", "text"]),
-                                             ({"account": "box-c"}, ["account"])], ids=str)
-def test_another_account_that_the_service_named(box, call, ask, change, differs):  # noqa: F811
-    back, sentence = {**BODY, **change}, f"account, read back: {sc._OTHER_ACCOUNT}\n"
-    assert call(*CLAIM, stdin=says())[0] == 0
-    assert call(*RESULT, stdin=saw(read_back=back, observed_account="box-b"))[1]["differs_in"] == differs
-    content(box, OWN, BODY, {**back, "subject": "Another"})  # a field that the ledger does not name
-    shown = ask(OWN, typed=b"")[2]
-    assert "refused: content_file_differs (read_back)" in shown and "Thursday" not in shown and sentence not in shown
-    content(box, OWN, BODY, back)
-    code, answer, shown = ask(OWN, width=100)
-    assert (code, answer) == ENDED and "  | Thursday is fine." in shown and ("  | Friday." in shown) == ("text" in differs)
-    read_back = "account, read back:\n  | box-c\n" if "account" in change else sentence
-    assert f"account, approved:\n  | box-a\n{read_back}" in shown
-
-
-def test_a_kind_without_an_account_shows_the_one_of_the_ledger():
-    note = {"content_schema": "noop/1", "note": "x"}
-    one = al.Proposal({**dict.fromkeys(al.OFFERED), **note, "account_ref": "box-a"}, "unknown", "", None, differs_in=("account",))
-    assert sc.lines(one, note, note)[-3:] == ("account, approved:", "  | box-a", f"account, read back: {sc._OTHER_ACCOUNT}")
-
-
 @pytest.mark.parametrize("outcome", ["done_by_hand", "dead_letter"])
 def test_the_command_of_list_ends_a_proposal_also_with_an_unsafe_folder(home, ask, call, outcome):  # noqa: F811
     waiting(home, "Thursday").chmod(0o755)
@@ -167,17 +143,3 @@ def test_the_command_of_list_ends_a_proposal_also_with_an_unsafe_folder(home, as
     code, answer, shown = ask(words[3], *words[4:])
     assert (code, answer) == (0, {"state": outcome, "repeated": False})
     assert "\nrefused: content_unsafe (folder)\n" in shown and "Thursday" not in shown
-
-
-@pytest.mark.parametrize("entry", [[f"{ROOT}/bin/vnx"], [sys.executable, "-Pm", "vnx_cli.main"]], ids=["bin", "pip"])
-def test_the_sweep_through_both_entries(home, trio, entry):  # noqa: F811
-    (home / "mode.json").write_text('{"mode": "starter"}')
-    ledger(home).write_bytes(trio.read_bytes().replace(b"2027-", b"2020-"))
-    shell = env(home, VNX_DATA_DIR=str(home), VNX_DATA_DIR_EXPLICIT="1", PYTHONPATH=str(ROOT) if entry[1:] else "")
-
-    def sweep(*more):
-        done = subprocess.run([*entry, "action", "sweep", "--project", P, *more], input=b"", capture_output=True, env=shell, timeout=60)
-        return answered(home, done.returncode, done.stdout, done.stderr)
-    assert sweep("--probe") == no(INPUT)
-    assert sweep() == (0, {"expired": [ID], "lapsed": [NEXT], "lease_passed": [al.proposal_id(P, "k-3")]})
-    assert sweep() == (0, {"expired": [], "lapsed": [], "lease_passed": []})

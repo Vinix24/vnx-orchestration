@@ -20,7 +20,6 @@ from action_classes import ActionRefused
 from action_output import check_content, masked
 
 MAX_BYTES, BAR = 1024 * 1024, "  | "
-_OTHER_ACCOUNT = "(the service named another account; the ledger does not say which)"
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 # Printable for Python, and nothing to see on a screen: joiners, fillers, the empty braille cell, variation selectors.
 _BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
@@ -81,11 +80,8 @@ def content(folder: Optional[str], proposal: al.Proposal, *, read_back: bool = F
     data = _bytes(folder, own + (".readback.json" if read_back else ".json"), about)
     try:
         found = action_content.parse(data)
-        if read_back:  # ``account`` can stand in the ledger because of what the service named, and not in the read-back
-            seen, known = {*action_content.differs_in(approved, found)}, {*proposal.differs_in}
-            holds = known != set() and seen in (known, known - {"account"})
-        else:
-            holds = action_content.sha256(found) == proposal.offered["content_sha256"]
+        holds = action_content.sha256(found) == proposal.offered["content_sha256"] if not read_back else (
+            proposal.differs_in != () and {*action_content.differs_in(approved, found)} == {*proposal.differs_in})
     except ActionRefused:
         holds = False
     _need(holds, "content_file_differs", about)
@@ -106,13 +102,6 @@ def _field(label: str, name: str, values: Mapping[str, Any]) -> List[str]:
     return [f"{label}:", *(BAR + _coded(part) for part in parts)]
 
 
-def _both(name: str, account: Optional[str], approved: Mapping[str, Any], read_back: Mapping[str, Any]) -> List[str]:
-    first = _field(f"{name}, approved", name, {"account": account, **approved})  # not each kind has that field
-    if name == "account" and read_back.get(name) == approved.get(name):
-        return [*first, f"account, read back: {_OTHER_ACCOUNT}"]
-    return [*first, *_field(f"{name}, read back", name, read_back)]
-
-
 def lines(proposal: al.Proposal, approved: Optional[Mapping], read_back: Optional[Mapping]) -> Tuple[str, ...]:
     """What the ledger knows, then each field of the kind; without ``approved`` only the names of what differs."""
     offered, differs = proposal.offered, proposal.differs_in
@@ -123,8 +112,8 @@ def lines(proposal: al.Proposal, approved: Optional[Mapping], read_back: Optiona
         return (*out, f"fields that differ: {', '.join(differs) or '(none recorded)'}",  # names of our own
                 "the content is not shown: look in the mailbox")
     for name in dict.fromkeys((*action_content._KINDS[offered["content_schema"]], *differs)):
-        out += _field(name, name, approved) if name not in differs else _both(
-            name, offered["account_ref"], approved, read_back or {})
+        out += _field(name, name, approved) if name not in differs else [
+            *_field(f"{name}, approved", name, approved), *_field(f"{name}, read back", name, read_back or {})]
     return tuple(out)
 
 
