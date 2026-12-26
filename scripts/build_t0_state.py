@@ -142,6 +142,7 @@ _prefer_lib_path()
 
 from config_runtime import central_db_flag as _central_db_flag  # noqa: E402
 from health_status import worst_status  # noqa: E402
+from ndjson_io import iter_text_lines, tail_text_lines  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
 from vnx_paths import ensure_env, project_id_from_state_dir  # noqa: E402
 from contract_invalid_ledger import build_contract_invalid_summary as _build_contract_invalid_summary_counts  # noqa: E402
@@ -330,7 +331,7 @@ def _receipt_dispatch_ids(receipts_path: Path) -> set:
     if not receipts_path.exists():
         return set()
     ids: set = set()
-    for line in receipts_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for line in iter_text_lines(receipts_path):
         try:
             rec = json.loads(line)
         except ValueError:
@@ -789,7 +790,7 @@ def _build_queues(dispatch_dir: Path, state_dir: Path) -> Dict[str, Any]:
     if receipts_path.exists():
         cutoff = _now_utc() - timedelta(hours=1)
         try:
-            for line in receipts_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-500:]:
+            for line in tail_text_lines(receipts_path, 500):
                 line = line.strip()
                 if not line:
                     continue
@@ -1481,12 +1482,12 @@ def _build_recent_receipts(
         return []
 
     try:
-        lines = receipts_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        lines = tail_text_lines(receipts_path, 2000)
     except OSError:
         return []
 
     receipts: List[Dict[str, Any]] = []
-    for line in lines[-2000:]:
+    for line in lines:
         line = line.strip()
         if not line:
             continue

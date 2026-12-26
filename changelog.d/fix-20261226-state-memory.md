@@ -1,0 +1,1 @@
+- A build of the T0 state reads the receipt ledger line by line or from the end, and the open outcomes leave its heaviest fields out, so it no longer holds the whole ledger in memory (OI-3658).

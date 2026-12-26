@@ -63,7 +63,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
 _LIB_DIR = Path(__file__).resolve().parent
 if str(_LIB_DIR) not in sys.path:
@@ -71,6 +71,7 @@ if str(_LIB_DIR) not in sys.path:
 
 from atomic_io import atomic_write_json  # noqa: E402
 from identity_block import UNKNOWN  # noqa: E402
+from ndjson_io import iter_text_lines  # noqa: E402
 from receipt_outcome import is_outcome_line  # noqa: E402
 from contract_invalid_window import (  # noqa: E402
     CONTRACT_INVALID_STATUS,
@@ -432,15 +433,45 @@ def build_contract_invalid_summary(
     ``collect_contract_invalid_open`` for the per-dispatch open/closed view.
     """
     now = now or datetime.now(timezone.utc)
-    cutoff = now - timedelta(hours=window_hours)
-    records = _filter_project(_read_receipts(receipts_path), project_id)
+    try:
+        return _count_contract_invalid(
+            _iter_receipts(receipts_path), now=now,
+            window_hours=window_hours, project_id=project_id)
+    except OSError:
+        # A read that fails part way gives the all-zero summary of an unreadable
+        # ledger (as ``_read_receipts`` does), never the counts of half a file.
+        return _count_contract_invalid(
+            (), now=now, window_hours=window_hours, project_id=project_id)
 
+
+def _iter_receipts(receipts_path: Path) -> Iterator[Dict[str, Any]]:
+    """The records ``_read_receipts_strict`` returns, one at a time; an absent
+    file yields none, an unreadable one raises ``OSError``."""
+    if not receipts_path.exists():
+        return
+    for line in iter_text_lines(receipts_path):
+        try:
+            rec = json.loads(line.strip())
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            yield rec
+
+
+def _count_contract_invalid(
+    records: Iterable[Dict[str, Any]],
+    *,
+    now: datetime,
+    window_hours: int,
+    project_id: Optional[str],
+) -> Dict[str, Any]:
+    cutoff = now - timedelta(hours=window_hours)
     total = 0
     last_window = 0
     by_provider: Dict[str, int] = {}
     by_provider_window: Dict[str, int] = {}
     for rec in records:
-        if not _is_contract_invalid(rec):
+        if not _is_contract_invalid(rec) or not _filter_project([rec], project_id):
             continue
         provider = str(rec.get("provider") or "unknown").strip().lower() or "unknown"
         total += 1

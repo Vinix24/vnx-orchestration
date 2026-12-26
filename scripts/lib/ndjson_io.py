@@ -3,6 +3,10 @@
 Two primitives shared by the governance audit trail (``t0_receipts.ndjson`` and
 its sibling gate/event NDJSON streams):
 
+  iter_text_lines(path) The lines of a file as text, one at a time.
+  tail_text_lines(path, count)
+                        The last ``count`` lines, read from the end in blocks.
+
   fsync_fileno(fh)      Best-effort ``os.fsync`` of an open append handle so the
                         record is on disk before the ``fcntl.flock`` releases.
                         Degrades gracefully (logged warning, returns False) on a
@@ -45,6 +49,47 @@ PathLike = Union[str, "os.PathLike[str]", Path]
 
 # The append closer's seal on a crash fragment: the only line ending in this is debris.
 TORN_TAIL_CLOSED = b"\t#vnx-torn-tail-closed"
+
+TAIL_BLOCK_BYTES = 64 * 1024
+
+
+def iter_text_lines(path: PathLike) -> Iterator[str]:
+    """The lines of ``path`` without their newline, one at a time.
+
+    Split on the newline byte only and decoded with ``errors="ignore"``; a last line
+    without a newline is a line, an empty file has none. ``OSError`` goes to the caller.
+    """
+    with open(path, "rb") as fh:
+        for raw in fh:
+            yield raw.removesuffix(b"\n").decode("utf-8", errors="ignore")
+
+
+def tail_text_lines(path: PathLike, count: int, *,
+                    block_size: int = TAIL_BLOCK_BYTES) -> List[str]:
+    """The last ``count`` lines of ``path``, split and decoded as ``iter_text_lines`` does.
+
+    Read from the end in blocks, never more than those lines and one block.
+    ``OSError`` goes to the caller.
+    """
+    if count <= 0:
+        return []
+    blocks: List[bytes] = []
+    with open(path, "rb") as fh:
+        position = fh.seek(0, os.SEEK_END)
+        wanted, seen = count, 0
+        while position > 0 and seen < wanted:
+            step = min(block_size, position)
+            position -= step
+            fh.seek(position)
+            block = fh.read(step)
+            if not blocks and block.endswith(b"\n"):
+                wanted += 1  # the file's final newline ends the last line, it starts none
+            blocks.append(block)
+            seen += block.count(b"\n")
+    lines = b"".join(reversed(blocks)).split(b"\n")
+    if not lines[-1]:
+        lines.pop()
+    return [line.decode("utf-8", errors="ignore") for line in lines[-count:]]
 
 
 def fsync_fileno(fh: Any, *, context: str = "") -> bool:
@@ -238,6 +283,6 @@ def read_ndjson_strict(
 
 
 __all__ = ["NdjsonCorruptionError", "TORN_TAIL_CLOSED", "fsync_fileno", "iter_ndjson",
-           "read_ndjson_strict_naming",
+           "read_ndjson_strict_naming", "iter_text_lines", "tail_text_lines",
            "read_ndjson", "read_ndjson_strict", "read_ndjson_strict_bytes", "scan_ndjson_lines",
            "scan_ndjson_stream"]
