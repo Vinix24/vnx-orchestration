@@ -268,8 +268,9 @@ def _venv_advice(python: str, vnx_home: Path, dists: List[str]) -> str:
 def _package_results(found: List[Tuple[str, List[str], bool, str]], vnx_home: Path) -> List[CheckResult]:
     """One result per (python, missing package); only the command differs.
 
-    The venv advice covers every package that needs it and is written out once,
-    on a required package when there is one: init shows only the failures.
+    The venv advice installs every package VNX needs, because the venv starts
+    empty. It is written out once, on a required package when there is one:
+    init shows only the failures.
     """
     rows = []  # (python, dist, status, command or None for the venv)
     for python, missing, refused, resolved in found:
@@ -286,11 +287,10 @@ def _package_results(found: List[Tuple[str, List[str], bool, str]], vnx_home: Pa
 
     venv_rows = [i for i, row in enumerate(rows) if row[3] is None]
     carrier = next((i for i in venv_rows if rows[i][2] == FAIL), venv_rows[0] if venv_rows else None)
-    needed = {rows[i][1] for i in venv_rows}
     results = []
     for index, (python, dist, status, command) in enumerate(rows):
         if index == carrier:
-            dists = [d for _, d, _ in PACKAGES if d in needed]
+            dists = [d for _, d, _ in PACKAGES]
             advice = _venv_advice(rows[venv_rows[0]][0], vnx_home, dists)
         elif command is None:
             advice = f"install: with the venv lines given for {rows[carrier][1]}"

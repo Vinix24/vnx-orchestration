@@ -140,7 +140,7 @@ def _expected_messages(vnx_home, python, absent):
             lines.append(
                 f"{head}run these two lines (this Python refuses pip):\n"
                 f"{shlex.quote(python)} -m venv {shlex.quote(str(venv_dir))} && "
-                f"{shlex.quote(str(venv_dir / 'bin' / 'python'))} -m pip install {' '.join(dists)}\n"
+                f"{shlex.quote(str(venv_dir / 'bin' / 'python'))} -m pip install watchdog jinja2 pyyaml jsonschema psutil\n"
                 f'export PATH={shlex.quote(str(venv_dir / "bin"))}:"$PATH"')
     return lines
 

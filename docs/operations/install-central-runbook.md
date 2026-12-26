@@ -11,7 +11,7 @@ Distinct from `install.sh` (per-project embedded install for open-source users).
 | Operator with multiple projects, shared binary, project pinning | `install-central.sh` |
 | CI/CD environment needing reproducible version pin | `install-central.sh --version <pin>` |
 
-`install.sh` needs PyYAML in every Python it uses. It names each one that lacks it, with the command that works there: `<python> -m pip install pyyaml` where pip works; `sudo apt install python3-yaml` for a system Python below `/usr/bin` that refuses pip (PEP 668) on a machine with `apt-get`; for any other Python that refuses pip, two lines that build a venv named `.venv` in the VNX install folder (`VNX_HOME`) with the missing packages and put its `bin` first on PATH. In a central install that venv belongs to one version, so build it again after an upgrade.
+`install.sh` needs PyYAML in every Python it uses. It names each one that lacks it, with the command that works there: `<python> -m pip install pyyaml` where pip works; `sudo apt install python3-yaml` for a system Python below `/usr/bin` that refuses pip (PEP 668) on a machine with `apt-get`; for any other Python that refuses pip, two lines that build a venv named `.venv` in the VNX install folder (`VNX_HOME`) with every package VNX needs, because the venv starts empty, and put its `bin` first on PATH. In a central install that venv belongs to one version, so build it again after an upgrade.
 
 `install.sh` copies VNX into `.vnx/` inside the project. `install-central.sh` installs VNX once to `~/.vnx-system/versions/<version>/` and exposes a shim (`~/.vnx-system/bin/vnx`) that reads `.vnx-version` from the project root.
 

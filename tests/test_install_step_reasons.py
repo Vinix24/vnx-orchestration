@@ -228,20 +228,22 @@ def _fake_answer(missing, resolved="/opt/x/python3"):
     return f"echo {shlex.quote(answer)}"
 
 
-def test_the_venv_lines_name_only_the_missing_and_end_the_problem(monkeypatch, tmp_path):
-    system = _script(tmp_path / "system" / "python3", _fake_answer(["jinja2", "psutil"]))
+def test_the_venv_lines_name_every_package_and_end_the_problem(monkeypatch, tmp_path):
+    system = _script(tmp_path / "system" / "python3", _fake_answer(["yaml"]))
     home = tmp_path / "home"
     (home / ".vnx-install-mode").parent.mkdir()
     (home / ".vnx-install-mode").write_text("central\n")
-    first, second = _check(monkeypatch, tmp_path, system.parent, home)
-    assert "do this again after an upgrade" in first.message
-    assert "-m pip install jinja2 psutil\n" in first.message
-    assert second.message.endswith("with the venv lines given for jinja2")
+    (result,) = _check(monkeypatch, tmp_path, system.parent, home)
+    assert "do this again after an upgrade" in result.message
+    assert "Python package pyyaml is missing for " in result.message
+    installed = result.message.split("-m pip install ")[1].splitlines()[0].split()
+    assert installed == ALL_DISTS
 
     venv_bin = home / ".venv" / "bin"
-    full = f"echo '{json.dumps([['v', [3, 12]], [], [False, str(venv_bin / 'python')]])}'"
-    _script(venv_bin / "python", full)
-    _script(venv_bin / "python3", full)
+    absent = [module for module, dist, _ in vnx_install.PACKAGES if dist not in installed]
+    answer = json.dumps([["v", [3, 12]], absent, [False, str(venv_bin / "python")]])
+    _script(venv_bin / "python", f"echo {shlex.quote(answer)}")
+    _script(venv_bin / "python3", f"echo {shlex.quote(answer)}")
     assert _check(monkeypatch, tmp_path, f"{venv_bin}{os.pathsep}{system.parent}", home) == []
 
 
