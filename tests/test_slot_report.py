@@ -355,3 +355,62 @@ def test_since_given_is_used_as_it_is(tmp_path, capsys):
     assert period(capsys, tmp_path, "--since", "2027-01-01") == ("2027-01-01", "2027-01-10", 7)
     assert period(capsys, tmp_path, "--since", "2027-02-01") == ("2027-02-01", "2027-02-01", 0)
     assert run_main(capsys, tmp_path, "--since", "2027-01-05", "--until", "2027-01-04")[0] == 2
+
+
+def many(count=30, **more):
+    """Green gates of two projects over 15 days, without overlap."""
+    return [lines(f"g{i}", i * 43200, project=("seo", "vnx-dev")[i % 2], **more) for i in range(count)]
+
+
+def advice(tmp_path, runs, turns=1, today=date(2027, 1, 18)):
+    (tmp_path / "turns-2027-01.ndjson").write_text(
+        "".join(json.dumps({"v": 1, "at": iso(0), "project": "seo"}) + "\n" for _ in range(turns)))
+    return report(tmp_path, *runs, today=today)["advice"]
+
+
+def test_stop_when_no_rule_holds_and_each_rule_alone(tmp_path):
+    assert advice(tmp_path, many())["verdict"] == "stop at part A"
+    red = [red_case(head, 40000 + n * 43200) for n, head in enumerate(("aaaaaaa1", "aaaaaaa2"))]
+    for runs, turns, name in ((many(), 30, "turns_per_week"), (many(waited_s=601), 1, "p75_wait_minutes"),
+                              (many() + [run for case in red for run in case], 1, "red_then_green")):
+        got = advice(tmp_path, runs, turns)
+        assert got["verdict"] == "go on to part B"
+        assert [n for n, r in got["rules"].items() if r["holds"]] == [name]
+
+
+def test_the_wait_counts_every_run_and_no_trial(tmp_path):
+    long = many(4, waited_s=6000)
+    other = [lines(f"o{i}", 200000 + i * 43200, project=("seo", "vnx-dev")[i % 2], waited_s=6000, wait_reason="ci")
+             for i in range(26)]
+    trial = [lines(f"t{i}", 100 + i * 200, project="other", profile="trial", waited_s=6000) for i in range(3)]
+    got = advice(tmp_path, long + other + trial)
+    assert got["rules"]["p75_wait_minutes"] == {"value": 0, "holds": False}
+    assert got["waits"]["seo"] == {"runs": 15, "waited": 2, "p75_minutes": 0, "longest_minutes": 100}
+    assert "other" not in got["waits"]
+    assert got["verdict"] == "stop at part A"
+
+
+@pytest.mark.parametrize("waiting, holds", [(6, False), (8, True)])
+def test_the_wait_rule_holds_above_a_quarter_of_the_runs(tmp_path, waiting, holds):
+    """3 and 4 of the 15 runs of each project; the median would be 0 for both."""
+    rest = [lines(f"r{i}", 400000 + i * 43200, project=("seo", "vnx-dev")[i % 2], waited_s=0) for i in range(30 - waiting)]
+    got = advice(tmp_path, many(waiting, waited_s=3600) + rest)
+    assert got["rules"]["p75_wait_minutes"] == {"value": 60 if holds else 0, "holds": holds}
+
+
+@pytest.mark.parametrize("runs, turns, missing", [
+    (many(30)[:20], 1, "days"), (many(29), 1, "gates 29 of 30"),
+    ([lines(f"s{i}", i * 43200) for i in range(30)], 1, "projects with gates 1 of 2"),
+    (many(), 0, "rule turns_per_week not measured"),
+    (many(waited_s=None), 1, "rule p75_wait_minutes not measured")])
+def test_not_enough_data(tmp_path, runs, turns, missing):
+    verdict = advice(tmp_path, runs, turns, date(2027, 1, 10) if missing == "days" else date(2027, 1, 18))["verdict"]
+    assert verdict.startswith("not enough data") and missing in verdict
+
+
+def test_a_limit_comes_from_its_setting(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("VNX_OVERRIDE_SLOT_REPORT_MIN_GATES", "31")
+    assert "gates 30 of 31" in advice(tmp_path, many())["verdict"]
+    monkeypatch.setenv("VNX_OVERRIDE_SLOT_REPORT_MIN_GATES", "many")
+    assert rep.main(["report", "--log-dir", str(tmp_path), "--since", "2027-01-04"], today=date(2027, 1, 18)) == 1
+    assert "VNX_SLOT_REPORT_MIN_GATES" in capsys.readouterr().err
