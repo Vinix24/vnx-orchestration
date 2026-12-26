@@ -25,6 +25,7 @@ DEFER_BUDGET = "budget"
 DEFERRED_STATUSES = ("restricted_deferred", "deferred")
 from .generator import DigestGenerator
 from . import intelligence_bridge
+from .waiting import count_waiting_too_long
 
 # Deliberately NOT fatal at import: dry-run and parse-only entry points on
 # ConversationAnalyzer never touch _resolve_project_id and should not break
@@ -387,7 +388,8 @@ class ConversationAnalyzer:
         if not sessions:
             log("INFO", "Nothing to analyze")
             self._copy_deep_counters(stats)
-            if not dry_run and (stats.suggestions or stats.refusal_state):
+            self._set_waiting_too_long(stats, dry_run)
+            if not dry_run and (stats.suggestions or stats.refusal_state or stats.waiting_too_long):
                 self._finalize_run(stats, session_rows, run_date)
             return stats
 
@@ -399,12 +401,18 @@ class ConversationAnalyzer:
                 jsonl_path, dry_run, deep_remaining, stats, session_rows)
 
         self._copy_deep_counters(stats)
+        self._set_waiting_too_long(stats, dry_run)
 
         if not dry_run:
             self._finalize_run(stats, session_rows, run_date)
 
         self._print_summary(stats, dry_run, run_date)
         return stats
+
+    def _set_waiting_too_long(self, stats: RunStats, dry_run: bool) -> None:
+        if not dry_run and getattr(self, "conn", None) is not None:
+            stats.waiting_too_long = count_waiting_too_long(
+                self.conn, self._resolve_project_id(), _get_claude_projects_dir())
 
     def _copy_deep_counters(self, stats: RunStats) -> None:
         # OI-1258: copy the analyzer's per-run attempt accounting into the run

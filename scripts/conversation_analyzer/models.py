@@ -181,6 +181,7 @@ class RunStats:
     deep_no_lane_deferred: int = 0
     account_counts: Dict[str, int] = field(default_factory=dict)
     deep_client_refused: int = 0
+    waiting_too_long: Dict[str, int] = field(default_factory=dict)
     refusal_state: str = ""
     refusal_waiting: int = 0
     suggestions: List[dict] = field(default_factory=list)

@@ -40,6 +40,14 @@ defers only its own sessions. `--dry-run`, summary, digest and beacon (`account_
 
 The last two make the beacon `degraded` with that reason and add a line to the digest.
 
+## Sessions that keep waiting
+
+`VNX_ANALYZER_WAIT_ALERT_NIGHTS` (default 3, at least 1, global; an unusable value counts as 3) sets how many
+nights a deferred session may wait. Older ones are counted per reason, or as `transcript_gone` when the file no
+longer exists (such a session can never be analysed). The digest, the mail and the `conversation_analyzer` beacon
+(`waiting_too_long`) carry the numbers. The beacon becomes `degraded` with `sessions_waiting_too_long`, except
+when only `client_refused` waits or another reason already stands.
+
 ## Configuration
 
 Analyzer, digest, receipt-classifier and Ollama settings resolve through `config_runtime`:

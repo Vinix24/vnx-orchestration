@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict, List
 
 from .models import RunStats, ANALYZER_VERSION, VNX_BASE, format_failure_reasons, log
+from .waiting import waiting_lines
 
 
 class DigestGenerator:
@@ -17,6 +18,7 @@ class DigestGenerator:
             f"# VNX Nightly Digest — {run_date}",
             "",
             "## Samenvatting",
+            *waiting_lines(run_stats.waiting_too_long),
             *self._refusal_lines(run_stats),
             f"- **{run_stats.sessions_analyzed}** sessies geanalyseerd",
             f"- **{run_stats.sessions_deep}** sessies diep geanalyseerd (LLM)",

@@ -180,6 +180,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "Ollama model of the conversation analyzer. The ollama adapter and the classifier provider "
         "still carry other defaults of their own (PR-4a unifies them).",
         scope="global", subsystem="intelligence-self-learning-loop", status="ACTIVATE", read_site_wired=False),
+    "VNX_ANALYZER_WAIT_ALERT_NIGHTS": _e(
+        "VNX_ANALYZER_WAIT_ALERT_NIGHTS", "integer", "3", "intelligence",
+        "Nights a deferred session may wait before the digest, its mail and the beacon name it.",
+        scope="global", subsystem="intelligence-self-learning-loop", status="ACTIVATE", minimum=1),
     "VNX_DIGEST_EMAIL": _e(
         "VNX_DIGEST_EMAIL", "string", "", "intelligence",
         "Recipient of the nightly digest email; empty skips the email phase.",
