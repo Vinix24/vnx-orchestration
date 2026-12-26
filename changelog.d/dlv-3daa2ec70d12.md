@@ -1,0 +1,1 @@
+- Each write command of the approval box opens the missing points in the operator inbox after its answer, and `vnx action sweep` names the ones it opened in `points` (ADR-118, AB-7a).
