@@ -1,0 +1,1 @@
+- The door starts no claude builder on a login that has ended or is signed out (`claude-login-ended`), and warns when the login ends within three days (OI-3664, part 1).

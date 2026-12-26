@@ -57,7 +57,9 @@ def _store(tmp_path: Path) -> dict:
     tripwire_log = tmp_path / "tripwire.log"
     for name in _TRIPWIRES:
         stub = tripwire_dir / name
-        stub.write_text(f'#!/bin/sh\necho "{name} $*" >> "{tripwire_log}"\nexit 97\n', encoding="utf-8")
+        # The door's login check (no model call) is not a start: it gets no answer and no log line.
+        quiet = 'if [ "$*" = "auth status --json" ]; then exit 1; fi\n' if name == "claude" else ""
+        stub.write_text(f'#!/bin/sh\n{quiet}echo "{name} $*" >> "{tripwire_log}"\nexit 97\n', encoding="utf-8")
         stub.chmod(0o755)
     return {
         "home": home,
