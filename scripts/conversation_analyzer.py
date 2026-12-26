@@ -56,6 +56,9 @@ def _write_heartbeat(args, stats, run_status, run_error):
             causes = getattr(stats, "deep_failure_causes", None)
             if causes:
                 details["failure_causes"] = causes
+            if run_status == "ok" and stats.refusal_state:  # first: it outranks every other reason
+                run_status = "degraded"
+                details["reason"] = stats.refusal_state
             if (run_status == "ok" and
                     (type(attempts) is not int or type(failures) is not int
                      or not 0 <= failures <= attempts)):

@@ -30,6 +30,16 @@ in the text and, for a client session, of its folder; groups on one login share 
 starts: `no_account_row`, `mixed_accounts`, `account_dir_missing` or `transcript_unreadable`. A failed login
 defers only its own sessions. `--dry-run`, summary, digest and beacon (`account_counts`) count per row.
 
+**Clients that said no to AI.** `client_refusal_list` in the boundary file names the operator's list of them. It is read for every session, on every lane. A session that waits stays queued; `account_counts` counts it under its reason.
+
+| Reason | Which sessions wait | What to do |
+|---|---|---|
+| `client_refused` | the folder, summary, prompts or tool input name a client with a no | Nothing. It is analysed after the operator changes the no into a yes. It does not degrade the beacon. |
+| `refusal_list_incomplete` | every session that has to do with a client, because a refused client has no folder under a client root | Make that folder (same letters and digits as the name) or correct the name. The WARNING gives the position of the rule. |
+| `refusal_list_unusable` | every session | Repair the list, the `client_refusal_list` key or the boundary file. The WARNING gives the kind of error. |
+
+The last two make the beacon `degraded` with that reason and add a line to the digest.
+
 ## Configuration
 
 Analyzer, digest, receipt-classifier and Ollama settings resolve through `config_runtime`:
