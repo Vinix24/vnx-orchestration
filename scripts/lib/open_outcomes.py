@@ -967,6 +967,25 @@ def open_outcome_items(
     return items
 
 
+#: Fields ``build_open_outcomes`` leaves out of each record as it reads it: they are
+#: most of the ledger's bytes (``quality_advisory`` alone is half) and nothing that
+#: gets these records reads one of them by name.
+UNREAD_HEAVY_FIELDS = ("quality_advisory", "terminal_snapshot", "request", "verdict",
+                       "preflight_gates")
+
+
+def _without_heavy_fields(record: Dict[str, Any]) -> Dict[str, Any]:
+    """``record`` without ``UNREAD_HEAVY_FIELDS``, changed in place.
+
+    ``receipt_outcome.noise_reason`` searches the whole record for ``MagicMock``, so
+    a dropped field that held it leaves that word behind: the line stays test noise.
+    """
+    dropped = [record.pop(name) for name in UNREAD_HEAVY_FIELDS if name in record]
+    if dropped and "MagicMock" in json.dumps(dropped, default=str):
+        record["dropped_noise_marker"] = "MagicMock"
+    return record
+
+
 def build_open_outcomes(
     state_dir: Path,
     *,
@@ -1003,7 +1022,7 @@ def build_open_outcomes(
     ledger = Path(ledger_path) if ledger_path else state_dir / LEDGER_NAME
     log = Path(decision_log_path) if decision_log_path else state_dir / DECISION_LOG_NAME
     try:
-        receipts = list(iter_complete_lines(ledger))
+        receipts = [_without_heavy_fields(r) for r in iter_complete_lines(ledger)]
         decisions = read_outcome_decisions(log, project_id)
     except OSError as exc:
         return {"available": False, "reason": f"could not read {ledger.name} or {log.name}: {exc}"}

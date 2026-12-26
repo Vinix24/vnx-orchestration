@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "lib"))
 import ndjson_io
 from ndjson_io import (NdjsonCorruptionError, fsync_fileno, iter_ndjson, read_ndjson,
                        read_ndjson_strict)
+from ndjson_io import iter_text_lines, tail_text_lines
 
 
 # ---------------------------------------------------------------------------
@@ -506,3 +507,57 @@ def test_fsync_fileno_degrades_on_oserror(tmp_path, monkeypatch, caplog):
             result = fsync_fileno(fh, context="dispatch=x")  # must not raise
     assert result is False
     assert any("fsync failed" in r.message.lower() for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# text lines: one at a time and from the end (OI-3658)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("total", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("newline_at_end", [True, False])
+def test_tail_is_the_last_lines_of_the_file(tmp_path, total, newline_at_end):
+    path = tmp_path / "lines.txt"
+    body = "\n".join(f"line-{i}" for i in range(total))
+    path.write_text(body + ("\n" if newline_at_end and total else ""), encoding="utf-8")
+    for block_size in (1, 4, 65536):
+        assert tail_text_lines(path, 3, block_size=block_size) == path.read_text().splitlines()[-3:]
+    assert list(iter_text_lines(path)) == path.read_text().splitlines()
+
+
+@pytest.mark.parametrize("body", [
+    "a\n\nb\n\n\n",
+    "a\n\n\nb",
+    "first\n" + "x" * 50 + "\nlast\n",
+    "\n",
+])
+def test_tail_with_blank_and_long_lines(tmp_path, body):
+    path = tmp_path / "lines.txt"
+    path.write_text(body, encoding="utf-8")
+    for block_size in range(1, 9):
+        assert tail_text_lines(path, 3, block_size=block_size) == body.splitlines()[-3:]
+
+
+def test_tail_with_a_block_edge_inside_a_character(tmp_path):
+    path = tmp_path / "lines.txt"
+    body = "een\n€€€\n€\n"
+    path.write_text(body, encoding="utf-8")
+    for block_size in (1, 2, 4, 5):
+        assert tail_text_lines(path, 2, block_size=block_size) == ["€€€", "€"]
+
+
+def test_tail_of_nothing_and_of_a_missing_file(tmp_path):
+    path = tmp_path / "lines.txt"
+    path.write_text("a\n", encoding="utf-8")
+    assert tail_text_lines(path, 0) == []
+    with pytest.raises(FileNotFoundError):
+        tail_text_lines(tmp_path / "absent", 1)
+    with pytest.raises(FileNotFoundError):
+        list(iter_text_lines(tmp_path / "absent"))
+
+
+def test_text_lines_drop_a_bad_byte_and_keep_a_unicode_line_separator(tmp_path):
+    path = tmp_path / "lines.txt"
+    path.write_bytes(b"ab\xffcd\n" + "one\u2028two\u0085three\n".encode("utf-8"))
+    expected = ["abcd", "one\u2028two\u0085three"]
+    assert list(iter_text_lines(path)) == expected
+    assert tail_text_lines(path, 2) == expected
