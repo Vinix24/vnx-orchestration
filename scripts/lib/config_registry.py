@@ -628,6 +628,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_ACTION_CONTENT_DIR": _e("VNX_ACTION_CONTENT_DIR", "string", "", "gate",
         "ADR-118: folder for content files; empty gives content_missing.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_REVIEW_SILENCE_LIMIT": _e("VNX_REVIEW_SILENCE_LIMIT", "integer", "20", "gate", "Builds without a review verdict that open an "
+        "inbox point (row; 1 to 100, else 20).", approval=True, minimum=1, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_REVIEW_SILENCE_OFF": _e("VNX_REVIEW_SILENCE_OFF", "string", "", "gate", "`<YYYY-MM-DD> <reason>`: no review silence signal through "
+        "that day in UTC (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_PR_SIZE_HOLD_SECURITY": _e(
         "VNX_PR_SIZE_HOLD_SECURITY", "integer", "300", "gate",
         "PR size limit (lines added + removed) when one changed path is a security path "

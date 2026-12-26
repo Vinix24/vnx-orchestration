@@ -2764,6 +2764,15 @@ def _lifecycle_sweep_section(state_dir: Path) -> Dict[str, Any]:
     return {"abandoned": result.abandoned, "errors": len(result.errors), "budget_exhausted": result.budget_exhausted}
 
 
+def _review_silence_section(project_id: str, state_dir: Path) -> Dict[str, Any]:
+    """OI-3660: builds since the last review verdict, and its one inbox point; an error is ``unmeasured``, never a raise."""
+    try:
+        import review_silence  # noqa: PLC0415
+        return review_silence.refresh(project_id, state_dir, now=_now_utc(), receipts=(_central_state_dir_for(state_dir) or state_dir) / "t0_receipts.ndjson")
+    except Exception as exc:  # vnx-silent-except: reported as status=unmeasured in the section itself
+        return {"status": "unmeasured", "line": f"reviews: unmeasured ({type(exc).__name__}: {exc})"[:300]}
+
+
 def _lifecycle_count_index_summary(state_dir: Path) -> Dict[str, Any]:
     """ADR-045 K-9 rule 6: the count beacon, compact, for the SessionStart briefing.
 
@@ -2834,7 +2843,7 @@ def _build_memory_ledger(state_dir: Path) -> Dict[str, Any]:
 def _build_operator_inbox(project_id: str, state_dir: Path) -> Dict[str, Any]:
     """ADR-076 besluit 10 and its 2026-11-22 amendment: the open points from the summary the ledger writer keeps.
 
-    This process runs no reader and writes nothing. A stale or missing summary is never ok and never zero;
+    This function runs no reader and writes nothing. A stale or missing summary is never ok and never zero;
     an error becomes status=error, never a raise."""
     try:
         import operator_queue as oq
@@ -2925,6 +2934,7 @@ def build_t0_state(
     lifecycle_sweep = _lifecycle_sweep_section(state_dir)
     lifecycle_count = _lifecycle_count_index_summary(state_dir)
     memory_ledger = _build_memory_ledger(state_dir)  # geheugen-in-de-store M4
+    review_silence = _review_silence_section(project_id, state_dir)  # OI-3660: before the inbox, it can open a point
     operator_inbox = _build_operator_inbox(project_id, state_dir)  # operator-vragen-tot-antwoord Q5
     besluiten = _build_besluiten(project_id, state_dir)  # besluitenregister B4
     permission_proposals = _permission_open_view(state_dir, project_id)  # permissieblokkades-leren L6
@@ -2959,6 +2969,7 @@ def build_t0_state(
         "lifecycle_sweep": lifecycle_sweep,
         "lifecycle_count": lifecycle_count,
         "memory_ledger": memory_ledger,
+        "review_silence": review_silence,
         "operator_inbox": operator_inbox,
         "besluiten": besluiten,
         "_strategic_state_heavy": strategic_state_heavy,
@@ -3144,6 +3155,7 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
         "track_freshness": _track_freshness_summary(state.get("track_freshness")),
         "contract_invalid": _contract_invalid_index_summary(state.get("contract_invalid")),
         "lifecycle": state.get("lifecycle_count") or {},
+        "review_silence": {key: (state.get("review_silence") or {}).get(key, "unmeasured") for key in ("status", "line")},
         "last_rebuild_seconds": state.get("_build_seconds"),
         "operator_inbox": state.get("operator_inbox")
         or {"status": "error", "reason": "operator_inbox missing from the state"},

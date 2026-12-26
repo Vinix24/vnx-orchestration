@@ -308,7 +308,7 @@ def unset_config(
 
 def make_db_resolver(
     state_dir_for_project: Callable[[str], "Optional[Path | str]"],
-    *, raise_on_error: bool = False,
+    *, raise_on_error: bool = False, wait_s: float = 5.0,  # on a locked store; the default is that of sqlite3
 ) -> config_registry.DbResolver:
     """Build a config_registry DB-resolver (step 2 of the precedence chain) backed by read_config.
 
@@ -329,7 +329,7 @@ def make_db_resolver(
         if not db.exists():
             return None
         try:
-            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=wait_s)
         except sqlite3.Error:
             if raise_on_error:
                 raise

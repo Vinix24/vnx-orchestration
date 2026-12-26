@@ -1,0 +1,1 @@
+- A project that builds on without a review verdict gets one inbox point from 20 builds on, and `t0_index.json` carries the count as `review_silence`. `VNX_REVIEW_SILENCE_LIMIT` sets the limit, `VNX_REVIEW_SILENCE_OFF` (`<YYYY-MM-DD> <reason>`) switches the signal off through that day (OI-3660, part 1).
