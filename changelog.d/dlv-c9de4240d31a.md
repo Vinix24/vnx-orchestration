@@ -1,0 +1,1 @@
+- `action_screen` gives the lines that the operator sees of a proposal: only content with the hash of the ledger, masked, with hidden characters as codes and every value behind a bar; an unsafe folder or file gives its code and no content (ADR-118, AB-6c part 2).
