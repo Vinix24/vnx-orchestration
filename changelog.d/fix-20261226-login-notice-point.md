@@ -1,0 +1,1 @@
+- The first registered project gets one inbox point a week before a Claude login ends, with the command that renews it (`VNX_LOGIN_NOTICE_DAYS`, 0 is off), and every T0 session start shows the line. `vnx doctor` now warns when one login is good and another cannot be seen. `t0_index.json` is schema `t0_index/1.7` (OI-3664, part 2b).
