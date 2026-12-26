@@ -225,7 +225,8 @@ def one_run(root: Path, selection: dict, run: str, head: str, options, taken: li
             if run == "D":
                 seconds = max(0.0, min(options.load_seconds, options.deadline - started))
                 spin = f"import time\ne = time.monotonic() + {seconds}\nwhile time.monotonic() < e: pass"
-                busy = [subprocess.Popen([sys.executable, "-c", spin]) for _ in range(options.load_processes)]
+                for _ in range(options.load_processes):  # one by one: a failed launch leaves none behind
+                    busy.append(subprocess.Popen([sys.executable, "-c", spin]))
             for seed, files, workers in units(selection, run, head):
                 try:
                     for name in EMPTY_DIRS if run == "C" else ():

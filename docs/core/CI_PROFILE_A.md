@@ -244,7 +244,9 @@ and the readers' selection
 
 `scripts/ci/test_stability.py` runs the changed test files (at most 12) and the
 files a PR takes off an exclusion, serial or quarantine list, with the flags of
-Profile A. It blocks nothing and you run it by hand, on the checked-out head:
+Profile A. It blocks nothing. It runs on each PR as advice
+(`.github/workflows/test-stability.yml`), and by hand, on the checked-out head, with
+the same command:
 
 ```sh
 base=$(git merge-base origin/main HEAD)
@@ -265,6 +267,8 @@ run the script in a clean worktree of its own, which no other process may use.
 Exit 0: every run finished, whatever the verdict.
 Exit 2: the script could not do its work.
 Exit 3: a run did not finish or did not start, and the summary says which and why.
+
+The PR check shows: exit 0 passes (read the verdict), exit 3 fails as "Not measured", exit 2 or any other code fails as "Test stability did not run".
 
 The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
 (failed in one run, passed in another), `broken` (failed wherever it ran),
