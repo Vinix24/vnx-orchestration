@@ -436,6 +436,25 @@ def _classify_credit_exhausted(
     }
 
 
+def _classify_named_ends(
+    signal_text: str, error: Optional[str], completion: str, provider: str,
+) -> Optional[Dict[str, Optional[str]]]:
+    """A cancel, a switched-off provider and an ended login: matched before every keyword bag.
+
+    Only the caller-supplied error carries a cancel or a switch refusal; a model's own
+    completion text never makes one. Matched first so a reason like "auth rotation" in the
+    decision detail can never turn it into auth_rejected.
+    """
+    if error and (error.startswith(CANCELLED_PREFIX) or PROVIDER_SWITCHED_OFF in signal_text):
+        return {"failure_class": "cancelled" if error.startswith(CANCELLED_PREFIX) else "provider_switched_off", "failure_reason": error}
+    # The builder's text never goes into the reason; ``envelope_govern`` adds which login.
+    if _is_login_ended_failure(provider, error, completion):
+        reason = (error if error and error.startswith(LOGIN_ENDED_PREFIX)
+                  else f"{LOGIN_ENDED_PREFIX} the claude login ended while the builder ran")
+        return {"failure_class": LOGIN_ENDED, "failure_reason": reason}
+    return None
+
+
 def classify_failure(
     *,
     status: str,
@@ -488,19 +507,9 @@ def classify_failure(
     # scan that instead so it is never silently discarded.
     signal_text = error.lower() if error else completion.lower()
 
-    # ── provider switched off (before every keyword bag) ─────────────────
-    # Only the caller-supplied error carries a switch refusal; a model's own
-    # completion text never makes one. Matched first so a reason like "auth
-    # rotation" in the decision detail can never turn it into auth_rejected.
-    if error and (error.startswith(CANCELLED_PREFIX) or PROVIDER_SWITCHED_OFF in signal_text):
-        return {"failure_class": "cancelled" if error.startswith(CANCELLED_PREFIX) else "provider_switched_off", "failure_reason": error}
-
-    # ── the claude login ended (before every other keyword) ──────────────
-    # The builder's text never goes into the reason; ``envelope_govern`` adds which login.
-    if _is_login_ended_failure(provider, error, completion):
-        reason = (error if error and error.startswith(LOGIN_ENDED_PREFIX)
-                  else f"{LOGIN_ENDED_PREFIX} the claude login ended while the builder ran")
-        return {"failure_class": LOGIN_ENDED, "failure_reason": reason}
+    named = _classify_named_ends(signal_text, error, completion, provider)
+    if named is not None:
+        return named
 
     # ── credit / balance exhaustion ────────────────────────────────────────
     # Checked before model_keywords so glm-harness's outer "500" wrapper never
