@@ -22,12 +22,14 @@ import send_digest_email  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _clean_smtp_env(monkeypatch):
+def _clean_smtp_env(monkeypatch, tmp_path):
     """Start every test from a known-empty SMTP env so leakage from the
     real environment (or a prior test) can't mask a broken fallback."""
     for var in ("VNX_DIGEST_EMAIL", "VNX_SMTP_PASS", "VNX_SMTP_USER"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("VNX_DIGEST_EMAIL", "ops@example.com")
+    # A real send writes the digest_email beacon.
+    monkeypatch.setitem(send_digest_email.PATHS, "VNX_DATA_DIR", str(tmp_path / "data"))
 
 
 def test_env_var_wins_keychain_not_consulted(monkeypatch):

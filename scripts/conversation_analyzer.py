@@ -81,8 +81,8 @@ def _write_heartbeat(args, stats, run_status, run_error):
                 details["dominant_cause"] = _dominant_failure_cause(causes)
             if stats.waiting_too_long:
                 details["waiting_too_long"] = dict(stats.waiting_too_long)
-                # A client who said no is a wait by choice, not a fault of the run.
-                if run_status == "ok" and set(stats.waiting_too_long) - {"client_refused"}:
+                # Nobody can end a client's no or a gone transcript: no fault of the run.
+                if run_status == "ok" and set(stats.waiting_too_long) - {"client_refused", "transcript_gone"}:
                     run_status = "degraded"
                     details["reason"] = REASON_WAITING_TOO_LONG
         if run_error:

@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
+from .client_refusals import CLIENT_REFUSED
 from .models import log
 
 SETTING = "VNX_ANALYZER_WAIT_ALERT_NIGHTS"
@@ -48,7 +49,8 @@ def count_waiting_too_long(conn: sqlite3.Connection, project_id: str,
     present = _transcript_ids(projects_dir) if rows else None
     counts: Dict[str, int] = {}
     for session_id, reason in rows:
-        if present is not None and session_id not in present:
+        # A client's no stays the reason: it holds with or without a transcript.
+        if present is not None and session_id not in present and reason != CLIENT_REFUSED:
             reason = TRANSCRIPT_GONE
         counts[reason] = counts.get(reason, 0) + 1
     return counts
