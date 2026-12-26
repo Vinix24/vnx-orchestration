@@ -1,0 +1,1 @@
+- The gate obligation runner can wait until a PR head is quiet for `VNX_GATE_OBLIGATION_QUIET_MINUTES` minutes before it starts a review (default 0, off; OI-3649).
