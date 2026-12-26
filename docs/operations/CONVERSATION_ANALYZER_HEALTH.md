@@ -45,8 +45,22 @@ The last two make the beacon `degraded` with that reason and add a line to the d
 `VNX_ANALYZER_WAIT_ALERT_NIGHTS` (default 3, at least 1, global; an unusable value counts as 3) sets how many
 nights a deferred session may wait. Older ones are counted per reason, or as `transcript_gone` when the file no
 longer exists (such a session can never be analysed). The digest, the mail and the `conversation_analyzer` beacon
-(`waiting_too_long`) carry the numbers. The beacon becomes `degraded` with `sessions_waiting_too_long`, except
-when only `client_refused` waits or another reason already stands.
+(`waiting_too_long`) carry the numbers. A `client_refused` session keeps that reason, with or without a
+transcript. The beacon becomes `degraded` with `sessions_waiting_too_long`, except when only `client_refused` and
+`transcript_gone` wait (nobody can end those) or another reason already stands.
+
+## Digest mail
+
+`health/digest_email.json` is `ok` after a mail that went out, otherwise `fail` with the step and the kind of
+error. A dry run writes nothing. The last line of the nightly log names every failed step.
+
+| Step | What to do |
+|---|---|
+| `settings` | Set `VNX_DIGEST_EMAIL` and the password (`VNX_SMTP_PASS` or the keychain item `vnx-smtp-pass`). |
+| `connect` | Check `VNX_SMTP_HOST`, the network and port 587. |
+| `login` | Make a new app password and store it. |
+| `send` | The server refused the message: check the recipient and the sending limits of the account. |
+| `build` | The digest could not be composed: see the traceback in the nightly log. |
 
 ## Configuration
 

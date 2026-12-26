@@ -293,11 +293,12 @@ def expected_component_names(register: Optional[Sequence[BeaconSpec]] = None) ->
     beacon is the participation signal, read directly
     by ``all_beacons`` even when unreadable. It is never universally expected:
     a project that has never written that signal cannot acquire an absence row
-    merely because of its 36-hour interval. ``worktree_cleanup`` is opt-in too.
+    merely because of its 36-hour interval. ``worktree_cleanup`` and
+    ``digest_email`` (the mail may be off) are opt-in too.
     """
     if register is None:
         register = read_beacon_register()
-    opt_in = {"daily_metrics", "ci_runs", "worktree_cleanup"}
+    opt_in = {"daily_metrics", "ci_runs", "worktree_cleanup", "digest_email"}  # mail may be off
     return tuple(spec.name for spec in register if not spec.event_driven and spec.name not in opt_in)
 
 

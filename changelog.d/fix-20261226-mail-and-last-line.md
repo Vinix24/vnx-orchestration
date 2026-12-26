@@ -1,0 +1,1 @@
+- A digest mail that does not go out writes a `digest_email` beacon with the failed step, the last line of the nightly analysis names every failed step, and waits nobody can end no longer degrade the analyzer beacon.
