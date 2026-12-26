@@ -74,7 +74,7 @@ class TestEventStreamHeartbeat(unittest.TestCase):
 
     def test_recent_event_not_silent(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-5), "tool_use", {"name": "Edit"})])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-5), "tool_use", {"name": "Edit"})])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertFalse(verdict.is_silent)
@@ -83,7 +83,7 @@ class TestEventStreamHeartbeat(unittest.TestCase):
 
     def test_old_event_is_silent(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-7200), "thinking")])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-7200), "thinking")])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertTrue(verdict.is_silent)
@@ -91,22 +91,22 @@ class TestEventStreamHeartbeat(unittest.TestCase):
 
     def test_threshold_zero_disables(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-7200))])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-7200))])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=0)
         verdict = hb.check()
         self.assertFalse(verdict.is_silent)
 
     def test_event_without_timestamp(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [{"type": "init", "data": {}}])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [{"type": "init", "data": {}}])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertFalse(verdict.is_silent)
 
     def test_terminal_isolation(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-10), "tool_use", {"name": "Edit"})])
-        _write_event_file(self._events_dir / "T2.ndjson", [_make_event(_now_iso(-7200), "tool_use", {"name": "Read"})])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-10), "tool_use", {"name": "Edit"})])
+        _write_event_file(self._events_dir / "T2" / "dispatch-001.ndjson", [_make_event(_now_iso(-7200), "tool_use", {"name": "Read"})])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertFalse(verdict.is_silent)
@@ -126,21 +126,21 @@ class TestPermissionPromptDetection(unittest.TestCase):
 
     def test_permission_event_type(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-7200), "ask_permission", {"tool_name": "Bash"})])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-7200), "ask_permission", {"tool_name": "Bash"})])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertTrue(verdict.is_permission_prompt)
 
     def test_blocked_reason_field(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-7200), "tool_use_blocked", {"blocked_reason": "permission denied"})])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-7200), "tool_use_blocked", {"blocked_reason": "permission denied"})])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertTrue(verdict.is_permission_prompt)
 
     def test_normal_event_not_permission(self):
         from worker_heartbeat import EventStreamHeartbeat
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-5), "tool_use", {"name": "Edit"})])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [_make_event(_now_iso(-5), "tool_use", {"name": "Edit"})])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertFalse(verdict.is_permission_prompt)
@@ -148,7 +148,7 @@ class TestPermissionPromptDetection(unittest.TestCase):
     def test_raw_indicator_in_data(self):
         from worker_heartbeat import EventStreamHeartbeat
         ev = {"type": "unknown", "timestamp": _now_iso(-7200), "data": {"nested": "approval_required for op"}}
-        _write_event_file(self._events_dir / "T1.ndjson", [ev])
+        _write_event_file(self._events_dir / "T1" / "dispatch-001.ndjson", [ev])
         hb = EventStreamHeartbeat("T1", "dispatch-001", events_dir=self._events_dir, silence_threshold_seconds=60)
         verdict = hb.check()
         self.assertTrue(verdict.is_permission_prompt)
@@ -314,7 +314,7 @@ class TestFalsePositiveGuard(unittest.TestCase):
         from worker_heartbeat import EventStreamHeartbeat
         threshold = 600
         gap = 290
-        _write_event_file(self._events_dir / "T1.ndjson", [_make_event(_now_iso(-gap), "tool_use", {"name": "RunTests"})])
+        _write_event_file(self._events_dir / "T1" / "dispatch-slow.ndjson", [_make_event(_now_iso(-gap), "tool_use", {"name": "RunTests"})])
         hb = EventStreamHeartbeat("T1", "dispatch-slow", events_dir=self._events_dir, silence_threshold_seconds=threshold)
         verdict = hb.check()
         self.assertFalse(verdict.is_silent,

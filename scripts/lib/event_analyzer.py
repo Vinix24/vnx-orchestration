@@ -29,7 +29,7 @@ if _LIB_DIR not in sys.path:
 
 # Import after the sys.path guard above: event_store lives next to this module.
 from event_store import (  # noqa: E402
-    archive_id,
+    archive_dispatch_id,
     find_archive_file,
     list_archive_files,
     open_archive_text,
@@ -106,7 +106,7 @@ def _load_events(archive_path: Path) -> list[dict[str, Any]]:
 
 def _init_metadata(events: list[dict[str, Any]], archive_path: Path) -> tuple[str, str]:
     """Return (dispatch_id, terminal), taken from the first init event when present."""
-    dispatch_id = archive_id(archive_path)
+    dispatch_id = archive_dispatch_id(archive_path)
     terminal = "unknown"
     for ev in events:
         if ev.get("type") == "init":
@@ -392,7 +392,7 @@ def get_summary(behaviors: list[DispatchBehavior]) -> dict:
     top_writes = Counter(all_writes).most_common(20)
 
     return {
-        "total_dispatches": len(behaviors),
+        "total_dispatches": len({b.dispatch_id for b in behaviors}),  # attempts of one dispatch count once
         "terminals_seen": sorted({b.terminal for b in behaviors}),
         "roles_seen": sorted({b.role for b in behaviors}),
         "total_rework_events": total_rework,

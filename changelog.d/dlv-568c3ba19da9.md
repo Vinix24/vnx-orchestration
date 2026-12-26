@@ -1,0 +1,1 @@
+- events: every dispatch has its own event stream on every terminal; an earlier attempt keeps its own archive, a stream above 10 MB stays in one archive in order, and lost lines leave a `stream_truncated` event (V-12, ADR-119 decision 8).

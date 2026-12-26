@@ -328,7 +328,7 @@ class TestNormalizeConversationEventStoreIntegration(unittest.TestCase):
         )
         self.assertEqual(count, 2)
 
-        events = list(store.tail("T1"))
+        events = list(store.tail_lane("T1"))
         self.assertTrue(events, "EventStore must have events after normalize_conversation")
         event_types = {e.get("type") for e in events}
         self.assertIn("text", event_types)
@@ -350,7 +350,7 @@ class TestNormalizeConversationEventStoreIntegration(unittest.TestCase):
             model="haiku",
         )
 
-        events = list(store.tail("T1"))
+        events = list(store.tail_lane("T1"))
         for ev in events:
             self.assertEqual(ev.get("provider"), "claude")
             self.assertEqual(ev.get("provider_meta", {}).get("lane"), "tmux_interactive")

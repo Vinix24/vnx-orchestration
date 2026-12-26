@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """T0 decision summarizer — haiku-powered T0 session decision log writer.
 
-Reads T0's stream-json events from the T0 events file under
-VNX_DATA_DIR, extracts text content, summarizes via claude haiku,
+Reads T0's live stream-json events from the event store under
+VNX_DATA_DIR (one stream per dispatch), extracts text content, summarizes via claude haiku,
 and appends a structured decision record to the decision log under
 VNX_STATE_DIR.
 
@@ -20,7 +20,7 @@ Decision record schema:
 
 CLI:
   python3 scripts/lib/t0_decision_summarizer.py
-  python3 scripts/lib/t0_decision_summarizer.py --events-file "$VNX_DATA_DIR/events/T0.ndjson"
+  python3 scripts/lib/t0_decision_summarizer.py --dispatch-id ID   # live or archived
   python3 scripts/lib/t0_decision_summarizer.py --dry-run
 
 Environment:
@@ -62,7 +62,6 @@ def _data_dir() -> Path:
     return Path(resolve_paths()["VNX_DATA_DIR"])
 
 
-DEFAULT_EVENTS_FILE: Path = _data_dir() / "events" / "T0.ndjson"
 DEFAULT_DECISION_LOG: Path = _data_dir() / "state" / "t0_decision_log.jsonl"
 
 # Rotate log when it exceeds 1 MB
@@ -108,15 +107,35 @@ def load_events(events_file: Path) -> list[dict[str, Any]]:
     if not events_file.exists():
         raise FileNotFoundError(f"Events file not found: {events_file}")
 
+    return _parse_events(events_file.read_text(encoding="utf-8").splitlines(), events_file)
+
+
+def load_session_events(dispatch_id: str | None = None) -> list[dict[str, Any]]:
+    """T0's events from the event store: those of *dispatch_id*, live or archived, else every live stream.
+
+    Raises:
+        FileNotFoundError: if *dispatch_id* has no stored event.
+    """
+    from event_store import EventStore
+    store = EventStore(events_dir=_data_dir() / "events")
+    if not dispatch_id:
+        return list(store.tail_lane("T0"))
+    events = _parse_events(store.run_lines("T0", dispatch_id), dispatch_id)
+    if not events:
+        raise FileNotFoundError(f"No T0 events of dispatch {dispatch_id}")
+    return events
+
+
+def _parse_events(lines: list[str], source: object) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
-    for line in events_file.read_text(encoding="utf-8").splitlines():
+    for line in lines:
         line = line.strip()
         if not line:
             continue
         try:
             events.append(json.loads(line))
         except json.JSONDecodeError:
-            logger.warning("t0_decision_summarizer: skipping malformed line in %s", events_file)
+            logger.warning("t0_decision_summarizer: skipping malformed line in %s", source)
     return events
 
 
@@ -301,9 +320,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--events-file",
         type=Path,
-        default=DEFAULT_EVENTS_FILE,
-        help="Path to T0 NDJSON events file",
+        help="Path to an NDJSON events file (default: T0's streams in the event store)",
     )
+    parser.add_argument("--dispatch-id", help="Read this T0 dispatch only, live or archived")
     parser.add_argument(
         "--decision-log",
         type=Path,
@@ -328,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
 
     try:
-        events = load_events(args.events_file)
+        events = load_events(args.events_file) if args.events_file else load_session_events(args.dispatch_id)
     except FileNotFoundError as exc:
         logger.error("t0_decision_summarizer: %s", exc)
         return 1

@@ -73,7 +73,7 @@ class TestCodexLiveStreaming:
         # Poll EventStore while the stream runs (up to 30s)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and thread.is_alive():
-            count = event_store.event_count(terminal_id)
+            count = event_store.event_count(terminal_id, dispatch_id)
             if count > 0:
                 event_count_mid_run.append(count)
                 break
@@ -138,7 +138,7 @@ class TestCodexLiveStreaming:
 
         # Archive and verify
         archive_path = event_store.archive(terminal_id, dispatch_id)
-        if event_store.event_count(terminal_id) > 0:
+        if event_store.event_count(terminal_id, dispatch_id) > 0:
             assert archive_path is not None
             assert archive_path.exists()
             lines = [l for l in archive_path.read_text().splitlines() if l.strip()]

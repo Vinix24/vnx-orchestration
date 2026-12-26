@@ -22,10 +22,11 @@ import sqlite3
 import subprocess
 import sys
 from collections import defaultdict
+from contextlib import closing
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 # ---------------------------------------------------------------------------
 # Path bootstrap
@@ -34,7 +35,7 @@ from typing import Optional
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
-from event_store import list_archive_files, archive_id, open_archive_text
+from event_store import archive_attempt, archive_dispatch_id, list_archive_files, open_archive_text
 from ledger_dispatch_ends import group_by_dispatch, line_outcome
 from ledger_end_line import end_line
 
@@ -151,13 +152,13 @@ def _load_receipts() -> dict[str, dict]:
 # Archive index
 # ---------------------------------------------------------------------------
 
-def _build_archive_index() -> dict[str, Path]:
-    """Map dispatch_id → archive file path."""
-    index: dict[str, Path] = {}
+def _build_archive_index() -> dict[str, list[Path]]:
+    """Map dispatch_id → its archive files, one per attempt, the current attempt last."""
+    index: dict[str, list[Path]] = {}
     if not ARCHIVE_DIR.exists():
         return index
-    for path in list_archive_files(ARCHIVE_DIR, recursive=True):
-        index[archive_id(path)] = path
+    for _, path in sorted((archive_attempt(path), path) for path in list_archive_files(ARCHIVE_DIR, recursive=True)):
+        index.setdefault(archive_dispatch_id(path), []).append(path)
     return index
 
 
@@ -176,14 +177,20 @@ class ArchiveSummary:
     last_timestamp: str = ""
 
 
-def _parse_archive(path: Path) -> ArchiveSummary:
-    """Extract key metrics from a dispatch NDJSON archive."""
+def _archive_lines(paths: tuple[Path, ...]) -> Iterator[str]:
+    for path in paths:
+        with open_archive_text(path) as fh:
+            yield from fh
+
+
+def _parse_archive(*paths: Path) -> ArchiveSummary:
+    """Extract key metrics from the NDJSON archives of one dispatch, one per attempt."""
     summary = ArchiveSummary()
     files_seen: set[str] = set()
     timestamps: list[str] = []
 
     try:
-        with open_archive_text(path) as fh:
+        with closing(_archive_lines(paths)) as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
@@ -448,7 +455,7 @@ def _experiment_receipt_fallback(
 def _experiment_params(
     row: sqlite3.Row,
     receipts: dict[str, dict],
-    archive_index: dict[str, Path],
+    archive_index: dict[str, list[Path]],
     now_iso: str,
 ) -> tuple:
     """Build the dispatch_experiments INSERT parameters for one metadata row."""
@@ -472,7 +479,7 @@ def _experiment_params(
     # Archive summary for timing + file/test/commit data
     arch_summary: Optional[ArchiveSummary] = None
     if dispatch_id in archive_index:
-        arch_summary = _parse_archive(archive_index[dispatch_id])
+        arch_summary = _parse_archive(*archive_index[dispatch_id])
 
     # Also check receipt for additional outcome data
     success, cqs = _experiment_receipt_fallback(

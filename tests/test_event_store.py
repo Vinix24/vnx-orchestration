@@ -71,7 +71,7 @@ class TestAppend:
 
     def test_append_includes_dispatch_id(self, store, tmp_events_dir):
         store.append("T1", {"type": "init", "data": {}}, dispatch_id="d-001")
-        path = tmp_events_dir / "T1.ndjson"
+        path = tmp_events_dir / "T1" / "d-001.ndjson"
         event = json.loads(path.read_text().strip())
         assert event["dispatch_id"] == "d-001"
 
@@ -86,7 +86,7 @@ class TestAppend:
             data={"text": "hi"},
         )
         store.append("T1", ce, dispatch_id="kwarg-dispatch")
-        path = tmp_events_dir / "T1.ndjson"
+        path = tmp_events_dir / "T1" / "kwarg-dispatch.ndjson"
         envelope = json.loads(path.read_text().strip())
         assert envelope["dispatch_id"] == "kwarg-dispatch"
 
@@ -101,7 +101,7 @@ class TestAppend:
             data={},
         )
         store.append("T1", ce)
-        path = tmp_events_dir / "T1.ndjson"
+        path = tmp_events_dir / "T1" / "event-owns-this.ndjson"
         envelope = json.loads(path.read_text().strip())
         assert envelope["dispatch_id"] == "event-owns-this"
 
@@ -213,10 +213,10 @@ class TestArchive:
     def test_clear_with_archive_creates_archive_file(self, store, tmp_events_dir):
         store.append("T1", {"type": "init", "data": {}}, dispatch_id="d-100")
         store.append("T1", {"type": "result", "data": {}}, dispatch_id="d-100")
-        assert store.event_count("T1") == 2
+        assert store.event_count("T1", "d-100") == 2
 
         store.clear("T1", archive_dispatch_id="d-100")
-        assert store.event_count("T1") == 0
+        assert store.event_count("T1", "d-100") == 0
 
         archive_path = tmp_events_dir / "archive" / "T1" / "d-100.ndjson"
         assert archive_path.exists()
@@ -298,7 +298,7 @@ class TestSizeRotation:
         store = EventStore(events_dir=tmp_events_dir, rotation_threshold_bytes=10_000_000)
         for i in range(3):
             store.append("T1", {"type": "text", "data": {"i": i}}, dispatch_id="d-rot-below")
-        assert store.event_count("T1") == 3
+        assert store.event_count("T1", "d-rot-below") == 3
         assert not (tmp_events_dir / "archive" / "T1").exists(), (
             "below threshold there must be no archive and no rotation"
         )
@@ -313,10 +313,10 @@ class TestSizeRotation:
                 dispatch_id="d-rot-above",
             )
         # Live file is bounded well under the ~4KB written; rotation fired.
-        live = tmp_events_dir / "T1.ndjson"
+        live = store.live_path("T1", "d-rot-above")
         assert live.stat().st_size <= 500 + 1000
-        archives = list((tmp_events_dir / "archive" / "T1").glob("size-rotation-*.ndjson"))
-        assert len(archives) >= 1, "rotation must archive the oversize stream"
+        archives = list((tmp_events_dir / "archive" / "T1").glob("d-rot-above.ndjson"))
+        assert len(archives) == 1, "rotation must archive the oversize stream"
 
     def test_rotated_archive_contains_old_content(self, tmp_events_dir):
         store = EventStore(events_dir=tmp_events_dir, rotation_threshold_bytes=500)
@@ -328,7 +328,7 @@ class TestSizeRotation:
                 dispatch_id="d-rot-content",
             )
         archived_lines = []
-        for arc in (tmp_events_dir / "archive" / "T1").glob("size-rotation-*.ndjson"):
+        for arc in (tmp_events_dir / "archive" / "T1").glob("d-rot-content.ndjson"):
             archived_lines.extend(_ndjson_lines(arc))
         assert archived_lines, "the rotated file must contain the pre-rotation events"
         for line in archived_lines:
@@ -336,7 +336,7 @@ class TestSizeRotation:
             assert event["dispatch_id"] == "d-rot-content"
             assert event["type"] == "text"
         # No event is lost: archive + live == everything written.
-        live_lines = _ndjson_lines(tmp_events_dir / "T1.ndjson")
+        live_lines = _ndjson_lines(store.live_path("T1", "d-rot-content"))
         assert len(archived_lines) + len(live_lines) == 20
 
     def test_live_file_empty_and_writable_after_rotation(self, tmp_events_dir):
@@ -348,11 +348,11 @@ class TestSizeRotation:
             {"type": "text", "data": {"padding": "z" * 400}},
             dispatch_id="d-rot-writable",
         )
-        assert store.event_count("T1") == 0, "live file must be empty after rotation"
+        assert store.event_count("T1", "d-rot-writable") == 0, "live file must be empty after rotation"
         store.append("T1", {"type": "result", "data": {}}, dispatch_id="d-rot-writable")
-        events = list(store.tail("T1"))
+        events = list(store.tail("T1", dispatch_id="d-rot-writable"))
         assert len(events) == 1
-        assert events[0]["sequence"] == 1
+        assert events[0]["sequence"] == 2  # the run's counter goes on over a rotation
         assert events[0]["type"] == "result"
 
     def test_concurrent_writer_loses_nothing(self, tmp_events_dir):
@@ -381,7 +381,7 @@ class TestSizeRotation:
 
         assert not errors, f"thread errors: {errors}"
 
-        total = len(_ndjson_lines(tmp_events_dir / "T1.ndjson"))
+        total = len(_ndjson_lines(store.live_path("T1", "d-rot-concurrent")))
         archive_dir = tmp_events_dir / "archive" / "T1"
         if archive_dir.exists():
             for arc in archive_dir.glob("*.ndjson"):
@@ -410,7 +410,7 @@ class TestSizeRotation:
             )
 
         # The dispatch must keep going: append does not raise, live file intact.
-        assert store.event_count("T1") == 5
+        assert store.event_count("T1", "d-rot-fail") == 5
         errors = [
             r for r in caplog.records
             if r.levelno == logging.ERROR and "size rotation failed" in r.message

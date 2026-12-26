@@ -533,7 +533,7 @@ class TestArchivesFromBeforeTheChange:
 
 
 # ---------------------------------------------------------------------------
-# (d) A terminal-pinned stream keeps its behaviour
+# (d) A pinned terminal keeps a stream per run too (ADR-119 decision 8)
 # ---------------------------------------------------------------------------
 
 
@@ -542,56 +542,13 @@ def _t1_events(store, dispatch_id, count=3):
         store.append("T1", {"type": "text", "data": {"text": f"{dispatch_id} {i}"}}, dispatch_id=dispatch_id)
 
 
-class TestTerminalPinnedStream:
-    def test_clear_with_archive_copies_and_truncates_the_one_terminal_file(self):
+class TestPinnedTerminal:
+    def test_the_adapter_start_leaves_the_stream_of_another_run(self):
         store = event_store.EventStore()
-        events_dir = _data_dir() / "events"
-        _t1_events(store, "20261016-t1-build")
-        store.clear("T1", archive_dispatch_id="20261016-t1-build")
-
-        live = events_dir / "T1.ndjson"
-        assert live.exists() and live.stat().st_size == 0  # truncated, not removed
-        archived = (events_dir / "archive" / "T1" / "20261016-t1-build.ndjson").read_text().splitlines()
-        assert [json.loads(line)["sequence"] for line in archived] == [1, 2, 3]
-        assert not (events_dir / "T1").exists()
-
-    def test_the_boundary_guard_rotates_the_terminal_file_as_before(self):
-        store = event_store.EventStore()
-        events_dir = _data_dir() / "events"
-        _t1_events(store, "t1-previous")
-        event_store.EventStore().append("T1", {"type": "init", "data": {}}, dispatch_id="t1-next")
-        archived = (events_dir / "archive" / "T1" / "t1-previous.ndjson").read_text().splitlines()
-        assert len(archived) == 3
-        live = [json.loads(line) for line in (events_dir / "T1.ndjson").read_text().splitlines()]
-        assert [(e["dispatch_id"], e["sequence"]) for e in live] == [("t1-next", 1)]
-
-    def test_archive_copies_without_truncating_and_replaces(self):
-        store = event_store.EventStore()
-        events_dir = _data_dir() / "events"
-        _t1_events(store, "t1-copy", count=2)
-        first = store.archive("T1", "t1-copy")
-        assert (events_dir / "T1.ndjson").read_text().count("\n") == 2  # the live file keeps its events
-        _t1_events(store, "t1-copy", count=1)
-        assert store.archive("T1", "t1-copy") == first
-        assert first.read_text().count("\n") == 3  # replaced by the copy of the whole live file
-
-    def test_a_dispatch_id_changes_nothing_on_a_terminal_pinned_stream(self):
-        store = event_store.EventStore()
-        _t1_events(store, "t1-own")
-        assert store.live_path("T1", "anything") == _data_dir() / "events" / "T1.ndjson"
-        assert store.last_event("T1", dispatch_id="another")["dispatch_id"] == "t1-own"
-        assert store.event_count("T1", dispatch_id="another") == 3
-
-    def test_the_adapter_start_archives_and_truncates_the_t1_stream(self):
-        store = event_store.EventStore()
-        events_dir = _data_dir() / "events"
         _t1_events(store, "t1-before")
         with patch("subprocess.Popen", return_value=_alive_process()):
             SubprocessAdapter().deliver("T1", "t1-after")
-        live = events_dir / "T1.ndjson"
-        assert live.exists() and live.stat().st_size == 0
-        assert len((events_dir / "archive" / "T1" / "t1-before.ndjson").read_text().splitlines()) == 3
-        assert not (events_dir / "T1").exists()
+        assert store.event_count("T1", "t1-before") == 3 and store.resolve_archive("T1", "t1-before") is None
 
 
 # ---------------------------------------------------------------------------
@@ -682,7 +639,7 @@ class TestPerRunStream:
     def test_a_size_rotation_of_a_run_stream_lands_in_the_terminal_archive(self, monkeypatch):
         store = event_store.EventStore(rotation_threshold_bytes=64)
         store.append(TERMINAL, {"type": "text", "data": {"text": "y" * 200}}, dispatch_id=FIRST)
-        rotated = list((_data_dir() / "events" / "archive" / TERMINAL).glob("size-rotation-*.ndjson"))
+        rotated = list((_data_dir() / "events" / "archive" / TERMINAL).glob("*.ndjson"))
         assert len(rotated) == 1
         assert json.loads(rotated[0].read_text().strip())["dispatch_id"] == FIRST
         assert store.live_path(TERMINAL, FIRST).stat().st_size == 0

@@ -74,7 +74,7 @@ def test_clean_teardown_removes_tree_claim_and_emits_event(repo, caplog):
     assert infos[0].startswith("remove_dispatch_worktree: classified r34-clean as clean (branch=dispatch/r34-clean base_sha=")
     assert infos[-1] == "remove_dispatch_worktree: emitted provider_teardown_worktree state=clean for r34-clean"
     assert not [m for lvl, m in _messages(caplog) if lvl == "WARNING"]
-    events = [json.loads(x) for x in (repo.data_dir / "events" / "T9.ndjson").read_text().splitlines()]
+    events = [json.loads(x) for x in (repo.data_dir / "events" / "T9" / "r34-clean.ndjson").read_text().splitlines()]
     assert [e["type"] for e in events] == ["provider_teardown_worktree"]
     assert events[0]["data"]["fabric_version_at_create"] == "1.9.0"
 

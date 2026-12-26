@@ -439,8 +439,7 @@ def _archive_dispatch_events(
         from event_store import EventStore  # noqa: PLC0415
 
         store = EventStore()
-        # The dispatch id names this run's own stream on a per-run terminal
-        # (OI-2115); on a terminal-pinned stream it changes nothing.
+        # The dispatch id names this run's own stream (ADR-119 decision 8).
         last = store.last_event(terminal, dispatch_id=dispatch_id)
         last_dispatch = (last or {}).get("dispatch_id") or ""
         if last_dispatch and last_dispatch != dispatch_id:

@@ -117,7 +117,7 @@ class EventStreamHeartbeat:
     def _last_event(self) -> Optional[Dict[str, Any]]:
         """Return the last event in the stream for this terminal.
 
-        On a per-run terminal (OI-2115) that is this dispatch's own stream,
+        That is this dispatch's own stream (ADR-119 decision 8),
         so a parallel run's events never read as this worker's liveness.
         """
         try:

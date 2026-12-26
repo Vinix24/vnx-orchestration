@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """EventStore — NDJSON persistence for agent stream events.
 
-Stores one NDJSON file per terminal at .vnx-data/events/{terminal}.ndjson,
-except for a per-run terminal (``PER_RUN_TERMINALS``), which keeps one file
-per run at .vnx-data/events/{terminal}/{dispatch_id}.ndjson. Supports atomic
+Stores one NDJSON file per dispatch at .vnx-data/events/{terminal}/{dispatch_id}.ndjson
+(ADR-119 decision 8); an event without a usable dispatch id goes to
+.vnx-data/events/{terminal}.ndjson. Supports atomic
 append, tail-with-since, and clear (per-dispatch retention).
 
 File locking via fcntl.flock ensures concurrent write safety.
@@ -18,12 +18,12 @@ import gzip
 import json
 import logging
 import os
-import shutil
+import re
 import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Union
+from typing import IO, TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Set, Union
 
 if TYPE_CHECKING:
     from canonical_event import CanonicalEvent
@@ -66,6 +66,20 @@ def archive_id(path: Union[str, Path]) -> str:
         if name.endswith(suffix):
             return name[: -len(suffix)]
     return Path(name).stem
+
+
+_ATTEMPT_SUFFIX = re.compile(r"\.attempt-(\d+)$")
+
+
+def archive_dispatch_id(path: Union[str, Path]) -> str:
+    """The dispatch of an archive: ``<id>.attempt-<k>`` is an earlier attempt of ``<id>``."""
+    return _ATTEMPT_SUFFIX.sub("", archive_id(path))
+
+
+def archive_attempt(path: Union[str, Path]) -> float:
+    """The attempt in an archive name; the plain name is the current attempt and sorts last."""
+    match = _ATTEMPT_SUFFIX.search(archive_id(path))
+    return int(match.group(1)) if match else float("inf")
 
 
 def is_archive_file(path: Union[str, Path]) -> bool:
@@ -132,12 +146,16 @@ def list_archive_files(directory: Union[str, Path], recursive: bool = False) -> 
 def find_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optional[Path]:
     """Locate the archive of ``dispatch_id`` anywhere under ``directory``.
 
-    Exact id match wins over a substring match; plain wins over ``.gz``.
+    Exact id match wins, then the last closed attempt of that id, then a
+    substring match; plain wins over ``.gz``.
     """
     files = list_archive_files(directory, recursive=True)
     for path in files:
         if archive_id(path) == dispatch_id:
             return path
+    attempts = [(archive_attempt(path), path) for path in files if archive_dispatch_id(path) == dispatch_id]
+    if attempts:
+        return max(attempts)[1]
     for path in files:
         if dispatch_id in archive_id(path):
             return path
@@ -145,7 +163,7 @@ def find_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optional
 
 
 # ---------------------------------------------------------------------------
-# Per-run live streams (OI-2115)
+# One live stream per dispatch, on every terminal (ADR-119 decision 8; OI-2115)
 #
 # Every harness seat run, a review-gate seat as well as a plan-gate or
 # deliberation panel seat, is dispatched on the one terminal ``plan-gate``.
@@ -156,7 +174,7 @@ def find_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optional
 # five seconds apart: the archive of #2076 held only its
 # ``provider_teardown_worktree`` event, so its final answer was gone.
 #
-# A per-run terminal keeps one live file per dispatch id,
+# Every terminal keeps one live file per dispatch id,
 # ``events/<terminal>/<dispatch_id>.ndjson``, so a run's boundary touches its
 # own stream and nothing else. The archive layout does not change
 # (``events/archive/<terminal>/<dispatch_id>.ndjson``), so an archive written
@@ -167,8 +185,7 @@ def find_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optional
 # ``ephemeral``, so parallel builders shared ``events/ephemeral.ndjson``.
 # Measured 2026-10-16 in the fire logs of three parallel opus builders: the
 # boundary guard archived and cleared a running builder's stream three times
-# (``20261016-cr-b1-r2 -> 20261016-xd-d1-shadow`` and two more). That terminal
-# is a per-run terminal too.
+# (``20261016-cr-b1-r2 -> 20261016-xd-d1-shadow`` and two more).
 # ---------------------------------------------------------------------------
 
 # The terminal every harness seat is dispatched under: provider_dispatch gets
@@ -181,10 +198,6 @@ HARNESS_SEAT_TERMINAL = "plan-gate"
 # (dispatch_plan.compile_plan, D12) and the envelope writes the worker's events
 # under it.
 HEADLESS_LANE_TERMINAL = "ephemeral"
-
-# Terminals whose live stream is one file per run. A terminal-pinned stream
-# (``T{n}``) stays the single per-terminal ring buffer it always was.
-PER_RUN_TERMINALS = frozenset({HARNESS_SEAT_TERMINAL, HEADLESS_LANE_TERMINAL})
 
 # How often an append opens its stream again when it finds the file it holds
 # removed (a per-run stream moved into its archive while the append waited on
@@ -271,25 +284,6 @@ def _extend_archive(dest: Path, mode: int, content: bytes) -> bool:
     return True
 
 
-def _own_event_lines(content: bytes, dispatch_id: str) -> bytes:
-    """The lines of *content* whose event names *dispatch_id*, NDJSON re-terminated.
-
-    A line that is not a JSON object (a torn write) names no dispatch and is
-    dropped: it cannot be filed under any dispatch's archive.
-    """
-    kept = []
-    for line in content.splitlines():
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(event, dict) and event.get("dispatch_id") == dispatch_id:
-            kept.append(line.rstrip(b"\r"))
-    return b"".join(line + b"\n" for line in kept)
-
-
 ARCHIVE_LOCK_NAME = ".archive.lock"
 
 
@@ -341,6 +335,25 @@ def _write_archive(directory: Path, name: str, mode: int, content: bytes) -> Pat
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
+def _rename_archive(directory: Path, name: str, new_name: str) -> None:
+    """Give the archive of *name*, plain and ``.gz``, the name *new_name*, under the archive lock.
+
+    Raises when *new_name* is taken (nothing is replaced) or a rename fails.
+    """
+    if resolve_archive_file(directory, name) is None:
+        return
+    with open(directory / ARCHIVE_LOCK_NAME, "ab") as lock_f:
+        fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        try:
+            if resolve_archive_file(directory, new_name) is not None:
+                raise FileExistsError(f"{directory / new_name} already exists; {name} keeps its name")
+            for suffix in (ARCHIVE_SUFFIX, ARCHIVE_GZ_SUFFIX):
+                if (directory / f"{name}{suffix}").is_file():
+                    os.rename(directory / f"{name}{suffix}", directory / f"{new_name}{suffix}")
+        finally:
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+
+
 def _events_dir() -> Path:
     """Resolve the events directory, failing loud on a read-only version store.
 
@@ -367,7 +380,7 @@ def _events_dir() -> Path:
 
 
 class EventStore:
-    """NDJSON event store with per-terminal files and file locking."""
+    """NDJSON event store with one file per dispatch and file locking."""
 
     def __init__(
         self,
@@ -379,26 +392,16 @@ class EventStore:
         # patchable in tests even after the store is constructed.
         self._rotation_threshold_bytes = rotation_threshold_bytes
         self._sequences: Dict[str, int] = {}
-        # Last dispatch_id appended per terminal (OI-878). Used to detect a
-        # dispatch boundary on the write side so a live file that still holds a
-        # previous dispatch's events (because the end-of-dispatch teardown never
-        # ran) is archived + truncated before the new dispatch's events mix in.
-        self._boundary_terminal: Dict[str, str] = {}
+        # Terminals whose old shared file this instance already divided.
+        self._divided: Set[str] = set()
 
     def _terminal_path(self, terminal: str) -> Path:
         return self._events_dir / f"{terminal}.ndjson"
 
     @staticmethod
-    def _run_id(terminal: str, dispatch_id: Optional[str]) -> Optional[str]:
-        """The run *terminal* keeps a stream of its own for, or None for the shared stream.
-
-        A per-run terminal keeps one for a dispatch id that names one file. Any
-        other terminal, and a per-run terminal without such an id (an event
-        that names no dispatch), keeps the one stream ``<terminal>.ndjson``.
-        """
-        if terminal in PER_RUN_TERMINALS and dispatch_id and is_single_name(dispatch_id):
-            return dispatch_id
-        return None
+    def _run_id(dispatch_id: Optional[str]) -> Optional[str]:
+        """The run with a stream of its own: every dispatch id that names one file, else None (the shared stream)."""
+        return dispatch_id if isinstance(dispatch_id, str) and is_single_name(dispatch_id) else None
 
     def _stream_path(self, terminal: str, run_id: Optional[str] = None) -> Path:
         if run_id:
@@ -413,11 +416,10 @@ class EventStore:
     def live_path(self, terminal: str, dispatch_id: Optional[str] = None) -> Path:
         """The live file *terminal*'s events of *dispatch_id* are appended to.
 
-        ``events/<terminal>/<dispatch_id>.ndjson`` for a per-run terminal,
-        ``events/<terminal>.ndjson`` for every other terminal (the dispatch id
-        then changes nothing).
+        ``events/<terminal>/<dispatch_id>.ndjson``, or ``events/<terminal>.ndjson``
+        without an id that names one file.
         """
-        return self._stream_path(terminal, self._run_id(terminal, dispatch_id))
+        return self._stream_path(terminal, self._run_id(dispatch_id))
 
     def _next_sequence(self, terminal: str) -> int:
         seq = self._sequences.get(terminal, 0) + 1
@@ -456,27 +458,21 @@ class EventStore:
 
     @staticmethod
     def _size_rotation_archive_id() -> str:
-        """Unique archive id for a size rotation.
-
-        Uses a timestamp namespace (like the existing ``emergency-*`` backstop)
-        so it never collides with the per-dispatch teardown archive
-        ``{dispatch_id}.ndjson`` — the teardown writes that same filename later
-        and would otherwise overwrite the rotation's events.
-        """
+        """Unique archive id for a rotation of the shared stream, which belongs to no dispatch."""
         return "size-rotation-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
-    def _rotate_on_size(self, terminal: str, run_id: Optional[str] = None) -> None:
+    def _rotate_on_size(self, terminal: str, run_id: Optional[str] = None, hard_limit: Optional[int] = None) -> None:
         """Rotate the live stream once it exceeds the size threshold.
 
-        Archives the current content to
-        ``events/archive/{terminal}/size-rotation-{ts}.ndjson`` (the existing
-        per-dispatch archive layout, not a second schema) and truncates the live
+        Adds a run's lines to the end of that run's archive, those of the
+        shared stream to ``size-rotation-{ts}.ndjson``, and truncates the live
         file to 0 bytes. The copy and the truncate happen under a single
         LOCK_EX on the live file, so a concurrent appender that is blocked on
         the lock writes into the fresh file afterwards — it can never lose an
         event to a truncate that lands between the archive read and the clear.
-        *run_id* names a per-run stream; its rotation lands in the same
-        terminal archive dir.
+        With *hard_limit* that is the threshold, and the stream is emptied even
+        when the archive write fails: its new first line is then a
+        ``stream_truncated`` event with the number of bytes lost.
 
         Never raises: a failed rotation logs ERROR (visible) and leaves the
         live file in place, so a broken log rotation never blocks the dispatch.
@@ -485,7 +481,7 @@ class EventStore:
         path = self._stream_path(terminal, run_id)
         if not path.exists():
             return
-        threshold = self._rotation_threshold()
+        threshold = self._rotation_threshold() if hard_limit is None else hard_limit
         rotated_size: Optional[int] = None
         try:
             with open(path, "ab+") as f:
@@ -498,12 +494,20 @@ class EventStore:
                     if size <= threshold:
                         return
                     f.seek(0)
-                    _write_archive(
-                        self.archive_dir(terminal), self._size_rotation_archive_id(),
-                        stat.S_IMODE(os.fstat(f.fileno()).st_mode), f.read(),
-                    )
+                    first_line = b""
+                    try:
+                        _write_archive(
+                            self.archive_dir(terminal), run_id or self._size_rotation_archive_id(),
+                            stat.S_IMODE(os.fstat(f.fileno()).st_mode), f.read(),
+                        )
+                    except Exception as exc:
+                        if hard_limit is None:
+                            raise
+                        logger.error("event_store: %d bytes of %s are lost: %s", size, path, exc)
+                        first_line = self._truncated_line(terminal, run_id, size)
                     f.seek(0)
                     f.truncate(0)
+                    f.write(first_line)
                     f.flush()
                     rotated_size = size
                 finally:
@@ -519,7 +523,6 @@ class EventStore:
             self._write_oversize_flag(terminal, run_id)
             return
 
-        self._sequences.pop(self._stream_key(terminal, run_id), None)
         self._remove_oversize_flag(terminal, run_id)
         logger.info(
             "event_store: rotated %s (%d bytes) over %d-byte threshold",
@@ -528,71 +531,67 @@ class EventStore:
             threshold,
         )
 
-    def _rotate_at_dispatch_boundary(self, terminal: str, new_dispatch_id: str) -> None:
-        """Enforce the per-dispatch ring buffer on the write side (OI-878).
+    def _truncated_line(self, terminal: str, run_id: Optional[str], lost: int) -> bytes:
+        envelope = self._envelope({"type": "stream_truncated", "data": {"bytes_lost": lost}}, terminal,
+                                  run_id or "", self._next_sequence(self._stream_key(terminal, run_id)))
+        return json.dumps(envelope, separators=(",", ":")).encode("utf-8") + b"\n"
 
-        A new dispatch appending to a live file that still holds a PREVIOUS
-        dispatch's events means the teardown that should have archived + cleared
-        at the end of that dispatch never ran (the door's provider-lane envelope
-        path never calls ``_emit_governance``, so the END-of-dispatch archive is
-        skipped there; the adapter only clears at the START of the next dispatch).
+    def _shared_line_owner(self, line: bytes, terminal: str) -> Optional[str]:
+        """The dispatch a line of *terminal*'s shared file belongs to, else None.
 
-        When that happens, archive the previous dispatch's events under its own
-        dispatch_id and truncate the live file so the new dispatch starts a
-        fresh ring buffer.  This guarantees the archive entry exists under the
-        dispatch that produced the events, instead of the events being stranded
-        in the live file until a manual rescue.
-
-        Idempotent and cheap: the boundary is checked once per (store instance,
-        terminal, dispatch_id) via the in-memory tracker, and the live file is
-        re-read only when the boundary actually changes.  Never raises — a
-        rotation failure degrades to the pre-fix behavior (append to a mixed
-        stream) rather than breaking the event pipeline.
+        Only an event this store wrote for this terminal has one: a system
+        ledger in the same directory names dispatches too and stays whole.
         """
-        if not new_dispatch_id:
-            return
-        if self._boundary_terminal.get(terminal) == new_dispatch_id:
-            return
-        self._boundary_terminal[terminal] = new_dispatch_id
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(event, dict) or not self._is_agent_event(event) or event.get("terminal") != terminal:
+            return None
+        return self._run_id(event["dispatch_id"])
 
-        path = self._terminal_path(terminal)
-        if not path.exists():
-            return
+    def _split_shared(self, terminal: str) -> None:
+        """Move the lines of an old shared file into the archives of the dispatches they name.
+
+        Before ADR-119 decision 8 all dispatches of a terminal shared that file.
+        The step holds LOCK_EX on it. Lines without an owner stay, and so do
+        those of an archive that cannot be written; that error is then raised.
+        """
         try:
-            if path.stat().st_size == 0:
-                return
-        except OSError:
+            f = open(self._terminal_path(terminal), "rb+")
+        except FileNotFoundError:
             return
+        failed: Dict[str, Exception] = {}
+        with f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                lines = [(self._shared_line_owner(line, terminal), line) for line in f]
+                owners = dict.fromkeys(owner for owner, _ in lines if owner)
+                for owner in owners:
+                    own = b"".join(line for name, line in lines if name == owner)
+                    try:
+                        _write_archive(self.archive_dir(terminal), owner, stat.S_IMODE(os.fstat(f.fileno()).st_mode), own)
+                    except Exception as exc:
+                        failed[owner] = exc
+                if len(failed) < len(owners):
+                    f.seek(0)
+                    f.write(b"".join(line for name, line in lines if name is None or name in failed))
+                    f.truncate()
+                    f.flush()
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        for exc in failed.values():
+            raise exc
+
+    def _divide_shared_stream(self, terminal: str) -> None:
+        """``_split_shared`` once per store instance; after a failure the lines stay where they are."""
+        if terminal in self._divided:
+            return
+        self._divided.add(terminal)
         try:
-            last = self.last_event(terminal)
-        except Exception:  # vnx-silent-except: rotation is best-effort; a read failure must never break the append path
-            last = None
-        if last is None:
-            return
-        prev_dispatch_id = last.get("dispatch_id") or ""
-        if not prev_dispatch_id or prev_dispatch_id == new_dispatch_id:
-            return
-        try:
-            # The shared stream itself, never a run's own stream: on a per-run
-            # terminal this is the stream of events that name no usable id.
-            self._copy_to_archive(self._terminal_path(terminal), terminal, prev_dispatch_id)
-            self._reset_stream(terminal)
-            self._sequences.pop(terminal, None)
-            logger.warning(
-                "event_store: dispatch boundary %s -> %s — archived previous "
-                "dispatch events and cleared live file (end-teardown had not run)",
-                prev_dispatch_id,
-                new_dispatch_id,
-            )
-        except Exception:  # vnx-silent-except: rotation failure degrades to appending to the mixed stream rather than raising into the dispatch
-            logger.warning(
-                "event_store: dispatch boundary rotation failed for %s "
-                "(prev=%s new=%s) — previous events left in place",
-                terminal,
-                prev_dispatch_id,
-                new_dispatch_id,
-                exc_info=True,
-            )
+            self._split_shared(terminal)
+        except Exception as exc:  # vnx-silent-except: old lines must never block a new run; logged, they stay in the shared file
+            logger.error("event_store: old lines left in %s: %s", self._terminal_path(terminal), exc, exc_info=True)
 
     def append(
         self,
@@ -610,7 +609,7 @@ class EventStore:
         event's own dispatch_id field. Omitting the kwarg (None) falls back to
         the event's field. Fixes OI-1349.
 
-        A per-run terminal (``PER_RUN_TERMINALS``) appends to the stream of
+        The line goes to the stream of
         the effective dispatch id (``live_path``); the envelope still names the
         terminal itself, so a reader binds an event to its terminal as before.
         """
@@ -622,21 +621,11 @@ class EventStore:
         else:
             effective_dispatch_id = dispatch_id if dispatch_id is not None else event.get("dispatch_id", "")
 
-        run_id = self._run_id(terminal, effective_dispatch_id)
+        run_id = self._run_id(effective_dispatch_id)
         path = self._stream_path(terminal, run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        # OI-878: enforce the per-dispatch ring-buffer boundary on the write
-        # side.  When a new dispatch's first event arrives and the live file
-        # still holds a PREVIOUS dispatch's events (the teardown that should
-        # have archived + cleared at the end of that dispatch never ran), archive
-        # the previous dispatch's events under its own dispatch_id and truncate
-        # the live file before appending. Runs BEFORE the envelope is built so a
-        # rotation's sequence reset is visible to this event's sequence number.
-        # A per-run stream holds one dispatch by construction: it has no boundary.
-        if run_id is None:
-            self._rotate_at_dispatch_boundary(terminal, effective_dispatch_id)
-
+        self._divide_shared_stream(terminal)
         envelope = self._envelope(
             event, terminal, effective_dispatch_id,
             self._next_sequence(self._stream_key(terminal, run_id)),
@@ -712,11 +701,8 @@ class EventStore:
     def _enforce_hard_limit(self, terminal: str, run_id: Optional[str]) -> None:
         """Hard upper bound: emergency archive + truncate past ``_SIZE_HARD_LIMIT_BYTES``.
 
-        If the file has grown past the hard limit (50 MB), auto-truncate with an
-        emergency archive so the lane doesn't block. This must work without any
-        teardown — the write itself is the gate. The emergency archive uses a
-        synthetic dispatch_id so the events are not lost, just moved out of the
-        live stream.
+        Reached only while the size rotation keeps failing. This must work
+        without any teardown: the write itself is the gate, so the lane never blocks.
         """
         path = self._stream_path(terminal, run_id)
         try:
@@ -724,27 +710,13 @@ class EventStore:
                 return
         except OSError:
             return
-        emergency_id = f"emergency-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
         logger.error(
             "event_store: HARD LIMIT (%d bytes) exceeded for %s — "
             "emergency archive+truncate to prevent lane blockage (OI-858)",
             _SIZE_HARD_LIMIT_BYTES,
             path,
         )
-        try:
-            self._copy_to_archive(path, terminal, emergency_id)
-        except Exception as _arch_exc:
-            logger.error(
-                "event_store: emergency archive failed for %s: %s",
-                self._stream_key(terminal, run_id),
-                _arch_exc,
-            )
-        # The truncate runs AFTER the archive so the archive can read the full
-        # file before truncation; it re-counts sequences from 1.
-        try:
-            self._reset_stream(terminal, run_id)
-        except OSError:
-            pass
+        self._rotate_on_size(terminal, run_id, _SIZE_HARD_LIMIT_BYTES)
 
     def tail(
         self, terminal: str, since: Optional[str] = None, *, dispatch_id: Optional[str] = None,
@@ -753,7 +725,7 @@ class EventStore:
 
         Uses LOCK_SH for read safety. Events are yielded in file order.
         If since is None, all events are returned. *dispatch_id* selects the
-        run's own stream on a per-run terminal (``live_path``).
+        run's own stream (``live_path``).
         """
         path = self.live_path(terminal, dispatch_id)
         try:
@@ -786,30 +758,24 @@ class EventStore:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
     def run_ids(self, terminal: str) -> List[str]:
-        """Dispatch ids of the runs of per-run terminal *terminal* with a live stream, sorted.
+        """Dispatch ids of the runs of *terminal* with a live stream, sorted.
 
         A run's stream is in this list from its first event until its teardown
-        moves it into its archive. Empty for every other terminal.
+        moves it into its archive.
         """
-        if terminal not in PER_RUN_TERMINALS:
-            return []
         directory = self._events_dir / terminal
         if not directory.is_dir():
             return []
         ids = (archive_id(path) for path in directory.glob(f"*{ARCHIVE_SUFFIX}") if path.is_file())
-        return sorted(run_id for run_id in ids if self._run_id(terminal, run_id) == run_id)
+        return sorted(run_id for run_id in ids if self._run_id(run_id) == run_id)
 
     def tail_lane(self, lane: str, since: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         """Yield the live events of lane *lane* since a timestamp, as the dashboard shows a lane.
 
-        A terminal-pinned lane is its one stream (``tail``). A per-run
-        terminal's lane is its shared stream and every run's own live stream,
+        A lane is its shared stream and every run's own live stream,
         in timestamp order: the view the one shared file gave before each run
         got a stream of its own (OI-2115, OI-1869).
         """
-        if lane not in PER_RUN_TERMINALS:
-            yield from self.tail(lane, since)
-            return
         events = list(self.tail(lane, since))
         for run_id in self.run_ids(lane):
             events.extend(self.tail(lane, since, dispatch_id=run_id))
@@ -829,45 +795,56 @@ class EventStore:
         return list_archive_files(self.archive_dir(terminal))
 
     def archive(self, terminal: str, dispatch_id: str) -> Optional[Path]:
-        """Copy current event file to archive before clearing.
+        """Move a run's live stream into its archive.
 
         Returns the archive path on success, None if nothing to archive.
 
-        On a per-run terminal the run's own stream moves into its archive:
-        the archive it already has is extended, never replaced, and the live
+        The archive the run already has is extended, never replaced, and the live
         file is removed in the same locked step (``_move_to_archive``), so a
         second call archives nothing twice and a late event of the run is
-        added instead of replacing what was archived before it.
+        added instead of replacing what was archived before it. An id that
+        names no file has no stream of its own: None.
         """
-        run_id = self._run_id(terminal, dispatch_id)
-        if run_id is not None:
-            return self._archive_run_stream(terminal, run_id, owned_only=False)
-        return self._copy_to_archive(self._terminal_path(terminal), terminal, dispatch_id)
+        run_id = self._run_id(dispatch_id)
+        return None if run_id is None else self._archive_run_stream(terminal, run_id, owned_only=False)
 
-    def _copy_to_archive(self, event_file: Path, terminal: str, archive_id: str) -> Optional[Path]:
-        """Extend ``<archive_dir(terminal)>/<archive_id>.ndjson`` with *event_file*, never replacing it.
+    def run_lines(self, terminal: str, dispatch_id: str) -> List[str]:
+        """Every stored line of a run's current attempt, in order: its archive, then its live stream.
 
-        Read and write run under LOCK_EX on the live file (OI-2098). The live
-        file is not truncated: the callers reset the stream themselves.
+        The live stream is read first, so a move into the archive in between
+        shows no gap; a line in both counts once. Raises when a file that
+        exists cannot be read. Without a usable id: the shared stream.
         """
         try:
-            f = open(event_file, "rb")
+            live = self.live_path(terminal, dispatch_id).read_text(encoding="utf-8", errors="replace").split("\n")
         except FileNotFoundError:
-            return None
-        with f:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            try:
-                content = f.read()
-                if not content:
-                    return None
-                dest = _write_archive(
-                    self.archive_dir(terminal), archive_id,
-                    stat.S_IMODE(os.fstat(f.fileno()).st_mode), content,
-                )
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-        logger.info("event_store: archived %s -> %s", event_file, dest)
-        return dest
+            live = []
+        archive = self.resolve_archive(terminal, dispatch_id) if self._run_id(dispatch_id) else None
+        if archive is None:
+            return live
+        with open_archive_text(archive) as f:
+            stored = f.read().split("\n")
+        held = set(stored)
+        return stored + [line for line in live if line not in held]
+
+    def close_attempt(self, dispatch_id: str, attempt: int) -> None:
+        """File all that is stored under *dispatch_id* as attempt *attempt* (ADR-119 decision 8).
+
+        For the hand-over of the next attempt, so the plain name is always the
+        current one. What is left of the live stream moves into the archive,
+        which then becomes ``<dispatch_id>.attempt-<attempt>``. Looks on every
+        terminal: the earlier attempt can have run on another. Raises on a failure.
+        """
+        archives = {path.name for path in (self._events_dir / "archive").glob("*") if path.is_dir()}
+        for terminal in sorted(self._terminals() | archives):
+            self._split_shared(terminal)
+            self._archive_run_stream(terminal, dispatch_id, owned_only=False)
+            _rename_archive(self.archive_dir(terminal), dispatch_id, f"{dispatch_id}.attempt-{attempt}")
+
+    def _terminals(self) -> Set[str]:
+        """Every name with a live stream: a shared file or a directory of runs."""
+        return {path.stem for path in self._events_dir.glob("*.ndjson")} | {
+            path.name for path in self._events_dir.glob("*") if path.is_dir() and path.name != "archive"}
 
     def clear(
         self,
@@ -878,36 +855,25 @@ class EventStore:
     ) -> None:
         """Truncate the event file for a terminal (new dispatch clears old events).
 
-        If archive_dispatch_id is provided and the file has content, the events
-        are archived to .vnx-data/events/archive/{terminal}/{dispatch_id}.ndjson
-        before truncation.
-
-        Also resets the sequence counter and removes any oversize flag file.
-
-        On a per-run terminal the stream is the run's own: *dispatch_id*, or
-        else *archive_dispatch_id*, names it. Its events belong to that run
-        and nowhere else, so they move into that run's archive
+        *dispatch_id*, or else *archive_dispatch_id*, names the run. Its events
+        belong to that run and nowhere else, so they move into that run's archive
         (``archive``) rather than being dropped, and another run's stream is
         never touched. Without either id it is the terminal's shared stream,
-        as on every other terminal; there *dispatch_id* changes nothing.
+        with its sequence counter and oversize flag. An id that names no file
+        clears nothing: its lines share that stream with others.
         """
-        run_id = self._run_id(terminal, dispatch_id or archive_dispatch_id)
+        run_id = self._run_id(dispatch_id or archive_dispatch_id)
         if run_id is not None:
             self._archive_run_stream(terminal, run_id, owned_only=False)
             return
-        if archive_dispatch_id:
-            self._copy_to_archive(self._terminal_path(terminal), terminal, archive_dispatch_id)
-        self._reset_stream(terminal)
-
-    def _reset_stream(self, terminal: str, run_id: Optional[str] = None) -> None:
-        """Truncate a live stream, reset its counters and remove its oversize flag."""
-        path = self._stream_path(terminal, run_id)
-        key = self._stream_key(terminal, run_id)
-        self._sequences.pop(key, None)
-        self._boundary_terminal.pop(key, None)
+        if dispatch_id or archive_dispatch_id:
+            return
+        self._divide_shared_stream(terminal)
+        path = self._terminal_path(terminal)
+        self._sequences.pop(terminal, None)
 
         # Remove any oversize flag file on clean teardown
-        self._remove_oversize_flag(terminal, run_id)
+        self._remove_oversize_flag(terminal)
 
         if not path.exists():
             return
@@ -927,127 +893,54 @@ class EventStore:
         carry the GOVERNED outcome. The ``provider_teardown_worktree`` event it
         emits (and ``provider_teardown_preserved`` when the worktree is kept) is
         therefore written after the archive step and would otherwise never
-        reach the archive — and on a per-run terminal it would leave a fresh
-        live file behind for every dispatch.
-
-        A per-run terminal moves the run's own stream into its archive through
-        ``_archive_run_stream``: the archive is extended, never replaced, and
-        the live file is removed in the same locked step, as ``archive()`` does.
-
-        A terminal-pinned stream is appended, never copied over. Only the lines
-        naming *dispatch_id* are added to the archive the dispatch already has
-        (plain, else ``.gz``; a ``.gz`` archive gains a new gzip member that
-        ``open_archive_text`` reads back in order), and the live file is
-        emptied only when every event it holds names this dispatch. A live
-        stream holding an event of another dispatch is left byte for byte
-        untouched, and no archive is created for it. The read, the archive
-        write and the truncate run under the one LOCK_EX on the live file that
-        every appender takes, so no event lands between them.
+        reach the archive and leave a fresh live file behind for every dispatch.
 
         Returns the archive path, or None when there was nothing to append.
-        Raises on a failed write; the live stream then stays as it was and the
-        caller's best-effort wrapper leaves it for the boundary guard.
+        Raises on a failed write; the live stream then stays as it was.
         """
-        if not terminal or not dispatch_id:
+        run_id = self._run_id(dispatch_id)
+        if not terminal or run_id is None:
             return None
-        run_id = self._run_id(terminal, dispatch_id)
-        if run_id is not None:
-            return self._archive_run_stream(terminal, run_id, owned_only=True)
-        return self._append_late_to_pinned_archive(terminal, dispatch_id)
-
-    def _append_late_to_pinned_archive(self, terminal: str, dispatch_id: str) -> Optional[Path]:
-        """Add this dispatch's late lines to its terminal-pinned archive (never a replacing copy)."""
-        path = self._terminal_path(terminal)
-        try:
-            f = open(path, "rb+")
-        except FileNotFoundError:
-            return None
-        with f:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            try:
-                content = f.read()
-                if not _stream_belongs_to(content, dispatch_id):
-                    return None
-                late = _own_event_lines(content, dispatch_id)
-                if not late:
-                    return None
-                mode = stat.S_IMODE(os.fstat(f.fileno()).st_mode)
-                dest = _write_archive(self.archive_dir(terminal), dispatch_id, mode, late)
-                f.seek(0)
-                f.truncate(0)
-                f.flush()
-                logger.info("event_store: late-archived %s events -> %s", dispatch_id, dest)
-                return dest
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        return self._archive_run_stream(terminal, run_id, owned_only=True)
 
     def archive_completed_stream(self, terminal: str, dispatch_id: str) -> Optional[Path]:
         """Archive and clear the live stream at the end of *dispatch_id*'s run, when it is its alone.
 
         For a lane whose run ends without a teardown that archives: the
         plan-gate's claude seat writes here through SubprocessAdapter, and
-        neither the adapter nor dispatch_govern archives, so the archive came
-        into being only when the NEXT dispatch on the terminal rotated the
-        boundary. A reader at the end of the run (R6, OI-2039) found none.
+        neither the adapter nor dispatch_govern archives. A reader at the end of
+        the run (R6, OI-2039) needs that archive.
 
         Only a stream that holds this dispatch's events and no other
-        dispatch's is archived. A stream another dispatch writes into as well
-        (OI-1032: parallel dispatches on one terminal-pinned stream share its
-        ring buffer) is left untouched for the boundary guard, as before:
-        archiving it would file the other dispatch's events under this id, and
-        truncating it would drop that dispatch's live events. A per-run
-        stream (OI-2115) holds another dispatch's event only through a write
-        that bypassed this store; it is left in place too.
-
-        An archive this dispatch already has (a parallel dispatch's boundary
-        guard archived the head of its stream) is extended, never replaced. The
-        check, the copy and the truncate run under one LOCK_EX on the live
-        file, the lock every appender takes, so no event lands between the copy
-        and the truncate; the archive is written to a per-writer scratch file
-        and moved into place (``_replace_from_scratch``). A per-run stream's
-        live file is removed in that same step. Never raises: a failure is
-        logged, leaves no scratch file, and leaves the live file for the
-        boundary guard. Returns the archive path, or None when nothing was
-        archived.
+        dispatch's is archived; another's gets in only through a write that
+        bypassed this store. Never raises: a failure is logged, leaves no
+        scratch file, and leaves the live file. Returns the archive path, or
+        None when nothing was archived.
         """
-        if not dispatch_id:
+        run_id = self._run_id(dispatch_id)
+        if run_id is None:
             return None
-        run_id = self._run_id(terminal, dispatch_id)
         path = self._stream_path(terminal, run_id)
         try:
-            if run_id is not None:
-                dest = self._archive_run_stream(terminal, run_id, owned_only=True)
-            else:
-                dest = self._move_to_archive(
-                    path, self.archive_dir(terminal) / f"{dispatch_id}{ARCHIVE_SUFFIX}", dispatch_id,
-                    owned_only=True, remove_live=False,
-                )
-        except Exception as exc:  # vnx-silent-except: an end-of-run archive must never break the run; logged, live file left for the boundary guard
+            return self._archive_run_stream(terminal, run_id, owned_only=True)
+        except Exception as exc:  # vnx-silent-except: an end-of-run archive must never break the run; logged, live file left in place
             logger.error(
                 "event_store: end-of-run archive failed for %s (dispatch %s): %s",
                 path, dispatch_id, exc, exc_info=True,
             )
             return None
-        if dest is None:
-            return None
-        if run_id is None:
-            self._sequences.pop(terminal, None)
-            self._boundary_terminal.pop(terminal, None)
-            self._remove_oversize_flag(terminal)
-        logger.info("event_store: end-of-run archived %s -> %s", path, dest)
-        return dest
 
     def _archive_run_stream(self, terminal: str, run_id: str, *, owned_only: bool) -> Optional[Path]:
-        """Move per-run stream *run_id* into its archive and reset its counters.
+        """Move stream *run_id* into its archive and reset its counters.
 
         Raises what ``_move_to_archive`` raises; the live file then stays.
         """
+        self._divide_shared_stream(terminal)
         dest = self._move_to_archive(
             self._stream_path(terminal, run_id),
             self.archive_dir(terminal) / f"{run_id}{ARCHIVE_SUFFIX}",
             run_id,
             owned_only=owned_only,
-            remove_live=True,
         )
         if dest is not None:
             self._sequences.pop(self._stream_key(terminal, run_id), None)
@@ -1057,7 +950,7 @@ class EventStore:
 
     @staticmethod
     def _move_to_archive(
-        path: Path, dest: Path, dispatch_id: str, *, owned_only: bool, remove_live: bool,
+        path: Path, dest: Path, dispatch_id: str, *, owned_only: bool,
     ) -> Optional[Path]:
         """Add the live stream at *path* to the archive *dest* and empty it, under one lock.
 
@@ -1067,8 +960,8 @@ class EventStore:
         truncate run under one LOCK_EX on the live file, the lock every
         appender takes, so no event lands between the copy and the truncate.
         *owned_only* leaves a stream that holds no event of *dispatch_id*, or
-        an event of another dispatch, untouched. *remove_live* also removes
-        the emptied live file (a per-run stream); an append that waited on the
+        an event of another dispatch, untouched. The emptied
+        live file is removed; an append that waited on the
         lock then opens a fresh one (``_append_line``), and a second mover that
         waited finds no link left and archives nothing twice.
 
@@ -1093,8 +986,7 @@ class EventStore:
                     f.seek(0)
                     f.truncate(0)
                     f.flush()
-                if remove_live:
-                    path.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
                 return dest if content else None
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
@@ -1107,19 +999,19 @@ class EventStore:
         still oversize and needs manual attention. A successful rotation removes
         the flag. The dispatcher can call this to surface the condition in
         ``vnx pool status`` without tailing the log stream (OI-858 consumer).
-        A per-run stream's flag sits beside it, under ``events/<terminal>/``.
+        A run's flag sits beside it, under ``events/<terminal>/``.
         """
         if not self._events_dir.exists():
             return []
         flags = list(self._events_dir.glob(f"*{_OVERSIZE_FLAG_SUFFIX}"))
-        for terminal in sorted(PER_RUN_TERMINALS):
+        for terminal in sorted(self._terminals()):
             flags.extend((self._events_dir / terminal).glob(f"*{_OVERSIZE_FLAG_SUFFIX}"))
         return sorted(flags)
 
     def event_count(self, terminal: str, dispatch_id: Optional[str] = None) -> int:
         """Count events in the NDJSON file for a terminal.
 
-        *dispatch_id* selects the run's own stream on a per-run terminal.
+        *dispatch_id* selects the run's own stream.
         """
         path = self.live_path(terminal, dispatch_id)
         try:
@@ -1136,8 +1028,7 @@ class EventStore:
     def last_event(self, terminal: str, dispatch_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Return the last event for a terminal, or None.
 
-        *dispatch_id* selects the run's own stream on a per-run terminal
-        (``live_path``); on every other terminal it changes nothing.
+        *dispatch_id* selects the run's own stream (``live_path``).
         """
         path = self.live_path(terminal, dispatch_id)
         try:
@@ -1174,7 +1065,7 @@ class EventStore:
     def list_lanes(self) -> list[Dict[str, Any]]:
         """Discover agent-conversation lanes from the events directory.
 
-        A "lane" is any ``{id}.ndjson`` whose last record is an agent event.
+        A "lane" is any ``{id}.ndjson`` or directory ``{id}/`` whose last record is an agent event.
         Returns one dict per lane with id, event_count, last_timestamp, and the
         provider/dispatch_id of the most recent event — so the dashboard can
         render whatever lanes actually produced events (terminals T0-T3,
@@ -1183,7 +1074,7 @@ class EventStore:
         Domain/system streams (decisions.ndjson, provider_costs.ndjson, ...) are
         skipped via the agent-envelope check.
 
-        A per-run terminal is one lane over its shared stream and every run's
+        A terminal is one lane over its shared stream and every run's
         own live stream (``tail_lane``): the counts add up, the most recent
         event names the provider and dispatch, and ``runs`` lists each live
         run's stream the same way, most recent first, so a reader can follow
@@ -1191,8 +1082,7 @@ class EventStore:
         """
         if not self._events_dir.exists():
             return []
-        lane_ids = {path.stem for path in self._events_dir.glob("*.ndjson")} | PER_RUN_TERMINALS
-        lanes = [lane for lane in map(self._lane_summary, sorted(lane_ids)) if lane is not None]
+        lanes = [lane for lane in map(self._lane_summary, sorted(self._terminals())) if lane is not None]
         lanes.sort(key=lambda x: x.get("last_timestamp") or "", reverse=True)
         return lanes
 
@@ -1217,7 +1107,7 @@ class EventStore:
         if not streams:
             return None
         latest = max(streams, key=lambda summary: str(summary.get("last_timestamp") or ""))
-        entry: Dict[str, Any] = {"id": lane, **latest, "event_count": sum(s["event_count"] for s in streams)}
-        if lane in PER_RUN_TERMINALS:
+        entry: Dict[str, Any] = {"id": lane, "runs": [], **latest, "event_count": sum(s["event_count"] for s in streams)}
+        if runs:
             entry["runs"] = sorted(runs, key=lambda summary: str(summary.get("last_timestamp") or ""), reverse=True)
         return entry
