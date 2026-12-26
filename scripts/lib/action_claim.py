@@ -26,18 +26,26 @@ class Claim:
     lease_until: str
 
 
+def _settings(ledger: Path, project_id: str, real: bool) -> action_settings.Settings:
+    """The settings of this moment, or the refusal of the switch, which does not count for the ledger of the probe."""
+    settings = action_settings.read(project_id, ledger.parent)
+    _need(not real or settings.mode != "off", "box_off")
+    _need(not real or settings.mode in ("trial", "on"), "claims_closed")
+    return settings
+
+
 def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object, observed_account: object,
           project_root: Path, now: datetime) -> Claim:
     """The claim, or ``ActionRefused``. Only ``content_changed`` on an approved proposal writes a line about it."""
     # Only the name of the file makes it the ledger of the probe: no caller can ask for that exception.
-    real, settings = w._schema(ledger) != al.PROBE, action_settings.read(project_id, ledger.parent)
-    _need(not real or settings.mode != "off", "box_off")
-    _need(not real or settings.mode in ("trial", "on"), "claims_closed")
+    real = w._schema(ledger) != al.PROBE
+    _settings(ledger, project_id, real)  # before the other codes; what counts is read under the lock
     _need(al._AID(proposal_id), "input_invalid", "proposal_id")
     _need(al.OFFERED["account_ref"](observed_account) and not action_output.REFUSED_PATTERNS.intersection(
         secret_patterns.find(observed_account or "")), "input_invalid", "observed_account")
 
     def build(picture: al.Fold) -> List[Mapping[str, Any]]:
+        settings = _settings(ledger, project_id, real)  # the operator can turn the switch while this call waits
         one = picture.proposals.get(proposal_id)
         _need(one is not None, "proposal_unknown")
         waits = "content_changed" if one.voided else one.reason if one.reason == "approval_lapsed" else "not_approved"
