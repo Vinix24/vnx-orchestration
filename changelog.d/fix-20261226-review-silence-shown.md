@@ -1,0 +1,1 @@
+- `vnx doctor` names missing reviews, and the obligation runner keeps a finished build without a PR and without a branch pending (`build_ended_without_review`) instead of retiring it (OI-3660, part 2).

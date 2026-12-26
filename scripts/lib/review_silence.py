@@ -56,6 +56,56 @@ def _builds(path: Path, project_id: str, since: Optional[datetime]) -> Tuple[int
     return len(seen), damaged, True
 
 
+def _governed(raw: bytes, project_id: str) -> Optional[Tuple[str, Optional[bool]]]:
+    """``(dispatch, ended as a finished build)`` of one receipt line, ``None`` for the second when the line is damaged."""
+    try:
+        one = json.loads(raw)
+        other = project_id and one.get("project_id") not in (None, "", project_id)  # an unknown own id excludes nothing
+        if one.get("event_type") != "dispatch_governed" or other:
+            return None
+        if not oq._text(one["dispatch_id"]) or not oq._text(one["status"]):
+            raise ValueError("a field has no value")
+        return one["dispatch_id"], one["status"] == "success" and one.get("task_class") in BUILDS
+    except (ValueError, KeyError, TypeError, AttributeError):  # vnx-silent-except: the named dispatch stays undecided
+        named = re.search(rb'"dispatch_id"\s*:\s*"([^"]+)"', raw)
+        return (named.group(1).decode("utf-8", "replace"), None) if named else None
+
+
+class BuildReceipts:
+    """Which dispatches ended as a finished build, by their last receipt; read at most once, and only when asked."""
+
+    def __init__(self, path: Path, project_id: str) -> None:
+        self._path, self._project_id = path, project_id
+        self._known: set = set()
+        self._read: Optional[Tuple[Dict[str, Optional[bool]], bool, Optional[OSError]]] = None
+
+    def known(self, dispatch_id: str) -> None:
+        """The record of this dispatch already says so: the receipts are not asked again."""
+        self._known.add(dispatch_id)
+
+    def ended_as_build(self, dispatch_id: str) -> Optional[bool]:
+        """``None`` when the receipts give no answer; an unreadable file raises OSError. No receipt is ``False``."""
+        if dispatch_id in self._known:
+            return True
+        self._read = self._read or self._scan()
+        last, whole, failure = self._read
+        if failure is not None:
+            raise failure
+        return last[dispatch_id] if dispatch_id in last else (False if whole else None)
+
+    def _scan(self) -> Tuple[Dict[str, Optional[bool]], bool, Optional[OSError]]:
+        last: Dict[str, Optional[bool]] = {}
+        try:
+            for raw in _lines_back(self._path) if self._path.exists() else ():
+                if raw is None:
+                    return last, False, None
+                if raw and (b'"dispatch_governed"' in raw or not raw.endswith(b"}")) and (one := _governed(raw, self._project_id)):
+                    last.setdefault(*one)  # from the back: the first one met is the last one written
+        except OSError as exc:  # vnx-silent-except: kept, and raised to each caller
+            return last, False, exc
+        return last, True, None
+
+
 def _last_verdict(state_dir: Path, project_id: str, now: datetime) -> Tuple[Optional[Dict[str, Any]], int]:
     """The newest verdict, and how many lines give no answer; an unreadable ledger raises OSError."""
     ledger = review_rounds.read_ledger(review_rounds.ledger_path(state_dir / "review_gates"))

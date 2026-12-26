@@ -320,6 +320,7 @@ import config_runtime
 import gate_run_guard
 from gate_obligations import (  # noqa: E402
     NO_GATE_KEY,
+    REASON_BUILD_ENDED_WITHOUT_REVIEW,
     REASON_DISPATCH_STILL_RUNNING,
     REASON_FAILED_BY_GATE_VERDICT,
     REASON_FAILED_BY_TAKEOVER,
@@ -2096,6 +2097,16 @@ class GateResultIndex(NamedTuple):
 
     by_dispatch: Dict[Tuple[str, str], List[Tuple[Path, Dict[str, Any]]]]
     by_pr: Dict[Tuple[int, str], List[Tuple[Path, Dict[str, Any]]]]
+    #: ``review_silence.BuildReceipts``, read lazily and once per run (OI-3660).
+    builds: Any = None
+
+
+def _build_receipts(state_dir: Path) -> Any:
+    import review_silence  # noqa: PLC0415
+    import vnx_paths  # noqa: PLC0415
+
+    project_id = vnx_paths.project_id_from_state_dir(state_dir) or (os.environ.get("VNX_PROJECT_ID") or "").strip()
+    return review_silence.BuildReceipts(Path(state_dir) / "t0_receipts.ndjson", project_id)
 
 
 class ProviderNotInstalledSweepResult(NamedTuple):
@@ -2302,7 +2313,7 @@ def _index_gate_results(state_dir: Path) -> GateResultIndex:
     by_dispatch: Dict[Tuple[str, str], List[Tuple[Path, Dict[str, Any]]]] = {}
     by_pr: Dict[Tuple[int, str], List[Tuple[Path, Dict[str, Any]]]] = {}
     if not results_dir.is_dir():
-        return GateResultIndex(by_dispatch, by_pr)
+        return GateResultIndex(by_dispatch, by_pr, _build_receipts(state_dir))
     for entry in sorted(results_dir.glob("*.json")):
         try:
             record = json.loads(entry.read_text(encoding="utf-8"))
@@ -2319,7 +2330,7 @@ def _index_gate_results(state_dir: Path) -> GateResultIndex:
         pr_number = record.get("pr_number")
         if isinstance(pr_number, int):
             by_pr.setdefault((pr_number, gate), []).append((entry, record))
-    return GateResultIndex(by_dispatch, by_pr)
+    return GateResultIndex(by_dispatch, by_pr, _build_receipts(state_dir))
 
 
 # OI-1571 tak 3: four outcomes for "is this record usable evidence", never
@@ -3277,7 +3288,71 @@ def _awaiting_gone_decision(
             "mismatch_detail": lookup.get("detail"),
             "rejected_evidence": lookup["kind"],
         }
-    return _gone_branch_retire_decision(dispatch_id, resolution, lookup, snapshot)
+    return _unreviewed_build_decision(result_index, dispatch_id, lookup) or _gone_branch_retire_decision(
+        dispatch_id, resolution, lookup, snapshot)
+
+
+def _unreviewed_build_decision(
+    result_index: GateResultIndex, dispatch_id: str, lookup: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """A finished build is not written off (OI-3660); ``None`` means: retire as before.
+
+    Books no terminal state, so it needs no live read of the branch.
+    """
+    if result_index.builds is None:
+        return None
+    try:
+        ended = result_index.builds.ended_as_build(dispatch_id)
+    except OSError as exc:
+        return _deferred_decision(f"the receipts cannot be read ({type(exc).__name__}: {exc}) — not retired")
+    if ended is None:
+        return _deferred_decision(f"the receipts give no answer on how dispatch {dispatch_id} ended — not retired")
+    if not ended:
+        return None
+    return {
+        "kind": "unreviewed_build",
+        "detail": f"dispatch {dispatch_id} ended as a finished build and its work was never reviewed.",
+        "mismatch_detail": lookup.get("detail"),
+        "rejected_evidence": lookup["kind"],
+    }
+
+
+#: What a record marked ``build_ended_without_review`` still acts on; every other
+#: decision would move its counters or escalate its wait.
+_UNREVIEWED_ACTS_ON = frozenset({"deferred", "fulfill_by_evidence", "fulfill_by_failed_evidence", "attempt_gate"})
+
+
+def _decide(
+    state_dir: Path, record: Dict[str, Any], dispatch_id: str, gate: str, resolution: PrResolution,
+    attempts: int, result_index: GateResultIndex, snapshot: Optional[_GithubSnapshot] = None,
+) -> Dict[str, Any]:
+    """:func:`_pre_execution_decision`, holding a record already marked as an unreviewed build."""
+    marked = (record.get("reason") == REASON_BUILD_ENDED_WITHOUT_REVIEW
+              and record.get("status") == STATUS_PENDING)
+    if marked and result_index.builds is not None:
+        result_index.builds.known(dispatch_id)
+    decision = _pre_execution_decision(
+        state_dir, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot)
+    closed_pr = decision.get("retire_reason") in (REASON_PR_MERGED, REASON_PR_CLOSED)
+    if marked and not closed_pr and decision["kind"] not in _UNREVIEWED_ACTS_ON:
+        return {"kind": "unreviewed_build", "detail": str(record.get("reason_detail") or "")}
+    return decision
+
+
+def _deferred_or_unreviewed(
+    path: Path, record: Dict[str, Any], decision: Dict[str, Any], outcome: Dict[str, Any],
+) -> Dict[str, Any]:
+    """The two decisions that leave the obligation open without counting an attempt."""
+    if decision["kind"] == "deferred":
+        return _deferred_outcome(outcome, decision)
+    outcome["detail"] = decision["detail"]
+    if record.get("reason") != REASON_BUILD_ENDED_WITHOUT_REVIEW or record.get("status") != STATUS_PENDING:
+        update_obligation(
+            path, status=STATUS_PENDING, reason=REASON_BUILD_ENDED_WITHOUT_REVIEW,
+            reason_detail=decision["detail"] + _rejected_evidence_note(outcome["gate"], decision),
+            last_attempt_at=utc_now_iso(),
+        )
+    return outcome
 
 
 def _gone_branch_retire_decision(
@@ -3510,6 +3585,7 @@ _DRY_RUN_ACTION_LABELS: Dict[str, str] = {
     # OI-2461: a deferred decision writes nothing, so a dry run forecasts the
     # obligation as still pending — distinct from "no PR yet" on purpose.
     "deferred": "would_defer",
+    "unreviewed_build": "would_stay_pending",
 }
 
 
@@ -3550,7 +3626,7 @@ def _dry_run_outcome(
 
     attempts = int(record.get("attempts") or 0) + 1
     resolution = resolve_pr_number(state_dir, record, snapshot=snapshot)
-    decision = _pre_execution_decision(state_dir, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot)
+    decision = _decide(state_dir, record, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot)
     outcome: Dict[str, Any] = {
         "dispatch_id": dispatch_id,
         "gate": gate,
@@ -3569,7 +3645,7 @@ def _dry_run_outcome(
         outcome["result_path"] = str(evidence_path)
     elif decision["kind"] == "sha_unverifiable":
         outcome["detail"] = decision.get("detail")
-    elif decision["kind"] == "deferred":
+    elif decision["kind"] in ("deferred", "unreviewed_build"):
         outcome["detail"] = decision.get("detail") or _DEFERRED_NO_DETAIL
     elif decision["kind"] == "retire":
         # OI-1508: retire_reason distinguishes the RESOLVED branch's own
@@ -4925,12 +5001,12 @@ def fulfill_obligation(
     resolution = resolve_pr_number(state_dir, record, snapshot=snapshot)
     decision = _apply_force_rerun(
         state_dir, resolution,
-        _pre_execution_decision(state_dir, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot),
+        _decide(state_dir, record, dispatch_id, gate, resolution, attempts, result_index, snapshot=snapshot),
         force_rerun, snapshot=snapshot,
     )
 
-    if decision["kind"] == "deferred":
-        return _deferred_outcome(outcome, decision)
+    if decision["kind"] in ("deferred", "unreviewed_build"):
+        return _deferred_or_unreviewed(path, record, decision, outcome)
 
     if decision["kind"] in ("fulfill_by_evidence", "fulfill_by_failed_evidence"):
         # OI-1388 defect 1 / BETA3-C2: a gate already produced a decided,
