@@ -1,0 +1,1 @@
+- Approval box (ADR-118, AB-7a part 1): a waiting proposal can be one `action:<proposal_id>` point in the inbox that closes on its own state; `vnx inbox ask` and `answer` refuse this form, and an unreadable approval ledger keeps the point open. No command opens the points yet.

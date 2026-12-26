@@ -52,17 +52,24 @@ def _strays(known: List[str]) -> List[str]:
             if name not in known and _held(store / name / "state" / _LEDGER)]
 
 
+def reason(one: al.Proposal, choices: Tuple[str, ...]) -> Optional[str]:
+    """Why it waits; only a voided one is ``open`` here, and that has its reason."""
+    return "not_claimed" if choices and one.state == "approved" else one.reason
+
+
+def command(own: str, project_id: str, outcome: str) -> str:
+    return f'vnx action resolve {own} --project {project_id} --outcome {outcome} --reason "<text>"'
+
+
 def _item(own: str, one: al.Proposal, project_id: str, at: datetime, unclaimed_h: int) -> Dict[str, Any]:
     choices = al.waits(one, at, unclaimed_h)
-    late = choices and one.state == "approved"  # only a voided one is ``open`` here, and that has its reason
     texts = {**{name: one.offered[name] for name in _OFFERED}, "state": one.state, "state_since": one.state_since,
-             "reason": "not_claimed" if late else one.reason}
+             "reason": reason(one, choices)}
     own = masked(own)
     return {"proposal_id": own, "project_id": project_id,
             **{name: None if text is None else masked(text) for name, text in texts.items()},
             "differs_in": [masked(name) for name in one.differs_in], "decisions": list(choices),
-            "command": f"vnx action resolve {own} --project {project_id} --outcome {'|'.join(choices)} "
-                       '--reason "<text>"' if choices else None}
+            "command": command(own, project_id, "|".join(choices)) if choices else None}
 
 
 def _blank(project_id: str, reason: Optional[str], mode: Optional[str]) -> Dict[str, Any]:
