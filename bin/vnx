@@ -1154,17 +1154,22 @@ select_snippet_for_target() {
 
   cmd_patch_agent_files() {
     _guard_not_vnx_home "$PROJECT_ROOT" || return 1
-    local target
+    local target base snippet
+    local failed=""
+  # One file that fails must not leave the others with their old text.
   for target in "$PROJECT_ROOT/CLAUDE.md" "$PROJECT_ROOT/AGENTS.md" "$PROJECT_ROOT/GEMINI.md"; do
-    local base
     base="$(basename "$target")"
 
-    local snippet
-    snippet="$(select_snippet_for_target "$base")"
-
-    upsert_marked_block "$target" "$snippet"
+    if ! snippet="$(select_snippet_for_target "$base")" || ! upsert_marked_block "$target" "$snippet"; then
+      failed="$failed $base"
+    fi
   done
 
+  # Last line of stderr on purpose: `vnx init` shows that one.
+  if [ -n "$failed" ]; then
+    err "[patch-agent-files] Failed for:$failed"
+    return 1
+  fi
   log "[patch-agent-files] Done"
 }
 

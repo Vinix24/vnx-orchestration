@@ -6,7 +6,10 @@ import importlib.util
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
+import sysconfig
 import sys
 import tomllib
 import venv
@@ -103,7 +106,7 @@ def pythons(monkeypatch, tmp_path):
 
 def test_only_the_python_without_packages_is_named(pythons, bare_install, tmp_path):
     full = tmp_path / "full-python"
-    full.write_text("#!/bin/sh\necho '[[\"full\", [3, 12]], []]'\n")
+    full.write_text("#!/bin/sh\necho '[[\"full\", [3, 12]], [], [false, \"/x/python3\"]]'\n")
     full.chmod(0o755)
     bare = bare_install["python"]
     results = pythons(full, bare)
@@ -116,8 +119,34 @@ def test_the_same_python_twice_gives_one_set_of_lines(pythons, bare_install):
     assert len(pythons(bare, bare.parent / "python")) == 5
 
 
+def _expected_messages(vnx_home, python, absent):
+    """The whole lines for this interpreter, from the facts the advice leans on."""
+    marker = os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")
+    refused = os.path.isfile(marker) and sys.prefix == sys.base_prefix
+    apt = os.path.realpath(python).startswith("/usr/bin/") and shutil.which("apt-get")
+    dists = ["pyyaml" if m == "yaml" else m for m in absent]
+    lines = []
+    for dist in dists:
+        head = f"Python package {dist} is missing for {python}; "
+        carrier = "pyyaml" if "pyyaml" in dists else dists[0]
+        if not refused:
+            lines.append(f"{head}install: {shlex.quote(python)} -m pip install {dist}")
+        elif apt:
+            lines.append(f"{head}install: sudo apt install python3-{'yaml' if dist == 'pyyaml' else dist}")
+        elif dist != carrier:
+            lines.append(f"{head}install: with the venv lines given for {carrier}")
+        else:
+            venv_dir = vnx_home / ".venv"
+            lines.append(
+                f"{head}run these two lines (this Python refuses pip):\n"
+                f"{shlex.quote(python)} -m venv {shlex.quote(str(venv_dir))} && "
+                f"{shlex.quote(str(venv_dir / 'bin' / 'python'))} -m pip install {' '.join(dists)}\n"
+                f'export PATH={shlex.quote(str(venv_dir / "bin"))}:"$PATH"')
+    return lines
+
+
 @pytest.mark.parametrize("absent", [[], ["yaml"], ["watchdog", "jinja2", "yaml", "jsonschema", "psutil"]])
-def test_nothing_one_and_all_missing(pythons, monkeypatch, absent):
+def test_nothing_one_and_all_missing(pythons, monkeypatch, tmp_path, absent):
     real = importlib.util.find_spec
     wanted = {"watchdog", "jinja2", "yaml", "jsonschema", "psutil"}
     monkeypatch.setattr(importlib.util, "find_spec",
@@ -125,7 +154,7 @@ def test_nothing_one_and_all_missing(pythons, monkeypatch, absent):
     results = pythons(sys.executable, sys.executable)
     assert [r.status for r in results] == [
         "fail" if m == "yaml" else "warn" for m in absent]
-    assert all(f"{sys.executable} -m pip install " in r.message for r in results)
+    assert [r.message for r in results] == _expected_messages(tmp_path, sys.executable, absent)
 
 
 @pytest.mark.parametrize("script", ["exit 1", "exit 0", "echo not-json", "echo '{}'"])

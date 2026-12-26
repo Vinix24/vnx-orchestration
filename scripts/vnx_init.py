@@ -28,7 +28,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
@@ -485,6 +485,7 @@ def _pretrust_gemini(project_root: Path) -> None:
 # ---------------------------------------------------------------------------
 
 REGEN_TIMEOUT_SECONDS = 15
+PATCH_TIMEOUT_SECONDS = 15
 
 def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     """Deploy SessionStart hook and trigger settings merge."""
@@ -505,7 +506,7 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     merge_failure = _merge_settings(paths)  # writes what it can without the packages
     failure = _missing_required(vnx_home) or merge_failure
     if failure:
-        return StepResult("hooks", FAIL, f"{failure}; repair with: vnx regen-settings --merge")
+        return StepResult("hooks", FAIL, _with_repair(failure, "vnx regen-settings --merge"))
     return StepResult("hooks", PASS, f"Deployed: {target_hook}")
 
 
@@ -515,27 +516,42 @@ def _missing_required(vnx_home: Path) -> Optional[str]:
     Judged apart from the merge: regen-settings exits 0 without them (OI-3643).
     """
     missing = [c.message for c in check_packages(vnx_home) if c.status == "fail"]
-    return "; ".join(missing) or None
+    return ("\n" if any("\n" in m for m in missing) else "; ").join(missing) or None
 
 
-def _merge_settings(paths: Dict[str, str]) -> Optional[str]:
-    """Run the settings merge (bash libs); return why it failed, or None."""
-    vnx_bin = Path(paths["VNX_HOME"]) / "bin" / "vnx"
+def _with_repair(failure: str, command: str) -> str:
+    """Append the repair command without gluing it onto a command line in `failure`."""
+    separator = "\n" if "\n" in failure else "; "
+    return f"{failure}{separator}repair with: {command}"
+
+
+def _run_vnx(paths: Dict[str, str], argv: List[str], timeout: float) -> Tuple[Optional[str], str]:
+    """Run `vnx <argv>`; return (why it failed or None, last line of stderr)."""
+    name = argv[0]
     try:
         proc = subprocess.run(
-            [str(vnx_bin), "regen-settings", "--merge", "--no-backup"],
-            capture_output=True, text=True, errors="replace", timeout=REGEN_TIMEOUT_SECONDS,
+            [str(Path(paths["VNX_HOME"]) / "bin" / "vnx"), *argv],
+            capture_output=True, text=True, errors="replace", timeout=timeout,
             env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
                  "VNX_HOME": paths["VNX_HOME"]},
         )
     except subprocess.TimeoutExpired:
-        return f"regen-settings timed out after {REGEN_TIMEOUT_SECONDS}s"
+        return f"{name} timed out after {timeout}s", ""
     except OSError as exc:
-        return f"regen-settings could not start: {exc}"[:200]
+        return f"{name} could not start: {exc}"[:200], ""
     lines = proc.stderr.strip().splitlines()
     last = lines[-1].strip()[:200] if lines else "no stderr output"
     if proc.returncode != 0:
-        return f"regen-settings exit {proc.returncode}: {last}"
+        return f"{name} exit {proc.returncode}: {last}", last
+    return None, last
+
+
+def _merge_settings(paths: Dict[str, str]) -> Optional[str]:
+    """Run the settings merge (bash libs); return why it failed, or None."""
+    failure, last = _run_vnx(paths, ["regen-settings", "--merge", "--no-backup"],
+                             REGEN_TIMEOUT_SECONDS)
+    if failure:
+        return failure
     if not (Path(paths["PROJECT_ROOT"]) / ".claude" / "settings.json").is_file():
         return f"regen-settings wrote no .claude/settings.json: {last}"
     return None
@@ -638,7 +654,10 @@ def generate_tri_files(paths: Dict[str, str]) -> StepResult:
     if not claude_md.exists():
         return StepResult("tri-files", SKIP, "CLAUDE.md not found; skipping tri-file generation")
 
-    content = claude_md.read_text(encoding="utf-8")
+    try:
+        content = claude_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return StepResult("tri-files", FAIL, f"Cannot read CLAUDE.md: {exc}")
     start_idx = content.find(_BOOTSTRAP_START)
     end_idx = content.find(_BOOTSTRAP_END)
     if start_idx == -1 or end_idx == -1:
@@ -682,16 +701,10 @@ def patch_agent_files(paths: Dict[str, str]) -> StepResult:
     if not vnx_bin.exists():
         return StepResult("agent-files", SKIP, "vnx binary not found")
 
-    try:
-        subprocess.run(
-            [str(vnx_bin), "patch-agent-files"],
-            capture_output=True, timeout=15,
-            env={**os.environ, "PROJECT_ROOT": paths["PROJECT_ROOT"],
-                 "VNX_HOME": paths["VNX_HOME"]},
-        )
-        return StepResult("agent-files", PASS, "Agent files patched")
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        return StepResult("agent-files", SKIP, "Could not run patch-agent-files")
+    failure, _ = _run_vnx(paths, ["patch-agent-files"], PATCH_TIMEOUT_SECONDS)
+    if failure:
+        return StepResult("agent-files", FAIL, _with_repair(failure, "vnx patch-agent-files"))
+    return StepResult("agent-files", PASS, "Agent files patched")
 
 
 # ---------------------------------------------------------------------------

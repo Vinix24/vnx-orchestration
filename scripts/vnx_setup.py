@@ -24,7 +24,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
@@ -126,6 +126,34 @@ def step_prereq_check(paths: Dict[str, str]) -> SetupStep:
 # Step: init
 # ---------------------------------------------------------------------------
 
+def _init_steps(stdout: str) -> Optional[List[Dict]]:
+    """The step list `vnx_init.py --json` printed, or None when it is not usable."""
+    try:
+        steps = json.loads(stdout)
+    except json.JSONDecodeError:
+        return None
+    usable = isinstance(steps, list) and bool(steps) and all(
+        isinstance(s, dict) and s.get("status") in ("pass", "skip", "fail")
+        and isinstance(s.get("name"), str) and isinstance(s.get("message"), str)
+        for s in steps
+    )
+    return steps if usable else None
+
+
+def _judge_init(result: subprocess.CompletedProcess, mode: str) -> SetupStep:
+    """Name the failed steps at any exit code; without them, show stderr."""
+    steps = _init_steps(result.stdout)
+    failed = [s for s in steps or [] if s["status"] == "fail"]
+    if failed:
+        return SetupStep("init", FAIL, f"Init completed with {len(failed)} failure(s)",
+                         [f"  {s['name']}: {s['message']}" for s in failed])
+    if steps is not None and result.returncode == 0:
+        return SetupStep("init", PASS, f"Initialized in {mode} mode")
+    message = (f"Init failed (exit {result.returncode})" if result.returncode
+               else "Init printed no readable result (exit 0)")
+    return SetupStep("init", FAIL, message, result.stderr.strip().splitlines()[-5:])
+
+
 def step_init(paths: Dict[str, str], mode: str) -> SetupStep:
     """Run vnx init with appropriate mode flag."""
     vnx_home = Path(paths["VNX_HOME"])
@@ -143,23 +171,7 @@ def step_init(paths: Dict[str, str], mode: str) -> SetupStep:
                  "PYTHONPATH": str(vnx_home / "scripts" / "lib")},
         )
 
-        if result.returncode == 0:
-            steps = json.loads(result.stdout)
-            fails = sum(1 for s in steps if s["status"] == "fail")
-            if fails:
-                details = [
-                    f"  {s['name']}: {s['message']}"
-                    for s in steps if s["status"] == "fail"
-                ]
-                return SetupStep("init", FAIL,
-                                 f"Init completed with {fails} failure(s)", details)
-            return SetupStep("init", PASS,
-                             f"Initialized in {mode} mode")
-        else:
-            stderr = result.stderr[:300] if result.stderr else ""
-            return SetupStep("init", FAIL,
-                             f"Init failed (exit {result.returncode})",
-                             [stderr] if stderr else [])
+        return _judge_init(result, mode)
     except subprocess.TimeoutExpired:
         return SetupStep("init", FAIL, "Init timed out (60s)")
 
