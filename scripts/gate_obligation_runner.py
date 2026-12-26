@@ -246,7 +246,8 @@ runner fulfils them:
       a rate limit (gh names ``rate limit``, or HTTP 403/429) stops all further
       fallback calls in this tick — backoff to the next tick — so a broken
       snapshot can never reproduce the per-obligation request pattern that
-      exhausted the core quota.
+      exhausted the core quota. Commit-date reads (item 17) do not count against
+      the cap, else with more open heads than that the same ones always wait.
   16. OI-2461 (round 3): **the snapshot filters, a live read books.** A
       snapshot is a point-in-time view, so a fact taken from it may be stale
       by the time a TERMINAL status is booked on it. Measured on PR #2353
@@ -280,7 +281,8 @@ runner fulfils them:
       launch on an OPEN PR whose head commit is younger than the value, by
       ``commit.committer.date``: the moment of the commit, not of the push, so a
       commit made long before its push is reviewed at once. An unreadable date
-      (one WARNING) or ``--force-rerun`` does not wait. The setting only delays:
+      (one WARNING) or ``--force-rerun`` does not wait; a date GitHub refuses on a
+      NAMED rate limit (not a bare 403) waits for the next tick. The setting only delays:
       the obligation stays pending and the merge door is unchanged.
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
@@ -690,7 +692,7 @@ def _gh_json(
         return None
     if proc.returncode != 0 or not proc.stdout.strip():
         if budget is not None and _is_rate_limit_failure(proc.stdout, proc.stderr):
-            budget.note_rate_limit()
+            budget.note_rate_limit(proc.stdout, proc.stderr)
         return None
     try:
         return json.loads(proc.stdout)
@@ -765,6 +767,8 @@ _LAUNCH_HEAD_SNAPSHOT_MAX_AGE_SECONDS = 60
 # API-level equivalent.
 _RATE_LIMIT_MARKERS = ("rate limit", "api rate limit exceeded")
 _RATE_LIMIT_HTTP_RE = re.compile(r"\b(?:http[ /:-]*)?(?:403|429)\b", re.IGNORECASE)
+# A bare 403 can be a missing right; only a NAMED limit makes a commit date wait.
+_HTTP_429_RE = re.compile(r"\bhttp[ /:-]*429\b", re.IGNORECASE)
 
 
 class _FallbackBudget:
@@ -791,6 +795,7 @@ class _FallbackBudget:
         self.calls = 0
         self.skipped = 0
         self.stopped_reason = ""
+        self.limit_named = False
 
     def consume(self) -> bool:
         """True when a call may be made now; False means the lookup DEFERS."""
@@ -804,10 +809,11 @@ class _FallbackBudget:
         self.calls += 1
         return True
 
-    def note_rate_limit(self) -> None:
+    def note_rate_limit(self, stdout: str = "", stderr: str = "") -> None:
         """Stop all further calls of this budget in this tick (backoff to the next tick)."""
-        if not self.stopped_reason:
-            self.stopped_reason = "rate limit"
+        if _names_rate_limit(stdout, stderr):
+            self.limit_named = True
+        self.stopped_reason = "rate limit"
 
     def finish(self) -> None:
         """One warning line for a tick that skipped lookups; silent when it did not."""
@@ -829,6 +835,14 @@ def _is_rate_limit_failure(stdout: str, stderr: str) -> bool:
     if any(marker in text for marker in _RATE_LIMIT_MARKERS):
         return True
     return _RATE_LIMIT_HTTP_RE.search(text) is not None
+
+
+def _names_rate_limit(stdout: str, stderr: str) -> bool:
+    """Whether gh's output NAMES the limit (a marker or HTTP 429), not merely a 403."""
+    text = f"{stdout or ''}\n{stderr or ''}".lower()
+    if any(marker in text for marker in _RATE_LIMIT_MARKERS):
+        return True
+    return _HTTP_429_RE.search(text) is not None
 
 
 def _fallback_budget(snapshot: Optional["_GithubSnapshot"]) -> Optional[_FallbackBudget]:
@@ -1052,11 +1066,16 @@ class _GithubSnapshot:
         return True, None
 
     def commit_date(self, sha: str) -> Any:
-        """The committer date of ``sha``, or None (one WARNING) when it cannot be used."""
+        """The committer date of ``sha``; None (one WARNING) when unusable, DEFERRED on a rate limit."""
         if sha not in self._commit_dates:
-            data = _gh_json(
-                ["api", f"repos/{self.owner_repo}/commits/{sha}"], budget=self.fallback,
-            )
+            data = None
+            if not self.fallback.limit_named:
+                data = _gh_json(
+                    ["api", f"repos/{self.owner_repo}/commits/{sha}"], budget=self.fallback,
+                )
+            if data is None and self.fallback.limit_named:
+                self.fallback.skipped += 1
+                return DEFERRED
             self._commit_dates[sha] = _parse_commit_date(data, sha)
         return self._commit_dates[sha]
 
@@ -1144,6 +1163,11 @@ def _quiet_wait_decision(
     if not sha:
         _LOG.warning("gate_obligation_runner: PR #%s head unknown, no quiet wait", pr_number)
     date = snapshot.commit_date(sha) if sha else None
+    if date is DEFERRED:
+        return {**_deferred_decision(
+            f"PR #{pr_number} head {sha[:8]} has no commit date: GitHub refused on its rate "
+            f"limit, the review waits for the next tick ({_QUIET_MINUTES_KEY})"
+        ), "quiet_wait": True}
     age_seconds = (_utc_now() - date).total_seconds() if date else None
     if age_seconds is None or age_seconds >= snapshot.quiet_minutes * 60:
         return None
@@ -1306,7 +1330,7 @@ def _branch_exists_on_github(
     if proc.returncode == 0:
         return True
     if budget is not None and _is_rate_limit_failure(proc.stdout, proc.stderr):
-        budget.note_rate_limit()
+        budget.note_rate_limit(proc.stdout, proc.stderr)
     combined = f"{proc.stdout}\n{proc.stderr}"
     if "404" in combined or "Not Found" in combined:
         return False

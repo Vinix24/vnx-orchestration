@@ -6,8 +6,10 @@ import io
 import json
 import logging
 import sqlite3
+import subprocess
 from contextlib import closing, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -25,6 +27,10 @@ NOW = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
 PR, HEAD, NEW_HEAD = 77, "a" * 12, "b" * 12
 _GLOBALS = ((config_runtime, "_wired_for", {}), (config_runtime, "_wire_status", None),
             (config_registry, "_db_resolver", None), (config_registry, "_default_project_id", None))
+_REAL_GH_JSON = runner._gh_json
+_LIMIT = "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
+_NO_RIGHT = "gh: Resource not accessible by personal access token (HTTP 403)"
+_NUMBERS = (1, 2, 3, 4, 5)
 
 
 def _ago(minutes: int) -> str:
@@ -191,3 +197,122 @@ def test_each_project_reads_its_own_value(tmp_path, monkeypatch, gh):
         managers[project_id] = manager
     assert managers["project-a"].calls == []
     assert len(managers["project-b"].calls) == 1
+
+
+def _sha(number):
+    return str(number) * 12
+
+
+class _Cli:
+    """Stand-in for the ``gh`` process, so a refusal goes through the real ``_gh_json``."""
+
+    def __init__(self):
+        self.ages = {_sha(n): 121 for n in _NUMBERS}
+        self.refusal, self.refuse_from, self.commit_calls = "", 1, 0
+
+    def __call__(self, cmd, **kwargs):
+        args = cmd[1:]
+        if "/commits/" in args[-1]:
+            self.commit_calls += 1
+            if self.refusal and self.commit_calls >= self.refuse_from:
+                return subprocess.CompletedProcess(cmd, 1, "", self.refusal + "\n")
+            date = _ago(self.ages[args[-1].rsplit("/", 1)[1]])
+            data = {"commit": {"committer": {"date": date}}}
+        elif "list" in args and "all" in args:
+            data = [{"number": n, "state": "OPEN", "headRefName": f"dispatch/q{n}", "headRefOid": _sha(n)}
+                    for n in _NUMBERS]
+        else:
+            data = []
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(data), "")
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    fake = _Cli()
+    monkeypatch.setenv(KEY, "120")
+    monkeypatch.setattr(runner, "_gh_json", _REAL_GH_JSON)
+    monkeypatch.setattr(runner, "shutil", SimpleNamespace(which=lambda name: name))
+    monkeypatch.setattr(runner, "subprocess", SimpleNamespace(run=fake, TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(runner, "_get_pr_head_sha_for_gate", _sha)
+    return fake
+
+
+def _five(root, monkeypatch):
+    state = _make_state_dir(root)
+    paths = [register_obligation(state, dispatch_id=f"20261226-q{n}", gate="codex_gate", project_id="vnx-dev",
+                                 pr_number=n) for n in _NUMBERS]
+    manager = _FakeReviewGateManager(state)
+    _patch_runner(monkeypatch, manager)
+    return state, paths, manager
+
+
+def _reviewed(manager):
+    return [call["pr_number"] for call in manager.calls]
+
+
+@pytest.mark.parametrize("refusal", (_LIMIT, "HTTP 429"))
+def test_a_named_rate_limit_defers_the_refused_head_and_every_later_one(
+    refusal, tmp_path, monkeypatch, cli, caplog,
+):
+    cli.refusal, cli.refuse_from = refusal, 2
+    state, paths, manager = _five(tmp_path, monkeypatch)
+    before = [path.read_bytes() for path in paths[1:]]
+    summary = runner.run(state)
+    assert _reviewed(manager) == [1] and cli.commit_calls == 2
+    deferred = [outcome for outcome in summary["outcomes"] if outcome.get("deferred")]
+    assert len(deferred) == 4
+    for number, outcome in zip(_NUMBERS[1:], deferred):
+        for part in (f"PR #{number}", _sha(number)[:8], "rate limit", KEY):
+            assert part in outcome["detail"]
+    assert [path.read_bytes() for path in paths[1:]] == before
+    lines = [r.getMessage() for r in caplog.records if "lookup(s) skipped" in r.getMessage()]
+    assert len(lines) == 1 and "4 lookup(s) skipped (rate limit)" in lines[0]
+    assert "without a quiet wait" not in caplog.text
+
+
+def test_a_403_that_names_no_limit_starts_every_review(tmp_path, monkeypatch, cli, caplog):
+    cli.refusal = _NO_RIGHT
+    state, _, manager = _five(tmp_path, monkeypatch)
+    runner.run(state)
+    assert _reviewed(manager) == list(_NUMBERS)
+    warnings = [r.getMessage() for r in _warnings(caplog)]
+    assert len(warnings) == 5
+    for number, line in zip(_NUMBERS, warnings):
+        assert _sha(number)[:8] in line
+
+
+def test_the_tick_after_a_refusal_judges_each_head_on_its_own_date(tmp_path, monkeypatch, cli):
+    cli.refusal, cli.refuse_from = _LIMIT, 2
+    state, _, manager = _five(tmp_path, monkeypatch)
+    runner.run(state)
+    manager.calls.clear()
+    cli.refusal, cli.ages[_sha(3)] = "", 14
+    runner.run(state)
+    assert [number for number in _reviewed(manager) if number != 1] == [2, 4, 5]
+    assert 3 not in _reviewed(manager)
+
+
+def test_forced_run_during_a_rate_limit_starts_the_review(tmp_path, monkeypatch, cli):
+    cli.refusal = _LIMIT
+    state, _, manager = _five(tmp_path, monkeypatch)
+    runner.run(state, force_rerun="operator asks now", dispatch_prefix="20261226-q2")
+    assert _reviewed(manager) == [2]
+
+
+def test_dry_run_during_a_rate_limit_names_the_same_wait(tmp_path, monkeypatch, cli):
+    cli.refusal = _LIMIT
+    state, _, manager = _five(tmp_path, monkeypatch)
+    dry = runner.run(state, write=False)["outcomes"]
+    real = runner.run(state)["outcomes"]
+    assert manager.calls == []
+    assert [o["action"] for o in dry] == ["would_defer"] * 5
+    assert [o["detail"] for o in dry] == [o["detail"] for o in real]
+    assert all("rate limit" in o["detail"] for o in dry)
+
+
+def test_a_limit_named_after_the_cap_becomes_the_reason():
+    budget = runner._FallbackBudget(limit=0)
+    assert budget.consume() is False and budget.stopped_reason == "cap"
+    budget.note_rate_limit("", _LIMIT)
+    assert budget.stopped_reason == "rate limit"
+    assert budget.consume() is False
