@@ -1,0 +1,1 @@
+- `vnx action classes` shows the register of action classes and actions as one JSON line, with its version and hash (ADR-118, AB-5c).

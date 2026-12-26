@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action offer|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, NoReturn, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
+import action_classes
 import action_content
 import action_list
 import action_offer
@@ -87,8 +88,18 @@ def _list(args: argparse.Namespace) -> Mapping[str, Any]:
     return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
 
 
+def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The register alone, with the field names of its file: no project, store, terminal or operator."""
+    found = action_classes.load()
+    actions = [{("class" if name == "action_class" else name): value for name, value in dataclasses.asdict(row).items()}
+               for row in found.actions.values()]
+    return {"register": {"classes": dict(found.classes), "actions": actions, "outside": found.outside},
+            "register_version": found.version, "register_sha256": found.sha256}
+
+
 # name: what gives the answer, the help line, the required flags, and groups of switches that exclude each other
-_COMMANDS = {"offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
+_COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate of each", ()),
+             "offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
              "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
              "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
