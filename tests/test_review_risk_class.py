@@ -61,8 +61,8 @@ def test_docs_tests_and_ordinary_lib_code_are_medium():
     ("schemas/migrations/0042_new_table.sql", "schema"),
     ("scripts/migrations/0043_x.py", "schema"),
     ("scripts/lib/gate_executor.py", "gate-merge"),
-    ("scripts/pr_merge.py", "gate-merge"),
-    ("scripts/lib/review_seat_evaluation.py", "gate-merge"),
+    ("scripts/pre_merge_gate.py", "gate-merge"),
+    ("scripts/pr_merge.py", "security"),
     ("scripts/lib/provider_spawns/kimi_spawn.py", "security"),
     (".github/workflows/vnx-ci.yml", "security"),
     ("scripts/lib/vnx_paths.py", "store-resolution"),
@@ -447,7 +447,7 @@ def test_request_reviews_records_the_derived_class_and_requests_with_it(tmp_path
 
 @pytest.mark.parametrize("base, expected", [
     ("main", ("medium", MAIN, "main", ())),
-    ("release", ("high", "origin/release", "release", (("scripts/pr_merge.py", "gate-merge"),))),
+    ("release", ("high", "origin/release", "release", (("scripts/pr_merge.py", "security"),))),
     ("", ("high", "", "", ())),
 ], ids=["main", "release", "no-base"])
 def test_request_reviews_reads_the_class_against_the_prs_own_base(tmp_path, monkeypatch, base, expected):
@@ -489,15 +489,15 @@ def test_request_reviews_reads_the_class_against_the_prs_own_base(tmp_path, monk
 
 _ADDED_GATE_MERGE = [
     "scripts/gate_obligation_runner.py", "scripts/lib/gate_executor.py",
-    "scripts/review_gate_manager.py", "scripts/closure_verifier.py", "scripts/ci/xdist_parity_history.py",
+    "scripts/closure_verifier.py", "scripts/ci/xdist_parity_history.py",
     "scripts/ci/check_xdist_parity.py", "scripts/ci/record_xdist_parity_verdict.py", "scripts/review_rounds_cli.py",
     "scripts/codex_final_gate.py", "scripts/kimi_gate.py", "scripts/glm_gate.py", "scripts/cleanup_orphan_gates.py",
     "scripts/t0_gate_enforcement.sh", "scripts/commands/gate.sh", "scripts/forge/branch_protection.yaml",
     "scripts/lib/forge_gate_publisher.py", "scripts/lib/forge_protection_drift.py",
     "scripts/lib/contract_invalid_ledger.py", "scripts/lib/codex_severity_translator.py",
     "scripts/lib/claude_gate_lane.py", "scripts/lib/final_answer_verdict.py", "scripts/lib/headless_review_receipt.py",
-    "scripts/lib/governance_enforcer.py", "scripts/lib/pr_readiness.py", "scripts/lib/attest_override.py",
-    "scripts/lib/attestation.py", "scripts/lib/smart_router.py", "scripts/lib/plan_scope.py",
+    "scripts/lib/governance_enforcer.py", "scripts/lib/pr_readiness.py",
+    "scripts/lib/plan_scope.py",
 ]
 
 

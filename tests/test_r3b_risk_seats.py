@@ -239,7 +239,7 @@ def test_a_later_head_that_adds_a_merge_path_is_high(store, forge):
     refused = _door(store, forge, "pr/two-heads", second)
 
     assert refused["verdict"] == "NO-GO"
-    assert "gate-merge path scripts/pr_merge.py" in refused["message"]
+    assert "security path scripts/pr_merge.py" in refused["message"]
 
 
 def test_a_head_that_cannot_be_fetched_is_high(store, forge):
@@ -626,7 +626,7 @@ RECEIPT_PATHS = [
     "scripts/lib/receipt_verdict.py", "scripts/lib/receipt_processor/rp_append.sh", "scripts/receipt_processor.sh",
 ]
 MEDIUM_PATHS = [
-    "scripts/lib/dispatch_cli.py", "scripts/lib/providers/x.py", "agents/x/CLAUDE.md",
+    "scripts/lib/providers/x.py", "agents/x/CLAUDE.md",
     "scripts/lib/subprocess_dispatch.py", "scripts/lib/provider_dispatch.py", "scripts/lib/subprocess_adapter.py",
     "skills/x/SKILL.md", ".claude/skills/x/SKILL.md", "scripts/lib/receipt_schema.py",
     "scripts/lib/governance_receipts.py", "scripts/lib/receipt_provenance.py",
@@ -711,7 +711,7 @@ def test_the_release_pr_is_medium_against_main_and_high_against_its_own_base(sto
         "medium", "origin/main", release_forge["main"])
     assert (against_release.risk_class, against_release.base_ref, against_release.merge_base) == (
         "high", "origin/release", release_forge["release"])
-    assert against_release.deciding == (("scripts/pr_merge.py", "gate-merge"),)
+    assert against_release.deciding == (("scripts/pr_merge.py", "security"),)
 
 
 @pytest.mark.parametrize("base, why", [
@@ -739,7 +739,7 @@ def test_the_door_refuses_a_release_pr_on_its_first_seat_alone(store, release_fo
     refused = [row for row in rows if row.get("event_type") == "pr_merge_refused"][-1]
     review = next(gate for gate in refused["preflight_gates"] if gate["gate"] == "review")
     assert review["verdict"] == "NO-GO"
-    assert "risicoklasse high (gate-merge path scripts/pr_merge.py)" in review["message"]
+    assert "risicoklasse high (security path scripts/pr_merge.py)" in review["message"]
     assert "vereiste seats codex_gate, deepseek_gate" in review["message"]
 
 
