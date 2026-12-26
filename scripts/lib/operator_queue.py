@@ -14,6 +14,7 @@ import fcntl
 import hashlib
 import json
 import os
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -255,11 +256,26 @@ def order_points(points: List[Dict[str, Any]], counts: Mapping[str, int]) -> Lis
     return sorted(points, key=lambda p: (counts.get(p["point_id"], 0), parse_ts(p["asked_at"]), p["point_id"]))
 
 
+def _lock_before(fd: int, deadline: float) -> None:
+    """Take the lock, at the latest at ``deadline`` (``time.monotonic()``); it is always tried at least once."""
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("the lock of the inbox was not free in time") from None
+        time.sleep(0.02)
+
+
 @contextmanager
-def _locked(state_dir: Path) -> Iterator[None]:
+def _locked(state_dir: Path, deadline: Optional[float] = None) -> Iterator[None]:
     Path(state_dir).mkdir(parents=True, exist_ok=True)
     with open(Path(state_dir) / LOCK_FILENAME, "a+") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if deadline is None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        else:
+            _lock_before(lock.fileno(), deadline)
         try:
             yield
         finally:
@@ -403,10 +419,11 @@ def latest_grant(project_id: str, pr: int, *, state_dir: Optional[Path] = None) 
 
 def append_line(project_id: str, kind: str, fields: Mapping[str, Any], *, now: Optional[str] = None,
                 state_dir: Optional[Path] = None, guard: Optional[Callable[..., Optional[str]]] = None,
-                ) -> Optional[Dict[str, Any]]:
+                deadline: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Validate and append one line, then rebuild the state. Returns the line, or None for an ``opened``
     whose point_id exists. ``guard(points, lines)`` runs under the lock, right before the append: a reason it
-    returns is a refusal. Raises QueueRefused (nothing written) or QueueUnreadable (ledger broken)."""
+    returns is a refusal. Raises QueueRefused (nothing written) or QueueUnreadable (ledger broken). With
+    ``deadline`` (``time.monotonic()``) the wait for the lock ends there: TimeoutError, nothing written."""
     line = {**fields, "kind": kind, "project_id": project_id, "ts": now or _now()}
     try:
         check_line(project_id, line)
@@ -418,7 +435,7 @@ def append_line(project_id: str, kind: str, fields: Mapping[str, Any], *, now: O
     if hits:
         raise QueueRefused("refused, secret pattern: " + ", ".join(hits))
     sdir = Path(state_dir) if state_dir is not None else state_dir_for(project_id)
-    with _locked(sdir):
+    with _locked(sdir, deadline):
         lines = _ledger_lines(sdir, project_id)
         points = _fold(lines)
         ids = line["point_ids"] if kind == "push_reserved" else [line["point_id"]]
@@ -439,14 +456,15 @@ def append_line(project_id: str, kind: str, fields: Mapping[str, Any], *, now: O
 
 def open_point(project_id: str, *, bron: int, ref: str, revisie: int = 1, vraag: str, sluit_bij: str,
                opened_by: str, kopieerblok: str = "", asked_at: Optional[str] = None, now: Optional[str] = None,
-               state_dir: Optional[Path] = None, extra: Optional[Mapping[str, Any]] = None) -> Optional[Dict[str, Any]]:
+               state_dir: Optional[Path] = None, extra: Optional[Mapping[str, Any]] = None,
+               deadline: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Open a point; ``ref`` is taken as given. None when it exists. ``extra`` adds fields ``check_line`` validates
-    (``ceiling`` and ``reason`` of a ``pr:`` point). Other kinds: ``append_line``."""
+    (``ceiling`` and ``reason`` of a ``pr:`` point). ``deadline`` as in ``append_line``. Other kinds: ``append_line``."""
     stamp = now or _now()
     return append_line(project_id, "opened", {
         **(extra or {}), "point_id": point_id(project_id, bron, ref, revisie), "bron": bron, "ref": ref,
         "revisie": revisie, "vraag": vraag, "sluit_bij": sluit_bij, "kopieerblok": kopieerblok,
-        "asked_at": asked_at or stamp, "opened_by": opened_by}, now=stamp, state_dir=state_dir)
+        "asked_at": asked_at or stamp, "opened_by": opened_by}, now=stamp, state_dir=state_dir, deadline=deadline)
 
 
 def close_point(project_id: str, pid: str, *, uitkomst: str, bewijs: str, beantwoord_door: str = "onbekend",

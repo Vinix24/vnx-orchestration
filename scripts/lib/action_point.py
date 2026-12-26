@@ -1,9 +1,10 @@
 """A waiting proposal as one point in the inbox (ADR-118 decision 12); the reader of the inbox closes it, on ``standing``."""
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Mapping, Tuple
+from typing import Mapping, Optional, Tuple
 
 import action_ledger as al
 import action_ledger_write as w
@@ -37,12 +38,15 @@ def _question(one: al.Proposal, choices: Tuple[str, ...]) -> str:  # fixed field
     return next((text for text in texts if len(text) <= _MOST), texts[-1])
 
 
-def open_missing(project_id: str, *, state_dir: Path, now: datetime) -> Tuple[str, ...]:
+def open_missing(project_id: str, *, state_dir: Path, now: datetime,
+                 wait_s: Optional[float] = None) -> Tuple[str, ...]:
     """Opens a point for every waiting proposal without an open one, and returns the ids of those, the oldest first.
-    A queue that cannot be read raises. Two callers at once make the same id, and the queue takes it once."""
+    A queue that cannot be read raises. Two callers at once make the same id, and the queue takes it once.
+    ``wait_s`` is the longest wait for the queue lock, all points together: TimeoutError, the opened ones stay."""
     waiting = [(one.offered["ts"] or "", own, one, choices)  # a lost offer sorts first, as in ``list``
                for own, (one, choices) in standing(project_id, state_dir, now).items() if choices]
     made, points = [], oq._fold(oq.read_lines(project_id, state_dir=state_dir)).values() if waiting else ()
+    deadline = None if wait_s is None else time.monotonic() + wait_s
     for ts, own, one, choices in sorted(waiting):  # an id stands there once, so nothing after it is compared
         mine = [point for point in points if (point["bron"], point["ref"]) == (_BESLUIT, f"action:{own}")]
         block = "\n".join(action_list.command(masked(own), masked(project_id), choice) for choice in choices)
@@ -50,6 +54,6 @@ def open_missing(project_id: str, *, state_dir: Path, now: datetime) -> Tuple[st
                 project_id, bron=_BESLUIT, ref=f"action:{own}", vraag=_question(one, choices), kopieerblok=block,
                 revisie=max((point["revisie"] for point in mine), default=0) + 1, opened_by="approval-box",
                 sluit_bij="the proposal no longer waits", asked_at=ts or one.state_since,
-                now=w._stamp(None, now), state_dir=state_dir) is not None:
+                now=w._stamp(None, now), state_dir=state_dir, deadline=deadline) is not None:
             made.append(own)
     return tuple(made)
