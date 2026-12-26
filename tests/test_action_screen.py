@@ -68,6 +68,16 @@ def test_a_body_cannot_look_like_a_field_or_a_question_and_hides_nothing(folder)
     assert "  | a\\u000db" in raw and "  | state: open" in raw and "state: open" not in raw
 
 
+def test_an_account_in_the_ledger_alone_still_needs_every_other_difference(folder):
+    one = proposal(differs=("account", "text"))
+    put(folder, {**GOOD, "text": "Friday is fine."}, ".readback.json")
+    got = screen(folder, one)
+    assert "  | Friday is fine." in got and f"  | {GOOD['text'].splitlines()[0]}" in got
+    assert f"account, read back: {sc._OTHER_ACCOUNT}" in got
+    put(folder, GOOD, ".readback.json")
+    assert refusal(folder, one, read_back=True) == (DIFFERS, "read_back")
+
+
 def linked(path):
     path.rename(path.with_name("real"))
     path.symlink_to(path.with_name("real"))
@@ -127,7 +137,7 @@ def test_a_secret_is_masked_in_both_contents_and_a_failing_masker_shows_nothing(
     names = [name for name in GOOD if name not in ("content_schema", "attachments")]
     held = {**GOOD, **{name: [f"{GITHUB}@example.org"] if isinstance(GOOD[name], list) else f"a {GITHUB} b" for name in names}}
     got = sc.lines(proposal(differs=tuple(names)), held, held)
-    assert GITHUB not in str(got) and str(got).count("<secret>") == 2 * len(names)
+    assert GITHUB not in str(got) and str(got).count("<secret>") == 2 * len(names) - 1  # an equal account is our sentence
     monkeypatch.setattr(secret_patterns, "mask", lambda text: 1 / 0)
     got = sc.lines(proposal(), GOOD, BACK)
     assert "  | text left out: it could not be checked for secrets" in got and "example.org" not in str(got)

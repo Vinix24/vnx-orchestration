@@ -471,6 +471,7 @@ Process commands (visibility and control):
   action result <proposal_id> --project <id> --claim <n> --outcome executed|not_started|unknown|observed  Say what became of a claim, on stdin; exit 0 means written, so read the state
   action list --project <id>|--all [--closed]  Show what stands in the approval box now, as JSON
   action resolve <proposal_id> --project <id> --outcome done_by_hand|dead_letter --reason <text> [--final-sha256 <hash>|not_readable]  Say how a proposal ended (operator terminal)
+  action sweep --project <id>  Close what has passed its time, for a timer; the answer is JSON
   action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   grant propose|list|accept|revoke [--json]  Standing grants: ask, read, record the answer, take back (ADR-116)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
