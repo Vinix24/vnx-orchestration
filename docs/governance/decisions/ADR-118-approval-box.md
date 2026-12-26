@@ -417,6 +417,7 @@ action_point.standing(project_id, state_dir: Path, now) -> Mapping[str, tuple[Pr
 action_point.open_missing(project_id, *, state_dir: Path, now, wait_s=None) -> tuple[str, ...]  # one inbox point per waiting proposal without an open one, the oldest first; closes nothing; TimeoutError after `wait_s` seconds of waiting for the inbox, all points together
 action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
 action_probe.vnx_half(state_dir: Path, project_id, *, project_root, run_id, now) -> Mapping  # `vnx_half` of decision 11; a refusal means that the run does not exist
+action_probe.run(observed, *, project_id, project_root, state_dir: Path, trigger, now) -> Mapping  # one line and the answer of decision 11 without `contract` and `ok`; `observed` is the decoded input or None; observed_invalid
 ```
 
 ### The proof of each goal

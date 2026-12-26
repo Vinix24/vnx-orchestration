@@ -145,7 +145,7 @@ state_unknown already_ended approval_lapsed not_approved
 claim_mismatch claimed_content_differs difference_seen
 already_decided content_missing content_file_differs content_unsafe content_not_fully_visible
 nothing_to_repair
-probe_on_real_ledger
+probe_on_real_ledger observed_invalid
 """.split()
 EXIT_CODES: Mapping[str, int] = MappingProxyType({
     "lock_timeout": 1, "write_failed": 1, "internal_error": 1,
