@@ -1,0 +1,1 @@
+- test(ci): the stability test takes a row that passed in another run, whatever the order, and the resource tracker child leaves no launchctl shim folder behind.
