@@ -517,10 +517,10 @@ def _granted_fields(fold: Fold, lines: List[Tuple[Dict[str, Any], datetime]], no
             "recorded_by": _masked(answer["vastgelegd_door"])}
 
 
-def _setting(key: str, project_id: str, state_dir: Path) -> Optional[str]:  # row or default only: a process sets env (ADR-116 d.9)
+def _setting(key: str, project_id: str, state_dir: Path, wait_s: float = 5.0) -> Optional[str]:  # row or default only: a process sets env (ADR-116 d.9)
     try:
         value, source = config_registry.resolve_with_source(
-            key, project_id, config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True),
+            key, project_id, config_store_db.make_db_resolver(lambda _pid: state_dir, raise_on_error=True, wait_s=wait_s),
             strict_resolver=True, layers=("project_config", "default"))
         return None if source.endswith("_error") else value
     except Exception:  # vnx-silent-except: None is off for the switch and config_invalid for a number
