@@ -44,7 +44,8 @@ def _form(value: Any, form: Mapping[str, Callable[[Any], bool]], whole: Optional
         _need(name in value and check(value[name]), "input_invalid", name)
 
 
-def _judged(data: Dict[str, Any], register: ac.Register, project_id: str, project_root: Path) -> Dict[str, Any]:
+def _judged(data: Dict[str, Any], register: ac.Register, project_id: str, project_root: Path,
+            made_up: Optional[content_class.Boundary]) -> Dict[str, Any]:
     """What the line says of the action and the content, after every check on them."""
     row = ac.row(register, data["action"])
     gate, account, content = register.classes[row.action_class], data["account_ref"], data["content"]
@@ -52,7 +53,7 @@ def _judged(data: Dict[str, Any], register: ac.Register, project_id: str, projec
     _need(not row.account_check or account is not None, "input_invalid", "account_ref")
     if isinstance(content, dict) and content.get("content_schema") == row.content_schema == "mail/1":
         _need(content.get("account") == account, "content_invalid", "account")  # another kind is refused below
-    boundary = content_class.load_boundary()
+    boundary = content_class.load_boundary() if made_up is None else made_up
     data_class = action_output.check_content(row, data_class=data["data_class"], project_id=project_id, content=content,
                                              project_root=project_root, provider=data["producer"]["provider"],
                                              boundary=boundary)
@@ -85,8 +86,9 @@ def _settings(project_id: str, state_dir: Path) -> action_settings.Settings:
 
 
 def offer(data: object, *, project_id: str, project_root: Path, state_dir: Path, role: Optional[str],
-          now: datetime) -> Offered:
-    """``data`` is the decoded offer of decision 12. The answer, or ``ActionRefused`` and no line for this offer."""
+          now: datetime, made_up: Optional[content_class.Boundary] = None) -> Offered:
+    """``data`` is the decoded offer of decision 12. The answer, or ``ActionRefused`` and no line for this offer.
+    ``made_up`` is the boundary of the probe (decision 11): with it the line never goes to the real ledger."""
     repeated = False
     _settings(project_id, state_dir)  # before the other codes; what counts is read under the lock
     _form(data, _OFFER)
@@ -100,7 +102,7 @@ def offer(data: object, *, project_id: str, project_root: Path, state_dir: Path,
     def build(picture: al.Fold) -> List[Mapping[str, Any]]:
         nonlocal repeated
         settings = _settings(project_id, state_dir)  # the operator can turn the switch while this call waits
-        judged, known = _judged(data, register, project_id, project_root), picture.proposals.get(own)
+        judged, known = _judged(data, register, project_id, project_root, made_up), picture.proposals.get(own)
         if known is not None:
             _need(all(known.offered[name] == judged[name] for name in _SAME), "idempotency_conflict")
             repeated = True
@@ -112,5 +114,6 @@ def offer(data: object, *, project_id: str, project_root: Path, state_dir: Path,
                  "state": "unknown" if lost else _STATE[judged["gate"]],
                  "expires_at": None if judged["data_class"] == "client" else ends.strftime("%Y-%m-%dT%H:%M:%SZ")}]
 
-    one = w.transact(state_dir / "action_proposals.ndjson", project_id, build, now=now).proposals[own]
+    ledger = state_dir / ("action_proposals.ndjson" if made_up is None else "action_probe.ndjson")
+    one = w.transact(ledger, project_id, build, now=now).proposals[own]
     return Offered(own, one.offered["content_sha256"], one.state, one.reason, repeated)
