@@ -163,6 +163,7 @@ The bytes are one JSON object with exactly the fields of its kind: keys sorted, 
 
 - The gate is: `actor_class.derive` gives `operator`, `VNX_AGENT_ID` is not set, and stdin and stdout are both a terminal; else `actor_not_operator`. For `decide` the operator types the first 8 hex of the hash, for `withdraw`, `resolve` and `repair` the whole proposal id or project id; else `confirmation_differs`. Stops: an agent that decides by mistake through a tool call.
 - **`repair` asks in this order:** the arguments, the project, the gate, and only then the ledger. Before the question it shows on stderr the file name, the basis, the number of damaged parts and of missing numbers, and every proposal id that becomes `unknown`; no text of the ledger. When other ids would become `unknown` after the answer, it is `confirmation_differs` and nothing is written. No flag or variable skips the question.
+- **`resolve` asks in the same order:** the arguments, the project, the gate, and only then the ledger. After the content, the last lines are ours: what the ledger knows once more (the id, the action, the state, the account, the fields that differ) and the outcome. No line is wider than the terminal. When only the service named another account, the read-back stands there with a sentence that says so.
 - `decide` reads the content file, checks its hash, and prints it before it asks. Control and bidirectional characters are shown as codes. Without the file it is `content_missing`, with another hash `content_file_differs`.
 - **`decide` and `withdraw` are built only when the first real `outward` action is chosen** (AB-5b). Until then `probe.noop` leaves `open` through `resolve` or its expiry. `resolve` and `list` do not depend on them.
 - **What it proves:** the command ran with a terminal and without the marks of an agent. It does not prove who typed. An agent with an unsandboxed shell can forge it, or append a line itself. A sandboxed builder cannot reach the store. **The box stops mistakes and silent widening, not a hostile process.**
@@ -405,10 +406,13 @@ action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_a
 action_result.result(ledger: Path, project_id, proposal_id, *, claim, outcome, data, now) -> Result  # .state, .reason, .differs_in, .repeated; reads no setting
 action_resolve.plan(ledger: Path, project_id, proposal_id, *, outcome, now) -> Proposal  # as after a sweep, or the refusal of `resolve`; writes nothing
 action_resolve.resolve(ledger: Path, project_id, proposal_id, *, outcome, reason, final_sha256, shown, now) -> Resolved  # .state, .repeated; `shown` is the answer of `plan`
+action_resolve.asked(proposal_id, outcome, reason, final_sha256) -> tuple[str, str]  # the reason and hash as `resolve` takes them, or input_invalid; reads no file
 action_resolve.sweep(ledger: Path, project_id, *, now) -> Swept  # .expired, .lapsed, .lease_passed: the ids of the lines of this call
-action_screen.content(folder, proposal, *, read_back=False) -> dict  # canonical; content_missing, content_unsafe, content_file_differs
+action_screen.content(folder, proposal, *, read_back=False) -> dict  # canonical; content_missing, content_unsafe, content_file_differs; input_invalid for the id, and the code of `action_content` for a read-back that is no valid content
 action_screen.lines(proposal, approved, read_back) -> tuple[str, ...]  # each value masked, coded and behind `  | `
 action_screen.screen(folder, proposal, *, row, project_id, project_root, boundary) -> tuple[str, ...]  # for `resolve`: a refusal is a line with its code, and then no content
+action_screen.closing(proposal, outcome) -> tuple[str, ...]       # our own words again, after the content
+action_screen.fold(shown, width) -> tuple[str, ...]               # no line wider than `width` cells; each next part starts with `  | `
 action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
 ```
 

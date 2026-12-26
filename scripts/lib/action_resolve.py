@@ -38,6 +38,16 @@ def _asked(proposal_id: object, outcome: object) -> None:
     _need(al._one(*al._BY_HAND)(outcome), "input_invalid", "outcome")
 
 
+def asked(proposal_id: object, outcome: object, reason: object, final_sha256: object) -> Tuple[str, str]:
+    """The reason and the final hash as ``resolve`` takes them, or ``input_invalid``. It reads no file."""
+    _asked(proposal_id, outcome)
+    text = reason.strip() if isinstance(reason, str) else None
+    _need(al._TEXT(text) and len(text) <= MAX_REASON, "input_invalid", "reason")
+    final = _NOT_READABLE if final_sha256 is None else final_sha256
+    _need(final == _NOT_READABLE or outcome == "done_by_hand" and al._SHA(final), "input_invalid", "final_sha256")
+    return text, final
+
+
 def _repeats(one: Optional[al.Proposal], outcome: str) -> bool:
     """True for the same again, False when ``resolved`` may end it now, else the refusal."""
     _need(one is not None, "proposal_unknown")
@@ -69,12 +79,7 @@ def plan(ledger: Path, project_id: str, proposal_id: object, *, outcome: object,
 def resolve(ledger: Path, project_id: str, proposal_id: object, *, outcome: object, reason: object, final_sha256: object,
             shown: al.Proposal, now: datetime) -> Resolved:
     """One ``resolved`` line, or none when it is the same again. ``shown`` is the answer of ``plan`` that the operator saw."""
-    repeated = False
-    _asked(proposal_id, outcome)
-    text = reason.strip() if isinstance(reason, str) else None
-    _need(al._TEXT(text) and len(text) <= MAX_REASON, "input_invalid", "reason")
-    final = _NOT_READABLE if final_sha256 is None else final_sha256
-    _need(final == _NOT_READABLE or outcome == "done_by_hand" and al._SHA(final), "input_invalid", "final_sha256")
+    repeated, (text, final) = False, asked(proposal_id, outcome, reason, final_sha256)
 
     def build(picture: al.Fold) -> List[Mapping[str, Any]]:
         nonlocal repeated

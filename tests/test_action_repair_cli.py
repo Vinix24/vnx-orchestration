@@ -1,10 +1,12 @@
 """``vnx action repair`` (ADR-118 decisions 7 and 8): only at a terminal, and only what the operator saw."""
+import contextlib
 import json
 import os
 import pty
 import select
 import subprocess
 import sys
+import termios
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +14,8 @@ from test_action_cli import INPUT, ROOT, answered, build_vorm, home, ledger, no,
 from test_action_ledger import ID, NEXT, A, C, O, P, Y, al
 from test_action_ledger_write import line, refused, w
 from test_action_probe_ledger import PASSED
+from test_action_resolve_cli import ENDED, HAND, ours, waiting
+from test_action_resolve_cli import ASK as WHOLE_ID
 
 import action_operator
 
@@ -137,3 +141,30 @@ def test_a_stream_that_fails_is_a_refusal(monkeypatch):
     monkeypatch.setattr(action_operator.actor_class, "derive", lambda: "operator")
     monkeypatch.setattr(sys, "stdin", None)
     refused("actor_not_operator", action_operator.need_operator)
+
+
+@pytest.mark.parametrize("cols", [80, 40])
+def test_resolve_on_one_terminal_folds_at_its_width_and_asks_once(home, cols):
+    def resolve(typed=ID, **marks):
+        child, end = pty.fork()  # one terminal for all three streams
+        if not child:
+            termios.tcsetwinsize(0, (24, cols))
+            os.execve(sys.executable, [*SCRIPT, "resolve", ID, "--project", P, *HAND],
+                      {"PATH": os.environ["PATH"], "HOME": str(home), "COLUMNS": "200", **marks})
+        shown = b""
+        with contextlib.suppress(OSError):  # Linux, once the child has closed the terminal
+            while more := os.read(end, 65536):
+                shown = (shown + more).replace(b"\r\n", b"\n")
+                if shown.endswith(WHOLE_ID.encode()):
+                    os.write(end, typed.encode() + b"\n")
+        os.close(end)
+        answer = answered(home, os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), shown.splitlines(True)[-1], shown)
+        return *answer, shown.decode().rpartition(WHOLE_ID)[0]
+    waiting(home, "Hi")
+    code, answer, plain = resolve(typed="x")
+    assert (code, answer) == no("confirmation_differs") and "\n  | Hi\n" in plain
+    waiting(home, "\n".join("." + pad * n + "state: executed" for pad in " \u4e00" for n in range(20, 120)))
+    assert resolve(VNX_AGENT_ID="agent-1") == (*no("actor_not_operator"), "")
+    code, answer, shown = resolve()
+    assert (code, answer) == ENDED and ours(shown, cols) == ours(plain, cols)
+    assert resolve() == (0, {**ENDED[1], "repeated": True}, "")
