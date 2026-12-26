@@ -22,11 +22,14 @@ import test_stability as stability  # noqa: E402
 # CI has pytest-xdist and runs with 4 workers; a host without it runs the same trees without.
 WORKERS = 4 if importlib.util.find_spec("xdist") else 0
 PASSES = "def test_ok():\n    pass\n"
+# The shuffle seeds come from the commit id: fixed dates keep that id the same from one second to the next.
+DATES = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
 
 
 def git(root, *args):
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
-    return subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True, text=True,
+                          env={**os.environ, **DATES}).stdout
 
 
 def commit(root, files):
@@ -52,10 +55,14 @@ def tree(tmp_path, changed, before=None, excluded=()):
     return root, base, head
 
 
-def run(tmp_path, root, base, head, *extra, code=0):
+def run(tmp_path, root, base, head, *extra, code=0, seed=None):
     output = tmp_path / "out.json"
+    script = [str(CI / "test_stability.py")]
+    if seed is not None:  # every shuffled run takes this seed
+        script = ["-c", f"import sys; sys.path.insert(0, {str(CI)!r}); import test_stability as s; "
+                        f"s.seed_of = lambda *_: {seed}; sys.exit(s.main(sys.argv[1:]))"]
     done = subprocess.run(
-        [sys.executable, str(CI / "test_stability.py"), "--root", str(root), "--base", base, "--head", head,
+        [sys.executable, *script, "--root", str(root), "--base", base, "--head", head,
          "--paths-file", str(tmp_path / "paths.txt"), "--output", str(output),
          "--load-processes", "1", "--load-seconds", "2", *extra],
         capture_output=True, text=True, env={k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")})
@@ -63,14 +70,16 @@ def run(tmp_path, root, base, head, *extra, code=0):
     return json.loads(output.read_text()), done
 
 
-def test_needs_its_neighbour_is_unstable_and_the_command_repeats_it(tmp_path):
+# With seed 1 test_needs_0 stands before its provider in every shuffled run (its row is broken), others after.
+@pytest.mark.parametrize("seed", [None, 1], ids=["seed of the commit", "first needer never passes"])
+def test_needs_its_neighbour_is_unstable_and_the_command_repeats_it(tmp_path, seed):
     needers = "".join(f"def test_needs_{i}():\n    assert STATE\n\n" for i in range(7))
     text = f"STATE = []\n\n{needers}def test_provides():\n    STATE.append(1)\n"
     root, base, head = tree(tmp_path, {"tests/test_order.py": text})
-    report, done = run(tmp_path, root, base, head)
+    report, done = run(tmp_path, root, base, head, seed=seed)
     assert report["verdict"] == "unstable"
-    row = next(r for r in report["rows"] if "A" in r["runs"])
-    assert row["verdict"] == "unstable" and "::warning::test stability: unstable" in done.stdout
+    row = next(r for r in report["rows"] if "A" in r["runs"] and r["verdict"] == "unstable")
+    assert "::warning::test stability: unstable" in done.stdout
     shim = tmp_path / "bin" / "python3"
     shim.parent.mkdir()
     shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
