@@ -21,7 +21,8 @@ from typing import Any, Dict, Optional
 from atomic_io import atomic_write_json, audit_event_append
 from dispatch_lifecycle import _as_utc
 from ledger_attempt_state import (ATTEMPT_KINDS, KIND_DEAD_NO_END, KIND_ENDED, KIND_LEGACY,
-                                  LEDGER_FILENAME, MODE_V3, attempt_verdict, read_ledger)
+                                  LEDGER_FILENAME, MODE_V3, attempt_verdict,
+                                  lines_by_dispatch, read_ledger)
 from lifecycle_count import (COHORT_ALL, DEFAULT_REPO, DEFECTS, STATUS_MEASURED,
                              _verdict as _cohort_membership, compute_lifecycle_count)
 from receipt_outcome import noise_reason
@@ -74,9 +75,10 @@ def _cohort_attempts(state_dir: Path, project: str, records: Any, cohort_lines: 
         str(line.get("dispatch_id") or "").strip() for line in cohort_lines
         if line.get("event_type") == DISPATCH_STARTED_EVENT_TYPE
         and str(line.get("lifecycle_mode") or "").strip() == MODE_V3)
-    ended, unfinished = 0, []
+    ended, unfinished, by_dispatch = 0, [], lines_by_dispatch(records)
     for dispatch_id in filter(None, dispatch_ids):
-        attempt = attempt_verdict(state_dir, project, dispatch_id, records=records)
+        attempt = attempt_verdict(state_dir, project, dispatch_id,
+                                  records=by_dispatch.get(dispatch_id, []))
         if attempt.kind not in ATTEMPT_KINDS:
             return ended, unfinished, f"{dispatch_id}: unknown attempt kind {attempt.kind!r}"
         if attempt.kind == KIND_ENDED:

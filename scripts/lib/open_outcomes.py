@@ -102,7 +102,8 @@ from gate_obligations import (
     OBLIGATIONS_SUBDIR, REASON_DEGENERATE_RETRY_CAP, REASON_VERDICT_WITHOUT_FINDINGS_RETRY_CAP, STATUS_PENDING,
 )
 from ledger_attempt_state import (AttemptVerdict, KIND_ENDED, KIND_LEGACY, KIND_LIVE,  # noqa: E501
-                                  KIND_UNKNOWN, LEDGER_FILENAME, attempt_verdict, read_ledger)
+                                  KIND_UNKNOWN, LEDGER_FILENAME, attempt_verdict,
+                                  lines_by_dispatch, read_ledger)
 from receipt_outcome import (
     BOOKKEEPING_EVENT_TYPES,
     INVALID_DISPATCH_IDS,
@@ -682,6 +683,17 @@ def _directory_dispatch(entry_dir: Path, bucket: str = "active") -> DispatchEntr
                          bucket=bucket)
 
 
+def _ledger_by_dispatch(records: Optional[Iterable[Dict[str, Any]]], state_dir: Path) -> tuple:
+    """``(lines per dispatch, None)`` of the ledger ``records``, read from
+    ``state_dir`` when None; an unreadable ledger is ``({}, reason)``."""
+    if records is None:
+        try:
+            records = read_ledger(state_dir)
+        except OSError as exc:
+            return {}, f"cannot read {LEDGER_FILENAME} to decide the attempt: {exc}"
+    return lines_by_dispatch(records), None
+
+
 def active_dispatch_items(
     data_dir: Path,
     decisions: Dict[str, Dict[str, Any]],
@@ -711,13 +723,7 @@ def active_dispatch_items(
     status_index, presence = dispatch_receipts(receipts, pid)
     now = now or datetime.now(timezone.utc)
     state_dir = data_dir / "state"
-    ledger_error: Optional[str] = None
-    ledger_records = list(records) if records is not None else None
-    if ledger_records is None:
-        try:
-            ledger_records = read_ledger(state_dir)
-        except OSError as exc:
-            ledger_error = f"cannot read {LEDGER_FILENAME} to decide the attempt: {exc}"
+    by_dispatch, ledger_error = _ledger_by_dispatch(records, state_dir)
     items: List[Dict[str, Any]] = []
     seen: set = set()
     for entry in entries:
@@ -742,7 +748,7 @@ def active_dispatch_items(
         status = status_index.get(did)
         has_receipt = did in presence
         decision = (decisions.get(did) or {}).get("decision")
-        verdict = attempt_verdict(state_dir, project_id, did, records=ledger_records)
+        verdict = attempt_verdict(state_dir, project_id, did, records=by_dispatch.get(did, []))
         _, reason, open_as = active_destination(
             receipt_status=status, has_receipt=has_receipt,
             decision=decision, age_seconds=age,
@@ -929,11 +935,13 @@ def open_outcome_items(
     """
     summary = summarize(receipts, project_id=project_id, cutoff=_parse_ts(since))
     last_seen = _last_seen(receipts, project_id)
+    by_dispatch = lines_by_dispatch(receipts)
     items: List[Dict[str, Any]] = []
     for outcome in summary["outcomes"]:
         did = outcome["dispatch_id"]
         open_as, reason = outcome["decision"], outcome.get("reason")
-        verdict = (attempt_verdict(Path(state_dir), project_id, did, records=receipts)
+        verdict = (attempt_verdict(Path(state_dir), project_id, did,
+                                   records=by_dispatch.get(did, []))
                    if state_dir is not None else None)
         v3 = verdict is not None and not verdict.is_legacy
         if v3:

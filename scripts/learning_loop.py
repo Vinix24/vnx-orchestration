@@ -41,7 +41,8 @@ from learning_failure_class import (
     merge_dispatch_group,
 )
 from ledger_attempt_state import (ATTEMPT_KINDS, KIND_ENDED, KIND_LEGACY, MODE_V3,
-                                  attempt_verdict, read_ledger)
+                                  attempt_verdict,
+                                  lines_by_dispatch, read_ledger)
 from learning_ledger_gate import (STATUS_OK, STATUS_PENDING, STATUS_REFUSED, VERDICT_FILENAME,
                                   ledger_verdict, read_verdict, write_verdict)
 from pattern_activation import (LOOP_SOURCE, activation_for, active_row_ids, deactivate, mint_activation_id,
@@ -271,9 +272,11 @@ def _in_flight_dispatch_ids(state_dir: Path, project_id: str) -> frozenset:
                if _dispatch_key(line) in failing and line.get("project_id") == project_id
                and str(line.get("event_type") or "").strip() == DISPATCH_STARTED_EVENT_TYPE
                and str(line.get("lifecycle_mode") or "").strip() == MODE_V3}
-    in_flight = set()
+    in_flight, by_dispatch = set(), lines_by_dispatch(records)
     for key, dispatch_id in sorted(started.items()):
-        kind = attempt_verdict(state_dir, project_id, dispatch_id, records=records).kind
+        # an integer id has no group and keeps the whole ledger: an empty list would read as legacy
+        own = by_dispatch.get(dispatch_id, []) if isinstance(dispatch_id, str) else records
+        kind = attempt_verdict(state_dir, project_id, dispatch_id, records=own).kind
         if kind not in ATTEMPT_KINDS:
             raise ValueError(f"{dispatch_id}: unknown attempt kind {kind!r}")
         if kind not in (KIND_ENDED, KIND_LEGACY):

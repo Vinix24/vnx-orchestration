@@ -56,6 +56,19 @@ def read_ledger(state_dir: str | Path) -> List[Dict[str, Any]]:
     return list(iter_complete_lines(Path(state_dir) / LEDGER_FILENAME))
 
 
+def lines_by_dispatch(records: Iterable[Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """The ledger lines per exact ``dispatch_id``, in file order: a reader that
+    asks about many dispatches walks the ledger once. A line that is no dict,
+    or whose id is no text, belongs to no group. Ask with ``.get(id, [])``:
+    ``records=None`` makes ``attempt_verdict`` read the file again."""
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for line in records:
+        did = line.get("dispatch_id") if isinstance(line, dict) else None
+        if isinstance(did, str):
+            groups.setdefault(did, []).append(line)
+    return groups
+
+
 def _v3_starts(records: Iterable[Any], project_id: str,
                dispatch_id: str) -> Dict[int, Dict[str, Any]]:
     """This key's ``v3`` start lines by attempt, first line per attempt
