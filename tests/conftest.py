@@ -718,6 +718,25 @@ def _claude_sandbox_probe_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(claude_sandbox, "_probe_sandbox", lambda: True)
 
 
+@pytest.fixture(autouse=True)
+def _claude_login_off(monkeypatch: pytest.MonkeyPatch):
+    """OI-3664: no test starts the real CLI or depends on the login of the machine.
+    A test of the module asks for ``real_claude_login``."""
+    import claude_login
+
+    real = claude_login.read
+    off = claude_login.Login("unmeasured", None, "off in tests")
+    monkeypatch.setattr(claude_login, "read", lambda env, *, now: off)
+    return real
+
+
+@pytest.fixture
+def real_claude_login(_claude_login_off, monkeypatch: pytest.MonkeyPatch) -> None:
+    import claude_login
+
+    monkeypatch.setattr(claude_login, "read", _claude_login_off)
+
+
 _REAL_GH_SOURCE: dict = {}
 
 

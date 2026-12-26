@@ -585,7 +585,7 @@ class TestDryRunReachability:
         # No exception = green
 
     def test_reachability_skipped_for_claude_headless(self, capsys):
-        """The claude headless lane should indicate it has no cheap endpoint check."""
+        """The claude headless lane says what failed when the login cannot be checked."""
         from dispatch_cli import _check_reachability
         from unittest.mock import MagicMock
 
@@ -597,7 +597,7 @@ class TestDryRunReachability:
 
         _check_reachability(plan, spec)
         captured = capsys.readouterr()
-        assert "no cheap endpoint check" in captured.err
+        assert "not checkable: off in tests" in captured.err
 
 
 # ===========================================================================

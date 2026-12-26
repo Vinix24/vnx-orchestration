@@ -439,6 +439,7 @@ class ReachabilityVerdict:
 
     block: bool
     reason: str = ""
+    code: str = "lane-known-rejected"
 
 
 # Quota/auth-shaped failure classes. These do NOT self-heal on a timer (a 403
@@ -680,13 +681,6 @@ def _not_checkable_note(
     holds no recent rejection for it — it does not, or the ledger branch above
     would already have returned block=True.
     """
-    if lane == "claude_headless":
-        return (
-            f"[dispatch_cli] [reachability] lane={lane} — no cheap endpoint "
-            f"check available (claude runs on the operator's subscription "
-            f"headless; it has no network endpoint the door can probe, and "
-            f"its auth state is the operator's keychain, not an env key)."
-        )
     return (
         f"[dispatch_cli] [reachability] lane={lane} provider={provider_val} — "
         f"NOT CHECKABLE via a live probe: this lane has no cheap /v1/models "
@@ -696,6 +690,43 @@ def _not_checkable_note(
         f"its deterministic signal, and it shows no recent auth/quota rejection "
         f"for {provider_val}."
     )
+
+
+def _claude_login_verdict() -> "ReachabilityVerdict":
+    """Refuse a claude start on a login that is over (OI-3664); every doubt lets it start.
+
+    Asked with the env the builder gets (the door's without the names the lane scrubs), so a
+    key the builder never sees cannot make an ended login look good. Nothing is booked: the
+    check is made anew at every start.
+    """
+    import claude_login  # noqa: PLC0415
+    from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env  # noqa: PLC0415
+
+    env = scrub_env(os.environ, DEFAULT_SCRUB_KEY_PATTERNS)
+    login = claude_login.read(env, now=datetime.now(timezone.utc))
+    folder = env.get("CLAUDE_CONFIG_DIR")
+    which = f"the claude login of config folder {folder}" if folder else "the default claude login"
+    renew = claude_login.renew_command(env)
+    ends = login.ends_at.strftime("%Y-%m-%d %H:%M UTC") if login.ends_at else None
+    if login.state in ("ended", "signed_out"):
+        if login.state == "ended":
+            what = f"ended on {ends}"
+        else:
+            what = "is signed out" + (f" (end date {ends})" if ends else "")
+        return ReachabilityVerdict(
+            block=True, code="claude-login-ended",
+            reason=f"{which} {what}. No builder is started. Renew it with: {renew}",
+        )
+    if login.state == "ending":
+        note = f"[dispatch_cli] [WARN] {which} ends on {ends}. Renew it with: {renew}"
+    elif login.state == "good":
+        note = (f"[dispatch_cli] [reachability] lane=claude_headless — {which} is good, "
+                + (f"end date {ends}." if ends else "the CLI gives no end date."))
+    else:
+        note = (f"[dispatch_cli] [reachability] lane=claude_headless — {which} not checkable: "
+                f"{login.why}. The start goes on.")
+    print(note, file=sys.stderr)
+    return ReachabilityVerdict(block=False)
 
 
 def _provider_switch_verdict(plan: "ExecutionPlan", *, project_id: Optional[str]) -> Optional[Reject]:
@@ -814,7 +845,7 @@ def _lane_verdict(
     ``provider-disabled`` and never reaches ``_check_reachability``, so it is never probed and
     never becomes a reachability fact; on a fire that refusal is booked as a receipt
     (``_record_switch_refusal``), the dry-run writes nothing. A known-rejected lane is refused
-    ``lane-known-rejected``.
+    ``lane-known-rejected``; a claude login that is over is refused ``claude-login-ended``.
     """
     from content_observed import record_content_observed
     observed = None if dry_run else lambda cls, source: record_content_observed(
@@ -835,7 +866,7 @@ def _lane_verdict(
         return switch_reject
     reachability = _check_reachability(plan, spec, state_dir=state_dir)
     if reachability.block:
-        return Reject("lane-known-rejected", reachability.reason)
+        return Reject(reachability.code, reachability.reason)
     return None
 
 
@@ -857,9 +888,9 @@ def _check_reachability(
     2. A live endpoint probe (litellm:* / deepseek-harness): unchanged and still
        advisory — a connection hiccup is a WARN, never a refusal.
 
-    Lanes with neither signal (kimi/codex/gemini/glm-harness/local-gemma and the
-    claude lanes) print an explicit "NOT CHECKABLE" note naming WHY no cheap
-    pre-check exists, never a silent skip. Never raises: an absent/corrupt
+    The claude lane asks the CLI for its login (``_claude_login_verdict``). The other
+    lanes (kimi/codex/gemini/glm-harness/local-gemma) print a "NOT CHECKABLE" note
+    naming WHY no cheap pre-check exists, never a silent skip. Never raises: an absent/corrupt
     ledger or a probe failure degrades to the advisory WARN path, never a crash.
     """
     provider_val = plan.provider.value
@@ -897,6 +928,9 @@ def _check_reachability(
     ):
         _probe_deepseek_api()
         return ReachabilityVerdict(block=False)
+
+    if lane == "claude_headless":
+        return _claude_login_verdict()
 
     # ── Every other lane — explicit "not checkable", never silence ─────────
     print(_not_checkable_note(lane, provider_val, state_dir), file=sys.stderr)
