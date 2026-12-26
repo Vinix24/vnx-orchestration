@@ -3,7 +3,6 @@ before it. The home, ids and texts are invented."""
 import fcntl
 import json
 import os
-import select
 import subprocess
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -89,23 +88,23 @@ def test_a_refusal_while_sweep_opens_the_points_is_an_internal_error(older, call
     assert call("sweep", "--project", P) == (1, {"code": "internal_error", "detail": "RuntimeError"})
 
 
-def test_the_answer_of_claim_is_there_while_another_process_holds_the_inbox(older, box):  # noqa: F811
+def test_the_answer_of_claim_is_there_while_another_process_holds_the_inbox(older, box, call):  # noqa: F811
     forget(box)
-    pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
     with open(ledger(box).parent / oq.LOCK_FILENAME, "a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with subprocess.Popen([*SCRIPT, *CLAIM], env=env(box), **pipes) as child:
-            try:
-                child.stdin.write(says())
-                child.stdin.close()
-                assert select.select([child.stdout], [], [], 60)[0], "no answer while the inbox is held"
-                line = child.stdout.readline()
-                assert child.poll() is None and points(box) == []  # it waits for the lock, which this test holds
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-            rest, err = child.stdout.read(), child.stderr.read()
-    assert answered(box, child.returncode, line + rest, err)[1]["claim"] == 3
-    assert (child.returncode, err) == (0, b"") and points(box) == [(f"action:{ID}", "open")]
+        done = subprocess.run([*SCRIPT, *CLAIM], input=says(), capture_output=True, env=env(box), timeout=60)
+        code, answer = answered(box, done.returncode, done.stdout, done.stderr)
+        assert (code, answer["claim"], points(box)) == (0, 3, [])
+        assert done.stderr == b"vnx action: the points in the inbox are not opened: TimeoutError\n"
+    assert call("sweep", "--project", P)[1]["points"] == [ID] and points(box) == [(f"action:{ID}", "open")]
+
+
+def test_sweep_says_that_the_inbox_stayed_held(older, call, monkeypatch):  # noqa: F811
+    assert (action_cli.ANSWERED_WAIT_S, action_cli.SWEEP_WAIT_S) == (2, 10)
+    monkeypatch.setattr(action_cli, "SWEEP_WAIT_S", 0.01)
+    with open(ledger(older).parent / oq.LOCK_FILENAME, "a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert call("sweep", "--project", P) == (1, {"code": "internal_error", "detail": "TimeoutError"})
 
 
 def test_a_closed_stdout_still_opens_and_a_closed_stderr_changes_nothing(older, box):  # noqa: F811

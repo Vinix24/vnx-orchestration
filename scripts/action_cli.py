@@ -38,6 +38,7 @@ from operator_queue import state_dir_for
 from vnx_ids import PROJECT_ID_RE
 
 CONTRACT, MAX_STDIN = "vnx-action/1", 1024 * 1024
+ANSWERED_WAIT_S, SWEEP_WAIT_S = 2.0, 10.0  # for the inbox: a claim needs its exit code within the lease, a timer has time
 
 
 class _Parser(argparse.ArgumentParser):
@@ -136,8 +137,9 @@ def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
         final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
 
 
-def _open_points(project_id: str) -> Tuple[str, ...]:
-    return action_point.open_missing(project_id, state_dir=state_dir_for(project_id), now=datetime.now(timezone.utc))
+def _open_points(project_id: str, wait_s: float) -> Tuple[str, ...]:
+    state_dir, now = state_dir_for(project_id), datetime.now(timezone.utc)
+    return action_point.open_missing(project_id, state_dir=state_dir, now=now, wait_s=wait_s)
 
 
 def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
@@ -146,7 +148,7 @@ def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
     swept = action_resolve.sweep(state_dir_for(args.project) / "action_proposals.ndjson", args.project,
                                  now=datetime.now(timezone.utc))
     try:
-        return {**dataclasses.asdict(swept), "points": _open_points(args.project)}
+        return {**dataclasses.asdict(swept), "points": _open_points(args.project, SWEEP_WAIT_S)}
     except ActionRefused as error:  # its code would say that nothing was done, and the lines of the sweep stand
         raise RuntimeError("the points are not opened") from error
 
@@ -237,9 +239,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             line = line[os.write(sys.stdout.fileno(), line):]
     except (OSError, ValueError, AttributeError):  # a closed stdout is None
         code = 1
-    if project is not None:  # only now: the lock of the inbox has no time limit, and the caller has its answer
+    if project is not None:  # only now: the caller has its answer, and soon its exit code, also when the inbox is held
         try:
-            _open_points(project)
+            _open_points(project, ANSWERED_WAIT_S)
         except (Exception, KeyboardInterrupt) as error:  # the line in the ledger stands, so the exit code does too
             _tell(f"the points in the inbox are not opened: {type(error).__name__}")
     return code
