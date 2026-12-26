@@ -34,10 +34,10 @@ def _lines_back(path: Path) -> Iterator[Optional[bytes]]:
 
 def _builds(path: Path, project_id: str, since: Optional[datetime]) -> Tuple[int, int, bool]:
     """``(builds after since, damaged lines, read far enough)``; no file is no builds, another failure raises."""
-    seen, damaged = set(), 0
+    seen, damaged, older = set(), 0, False  # older: the receipt read last is from before the verdict
     for raw in _lines_back(path) if path.exists() else ():
         if raw is None:
-            return len(seen), damaged, False
+            return len(seen), damaged, older
         if not raw or (b'"dispatch_governed"' not in raw and raw.endswith(b"}")):
             continue
         try:
@@ -47,10 +47,9 @@ def _builds(path: Path, project_id: str, since: Optional[datetime]) -> Tuple[int
             if at is None or not oq._text(own) or not oq._text(status):
                 raise ValueError("a field has no value")
         except (ValueError, KeyError, AttributeError):  # vnx-silent-except: counted, and the line names it
-            damaged += 1
+            damaged += not older
             continue
-        if since and at < since - timedelta(hours=1):  # receipts are not in exact order of time
-            break
+        older = since is not None and at < since  # for each receipt anew: they are not in order of time
         if (status == "success" and one.get("task_class") in BUILDS and one.get("project_id") in (None, "", project_id)
                 and (since is None or at > since)):
             seen.add(own)

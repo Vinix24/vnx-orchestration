@@ -55,18 +55,18 @@ def test_one_point_per_silence(state):
         builds(state, n, n)
         assert look(state, n)[:3] == (("silent", n, [("open", 1)]) if n >= 20 else ("ok", n, []))
     assert [f"{rs.OFF} '<YYYY-MM-DD> <reason>' --project-id {PID}" in line["kopieerblok"] for line in oq.read_lines(PID, state_dir=state)] == [True]
-    verdict(state, 41), builds(state, 42, 61)  # nobody looked in between: the old point closes and the new one opens in one go
+    verdict(state, 41), builds(state, 42, 61), builds(state, 39, 39)  # nobody looked in between, and a late receipt stands last: 1 closes, 2 opens
     assert look(state, 61)[:3] == ("silent", 20, [("beantwoord", 1), ("open", 2)])
 
 
 @pytest.mark.parametrize("seat, outcome", [(seat, outcome) for seat in sorted(rr.ledger_seat_gates()) for outcome in ("pass", "fail")])
 def test_a_verdict_of_each_seat_closes_the_point_and_the_others_do_not(state, seat, outcome):
-    verdict(state, 0, seat, outcome, pr=7), builds(state, 1, 20)
+    verdict(state, 0, seat, outcome, pr=7), builds(state, 1, 10), builds(state, -2, -2), builds(state, 11, 20)  # one late in the middle
     verdict(state, 21, "ci_gate")
     verdict(state, 22, seat, outcome, pr=7, reanchored_from="head0")
     assert look(state, 23)[:3] == ("silent", 20, [("open", 1)])
     verdict(state, 24, seat, outcome, calibration={"original_verdict": "fail"})
-    builds(state, 23, 23)  # ended before the verdict, stands after it in the file
+    builds(state, 1, 20, timestamp=None), builds(state, 23, 23)  # damage, and a build that ended before the verdict and stands after it
     assert look(state, 25)[:3] == ("ok", 0, [("beantwoord", 1)])
     assert oq.read_lines(PID, state_dir=state)[-1]["bewijs"] == f"verdict {outcome} of {seat} on PR 25, {iso(24)}"
 
@@ -104,13 +104,14 @@ def test_what_counts_and_a_ledger_without_an_answer(state, monkeypatch):
     assert look(state)[:3] == ("unmeasured", 19, [])
     builds(state, 20, 20)
     assert look(state)[:3] == ("silent", 20, [("open", 1)])
-    monkeypatch.setattr(rs, "_BLOCK", 100), monkeypatch.setattr(rs, "_MOST_BYTES", 300)
-    verdict(state, 1001)  # of the future: it proves nothing
-    assert "unmeasured, at least" in look(state)[3] and "1 in the round ledger" in look(state)[3]
+    monkeypatch.setattr(rs, "_BLOCK", 100), monkeypatch.setattr(rs, "_MOST_BYTES", 500)  # three receipts
+    verdict(state, 1001), verdict(state, 1005), builds(state, 1002, 1003), builds(state, 2, 2)  # a verdict of the future proves nothing
+    assert "unmeasured, at least" in look(state)[3] and "2 in the round ledger" in look(state)[3]
+    assert [look(state, hours)[:2] for hours in (1002, 1006)] == [("unmeasured", 2), ("ok", 0)]  # the receipt read last decides
     (state / "runtime_coordination.db").write_text("no database, so nobody knows whether the signal is off")
     assert "the settings cannot be read" in look(state)[3]
     (state / "runtime_coordination.db").unlink(), (state / "review_gates" / rr.LEDGER_NAME).unlink(), (state / "review_gates" / rr.LEDGER_NAME).mkdir()
-    assert look(state)[:3] == ("unmeasured", None, [("open", 1)])
+    assert look(state)[:3] == ("unmeasured", None, [("beantwoord", 1)])
 
 
 @pytest.mark.parametrize("text", [b"", b"ab\ncde", b"ab\ncdef", b"ab\ncd\nf\n", b"ab\n\ncdefghij\nk\n"])  # a block is 7 bytes
