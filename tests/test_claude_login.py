@@ -208,8 +208,8 @@ def test_other_lanes_never_run_the_check(monkeypatch, provider):
 
 
 @pytest.fixture
-def pending(tmp_path, monkeypatch):
-    """A claude dispatch in pending under a temp data dir."""
+def pending(temp_lock_home, tmp_path, monkeypatch):
+    """A claude dispatch in pending under a temp data dir and a temp home."""
     data_dir = tmp_path / "vnx-data"
     monkeypatch.setenv("VNX_DATA_DIR", str(data_dir))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
