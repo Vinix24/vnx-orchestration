@@ -130,6 +130,8 @@ The bytes are one JSON object with exactly the fields of its kind: keys sorted, 
 **`claim` tests in this order; the first that applies is the answer:** `box_off`, `claims_closed` (mode `shadow`), `input_invalid`, the ledger codes, `clock_went_back`, `proposal_unknown`, the state, `register_unreadable`, `register_changed` (the action is closed, has another gate, or no longer accepts the class), `account_rules_unreadable`, `client_unbound`, `account_not_observed`, `account_mismatch`, `pair_not_for_mode`, `probe_stale`, `content_invalid`, `attachments_not_allowed`, `content_changed`, `content_class_refused`, `content_holds_secret`. Codes for the state: `already_claimed` for `claimed`, `state_unknown` for `unknown`, `already_ended` for an end state; for `open` it is `content_changed` when it was voided, `approval_lapsed` when its approval lapsed, else `not_approved`.
 
 - Only `content_changed` on an `approved` proposal writes a line, `approval_voided`. All other refusals change nothing. A voided proposal can be revised, rejected or resolved, never approved again.
+- **The observed account must be the `account_ref` of the offer**, also for an action without an account check: another account of the same client is `account_mismatch`, none is `account_not_observed`. One that is no opaque id, or that looks like a secret, is `input_invalid`, because it goes into the ledger.
+- A second call of the same executor gets `already_claimed`; there is no `repeated`. A line of the sweep about any proposal may stand next to a refusal.
 - A newer message in the thread gives `content_changed`, because `last_message_id` is in the hash. The executor reads the thread just before the claim.
 - **The claim is written before the action, so an approval is used at most once.** A lost answer of `claim` means: do not act. The lease passes and the state is `unknown`. Nothing retries. Another attempt is a new proposal.
 - **The read-back is compared field by field.** `result` hashes the claimed content again; another hash than the claimed one is `claimed_content_differs` and writes nothing. The consumer's reader removes the unchanged signature of `signature_version` and nothing else. Another observed account is a difference in `account`.
@@ -385,14 +387,14 @@ action_content.canonical(content: object) -> bytes               # normalises; c
 action_content.sha256(content: object) -> str
 action_content.differs_in(approved: Mapping, read_back: Mapping) -> tuple[str, ...]
 action_output.masked(value: object) -> str                       # never raises; the fixed text on failure
-action_output.check_content(row, *, data_class, project_id, project_root, provider, content) -> str  # the recorded class
+action_output.check_content(row, *, data_class, project_id, project_root, provider, content, boundary) -> str  # the recorded class; the caller loads the boundary once
 action_ledger.fold(data: bytes, project_id: str, *, schema="action_proposal/1") -> Fold  # or "action_probe/1"; .proposals, .probe_results, .schema, .last_seq, .last_ts, .damaged, .missing, .lost, .last_repair; the reader names damage, it does not raise
 action_ledger.waits(proposal, now, unclaimed_h) -> tuple[str, ...]  # the `decisions` of decision 12
 action_ledger_write.read(ledger: Path, project_id: str) -> Fold  # under the shared lock; no ledger is an empty picture
 action_ledger_write.transact(ledger: Path, project_id: str, build: Callable[[Fold], Sequence[Mapping]], *, now) -> Fold
 action_accounts.check(project_id, client_ref, account_ref, *, mode) -> None  # the codes of decision 9
-action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_account, now) -> Claim
-action_probe.newest_good(state_dir: Path, project_id, now) -> Optional[datetime]  # None closes the claims; never raises
+action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_account, project_root, now) -> Claim  # .claim, .lease_until
+action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
 ```
 
 ### The proof of each goal
