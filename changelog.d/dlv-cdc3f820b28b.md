@@ -1,0 +1,1 @@
+- A claim of the approval box ends as `executed` only when the read-back is equal in every field; anything else stays visible as `unknown` (ADR-118, AB-6b).

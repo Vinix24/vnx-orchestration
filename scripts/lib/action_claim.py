@@ -26,6 +26,12 @@ class Claim:
     lease_until: str
 
 
+def stated(value: object) -> bool:
+    """None or an id that the executor states: it goes into the ledger as it is, so never a secret."""
+    return al.OFFERED["account_ref"](value) and not action_output.REFUSED_PATTERNS.intersection(
+        secret_patterns.find(value or ""))
+
+
 def _settings(ledger: Path, project_id: str, real: bool) -> action_settings.Settings:
     """The settings of this moment, or the refusal of the switch, which does not count for the ledger of the probe."""
     settings = action_settings.read(project_id, ledger.parent)
@@ -41,8 +47,7 @@ def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object
     real = w._schema(ledger) != al.PROBE
     _settings(ledger, project_id, real)  # before the other codes; what counts is read under the lock
     _need(al._AID(proposal_id), "input_invalid", "proposal_id")
-    _need(al.OFFERED["account_ref"](observed_account) and not action_output.REFUSED_PATTERNS.intersection(
-        secret_patterns.find(observed_account or "")), "input_invalid", "observed_account")
+    _need(stated(observed_account), "input_invalid", "observed_account")
 
     def build(picture: al.Fold) -> List[Mapping[str, Any]]:
         settings = _settings(ledger, project_id, real)  # the operator can turn the switch while this call waits
