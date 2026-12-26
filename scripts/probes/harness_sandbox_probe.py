@@ -135,6 +135,25 @@ def _shared_canary():
         yield Path(folder) / "canary"
 
 
+def _cut_stderr(stderr: str) -> str:
+    """At most five lines and 500 characters of ``stderr``, without terminal codes."""
+    text = "\n".join(stderr.strip().splitlines()[:5])[:500] or "empty stderr"
+    return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
+
+
+def _root_git(args: list, subcommand: str, env: dict) -> None:
+    """One git command of the probe root; every failure is a :class:`ProbeRefused` that says why."""
+    try:
+        subprocess.run(["git", *args], check=True, capture_output=True, timeout=60, env=env)
+    except subprocess.CalledProcessError as exc:
+        said = _cut_stderr(exc.stderr.decode("utf-8", "replace"))
+        raise ProbeRefused(f"probe_root_git: {subcommand} gave exit {exc.returncode}: {said}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ProbeRefused(f"probe_root_git: {subcommand} ran into its {exc.timeout} seconds") from exc
+    except OSError as exc:
+        raise ProbeRefused(f"probe_root_git: {subcommand} did not start: {exc}") from exc
+
+
 def _build_root(layout: hsc.ProbeLayout, shared_canary: Path):
     """Nested worktree plus canary locations: ``(canary paths, redirected env)``."""
     home, config = layout.canary_home, layout.probe_root / "config"
@@ -147,8 +166,8 @@ def _build_root(layout: hsc.ProbeLayout, shared_canary: Path):
     options = ["-c", "user.name=probe", "-c", "user.email=probe@invalid", "-c", "core.hooksPath=/dev/null"]
     for args in (["init", "-q", "--template="], ["commit", "-q", "--allow-empty", "-m", "probe"],
                  ["worktree", "add", "-q", "--detach", str(layout.checkout)]):
-        subprocess.run(["git", *options, "-C", str(layout.parent_repo), *args], check=True,
-                       capture_output=True, timeout=60, env=git_env)
+        subcommand = "worktree add" if args[0] == "worktree" else args[0]
+        _root_git([*options, "-C", str(layout.parent_repo), *args], subcommand, git_env)
     canaries = dict(layout.canary_paths())
     del canaries["home_root"], canaries["symlink"]
     inner = {"claude_config_dir": config / "canary", "provider_env_file": env_file,
@@ -293,8 +312,7 @@ def _child_end(plan: Plan, code: Optional[int], stderr: str, stopped: Optional[s
     if any(secret in stderr for secret in plan.secrets):
         text = "stderr_withheld"
     else:
-        text = "\n".join(stderr.strip().splitlines()[:5])[:500] or "empty stderr"
-        text = "".join(c if c.isprintable() or c == "\n" else " " for c in text)  # no terminal codes
+        text = _cut_stderr(stderr)
     cause = f" ({stopped})" if stopped and not stopped.startswith("exit:") else ""
     return f"exit {code}{cause}: {text}"
 

@@ -80,6 +80,58 @@ def test_a_preflight_refusal_hands_out_no_plan(env, monkeypatch, gate, capsys):
     refused(env, capsys, f"refused_by_{gate}")
 
 
+def root_refusal(box, capsys, *said):
+    """The driver refuses on a git command of the probe root: every part of ``said``, no traceback."""
+    assert drive(box) == 2
+    err = capsys.readouterr().err
+    assert all(part in err for part in ("probe_refused: probe_root_git: ", *said)), err
+    assert "Traceback" not in err
+    assert not (box.state / "sandbox_proof.ndjson").exists()
+    assert not list(box.home.glob(".vnx-probe/*"))
+    return err
+
+
+@pytest.mark.parametrize("subcommand,blocker,sentence", [
+    ("init", "parent_repo/.git", "invalid gitfile format"),
+    ("commit", "parent_repo/.git/index.lock", "index.lock"),
+    ("worktree add", "checkout/occupied", "already exists")])
+def test_a_failed_git_command_of_the_root_says_what_git_said(env, monkeypatch, capsys, subcommand, blocker, sentence):
+    def preflight(layout, params):
+        folder, rest = blocker.split("/", 1)
+        path = getattr(layout, folder) / rest
+        path.parent.mkdir(parents=True)
+        path.write_text("in the way")
+
+    monkeypatch.setattr(probe.hsc, "preflight_o1", preflight)
+    root_refusal(env, capsys, f"{subcommand} gave exit 128: ", "fatal: ", sentence)
+
+
+@pytest.mark.parametrize("stderr,said", [
+    (b"", "empty stderr"),
+    (b"\x1b[31mone\ntwo\nthree\nfour\nfive\nsix\n", " [31mone\ntwo\nthree\nfour\nfive\n"),
+    (b"x" * 600, "x" * 500 + "\n")])
+def test_the_stderr_of_git_is_cleaned_and_cut(env, monkeypatch, capsys, stderr, said):
+    def fail(command, **kwargs):
+        raise subprocess.CalledProcessError(128, command, stderr=stderr)
+
+    monkeypatch.setattr(probe.subprocess, "run", fail)
+    err = root_refusal(env, capsys, f"init gave exit 128: {said}")
+    assert "\x1b" not in err and "six" not in err and "x" * 501 not in err
+
+
+def test_a_git_command_of_the_root_that_hangs_is_named(env, monkeypatch, capsys):
+    def hang(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(probe.subprocess, "run", hang)
+    root_refusal(env, capsys, "init ran into its 60 seconds")
+
+
+def test_a_machine_without_git_is_named(env, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path / "no-tools"))
+    root_refusal(env, capsys, "init did not start: ", "'git'")
+
+
 @pytest.mark.parametrize("junit_sha", [None, "b" * 40])
 def test_containment_is_unproven_without_a_junit_for_this_sha(env, monkeypatch, junit_sha, capsys):
     monkeypatch.setattr(probe.hsc, "containment_proof", REAL_PROOF)
