@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 CI = REPO / "scripts" / "ci"
@@ -318,3 +319,61 @@ def test_only_a_group_that_is_gone_is_passed_over(monkeypatch, error):
     monkeypatch.setattr(os, "killpg", killpg)
     with pytest.raises(OSError) if error is OSError else contextlib.nullcontext():
         stability.end_group(process)
+
+
+def test_the_workflow_is_advice_of_its_own():
+    text = (REPO / ".github" / "workflows" / "test-stability.yml").read_text()
+    doc = yaml.safe_load(text)
+    assert doc[True] == {"pull_request": {"types": ["opened", "synchronize", "reopened"]}}
+    assert doc["permissions"] == {"contents": "read"}
+    assert doc["concurrency"]["cancel-in-progress"] is True
+    job = doc["jobs"]["test-stability"]
+    assert job["timeout-minutes"] == 20 and "continue-on-error" not in text
+    assert all("continue-on-error" not in step for step in job["steps"])
+    assert all("${{" not in step.get("run", "") for step in job["steps"])
+    assert [s.get("if") for s in job["steps"] if "prelude" in s.get("uses", "")] == [
+        "steps.select.outputs.run == 'true'"]
+    ci = (REPO / ".github" / "workflows" / "vnx-ci.yml").read_text()
+    assert "test-stability" not in ci and "test_stability.py" not in ci
+
+
+@pytest.mark.parametrize("code,title", [(0, None), (3, "Not measured"), (2, "Test stability did not run"),
+                                        (1, "Test stability did not run")])
+@pytest.mark.parametrize("step", ["Select the changed test files", "Run the changed tests in other company, order and load"])
+def test_a_step_passes_only_on_exit_0_and_names_every_other_code(tmp_path, step, code, title):
+    workflow = yaml.safe_load((REPO / ".github" / "workflows" / "test-stability.yml").read_text())
+    [text] = [s["run"] for s in workflow["jobs"]["test-stability"]["steps"] if s.get("name") == step]
+    git(tmp_path, "init", "-q")
+    head = commit(tmp_path, {})
+    shim = tmp_path / "bin" / "python3"
+    shim.parent.mkdir()
+    shim.write_text(f"#!/bin/sh\nexit {code}\n")
+    shim.chmod(0o755)
+    env = {**os.environ, "PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}", "BASE_SHA": head,
+           "HEAD_SHA": head, "MERGE_BASE_SHA": head, "RUNNER_TEMP": str(tmp_path),
+           "GITHUB_WORKSPACE": str(tmp_path), "GITHUB_ENV": str(tmp_path / "github_env")}
+    done = subprocess.run(["bash", "-e", "-c", text], cwd=tmp_path, env=env, capture_output=True, text=True)
+    errors = [line for line in done.stdout.splitlines() if line.startswith("::error ")]
+    detail = "a run did not finish, see the summary" if code == 3 else f"exit {code}"
+    assert done.returncode == code, done.stdout + done.stderr
+    assert errors == ([f"::error title={title}::{detail}"] if title else [])
+
+
+def test_a_load_process_that_cannot_start_leaves_none_behind(tmp_path, monkeypatch):
+    launch, started = subprocess.Popen, []
+
+    def second_fails(*args, **kwargs):
+        if started:
+            raise OSError("no more processes")
+        started.append(launch(*args, **kwargs))
+        return started[0]
+
+    monkeypatch.setattr(subprocess, "Popen", second_fails)
+    options = SimpleNamespace(deadline=time.monotonic() + 60, load_seconds=60, load_processes=2)
+    try:
+        with pytest.raises(OSError):
+            stability.one_run(tmp_path, {}, "D", "head", options, [])
+        assert started[0].returncode == -signal.SIGKILL  # set only once it was waited for
+    finally:
+        started[0].kill()
+        started[0].wait()
