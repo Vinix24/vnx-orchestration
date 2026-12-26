@@ -23,6 +23,7 @@ import action_content
 import action_list
 import action_offer
 import action_operator
+import action_point
 import action_repair
 import action_resolve
 import action_result
@@ -135,11 +136,19 @@ def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
         final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
 
 
+def _open_points(project_id: str) -> Tuple[str, ...]:
+    return action_point.open_missing(project_id, state_dir=state_dir_for(project_id), now=datetime.now(timezone.utc))
+
+
 def _sweep(args: argparse.Namespace) -> Mapping[str, Any]:
-    """For a timer: no terminal, no operator and no switch."""
+    """For a timer: no terminal, no operator and no switch. It opens the points before its answer, so a fault is seen."""
     _project_root(args.project)
-    return dataclasses.asdict(action_resolve.sweep(state_dir_for(args.project) / "action_proposals.ndjson", args.project,
-                                                   now=datetime.now(timezone.utc)))
+    swept = action_resolve.sweep(state_dir_for(args.project) / "action_proposals.ndjson", args.project,
+                                 now=datetime.now(timezone.utc))
+    try:
+        return {**dataclasses.asdict(swept), "points": _open_points(args.project)}
+    except ActionRefused as error:  # its code would say that nothing was done, and the lines of the sweep stand
+        raise RuntimeError("the points are not opened") from error
 
 
 def _list(args: argparse.Namespace) -> Mapping[str, Any]:
@@ -155,28 +164,29 @@ def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
             "register_version": found.version, "register_sha256": found.sha256}
 
 
-# name: what gives the answer, the help line, the required words and flags, and groups of flags that exclude each other
+# name: what gives the answer, whether ``main`` opens the missing points after it (each command that writes, but ``sweep``
+# does it itself), the help line, the required words and flags, and groups of flags that exclude each other
 _VALUED = ("--project", "--observed-account", "--final-sha256")  # the other flags in a group are switches
-_COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate of each", ()),
-             "offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
-             "claim": (_claim, "claim an approved proposal once, with its content on stdin; act only on exit 0",
+_COMMANDS = {"classes": (_classes, False, "which actions exist, with the class and gate of each", ()),
+             "offer": (_offer, True, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
+             "claim": (_claim, True, "claim an approved proposal once, with its content on stdin; act only on exit 0",
                        ("proposal_id", "--project"), ("--observed-account",)),
-             "result": (_result, "say what became of a claim, on stdin; exit 0 is a written line, so read the state",
+             "result": (_result, True, "say what became of a claim, on stdin; exit 0 is a written line, so read the state",
                         ("proposal_id", "--project", "--claim", "--outcome")),
-             "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
-             "resolve": (_resolve, "say how a proposal ended; only the operator, at a terminal",
+             "list": (_list, False, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
+             "resolve": (_resolve, True, "say how a proposal ended; only the operator, at a terminal",
                          ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
-             "sweep": (_sweep, "close what has passed its time; for a timer", ("--project",)),
-             "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
+             "sweep": (_sweep, False, "close what has passed its time; for a timer", ("--project",)),
+             "repair": (_repair, True, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
 
 
 def _parser() -> _Parser:
     parser = _Parser(prog="vnx action", allow_abbrev=False)
     commands = parser.add_subparsers(required=True)
-    for name, (run, text, flags, *switches) in _COMMANDS.items():
+    for name, (run, opens, text, flags, *switches) in _COMMANDS.items():
         command = commands.add_parser(name, help=text, allow_abbrev=False)
-        command.set_defaults(run=run)
+        command.set_defaults(run=run, opens=opens)
         for flag in flags:
             command.add_argument(flag, **({"required": True} if flag.startswith("--") else {}))  # a word always is
         for together in switches:
@@ -187,31 +197,52 @@ def _parser() -> _Parser:
     return parser
 
 
-def _answer(argv: Optional[List[str]]) -> Tuple[int, Dict[str, Any]]:
-    """The one place that turns a result, a refusal or an error into an exit code and an answer."""
+def _tell(text: str) -> None:
+    """One line on stderr, without a buffer: a closed stderr changes neither the answer nor the exit code."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        os.write(sys.stderr.fileno(), f"vnx action: {text}\n".encode())
+
+
+def _to_open(args: Optional[argparse.Namespace], code: str = "", field: Optional[str] = None) -> Optional[str]:
+    """The project whose missing points are opened after the answer, also after a refusal. None for a command without
+    them, for the ledger of the probe, and for a call that stopped at a flag, at its project or at the operator gate."""
+    if args is None or not args.opens or getattr(args, "probe", False):
+        return None
+    flag = code == "input_invalid" and field is not None and hasattr(args, field)  # else the fault stood in stdin
+    return None if flag or code in ("project_unknown", "actor_not_operator") else args.project
+
+
+def _answer(argv: Optional[List[str]]) -> Tuple[int, Dict[str, Any], Optional[str]]:
+    """The one place that turns a result, a refusal or an error into an exit code and an answer; the last is ``_to_open``."""
+    args = None
     try:
         args = _parser().parse_args(argv)
         answer = {"contract": CONTRACT, "ok": True, **args.run(args)}  # only ``list`` says ok false, with a code
-        return 0 if answer["ok"] else exit_code(answer["code"]), answer
+        return 0 if answer["ok"] else exit_code(answer["code"]), answer, _to_open(args)
     except ActionRefused as error:
         extra = {name: value for name in ("field", "pattern") if (value := getattr(error, name, None)) is not None}
         code, detail = error.code, masked(str(error))
     except Exception as error:  # the type only: its text can hold content or a path
         extra, code, detail = {}, "internal_error", type(error).__name__
-        with contextlib.suppress(OSError):  # a closed stderr does not take the answer away
-            print(f"vnx action: {detail}", file=sys.stderr, flush=True)
-    return exit_code(code), {"contract": CONTRACT, "ok": False, "code": code, "detail": detail, **extra}
+        _tell(detail)
+    return (exit_code(code), {"contract": CONTRACT, "ok": False, "code": code, "detail": detail, **extra},
+            _to_open(args, code, extra.get("field")))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    code, answer = _answer(argv)
+    code, answer, project = _answer(argv)
     line = (json.dumps(answer, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     try:  # without a buffer, so nothing is left to fail when Python stops
         while line:
             line = line[os.write(sys.stdout.fileno(), line):]
-        return code
     except (OSError, ValueError, AttributeError):  # a closed stdout is None
-        return 1
+        code = 1
+    if project is not None:  # only now: the lock of the inbox has no time limit, and the caller has its answer
+        try:
+            _open_points(project)
+        except (Exception, KeyboardInterrupt) as error:  # the line in the ledger stands, so the exit code does too
+            _tell(f"the points in the inbox are not opened: {type(error).__name__}")
+    return code
 
 
 if __name__ == "__main__":

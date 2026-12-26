@@ -107,7 +107,7 @@ def test_a_ledger_that_changes_after_the_question(home):
 def test_each_basis_and_a_refusal_before_the_question(home, data, argv, want):
     ledger(home).write_bytes(data)
     code, answer, shown = run(home, *argv)
-    assert (code, answer) == want and bool(shown) == (code == 0)
+    assert (code, answer) == want and (ASK.decode() in shown) == (code == 0)
     assert ledger(home).read_bytes().count(b"\n") == 2 + (code == 0) and ledger(home).read_bytes().startswith(data)
 
 

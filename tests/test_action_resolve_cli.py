@@ -182,5 +182,6 @@ def test_the_sweep_through_both_entries(home, trio, entry):  # noqa: F811
         done = subprocess.run([*entry, "action", "sweep", "--project", P, *more], input=b"", capture_output=True, env=shell, timeout=60)
         return answered(home, done.returncode, done.stdout, done.stderr)
     assert sweep("--probe") == no(INPUT)
-    assert sweep() == (0, {"expired": [ID], "lapsed": [NEXT], "lease_passed": [al.proposal_id(P, "k-3")]})
-    assert sweep() == (0, {"expired": [], "lapsed": [], "lease_passed": []})
+    third = al.proposal_id(P, "k-3")
+    assert sweep() == (0, {"expired": [ID], "lapsed": [NEXT], "lease_passed": [third], "points": sorted([NEXT, third])})
+    assert sweep() == (0, {"expired": [], "lapsed": [], "lease_passed": [], "points": []})
