@@ -20,6 +20,7 @@ Usage:
 import json
 import os
 import smtplib
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -45,6 +46,7 @@ STATE_DIR = Path(PATHS["VNX_STATE_DIR"])
 BRIEF_PATH = STATE_DIR / "t0_session_brief.json"
 PENDING_PATH = STATE_DIR / "pending_edits.json"
 LOG_PATH = STATE_DIR / "conversation_analyzer.log"
+DB_PATH = STATE_DIR / "quality_intelligence.db"
 
 
 def _load_json(path: Path) -> dict:
@@ -175,6 +177,24 @@ def _get_log_tail(max_lines: int = 15) -> str:
         return "Log niet leesbaar.\n"
 
 
+def _waiting_section() -> list[str]:
+    """The lines on sessions that keep waiting; a count that fails says so."""
+    from conversation_analyzer.runner import _get_claude_projects_dir
+    from conversation_analyzer.waiting import count_waiting_too_long, waiting_lines
+    from project_scope import resolve_stamp_project_id
+    try:
+        conn = sqlite3.connect(f"{DB_PATH.as_uri()}?mode=ro", uri=True)
+        try:
+            counts = count_waiting_too_long(
+                conn, resolve_stamp_project_id(db_path=str(DB_PATH)), _get_claude_projects_dir())
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        return [f"- **Sessions waiting too long**: not counted ({type(exc).__name__})", ""]
+    lines = waiting_lines(counts)
+    return [*lines, ""] if lines else []
+
+
 def build_digest() -> tuple[str, str]:
     """Build the digest email subject and body.
 
@@ -207,6 +227,7 @@ def build_digest() -> tuple[str, str]:
 
     # Body
     sections = [
+        *_waiting_section(),
         f"VNX Nightly Digest — {date_str}",
         f"{'=' * 50}",
         "",

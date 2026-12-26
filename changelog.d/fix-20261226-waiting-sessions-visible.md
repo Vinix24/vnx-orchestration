@@ -1,0 +1,1 @@
+- Sessions that keep waiting for their deep analysis are named in the nightly digest, its mail and the analyzer beacon.

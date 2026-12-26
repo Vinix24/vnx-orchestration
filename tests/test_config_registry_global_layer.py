@@ -129,7 +129,7 @@ _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is Fa
     "VNX_BUSINESS",  # ADR-118: off|shadow|trial|on
     "VNX_T0_ROTATE_EFFORT",  # rotation: low|medium|high|xhigh|max
     "VNX_TRACK_CLOSEOUT_GATE",  # CG-4: off|warn|refuse
-    "VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE"}  # ADR-115: global rows, now read-site wired
+    "VNX_MSG_ENABLED", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE", "VNX_ANALYZER_WAIT_ALERT_NIGHTS"}  # ADR-115: global rows, now read-site wired
 
 
 def test_every_existing_key_has_scope_project_and_no_allowed_values():
