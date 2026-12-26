@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, List, Mapping
+from typing import Any, List, Mapping, Optional
 
 import action_classes as ac
 import action_content
@@ -41,10 +41,12 @@ def _settings(ledger: Path, project_id: str, real: bool) -> action_settings.Sett
 
 
 def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object, observed_account: object,
-          project_root: Path, now: datetime) -> Claim:
-    """The claim, or ``ActionRefused``. Only ``content_changed`` on an approved proposal writes a line about it."""
+          project_root: Path, now: datetime, made_up: Optional[content_class.Boundary] = None) -> Claim:
+    """The claim, or ``ActionRefused``. Only ``content_changed`` on an approved proposal writes a line about it.
+    ``made_up`` takes the place of the boundary file, in the ledger of the probe alone (decision 10)."""
     # Only the name of the file makes it the ledger of the probe: no caller can ask for that exception.
     real = w._schema(ledger) != al.PROBE
+    _need(made_up is None or not real, "probe_on_real_ledger")
     _settings(ledger, project_id, real)  # before the other codes; what counts is read under the lock
     _need(al._AID(proposal_id), "input_invalid", "proposal_id")
     _need(stated(observed_account), "input_invalid", "observed_account")
@@ -60,7 +62,7 @@ def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object
         row, own = register.actions.get(offered["action"]), offered["account_ref"]
         _need(row is not None and row.open is True and register.classes[row.action_class] == offered["gate"]
               and offered["data_class"] in row.data_classes and (not row.account_check or own is not None), "register_changed")
-        boundary = content_class.load_boundary()
+        boundary = content_class.load_boundary() if made_up is None else made_up
         pair = {"project_id": project_id, "client_ref": offered["client_ref"], "account": observed_account}
         if row.account_check:
             check_pair(boundary, **pair)  # and its ``mode`` only after the account of the offer

@@ -402,7 +402,7 @@ action_ledger.waits(proposal, now, unclaimed_h) -> tuple[str, ...]  # the `decis
 action_ledger_write.read(ledger: Path, project_id: str) -> Fold  # under the shared lock; no ledger is an empty picture
 action_ledger_write.transact(ledger: Path, project_id: str, build: Callable[[Fold], Sequence[Mapping]], *, now, wrote=None) -> Fold  # a list `wrote` gets the lines of this call
 action_accounts.check(project_id, client_ref, account_ref, *, mode) -> None  # the codes of decision 9
-action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_account, project_root, now) -> Claim  # .claim, .lease_until
+action_claim.claim(ledger: Path, project_id, proposal_id, *, content, observed_account, project_root, now, made_up=None) -> Claim  # .claim, .lease_until; `made_up` is the boundary of the probe, on another ledger probe_on_real_ledger
 action_result.result(ledger: Path, project_id, proposal_id, *, claim, outcome, data, now) -> Result  # .state, .reason, .differs_in, .repeated; reads no setting
 action_resolve.plan(ledger: Path, project_id, proposal_id, *, outcome, now) -> Proposal  # as after a sweep, or the refusal of `resolve`; writes nothing
 action_resolve.resolve(ledger: Path, project_id, proposal_id, *, outcome, reason, final_sha256, shown, now) -> Resolved  # .state, .repeated; `shown` is the answer of `plan`
@@ -416,6 +416,7 @@ action_screen.fold(shown, width) -> tuple[str, ...]               # no line wide
 action_point.standing(project_id, state_dir: Path, now) -> Mapping[str, tuple[Proposal, tuple[str, ...]]]  # as after a sweep, each with its `waits`; ActionRefused when the ledger gives no answer
 action_point.open_missing(project_id, *, state_dir: Path, now) -> tuple[str, ...]  # one inbox point per waiting proposal without an open one, the oldest first; closes nothing
 action_probe.newest_good(state_dir: Path, project_id, now, max_age_h) -> Optional[datetime]  # None closes the claims; never raises
+action_probe.vnx_half(state_dir: Path, project_id, *, project_root, run_id, now) -> Mapping  # `vnx_half` of decision 11; a refusal means that the run does not exist
 ```
 
 ### The proof of each goal

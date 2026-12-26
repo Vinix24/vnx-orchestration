@@ -148,6 +148,7 @@ def test_the_exit_table_is_the_one_of_the_adr():
         # Every code has an underscore; a state, a mode or a command in the same text has none.
         for code in re.findall(r"`([a-z]+(?:_[a-z]+)+)`", claim if "the list of decision 6" in cell else cell):
             assert expected.setdefault(code, int(number)) == int(number)
+    assert expected.setdefault("probe_on_real_ledger", 2) == 2  # of the table in decision 11, whose other new codes come with its command
     assert len(expected) > 40 and ac.EXIT_CODES == expected
     assert {code: ac.exit_code(code) for code in expected} == expected
     assert [ac.exit_code(code) for code in ("invented_code", "", None, 0, ["box_off"])] == [1] * 5

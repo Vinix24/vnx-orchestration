@@ -133,7 +133,7 @@ def row(register: Register, action: object) -> Row:
 
 
 # The one table from code to exit code. Exit 0 belongs to an answer, never to a code. Exit 2 stands here in the
-# order of the ADR: any command, offer, claim (decision 6), result, decide with withdraw and resolve, repair.
+# order of the ADR: any command, offer, claim (decision 6), result, decide with withdraw and resolve, repair, probe.
 _EXIT_2 = """
 box_off input_invalid project_unknown register_unreadable clock_went_back proposal_unknown transition_refused
 actor_not_operator confirmation_differs
@@ -145,6 +145,7 @@ state_unknown already_ended approval_lapsed not_approved
 claim_mismatch claimed_content_differs difference_seen
 already_decided content_missing content_file_differs content_unsafe content_not_fully_visible
 nothing_to_repair
+probe_on_real_ledger
 """.split()
 EXIT_CODES: Mapping[str, int] = MappingProxyType({
     "lock_timeout": 1, "write_failed": 1, "internal_error": 1,
