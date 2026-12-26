@@ -93,7 +93,10 @@ PLACES = {
     "tool_line": lambda word: {"extra_records": (_tool_call(f"first line\n{word} notes"),)},
 }
 SPELLINGS = [NAME, "example-client", "EXAMPLE_CLIENT", "/work/exampleclient/notes", "Éxample  Client",
-             "Exam​ple Client", DOMAIN, f"mail.{DOMAIN}"]
+             "Exam​ple Client", DOMAIN, f"mail.{DOMAIN}",
+             "Example\n            Client", "Example\r\n\t\t> Client", "**Example** **Client**",
+             "Example " + "-" * 50 + " Client",
+             "file:///w/Example%20Client/x", r'printf "a\nExample Client"', "25%Example Client"]
 
 
 def _open_session(world, sid, **kwargs):
@@ -114,7 +117,7 @@ def test_an_own_session_that_names_the_client_asks_no_lane(listed, monkeypatch, 
 def test_another_word_and_a_yes_hold_nothing_back(listed, monkeypatch):
     listed["list"].write_text(_list(_rule(), _rule("Other Firm", "other-firm.test", "ja")))
     monkeypatch.setattr(da_module, "llm_strategy", lambda: "deepseek-harness")
-    _open_session(listed, "s-own", texts=("exampleclients and Other Firm at other-firm.test",))
+    _open_session(listed, "s-own", texts=("exampleclients and Other Firm at other-firm.test, example and client",))
     with Spies() as spies:
         stats = _run(listed)
     assert spies.sessions(spies.deepseek) == ["s-own"]

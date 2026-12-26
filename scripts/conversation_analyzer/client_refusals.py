@@ -7,7 +7,9 @@ every session, ``refusal_list_incomplete`` (a refused client without a folder) e
 
 Known limits: another spelling of the name that has no folder or domain is not found, nor is a name
 written together with another word or number (``exampleclient2026``) or a domain in its ``xn--``
-form. A short or common name holds more sessions than it should; the counts show it.
+form. A name in an injected text (a meta record or a system reminder) that the summary cuts in half
+at character 200 is not found. A short or common name holds more sessions than it should; the counts
+show it.
 """
 
 import os
@@ -16,6 +18,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Set, Tuple
+from urllib.parse import unquote
 
 import content_class
 
@@ -30,6 +33,7 @@ YES, NO = "ja", "nee"
 
 _RUN = re.compile(r"[^\W_]+")
 _NON_ASCII = re.compile(r"[^\x00-\x7f]")
+_ESCAPED_SPACE = re.compile(r"\\[nrt]")
 
 
 @dataclass(frozen=True)
@@ -39,7 +43,8 @@ class Refusals:
     pattern: Optional[re.Pattern] = None  # the words of every refused client
 
     def named_in(self, texts: Iterable[str]) -> bool:
-        return self.pattern is not None and any(self.pattern.search(_normalise(text)) for text in texts)
+        return self.pattern is not None and any(
+            self.pattern.search(_normalise(form)) for text in texts for form in _spellings(text))
 
 
 class _Broken(Exception):
@@ -52,6 +57,14 @@ def _normalise(text: str) -> str:
         return text.casefold()
     folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKD", text).casefold())
     return _NON_ASCII.sub(lambda m: "" if unicodedata.category(m[0]) in ("Mn", "Cf") else m[0], folded)
+
+
+def _spellings(text: str) -> Iterator[str]:
+    """The text, and the text with ``%20`` and a written ``\\n`` decoded: both glue a character to the next word."""
+    yield text
+    decoded = _ESCAPED_SPACE.sub(" ", unquote(text) if "%" in text else text)
+    if decoded != text:
+        yield decoded
 
 
 def _runs(text: str) -> List[str]:
@@ -106,7 +119,7 @@ def _client_folders(boundary: content_class.Boundary) -> Set[str]:
 
 
 def _word(word: str) -> str:
-    return r"[\W_]{0,3}".join(map(re.escape, _runs(word)))
+    return r"[\W_]*".join(map(re.escape, _runs(word)))
 
 
 def _from_rules(rules: List[Tuple[str, List[str], bool]], boundary: content_class.Boundary) -> Refusals:
