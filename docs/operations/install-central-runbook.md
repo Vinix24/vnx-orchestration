@@ -11,6 +11,8 @@ Distinct from `install.sh` (per-project embedded install for open-source users).
 | Operator with multiple projects, shared binary, project pinning | `install-central.sh` |
 | CI/CD environment needing reproducible version pin | `install-central.sh --version <pin>` |
 
+`install.sh` needs PyYAML in every Python it uses (it names each one that lacks it): `<python> -m pip install pyyaml`.
+
 `install.sh` copies VNX into `.vnx/` inside the project. `install-central.sh` installs VNX once to `~/.vnx-system/versions/<version>/` and exposes a shim (`~/.vnx-system/bin/vnx`) that reads `.vnx-version` from the project root.
 
 ## Two-path model: VNX_HOME vs PROJECT_ROOT

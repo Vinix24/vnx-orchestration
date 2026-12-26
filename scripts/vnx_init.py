@@ -36,6 +36,7 @@ sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 from mcp_server_config import write_terminal_mcp_configs
 from project_id_derivation import PROJECT_FILE_NAME, derive_project_id
 from project_id_migration import resolve_init_project_id, run_quality_intelligence_migration
+from vnx_install import check_packages
 from vnx_paths import ensure_env
 from vnx_skills import is_opted_out, iter_skill_dirs
 
@@ -501,10 +502,20 @@ def bootstrap_hooks(paths: Dict[str, str]) -> StepResult:
     shutil.copy2(str(shipped_hook), str(target_hook))
     os.chmod(str(target_hook), 0o755)
 
-    failure = _merge_settings(paths)
+    merge_failure = _merge_settings(paths)  # writes what it can without the packages
+    failure = _missing_required(vnx_home) or merge_failure
     if failure:
         return StepResult("hooks", FAIL, f"{failure}; repair with: vnx regen-settings --merge")
     return StepResult("hooks", PASS, f"Deployed: {target_hook}")
+
+
+def _missing_required(vnx_home: Path) -> Optional[str]:
+    """Name the required packages the merge cannot run without, or None.
+
+    Judged apart from the merge: regen-settings exits 0 without them (OI-3643).
+    """
+    missing = [c.message for c in check_packages(vnx_home) if c.status == "fail"]
+    return "; ".join(missing) or None
 
 
 def _merge_settings(paths: Dict[str, str]) -> Optional[str]:
