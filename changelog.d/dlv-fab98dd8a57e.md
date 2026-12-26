@@ -1,0 +1,1 @@
+- `vnx action probe` runs the probe of the approval box from a timer: exit 0 for `passed`, 3 for `partial`, 4 for `failed`, and every answer carries `probe_form` (ADR-118, AB-8).
