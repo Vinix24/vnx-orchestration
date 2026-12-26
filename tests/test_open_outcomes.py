@@ -26,6 +26,9 @@ for _p in (_SCRIPTS, _SCRIPTS / "lib"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+import learning_ledger_gate as gate
+import learning_loop as ll
+import ledger_attempt_state as las
 import open_outcomes as oo
 import receipt_query as rq
 from build_t0_state import _build_open_outcomes, _build_t0_index
@@ -499,3 +502,133 @@ def test_last_seen_without_a_colliding_project_is_the_latest_own_receipt(tmp_pat
     # a line without project_id in this project's own ledger is this project's, as in summarize
     assert _item(state, "d-y")["last_seen"] == "2026-10-02T09:00:00+00:00"
     assert check_open_outcomes(state, stale_hours=24.0, now=_THREE_DAYS_LATER)["status"] == STATUS_OK
+
+
+# ---------------------------------------------------------------------------
+# OI-3668: the ledger is walked once, not once per dispatch
+# ---------------------------------------------------------------------------
+
+def _start(did: Any, attempt: int = 1, project: str = PROJECT) -> Dict[str, Any]:
+    return {"event_type": "dispatch_started", "lifecycle_mode": "v3", "dispatch_id": did,
+            "attempt": attempt, "project_id": project, "timestamp": TS}
+
+
+def _end(did: str, attempt: int = 1, project: str = PROJECT) -> Dict[str, Any]:
+    return {"event_type": "dispatch_finished", "dispatch_id": did, "attempt": attempt,
+            "project_id": project, "end_state": "completed", "timestamp": TS}
+
+
+def _fifty() -> List[Dict[str, Any]]:
+    """50 ended v3 dispatches of 4 lines each."""
+    lines: List[Dict[str, Any]] = []
+    for n in range(50):
+        did = f"d-{n:02d}"
+        lines += [_start(did), *_investigate(did), _end(did)]
+    return lines
+
+
+@pytest.fixture()
+def seen(monkeypatch: pytest.MonkeyPatch) -> List[int]:
+    """The number of lines ``_v3_starts`` gets to see, one entry per call."""
+    counts: List[int] = []
+    real = las._v3_starts
+
+    def _counting(records, project_id, dispatch_id):
+        counts.append(len(records))
+        return real(records, project_id, dispatch_id)
+
+    monkeypatch.setattr(las, "_v3_starts", _counting)
+    return counts
+
+
+def test_open_outcome_items_walks_the_ledger_once(tmp_path: Path, seen: List[int]) -> None:
+    ledger = _fifty()
+    oo.open_outcome_items(ledger, {}, project_id=PROJECT, state_dir=tmp_path)
+    assert len(seen) == 50
+    assert sum(seen) <= len(ledger)
+
+
+def test_active_dispatch_items_walks_the_ledger_once(tmp_path: Path, seen: List[int]) -> None:
+    data = _store(tmp_path)
+    ledger = _fifty()
+    for n in range(50):
+        _active(data, f"d-{n:02d}")
+    oo.active_dispatch_items(data, {}, project_id=PROJECT, records=ledger)
+    assert len(seen) == 50
+    assert sum(seen) <= len(ledger)
+
+
+def test_cohort_attempts_walks_the_ledger_once(tmp_path: Path, seen: List[int]) -> None:
+    ledger = _fifty()
+    ended, unfinished, bad = gate._cohort_attempts(tmp_path, PROJECT, ledger, ledger)
+    assert (ended, unfinished, bad) == (50, [], "")
+    assert len(seen) == 50
+    assert sum(seen) <= len(ledger)
+
+
+def test_learning_loop_in_flight_walks_the_ledger_once(tmp_path: Path, seen: List[int]) -> None:
+    ledger: List[Dict[str, Any]] = []
+    for n in range(50):
+        did = f"d-{n:02d}"
+        ledger += [_start(did), *_reject(did), _a(did, "success"), _end(did)]
+    _ledger(tmp_path, ledger)
+    assert ll._in_flight_dispatch_ids(tmp_path, PROJECT) == frozenset()
+    assert len(seen) == 50
+    assert sum(seen) <= len(ledger)
+
+
+def test_learning_loop_keeps_the_verdict_of_an_integer_id(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(las, "liveness", lambda state_dir, attempt: (las.LIVENESS_LIVE, "t"))
+    _ledger(tmp_path, [_start(7), {**_reject("x")[0], "dispatch_id": 7}])
+    assert ll._in_flight_dispatch_ids(tmp_path, PROJECT) == frozenset({"7"})
+
+
+def test_a_dispatch_group_answers_like_the_whole_ledger(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    measured = {"d-live": las.LIVENESS_LIVE, "d-dead": las.LIVENESS_DEAD}
+    monkeypatch.setattr(las, "liveness", lambda state_dir, attempt: (
+        measured.get(attempt.dispatch_id, las.LIVENESS_UNKNOWN), "t"))
+    ledger: List[Any] = [
+        _a("d-legacy", "success"), _start("d-ended"), _start("d-live"), _start("d-unknown"),
+        _start("d-dead"), _end("d-ended"),
+        _start("d-two"), _end("d-two"), _start("d-two", attempt=2),
+        _start("d-shared"), _start("d-shared", project=OTHER), _end("d-shared", project=OTHER),
+        _start("d-space "), _end("d-space"),
+        "no dict", ["d-live"], _start(["d-live"]),
+    ]
+    groups = las.lines_by_dispatch(ledger)
+    ids = ["d-legacy", "d-ended", "d-live", "d-unknown", "d-dead", "d-two", "d-shared",
+           "d-space", "d-space ", "D-LIVE", "d-absent"]
+    kinds = set()
+    for project in (PROJECT, OTHER):
+        for did in ids:
+            whole = las.attempt_verdict(tmp_path, project, did, records=ledger)
+            assert las.attempt_verdict(tmp_path, project, did,
+                                       records=groups.get(did, [])) == whole
+            kinds.add(whole.kind)
+    assert kinds == las.ATTEMPT_KINDS
+    assert [line["attempt"] for line in groups["d-two"]] == [1, 1, 2]  # file order
+    assert set(groups) == set(ids) - {"D-LIVE", "d-absent"}
+
+
+def test_an_id_without_lines_is_legacy_and_does_not_read_the_ledger(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = _store(tmp_path)
+    _active(data, "d-absent")
+    reads: List[Path] = []
+    monkeypatch.setattr(las, "read_ledger", lambda state_dir: reads.append(state_dir) or [])
+    records = las.lines_by_dispatch([]).get("d-absent", [])
+    assert las.attempt_verdict(tmp_path, PROJECT, "d-absent", records=records).is_legacy
+    oo.active_dispatch_items(data, {}, project_id=PROJECT, records=[])
+    oo.open_outcome_items(_reject("d-rej"), {}, project_id=PROJECT, state_dir=tmp_path)
+    assert reads == []
+
+
+def test_an_unreadable_ledger_leaves_an_active_dispatch_open(tmp_path: Path) -> None:
+    data = _store(tmp_path)
+    _active(data, "d-blind")
+    (data / "state" / oo.LEDGER_NAME).mkdir(parents=True)
+    items = oo.active_dispatch_items(data, {}, project_id=PROJECT)
+    assert [(i["dispatch_id"], i["outcome"]) for i in items] == [
+        ("d-blind", oo.OUTCOME_LEDGER_UNREADABLE)]
