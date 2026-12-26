@@ -8,8 +8,9 @@ import json
 import os
 import re
 import stat
+import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 import action_content
 import action_ledger as al
@@ -113,6 +114,30 @@ def lines(proposal: al.Proposal, approved: Optional[Mapping], read_back: Optiona
     for name in dict.fromkeys((*action_content._KINDS[offered["content_schema"]], *differs)):
         out += _field(name, name, approved) if name not in differs else [
             *_field(f"{name}, approved", name, approved), *_field(f"{name}, read back", name, read_back or {})]
+    return tuple(out)
+
+
+def closing(proposal: al.Proposal, outcome: str) -> Tuple[str, ...]:
+    """What stands after the content, because a long one pushes the first lines out of sight."""
+    return (*lines(proposal, None, None)[:-1], f"outcome: {outcome}")
+
+
+def fold(shown: Iterable[str], width: int) -> Tuple[str, ...]:
+    """``shown`` with no line wider than ``width`` cells; each next part of a line starts with the bar.
+
+    A terminal that wraps a line itself would put a part of the content at the first column."""
+    out, most = [], max(width, len(BAR) + 2)  # else nothing fits behind the bar
+    for line in shown:
+        start = used = 0
+        lead = ""
+        for at, one in enumerate(line):
+            # a terminal's width table is newer than Python's; too wide only folds early, too narrow breaks the promise
+            cells = 2 if one >= "\u1100" or unicodedata.east_asian_width(one) in "WFA" else 1
+            if used + cells > most:
+                out.append(lead + line[start:at])
+                lead, start, used = BAR, at, len(BAR)
+            used += cells
+        out.append(lead + line[start:])
     return tuple(out)
 
 

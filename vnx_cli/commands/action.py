@@ -11,7 +11,7 @@ from vnx_cli import _engine
 
 def register_action_subparser(subparsers) -> None:
     parser = subparsers.add_parser(
-        "action", help="the approval box: show its register (classes), offer an action as JSON (offer), claim an approved one (claim), say what became of it (result), show it (list), repair its ledger (repair)",
+        "action", help="the approval box: show its register (classes), offer an action as JSON (offer), claim an approved one (claim), say what became of it (result), show it (list), end a proposal by hand (resolve), repair its ledger (repair)",
         add_help=False, prefix_chars="\x00")
     parser.add_argument("action_args", nargs=argparse.REMAINDER)
     parser.set_defaults(func=vnx_action)

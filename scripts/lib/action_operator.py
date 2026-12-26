@@ -19,6 +19,14 @@ def _terminal(stream: Any) -> bool:
         return False
 
 
+def columns() -> int:
+    """The width of the terminal that stderr is on, else 80; never from a variable."""
+    try:
+        return os.get_terminal_size(sys.stderr.fileno()).columns or 80
+    except (AttributeError, OSError, ValueError):  # vnx-silent-except: a file or a pipe has no width and folds at 80
+        return 80
+
+
 def need_operator() -> None:
     """``actor_not_operator`` without a terminal on stdin and stdout, or with a mark of an agent."""
     agent = actor_class._value(os.environ, ENV_AGENT)  # empty reads as not set, as for the other marks

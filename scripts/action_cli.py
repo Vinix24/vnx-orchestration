@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|claim|result|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|result|list|resolve|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -24,7 +24,11 @@ import action_list
 import action_offer
 import action_operator
 import action_repair
+import action_resolve
 import action_result
+import action_screen
+import action_settings
+import content_class
 from action_classes import ActionRefused, exit_code
 from action_output import masked
 from agent_message_roles import load_roles, role_for
@@ -105,6 +109,32 @@ def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
                                             now=datetime.now(timezone.utc)).unknown}
 
 
+def _screen(args: argparse.Namespace, root: Path, state_dir: Path, shown: Any) -> str:
+    """The content, then our own words again as the last thing, and no line that the terminal would wrap."""
+    row = action_classes.load().actions.get(shown.offered["action"])  # None shows no content; closed since is no reason
+    lines = action_screen.screen(
+        action_settings.read(args.project, state_dir).content_dir, shown, row=row, project_id=args.project,
+        project_root=root, boundary=content_class.load_boundary())
+    encoding = getattr(sys.stderr, "encoding", None) or "utf-8"  # what it cannot say becomes a code, and that is wider
+    text = "\n".join((*lines, "", *action_screen.closing(shown, args.outcome))).encode(encoding, "backslashreplace")
+    return "\n".join(action_screen.fold(text.decode(encoding).split("\n"), action_operator.columns()))
+
+
+def _resolve(args: argparse.Namespace) -> Mapping[str, Any]:
+    """The gate comes before the first read, and only what the operator saw is ended. No switch is read."""
+    action_resolve.asked(args.proposal_id, args.outcome, args.reason, args.final_sha256)
+    root, state_dir = _project_root(args.project), state_dir_for(args.project)
+    action_operator.need_operator()
+    ledger = state_dir / "action_proposals.ndjson"
+    shown = action_resolve.plan(ledger, args.project, args.proposal_id, outcome=args.outcome, now=datetime.now(timezone.utc))
+    if shown.state != args.outcome:  # else it ended this way already, and ``plan`` refused every other end
+        question = _screen(args, root, state_dir, shown) + "\nType the whole proposal id: "
+        action_operator.need_typed(question, args.proposal_id)
+    return dataclasses.asdict(action_resolve.resolve(
+        ledger, args.project, args.proposal_id, outcome=args.outcome, reason=args.reason,
+        final_sha256=args.final_sha256, shown=shown, now=datetime.now(timezone.utc)))
+
+
 def _list(args: argparse.Namespace) -> Mapping[str, Any]:
     return action_list.answer(args.project, closed=args.closed, now=datetime.now(timezone.utc))  # None is --all
 
@@ -119,7 +149,7 @@ def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
 
 
 # name: what gives the answer, the help line, the required words and flags, and groups of flags that exclude each other
-_VALUED = ("--project", "--observed-account")  # the other flags in a group are switches
+_VALUED = ("--project", "--observed-account", "--final-sha256")  # the other flags in a group are switches
 _COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate of each", ()),
              "offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
              "claim": (_claim, "claim an approved proposal once, with its content on stdin; act only on exit 0",
@@ -127,6 +157,8 @@ _COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate
              "result": (_result, "say what became of a claim, on stdin; exit 0 is a written line, so read the state",
                         ("proposal_id", "--project", "--claim", "--outcome")),
              "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
+             "resolve": (_resolve, "say how a proposal ended; only the operator, at a terminal",
+                         ("proposal_id", "--project", "--outcome", "--reason"), ("--final-sha256",)),
              "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
 
