@@ -1730,6 +1730,19 @@ def _check_steering(data_root: Path) -> Check:
     return Check("steering:report", PASS if fresh else WARN, message)
 
 
+def _check_review_silence(project_dir: Path, data_root: Path) -> Check:
+    """OI-3660: measured here, so an old ``t0_state.json`` does not matter; opens and closes no inbox point."""
+    try:
+        _engine.ensure_engine_on_path()
+        import review_silence
+        from datetime import datetime, timezone
+        state = review_silence.measure(
+            _engine.derive_project_id(project_dir), data_root / "state", now=datetime.now(timezone.utc))
+        return Check("reviews:silence", PASS if state["status"] == "ok" else WARN, state["line"])
+    except Exception as exc:  # fail-closed: an unmeasurable state is a WARN, never a PASS and never a crash
+        return Check("reviews:silence", WARN, f"reviews: unmeasured ({type(exc).__name__}: {exc})")
+
+
 def _check_dream(project_dir: Path) -> list[Check]:
     """The dream checks of ``vnx doctor``: one ``assess()`` call, three projections of it."""
     try:
@@ -1823,7 +1836,7 @@ def vnx_doctor(args) -> int:
     checks.append(_check_embedded_path_assumptions())
     checks.extend(_check_t0_state_freshness(project_dir, data_root))
     checks.extend(_check_dream(project_dir))
-    checks.append(_check_steering(data_root))
+    checks.extend([_check_steering(data_root), _check_review_silence(project_dir, data_root)])
     optional_checks = _check_optional_features(project_dir, data_root)
     checks.extend(optional_checks)
 
