@@ -50,7 +50,8 @@ def ours(shown, width):
     for line in shown.split("\n"):
         row, used = "", 0
         for one in line:
-            cells = 2 if unicodedata.east_asian_width(one) in "WFA" else 1
+            # a real terminal has a newer width table than Python: from U+1100 up, count the wider one
+            cells = 2 if ord(one) >= 0x1100 or unicodedata.east_asian_width(one) in "WFA" else 1
             if used + cells > width:
                 out, row, used = [*out, row], "", 0
             row, used = row + one, used + cells
@@ -115,7 +116,8 @@ def test_the_road_to_done_by_hand_with_the_box_off(box, call, ask):  # noqa: F81
 
 
 @pytest.mark.parametrize("width", [80, 40])
-@pytest.mark.parametrize("pad, encoding", [(" ", "utf-8"), ("\u4e00", "utf-8"), ("\u00a1", "utf-8"), ("\u4e00", "ascii")])
+@pytest.mark.parametrize("pad, encoding", [(" ", "utf-8"), ("\u4e00", "utf-8"), ("\u00a1", "utf-8"), ("\u4e00", "ascii"),
+                                           ("\u2630", "utf-8"), ("\u4dc0", "utf-8")])
 def test_no_part_of_the_content_starts_at_the_first_column(home, ask, width, pad, encoding):  # noqa: F811
     waiting(home, "Hi")
     plain = ours(ask(typed=b"")[2], width)
@@ -127,6 +129,7 @@ def test_no_part_of_the_content_starts_at_the_first_column(home, ask, width, pad
 def test_a_fold_keeps_every_character_and_the_width_is_never_a_variable(monkeypatch):
     assert sc.fold(["abcdefgh", "", "  | \u4e00\u4e00"], 7) == ("abcdefg", "  | h", "", "  | \u4e00", "  | \u4e00")
     assert sc.fold(["abcdefg\u4e00"], 0) == ("abcdef", "  | g", "  | \u4e00")
+    assert sc.fold(["\u00f1" * 80], 80) == ("\u00f1" * 80,)  # narrow in the table: no early fold
     monkeypatch.setenv("COLUMNS", "33")
     for size, want in (((41, 9), 41), ((0, 0), 80), (None, 80)):  # the last one is no terminal
         monkeypatch.setattr(sys, "stderr", SimpleNamespace(fileno=lambda: 2) if size else None)

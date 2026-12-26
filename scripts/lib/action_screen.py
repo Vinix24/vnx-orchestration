@@ -131,7 +131,8 @@ def fold(shown: Iterable[str], width: int) -> Tuple[str, ...]:
         start = used = 0
         lead = ""
         for at, one in enumerate(line):
-            cells = 2 if unicodedata.east_asian_width(one) in "WFA" else 1
+            # a terminal's width table is newer than Python's; too wide only folds early, too narrow breaks the promise
+            cells = 2 if one >= "\u1100" or unicodedata.east_asian_width(one) in "WFA" else 1
             if used + cells > most:
                 out.append(lead + line[start:at])
                 lead, start, used = BAR, at, len(BAR)
