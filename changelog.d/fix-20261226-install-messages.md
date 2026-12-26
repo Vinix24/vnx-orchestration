@@ -1,0 +1,1 @@
+- `vnx init` and `vnx setup` say why a step failed (agent files included), and a missing Python package on a Python that refuses pip gets an install command that works (OI-3644, OI-3645).
