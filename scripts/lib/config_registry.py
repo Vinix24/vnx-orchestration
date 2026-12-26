@@ -130,6 +130,26 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_SLOT_REPORT_TURNS_PER_WEEK": _e(
+        "VNX_SLOT_REPORT_TURNS_PER_WEEK", "integer", "10", "dispatch",
+        "Noted turns per week from which the advice of `vnx slot report` is to go on to part B.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_WAIT_MINUTES": _e(
+        "VNX_SLOT_REPORT_WAIT_MINUTES", "integer", "10", "dispatch",
+        "The advice of `vnx slot report` goes on when a project's 75th percentile wait for a turn is above this many minutes.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_RED_THEN_GREEN": _e(
+        "VNX_SLOT_REPORT_RED_THEN_GREEN", "integer", "2", "dispatch",
+        "Red gates next to other work and green later from which the advice of `vnx slot report` is to go on.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_MIN_DAYS": _e(
+        "VNX_SLOT_REPORT_MIN_DAYS", "integer", "14", "dispatch",
+        "Days with a log that `vnx slot report` needs before it gives an advice.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_SLOT_REPORT_MIN_GATES": _e(
+        "VNX_SLOT_REPORT_MIN_GATES", "integer", "30", "dispatch",
+        "Gate runs that `vnx slot report` needs before it gives an advice.",
+        scope="global", minimum=1, subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_STATE_REBUILD_NICE": _e(
         "VNX_STATE_REBUILD_NICE", "integer", "15", "dispatch",
         "Niceness added to the state rebuild and to the SessionStart reconcile.", subsystem="headless-dispatch-routing", status="ACTIVATE"),

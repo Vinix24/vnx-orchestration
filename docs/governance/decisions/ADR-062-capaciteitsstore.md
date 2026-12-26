@@ -311,3 +311,9 @@ Open meetvragen blijven het echte SEO-slotgetal inclusief subprocessen buiten xd
 - `vnx slot note-turn <project>`: typed by hand each time someone is given a turn.
 
 A value that was not measured is shown as not measured.
+
+The report ends with one advice: go on to part B, stop at part A, or not enough data (with what is missing).
+Its limits are the global `VNX_SLOT_REPORT_*` settings; one that is no whole number from 1 is exit 1.
+The wait counts every heavy run except a `trial` run (a wait for another reason than a turn is zero) and takes the 75th percentile per project,
+so the wait rule holds when more than a quarter of the runs waited longer than the limit.
+Use `--since` to leave out days that are not representative.

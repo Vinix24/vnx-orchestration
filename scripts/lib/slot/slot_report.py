@@ -16,6 +16,7 @@ from pathlib import Path
 from statistics import median
 
 from slot.host_paths import default_paths
+from slot.slot_advice import advice
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "slot_client"))
 import vnx_heavy_run as client  # the contract of the log
@@ -351,7 +352,8 @@ def build_report(log_dir, since, until, today, test_log=None, evidence=()):
             "skipped_lines": {"runs": skipped, "turns": bad_turns},
             "noted_turns": len(turns), "projects": summarise(kept),
             "red_then_green": {"count": count, "not_judged": not_judged},
-            "completeness": completeness(runs, evidence, since, until)}
+            "completeness": completeness(runs, evidence, since, until),
+            "advice": advice(kept, len(turns), days, count, not_judged)}
 
 
 def _lines(value, indent=""):
