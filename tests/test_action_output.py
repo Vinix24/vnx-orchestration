@@ -51,7 +51,7 @@ def home(tmp_path, monkeypatch):
 def check(action=NOOP, *, content=None, root="tool", **given):
     """``content`` as a dict changes the good content of the action; ``root`` as a text is a folder in the home."""
     good = CONTENT[ROWS[action].content_schema]
-    asked = {"data_class": "own", "project_id": "tool", "provider": "claude", **given}
+    asked = {"data_class": "own", "project_id": "tool", "provider": "claude", "boundary": cc.load_boundary(), **given}
     return ao.check_content(ROWS[action], project_root=Path.home() / root if isinstance(root, str) else root,
                             content={**good, **(content or {})} if content is None or isinstance(content, dict) else content, **asked)
 
@@ -117,7 +117,7 @@ def test_a_secret_in_any_field_and_in_either_form_is_refused_by_name(home, field
 @pytest.mark.parametrize("provider", ["claude", "local-gemma", "codex", "kimi"])
 def test_a_boundary_file_that_is_not_good_refuses_every_provider(home, provider):
     path = home / "boundary.json"
-    for text in ("{", "[]", '{"version": 2}', '{"version": 1, "client_roots": null}'):
+    for text in ("{", "[]", '{"version": 2}', '{"version": 1, "client_roots": null}', "[" * 10**5):
         path.write_text(text)
         assert refusal(home, provider=provider) == (REFUSED, "boundary_file"), text
     path.unlink()
@@ -129,7 +129,7 @@ def test_a_boundary_file_that_is_not_good_refuses_every_provider(home, provider)
     assert refusal(home, provider=provider) == (REFUSED, "boundary_file")
 
 
-@pytest.mark.parametrize("module, name", [(cc, "load_boundary"), (cc, "work_signals"), (cc, "work_refusal"),
+@pytest.mark.parametrize("module, name", [(cc, "work_signals"), (cc, "work_refusal"),
                                           (secret_patterns, "find"), (ao.action_content, "canonical")])
 def test_a_check_that_fails_is_a_refusal(home, monkeypatch, module, name):
     def fail(*_args, **_named):

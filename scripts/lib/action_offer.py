@@ -52,15 +52,17 @@ def _judged(data: Dict[str, Any], register: ac.Register, project_id: str, projec
     _need(not row.account_check or account is not None, "input_invalid", "account_ref")
     if isinstance(content, dict) and content.get("content_schema") == row.content_schema == "mail/1":
         _need(content.get("account") == account, "content_invalid", "account")  # another kind is refused below
+    boundary = content_class.load_boundary()
     data_class = action_output.check_content(row, data_class=data["data_class"], project_id=project_id, content=content,
-                                             project_root=project_root, provider=data["producer"]["provider"])
+                                             project_root=project_root, provider=data["producer"]["provider"],
+                                             boundary=boundary)
     # A token also fits the form of an id, and the ids go into the ledger as they are.
     for name, value in (*data.items(), *data["producer"].items()):
         for pattern in secret_patterns.find(value) if isinstance(value, str) else ():
             if pattern in action_output.REFUSED_PATTERNS:
                 raise action_output.SecretRefused(name, pattern)
     if row.account_check:
-        check_pair(content_class.load_boundary(), project_id=project_id, client_ref=data["client_ref"], account=account)
+        check_pair(boundary, project_id=project_id, client_ref=data["client_ref"], account=account)
     return {**{name: data[name] for name in _COPIED}, "class": row.action_class, "gate": gate,
             "register_version": register.version, "register_sha256": register.sha256, "description": row.description,
             "data_class": data_class, "content_schema": row.content_schema,

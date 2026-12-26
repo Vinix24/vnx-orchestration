@@ -386,7 +386,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
     boundary_path = Path(path).expanduser() if path else default_boundary_path()
     try:
         data = json.loads(boundary_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return Boundary(configured=False, reason=f"{type(exc).__name__}: {boundary_path}",
                         source_path=boundary_path, file_state=_failed_file_state(boundary_path, exc))
     if not isinstance(data, dict) or data.get("version") != BOUNDARY_VERSION:

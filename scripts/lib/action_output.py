@@ -58,14 +58,14 @@ def _texts(content: dict) -> List[Tuple[str, str]]:
     return [pair for pair in dict.fromkeys(found) if pair[1] is not None]  # null has no text
 
 
-def _checked(row: Row, data_class: object, project_id: object, project_root: object, provider: object, content: object) -> str:
+def _checked(row: Row, data_class: object, project_id: object, project_root: object, provider: object, content: object,
+             boundary: content_class.Boundary) -> str:
     _need(not isinstance(content, dict) or dict.get(content, "content_schema") == row.content_schema,
           action_content.CONTENT_INVALID, "content_schema")  # what is no object is refused on the next line
     texts = _texts(content)
     stated, producer, project_id = _plain(data_class), _plain(provider), _plain(project_id)
     _need(stated in _STATED, "input_invalid", "data_class")
     _need(producer is not None and producer.strip() != "", "input_invalid", "provider")
-    boundary = content_class.load_boundary()  # once: the file cannot change between two checks
     _need(boundary.configured is True and boundary.file_state == "good", _REFUSED, "boundary_file")
     _need(stated in row.data_classes, _REFUSED, "data_class")
     # Another type would count as an id that is only not registered; a relative root is another folder per caller.
@@ -89,11 +89,11 @@ def _checked(row: Row, data_class: object, project_id: object, project_root: obj
 
 
 def check_content(row: Row, *, data_class: object, project_id: object, project_root: object, provider: object,
-                  content: object) -> str:
+                  content: object, boundary: content_class.Boundary) -> str:
     """The class to record: the strictest of the stated one and the signals, each accepted by ``row`` on its own.
-    Else ``ActionRefused``; a check that fails refuses too."""
+    Else ``ActionRefused``; a check that fails refuses too. The caller loads ``boundary``."""
     try:
-        return _checked(row, data_class, project_id, project_root, provider, content)
+        return _checked(row, data_class, project_id, project_root, provider, content, boundary)
     except ActionRefused as error:
         refusal = error
     except Exception:
