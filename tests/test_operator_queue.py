@@ -1,9 +1,13 @@
 """operator_queue: ADR-076 decisions 1, 2, 3, 5, 9 on tmp_path stores (all secret values invented)."""
 
+import fcntl
 import json
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -244,3 +248,44 @@ def test_unreadable_ledger_line_gives_status_unknown_not_a_count(tmp_path):
     s = _summary(tmp_path)
     assert s["status"] == "unknown" and s["line"] == 2 and s["open_total"] is None and s["points"] == []
     assert oq.read_inbox_summary(P, state_dir=tmp_path)["freshness"] == "current"
+
+
+def _holder(d):
+    d.mkdir(parents=True, exist_ok=True)
+    handle = open(d / oq.LOCK_FILENAME, "a+")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def _soon(seconds=0.1):
+    return time.monotonic() + seconds
+
+
+def test_a_wait_for_the_lock_ends_and_writes_nothing(tmp_path):
+    folder = tmp_path / "inbox"
+    with _holder(folder):
+        with pytest.raises(TimeoutError) as caught:
+            _open(folder, deadline=_soon())
+        assert str(folder) not in str(caught.value)
+        assert [one.name for one in folder.iterdir()] == [oq.LOCK_FILENAME]
+    assert _open(folder, deadline=_soon()) is not None
+
+
+def test_a_free_lock_is_taken_after_the_end_of_the_wait(tmp_path):
+    assert _open(tmp_path, deadline=_soon(-1)) is not None
+
+
+def test_a_holder_that_lets_go_during_the_wait(tmp_path, monkeypatch):
+    held, signal = _holder(tmp_path), threading.Event()
+    other = threading.Thread(target=lambda: (signal.wait(60), held.close()))
+    other.start()
+    pause = lambda _seconds: (signal.set(), other.join(60))  # noqa: E731
+    monkeypatch.setattr(oq, "time", SimpleNamespace(monotonic=lambda: 0.0, sleep=pause))
+    assert _open(tmp_path, deadline=1.0) is not None and signal.is_set()
+
+
+def test_without_an_end_the_lock_is_asked_for_in_the_old_way(tmp_path, monkeypatch):
+    asked, real = [], fcntl.flock
+    monkeypatch.setattr(oq.fcntl, "flock", lambda fd, how: (asked.append(how), real(fd, how))[1])
+    _open(tmp_path)
+    assert asked == [fcntl.LOCK_EX, fcntl.LOCK_UN]

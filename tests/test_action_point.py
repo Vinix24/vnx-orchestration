@@ -1,4 +1,5 @@
 """The ``action:`` point of the inbox (ADR-118 AB-7a): it opens by itself, and only the state of its proposal closes it."""
+import fcntl
 import shlex
 from itertools import product
 from types import SimpleNamespace
@@ -184,3 +185,30 @@ def test_the_texts_hold_fixed_fields_and_one_whole_command_for_each_choice(box, 
 def test_the_question_fits_the_queue(box, name, kind, shown):
     put(box, made("offer", action=name, **{"class": kind}))
     assert opens(box) and oq.read_lines(P, state_dir=box)[0]["vraag"] == f"The action {shown} waits for you (open, offered {at(1)})."
+
+
+@pytest.mark.parametrize("free_after, opened", [(None, 0), (0.6, 1)])
+def test_all_points_together_wait_at_most_wait_s(box, monkeypatch, free_after, opened):
+    put(box, made("offer") + al.encode({**OTHER, "seq": 2}))
+    held, clock, real = [open(box / oq.LOCK_FILENAME, "a+")], [0.0], oq.open_point
+    fcntl.flock(held[0], fcntl.LOCK_EX)
+
+    def sleep(seconds):
+        clock[0] += seconds
+        if free_after is not None and clock[0] >= free_after and not held[0].closed:
+            held[0].close()
+
+    def then_taken_again(*args, **named):  # after the first point somebody else holds the lock again
+        line = real(*args, **named)
+        held.append(open(box / oq.LOCK_FILENAME, "a+"))
+        fcntl.flock(held[-1], fcntl.LOCK_EX)
+        return line
+
+    stand_in = SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+    monkeypatch.setattr(ap, "time", stand_in)
+    monkeypatch.setattr(oq, "time", stand_in)
+    monkeypatch.setattr(oq, "open_point", then_taken_again)
+    with pytest.raises(TimeoutError):
+        ap.open_missing(P, state_dir=box, now=now(5), wait_s=1.0)
+    [one.close() for one in held]
+    assert 1.0 <= clock[0] < 1.05 and len(oq.read_lines(P, state_dir=box)) == opened
