@@ -60,6 +60,9 @@ paid_lane_budget_exceeded — a paid lane (deepseek/glm harness) was refused by 
                     OI-2783.
 content_class_provider — content refused for an outside provider before any call (AO-P, AO-1a).
 cancelled        — the lane stopped the builder on a cancel request (ADR-112).
+login_ended      — the claude login ended: the builder stopped on it, or the door
+                    started none (OI-3664). Says nothing about the work. Only for
+                    provider ``claude``.
 unknown          — everything else; should be rare after OI-866
 
 Vocabulary note (P3, dispatch 20260821-q3-failure-class-split): this module's
@@ -95,7 +98,7 @@ a bounded snippet of the completion itself instead of just its length.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional
 
 
 FAILURE_CLASSES = frozenset({
@@ -113,9 +116,70 @@ FAILURE_CLASSES = frozenset({
     "paid_lane_budget_exceeded",
     "content_class_provider",
     "cancelled",
+    "login_ended",
     "unknown",
 })
 CANCELLED_PREFIX = "cancelled_by_request:"  # how the lane's own error of a cancelled run starts
+
+LOGIN_ENDED = "login_ended"
+LOGIN_ENDED_PREFIX = f"{LOGIN_ENDED}:"  # how the door's refusal and the receipt's reason start
+
+# The messages of the claude CLI 2.1.357 for a login that is over, each with its own request
+# to log in. Only at the END of a text: a builder that quotes one and goes on is not stopped
+# on it. ``Not logged in`` is left out: it can also be an environment without USER, PATH or
+# keychain.
+_LOGIN_ENDED_AT_END_RE = re.compile(
+    r"(?:"
+    r"this login reached its time limit and cannot be renewed\. Run `claude auth login` to sign in "
+    r"again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+    r"|(?:this login reached its time limit|Login reached its time limit|Login expired|OAuth token revoked)"
+    r"(?:\s*\u00b7\s*(?:Please run /login|Sign in again to continue"
+    r"|Run /login to sign in again(?:, or re-authenticate your Anthropic profile)?)"
+    r"|\. Log in again"
+    r"|\. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from `claude setup-token`, or unset it and run "
+    r"`claude auth login`)"
+    r")\.?\Z"
+)
+# What the lane appends behind the builder's own text after a publication.
+_LANE_NOTES_RE = re.compile(r"(?:\n\[lane-publication\][^\n]*)+\Z")
+
+
+def _is_login_ended_failure(provider: str, error: Optional[str], completion: str) -> bool:
+    """True for a claude failure that is the end of its login, never on a word like "auth"."""
+    if provider != "claude":  # the harness lanes run the same CLI on a key of their own
+        return False
+    if error and error.startswith(LOGIN_ENDED_PREFIX):
+        return True
+    texts = (_LANE_NOTES_RE.sub("", completion).rstrip(), (error or "").rstrip())
+    return any(_LOGIN_ENDED_AT_END_RE.search(text) for text in texts)
+
+
+def is_login_ended(record: Mapping[str, Any]) -> bool:
+    """True when a ledger line says it ended on the claude login (receipt or end line)."""
+    return record.get("failure_class") == LOGIN_ENDED or record.get("reason") == LOGIN_ENDED
+
+
+def is_login_refusal(record: Mapping[str, Any]) -> bool:
+    """True for the door's refused start on an ended login: no builder ran."""
+    return is_login_ended(record) and record.get("delivery_state") == "delivery_refused"
+
+
+def stopped_on_login(records: Iterable[Mapping[str, Any]]) -> bool:
+    """True when the lines of ONE dispatch say nothing about its work.
+
+    A builder that ran and stopped on its login, or a refused start with no run behind it.
+    A refused start followed by a run under the same id is that run's story.
+    """
+    refused = ran = False
+    for record in records:
+        if is_login_refusal(record):
+            refused = True
+        elif is_login_ended(record):
+            return True
+        elif record.get("status") or record.get("end_state"):
+            ran = True
+    return refused and not ran
+
 
 # A provider_switch refusal: ``SwitchDecision.detail()`` of a refused call starts with this
 # token (``provider_switch.REASON_SWITCHED_OFF``), and every refusal the fabric records passes
@@ -430,6 +494,13 @@ def classify_failure(
     # rotation" in the decision detail can never turn it into auth_rejected.
     if error and (error.startswith(CANCELLED_PREFIX) or PROVIDER_SWITCHED_OFF in signal_text):
         return {"failure_class": "cancelled" if error.startswith(CANCELLED_PREFIX) else "provider_switched_off", "failure_reason": error}
+
+    # ── the claude login ended (before every other keyword) ──────────────
+    # The builder's text never goes into the reason; ``envelope_govern`` adds which login.
+    if _is_login_ended_failure(provider, error, completion):
+        reason = (error if error and error.startswith(LOGIN_ENDED_PREFIX)
+                  else f"{LOGIN_ENDED_PREFIX} the claude login ended while the builder ran")
+        return {"failure_class": LOGIN_ENDED, "failure_reason": reason}
 
     # ── credit / balance exhaustion ────────────────────────────────────────
     # Checked before model_keywords so glm-harness's outer "500" wrapper never

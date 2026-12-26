@@ -47,6 +47,7 @@ REASON_DOOR_ERROR = "door_error"
 #: A ``_govern`` that raised: no report, no receipt — never the worker's outcome.
 REASON_GOVERN_ERROR = "govern_error"
 REASON_CANCELLED = "cancelled"  # ADR-112 decision 6: the lane stopped on a cancel request
+REASON_LOGIN_ENDED = "login_ended"  # OI-3664: the claude login ended while the builder ran
 
 #: ``no_push:<reason>`` (ADR-045 §8): an end line without a ``head_sha`` names
 #: why there is none. Absence of both is not "no push" (receipt_schema refuses it).
@@ -195,11 +196,16 @@ def finalize_lane_exit(
     never ``result.status`` itself, so an unproven worker success is never booked
     ``completed`` (ADR-045 §2/§5). *result* supplies the session id and timer.
     """
+    login_ended = getattr(result, "login_ended_reason", None)
+    if login_ended and status == "failure" and reason is None:
+        reason = REASON_LOGIN_ENDED
     return finalize_exit(
         handover, state_dir=state_dir, status=status,
         timed_out=bool(getattr(result, "timed_out", False)), reason=reason,
         wt_path=wt_path, spawned_at=spawned_at,
         session_id=getattr(result, "session_id", None),
-        # ADR-112: only a cancel puts its text on the end line, with who asked for it and why
-        failure_reason=result.error if getattr(result, "cancelled", None) else None,
+        # ADR-112: a cancel puts its text on the end line, with who asked for it and why;
+        # an ended login puts the governed receipt's reason there. Nothing else does.
+        failure_reason=(result.error if getattr(result, "cancelled", None)
+                        else login_ended if reason == REASON_LOGIN_ENDED else None),
     )

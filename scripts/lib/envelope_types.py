@@ -135,3 +135,6 @@ class _AdapterResult:
     # success whose report failed the body contract reads "contract_invalid".
     governed_status: Optional[str] = None
     cancelled: Optional[dict] = None  # ADR-112: the cancel request the lane stopped the builder on
+    # OI-3664: the receipt's failure_reason when GOVERN classed the run ``login_ended``; the
+    # lane exit puts the same words on the end line.
+    login_ended_reason: Optional[str] = None

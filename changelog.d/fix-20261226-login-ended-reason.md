@@ -1,0 +1,1 @@
+- A builder that stops on an ended Claude login gets the reason `login_ended` on its receipt and end line, the refused start is booked, and neither counts in the figures (OI-3664, part 3).

@@ -27,6 +27,7 @@ try:
 except Exception as exc:
     raise SystemExit(f"Failed to load vnx_paths: {exc}")
 from project_root import resolve_project_id
+from failure_classification import stopped_on_login
 from receipt_outcome import lane_result, summarize as summarize_outcomes
 from vnx_paths import project_id_from_state_dir
 
@@ -142,11 +143,25 @@ def _collect_receipt_outcomes(metrics: dict, since: str) -> None:
             project_id=project_id or _UNSCOPED_PROJECT,
             cutoff=datetime.fromisoformat(since).replace(tzinfo=_UTC),
         )
-        outcomes = metrics["dispatch_outcomes"]
-        outcomes["total"] = len(summary["outcomes"])
-        for outcome in summary["outcomes"]:
-            outcomes[lane_result(outcome)] += 1
-        outcomes["verdict_counts"] = summary["verdict_counts"]
+        _count_outcomes(metrics["dispatch_outcomes"], summary, receipts, project_id)
+
+
+def _count_outcomes(outcomes: dict, summary: dict, receipts: list, project_id: str) -> None:
+    """Count the outcomes; one that only stopped on its claude login is its own count."""
+    lines: dict = {}
+    for rec in receipts:
+        if not project_id or rec.get("project_id") in (None, "", project_id):
+            lines.setdefault(str(rec.get("dispatch_id") or ""), []).append(rec)
+    verdicts = dict(summary["verdict_counts"])
+    for outcome in summary["outcomes"]:
+        result = lane_result(outcome)
+        if result != "success" and stopped_on_login(lines.get(outcome["dispatch_id"], ())):
+            outcomes["login_ended"] += 1
+            verdicts[outcome["decision"]] -= 1
+            continue
+        outcomes["total"] += 1
+        outcomes[result] += 1
+    outcomes["verdict_counts"] = verdicts
 
 
 def _collect_pending_suggestions(metrics: dict) -> None:
@@ -170,7 +185,7 @@ def collect_metrics(days: int = 7) -> dict:
         "antipatterns_active": 0,
         "top_antipatterns": [],
         "avg_success_confidence": None,
-        "dispatch_outcomes": {"total": 0, "success": 0, "failure": 0, "unknown": 0},
+        "dispatch_outcomes": {"total": 0, "success": 0, "failure": 0, "unknown": 0, "login_ended": 0},
         "pending_suggestions": 0,
         "accepted_suggestions": 0,
     }
@@ -200,6 +215,8 @@ def _template_narrative(metrics: dict, days: int) -> str:
         f"{total} dispatches ({rate} success)",
         f"{metrics['pending_suggestions']} suggestions pending",
     ]
+    if outcomes.get("login_ended"):
+        parts.append(f"{outcomes['login_ended']} stopped on an ended claude login")
     if metrics["antipatterns_active"]:
         parts.append(f"{metrics['antipatterns_active']} antipatterns active")
 

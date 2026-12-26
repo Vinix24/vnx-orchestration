@@ -238,7 +238,7 @@ def test_the_door_refuses_an_ended_login_and_starts_after_the_renewal(cli, pendi
         assert "claude-login-ended" in capsys.readouterr().err
         execute.assert_not_called()
         assert pending.spec.exists()
-        assert not (pending.state / "t0_receipts.ndjson").exists()
+        assert (pending.state / "t0_receipts.ndjson").exists() is not dry_run  # a refused fire is booked
         register = pending.state / "dispatch_register.ndjson"
         assert not register.exists() or "provider_lane_exhausted" not in register.read_text(encoding="utf-8")
 

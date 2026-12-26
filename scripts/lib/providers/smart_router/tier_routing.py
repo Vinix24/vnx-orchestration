@@ -131,6 +131,8 @@ _ESCALATION_ORDER = load_escalation_order()
 #   paid_lane_budget_exceeded -> no climb (the daily cap of the paid lane is spent;
 #                       another model on that lane is refused the same way — the
 #                       next step is another lane or a refire after 00:00Z). OI-2783
+#   login_ended      -> no climb AND notify the operator (every tier runs on the
+#                       same claude login, and only the operator can renew it)
 #   unknown          -> no climb, report the unknown class loudly (the
 #                       vangnetklasse — kept as the catch-all; do not remove)
 _ESCALATION_TABLE = {
@@ -149,6 +151,7 @@ _ESCALATION_TABLE = {
     "paid_lane_budget_exceeded": "no_climb",
     "content_class_provider": "no_climb",
     "cancelled": "no_climb",  # ADR-112: only an explicit refire starts it again
+    "login_ended": "no_climb",  # OI-3664: every tier runs on the same claude login
     "unknown": "no_climb",
 }
 
@@ -157,7 +160,7 @@ _ESCALATION_TABLE = {
 # api_blocked is the signal for the T0 to lower the builder ceiling; a spent
 # paid-lane budget is an operator fact.
 _NOTIFY_OPERATOR_CLASSES = frozenset(
-    {"credit_exhausted", "api_blocked", "paid_lane_budget_exceeded"}
+    {"credit_exhausted", "api_blocked", "paid_lane_budget_exceeded", "login_ended"}
 )
 
 
