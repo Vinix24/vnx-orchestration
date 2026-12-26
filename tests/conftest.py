@@ -142,6 +142,20 @@ def _install_git_maintenance_guard() -> None:
 
 
 _install_git_maintenance_guard()
+
+
+# A test that replaces ``os.write`` replaces it for the whole process, and the resource tracker
+# of multiprocessing writes to its helper whenever a semaphore of an earlier test is cleaned up.
+# The tracker gets its own copy of the names of ``os``, made before any test runs.
+# A Python whose tracker has no ``os`` is left alone here; test_resource_tracker_isolation.py fails.
+def _isolate_resource_tracker_os() -> None:
+    from multiprocessing import resource_tracker
+
+    if getattr(resource_tracker, "os", None) is os:
+        resource_tracker.os = types.SimpleNamespace(**vars(os))
+
+
+_isolate_resource_tracker_os()
 # A new entry in the root of the checkout fails the test that made it (FQ-3). Imported
 # here, before every fixture below, so its first listing comes before what they write.
 from checkout_guard import (  # noqa: E402,F401
