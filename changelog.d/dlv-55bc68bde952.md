@@ -1,0 +1,1 @@
+- `vnx action claim` claims an approved proposal at most once and answers with the claim number and the lease; `offer` and `claim` read the switch again under the lock (ADR-118, AB-6a).

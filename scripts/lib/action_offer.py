@@ -78,11 +78,17 @@ def _chain(picture: al.Fold, ref: Optional[str], own: str, lost: bool) -> str:
     return (old.offered["chain_id"] if old else None) or own  # null when the ledger lost it
 
 
+def _settings(project_id: str, state_dir: Path) -> action_settings.Settings:
+    settings = action_settings.read(project_id, state_dir)
+    _need(settings.mode != "off", "box_off")
+    return settings
+
+
 def offer(data: object, *, project_id: str, project_root: Path, state_dir: Path, role: Optional[str],
           now: datetime) -> Offered:
     """``data`` is the decoded offer of decision 12. The answer, or ``ActionRefused`` and no line for this offer."""
-    settings, repeated = action_settings.read(project_id, state_dir), False
-    _need(settings.mode != "off", "box_off")
+    repeated = False
+    _settings(project_id, state_dir)  # before the other codes; what counts is read under the lock
     _form(data, _OFFER)
     _form(data["producer"], _PRODUCER, "producer")
     _need(al.OFFERED_PRODUCER["role"](role), "input_invalid", "role")
@@ -93,6 +99,7 @@ def offer(data: object, *, project_id: str, project_root: Path, state_dir: Path,
 
     def build(picture: al.Fold) -> List[Mapping[str, Any]]:
         nonlocal repeated
+        settings = _settings(project_id, state_dir)  # the operator can turn the switch while this call waits
         judged, known = _judged(data, register, project_id, project_root), picture.proposals.get(own)
         if known is not None:
             _need(all(known.offered[name] == judged[name] for name in _SAME), "idempotency_conflict")

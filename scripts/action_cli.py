@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx action classes|offer|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
+"""vnx action classes|offer|claim|list|repair (ADR-118 decision 12): the approval box for a program, contract ``vnx-action/1``.
 
 Every answer is one JSON object on stdout, a refusal and an error too. A new command: a function and a row below."""
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, NoReturn, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
+import action_claim
 import action_classes
 import action_content
 import action_list
@@ -69,6 +70,15 @@ def _offer(args: argparse.Namespace) -> Mapping[str, Any]:
                                                  state_dir=state_dir, role=_role(), now=datetime.now(timezone.utc)))
 
 
+def _claim(args: argparse.Namespace) -> Mapping[str, Any]:
+    """Always the real ledger: no argument leads to that of the probe, where the switch does not count."""
+    root, state_dir, data = _project_root(args.project), state_dir_for(args.project), _stdin()
+    action_offer._form(data, {"content": lambda value: True})  # what stands in it has its own codes
+    return dataclasses.asdict(action_claim.claim(
+        state_dir / "action_proposals.ndjson", args.project, args.proposal_id, content=data["content"],
+        observed_account=args.observed_account, project_root=root, now=datetime.now(timezone.utc)))
+
+
 def _repair(args: argparse.Namespace) -> Mapping[str, Any]:
     """The gate comes before the first read, and only the ids that the operator saw become ``unknown``."""
     _project_root(args.project)
@@ -97,9 +107,12 @@ def _classes(args: argparse.Namespace) -> Mapping[str, Any]:
             "register_version": found.version, "register_sha256": found.sha256}
 
 
-# name: what gives the answer, the help line, the required flags, and groups of switches that exclude each other
+# name: what gives the answer, the help line, the required words and flags, and groups of flags that exclude each other
+_VALUED = ("--project", "--observed-account")  # the other flags in a group are switches
 _COMMANDS = {"classes": (_classes, "which actions exist, with the class and gate of each", ()),
              "offer": (_offer, "offer the action on stdin; the same offer again changes nothing", ("--project",)),
+             "claim": (_claim, "claim an approved proposal once, with its content on stdin; act only on exit 0",
+                       ("proposal_id", "--project"), ("--observed-account",)),
              "list": (_list, "what stands in the box now", (), ("--project", "--all"), ("--closed",)),
              "repair": (_repair, "repair a damaged ledger; only the operator, at a terminal", ("--project",),
                         ("--restored", "--clock"), ("--probe",))}
@@ -112,11 +125,11 @@ def _parser() -> _Parser:
         command = commands.add_parser(name, help=text, allow_abbrev=False)
         command.set_defaults(run=run)
         for flag in flags:
-            command.add_argument(flag, required=True)
+            command.add_argument(flag, **({"required": True} if flag.startswith("--") else {}))  # a word always is
         for together in switches:
             group = command.add_mutually_exclusive_group(required="--project" in together)  # then one of them is needed
             for flag in together:
-                group.add_argument(flag, action="store" if flag == "--project" else "store_true")
+                group.add_argument(flag, action="store" if flag in _VALUED else "store_true")
         command.add_argument("--json", action="store_true", help="accepted; the answer is always JSON")
     return parser
 

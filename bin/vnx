@@ -467,6 +467,7 @@ Process commands (visibility and control):
                      Messages between agent roles; off until VNX_MSG_ENABLED (docs/core/AGENT_MESSAGES.md)
   action classes  Show the register of action classes and actions, as JSON
   action offer --project <id>  Offer the action on stdin to the approval box; the answer is JSON (ADR-118)
+  action claim <proposal_id> --project <id> [--observed-account <ref>]  Claim an approved proposal once, content on stdin; act only on exit 0
   action list --project <id>|--all [--closed]  Show what stands in the approval box now, as JSON
   action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   grant propose|list|accept|revoke [--json]  Standing grants: ask, read, record the answer, take back (ADR-116)
