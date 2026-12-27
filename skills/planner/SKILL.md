@@ -46,10 +46,10 @@ answer picks the minimum mechanism. Class ids come from `skills/proportionality/
 |---|---|---|
 | T1 | Can two runs or requests overlap here? May the claim be atomic in the database (migration allowed: yes or no)? | Database claim, or another idempotency key |
 | T2 | When one step of the state change fails, which state must access end in: open or closed? | The order of the transitions and the failure state |
-| T3 | May a message arrive twice, or must it arrive exactly once? | Retry alone, or retry plus deduplication |
+| T3 | May a message arrive twice or exactly once, and when the retries stop, who sees the item and restarts it? | Retry alone, or retry plus deduplication |
 | T4 | Which of the named destinations may receive personal data? Is redaction enforced at the destination, or is the data never sent? | Allowed destinations and the place of enforcement |
 | T5 | Are there concurrent writers? Is an atomic write enough, or is a migration allowed? | Atomic file write, database constraint or serial writer |
-| T6 | When the job failed, does a reader see an error state or a retry state, distinct from empty? | The status values and what the reader shows |
+| T6 | Does a failed job show an error or a retry state, distinct from empty, and who hears it when the job does not run at all? | The status values and what the reader shows |
 | T7 | What proves the user received the result: an automated end-to-end check or an operator check? | The acceptance evidence |
 | T8 | Which of the named output paths copy content out? Is the secret check on each path or at one shared exit? | The covered paths and the place of the check |
 | Security, permission or sandbox path | Who is the attacker, and which layer stops it: a text check, the OS sandbox, a database constraint or review? | The enforcing layer |
@@ -59,6 +59,7 @@ four review rounds to new bypasses and went back to plan, while the OS sandbox w
 
 Rules:
 
+- The planner proposes a default answer per class and asks only when the default does not fit; a class with a default that fits gets its line in the plan, not a question.
 - Every question is closed (yes or no, or one of named options) and carries the planner's advice.
   Fill in the concrete options for the deliverable, such as the destinations for T4.
 - Only touched classes get a question. When none is touched, the plan says

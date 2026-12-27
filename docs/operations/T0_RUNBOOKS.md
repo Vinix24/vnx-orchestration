@@ -362,3 +362,5 @@ If a codex regate finds new blocking findings after the round-1 fix:
 3. Watch for recurring categories: when several PRs hit the same theme, dispatch one thematic refactor PR (CFX pattern).
 
 The 2026-04-28 → 04-30 chain showed codex iteration does not converge for many PR types. The fix was severity tightening (#324) plus accepting a round-2 OI defer.
+
+Repair a mistake as a class. When a review or an incident finds a fault, search the same pattern in the rest of the change and of the module before the round goes out, name the places in the assignment, and ask for one test that fails for each of them.
