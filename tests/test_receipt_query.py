@@ -38,6 +38,7 @@ sys.path.insert(0, str(SCRIPTS_LIB))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 import receipt_query as rq  # noqa: E402
+from ghost_receipt_filter import gate_events_file, should_route_to_gate_stream  # noqa: E402
 
 
 def _write_ledger(state_dir: Path, *receipts: Dict[str, Any], trailing_newline: bool = True) -> None:
@@ -838,3 +839,80 @@ def test_digest_carries_the_overrides_section_in_text_and_json(tmp_path, capsys)
     assert json.loads(capsys.readouterr().out)["overrides"]["lines"][0]["target"] == "PR #7"
     assert rq.main(argv) == 0
     assert "ci PR #7: OVERRIDE: flaky" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# by-pr / since over both files: the ledger and the gate stream
+# ---------------------------------------------------------------------------
+
+def _query(tmp_path, capsys, *argv: str):
+    rc = rq.main([*argv, "--project-id", "vnx-dev", "--state-dir", str(tmp_path)])
+    return rc, capsys.readouterr()
+
+
+def _write_gate(tmp_path: Path, *receipts: Dict[str, Any]) -> None:
+    gate_events_file(tmp_path).write_text(
+        "".join(json.dumps(r) + "\n" for r in receipts), encoding="utf-8")
+
+
+_COMMANDS = [("by-pr", "42"), ("since", "2026-07-10T00:00:00Z")]
+_WHEN = "2026-07-11T00:00:00Z"
+
+
+@pytest.mark.parametrize("argv", _COMMANDS)
+def test_verdict_without_dispatch_id_is_found_with_its_file(tmp_path, capsys, argv):
+    verdict = {"event_type": "review_gate_result", "gate": "codex_gate", "pr_id": "42", "timestamp": _WHEN}
+    assert should_route_to_gate_stream(verdict)
+    _write_ledger(tmp_path)
+    _write_gate(tmp_path, verdict)
+    rc, out = _query(tmp_path, capsys, *argv)
+    assert rc == 0 and out.out.splitlines()[1].endswith("[gate_events]")
+    body = json.loads(_query(tmp_path, capsys, *argv, "--json")[1].out)
+    assert body["receipts"] == [verdict]
+    assert [(s["name"], s["state"], s["count"]) for s in body["sources"]] == [
+        (rq.LEDGER_NAME, "read", 0), (gate_events_file(tmp_path).name, "read", 1)]
+
+
+def test_by_pr_uses_pr_number_only_without_pr_id_and_stays_in_the_project(tmp_path, capsys):
+    _write_gate(tmp_path, _r("a", pr_number=42), _r("b", pr_id="7", pr_number=42),
+                _r("c", pr_id="42", project_id="other-project"))
+    rc, out = _query(tmp_path, capsys, "by-pr", "42", "--json")
+    assert rc == 0
+    assert [r["dispatch_id"] for r in json.loads(out.out)["receipts"]] == ["a"]
+
+
+@pytest.mark.parametrize("argv", _COMMANDS)
+@pytest.mark.parametrize("bad", [0, 1])
+def test_unreadable_file_exits_1_and_prints_the_other(tmp_path, capsys, argv, bad):
+    paths = [tmp_path / rq.LEDGER_NAME, gate_events_file(tmp_path)]
+    line = json.dumps(_r("kept", pr_id="42", timestamp=_WHEN)) + "\n"
+    paths[bad].write_bytes(line.encode() + b"\xff\xfe\n")
+    paths[1 - bad].write_text(line, encoding="utf-8")
+    rc, out = _query(tmp_path, capsys, *argv)
+    assert rc == 1 and f"cannot read {paths[bad].name}" in out.err
+    assert "kept" in out.out and f"[{paths[1 - bad].stem}]" in out.out
+    rc, out = _query(tmp_path, capsys, *argv, "--json")
+    assert rc == 1 and json.loads(out.out)["sources"][bad]["state"] == "unreadable"
+
+
+@pytest.mark.parametrize("broken", ["{not json", "[1]"])
+def test_broken_lines_are_counted_and_named_per_file(tmp_path, capsys, broken):
+    paths = [tmp_path / rq.LEDGER_NAME, gate_events_file(tmp_path)]
+    for path in paths:
+        path.write_text(broken + "\n", encoding="utf-8")
+    text = _query(tmp_path, capsys, "by-pr", "42")[1].out
+    assert all(f"{p.name}: 1 broken line(s)" in text for p in paths)
+    body = json.loads(_query(tmp_path, capsys, "by-pr", "42", "--json")[1].out)
+    assert [s["broken_lines"] for s in body["sources"]] == [1, 1]
+
+
+def test_missing_files_are_named(tmp_path, capsys):
+    _write_ledger(tmp_path, _r("d1", pr_id="42"))
+    text = _query(tmp_path, capsys, "by-pr", "42")[1].out
+    assert text == ("1 receipt(s) for pr 42 (project vnx-dev):\n"
+                    "  T2 d1 [success] schema_version=1 pr=42 [t0_receipts]\n")
+    (tmp_path / rq.LEDGER_NAME).unlink()
+    rc, out = _query(tmp_path, capsys, "by-pr", "42")
+    assert rc == 0 and f"{rq.LEDGER_NAME}: missing" in out.out
+    body = json.loads(_query(tmp_path, capsys, "by-pr", "42", "--json")[1].out)
+    assert [s["state"] for s in body["sources"]] == ["missing", "missing"]
