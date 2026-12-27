@@ -1,0 +1,1 @@
+- A refused `deliverable promote` names the way out, and the operator promotes a whole track with `deliverable promote --track <track>` (OI-3679).

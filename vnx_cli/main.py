@@ -1106,7 +1106,9 @@ def _register_deliverable_verbs(subs: argparse.Action) -> None:
         "promote", help="human gate: promote deliverable from proposed -> ready",
     )
     _common_horizon_args(p_dpromote)
-    p_dpromote.add_argument("dispatch_id")
+    target = p_dpromote.add_mutually_exclusive_group(required=True)
+    target.add_argument("dispatch_id", nargs="?")
+    target.add_argument("--track", metavar="TRACK_ID", help="operator only: every proposed deliverable of the track")
 
     p_dclose = subs.add_parser(
         "close",

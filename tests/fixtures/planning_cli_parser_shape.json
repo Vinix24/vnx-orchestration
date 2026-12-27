@@ -960,9 +960,24 @@
                 "dest": "dispatch_id",
                 "help": null,
                 "metavar": null,
-                "nargs": null,
+                "nargs": "?",
                 "option_strings": [],
-                "required": true,
+                "required": false,
+                "type": null
+              },
+              {
+                "choices": null,
+                "class": "_StoreAction",
+                "const": null,
+                "default": null,
+                "dest": "track",
+                "help": "operator only: every proposed deliverable of the track",
+                "metavar": "TRACK_ID",
+                "nargs": null,
+                "option_strings": [
+                  "--track"
+                ],
+                "required": false,
                 "type": null
               }
             ],
