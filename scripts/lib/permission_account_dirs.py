@@ -3,13 +3,16 @@ import json
 import os
 from pathlib import Path
 
-import config_runtime
+import config_registry
 
 
 def account_dirs(home=None):
     """Load the global mapping once; return slot -> resolved folder, including an unmapped config dir."""
     home = Path(home) if home is not None else Path.home()
-    raw = config_runtime.get("VNX_ACCOUNT_DIRS", strict=True)
+    # The key has scope global, so no project store is wired: a pip install has none beside the module.
+    raw, source = config_registry.resolve_with_source("VNX_ACCOUNT_DIRS", strict_resolver=True)
+    if source in config_registry.ERROR_SOURCES:
+        raise ValueError(f"VNX_ACCOUNT_DIRS={raw!r}: {source}")
 
     def folder(value):
         if not isinstance(value, str) or not value.strip():

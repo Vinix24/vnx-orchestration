@@ -1,0 +1,1 @@
+- `vnx doctor` in a pip install no longer prints `VNXDataDirMismatchWarning`: the account folders are read without a project store.
