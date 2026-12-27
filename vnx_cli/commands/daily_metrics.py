@@ -54,7 +54,7 @@ def vnx_daily_metrics(args: argparse.Namespace) -> int:
         print("usage: vnx daily-metrics <verb> [args]\n"
               "  install --project-id ID    install the 04:10 job, required per project "
               "(ADR-063 amendment 2026-11-25)\n"
-              "  collect | daily | propose | approve | verdict | report  "
+              "  collect | daily | propose | approve | verdict | report | lead-time  "
               "passed to scripts/daily_metrics.py unchanged", file=sys.stderr)
         return 2
 
