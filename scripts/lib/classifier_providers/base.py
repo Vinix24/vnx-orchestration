@@ -240,6 +240,22 @@ def _for_project(provider: ClassifierProvider, project_id: Optional[str]) -> Cla
     return provider
 
 
+def prompt_refusal(provider: Any, prompt: str, *, project_id: Optional[str], paths: Any = ()) -> Optional[str]:
+    """Why the classifier ``provider`` may not get ``prompt`` (ADR-117), or None. Asked right before ``classify``."""
+    from content_class import start_refusal  # noqa: PLC0415
+
+    receiver = getattr(provider, "name", "")
+    if receiver == "haiku":  # the claude CLI, which follows ANTHROPIC_BASE_URL
+        from dispatch_envelope import _prompt_receiver  # noqa: PLC0415
+        receiver = _prompt_receiver("claude-subprocess", getattr(provider, "model", ""))
+    elif receiver == "ollama":  # only a host on this machine is a model on this machine
+        from urllib.parse import urlsplit  # noqa: PLC0415
+        from .ollama_provider import _api_host  # noqa: PLC0415
+        if urlsplit(_api_host()).hostname not in ("localhost", "127.0.0.1", "::1"):
+            receiver = "unknown-host"
+    return start_refusal(receiver, prompt, project_id=project_id, paths=paths)
+
+
 def get_provider(name: Optional[str] = None, *, project_id: Optional[str] = None) -> ClassifierProvider:
     """Return a configured provider instance for `name`.
 

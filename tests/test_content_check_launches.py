@@ -25,13 +25,22 @@ BEHIND = {  # caller: (the call that holds the check, the start it must stand be
     DISPATCH + "_dispatch_claude_benchmark": ("_enrich_instruction", "spawn_claude"),
     LIB + "plan_gate_panel.py:_run_claude_headless_seat": ("_content_checked_checkout", "run"),
     "scripts/gate_runner.py:GateRunner._run_in_review_scratch": ("require", "Popen", "_run_with_stall_detection"),
-    ANALYZER + "_run_lanes": ("_outside_refusal", "_launch_lane")}
+    ANALYZER + "_run_lanes": ("_outside_refusal", "_launch_lane"),
+    LIB + "scout_prepass.py:_invoke_scout_model": ("prompt_refusal", "classify"),
+    LIB + "vnx_tagger.py:_llm_tags_with_cost": ("prompt_refusal", "classify"),
+    LIB + "receipt_classifier.py:_classify_checked": ("prompt_refusal", "classify"),
+    LIB + "headless_dispatch_daemon.py:_deliver": ("_start_refusal", "execute", "_execute_adapter"),
+    LIB + "subprocess_dispatch_internals/delivery.py:deliver_via_subprocess": ("_content_refused_spawn", "spawn_claude")}
 LEADS_TO = {  # a call of BEHIND: the file it stands in and the check it makes
     "_isolated_worktree": (ENVELOPE, "_refuse_content"), "_worktree_with_inputs": (ENVELOPE, "_isolated_worktree"),
     "_refuse_content": (ENVELOPE, "work_refusal"), "_enrich_instruction": (DISPATCH, "_content_checked"),
     "_content_checked": (DISPATCH, "require"), "_content_checked_checkout": (LIB + "plan_gate_panel.py:", "require"),
     "require": (LIB + "review_content_check.py:", "review_refusal"), "review_refusal": (LIB + "review_content_check.py:", "work_refusal"),
-    "_outside_refusal": (ANALYZER, "work_refusal")}
+    "_outside_refusal": (ANALYZER, "work_refusal"),
+    "prompt_refusal": (LIB + "classifier_providers/base.py:", "start_refusal"),
+    "_start_refusal": (LIB + "headless_dispatch_daemon.py:", "start_refusal"),
+    "_content_refused_spawn": (LIB + "subprocess_dispatch_internals/delivery.py:", "start_refusal"),
+    "start_refusal": (LIB + "content_class.py:", "work_refusal")}
 LATER = "open, and not in the ADR's list for part 2: "
 LOCAL = "a model on this machine: "
 KNOWN = """_litellm_agentic_runner:main _litellm_runner:main claude_spawn:spawn_claude codex_adapter:stream_events
@@ -48,10 +57,8 @@ LISTED = {
     LIB + "provider_dispatch.py:_dispatch_local_gemma": LOCAL + "gemma",
     LIB + "claude_gate_lane.py:run_claude_seat": "it scrubs every ANTHROPIC_* variable, so nothing can redirect it: proved below",
     "scripts/conversation_analyzer/deep_analyzer.py:DeepAnalyzer._ollama_lane": LOCAL + "the nightly analysis on ollama",
-    LIB + "subprocess_dispatch_internals/delivery.py:deliver_via_subprocess": LATER + "the legacy T1-T3 route, a redirected Claude",
-    LIB + "headless_dispatch_daemon.py:_deliver": LATER + "the headless daemon starts an adapter outside the door",
     LIB + "headless_dispatch_daemon.py:_find_capable_terminal": "asks an adapter what it can do and starts nothing",
-    **{LIB + f"adapters/{key}Adapter.execute": LATER + "an adapter that the headless daemon starts"
+    **{LIB + f"adapters/{key}Adapter.execute": "an adapter that only the headless daemon starts, after its own check"
        for key in ("codex_adapter.py:Codex", "gemini_adapter.py:Gemini", "litellm_adapter.py:LiteLLM")},
     **{LIB + f"adapters/ollama_adapter.py:OllamaAdapter.{name}": LOCAL + "ollama" for name in ("execute", "stream_events")},
     LIB + "adapters/litellm_adapter.py:<module>": "the path of the runner; its execute goes through spawn_litellm",
@@ -59,8 +66,6 @@ LISTED = {
     LIB + "llm_decision_router.py:_decide_ollama": LOCAL + "ollama",
     **{f"scripts/dream/consolidator.py:_dispatch_{name}_consolidation.run_batch": LATER + "the dream cycle filters its input itself"
        for name in ("deepseek", "kimi")},
-    **{LIB + key: LATER + "a prompt to the classifier provider, before or beside a dispatch" for key in (
-        "receipt_classifier.py:_run_classification", "scout_prepass.py:_invoke_scout_model", "vnx_tagger.py:_llm_tags_with_cost")},
     "scripts/review_calibration_run.py:_call_harness": LATER + "locked calibration cases to DeepSeek",
     "scripts/benchmark/field-tests/runners/scorer.py:_llm_judge_code_quality": LATER + "benchmark output to the kimi judge",
     "scripts/probes/harness_sandbox_probe.py:run_recorded.launch": "the sandbox probe sends its own fixed prompt",
