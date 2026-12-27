@@ -1569,7 +1569,8 @@ NOISE = [
 ]
 
 
-def _job(rig, records, *, extra_env: Dict[str, str] = None, timeout: str = "0", extra_args=()):
+def _job(rig, records, *, extra_env: Dict[str, str] = None, timeout: str = "0", extra_args=(),
+         run=subprocess.run):
     config = rig["tmp"] / "config"
     project_dir = config / "projects" / "-some-project"
     project_dir.mkdir(parents=True, exist_ok=True)
@@ -1578,7 +1579,7 @@ def _job(rig, records, *, extra_env: Dict[str, str] = None, timeout: str = "0", 
             "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     run_dir = rig["tmp"] / "run" / JOB_RUN_ID
     run_dir.mkdir(parents=True)
-    proc = subprocess.run(
+    proc = run(
         [sys.executable, str(DELIVERY), "--run-dir", str(run_dir), "--session-uuid", JOB_UUID,
          "--config-dir", str(config), "--expected", f"/kickoff rotatie {JOB_RUN_ID}",
          "--old-window", OLD_WIN, "--new-window", NEW_WIN, "--tmux", str(rig["tmp"] / "bin" / "tmux"),
@@ -1998,18 +1999,64 @@ def test_a_refused_kill_window_is_said_unless_the_old_window_is_gone(rig, after,
     assert [c[c.index("-t") + 1] for c in _notes(rig)] == ([NEW_WIN] if said else [])
 
 
-def test_a_hung_kill_window_is_said_and_does_not_raise(monkeypatch, capsys):
+def _job_module():
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
     import t0_rotation_delivery_job as job
+    return job
 
-    def hung(tmux, *argv):
-        raise subprocess.TimeoutExpired(argv, 30)
 
-    told: List[list] = []
-    monkeypatch.setattr(job, "_tmux", hung)
-    monkeypatch.setattr(job, "_say", lambda tmux, windows, message: told.append(windows))
-    job._close_old_window(argparse.Namespace(tmux="tmux", new_window=NEW_WIN, old_window=OLD_WIN))
-    assert told == [[NEW_WIN]] and "still open" in capsys.readouterr().err
+def _hung_job(rig, monkeypatch, hangs_from: str):
+    """run_job in this process: from the first ``hangs_from`` call on, every tmux call times out."""
+    job = _job_module()
+    real_tmux, asked = job._tmux, []
+
+    def tmux_call(tmux, *argv):
+        asked.append(argv[0])
+        if hangs_from in asked:
+            raise subprocess.TimeoutExpired(argv, 30)
+        return real_tmux(tmux, *argv)
+
+    def in_process(argv, *, env, **_):
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        return subprocess.CompletedProcess(argv, job.main(argv[2:]))
+
+    monkeypatch.setattr(job, "_tmux", tmux_call)
+    mark, recorder = rig["tmp"] / "followup-ran", rig["tmp"] / "followup-recorder.sh"
+    recorder.write_text(f"touch {shlex.quote(str(mark))}\n", encoding="utf-8")
+    goal = rig["tmp"] / "goal.txt"
+    goal.write_text(GOAL_LINE, encoding="utf-8")
+    proc, delivery, _ = _job(rig, [KICKOFF_RECORD], run=in_process,
+                             extra_args=("--goal-file", str(goal), "--followup-script", str(recorder)))
+    return proc.returncode, delivery, mark.exists(), asked
+
+
+@pytest.mark.parametrize("hangs_from, close", [("kill-window", "closing"),
+                                               ("list-windows", "skipped_tmux_timeout")])
+def test_a_hung_tmux_still_hands_over_the_goal(rig, monkeypatch, capsys, hangs_from, close):
+    code, delivery, followed, asked = _hung_job(rig, monkeypatch, hangs_from)
+    assert code == 0 and followed
+    [receipt] = _only(_receipts(rig), "t0_context_rotation_delivery")
+    assert delivery["old_window_close"] == receipt["old_window_close"] == close
+    assert ("kill-window" in asked) is (hangs_from == "kill-window")
+    err = capsys.readouterr().err
+    assert f"the old window {OLD_WIN} is still open and its goal still runs" in err
+    assert f"window {NEW_WIN} did not get the message" in err
+
+
+def test_a_hung_window_does_not_cost_the_next_one_its_message(monkeypatch, capsys):
+    job = _job_module()
+    told: List[str] = []
+
+    def first_hangs(tmux, *argv):
+        if argv[2] == NEW_WIN:
+            raise subprocess.TimeoutExpired(argv, 30)
+        told.append(argv[2])
+
+    monkeypatch.setattr(job, "_tmux", first_hangs)
+    job._say("tmux", [NEW_WIN, OLD_WIN], "a message")
+    assert told == [OLD_WIN]
+    assert f"window {NEW_WIN} did not get the message" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("content, env", [("another message", {}),

@@ -660,7 +660,7 @@ All `state_mutation`, `source: t0_context_rotation`:
 | `t0_context_rotation_pending` | a T0 session first crosses force, and again when it crosses hard |
 | `t0_context_rotation_wrap_skipped` | a `--skip-wrap-reason` run, before any window opens: `reason`, `transcript`, `handoff`, `run_dir` (also `file`), `old_window`, `pane`, `session_id` |
 | `t0_context_rotation_started` | the successor window is up and was started with the kickoff as start argument |
-| `t0_context_rotation_delivery` | the delivery check ended: `outcome` = `confirmed`, `mismatch` or `timeout`, `old_window_close`. Booked before `delivery.json` and before any window is closed |
+| `t0_context_rotation_delivery` | the delivery check ended: `outcome` = `confirmed`, `mismatch` or `timeout`; `old_window_close` = `closing` (a close is about to be tried), `left_open` (outcome not `confirmed`), `skipped_new_window_gone` or `skipped_tmux_timeout` (tmux did not answer; the old window stays open). Booked before `delivery.json` and before any window is closed |
 | `t0_context_rotation_kickoff_done` | `t0_rotation_state.py kickoff-done`, booked before `kickoff_done.json` (a refused append exits 1 and writes no marker): the successor finished its kickoff (`--catch-up-done` first checks the handoff carries a wrap newer than the skip receipt, exit 3 if not) |
 | `t0_context_rotation_goal_followup` | the `/goal` follow-up ended: `outcome` = `confirmed` (a `/goal` entry in the successor's transcript), `unconfirmed` or `turn_timeout`; `fallback` = `none`, `typed` (the LET OP line went in on an idle turn) or `not_typed`; `screen_goal_active` = `1` when the pane showed `/goal active`, a second opinion only |
 

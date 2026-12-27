@@ -50,7 +50,17 @@ def window_exists(tmux: str, window: str) -> bool:
 
 def _say(tmux: str, windows: List[str], message: str) -> None:
     for window in windows:
-        _tmux(tmux, "display-message", "-t", window, message)
+        try:
+            _tmux(tmux, "display-message", "-t", window, message)
+        except subprocess.TimeoutExpired:
+            sys.stderr.write(f"t0_rotation_delivery_job: tmux hung; window {window} did not "
+                             "get the message\n")
+
+
+def _say_still_open(args: argparse.Namespace, cause: str) -> None:
+    message = f"the old window {args.old_window} is still open and its goal still runs"
+    sys.stderr.write(f"t0_rotation_delivery_job: {cause}; {message}\n")
+    _say(args.tmux, [args.new_window], f"VNX t0-rotate: {message}; close it yourself")
 
 
 def _book_receipt(run_dir: Path, payload: Dict[str, Any]) -> Optional[str]:
@@ -79,7 +89,10 @@ def _book_receipt(run_dir: Path, payload: Dict[str, Any]) -> Optional[str]:
 def _close_decision(outcome: str, tmux: str, new_window: str) -> str:
     if outcome != "confirmed":
         return "left_open"
-    return "closing" if window_exists(tmux, new_window) else "skipped_new_window_gone"
+    try:
+        return "closing" if window_exists(tmux, new_window) else "skipped_new_window_gone"
+    except subprocess.TimeoutExpired:
+        return "skipped_tmux_timeout"
 
 
 def _goal_followup(args: argparse.Namespace, transcript: Path) -> int:
@@ -107,9 +120,7 @@ def _close_old_window(args: argparse.Namespace) -> None:
             return
     except subprocess.TimeoutExpired:
         pass
-    message = f"the old window {args.old_window} is still open and its goal still runs"
-    sys.stderr.write(f"t0_rotation_delivery_job: kill-window failed; {message}\n")
-    _say(args.tmux, [args.new_window], f"VNX t0-rotate: {message}; close it yourself")
+    _say_still_open(args, "kill-window failed")
 
 
 def run_job(args: argparse.Namespace) -> int:
@@ -139,6 +150,8 @@ def run_job(args: argparse.Namespace) -> int:
         return 1
     if close == "closing":
         _close_old_window(args)
+    elif close == "skipped_tmux_timeout":
+        _say_still_open(args, "tmux did not answer")
     if transcript and args.goal_file and Path(args.goal_file).is_file():
         _goal_followup(args, transcript)
     return 0
