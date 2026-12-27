@@ -1,12 +1,14 @@
-"""The boundary of a codex builder, proven before each start (ADR-100). Not used yet: the door refuses codex."""
+"""The boundary of a codex builder, proven before each start (ADR-100). The door still refuses codex."""
 from __future__ import annotations
 
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import Iterator, Mapping, Sequence
 
@@ -24,6 +26,8 @@ _LANE_NAMES = ("VNX_PROJECT_ID", "VNX_CURRENT_DISPATCH_ID", "VNX_WORKER_DISPATCH
                "VNX_DISPATCH_PATHS", "VNX_DISPATCH_TMPDIR", "VNX_REPORT_PATH", "VNX_DATA_DIR",
                "VNX_DATA_DIR_EXPLICIT", "VNX_STATE_DIR", "VNX_PERMISSION_POLICY_DIGEST")
 _CHECK_TIMEOUT = 10
+_ADDRESS_LOGIN = re.compile(r"https?://[^/?#]*@|(?:^|//|\s)[^/@\s]*:[^/\s]*@", re.I)  # ``ssh://git@host`` and ``git@host:`` pass
+_GIT_REFUSED = "git cannot read the repository, or its configuration holds a credential or an include"  # one kind for all
 _SHARED_TEMP = os.path.realpath("/tmp")
 # One bit per action that works, added to 160: 160 to 223 is no exit code of codex or a signal. Only builtins after ls,
 # as a program that may not start looks like a refusal. ``true >>`` writes nothing. $7: how many of the last two must work.
@@ -57,6 +61,41 @@ def _row_path(path: Path, *, folder: bool) -> str:
     return str(real)
 
 
+def _git(checkout: Path, *args: str) -> str:
+    """The output of git without the host's environment: a ``GIT_DIR`` there would name another repository."""
+    env = {"PATH": os.environ.get("PATH", os.defpath), **_GIT_ENV}
+    try:
+        return subprocess.run(["git", *args], cwd=checkout, env=env, timeout=_CHECK_TIMEOUT, check=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8", "surrogateescape")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise BuilderBoundaryUnproven(_GIT_REFUSED) from None
+
+
+def _refuse_credential(checkout: Path, config: Path) -> None:
+    """The builder can read ``config``, so it may hold no credential, and no include: the profile shuts that file."""
+    for entry in _git(checkout, "config", "--file", str(config), "--no-includes", "--null", "--list").split("\0"):
+        name, _, value = entry.partition("\n")
+        if (name.split(".")[0].lower() in ("credential", "include", "includeif") or name.lower().endswith("extraheader")
+                or _ADDRESS_LOGIN.search(name) or _ADDRESS_LOGIN.search(value)):
+            raise BuilderBoundaryUnproven(_GIT_REFUSED)
+
+
+def git_reads(checkout: Path) -> list[Path]:
+    """What git reads outside ``checkout``: nothing with a ``.git`` folder of its own, else the folder of this worktree and
+    named entries of the common one, never that one as a whole: it holds the locks, logs and state of the other worktrees."""
+    own = common = Path(checkout, ".git")
+    if linked := not own.is_dir():
+        found = _git(checkout, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
+        own, common = map(Path, found) if len(found) == 2 else (own, common)
+        if own.parent != common / "worktrees":  # a submodule, or a folder below another checkout
+            raise BuilderBoundaryUnproven("the checkout is not a linked worktree and has no .git of its own")
+    for config in (common / "config", own / "config.worktree"):  # git reads the second one too, when it is there
+        if config.name == "config" or os.path.lexists(config):
+            _refuse_credential(checkout, config)
+    more = [common / name for name in ("packed-refs", "info") if os.path.lexists(common / name)]
+    return [own, *(common / name for name in ("objects", "refs", "HEAD", "config")), *more] if linked else []
+
+
 def codex_builder_argv(checkout: Path, scratch: Path, reads: Sequence[Path]) -> list[str]:
     """The argv without the prompt. It does not start: ``require_builder_boundary`` returns the one that does."""
     table = {":minimal": "read", **dict.fromkeys(_HOMEBREW, "read"), **{_row_path(path, folder=False): "read" for path in reads},
@@ -86,6 +125,22 @@ def require_builder_boundary(argv: Sequence[str], cwd: Path, env: Mapping[str, s
         kind = "timed out" if isinstance(exc, subprocess.TimeoutExpired) else "could not be run"
         raise BuilderBoundaryUnproven(f"the check {kind}") from None
     return started
+
+
+def builder_policy(argv: Sequence[str], cwd: object) -> tuple[dict, list[str]] | None:
+    """Layer 0 and the flags of the policy record, read from the argv that started; no path. None: not a builder."""
+    if f'default_permissions="{_PROFILE}"' not in argv:
+        return None
+    start = f"permissions.{_PROFILE}.filesystem="
+    (rows,) = (tomllib.loads(arg)["permissions"][_PROFILE]["filesystem"] for arg in argv if arg.startswith(start))
+    writes = [path for path, access in rows.items() if access == "write"]
+    if len(writes) != 2 or os.path.realpath(str(cwd)) not in writes or f"permissions.{_PROFILE}.network={{enabled=false}}" not in argv:
+        raise ValueError("the builder argv does not hold the profile of a builder")
+    denied = list(rows.values()).count("deny")
+    named = {start: f"{start}<2 write, {len(rows) - 2 - denied} read, {denied} denied>", "projects=": "projects=<the checkout, untrusted>"}
+    flags = [next((text for key, text in named.items() if arg.startswith(key)), arg) for arg in argv[2:]]
+    return {"git_boundary": "worktree", "sandbox": _PROFILE, "cwd": "<checkout>", "write": ["checkout", "scratch"],
+            "network": False, "denied_roots": denied}, flags
 
 
 @contextlib.contextmanager
