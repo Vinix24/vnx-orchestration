@@ -124,3 +124,4 @@ Status and relations are what each ADR's header says; `unreadable` means the hea
 | [ADR-121](ADR-121-agent-turn-record.md) | The overview of agents reads session files, keeps pointers and never text | proposed | - | 2026-12-24 | Read, never ask. An observer reads the session files that the harness writes. |
 | [ADR-122](ADR-122-early-round.md) | The early round beside the full round | proposed | - | 2026-12-27 | Beside, never instead. `scripts/ci/early_round.py` runs beside the full round. |
 | [ADR-124](ADR-124-build-without-github.md) | Build, review, test and merge without GitHub | proposed | - | 2026-12-27 | The local origin. A bare git repository in the data directory of the project, outside every write root of a builder. |
+| [ADR-125](ADR-125-project-alignment.md) | A project carries the skills, hooks and permission rules of its own release | proposed | - | 2026-12-27 | A project declares its harnesses in `VNX_PROJECT_HARNESSES`. |

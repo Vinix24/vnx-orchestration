@@ -32,6 +32,9 @@ if _LIB_DIR not in sys.path:
 
 from _streaming_drainer import StreamingDrainerMixin, coerce_chunk_stall  # noqa: E402
 from canonical_event import CanonicalEvent  # noqa: E402
+from codex_builder_argv import (  # noqa: E402
+    BuilderBoundaryUnproven, builder_env, builder_policy, codex_builder_argv, git_reads, require_builder_boundary,
+)
 from codex_review_argv import (  # noqa: E402
     PROFILE_FS_KEY, closed_review_argv, codex_review_argv_prefix, review_profile, without_marker,
 )
@@ -371,28 +374,31 @@ def _codex_policy_record(
 
     ``fs`` and ``sandbox`` are the mode of the ``--sandbox <mode>`` flag, or the same mode read from
     the read-deny profile; then ``denied_roots`` counts the roots and no path of them is recorded.
-    An argv with neither raises ``ValueError``, as does an unknown lane.
+    An argv with neither raises ``ValueError``, as does an unknown lane. A builder argv: ``builder_policy``.
     """
     import permission_harness_map as phm
 
+    built = builder_policy(cmd, cwd)
     profile = review_profile(cmd)
     denied = list((profile or {}).values()).count("deny")
     flags = [f"{PROFILE_FS_KEY}=<{denied} denied roots>" if a.startswith(f"{PROFILE_FS_KEY}=") else a for a in cmd[2:]]
     record = phm.material_record(
-        "codex", None if digest == _POLICY_ABSENT else digest, flags, dispatch_id,
+        "codex", None if digest == _POLICY_ABSENT else digest, built[1] if built else flags, dispatch_id,
     )
     if not record["lane_known"]:
         raise ValueError("codex lane is not in the capability matrix")
     record["terminal_id"] = terminal_id
     if digest == _POLICY_ABSENT:
         record["policy_state"] = _POLICY_ABSENT
-    if "--sandbox" in cmd:
+    if built:
+        mode = built[0]["sandbox"]
+    elif "--sandbox" in cmd:
         mode = cmd[cmd.index("--sandbox") + 1]
     elif denied:
         mode = "workspace-write" if "write" in profile.values() else "read-only"
     else:
         raise ValueError("codex argv carries no --sandbox flag and no read-deny profile")
-    record["layer0"] = {
+    record["layer0"] = built[0] if built else {
         "git_boundary": "worktree" if cwd else "none",
         "sandbox": mode,
         "cwd": str(cwd) if cwd else None,
@@ -408,9 +414,11 @@ def _codex_policy_record(
 
 def _write_codex_policy_record(
     cwd: Optional[Any], extra_env: Optional[Dict[str, str]], model: Optional[str],
-    dispatch_id: str, terminal_id: str,
+    dispatch_id: str, terminal_id: str, started: Optional[list] = None,
 ) -> None:
-    """Write the record next to the P3 records, atomically. A failed write is a WARNING, never a refusal."""
+    """Write the record next to the P3 records, atomically. A failed write is a WARNING, never a refusal.
+
+    ``started`` is the argv of a builder that runs; without it the record is of the review form."""
     try:
         from atomic_io import atomic_write_json
 
@@ -421,7 +429,8 @@ def _write_codex_policy_record(
         from provider_spawns.kimi_spawn import _policy_digest
 
         digest = _policy_digest(extra_env)
-        record = _codex_policy_record(without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"))), cwd, digest, dispatch_id, terminal_id)
+        cmd = started or without_marker(_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID")))
+        record = _codex_policy_record(cmd, cwd, digest, dispatch_id, terminal_id)
         atomic_write_json(
             Path(data_dir) / "state" / "permission_records" / f"{terminal_id}_{dispatch_id}.json",
             record,
@@ -432,12 +441,12 @@ def _write_codex_policy_record(
 
 def _launch_recorded_codex_proc(
     prompt: str, model: Optional[str], extra_env: Optional[Dict[str, str]], cwd: Optional[Any],
-    dispatch_id: str, terminal_id: str,
+    dispatch_id: str, terminal_id: str, builder: bool = False,
 ) -> Tuple[Optional[subprocess.Popen], Optional[CodexSpawnResult]]:
     """:func:`_launch_codex_proc` unchanged, plus the layer-0 policy record once codex started."""
-    proc, early_result = _launch_codex_proc(prompt, model, extra_env, cwd)
+    proc, early_result = _launch_codex_proc(prompt, model, extra_env, cwd, builder)
     if proc is not None:
-        _write_codex_policy_record(cwd, extra_env, model, dispatch_id, terminal_id)
+        _write_codex_policy_record(cwd, extra_env, model, dispatch_id, terminal_id, proc.args if builder else None)
     return proc, early_result
 
 
@@ -445,9 +454,24 @@ def _build_cmd(model: Optional[str], cwd: Optional[Any] = None, project_id: Opti
     """Build the codex exec argv for a start in ``cwd`` (None: this process's).
 
     Always the read-only review form (ADR-100 decision 4): ``--sandbox read-only``, or the read-deny
-    profile. A codex build spec never reaches this spawn: the door refuses it as ``lane_unsandboxed``.
+    profile. A build starts with ``_builder_start``; the door still refuses it as ``lane_unsandboxed``.
     """
     return [*codex_review_argv_prefix(cwd=cwd, project_id=project_id), "--model", _resolve_codex_model(model)]
+
+
+def _builder_start(
+    model: Optional[str], extra_env: Optional[Dict[str, str]], cwd: Optional[Any],
+) -> Tuple[list, Dict[str, str]]:
+    """The proven argv and the whole environment of a builder, or ``BuilderBoundaryUnproven`` (ADR-100)."""
+    env = builder_env(extra_env or {}, os.environ)
+    if cwd is None or "TMPDIR" not in env:
+        raise BuilderBoundaryUnproven("the lane gave no checkout or no scratch folder")
+    checkout = Path(cwd)
+    try:
+        argv = codex_builder_argv(checkout, Path(env["TMPDIR"]), git_reads(checkout))
+    except (OSError, ValueError):  # a path that cannot be looked at; the text of the error would name it
+        raise BuilderBoundaryUnproven("a path of the profile could not be read") from None
+    return require_builder_boundary([*argv, "--model", _resolve_codex_model(model)], checkout, env), env
 
 
 # ---------------------------------------------------------------------------
@@ -524,7 +548,7 @@ def _launch_codex_proc(
     prompt: str,
     model: Optional[str],
     extra_env: Optional[Dict[str, str]],
-    cwd: Optional[Any],
+    cwd: Optional[Any], builder: bool = False,
 ) -> Tuple[Optional[subprocess.Popen], Optional[CodexSpawnResult]]:
     """Start codex subprocess and write prompt to stdin.
 
@@ -534,20 +558,20 @@ def _launch_codex_proc(
     registry gives no model (OI-2062).
     """
     try:
-        cmd = _build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID"))
+        cmd, env = _builder_start(model, extra_env, cwd) if builder else (_build_cmd(model, cwd, (extra_env or {}).get("VNX_PROJECT_ID")), None)
     except provider_registry.CodexModelResolutionError as exc:
         return None, _launch_failure(1, f"codex_model_unresolved: {exc}")
-    except ReadDenyUnavailable as exc:
+    except (ReadDenyUnavailable, BuilderBoundaryUnproven) as exc:
         return None, _launch_failure(1, str(exc))
     # OI-1619: codex is a real worker subprocess (untrusted-model-driven) — the
     # parent env must be scrubbed of secrets before it crosses into it. This lane
     # Popens directly (no SubprocessAdapter to route the scrub through), so the
-    # free-function counterpart applies here explicitly.
-    env = scrub_env({**os.environ, **(extra_env or {})}, DEFAULT_SCRUB_KEY_PATTERNS)
+    # free-function counterpart applies here explicitly. A builder has its fixed list of names instead.
+    env = env if builder else scrub_env({**os.environ, **(extra_env or {})}, DEFAULT_SCRUB_KEY_PATTERNS)
     cwd_str = str(cwd) if cwd is not None else None
 
     try:
-        cmd = closed_review_argv(cmd, cwd, env)
+        cmd = cmd if builder else closed_review_argv(cmd, cwd, env)
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -816,11 +840,11 @@ def spawn_codex(
     cwd: Optional[Any] = None,
     event_store: Optional[Any] = None,
     chunk_timeout: float = 60.0,
-    total_deadline: float = 600.0,
+    total_deadline: float = 600.0, builder: bool = False,
     role: Optional[str] = None, state_dir: Optional[Any] = None, project_id: Optional[str] = None,
     **kwargs: Any,
 ) -> CodexSpawnResult:
-    """Spawn `codex exec --json` and consume the NDJSON event stream.
+    """Spawn `codex exec --json`, a review or with ``builder`` a build, and consume the NDJSON event stream.
 
     ``role``, ``state_dir`` and ``project_id`` are the skill-materialisation inputs every
     caller passes (ADR-059 decision 13); the spawner reads no ambient env for them.
@@ -851,7 +875,7 @@ def spawn_codex(
         return early_result
 
     _materialize_skills(role, cwd, dispatch_id, state_dir, project_id)
-    proc, early_result = _launch_recorded_codex_proc(prompt, launch_model, extra_env, cwd, dispatch_id, terminal_id)
+    proc, early_result = _launch_recorded_codex_proc(prompt, launch_model, extra_env, cwd, dispatch_id, terminal_id, builder)
     if early_result is not None:
         return early_result
 

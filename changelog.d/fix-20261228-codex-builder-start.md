@@ -1,0 +1,1 @@
+- A codex build starts inside its proven boundary or not at all, and git can read what it needs in a linked worktree (part 2 of 4); the door still refuses codex as a builder (ADR-100).

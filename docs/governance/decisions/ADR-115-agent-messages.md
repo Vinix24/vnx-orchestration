@@ -370,6 +370,11 @@ which dies with a rotation. A user-level `PreToolUse` hook on that tool therefor
 no permission decision and never exit 2, and the message goes out. Refusing is a later choice of the operator. The start
 text and the hint ask `check_send` with the class that `effective_class` gives the folder of the sender.
 
+## Amendment of 27 December 2026: the bell and `cd`
+
+Measured with Claude Code 2.1.357: a `cd` (also `cd` back) clears the watched files; "awake after 2 s" was measured without a `cd`.
+A `CwdChanged` hook (`moved`) returns the `watchPaths` again. `changed` and `moved` need the ledger to name the session as holder, in any directory.
+
 ## Consequences
 
 - With the defaults, a message can be sent between roles on one account, but it can be read and taken only after MSG-2d is merged and the rows of operator decision (b) are in the boundary file. Messages between the accounts also need `VNX_MSG_CROSS_ACCOUNT` 1.

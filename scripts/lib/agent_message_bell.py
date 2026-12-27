@@ -217,12 +217,38 @@ def _user_level(stream):
     return io.StringIO(raw)
 
 
+def _watch(event: str, stream, user: bool) -> int:
+    """``changed`` and ``moved``: the ledger decides, not the directory. Without proof that this session holds a role, silence."""
+    try:
+        if any(os.environ.get(k) for k in DISPATCH_MARKERS) or not _switch("VNX_MSG_ENABLED") or not _switch("VNX_MSG_DOORBELL"):
+            return 0
+        payload = json.load(stream)
+        session = payload.get("session_id")
+        if not isinstance(session, str) or not session or os.environ.get("CLAUDE_CODE_SESSION_ID", session) != session:
+            return 0
+        held = _held(session)
+    except Exception:  # vnx-silent-except: no proof of a held role, so no report; `vnx msg status` and the sweep tell
+        return 0
+    if not held or (user and _project_rings(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd(), event)):
+        return 0
+    if event == "moved":
+        watch = [str(bell_path(directory, role)) for directory, role, _ in held]
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "CwdChanged", "watchPaths": watch}}))
+    elif isinstance(payload.get("file_path"), str):
+        for directory, role, _ in held:
+            if bell_path(directory, role).resolve() == Path(payload["file_path"]).resolve():
+                print(TEXT.format(role=role), file=sys.stderr)
+                return RING_EXIT
+    return 0
+
+
 def hook(event: str, stream, user: bool = False) -> int:
+    if event in ("changed", "moved"):
+        return _watch(event, stream, user)
     if user and (stream := _user_level(stream)) is None:
         return 0
     # The switches come before stdin: with messages off, nothing about the input can fail.
-    if any(os.environ.get(k) for k in DISPATCH_MARKERS) or not _switch("VNX_MSG_ENABLED") \
-            or (event == "changed" and not _switch("VNX_MSG_DOORBELL")):
+    if any(os.environ.get(k) for k in DISPATCH_MARKERS) or not _switch("VNX_MSG_ENABLED"):
         return 0
     payload = json.load(stream)
     session, cwd = payload.get("session_id"), payload.get("cwd") or os.getcwd()
@@ -239,17 +265,11 @@ def hook(event: str, stream, user: bool = False) -> int:
         status, err = _msg(["release"], cwd)
         if status and _held(session):  # holds nothing now: the other call released first
             raise HookFailed(_reason(status, err))
-    elif event == "changed" and isinstance(payload.get("file_path"), str):
-        changed = Path(payload["file_path"]).resolve()
-        for directory, role, _ in _held(session):
-            if bell_path(directory, role).resolve() == changed:
-                print(TEXT.format(role=role), file=sys.stderr)
-                return RING_EXIT
     return 0
 
 
 def main(argv: list) -> int:
-    event = argv[0] if argv and argv[0] in ("start", "end", "changed", "send") else "unknown"
+    event = argv[0] if argv and argv[0] in ("start", "end", "changed", "moved", "send") else "unknown"
     try:
         return hook(event, sys.stdin, user=argv[1:] == ["user"])
     except Exception as exc:  # reported below; never the text of the exception, it can hold a path

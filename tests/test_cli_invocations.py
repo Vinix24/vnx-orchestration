@@ -39,6 +39,7 @@ def test_no_argument_value_reaches_the_ledger(store):
     assert set(json.loads(text)) == set(ci.FIELDS)
     assert ci.build_vorm(["deliverable", "promote", "dlv-4856e810fb14"]) == "vnx deliverable promote <dlv>"
     assert ci.build_vorm(["review", "--pr=2959", "x", "5816d5d3a"]) == "vnx review <arg> <sha> --pr"
+    assert ci.build_vorm(["grant", "run", "G-" + "0" * 16, "--item", "dlv-aa"]) == "vnx grant run <arg> --item"
 
 
 @pytest.mark.parametrize("env,tty,expected", [

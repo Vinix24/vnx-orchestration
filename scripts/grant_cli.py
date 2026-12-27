@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
-"""vnx grant propose | show | list | accept | revoke, with the exit codes of ADR-116, decision 4.
+"""vnx grant propose | show | list | accept | revoke | run, with the exit codes of ADR-116, decision 4.
 The first word on stderr is the reason code. An error text holds no path, argument or role."""
 from __future__ import annotations
 
 import argparse
 import json
 import logging.handlers
+import os
+import sqlite3
+import subprocess
 import sys
+import time
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
+import dispatch_id_use
 import operator_queue as oq
 import operator_queue_ask as qa
 import standing_grants as sg
 from project_root import resolve_project_id, resolve_project_root
 
 STATUS = {"unexpected": 1, "ledger_unwritable": 4, "ledger_unreadable": 5, "disabled": 6}  # else InputRefused 2, Refused 3
+RAN = {"done": 0, "failed": 7, "in_progress": 8, "unknown": 9}  # the exit code of `run` for the state of the use
+DOOR = Path(__file__).resolve().parent.parent / "bin" / "vnx"  # of the fabric that runs this file
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):  # the message repeats the argument, so it is not printed
@@ -29,12 +36,15 @@ def _parser() -> argparse.ArgumentParser:
     sub, commands = parser.add_subparsers(dest="cmd", required=True), {}
     for run, text, *ids in ((_propose, "write one proposal and ask the operator"), (_list, "every proposal with its state"),
                             (_show, "one proposal with every item in full", "proposal_sha256"),
-                            (_accept, "write the grant of an answered point", "point_id"), (_revoke, "take a grant back", "grant_id")):
+                            (_accept, "write the grant of an answered point", "point_id"), (_revoke, "take a grant back", "grant_id"),
+                            (_run, "claim one item of a grant and execute it once", "grant_id")):
         cmd = commands[run] = sub.add_parser(run.__name__[1:], help=text, allow_abbrev=False)  # a part of a flag is unknown
         cmd.set_defaults(run=run)
         cmd.add_argument("--json", action="store_true")
         [cmd.add_argument(one) for one in ids]
     commands[_revoke].add_argument("--reason", required=True)
+    commands[_run].add_argument("--item", required=True)
+    commands[_run].add_argument("--seq", type=int, default=1)
     ask = commands[_propose]
     for flag, kind, text in (("--holder", str, "<project>/<role>"), ("--action", str, f"{sg.PLAN_TASK} or {sg.MEASUREMENT}"),
                              ("--scope-ref", str, "the plan or the list, a file in this project"), ("--max-uses", int, None)):
@@ -54,15 +64,19 @@ def _asked(one: sg.Proposal) -> dict:
     return {"proposal_sha256": (sha := one.proposal_sha256), "point_id": oq.point_id(one.project_id, qa.BRON["besluit"], f"grant:{sha}", 1),
             "question": sg.question(one), "copy_block": sg.copy_block(sha), "expires_at": one.expires_at}
 
+def _checkout() -> tuple:
+    cwd, root = Path.cwd().resolve(), resolve_project_root()
+    if root not in (cwd, *cwd.parents):  # outside a repository the helper falls back to another checkout
+        raise sg.InputRefused("input_invalid", "the current folder is not in a checkout")
+    return cwd, root
+
 def _propose(args, project: str, state: Path, now: datetime) -> int:
     try:
         items = [{"id": one} for one in args.item] if args.items_file is None else json.loads(
             (sys.stdin.buffer.read() if args.items_file == "-" else Path(args.items_file).read_bytes()).decode())
     except (OSError, ValueError, RecursionError):
         raise sg.InputRefused("input_invalid", "--items-file cannot be read as UTF-8 JSON") from None
-    cwd, root = Path.cwd().resolve(), resolve_project_root()
-    if root not in (cwd, *cwd.parents):  # outside a repository the helper falls back to another checkout
-        raise sg.InputRefused("input_invalid", "the current folder is not in a checkout")
+    cwd, root = _checkout()
     data = _asked(sg.propose(state, project_id=project, holder_role=args.holder, action=args.action, scope_ref=args.scope_ref,
                              items=items, max_uses=args.max_uses, expires_at=args.expires_at, root=root, cwd=cwd, now=now))
     try:
@@ -135,6 +149,69 @@ def _revoke(args, project: str, state: Path, now: datetime) -> int:
     grant, claims = sg.revoke(state, project, args.grant_id, reason=args.reason, revoked_by=_role(), now=now)
     data = {**vars(grant), "revoked_before": before, "open": _open(claims)}
     return _out(args, data, [f"{grant.grant_id} {'was revoked before, at' if before else 'revoked'} {grant.revoked_at}", *data["open"]])
+
+def _needs_path(project: str, state: Path, grant_id: str, cwd: Path) -> None:
+    """Refuse, before the claim, a grant whose action has no execution path. The action of a grant id never changes."""
+    try:
+        grant = sg._known_grant(fold := sg.read_fold(state, project), grant_id)
+    except sg.Refused:  # going on could claim what a later read does show, so it ends here with the code that `claim` gives
+        sg._asker(state, project, cwd)
+        raise
+    if fold.proposals[grant.proposal_sha256].action != sg.PLAN_TASK:
+        raise sg.InputRefused("input_invalid", "the action of this grant has no execution path yet")
+
+def _result(reason, exit_code=None, reference=None, since=None) -> dict:  # the result fields of `record_result`
+    return {"outcome": "failed" if reason else "done", "reason": reason, "exit_code": exit_code, "reference": reference,
+            "duration_ms": None if since is None else int((time.monotonic() - since) * 1000)}
+
+def run_plan_task(deliverable_id: str, *, grant_id: str, execution: int, project_id: str, state_dir: Path, root: Path) -> dict:
+    """Promote the deliverable when it is ``proposed`` and run ``vnx dispatch <id>``; the result fields, it never raises."""
+    since, reference = time.monotonic(), None
+    try:
+        try:
+            state = dispatch_id_use.row_state(state_dir, project_id, deliverable_id)
+        except (OSError, sqlite3.Error):  # not readable is not `ready`
+            state = None
+        said = None if state == "ready" else "not_startable: the state is not proposed or ready"
+        if state == "proposed":
+            import planning_cli  # lazy: only this action needs it
+            said = planning_cli.promote_under_grant(state_dir, project_id, deliverable_id, grant_id=grant_id, execution=execution)
+        if said is not None:
+            print(f"promote_refused {said}", file=sys.stderr)
+            return _result("promote_refused", since=since)
+        env = {name: value for name, value in os.environ.items() if not name.startswith("VNX_OVERRIDE_")}
+        try:  # its stdout goes to our stderr; an interrupt of this process does not kill it, as `subprocess.run` would
+            door = subprocess.Popen([str(DOOR), "dispatch", deliverable_id], cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=2)
+        except OSError:
+            return _result("start_failed", since=since)
+        reference = f"dispatch:{deliverable_id}"
+        code = door.wait()
+        return _result("door_failed" if code else None, code if code >= 0 else None, reference, since)
+    except Exception:  # vnx-silent-except: the reason in the ledger is the failure (ADR-116); its text can hold a path
+        return _result("internal_error", reference=reference, since=since)
+
+def _execute(use: sg.Execution, state: Path, root: Path) -> dict:
+    try:
+        if sg.is_revoked(state, use.project_id, use.grant_id) is not False:
+            return _result("revoked_before_start")
+        return run_plan_task(use.item_id, grant_id=use.grant_id, execution=use.execution, project_id=use.project_id,
+                             state_dir=state, root=root)
+    except Exception:  # vnx-silent-except: every exception after the claim is this reason in the ledger, and exit 7
+        return _result("internal_error")
+
+def _run(args, project: str, state: Path, now: datetime) -> int:
+    cwd, root = _checkout()
+    _needs_path(project, state, args.grant_id, cwd)
+    use = sg.claim(state, project, args.grant_id, args.item, args.seq, root=root, cwd=cwd, now=datetime.now(timezone.utc))
+    if use.fresh:
+        result = _execute(use, state, root)
+        try:
+            use = sg.record_result(state, project, use.grant_id, use.execution, **result, written_by="run", now=datetime.now(timezone.utc))
+        except Exception as exc:
+            raise sg.LedgerUnwritable("ledger_unwritable", f"the claim stays open ({getattr(exc, 'code', type(exc).__name__)})") from None
+    data = {**{name: value for name, value in vars(use).items() if name != "fresh"}, "state": (name := sg.state_of(use))}
+    _out(args, data, [f"{use.grant_id} {use.item_id}#{use.seq} {name}, reason: {use.reason or 'none'}, reference: {use.reference or 'none'}"])
+    return RAN[name]
 
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)

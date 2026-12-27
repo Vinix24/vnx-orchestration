@@ -69,8 +69,9 @@ GUARD_EVENTS: Tuple[Tuple[str, str], ...] = (
 )
 BELL_HOOK = "agent_message_bell_hook.sh"
 BELL_USER_MARK = 'SCOPE="${2:-}"'  # the line in the hook that reads the second word, `user`
+BELL_MOVED_MARK = "| moved"  # the usage line of a hook that knows `moved`
 BELL_EVENTS = (("SessionStart", "start"), ("SessionEnd", "end"), ("FileChanged", "changed"),
-               ("PreToolUse", "send"))
+               ("PreToolUse", "send"), ("CwdChanged", "moved"))
 STATE_OK = "ok"
 STATE_DIFFERS = "differs"
 STATE_MISSING = "missing"
@@ -624,8 +625,8 @@ def _bell_problems(home: Path) -> List[str]:
         return [f"{BELL_HOOK} is missing: {hook}"]
     except (OSError, UnicodeDecodeError) as exc:
         return [f"{BELL_HOOK} cannot be read ({type(exc).__name__}): {hook}"]
-    if BELL_USER_MARK not in text:
-        return [f"this version of {BELL_HOOK} does not know the user level, "
+    if BELL_USER_MARK not in text or BELL_MOVED_MARK not in text:
+        return [f"this version of {BELL_HOOK} does not know the user level or `moved`, "
                 f"a newer release has to be in current: {hook}"]
     return []
 
