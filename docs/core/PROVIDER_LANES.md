@@ -373,6 +373,14 @@ another harness has not been run on this project, so I do not claim that VNX wor
 with any harness. The coupling points that remain are mapped in
 `docs/investigations/2026-10-28-oss-harness-orchestrator.md` and decided in ADR-042.
 
+A project puts its own rules for a role in `agents/<role>/CLAUDE.md`. They reach a
+worker beside the central role text, under `## Project rules for this role`, when
+`VNX_PROJECT_ROLE_TEXT` is set in `project_config` (default off; off is named in
+`role_not_applied_reason`). The fabric repository itself uses
+`scripts/lib/prompts/roles/<role>.fabric.md`, without the switch. Reviewer roles get
+neither. The limit is 12,000 characters. A file that is larger, unreadable, not
+UTF-8 or a symlink out of the project refuses the dispatch (`project_role_text_refused`).
+
 ## Single-entry door (default lane)
 
 Lane selection runs behind one entry point, the dispatch door

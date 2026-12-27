@@ -22,6 +22,9 @@ at the facade keep intercepting — see the per-function docstrings.
 from __future__ import annotations
 
 import logging
+import os
+import stat
+from dataclasses import replace
 from pathlib import Path
 
 import report_body_contract
@@ -137,6 +140,99 @@ def _build_intelligence_section(
     )
 
 
+_PROJECT_TEXT_LIMIT = 12_000
+_PROJECT_TEXT_HEAD = (
+    "\n\n---\n\n## Project rules for this role\n\nThe central rules on reports, tests and "
+    "secrets stay in force; on a conflict with the text below those win.\n\n"
+)
+
+
+class ProjectRoleTextError(FailClosedBlockError):
+    """A project role text exists but cannot be used; every lane refuses the dispatch on it."""
+
+
+def project_role_text(role: str | None) -> "tuple[str, str]":
+    """``(prompt block, note)`` for the role text of the consumer project.
+
+    No file, no role or a reviewer role gives ``("", "")``. A switched-off project text
+    gives an empty block and a note saying so. Raises ProjectRoleTextError.
+    """
+    from reviewer_roles import enrichment_allowed  # noqa: PLC0415
+
+    role = (role or "").strip()
+    if not role or not enrichment_allowed(role):
+        return "", ""
+    try:
+        from dispatch_worktree_isolation import resolve_consumer_project_root  # noqa: PLC0415
+        from role_application import _validate_slug  # noqa: PLC0415
+
+        _validate_slug(role, "role")
+        root = resolve_consumer_project_root()
+        # Not scripts/lib as the mark of the fabric: a project may carry a copy of it.
+        fabric = (root / "vnx_cli" / "_reexec.py").is_file()
+        path = (root / "scripts" / "lib" / "prompts" / "roles" / f"{role}.fabric.md" if fabric
+                else root / "agents" / role / "CLAUDE.md")
+        try:
+            os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return "", ""
+        if not fabric:
+            on, why = _project_text_switch()
+            if not on:
+                return "", f"a project role text exists and is {why}: {path}"
+        text = _read_project_text(path, root).strip()
+    except (OSError, ValueError) as exc:
+        raise ProjectRoleTextError(f"project_role_text_refused: role={role!r}: {exc}") from exc
+    return (f"{_PROJECT_TEXT_HEAD}{text}" if text else ""), ""
+
+
+def _read_project_text(path: Path, root: Path) -> str:
+    """The text of *path*; ValueError/OSError when it may not or cannot be read whole."""
+    real = path.resolve(strict=True)
+    if not real.is_relative_to(root.resolve()):
+        raise ValueError(f"{path} is a symlink that leaves the project")
+    if not stat.S_ISREG(real.stat().st_mode):
+        raise ValueError(f"{path} is not a regular file")
+    with real.open("rb") as handle:
+        raw = handle.read(_PROJECT_TEXT_LIMIT * 4 + 1)
+    if len(raw) > _PROJECT_TEXT_LIMIT * 4 or len(text := raw.decode("utf-8")) > _PROJECT_TEXT_LIMIT:
+        raise ValueError(f"{path} is larger than {_PROJECT_TEXT_LIMIT} characters")
+    return text
+
+
+def _project_text_switch() -> "tuple[bool, str]":
+    """``(on, why not)`` for VNX_PROJECT_ROLE_TEXT; a setting that cannot be read is off."""
+    import config_registry  # noqa: PLC0415
+    import config_runtime  # noqa: PLC0415
+
+    wired = config_runtime.autowire()
+    resolver, project_id = (config_runtime.strict_resolver() if wired else None) or (None, None)
+    value, source = config_registry.resolve_with_source(
+        "VNX_PROJECT_ROLE_TEXT", project_id, resolver, strict_resolver=True)
+    unwired_error = not wired and config_runtime.wire_status().cause == "resolver_failed"
+    if source in config_registry.ERROR_SOURCES or unwired_error:
+        logger.warning("VNX_PROJECT_ROLE_TEXT is unreadable (%s); counted as off", source)
+        return False, "switched off because VNX_PROJECT_ROLE_TEXT is unreadable"
+    on = str(value).strip().lower() in ("1", "true", "yes", "on")
+    return on, "" if on else "switched off (VNX_PROJECT_ROLE_TEXT)"
+
+
+def _role_body(
+    terminal_id: str, instruction: str, role: str | None, dispatch_metadata: "dict | None",
+    intelligence_section: str, dispatch_id: str,
+) -> str:
+    """Role text, then the project's own rules for the role, then the instruction."""
+    rules, _ = project_role_text(role)
+    assembled = _try_prompt_assembler(
+        terminal_id, instruction, role, dispatch_metadata, intelligence_section, rules,
+    )
+    if assembled is None:
+        assembled = _legacy_claude_md_resolution(
+            terminal_id, instruction, role, intelligence_section, dispatch_id, rules,
+        )
+    return assembled
+
+
 def _inject_skill_context(
     terminal_id: str,
     instruction: str,
@@ -204,13 +300,9 @@ def _inject_skill_context(
         pr_id=_pr_id,
     )
 
-    assembled = _try_prompt_assembler(
-        terminal_id, instruction, role, dispatch_metadata, intelligence_section,
+    assembled = _role_body(
+        terminal_id, instruction, role, dispatch_metadata, intelligence_section, _dispatch_id,
     )
-    if assembled is None:
-        assembled = _legacy_claude_md_resolution(
-            terminal_id, instruction, role, intelligence_section, _dispatch_id,
-        )
     # RS-2 (ADR-048): a skill the spec bound is prepended BEFORE the assembled
     # role/instruction body — one seam for every lane. No skill key = unchanged.
     skill_prefix = _build_skill_prefix_for(dispatch_metadata)
@@ -314,6 +406,7 @@ def _try_prompt_assembler(
     role: str | None,
     dispatch_metadata: "dict | None",
     intelligence_section: str,
+    project_rules: str = "",
 ) -> str | None:
     """Attempt PromptAssembler path; return assembled pipe_input or None on failure.
 
@@ -351,7 +444,7 @@ def _try_prompt_assembler(
             assembled.metadata.get("layer2_chars", 0),
             assembled.metadata.get("layer3_chars", 0),
         )
-        return assembled.to_pipe_input()
+        return replace(assembled, context=assembled.context + project_rules).to_pipe_input()
     except FailClosedBlockError:
         # OI-2318: the shared block is missing from this install. Falling back
         # to the legacy route here would only re-raise the same error (or, with
@@ -371,6 +464,7 @@ def _legacy_claude_md_resolution(
     role: str | None,
     intelligence_section: str,
     dispatch_id: str = "",
+    project_rules: str = "",
 ) -> str:
     """Legacy CLAUDE.md resolution fallback (agents/, then the terminal file).
 
@@ -394,6 +488,7 @@ def _legacy_claude_md_resolution(
         if path.exists():
             context = path.read_text()
             report_body_contract.warn_on_divergent_headings(context, str(path))
+            context += project_rules
             if intelligence_section:
                 body = (
                     f"{context}\n\n---\n\n"
@@ -414,6 +509,9 @@ def _legacy_claude_md_resolution(
             )
         else:
             body = instruction
+        if project_rules:
+            gap = "\n\n" if intelligence_section else "\n\n---\n\nDISPATCH INSTRUCTION:\n\n"
+            body = f"{project_rules.removeprefix(chr(10) * 2 + '---' + chr(10) * 2)}{gap}{body}"
 
     # OI-2318: applied on EVERY return path, not only when a CLAUDE.md was
     # found. Otherwise an assembler failure plus a missing role source would

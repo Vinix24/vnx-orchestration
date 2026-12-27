@@ -1,0 +1,1 @@
+- A project's own role text (`agents/<role>/CLAUDE.md`) can now reach its builder beside the central role text, behind `VNX_PROJECT_ROLE_TEXT` (default off); an unusable file refuses the dispatch (OI-3690).
