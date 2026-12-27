@@ -86,8 +86,8 @@ ROUTES = [_scout, _classifier, _tagger, _daemon, _t1]
 
 def _run(route, home, text, monkeypatch, provider):
     if route is _daemon:
-        provider.execute = lambda instruction, context: (provider.classify(instruction),
-                                                         SimpleNamespace(status="failed"))[1]
+        provider.name, provider.execute = lambda: "deepseek", lambda instruction, context: (
+            provider.classify(instruction), SimpleNamespace(status="failed"))[1]
     extra = (provider,) if route in (_daemon, _t1) else ()
     route(home, text, monkeypatch, *extra)
 
