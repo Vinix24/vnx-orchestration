@@ -311,7 +311,11 @@ Four steps stay operator actions. VNX does not do them for you:
    If none works, reload exits before writing a plist or calling `launchctl`, with
    one error line naming every rejected candidate and its reason.
    `reload_plist.sh` replaces the job with `launchctl bootout` and `launchctl bootstrap`
-   and prints `Loaded:` only when `launchctl print` then finds it. A disabled label (run
+   and prints `Loaded:` only when `launchctl print` then finds it. A job with `KeepAlive`
+   must also show `state = running` with the same pid on two reads at least 3 seconds
+   apart, within 30 seconds; otherwise the script exits 1 and names the last exit code and
+   the log files (for the receipt processor also a live pid that may hold the lock, which
+   the script never stops). A paused project therefore fails here. A disabled label (run
    `launchctl enable gui/<uid>/<label>` first) or an unreadable `print-disabled` stops it
    before anything is written. When the load fails after the plist was replaced, the script
    names the plist and does not restore it. The shell-only

@@ -34,6 +34,7 @@ case "$1" in
     echo "}"
     ;;
   bootout) exit 3 ;;
+  print) printf '\tstate = running\n\tpid = 4242\n' ;;
   list)
     i=1
     while [ "$i" -le 3000 ]; do

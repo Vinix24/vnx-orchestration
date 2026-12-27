@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,7 +41,7 @@ def test_reload_boots_out_waits_and_bootstraps(tmp_path, monkeypatch):
     result = host.reload()
     assert result.returncode == 0, result.stdout + result.stderr
     assert f"Loaded: {LABEL}" in result.stdout
-    assert host.verbs() == ["print-disabled", "bootout", "print", "bootstrap", "print"]
+    assert host.verbs() == ["print-disabled", "bootout", "print", "bootstrap", "print", "print"]
     uid = os.getuid()
     assert f"bootstrap gui/{uid} {host.dest}" in host.log.read_text()
 
@@ -112,3 +115,83 @@ def test_bootout_that_fails_or_never_finishes_writes_nothing(tmp_path, monkeypat
     assert "nothing written" in result.stderr
     assert not host.dest.exists()
     assert "bootstrap" not in host.verbs()
+
+
+NOT_RUNNING = "\\tstate = spawn scheduled\\n\\tlast exit code = 0\\n\\tcoalition = {\\n\\t\\tstate = running\\n\\t}\\n"
+
+
+def _no_sleep(tmp_path: Path) -> None:
+    sleep = tmp_path / "bin" / "sleep"
+    sleep.write_text("#!/bin/sh\nexit 0\n")
+    sleep.chmod(0o755)
+
+
+@pytest.mark.parametrize("stub", [{"STUB_PRINT_OUT": NOT_RUNNING}, {"STUB_PRINT_OUT": ""}, {"STUB_PID": "changing"}])
+def test_keepalive_job_that_does_not_stay_up_is_a_failure(tmp_path, monkeypatch, stub):
+    host = Host(tmp_path, monkeypatch, [])
+    _no_sleep(tmp_path)
+    result = host.reload(**stub)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Loaded:" not in result.stdout
+    assert "registered but does not stay up" in result.stderr
+    expected = "0" if stub.get("STUB_PRINT_OUT") else "launchctl shows none"
+    assert f"last exit code: {expected}" in result.stderr
+    assert "logs: /" in result.stderr
+    assert "Pid file" not in result.stderr
+
+
+def test_keepalive_job_with_a_steady_pid_is_loaded(tmp_path, monkeypatch):
+    host = Host(tmp_path, monkeypatch, [])
+    _no_sleep(tmp_path)
+    result = host.reload()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"Loaded: {LABEL}, running as pid 4242" in result.stdout
+
+
+def test_timer_job_has_no_extra_wait_or_launchctl_call(tmp_path, monkeypatch):
+    host = Host(tmp_path, monkeypatch, [])
+    name = "com.vnx.subsystem-probe"
+    result = _run(["bash", str(LAUNCHD_DIR / "reload_plist.sh"), name], {**host.env, "STUB_PRINT_OUT": ""})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "running as pid" not in result.stdout
+    assert host.verbs() == ["print-disabled", "bootout", "bootstrap", "print"]
+
+
+def _reload_processor(tmp_path: Path, monkeypatch, pid_text):
+    host = Host(tmp_path, monkeypatch, [])
+    _no_sleep(tmp_path)
+    pids = tmp_path / "home" / ".vnx-data" / PROJECT / "pids"
+    pids.mkdir(parents=True)
+    if pid_text is not None:
+        (pids / "receipt_processor.sh.pid").write_text(pid_text)
+    name = "com.vnx.receipt-processor"
+    result = _run(["bash", str(LAUNCHD_DIR / "reload_plist.sh"), name], {**host.env, "STUB_PRINT_OUT": NOT_RUNNING})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Loaded:" not in result.stdout
+    return result.stderr
+
+
+def test_processor_that_ignores_sigterm_is_named_and_left_alive(tmp_path, monkeypatch):
+    code = "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(60)"
+    holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    try:
+        holder.stdout.readline()
+        stderr = _reload_processor(tmp_path, monkeypatch, f"{holder.pid}\n")
+        assert f"may hold the lock: pid {holder.pid} (" in stderr
+        assert f"launchctl kickstart gui/{os.getuid()}/com.vnx.receipt-processor.{PROJECT}" in stderr
+        assert holder.poll() is None
+    finally:
+        holder.send_signal(signal.SIGKILL)
+        holder.wait(timeout=10)
+
+
+@pytest.mark.parametrize("pid_text,message", [
+    (None, "Pid file is missing"),
+    ("", "Pid file is empty"),
+    ("not-a-pid\n", "Pid file does not hold a number"),
+    ("0\n", "Pid file does not hold a number"),
+])
+def test_processor_pid_file_without_a_pid_is_named(tmp_path, monkeypatch, pid_text, message):
+    stderr = _reload_processor(tmp_path, monkeypatch, pid_text)
+    assert message in stderr
+    assert "kickstart" not in stderr
