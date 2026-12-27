@@ -26,7 +26,6 @@ Step = namedtuple("Step", "name code seconds stdout stderr")
 
 
 def choose_versions(payload: object, candidate: str, count: int) -> list:
-    """The highest ``count`` versions below the candidate with a wheel that is not yanked."""
     number = lambda version: [int(part) for part in version.split(".")]  # 1.10.1 is above 1.9.1
     releases = payload.get("releases") if isinstance(payload, dict) else None
     if not isinstance(releases, dict):
@@ -58,7 +57,6 @@ def read_pypi(fetch) -> object:
 
 
 def doctor_failing(stdout: str) -> "set | None":
-    """Names of the failing checks, or None when the output is not a readable doctor report."""
     try:
         rows = [(c["name"], c["status"]) for c in json.loads(stdout)["checks"]]
         if not rows or not all(isinstance(n, str) and s in ("PASS", "WARN", "FAIL") for n, s in rows):
@@ -75,7 +73,9 @@ def judge(steps: list, expected: tuple, candidate: "str | None" = None, control:
     reasons += [(s.name, f"{s.name} exited {s.code}") for s in steps if s.name != "doctor" and s.code != 0]
     failing = doctor_failing(ran["doctor"].stdout) if "doctor" in ran else None
     if "doctor" in ran and failing is None:
-        reasons.append(("doctor", "doctor --json printed no readable JSON"))
+        reasons.append(("doctor", f"doctor --json printed no readable JSON (exit {ran['doctor'].code})"))
+    elif "doctor" in ran and ran["doctor"].code != (1 if failing else 0):
+        reasons.append(("doctor", f"doctor exited {ran['doctor'].code} with {len(failing)} failing checks"))
     for step in (s for s in steps if candidate and s.name in AFTER_UPGRADE):
         if step.name == "version" and f"vnx {candidate}" not in step.stdout.splitlines():
             reasons.append((step.name, f"vnx --version does not name {candidate}"))
@@ -105,7 +105,6 @@ def run_step(name: str, argv: list, env: dict, cwd: Path) -> Step:
 
 
 def run_world(root: Path, first: str, candidate: "Path | None") -> list:
-    """Run the steps of one world; ``candidate`` None is the control world."""
     home, tmp, project, venv = (root / n for n in ("home", "tmp", "project", "venv"))
     for folder in (home, tmp, project, root / "stand-ins"):
         folder.mkdir(parents=True)

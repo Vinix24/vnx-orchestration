@@ -1,4 +1,3 @@
-"""Tests for scripts/ci/upgrade_from_pypi.py: choosing and judging apart from running."""
 from __future__ import annotations
 
 import json
@@ -48,19 +47,20 @@ def steps(**changed):
 
 
 @pytest.mark.parametrize("changed, reason", [
-    ({"upgrade": {"code": 1}}, "upgrade exited 1"),
-    ({"init": {"code": None}}, "init exited None"),
+    ({"upgrade": {"code": 1}}, "upgrade exited 1"), ({"init": {"code": None}}, "init exited None"),
     ({"version": {"stdout": "vnx 1.15.01\n"}}, "does not name 1.15.0"),
     ({"dispatch_help": {"stderr": "Traceback (most recent call last)"}}, "Traceback"),
     ({"doctor": {"code": 1, "stdout": doctor("x")}}, "doctor check x fails"),
-    ({"doctor": {"stdout": ""}}, "no readable JSON"),
+    ({"doctor": {"code": -9, "stdout": ""}}, "no readable JSON (exit -9)"),
     ({"doctor": {"stdout": '{"checks": []}'}}, "no readable JSON"),
     ({"doctor": {"stdout": '{"checks": [{"name": "a"}]}'}}, "no readable JSON"),
     ({"doctor": {"stdout": '{"checks": [{"name": "a", "status": "BAD"}]}'}}, "no readable JSON"),
     ({"version": {"stderr": "VNXDataDirMismatchWarning"}}, "VNXDataDirMismatchWarning"),
-    ({"doctor": {"stderr": "could not resolve a project_id"}}, "could not resolve a project_id")])
+    ({"doctor": {"stderr": "could not resolve a project_id"}}, "could not resolve a project_id")
+] + [({"doctor": {"code": c, "stdout": doctor(*f)}}, f"doctor exited {c} with {len(f)} failing")
+     for c, f in ((-9, []), (None, []), (1, []), (0, ["y"]), (2, ["y"]))])
 def test_each_failure_names_its_reason(changed, reason):
-    reasons, _ = up.judge(steps(**changed), up.OLD_STEPS, "1.15.0", set())
+    reasons, _ = up.judge(steps(**changed), up.OLD_STEPS, "1.15.0", {"y"})
     assert any(reason in text for _, text in reasons), reasons
 
 
@@ -72,6 +72,7 @@ def test_clean_run_passes_and_a_shared_doctor_failure_is_only_a_note():
     assert reasons == [] and "x" in notes[0]
     assert judge(run, None)[0], "an unreadable control excuses nothing"
     assert judge(steps()[:-1], set())[0], "a step that did not run is no pass"
+    assert "doctor exited -9" in str(up.judge(steps(doctor={"code": -9}), up.CONTROL_STEPS)), "control world too"
 
 
 def test_step_runs_in_a_built_environment_and_a_spaced_folder(tmp_path, monkeypatch):
