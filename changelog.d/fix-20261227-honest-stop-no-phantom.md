@@ -1,0 +1,1 @@
+- A builder whose report declares `blocked` or `failed` is no longer booked as a phantom, so its track gets no `gate:phantom_guard` block (OI-3625).

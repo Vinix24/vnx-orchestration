@@ -350,7 +350,7 @@ def _run_phantom_guard(
     adapter_result: _AdapterResult,
     phantom_diff: Optional[str],
     base_ref: str,
-    report_only: tuple = (None, None),
+    report_only: tuple = (None, None), report_path: Optional[Path] = None,
 ) -> None:
     """Run the inline phantom guard for this dispatch. Never fatal.
 
@@ -380,11 +380,10 @@ def _run_phantom_guard(
                 task_class=spec.task_class,
                 # From the spec's dispatch_paths alone (report_only.phantom_signal).
                 read_only=report_only[0], missing_report=report_only[1],
-                # OI-2519 (K-5b r2): the WORKER's own claim, never the downgraded
-                # ``_effective_status`` above — the guard asks whether a completion
-                # claim is backed by a deliverable, so a contract refusal must not
-                # make it abstain from an equally empty diff.
-                status=adapter_result.status,
+                # The process exit, unless the report declares a failure (OI-3625).
+                # Never the governed status: a contract refusal must not make the
+                # guard abstain from an equally empty diff (OI-2519).
+                status=_guard_status(adapter_result, report_path),
                 worktree_diff=_effective_diff,  # F1: pre-captured before the worktree teardown
             ),
             token_usage=(int(_tok.get("input", 0) or 0) + int(_tok.get("output", 0) or 0)) or None,
@@ -529,6 +528,24 @@ def _declared_failure_of(report_text: str) -> Optional[str]:
     """The failure status the report declares (``blocked``/``failed``/...), else None."""
     from dispatch_govern import declared_failure_status  # noqa: PLC0415
     return declared_failure_status(report_text)
+
+
+def _guard_status(adapter_result: _AdapterResult, report_path: Optional[Path]) -> str:
+    """The completion claim the phantom guard weighs.
+
+    ``adapter_result.status`` only says how the process ended. A report that
+    declares a failure makes no completion claim; an absent or unreadable one
+    declares nothing.
+    """
+    if report_path is not None:
+        try:
+            declared = _declared_failure_of(report_path.read_text(encoding="utf-8", errors="replace"))
+        except OSError as exc:
+            logger.warning("envelope._govern: phantom guard cannot read report %s: %s", report_path, exc)
+        else:
+            if declared is not None:
+                return declared
+    return adapter_result.status
 
 
 def _check_report_contract(
@@ -762,7 +779,7 @@ def _govern(
         _clear_archived_event_stream(spec, _events_archive_ok)
 
     _log_govern_outcome(spec, adapter_result, _effective_status, report_path, receipt_path, _contract_warnings)
-    _run_phantom_guard(spec, adapter_result, phantom_diff, base_ref, report_only)
+    _run_phantom_guard(spec, adapter_result, phantom_diff, base_ref, report_only, report_path)
     return report_path, receipt_path
 
 
