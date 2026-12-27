@@ -927,6 +927,8 @@ _NO_CLIMB_REASONS = {
     "provider family off, a climb would route around that decision",
     "paid_lane_budget_exceeded": "paid_lane_budget_exceeded — the daily budget of the "
     "paid lane is spent: restage on a subscription lane, or refire after 00:00Z UTC",
+    "login_ended": "login_ended — the claude login is over, which no higher tier changes: "
+    "the operator renews it with `claude auth login`, then the dispatch is started again",
 }
 
 

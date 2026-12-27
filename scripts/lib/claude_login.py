@@ -103,3 +103,14 @@ def renew_command(env: Mapping[str, str]) -> str:
     folder = env.get(_CONFIG_DIR_ENV)
     prefix = f"{_CONFIG_DIR_ENV}={shlex.quote(folder)} " if folder else ""
     return f"{prefix}claude auth login"
+
+
+def login_name(env: Mapping[str, str]) -> str:
+    """How a message names the login of the config folder ``env`` names."""
+    folder = env.get(_CONFIG_DIR_ENV)
+    return f"the claude login of config folder {folder}" if folder else "the default claude login"
+
+
+def ended_while_running(env: Mapping[str, str]) -> str:
+    """What a receipt says of a builder that stopped because its login ended."""
+    return f"{login_name(env)} ended while the builder ran. Renew it with: {renew_command(env)}"

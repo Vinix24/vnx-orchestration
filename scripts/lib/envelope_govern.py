@@ -889,7 +889,19 @@ def _classify_receipt_failure(spec: EnvelopeSpec, adapter_result: _AdapterResult
                     f"(dispatch={spec.dispatch_id})"
                 ),
             }
+    if _classification.get("failure_class") == "login_ended":
+        _classification["failure_reason"] = _name_ended_login(adapter_result)
     return _classification
+
+
+def _name_ended_login(adapter_result: _AdapterResult) -> str:
+    """Name the login that ended and keep the words on the result for the end line."""
+    import claude_login  # noqa: PLC0415
+    from failure_classification import LOGIN_ENDED_PREFIX  # noqa: PLC0415
+
+    words = claude_login.ended_while_running(claude_login.builder_env(os.environ))
+    adapter_result.login_ended_reason = f"{LOGIN_ENDED_PREFIX} {words}"
+    return adapter_result.login_ended_reason
 
 
 def _check_emitted_receipt(spec: EnvelopeSpec, adapter_result: _AdapterResult, receipt_path: Optional[Path]) -> Optional[Path]:

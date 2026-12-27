@@ -696,15 +696,14 @@ def _claude_login_verdict() -> "ReachabilityVerdict":
     """Refuse a claude start on a login that is over (OI-3664); every doubt lets it start.
 
     Asked with the env the builder gets (the door's without the names the lane scrubs), so a
-    key the builder never sees cannot make an ended login look good. Nothing is booked: the
-    check is made anew at every start.
+    key the builder never sees cannot make an ended login look good. The check is made anew at
+    every start; a refused fire is booked by ``_record_login_refusal``.
     """
     import claude_login  # noqa: PLC0415
 
     env = claude_login.builder_env(os.environ)
     login = claude_login.read(env, now=datetime.now(timezone.utc))
-    folder = env.get("CLAUDE_CONFIG_DIR")
-    which = f"the claude login of config folder {folder}" if folder else "the default claude login"
+    which = claude_login.login_name(env)
     renew = claude_login.renew_command(env)
     ends = login.ends_at.strftime("%Y-%m-%d %H:%M UTC") if login.ends_at else None
     if login.state in ("ended", "signed_out"):
@@ -816,6 +815,24 @@ def _record_switch_refusal(
     )
 
 
+def _record_login_refusal(
+    plan: "ExecutionPlan", spec: "DispatchSpec", verdict: "ReachabilityVerdict", *, state_dir: Path,
+) -> None:
+    """Book a fire refused on an ended claude login (OI-3664); any other block is not booked here.
+
+    Class ``login_ended``: the refire guard passes over this receipt, so the same dispatch_id
+    fires once the login is renewed.
+    """
+    if verdict.code != "claude-login-ended":
+        return
+    from failure_classification import LOGIN_ENDED_PREFIX
+
+    _record_door_refusal_receipt(
+        plan, spec, state_dir=state_dir, error=f"{LOGIN_ENDED_PREFIX} {verdict.reason}",
+        booked_as="claude_login_refusal_receipt",
+    )
+
+
 def _content_class_verdict(plan: "ExecutionPlan", *, project_id: Optional[str], observed: Any = None) -> Optional[Reject]:
     """Which provider may get this work (ADR-117). The envelope asks the same again on the final prompt."""
     from content_class import content_paths, work_refusal
@@ -866,6 +883,8 @@ def _lane_verdict(
         return switch_reject
     reachability = _check_reachability(plan, spec, state_dir=state_dir)
     if reachability.block:
+        if not dry_run:
+            _record_login_refusal(plan, spec, reachability, state_dir=state_dir)
         return Reject(reachability.code, reachability.reason)
     return None
 
@@ -3984,8 +4003,11 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
     dispatch never ran, so it is no evidence that it already did, and the same dispatch_id
     fires once the operator switches the family back on. The door's refused-start receipt
     (``_is_start_refusal``, K-4c) is passed over for the same reason: ``blocked`` is a hard
-    failure status, but the refire never reached a worker.
+    failure status, but the refire never reached a worker. So is the refused start on an ended
+    claude login; a builder that ran and stopped on its login stays evidence of a run.
     """
+    from failure_classification import is_login_refusal
+
     receipts_path = state_dir / _RECEIPTS_FILENAME_REFIRE
     if not receipts_path.exists():
         return None
@@ -4005,7 +4027,7 @@ def _find_terminal_receipt_status(dispatch_id: str, *, state_dir: Path) -> Optio
                 status = rec.get("status")
                 if (status in _TERMINAL_RECEIPT_STATUSES
                         and rec.get("failure_class") not in (_SWITCHED_OFF_CLASS, "content_class_provider")  # neither ever ran
-                        and not _is_start_refusal(rec)):
+                        and not _is_start_refusal(rec) and not is_login_refusal(rec)):
                     last_status = status
     except OSError:
         return None
