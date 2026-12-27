@@ -44,7 +44,7 @@ class Tree:
     def start(self, exit_code: int = 0, **settings: str) -> None:
         """One SessionStart; returns when its worker has released the lock."""
         (self.root / "exit_code").write_text(str(exit_code))
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("VNX_", "GIT_", "PYTHONPATH"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("VNX_", "GIT_", "PYTHONPATH", "CLAUDE_ROLE"))}
         env.update(PATH=f"{self.root / 'bin'}{os.pathsep}{env['PATH']}",
                    VNX_STATE_DIR=str(self.root / ".vnx-data" / "state"), **settings)
         before = self.ends()
@@ -142,3 +142,28 @@ def test_check_mode_always_runs_and_leaves_no_stamp(tree: Tree) -> None:
 def test_both_reconcile_calls_get_the_niceness(tree: Tree) -> None:
     tree.start(VNX_STATE_REBUILD_NICE="7")
     assert (tree.root / "nice_args").read_text().splitlines() == ["-n 7", "-n 7"]
+
+
+def test_worker_session_starts_nothing_and_leaves_nothing(tree: Tree) -> None:
+    (tree.root / "exit_code").write_text("0")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("VNX_", "GIT_", "PYTHONPATH", "CLAUDE_ROLE"))}
+    env["VNX_CURRENT_DISPATCH_ID"] = "d-invented"
+    done = subprocess.run(["bash", str(tree.root / "scripts" / "hooks" / "session_reconcile_autoclose.sh")],
+                          cwd=tree.root, env=env, input="", text=True, capture_output=True, timeout=60)
+    assert (done.returncode, done.stderr) == (
+        0, "[vnx] session_reconcile_autoclose: skipped: worker session d-invented\n")
+    assert not (tree.root / ".vnx-data").exists()
+    assert tree.runs() == 0
+
+
+def test_orchestrator_with_a_marker_still_runs(tree: Tree) -> None:
+    tree.start(VNX_CURRENT_DISPATCH_ID="d-invented", CLAUDE_ROLE="orchestrator")
+    assert tree.runs() == 1
+
+
+@pytest.mark.parametrize("damage", [None, "raise RuntimeError\n"], ids=["missing", "broken"])
+def test_unreadable_actor_class_runs_as_before(tree: Tree, damage: str | None) -> None:
+    module = tree.root / "scripts" / "lib" / "actor_class.py"
+    module.unlink() if damage is None else module.write_text(damage)
+    tree.start(VNX_CURRENT_DISPATCH_ID="d-invented")
+    assert tree.runs() == 1

@@ -1,0 +1,1 @@
+- Hooks know a builder by the marker its lane sets (`VNX_CURRENT_DISPATCH_ID`): no reconcile on a builder start, no push to main, no doorbell, no T0 guard (OI-3697).

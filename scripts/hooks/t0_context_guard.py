@@ -97,21 +97,17 @@ def _is_t0_session(cwd: str, env: dict) -> bool:
     heuristic. No T1/T2/T3 signal at all -> assume T0 (matches the existing
     default: T0 runs at the project root, not under terminals/T{n}).
 
-    A tmux-spawn dispatch worker is NOT T0 — it typically has no
-    VNX_TERMINAL set AND runs in an isolated dispatch worktree
-    (.vnx-data/worktrees/dispatch-*), which does not match the
-    .claude/terminals/T{1,2,3} cwd pattern either. Without a check, such a
-    worker fell through to the "assume T0" default and was taken for T0. VNX_DISPATCH_ID / VNX_TMUX_SIGNAL_DIR are the
-    repo-wide markers a dispatched worker always carries (set together by
-    tmux_interactive_dispatch.py before `claude` launches — see
-    hooks/git/pre-push for the same convention) — their presence means
-    NON-T0 regardless of cwd, unless
-    VNX_TERMINAL was explicitly set to T0 above.
+    A dispatch worker is NOT T0, yet it typically has no VNX_TERMINAL and its
+    worktree does not match the .claude/terminals/T{1,2,3} cwd pattern. A
+    builder carries VNX_CURRENT_DISPATCH_ID (VNX_DISPATCH_ID is the older
+    marker of the removed tmux lane, as is VNX_TMUX_SIGNAL_DIR): any of them
+    means NON-T0 regardless of cwd, unless VNX_TERMINAL was explicitly set to
+    T0 above.
     """
     terminal_env = env.get("VNX_TERMINAL") or env.get("VNX_TERMINAL_ID")
     if terminal_env:
         return terminal_env.strip().upper() == "T0"
-    if env.get("VNX_DISPATCH_ID") or env.get("VNX_TMUX_SIGNAL_DIR"):
+    if env.get("VNX_DISPATCH_ID") or env.get("VNX_CURRENT_DISPATCH_ID") or env.get("VNX_TMUX_SIGNAL_DIR"):
         return False
     return _WORKER_TERMINAL_CWD_RE.search((cwd or "").replace("\\", "/")) is None
 
