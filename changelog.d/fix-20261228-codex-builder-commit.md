@@ -1,0 +1,1 @@
+- Lane: new module `lane_commit.py` commits what a codex builder left in its worktree, with a git of its own that runs no hook, filter or setting of the checkout. A tracked change outside the dispatch paths, a nested repository, a moved HEAD or an empty result is refused with its reason. Nothing calls it yet (part 3 of 4).
