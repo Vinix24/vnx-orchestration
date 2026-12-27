@@ -58,7 +58,7 @@
           },
           {
             "type": "command",
-            "command": "bash -c 'f=\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" end'",
+            "command": "bash -c 'f=\"$(git -C \"${CLAUDE_PROJECT_DIR:-.}\" rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" end'",
             "timeout": 10
           }
         ]
@@ -69,8 +69,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'f=\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" changed'",
+            "command": "bash -c 'f=\"$(git -C \"${CLAUDE_PROJECT_DIR:-.}\" rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" changed'",
             "asyncRewake": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "CwdChanged": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'f=\"$(git -C \"${CLAUDE_PROJECT_DIR:-.}\" rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" moved'",
             "timeout": 10
           }
         ]
@@ -82,7 +94,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'f=\"$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" start'",
+            "command": "bash -c 'f=\"$(git -C \"${CLAUDE_PROJECT_DIR:-.}\" rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh\"; [ ! -f \"$f\" ] || exec bash \"$f\" start'",
             "timeout": 10
           }
         ]

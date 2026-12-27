@@ -148,7 +148,6 @@ def hang_vnx(box):
 
 
 FAILURES = {
-    "ledger-changed": ("changed", break_ledger, {}, "LedgerUnreadable"),
     "ledger-end": ("end", break_ledger, {}, "LedgerUnreadable"),
     "module": ("start", lambda box: (copy(box) / "scripts/lib/agent_message_roles.py").unlink() or box, {},
                "ModuleNotFoundError"),
@@ -387,6 +386,7 @@ def test_both_levels_acting_on_one_call_does_no_harm(home):
     before = ledger(home)
     assert result(run(home, "changed", rung)) == user(home, "FileChanged") == (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')
     assert ledger(home) == before
+    assert both(home, home / "client", level=user) == [watched(home), RINGS]  # outside every role folder
     # The other call releases between the look at the ledger and the release of this one: run the release twice.
     (home / "bin/vnx").write_text(f'bash "{ROOT}/bin/vnx" "$@"\nexec bash "{ROOT}/bin/vnx" "$@"\n')
     assert user(home, "SessionEnd") == (0, "", "")
@@ -518,3 +518,46 @@ def test_a_word_the_hook_does_not_know_does_nothing(pair):
     before = ledger(pair)
     assert result(run(pair, "newer-word", {"tool_input": {"to": sock()}})) == (0, "", "")
     assert ledger(pair) == before
+
+
+RINGS = (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')
+def watched(box):
+    said = {"hookEventName": "CwdChanged", "watchPaths": [str(bell.bell_path(messages_dir(box), ROLE))]}
+    return 0, json.dumps({"hookSpecificOutput": said}) + "\n", ""
+def both(box, folder, level=run, **env):  # ``moved`` and ``changed`` of a session that stands in ``folder``
+    payload = {"cwd": str(folder), "file_path": str(bell.bell_path(messages_dir(box), ROLE))}
+    if level is run:
+        return [result(run(box, word, payload, **env)) for word in ("moved", "changed")]
+    return [user(box, event, folder, **env) for event in ("CwdChanged", "FileChanged")]
+
+
+@pytest.mark.parametrize("project, cwd", [(ROOT, None), (ROOT / ".claude/terminals/T0", None), (None, ROOT / "docs")],
+                         ids=["root", "t0", "unset"])
+def test_the_project_commands_find_the_hook_after_a_cd(box, project, cwd):
+    started(box)
+    hooks = json.loads((ROOT / ".claude" / "settings.json").read_text())["hooks"]
+    payload = {"cwd": str(cwd or box), "file_path": str(bell.bell_path(messages_dir(box), ROLE))}
+    for event, expected in (("CwdChanged", watched(box)), ("FileChanged", RINGS)):
+        (own,) = [h["command"] for g in hooks[event] for h in g["hooks"] if guard_install.BELL_HOOK in h["command"]]
+        done = run(box, None, payload, argv=["sh", "-c", own], CLAUDE_PROJECT_DIR=project and str(project))
+        assert result(done) == expected, event
+
+
+@pytest.mark.parametrize("damage", [lambda box: None, lambda box: (box / "roles.json").write_text("{"), break_ledger],
+                         ids=["sound", "roles", "ledger"])
+def test_a_session_that_holds_nothing_hears_and_says_nothing(home, damage):
+    damage(home)
+    for folder in (home / "project", home / "client"):
+        assert both(home, folder) == both(home, folder.name, level=user) == [(0, "", "")] * 2
+
+
+def test_no_watch_when_off_or_after_a_rotation(box):
+    run(box, "start")
+    for env in ({"VNX_MSG_DOORBELL": "0"}, {"VNX_MSG_ENABLED": "0"}, {"VNX_DISPATCH_ID": "d1"}):
+        assert both(box, box, **env) == [(0, "", "")] * 2, env
+    run(box, "start", {"session_id": "s-old"})
+    assert result(run(box, "moved", {"session_id": "s-old"})) == watched(box)
+    prove(box, {})
+    assert run(box, "start").returncode == 0
+    assert result(run(box, "moved", {"session_id": "s-old"})) == (0, "", "")
+    assert result(run(box, "moved")) == watched(box)
