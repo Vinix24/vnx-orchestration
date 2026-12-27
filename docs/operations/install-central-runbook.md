@@ -322,6 +322,12 @@ Four steps stay operator actions. VNX does not do them for you:
 
 ## Rollback procedure
 
+### Migrations in release v1.14.1
+
+Release 1.14.1 migrates no store and adds no configuration key. Going back to 1.14.0 needs no
+step in a store. `vnx guard install --bell on` adds the new hook entry for the bell
+(`CwdChanged`) to the Claude Code accounts.
+
 ### Migrations in release v1.14.0
 
 Release 1.14.0 migrates no store: no new migration file, no `user_version` change
