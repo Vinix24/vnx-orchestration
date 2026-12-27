@@ -98,9 +98,10 @@ def test_a_proposal_without_its_point_is_named_and_repaired(cli, monkeypatch, er
         ("question_differs", "px"), ("not_answered", "pas"), ("not_presented", "pah"), ("answer_differs", "pasn"))),
     (3, "expired", lambda cli: setattr(cli.go("pasw"), "clock", NOW + 14 * DAY)), (2, "input_invalid", lambda cli: os.chdir(cli.box.base) or cli.ask()),
     *((5, "ledger_unreadable", lambda cli, name=name, bad=bad, argv=argv: getattr(cli.go("pasw"), name).write_bytes(bad) and argv)
-      for name in ("inbox", "ledger") for bad in (b"{\n", b'{"kind":[]}\n', b"[" * 100000) for argv in (["list"], None))])
+      for name in ("inbox", "ledger") for bad in (b"{\n", b'{"kind":[]}\n', b"[" * 100000) for argv in (["list"], ["show"], None))])
 def test_a_refusal_has_its_code_first_and_writes_nothing(cli, status, code, setup):
     argv, before = setup(cli), cli.bytes()
+    argv = [*argv, cli.box.sha] if argv == ["show"] else argv
     got, out, err = cli(*(argv if isinstance(argv, list) else ["accept", cli.box.point]))
     assert (got, out, err.split()[0], cli.bytes()) == (status, "", code, before), err
     assert not any(hidden in err for hidden in (str(cli.box.base), FAKE, "plan.md", "operating", "zeta", "dlv-1"))
@@ -110,8 +111,24 @@ def test_a_refusal_has_its_code_first_and_writes_nothing(cli, status, code, setu
 def test_the_seven_states_and_which_one_wins(cli, steps, state):
     box, one, claims = cli.go(steps), cli.one(), 3 * ("u" in steps)
     assert (one["state"], one["claims"], len(one["open"]), one["grant_id"]) == (state, claims, claims, sg.grant_id_for(PID, box.point) if "g" in steps else None)
+    shown = json.loads(cli("show", box.sha, "--json")[1])
+    assert (shown["state"], shown["grant_id"]) == (one["state"], one["grant_id"])
+    assert {f"state: {state}", f"grant_id: {one['grant_id'] or 'none'}", *one["open"]} <= set(cli("show", box.sha)[1].splitlines())
     box.clock = NOW + 14 * DAY
     assert cli.one()["state"] == ("revoked" if state == "revoked" else "expired")
+
+def test_show_prints_the_exact_argv_and_an_unknown_hash_is_an_error(cli):
+    item = {**ITEM, "argv": ["grep", "--", "a 'b' \"c\"; $(d) *\n\x1b[2J\x7f\u202e", "docs/plan.md"]}
+    sha = json.loads(cli(*cli.ask([item]), "--json")[1])["proposal_sha256"]
+    lines = cli("show", sha)[1].splitlines()
+    (line,) = [one for one in lines if one.startswith("item ")]
+    assert json.loads(line[5:]) == item and line.isascii() and all(one.isprintable() for one in lines)
+    fields = json.loads(cli("show", sha, "--json")[1])
+    assert fields["items"] == [item] and all(f"{name}: {fields[name]}" in lines for name in (
+        "project_id", "holder_role", "action", "scope_ref", "scope_sha256", "max_uses"))
+    for unknown in ("0" * 64, sha[:12]):
+        code, out, err = cli("show", unknown)
+        assert (code, out, err.split()[0]) == (2, "", "input_invalid")
 
 def test_revoke_without_a_role_and_with_the_switch_off(cli, monkeypatch):
     box, argv = cli.go("paswgu"), ["revoke", cli.box.gid, "--reason", FAKE]
@@ -131,10 +148,20 @@ def test_the_invocation_ledger_holds_the_form_and_no_value():
                        ("accept eb6ae5e0b911d9b2", "accept <sha>"), (f"revoke G-{'0' * 16} --reason text", "revoke <arg> --reason")):
         assert build_vorm(["grant", *argv.split()]) == f"vnx grant {form}"
 
-@pytest.mark.parametrize("mode, code", [("operator", 0), ("starter", 1)])
-def test_through_bin_vnx(machine, mode, code):  # noqa: F811
+REVOKE = ("revoke", "G-" + "0" * 16, "--reason", "x")
+
+@pytest.mark.parametrize("mode, argv, code", [
+    ("operator", ("list",), 0), ("starter", REVOKE, 3),
+    *(("starter", argv, 1) for argv in (("list",), ("show", "0" * 64), ("propose",), ("accept", "0" * 16), ()))])
+def test_through_bin_vnx(machine, mode, argv, code):  # noqa: F811
     (store := machine.home / ".vnx-data/alpha").mkdir(parents=True)
     (store / "mode.json").write_text(json.dumps({"mode": mode}))
-    done = subprocess.run([str(machine.root / "system/bin/vnx"), "grant", "list"], cwd=machine.root / "alpha", capture_output=True,
+    done = subprocess.run([str(machine.root / "system/bin/vnx"), "grant", *argv], cwd=machine.root / "alpha", capture_output=True,
                           text=True, timeout=60, env={"PATH": os.environ["PATH"], "HOME": str(machine.home)})
-    assert (done.returncode, done.stdout == "no proposals\n") == (code, code == 0), done.stderr
+    assert done.returncode == code, done.stdout + done.stderr
+    if code == 3:
+        assert (done.stdout, done.stderr.split()[0]) == ("", "unknown_grant"), done.stderr
+    elif code == 1:  # the gate writes its refusal to stdout
+        assert "'grant' requires a different mode (current: starter)" in done.stdout, done.stdout + done.stderr
+    else:
+        assert done.stdout == "no proposals\n"

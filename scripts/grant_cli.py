@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx grant propose | list | accept | revoke, with the exit codes of ADR-116, decision 4.
+"""vnx grant propose | show | list | accept | revoke, with the exit codes of ADR-116, decision 4.
 The first word on stderr is the reason code. An error text holds no path, argument or role."""
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="vnx grant", allow_abbrev=False)
     sub, commands = parser.add_subparsers(dest="cmd", required=True), {}
     for run, text, *ids in ((_propose, "write one proposal and ask the operator"), (_list, "every proposal with its state"),
+                            (_show, "one proposal with every item in full", "proposal_sha256"),
                             (_accept, "write the grant of an answered point", "point_id"), (_revoke, "take a grant back", "grant_id")):
         cmd = commands[run] = sub.add_parser(run.__name__[1:], help=text, allow_abbrev=False)  # a part of a flag is unknown
         cmd.set_defaults(run=run)
@@ -92,7 +93,7 @@ def state_name(proposal: sg.Proposal, grant, claims: int, asked: bool, answered:
 def _open(claims) -> list:
     return [f"open claim {one.item_id}#{one.seq} {sg.state_of(one)}" for one in claims if one.outcome is None]
 
-def _list(args, project: str, state: Path, now: datetime) -> int:
+def _rows(project: str, state: Path, now: datetime) -> list:
     fold = sg.read_fold(state, project)
     opened, answered = ({one["point_id"] for one, _ in sg._inbox(state, project, kind, "kind")}  # unreadable: the refusal of accept
                         for kind in ("opened", "answer"))
@@ -102,6 +103,19 @@ def _list(args, project: str, state: Path, now: datetime) -> int:
         claims = [use for use in fold.executions.values() if grant is not None and use.grant_id == grant.grant_id]
         rows.append({**data, "claims": len(claims), "grant_id": grant and grant.grant_id, "open": _open(claims), "state": state_name(
             one, grant, len(claims), data["point_id"] in opened, data["point_id"] in answered, now)})
+    return rows
+
+def _show(args, project: str, state: Path, now: datetime) -> int:
+    data = next((one for one in _rows(project, state, now) if one["proposal_sha256"] == args.proposal_sha256), None)
+    if data is None:
+        raise sg.InputRefused("input_invalid", "the ledger has no proposal with this full hash")
+    named = ("proposal_sha256", "point_id", "question", "copy_block", "project_id", "holder_role", "action", "scope_ref",
+             "scope_sha256", "max_uses", "expires_at", "state", "grant_id")
+    return _out(args, data, [*(f"{name}: {data[name] or 'none'}" for name in named), *data["open"],
+                             *("item " + json.dumps(dict(item)) for item in data["items"])])
+
+def _list(args, project: str, state: Path, now: datetime) -> int:
+    rows = _rows(project, state, now)
     return _out(args, {"proposals": rows}, [
         f"{one['proposal_sha256'][:12]} {one['holder_role']} {one['action']} {len(one['items'])} items, {one['claims']}/{one['max_uses']} "
         f"claims, until {one['expires_at']}: {', '.join([one['state'], *one['open']])}" for one in rows] or ["no proposals"])

@@ -474,7 +474,7 @@ Process commands (visibility and control):
   action sweep --project <id>  Close what has passed its time, for a timer; the answer is JSON
   action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   action probe --project <id> --trigger timer|hand [--observed]  Test the approval box with made-up content, for a timer; with --observed the accounts on stdin; exit 0 passed, 3 partial, 4 failed
-  grant propose|list|accept|revoke [--json]  Standing grants: ask, read, record the answer, take back (ADR-116)
+  grant propose|show|list|accept|revoke [--json]  Standing grants: ask, read, record the answer, take back (ADR-116)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
   morning-round tick [--project-id <id>] [--dry-run]  Start the morning round per project (idempotent per day)
   morning-round stop [--project-id <id>] --reason decided|deadline  End the round once per project and day
@@ -2707,7 +2707,7 @@ main() {
   # A help request goes past it: what is left here prints its own usage. The door keeps its own order.
   if [ "$cmd" != dispatch ] && [[ "${1:-}" =~ ^(-h|--help)$ ]]; then
     export PYTHONDONTWRITEBYTECODE=1
-  else
+  elif [ "$cmd" != grant ] || [ "${1:-}" != revoke ]; then  # ADR-116 decision 5: anyone may revoke, in any mode
     _check_mode_gate "$cmd" || exit 1
   fi
 
