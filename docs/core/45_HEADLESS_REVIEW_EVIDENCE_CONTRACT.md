@@ -148,7 +148,8 @@ Every `review_gate_result` relevant to closure MUST include:
 | `contract_hash` | Yes | Must match the request contract hash |
 | `report_path` | Yes | Path to normalized markdown report |
 | `blocking_findings` | Yes | Array, may be empty |
-| `advisory_findings` | Yes | Array, may be empty |
+| `advisory_findings` | Yes | Array, may be empty; pre-scan notices come after the warnings |
+| `prescan_notices` | No | `{"count": n, "files": [...]}`, only when `n` is not 0. The report lists these apart from `### Advisory`, as one bullet under `### Pre-scan notices` |
 | `blocking_count` | Yes | Integer |
 | `advisory_count` | Yes | Integer |
 | `required_reruns` | Yes | Array, may be empty |

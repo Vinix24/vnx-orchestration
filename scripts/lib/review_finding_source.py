@@ -42,7 +42,7 @@ _PLAIN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _RUBRIC_RE = re.compile(r"^\s*(missing_risk_class:\s*T\d+)\b\s*[—–:-]*\s*")
 _EXCLUDED_REASKS = ("confirmed_advisory", "unavailable", "not_run")
 _BLOCKING_COUNT_RE = re.compile(r"^Blocking count:[ \t]*(\d+)[ \t]*$", re.MULTILINE)
-_BLOCKING_LIST_RE = re.compile(r"^### Blocking[ \t]*$(.*?)(?=^### Advisory[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+_BLOCKING_LIST_RE = re.compile(r"^### Blocking[ \t]*$(.*?)(?=^### (?:Advisory|Pre-scan notices)[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
 _BULLET_RE = re.compile(r"^- \[BLOCKING\] ", re.MULTILINE)
 _SEVERITY_SUFFIX_RE = re.compile(r"\s*\(original severity: ([^()]*)\)\s*\Z")
 
