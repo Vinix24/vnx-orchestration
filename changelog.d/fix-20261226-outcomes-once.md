@@ -1,1 +1,0 @@
-- The open outcomes, the ledger verdict and the learning loop group the ledger per dispatch once instead of walking the whole ledger for every dispatch (OI-3668).

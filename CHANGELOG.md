@@ -6,6 +6,34 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-29
+
+A build of the T0 state no longer goes through the whole receipt ledger again for every dispatch. On my store (a ledger of 228 MB) one build took between two and three minutes on a full core; with the first of the two changes it takes 18 seconds, and the second brings its peak memory from 2,173 to 412 MB. The receipt processor starts this build after receipts, so on a busy day it held a core for hours.
+
+The bell of the mailbox (`vnx msg`) also keeps ringing now. Claude Code forgets which files it watches when a session changes its working directory, so after the first `cd` a session was no longer woken by a message.
+
+This is a patch on 1.14.0 with three pull requests: #3690, #3696 and #3725. The last one is the change of #3723 on main.
+
+What changes:
+
+The open outcomes, the ledger verdict and the learning loop group the ledger per dispatch once.
+
+The build reads the ledger line by line or from the end, and leaves the heaviest fields out of the open outcomes.
+
+A new hook on `CwdChanged` sets the watch of the bell again after a `cd`, and the bell rings from any directory for a session that holds a role. A session without a role hears and says nothing.
+
+When you use the bell in folders outside this project, run `vnx guard install --bell on` once after the update: it adds the new hook entry to your Claude Code accounts. I did not test whether an open session picks it up, so start such a session again.
+
+What stays the same: the content of the state. I compared old and new on eleven real stores and the outcome was byte for byte equal. Two readings differ: a ledger line that holds U+2028, U+2029 or U+0085 inside a text is now read instead of skipped, and a byte that is not UTF-8 no longer stops the status refresh of the tracks. There is no new configuration key and no migration.
+
+To go back, pin 1.14.0 again. No store needs a step. The new hook entry may stay: 1.14.0 does nothing with it.
+
+- The open outcomes, the ledger verdict and the learning loop group the ledger per dispatch once instead of walking the whole ledger for every dispatch (OI-3668).
+
+- A build of the T0 state reads the receipt ledger line by line or from the end, and the open outcomes leave its heaviest fields out, so it no longer holds the whole ledger in memory (OI-3658).
+
+- The mailbox bell is watched again after a `cd` (new `CwdChanged` hook) and rings from any directory (OI-3707).
+
 ## [1.14.0] - 2026-12-25
 
 This release gives agents a way to send each other messages, puts the content rules of the operator in front of every outside provider, and lets a track close only after its evidence was read. Messages and standing grants ship switched off. I counted 154 commits since v1.13.0 (`git log --format='%h %s' v1.13.0..origin/main`: 68 feat, 58 fix, 14 docs, 10 test, 3 refactor, 1 ci), #3436 to #3636, and 154 changelog fragments, which the entries below come from. The themes follow, with every pull request in one of them. Code that no command, hook or daemon reaches yet stands apart, under "Groundwork".
