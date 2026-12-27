@@ -48,6 +48,8 @@ RECEIPT_PROCESSOR_APP_PID_FILE="$VNX_PIDS_DIR/receipt_processor.pid"
 BACKOFF_INIT="${VNX_SUPERVISOR_BACKOFF_INIT:-2}"
 BACKOFF_MAX="${VNX_SUPERVISOR_BACKOFF_MAX:-60}"
 BACKOFF_STABLE="${VNX_SUPERVISOR_BACKOFF_STABLE:-60}"
+# Helpers of a hard-killed processor keep its lock a few seconds; a supervisor without launchd must outlast that.
+HELD_STARTS_LIMIT=5
 
 # Parse arguments
 ONCE_MODE=0
@@ -156,6 +158,31 @@ _clear_stale_receipt_processor_lock() {
     fi
 }
 
+# flock -E 75 means held. Any other failure counts as free: the processor itself then fails loudly.
+_processor_lock_held() {
+    local rc=0
+    flock -n -x -E 75 "$RECEIPT_PROCESSOR_LOCK_DIR" true || rc=$?
+    [ "$rc" -ne 75 ] || return 0
+    [ "$rc" -eq 0 ] || _log "flock on $RECEIPT_PROCESSOR_LOCK_DIR failed (rc=$rc) — counting it as free"
+    return 1
+}
+
+_log_processor_held() {
+    local pid
+    pid="$(cat "$RECEIPT_PROCESSOR_PID_FILE" 2>/dev/null)" || pid=""
+    _log "Another process holds the receipt_processor lock (PID: ${pid:-unknown}) — $1"
+}
+
+_backoff_sleep() {
+    sleep "$backoff"
+
+    # Exponential backoff, capped at max.
+    backoff=$((backoff * 2))
+    if [ "$backoff" -gt "$BACKOFF_MAX" ]; then
+        backoff=$BACKOFF_MAX
+    fi
+}
+
 _log "Receipt processor supervisor started (PID: $$)"
 _log "Watching: $RECEIPT_PROCESSOR_SCRIPT"
 _log "Backoff config: init=${BACKOFF_INIT}s max=${BACKOFF_MAX}s stable=${BACKOFF_STABLE}s"
@@ -165,12 +192,28 @@ if [ ! -f "$RECEIPT_PROCESSOR_SCRIPT" ]; then
     exit 1
 fi
 
+# Non-zero exit: launchd starts the job again, so it takes over when the other processor ends.
+if _processor_lock_held; then
+    _log_processor_held "exiting"
+    exit 75
+fi
+
 # Main restart loop
+held_starts=0
 backoff=$BACKOFF_INIT
 restart_count=0
 
 while [ "$_STOP" = "0" ]; do
     _clear_stale_receipt_processor_lock
+
+    if _processor_lock_held; then
+        held_starts=$((held_starts + 1))
+        _log_processor_held "not starting (${held_starts}/${HELD_STARTS_LIMIT})"
+        [ "$held_starts" -lt "$HELD_STARTS_LIMIT" ] || exit 75
+        _backoff_sleep
+        continue
+    fi
+    held_starts=0
 
     _log "Starting receipt_processor (attempt #$((restart_count + 1)), backoff=${backoff}s on next crash)"
     start_ts=$(date +%s)
@@ -207,13 +250,7 @@ while [ "$_STOP" = "0" ]; do
 
     restart_count=$((restart_count + 1))
     _log "Restarting receipt_processor in ${backoff}s (restart #${restart_count})..."
-    sleep "$backoff"
-
-    # Exponential backoff, capped at max.
-    backoff=$((backoff * 2))
-    if [ "$backoff" -gt "$BACKOFF_MAX" ]; then
-        backoff=$BACKOFF_MAX
-    fi
+    _backoff_sleep
 done
 
 rm -f "$PID_FILE"

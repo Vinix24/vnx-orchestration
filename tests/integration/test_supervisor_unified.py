@@ -41,7 +41,7 @@ def _vnx_env(tmp_dir: Path) -> dict:
     env["VNX_REPORTS_DIR"] = str(tmp_dir / "unified_reports")
     env["VNX_DB_DIR"] = str(tmp_dir / "database")
     env["VNX_SUPERVISOR_BACKOFF_INIT"] = "1"
-    env["VNX_SUPERVISOR_BACKOFF_MAX"] = "2"
+    env["VNX_SUPERVISOR_BACKOFF_MAX"] = "1"
     env["VNX_SUPERVISOR_BACKOFF_STABLE"] = "999"
     return env
 
@@ -163,7 +163,7 @@ def _launch_supervisor_with_fake_child(
     env = _vnx_env(tmp_dir)
     # Do NOT set VNX_HOME — vnx_paths.sh resets it (and unsets the data path
     # overrides) when inherited VNX_HOME mismatches the script-derived value.
-    cmd = ["bash", str(fake_supervisor)]
+    cmd = ["/bin/bash", str(fake_supervisor)]
     if once:
         cmd.append("--once")
     proc = subprocess.Popen(
@@ -340,6 +340,107 @@ def test_e_supervisor_singleton(tmp_path: Path):
         )
     finally:
         _stop_supervisor(sup1)
+
+
+# ---------------------------------------------------------------------------
+# Test F — the processor's own lock is held by another process (OI-3695)
+# ---------------------------------------------------------------------------
+
+def _hold_processor_lock(tmp_path: Path) -> subprocess.Popen:
+    """Hold receipt_processor.sh.lock in an own process group until it is killed."""
+    lock = tmp_path / "locks" / "receipt_processor.sh.lock"
+    holder = subprocess.Popen(["flock", "-o", str(lock), "sh", "-c", "echo up; exec sleep 60"],
+                              stdout=subprocess.PIPE, start_new_session=True)
+    holder.stdout.readline()
+    return holder
+
+
+def _end_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait(timeout=10)
+
+
+def _wait_for_text(path: Path, text: str, timeout: float = 15.0) -> str:
+    deadline = time.time() + timeout
+    seen = ""
+    while time.time() < deadline:
+        seen = path.read_text() if path.exists() else ""
+        if text in seen:
+            return seen
+        time.sleep(0.1)
+    raise TimeoutError(f"{text!r} not in {path}: {seen!r}")
+
+
+@pytest.mark.parametrize("once", [False, True])
+def test_held_processor_lock_refuses_the_supervisor(tmp_path: Path, once: bool):
+    _make_dirs(tmp_path)
+    fake_child = tmp_path / "fake_receipt_child.sh"
+    _write_fake_child(fake_child)
+    (tmp_path / "pids" / "receipt_processor.sh.pid").write_text(f"{os.getpid()}\n")
+    holder = _hold_processor_lock(tmp_path)
+    sup = None
+    try:
+        sup, _env = _launch_supervisor_with_fake_child(
+            tmp_path, RECEIPT_SUPERVISOR, fake_child, "receipt_processor", once=once)
+        assert sup.wait(timeout=15) == 75
+    finally:
+        if sup:
+            _end_group(sup)
+        _end_group(holder)
+    assert not Path(str(fake_child) + ".runs").exists()
+    log_text = (tmp_path / "logs" / "receipt_processor_supervisor.log").read_text()
+    assert f"(PID: {os.getpid()})" in log_text
+
+
+def test_helper_that_outlives_a_killed_processor_is_waited_out(tmp_path: Path):
+    _make_dirs(tmp_path)
+    fake_child = tmp_path / "fake_receipt_child.sh"
+    runs = Path(str(fake_child) + ".runs")
+    # The first run leaves a helper that keeps the lock for 3 seconds and is then killed hard.
+    fake_child.write_text(
+        f'#!/bin/bash\nsource "{tmp_path}/scripts/singleton_enforcer.sh"\n'
+        f'enforce_singleton receipt_processor.sh\necho $$ >> "{runs}"\n'
+        f'if [ "$(wc -l < "{runs}")" -eq 1 ]; then (sleep 3; :) & kill -9 $$; fi\nexec sleep 60\n')
+    sup = None
+    try:
+        sup, _env = _launch_supervisor_with_fake_child(
+            tmp_path, RECEIPT_SUPERVISOR, fake_child, "receipt_processor")
+        deadline = time.time() + 20
+        while time.time() < deadline and (not runs.exists() or len(runs.read_text().split()) < 2):
+            time.sleep(0.1)
+        assert len(runs.read_text().split()) == 2
+        assert sup.poll() is None
+        assert "not starting (1/5)" in (tmp_path / "logs" / "receipt_processor_supervisor.log").read_text()
+    finally:
+        if sup:
+            _end_group(sup)
+
+
+def test_lock_that_stays_held_ends_the_supervisor_after_five_tries(tmp_path: Path):
+    _make_dirs(tmp_path)
+    fake_child = tmp_path / "fake_receipt_child.sh"
+    _write_fake_child(fake_child)
+    runs = Path(str(fake_child) + ".runs")
+    log_file = tmp_path / "logs" / "receipt_processor_supervisor.log"
+    holder = sup = None
+    try:
+        sup, _env = _launch_supervisor_with_fake_child(
+            tmp_path, RECEIPT_SUPERVISOR, fake_child, "receipt_processor")
+        first_pid = _read_pid(Path(str(fake_child) + ".pid"), timeout=10)
+        # The fake child takes no lock, so the holder stands for what outlives it.
+        holder = _hold_processor_lock(tmp_path)
+        os.kill(first_pid, signal.SIGKILL)
+        _wait_for_text(log_file, "not starting (5/5)", timeout=30)
+        assert sup.wait(timeout=10) == 75
+    finally:
+        if sup:
+            _end_group(sup)
+        if holder:
+            _end_group(holder)
+    assert len(runs.read_text().split()) == 1
 
 
 if __name__ == "__main__":

@@ -196,3 +196,28 @@ exec sleep 30
         r = _spawn_acquirer(singleton_env, name, hold_seconds=0.05)
         assert r.returncode == 0
         assert "Lock acquired" in r.stdout, f"After SIGKILL, next acquire failed: {r.stdout}"
+
+
+_BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"  # the fault is in bash 3.2
+
+
+@pytest.mark.parametrize("b_is_held", [True, False])
+def test_child_takes_its_own_lock_although_it_inherits_fd_200(singleton_env, b_is_held):
+    locks = Path(singleton_env["VNX_LOCKS_DIR"])
+    child = f'source "{SINGLETON_SH}"; enforce_singleton b; flock -n -E 75 "{locks}/b.lock" true; echo "b_rc=$?"'
+    parent = (f'exec 200>"{locks}/a.lock"; flock -n 200 || exit 9; "{_BASH}" -c \'{child}\'; '
+              f'flock -n -E 75 "{locks}/a.lock" true; echo "a_rc=$?"')
+    holder = None
+    try:
+        if b_is_held:
+            holder = subprocess.Popen(["flock", "-o", str(locks / "b.lock"), "sh", "-c", "echo up; exec sleep 30"],
+                                      stdout=subprocess.PIPE, start_new_session=True)
+            holder.stdout.readline()
+        out = subprocess.run([_BASH, "-c", parent], env=singleton_env, capture_output=True, text=True, timeout=30).stdout
+    finally:
+        if holder:
+            os.killpg(holder.pid, 9)
+            holder.wait(timeout=10)
+    assert ("Another instance of b" in out) is b_is_held, out
+    assert ("b_rc=75" in out) is not b_is_held, out
+    assert "a_rc=75" in out, out
