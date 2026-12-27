@@ -64,7 +64,7 @@ While the switch is off, `send`, `ack`, `update` and `listen` refuse and write n
 ## The doorbell
 
 `SessionStart` takes the role of the directory and watches its bell file, `FileChanged` wakes the session when that file
-is replaced, and `SessionEnd` gives the role back. A failure is one line on stderr with exit 1 and blocks nothing.
+is replaced, and `SessionEnd` gives the role back. A `cd` clears the watch, so `CwdChanged` (`moved`) sets it again. A failure is one line on stderr with exit 1 and blocks nothing.
 
 At every start, also after `/clear` and after a compaction, a session that holds its role is told which role it holds,
 which roles it can write to now, which it has a route to but cannot write to (with the reason code), and how to send and
@@ -83,16 +83,16 @@ failure is one line on stderr with exit 1.
 The class of the sender's folder counts in this hint and in the start text: a role in a client folder without a row in
 `own_message_senders` can write to nobody, and an unreadable boundary file is named with its reason code.
 
-`.claude/settings.json` registers the first three for this project; `send` has no project entry. The three entries are
-`SessionStart` (`start`), `SessionEnd` (`end`) and `FileChanged` (`changed`, with `asyncRewake`), each with `"timeout":
+`.claude/settings.json` registers all but `send` for this project. The four entries are `SessionStart` (`start`),
+`SessionEnd` (`end`), `FileChanged` (`changed`, with `asyncRewake`) and `CwdChanged` (`moved`), each with `"timeout":
 10` and this command, `<event>` filled in:
-`bash -c 'f="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
+`bash -c 'f="$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --show-toplevel 2>/dev/null || echo .)/scripts/hooks/agent_message_bell_hook.sh"; [ ! -f "$f" ] || exec bash "$f" <event>'`
 
-For roles in other folders: `vnx guard install --bell on` installs the guard and adds the three entries to every Claude Code
-account (or to each `--config-dir`) plus the `send` entry, `--bell off` removes only those four, `--dry-run` shows the difference. `--bell on` refuses
+For roles in other folders: `vnx guard install --bell on` installs the guard and adds the four entries to every Claude Code
+account (or to each `--config-dir`) plus the `send` entry, `--bell off` removes only those five, `--dry-run` shows the difference. `--bell on` refuses
 a release whose hook does not know the user level.
-`vnx guard check` shows the four entries per account. No entries means the bell is off and is fine; it fails when entries
-are there without a readable hook file in `current`, and when the set is half, differing or duplicate. These hooks act only when the working directory lies in a folder of
+`vnx guard check` shows the five entries per account. No entries means the bell is off and is fine; it fails when entries
+are there without a readable hook file in `current`, and when the set is half, differing or duplicate. Apart from `changed` and `moved` (any directory, ledger holders only), these hooks act only when the working directory lies in a folder of
 `VNX_MSG_ROLES_FILE`; elsewhere, or without that file, they write and report nothing, also when they fail. The user-level
 call for an event stops only when the project calls the hook for that event without a matcher (none, empty or `*`), as a
 `command` without a condition field (on `FileChanged` with `asyncRewake`). Otherwise both act, which does no harm.
