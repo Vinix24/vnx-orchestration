@@ -80,14 +80,14 @@ project-a · geen tracks in beweging
 - The tracks are the first two of the pane's Tracks order: builders first, then open PRs, then recent deliverables, then priority, then id. A track with deliverables shows the same 8-cell bar as the pane and `X/Y` (done of all). A track without deliverables shows `: geen plan`, one whose deliverables could not be read shows `: ?`.
 - A track id longer than 28 display cells is cut with `…`.
 - `1 bouwer` or `N bouwers` stands only when at least one builder runs (`live_work.counts.live + live_work.counts.starting`; `stale` and `unmeasured` entries are not builders). It is left out at 0 and when the live work could not be read.
-- `verouderd` is added when the index or the state is older than 60 minutes. `onleesbaar` is added when a part could not be read.
+- `verouderd` is added when the index or the state is older than 60 minutes. `onleesbaar: <name>` is added when a source could not be read, and `onleesbaar: <first> +<n>` when more could not. The names, in the order that picks the first: `store`, `index`, `bouwers` (the live work of the index or the list of builders), `uitkomsten`, `status`, `PR's`, `tracks`, `leveringen`, and `bouwer <dispatch id>` for a field of one builder (`bouwer` when that id is no dispatch id). The reason is not on the line: the pane shows it.
 - When no track is shown the line says `geen tracks in beweging`. When the tracks could not be read it says `tracks onbekend`, never that nothing moves.
 - The PR count, `te promoveren` and `uitkomsten` are not on the line; they stay in the pane.
 - Without a project the line is empty.
 
 ### Headless
 
-Where no surface places the pane, as in `claude --print "/voortgang"`, the command answers with the status line, then one line per track the pane would show:
+Where no surface places the pane, as in `claude --print "/voortgang"`, the command answers with the status line, then one line per track the pane would show, then one line `onleesbaar: <name>, <reason>` per unreadable source:
 
 ```
 project-a · track-a: geen plan · track-b ▓▓▓▓▓▓░░ 6/8 · 1 bouwer
@@ -111,7 +111,7 @@ A read that failed is never shown as zero or as an empty list.
 | A refresh rejects | the status line and the first pane row: `verversen mislukt: <reason>`; the last good numbers stay below it |
 | A block says `available` is anything but `true` | that part: `onbeschikbaar: <the block's own reason>`, else `available: <value>` |
 | `vnx` exits non-zero, times out, cannot start or prints no JSON | tracks and deliverables: `onbeschikbaar: vnx exit 1` (or `vnx time-out`, `vnx startfout: ...`, `vnx gaf ongeldige JSON`) |
-| A field of a builder cannot be read | `onbeschikbaar: <reason>` for that field of that builder, and `onleesbaar` in the status line |
+| A field of a builder cannot be read | `onbeschikbaar: <reason>` for that field of that builder, and `onleesbaar: bouwer <dispatch id>` in the status line |
 
 The age always shows (`index 3 min`). A stale index can say there are no builders while one runs, which is why it is marked.
 

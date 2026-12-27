@@ -665,24 +665,58 @@ export async function collectModel(io: Io, config: Config, home: string | undefi
   return { collectedAt: now, noProject: null, project: await collectProject(io, id.value, root, bin, now) }
 }
 
-export function isUnreadable(project: ProjectModel): boolean {
+export type UnreadableSource = { name: string; reason: string }
+
+/** Every source that could not be read, in the order the status line names them in. */
+function unreadableSources(project: ProjectModel): UnreadableSource[] {
   if (!project.hasStore) {
-    return true
+    return [{ name: 'store', reason: project.reason }]
   }
 
-  const { index, state, tracks, deliverables } = project
+  const { index, state, tracks, deliverables, builders } = project
+  const found: UnreadableSource[] = []
+  const check = (name: string, part: Part<unknown>) => {
+    if (!part.isOk) {
+      found.push({ name, reason: part.reason })
+    }
+  }
 
-  return (
-    !index.isOk ||
-    !index.value.liveWork.isOk ||
-    !index.value.outcomes.isOk ||
-    !state.isOk ||
-    !state.value.prs.isOk ||
-    !tracks.isOk ||
-    !deliverables.isOk ||
-    !project.builders.isOk ||
-    project.builders.value.some(builder => !builder.who.isOk || !builder.task.isOk || !builder.minutes.isOk)
-  )
+  check('index', index)
+
+  if (index.isOk) {
+    check('bouwers', index.value.liveWork)
+    check('uitkomsten', index.value.outcomes)
+  }
+
+  check('status', state)
+
+  if (state.isOk) {
+    check("PR's", state.value.prs)
+  }
+
+  check('tracks', tracks)
+  check('leveringen', deliverables)
+
+  // The list comes from the live work of the index: when that failed it is already named.
+  if (index.isOk && index.value.liveWork.isOk) {
+    check('bouwers', builders)
+  }
+
+  for (const builder of builders.isOk ? builders.value : []) {
+    const failed = [builder.who, builder.task, builder.minutes].find(part => !part.isOk)
+
+    if (failed !== undefined) {
+      // The dispatch id is the builder's name; one that is no dispatch id could not be read itself.
+      check(isDispatchId(builder.dispatchId) ? `bouwer ${builder.dispatchId}` : 'bouwer', failed)
+    }
+  }
+
+  return found
+}
+
+/** The first source that could not be read, or null when all could. */
+export function unreadableSource(project: ProjectModel): UnreadableSource | null {
+  return unreadableSources(project)[0] ?? null
 }
 
 export function isOutdated(project: ProjectModel): boolean {
@@ -1003,8 +1037,12 @@ export function statusLine(model: Model): string {
     parts.push('verouderd')
   }
 
-  if (isUnreadable(project)) {
-    parts.push('onleesbaar')
+  const unreadable = unreadableSource(project)
+
+  if (unreadable !== null) {
+    const others = unreadableSources(project).length - 1
+
+    parts.push(`onleesbaar: ${unreadable.name}${others > 0 ? ` +${others}` : ''}`)
   }
 
   return parts.join(' · ')
@@ -1018,23 +1056,24 @@ export function deliverablesNotice(project: ProjectModel): string | null {
   return project.hasStore && !project.deliverables.isOk ? `leveringen onleesbaar: ${project.deliverables.reason}, tracks met alleen recente leveringen ontbreken` : null
 }
 
-/** The summary of `/voortgang` where no surface draws the pane: the status line, then one line per shown track. */
+/** The summary of `/voortgang` where no surface draws the pane: the status line, then one line per shown track and per unreadable source. */
 export function summaryLines(model: Model): string[] {
   if (model.project === null) {
     return [model.noProject ?? '']
   }
 
   const tracks = shownTracksOf(model.project)
+  const unreadable = unreadableSources(model.project).map(one => `onleesbaar: ${one.name}, ${cleanTitleOf(one.reason)}`)
 
   if (tracks === null) {
     const reason = model.project.hasStore && !model.project.tracks.isOk ? model.project.tracks.reason : model.project.hasStore ? '' : model.project.reason
 
-    return [statusLine(model), `tracks onbeschikbaar: ${reason}`]
+    return [statusLine(model), `tracks onbeschikbaar: ${reason}`, ...unreadable]
   }
 
   const notice = deliverablesNotice(model.project)
 
-  return [statusLine(model), ...(notice === null ? [] : [notice]), ...tracks.map(one => `${one.track.priority} ${one.track.id} · ${progressText(one)}`)]
+  return [statusLine(model), ...(notice === null ? [] : [notice]), ...tracks.map(one => `${one.track.priority} ${one.track.id} · ${progressText(one)}`), ...unreadable]
 }
 
 /**
