@@ -1,6 +1,6 @@
 # phantom_guard
 
-Flags a delivery worker's completion claim as phantom when the supplied worktree or pushed-branch diff is empty. Read-only work, review roles and review task classes are exempt; spending tokens does not establish that a deliverable exists.
+Flags a delivery worker's completion claim as phantom when the supplied worktree or pushed-branch diff is empty. Read-only work, review roles and review task classes are exempt; spending tokens does not establish that a deliverable exists. On the envelope lanes a report that declares `blocked`, `failed` or another failure status is no completion claim, whatever the exit of the process was.
 
 Background: [dispatch governance and phantom guard](../core/DISPATCH_AND_INTELLIGENCE_ARCHITECTURE.md#6-govern--the-phantom-guard).
 
