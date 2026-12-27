@@ -1,1 +1,0 @@
-- The sandbox probe now prints the failing git subcommand, exit code and stderr (`probe_root_git`) when its root cannot be built (OI-3669).

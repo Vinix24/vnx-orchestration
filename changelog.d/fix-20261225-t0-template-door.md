@@ -1,1 +1,0 @@
-- The T0 template and the orchestrate skill now send work through `vnx dispatch` instead of a lane script.

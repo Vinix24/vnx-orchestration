@@ -1,1 +1,0 @@
-- The approval box can run the checks of its own probe with a made-up pair that stands in memory only; `claim` refuses that pair on the real ledger with `probe_on_real_ledger` (ADR-118, AB-8).

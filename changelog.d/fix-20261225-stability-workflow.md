@@ -1,1 +1,0 @@
-- The test stability run is an advice check on each PR; a run that did not finish fails it as "Not measured" (FQ-1, part 2).

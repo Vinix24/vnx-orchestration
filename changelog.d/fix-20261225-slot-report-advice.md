@@ -1,1 +1,0 @@
-- `vnx slot report` ends with one advice (go on to part B, stop at part A, or not enough data); its limits are the `VNX_SLOT_REPORT_*` settings (ADR-062, A2).
