@@ -277,6 +277,7 @@ def test_policy_record_names_no_root(world):
 
 EXEMPT = {
     "scripts/lib/codex_review_argv.py": "the one builder",
+    "scripts/lib/codex_builder_argv.py": "the builder form, not used yet; it starts through closed_review_argv too",
     "scripts/lib/adapters/codex_adapter.py": "codex build lane; the door refuses it",
     "scripts/lib/adapters/codex_guard_live_test.py": "operator probe of the hooks in an invented repository",
     "scripts/probe_agent_skill_discovery.sh": "operator probe of skill discovery in an invented repository",
