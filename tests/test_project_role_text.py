@@ -47,6 +47,7 @@ def _prompt(role="backend-developer"):
 def test_project_text_beside_the_role_text_once(project, monkeypatch, role, legacy):
     if legacy:
         monkeypatch.setattr(skill_context, "_try_prompt_assembler", lambda *a: None)
+    _write(project, "scripts/lib/prompt_assembler.py", b"")
     before = _prompt(role)
     _write(project, f"agents/{role}/CLAUDE.md")
     after = _prompt(role)
@@ -57,7 +58,7 @@ def test_project_text_beside_the_role_text_once(project, monkeypatch, role, lega
 
 
 def test_fabric_reads_only_its_fabric_file(project):
-    _write(project, "scripts/lib/prompt_assembler.py", b"")
+    _write(project, "vnx_cli/_reexec.py", b"")
     _write(project, data=b"FLEET TEXT OF AGENTS")
     _write(project, "scripts/lib/prompts/roles/backend-developer.fabric.md")
     for switch in ("1", "0"):
@@ -69,6 +70,7 @@ def test_fabric_reads_only_its_fabric_file(project):
 
 @pytest.mark.parametrize("setting", ["0", None, "unreadable"])
 def test_switched_off_keeps_the_prompt_and_says_so(project, monkeypatch, setting):
+    _write(project, "scripts/lib/prompt_assembler.py", b"")
     before = _prompt()
     _write(project)
     monkeypatch.delenv(f"VNX_OVERRIDE_{KEY[4:]}")

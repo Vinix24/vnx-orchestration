@@ -168,7 +168,8 @@ def project_role_text(role: str | None) -> "tuple[str, str]":
 
         _validate_slug(role, "role")
         root = resolve_consumer_project_root()
-        fabric = (root / "scripts" / "lib" / "prompt_assembler.py").is_file()
+        # Not scripts/lib as the mark of the fabric: a project may carry a copy of it.
+        fabric = (root / "vnx_cli" / "_reexec.py").is_file()
         path = (root / "scripts" / "lib" / "prompts" / "roles" / f"{role}.fabric.md" if fabric
                 else root / "agents" / role / "CLAUDE.md")
         try:
