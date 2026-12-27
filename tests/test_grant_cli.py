@@ -123,6 +123,8 @@ def test_show_prints_the_exact_argv_and_an_unknown_hash_is_an_error(cli):
     lines = cli("show", sha)[1].splitlines()
     (line,) = [one for one in lines if one.startswith("item ")]
     assert json.loads(line[5:]) == item and line.isascii() and all(one.isprintable() for one in lines)
+    # json.dumps escapes all of these itself, so _out finds nothing left to rewrite.
+    assert all(escape in line for escape in (r"\n", r"\u001b", r"\u007f", r"\u202e"))
     fields = json.loads(cli("show", sha, "--json")[1])
     assert fields["items"] == [item] and all(f"{name}: {fields[name]}" in lines for name in (
         "project_id", "holder_role", "action", "scope_ref", "scope_sha256", "max_uses"))
