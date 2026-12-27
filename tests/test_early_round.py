@@ -122,6 +122,64 @@ def test_git_text_is_never_shown(repo, tmp_path, monkeypatch, capfd):
     assert "hunter2" not in seen.out + seen.err + (tmp_path / "s.md").read_text()
 
 
+def signal(tmp_path, args, code, xml):
+    evidence = tmp_path / "evidence"
+    evidence.mkdir(exist_ok=True)
+    for name, text in (("exit-parallel", code), ("junit-parallel.xml", xml)):
+        if text is not None:
+            (evidence / name).write_text(text)
+    out = tmp_path / "output"
+    assert er.main(["signal", "--evidence", str(evidence), "--args-dir", str(args), "--output", str(out),
+                    "--summary", str(tmp_path / "summary")]) == 0
+    return out.read_text().strip().removeprefix("word=")
+
+
+OK = '<testsuite><testcase classname="tests.test_a" name="t"/></testsuite>'
+RED = OK.replace('name="t"/>', 'name="t"><failure/></testcase>')
+BROKEN = '<testsuite><testcase classname="" name="tests.test_a"><error/></testcase></testsuite>'
+
+
+@pytest.mark.parametrize("code,xml,word", [
+    (None, OK, "no_exit"), ("2", OK, "pytest_exit"), ("", OK, "pytest_exit"), ("None", OK, "pytest_exit"),
+    ("0", None, "junit_unreadable"), ("0", "<testsuite", "junit_unreadable"), ("0", "<x/>", "junit_unreadable"),
+    ("0", RED, "junit_unreadable"), ("1", OK, "junit_unreadable"), ("0", "<testsuite/>", "zero_tests"),
+    ("0", OK.replace('name="t"/>', 'name="t"><skipped/></testcase>'), "zero_tests"),
+    ("2", "<testsuite/>", "pytest_exit"), ("5", RED, "pytest_exit"), ("0", '<?xml version="1.0" encoding="no"?><a/>', "junit_unreadable"),
+])
+def test_signal_not_run(tmp_path, code, xml, word):
+    assert signal(tmp_path, tmp_path, code, xml) == f"not_run:{word}"
+
+
+def test_signal_nothing_found(tmp_path):
+    assert signal(tmp_path, tmp_path, "0\n", OK) == "nothing_found"
+
+
+@pytest.mark.parametrize("body,code,xml,word", [
+    ("p = Path(__file__).with_name('n')\n    seen = p.exists()\n    p.touch()\n    assert seen", "1", RED, "unconfirmed"),
+    ("assert False", "1", RED, "confirmed"), ("assert False", "2", RED, "confirmed"),
+    ("pass\nraise ImportError", "2", BROKEN, "confirmed"),
+    ("import time\n    time.sleep(9)", "1", RED, "not_run:confirm_timeout"),
+])
+def test_signal_confirms_once(tmp_path, monkeypatch, capsys, body, code, xml, word):
+    case = tmp_path / "tests" / "test_a.py"
+    case.parent.mkdir()
+    case.write_text(f"from pathlib import Path\ndef test_t():\n    {body}\n")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    er.shadow._write_vector(tmp_path / "parallel.args", ["-q", str(case), "--maxfail=1", "-pearly_stop"])
+    monkeypatch.delenv("PYTHONPATH", raising=False)  # the rerun must not find the plugin
+    if word == "unconfirmed":  # the first run: it fails and leaves the file
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(case)],
+                       cwd=tmp_path, capture_output=True)
+    if "timeout" in word:
+        monkeypatch.setattr(er, "CONFIRM_SECONDS", 2)
+    monkeypatch.setenv("GITHUB_RUN_ID", "9")
+    assert signal(tmp_path, tmp_path, code, xml) == word
+    named = "-" if "not_run" in word else "tests/test_a.py"
+    assert f"run=9/{os.environ.get('GITHUB_RUN_ATTEMPT', '-')} test={named}" in capsys.readouterr().out
+    flaky = "\nflaky: tests/test_a.py failed once and passed alone\n"
+    assert (flaky in (tmp_path / "summary").read_text()) == (word == "unconfirmed")
+
+
 def test_real_pytest_stops_at_the_first_failure(repo):
     assert plan(repo, "--source", str(repo.parent / "source.json")) == 0
     args = vector(repo)
