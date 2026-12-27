@@ -110,12 +110,29 @@ def test_ag3_scan_loads_registry_once(tmp_path, monkeypatch):
     env = Env(tmp_path, monkeypatch)
     env.transcript(FULL)
     env.transcript(FULL, "s2.jsonl")
-    calls, get = [], accounts.config_runtime.get
-    def counted(key, **kwargs):
-        calls.append(key)
-        return get(key, **kwargs)
-    monkeypatch.setattr(accounts.config_runtime, "get", counted)
+    calls, resolve = [], accounts.config_registry.resolve_with_source
+    def counted(key, *args, **kwargs):
+        calls.extend([key] if key == "VNX_ACCOUNT_DIRS" else [])
+        return resolve(key, *args, **kwargs)
+    monkeypatch.setattr(accounts.config_registry, "resolve_with_source", counted)
     assert env.run() == 0 and calls == ["VNX_ACCOUNT_DIRS"]
+
+
+def test_ag3_global_file_is_read_without_wiring_a_project_store(tmp_path, monkeypatch):
+    import vnx_paths
+    for key in ("VNX_STATE_DIR", "VNX_PROJECT_ID", "VNX_GLOBAL_CONFIG_FILE"):
+        monkeypatch.delenv(key, raising=False)
+    (tmp_path / ".vnx").mkdir()
+    rows = json.dumps([{"map": "~/second", "slot": "sm"}])
+    (tmp_path / ".vnx" / "config.json").write_text(
+        json.dumps({"version": 1, "values": {"VNX_ACCOUNT_DIRS": {"value": rows}}}))
+    asked = []
+    def refuse():
+        asked.append(True)  # recorded too: autowire swallows what this raises
+        raise AssertionError("a project store was looked for")
+    monkeypatch.setattr(vnx_paths, "resolve_paths", refuse)
+    assert accounts.account_dirs() == {"vnx": tmp_path / ".claude", "sm": tmp_path / "second"}
+    assert asked == []
 
 
 @pytest.mark.parametrize("failure", [OSError, RuntimeError])

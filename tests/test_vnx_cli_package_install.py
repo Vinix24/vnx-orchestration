@@ -139,3 +139,17 @@ def test_doctor_reads_the_project_and_leaves_the_package_alone(install, tmp_path
     assert "could not resolve a project_id" not in output
     assert f"create root {worktrees.resolve()}" in result.stdout
     assert _snapshot(install) == before
+
+
+def test_doctor_login_check_wires_no_store_beside_the_package(install, tmp_path):
+    claude = tmp_path / "stubs" / "claude"
+    claude.parent.mkdir()
+    claude.write_text('#!/bin/sh\necho \'{"loggedIn": true}\'\n', encoding="utf-8")
+    claude.chmod(0o755)
+
+    result = _run(install, tmp_path, "doctor", "--project-dir", str(_project(tmp_path)))
+
+    output = result.stdout + result.stderr
+    assert "claude:login" in output and "logins: not measured" not in output
+    assert "VNXDataDirMismatchWarning" not in output
+    assert "could not resolve a project_id" not in output
