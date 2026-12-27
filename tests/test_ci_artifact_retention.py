@@ -11,6 +11,7 @@ EXPECTED_UPLOADS_PER_FILE = {
     "vnx-ci.yml": 6,
     "vnx-ci-serial-truth.yml": 5,
     "impact-shadow.yml": 1,
+    "early-round.yml": 1,
     "red-on-base.yml": 1,
     "burn-in-headless.yml": 1,
     "test-stability.yml": 1,

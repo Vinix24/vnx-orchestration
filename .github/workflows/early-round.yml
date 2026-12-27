@@ -1,0 +1,87 @@
+name: Early round
+# ADR-122: off by default, always green and never skipped; the result is the `Signal:` step that ran.
+on:
+  pull_request:
+concurrency: {group: "early-round-${{ github.event.pull_request.number }}", cancel-in-progress: true}
+jobs:
+  early-round:
+    name: Early round (never required)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions: {contents: read, actions: read}
+    steps:
+      - name: Switch
+        id: switch
+        env: {SWITCH: "${{ vars.VNX_CI_EARLY_ROUND }}"}
+        run: if [ "$SWITCH" = 1 ]; then echo "on=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Checkout
+        id: checkout
+        if: steps.switch.outcome == 'success' && steps.switch.outputs.on == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Profile A prelude
+        id: prelude
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/profile-a-prelude
+      - name: Select the duration source
+        id: source
+        if: steps.prelude.outcome == 'success' && steps.prelude.outputs.profile == 'heavy'
+        continue-on-error: true
+        timeout-minutes: 2
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          for attempt in 1 2 3; do
+            created="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)" && [ -n "$created" ] &&
+              python3 scripts/ci/test_shard_plan.py select-source --repo "$GITHUB_REPOSITORY" --workflow vnx-ci.yml --branch main \
+                --before "$created" --artifact profile-a-evidence --dest "$RUNNER_TEMP/shard-source-$attempt" \
+                > "$RUNNER_TEMP/shard-source.json" && ! grep -q '"run_id": null' "$RUNNER_TEMP/shard-source.json" && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: Profile A arguments
+        id: args
+        if: steps.prelude.outcome == 'success' && steps.prelude.outputs.profile == 'heavy'
+        continue-on-error: true
+        timeout-minutes: 2
+        env: &vnx {VNX_HOME: "${{ steps.prelude.outputs.vnx-home }}", VNX_DATA_DIR: "${{ steps.prelude.outputs.vnx-data-dir }}"}
+        run: bash scripts/ci/profile_a_pytest_args.sh "$RUNNER_TEMP/early-round/args"
+      - name: Plan the early round
+        id: plan
+        if: steps.args.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env: {BASE_REF: "${{ github.base_ref }}", SOURCE_OUTCOME: "${{ steps.source.outcome }}"}
+        run: |
+          source_flag=()
+          if [ "$SOURCE_OUTCOME" = success ]; then source_flag=(--source "$RUNNER_TEMP/shard-source.json"); fi
+          python3 scripts/ci/early_round.py plan --base "origin/$BASE_REF" --args-dir "$RUNNER_TEMP/early-round/args" \
+            --summary "$GITHUB_STEP_SUMMARY" "${source_flag[@]}"
+      - name: Test phase
+        if: steps.plan.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 14
+        env: *vnx
+        run: bash scripts/ci/profile_a_run_phase.sh parallel "$RUNNER_TEMP/early-round"
+      - name: Signal
+        id: signal
+        if: steps.plan.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env: {VNX_HOME: "${{ steps.prelude.outputs.vnx-home }}", VNX_DATA_DIR: "${{ steps.prelude.outputs.vnx-data-dir }}",
+          EARLY_ROUND_HEAD: "${{ github.event.pull_request.head.sha }}", EARLY_ROUND_BASE: "${{ github.event.pull_request.base.sha }}"}
+        run: |
+          python3 scripts/ci/early_round.py signal --evidence "$RUNNER_TEMP/early-round" \
+            --args-dir "$RUNNER_TEMP/early-round/args" --summary "$GITHUB_STEP_SUMMARY" --output "$GITHUB_OUTPUT"
+      - {name: "Signal: confirmed", if: "steps.signal.outcome == 'success' && steps.signal.outputs.word == 'confirmed'", continue-on-error: true, run: echo confirmed}
+      - {name: "Signal: unconfirmed", if: "steps.signal.outcome == 'success' && steps.signal.outputs.word == 'unconfirmed'", continue-on-error: true, run: echo unconfirmed}
+      - {name: "Signal: nothing found", if: "steps.signal.outcome == 'success' && steps.signal.outputs.word == 'nothing_found'", continue-on-error: true, run: echo nothing_found}
+      - name: Upload the evidence
+        if: steps.args.outcome == 'success' || steps.args.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with: {name: early-round, path: "${{ runner.temp }}/early-round/", if-no-files-found: warn, retention-days: 7, overwrite: true}

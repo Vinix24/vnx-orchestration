@@ -1,0 +1,1 @@
+- The early round runs in its own workflow `Early round` beside the full round, off unless `VNX_CI_EARLY_ROUND=1` (ER2).

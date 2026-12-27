@@ -16,7 +16,7 @@ A builder hears of a failing test after the whole CI run, 17 minutes. A small se
 3. **The words:** `nothing_found`, `confirmed`, `unconfirmed`, `not_run:<reason>`. No word is unknown, never `nothing_found` (ADR-063).
 4. **One confirming rerun** of the first failing file, alone: 17 of 84 red runs with a failing test were flaky, and `confirmed` starts a repair at once.
 5. **One selector with one extra rule:** `pre_push_check.select_tests` plus the tests that search the source. The extra rule stays out of the pre-push check, which it would double.
-6. **Off by default.** The workflow that calls it is a later change and has to switch it on.
+6. **Off by default.** The workflow `early-round.yml` runs only with the repository variable `VNX_CI_EARLY_ROUND=1`.
 7. **No history** of recently failed tests (3 of 59).
 8. **No concurrency group** on `VNX CI` or `Impact shadow` (ADR-098).
 9. **A plugin ends the run at the first failure** (`scripts/ci/early_stop.py`): with `--dist loadfile`, `--maxfail=1` lets the other workers finish their files and ends with exit 2, not 1.
@@ -27,4 +27,4 @@ A green early check says nothing about the change. A reader takes the word, and 
 
 ## Way back
 
-Remove the workflow call; nothing else reads the script.
+Unset the variable `VNX_CI_EARLY_ROUND`.
