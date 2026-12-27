@@ -55,7 +55,7 @@ One of the twelve was a hang. Four more builders in vnx-dev were cut at 3,601 or
 | `unmeasured` | silent longer than the window and any part missing, unreadable or contradictory | never a stop; one warning |
 
 - **The stream leads, the process table confirms.** An open wait whose process is gone, a call to an MCP server without a result, and a list that cannot be trusted are `unmeasured`.
-- **A live command** is a descendant of the builder, identified by pid plus start time, that is not a helper. Helpers (MCP servers, hook processes) are the descendants present before the first tool call; that set is recorded once. A command that detached is remembered from the last sample.
+- **A live command** is a descendant of the builder, identified by pid plus start time, that is not a helper. A helper (MCP server, hook process, `caffeinate`) is a descendant in the process group of the builder itself, or one that was there when the helpers were recorded, once; everything else is a command. A zombie is no live command. A command that detached is remembered from the last sample.
 - The sampler runs only while the stream is silent, once per 60 s. A wrong helper set can only make a hang look like waiting, which is the safe side.
 - **A lane whose stream has no wait events** has only `working` and `unmeasured`, until it is measured.
 
@@ -168,6 +168,7 @@ Measured in the archives of the last 140 builders (25,640 events), which settles
 - `background_tasks_changed` holds a list `tasks` of `task_id`, `task_type` and `description`, empty when the last one is gone.
 - Of 193 tasks in a background set, 160 were named by the set before their `task_started` and 33 after it, so only a second `task_started` is a second open.
 - No build ended with an open tool call, task or background set, and no `tool_result` came without its `tool_use`.
+- `caffeinate` starts again every few minutes with a new pid, so a set recorded once is not enough: it would count as a live command for ever and no hang would be found. It stays in the group of claude, commands get their own; hence the group rule of decision 1.
 
 Part 1 (`builder_liveness.py`, the judgement alone) is built and called by nothing.
 
