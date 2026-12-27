@@ -82,7 +82,7 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR / "lib") not in sys.path:
@@ -91,6 +91,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from content_class import load_boundary
+from ghost_receipt_filter import gate_events_file
 from receipt_provenance import find_receipts_by_dispatch as _find_receipts_by_dispatch
 from receipt_outcome import OUTCOME_READER_EPOCH, is_foreign_project, summarize as summarize_outcomes
 from open_outcomes import (
@@ -127,11 +128,12 @@ def _ledger_path(state_dir: Path) -> Path:
     return state_dir / LEDGER_NAME
 
 
-def _iter_ledger(ledger_path: Path):
+def _iter_ledger(ledger_path: Path, broken: Optional[List[str]] = None):
     """Yield each parsed JSON object in ``ledger_path``. Missing file -> no
     iterations. A blank or malformed line is skipped, never raised — the same
     tolerance ``find_receipts_by_dispatch`` already applies (§5.2: every
-    subcommand must handle a mixed v1/v2 ledger without crashing)."""
+    subcommand must handle a mixed v1/v2 ledger without crashing). A caller
+    that passes ``broken`` gets the skipped non-blank lines in it."""
     if not ledger_path.exists():
         return
     with ledger_path.open("r", encoding="utf-8") as fh:
@@ -141,8 +143,9 @@ def _iter_ledger(ledger_path: Path):
                 continue
             try:
                 yield json.loads(line)
-            except json.JSONDecodeError:
-                continue
+            except ValueError:
+                if broken is not None:
+                    broken.append(line)
 
 
 def _parse_iso8601(value: Any) -> Optional[datetime]:
@@ -198,6 +201,8 @@ def find_receipts_by_pr(
         if not isinstance(entry, dict) or is_foreign_project(entry, project_id):
             continue
         entry_pr = entry.get("pr_id")
+        if entry_pr is None or entry_pr == "":  # pr_number speaks only for a line without pr_id
+            entry_pr = entry.get("pr_number")
         if entry_pr is not None and str(entry_pr) == target:
             matches.append(entry)
     return matches
@@ -732,29 +737,60 @@ def _cmd_by_dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_stream(path: Path, find: Callable[[Path], List[Dict[str, Any]]]):
+    """``(source, receipts)`` of one file. ``source["state"]`` is read, missing
+    or unreadable, so that a file that was not read never passes for empty."""
+    source = {"name": path.name, "state": "read", "count": 0, "broken_lines": 0}
+    broken: List[str] = []
+    receipts: List[Dict[str, Any]] = []
+    try:
+        if not path.exists():
+            source["state"] = "missing"
+        broken.extend(str(e) for e in _iter_ledger(path, broken) if not isinstance(e, dict))
+        receipts = find(path)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"error: cannot read {path.name}: {exc}", file=sys.stderr)
+        source["state"] = "unreadable"
+    source["count"], source["broken_lines"] = len(receipts), len(broken)
+    return source, receipts
+
+
+def _print_both_streams(args: argparse.Namespace, state_dir: Path, project_id: str,
+                        find: Callable[[Path], List[Dict[str, Any]]],
+                        query: Dict[str, str], label: str) -> int:
+    """`by-pr` and `since`: the ledger first, then the gate stream, where a
+    verdict without a dispatch id lands. Exit 1 when either is unreadable."""
+    ledger = _ledger_path(state_dir)
+    streams = [_read_stream(path, find) for path in (ledger, gate_events_file(state_dir))]
+    sources = [source for source, _ in streams]
+    receipts = [r for _, found in streams for r in found]
+    if args.json:
+        print(json.dumps(
+            {**query, "project_id": project_id, "count": len(receipts),
+             "receipts": receipts, "sources": sources},
+            indent=2,
+        ))
+    else:
+        print(f"{len(receipts)} receipt(s) {label} (project {project_id}):")
+        for source, found in streams:
+            for r in found:
+                print(f"{_format_receipt(r)} [{Path(source['name']).stem}]")
+        for source in sources:
+            if source["state"] == "missing" and source["name"] == ledger.name:
+                print(f"  {source['name']}: missing")
+            if source["broken_lines"]:
+                print(f"  {source['name']}: {source['broken_lines']} broken line(s)")
+    return 1 if any(s["state"] == "unreadable" for s in sources) else 0
+
+
 def _cmd_by_pr(args: argparse.Namespace) -> int:
     state_dir = Path(args.state_dir)
     project_id = _resolve_project(args, state_dir)
     if not project_id:
         return 2
-    ledger = _ledger_path(state_dir)
-    receipts = find_receipts_by_pr(ledger, args.pr_id, project_id)
-
-    if args.json:
-        print(json.dumps(
-            {
-                "pr_id": args.pr_id,
-                "project_id": project_id,
-                "count": len(receipts),
-                "receipts": receipts,
-            },
-            indent=2,
-        ))
-    else:
-        print(f"{len(receipts)} receipt(s) for pr {args.pr_id} (project {project_id}):")
-        for r in receipts:
-            print(_format_receipt(r))
-    return 0
+    return _print_both_streams(
+        args, state_dir, project_id, lambda p: find_receipts_by_pr(p, args.pr_id, project_id),
+        {"pr_id": args.pr_id}, f"for pr {args.pr_id}")
 
 
 def _cmd_since(args: argparse.Namespace) -> int:
@@ -762,28 +798,14 @@ def _cmd_since(args: argparse.Namespace) -> int:
     project_id = _resolve_project(args, state_dir)
     if not project_id:
         return 2
-    ledger = _ledger_path(state_dir)
     try:
-        receipts = find_receipts_since(ledger, args.timestamp, project_id)
+        return _print_both_streams(
+            args, state_dir, project_id,
+            lambda p: find_receipts_since(p, args.timestamp, project_id),
+            {"since": args.timestamp}, f"since {args.timestamp}")
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-
-    if args.json:
-        print(json.dumps(
-            {
-                "since": args.timestamp,
-                "project_id": project_id,
-                "count": len(receipts),
-                "receipts": receipts,
-            },
-            indent=2,
-        ))
-    else:
-        print(f"{len(receipts)} receipt(s) since {args.timestamp} (project {project_id}):")
-        for r in receipts:
-            print(_format_receipt(r))
-    return 0
 
 
 def _cmd_by_track(args: argparse.Namespace) -> int:
