@@ -53,7 +53,7 @@ jobs:
         id: plan
         if: steps.args.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 1
+        timeout-minutes: 5
         env: {BASE_REF: "${{ github.base_ref }}", SOURCE_OUTCOME: "${{ steps.source.outcome }}"}
         run: |
           source_flag=()
