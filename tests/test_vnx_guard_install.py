@@ -776,7 +776,7 @@ def test_bell_on_twice_then_off_gives_back_every_byte(home):
     assert _install(home)[0] == 0
     before = [p.read_bytes() for p in paths]
     hook = _make_current(home) / gi.BELL_HOOK
-    hook.write_text(gi.BELL_USER_MARK, encoding="utf-8")
+    hook.write_text(gi.BELL_USER_MARK + gi.BELL_MOVED_MARK, encoding="utf-8")
     assert _bell(home, "on", dry_run=True) == 0 and [p.read_bytes() for p in paths] == before
     assert _bell(home, "on") == 0
     installed = [p.read_bytes() for p in paths]
@@ -789,6 +789,7 @@ def test_bell_on_twice_then_off_gives_back_every_byte(home):
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("content,reason", [
     (b'python3 bell.py "${1:-}"\n', "does not know the user level"),
+    (b'SCOPE="${2:-}"\n', "or `moved`"),
     (b"\xff\xfe not text", "cannot be read"),
 ])
 def test_bell_on_refuses_a_hook_without_the_user_level(home, dry_run, content, reason):
@@ -806,13 +807,13 @@ def test_bell_on_refuses_a_hook_without_the_user_level(home, dry_run, content, r
 
 def test_three_old_bell_entries_are_completed_next_to_the_guard(home):
     account = _account(home)
-    (_make_current(home) / gi.BELL_HOOK).write_text(gi.BELL_USER_MARK, encoding="utf-8")
-    old = gi.BELL._replace(groups=gi.BELL.groups[:3])
+    (_make_current(home) / gi.BELL_HOOK).write_text(gi.BELL_USER_MARK + gi.BELL_MOVED_MARK, encoding="utf-8")
+    old = gi.BELL._replace(groups=gi.BELL.groups[:4])
     path = account / "settings.json"
     assert gi.write_settings(path, sets=(gi.GUARD, old)).status == "written"
-    assert gi.entry_states(json.loads(path.read_text()), gi.BELL)["PreToolUse"] == gi.STATE_MISSING
+    assert gi.entry_states(json.loads(path.read_text()), gi.BELL)["CwdChanged"] == gi.STATE_MISSING
     before = json.loads(path.read_text())["hooks"]["PreToolUse"]
     assert _bell(home, "on") == 0
     after = json.loads(path.read_text())
     assert set(gi.entry_states(after, gi.BELL).values()) == {gi.STATE_OK}
-    assert after["hooks"]["PreToolUse"] == [*before, dict(gi.BELL.groups)["PreToolUse"]]
+    assert after["hooks"]["PreToolUse"] == before

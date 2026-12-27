@@ -29,6 +29,7 @@ _SCRIPT_RE = re.compile(r"[\w.-]+\.(?:sh|py)")
 
 # The entries this change keeps, per event (declaration order, deduplicated).
 EXPECTED_SCRIPTS = {
+    "CwdChanged": ["agent_message_bell_hook.sh"],
     "FileChanged": [
         "agent_message_bell_hook.sh",
     ],
