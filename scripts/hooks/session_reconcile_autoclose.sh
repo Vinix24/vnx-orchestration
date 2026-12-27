@@ -72,6 +72,32 @@ BOUND_LIB="$ROOT/scripts/lib/vnx_run_bounded.sh"
 [ -f "$CLI" ] || exit 0
 [ -f "$LOCK_LIB" ] || exit 0
 [ -f "$BOUND_LIB" ] || exit 0
+# ── Interpreter resolution (OI-852, measured 2026-07-30) ─────────────────────
+# /opt/homebrew/bin/python3 was relinked to a dependency-less 3.14 at 09:32
+# today. An interactive shell alias masks this; this detached background
+# context has no alias, so bare `python3` here resolves via PATH straight
+# to the broken interpreter. Resolve once, use it at every call site below
+# (including the flock helper, which needs a working fcntl module).
+if [ -x "$ROOT/.venv/bin/python" ]; then
+    PY="$ROOT/.venv/bin/python"
+elif [ -x "/opt/homebrew/opt/python@3.12/bin/python3.12" ]; then
+    PY="/opt/homebrew/opt/python@3.12/bin/python3.12"
+else
+    PY="python3"
+fi
+
+# A builder never reconciles (OI-3697): it would run on every builder start and
+# write tracks from the code of its own branch. Only the exact class `worker`
+# of actor_class.derive skips, before anything is created or logged. When the
+# class cannot be read the hook runs as before.
+ACTOR_CLASS="$(PYTHONPATH="$ROOT/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" \
+    PYTHONSAFEPATH=1 "$PY" -c 'from actor_class import derive; print(derive())' 2>/dev/null)" || ACTOR_CLASS=""
+if [ "$ACTOR_CLASS" = "worker" ]; then
+    printf '[vnx] session_reconcile_autoclose: skipped: worker session %s\n' \
+        "${VNX_CURRENT_DISPATCH_ID:-${VNX_DISPATCH_ID:-}}" >&2
+    exit 0
+fi
+
 mkdir -p "$LOG_DIR" 2>/dev/null || true
 mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 
@@ -99,20 +125,6 @@ mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
 
     source "$LOCK_LIB"
     source "$BOUND_LIB"
-
-    # ── Interpreter resolution (OI-852, measured 2026-07-30) ─────────────────
-    # /opt/homebrew/bin/python3 was relinked to a dependency-less 3.14 at 09:32
-    # today. An interactive shell alias masks this; this detached background
-    # context has no alias, so bare `python3` here resolves via PATH straight
-    # to the broken interpreter. Resolve once, use it at every call site below
-    # (including the flock helper, which needs a working fcntl module).
-    if [ -x "$ROOT/.venv/bin/python" ]; then
-        PY="$ROOT/.venv/bin/python"
-    elif [ -x "/opt/homebrew/opt/python@3.12/bin/python3.12" ]; then
-        PY="/opt/homebrew/opt/python@3.12/bin/python3.12"
-    else
-        PY="python3"
-    fi
 
     # ── Bound the runtime (OI-851/852, measured 2026-07-30): the 2h12 hang
     # held the lock the whole time because nothing bounded the reconcile call.

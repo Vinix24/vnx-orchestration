@@ -118,7 +118,9 @@ def test_a_text_that_cannot_be_built_leaves_the_bell(box):
 
 
 @pytest.mark.parametrize("where, extra", [("", {}), ("project", {"VNX_MSG_ENABLED": "0"}),
-                                          ("project", {"VNX_DISPATCH_ID": "d1"})], ids=["no-role", "off", "dispatch"])
+                                          ("project", {"VNX_DISPATCH_ID": "d1"}),
+                                          ("project", {"VNX_CURRENT_DISPATCH_ID": "d1"})],
+                         ids=["no-role", "off", "dispatch", "current-dispatch"])
 def test_no_output_at_all_at_either_level(home, where, extra):
     assert result(run(home, "start", {"cwd": str(home / where)}, **extra)) == (0, "", "")
     silent(home, where or "client", **extra)
@@ -187,8 +189,16 @@ def test_shell_reports_when_python_or_lib_is_missing(box, tmp_path):
     line = "[vnx msg] doorbell hook could not run (exit {})\n"
     assert result(run(box, "start", root=box, PATH=str(tools))) == (1, "", line.format(127))
     assert result(run(box, "start", root=box, PATH=str(tools), VNX_DISPATCH_ID="d1")) == (0, "", "")
+    assert result(run(box, "start", root=box, PATH=str(tools), VNX_CURRENT_DISPATCH_ID="d1")) == (0, "", "")
     shutil.rmtree(box / "scripts" / "lib")
     assert result(run(box, "start", root=box)) == (1, "", line.format(1))
+
+
+@pytest.mark.parametrize("marker", ["VNX_DISPATCH_ID", "VNX_CURRENT_DISPATCH_ID"])
+def test_the_module_alone_is_silent_for_either_marker(box, marker):
+    module = [sys.executable, str(ROOT / "scripts/lib/agent_message_bell.py"), "start"]
+    assert result(run(box, "start", argv=module, **{marker: "d1"})) == (0, "", "")
+    assert not listeners(box)
 
 
 def test_doorbell_off_stops_only_the_bell(box):
