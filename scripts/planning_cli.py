@@ -4010,7 +4010,7 @@ def promote_under_grant(
     state_dir: Path, project_id: str, dispatch_id: str, *, grant_id: str, execution: int,
 ) -> Optional[str]:
     """Promote the deliverable of an open claim of this process (ADR-116); the refusal, None when promoted.
-    No command calls this yet. It raises and prints nothing; a refusal starts with a code and names no path, role or id."""
+    `vnx grant run` calls this. It raises and prints nothing; a refusal starts with a code and names no path, role or id."""
     try:
         if not (state_dir / tracks_lib.DB_FILENAME).is_file():
             return "not_startable: there is no planning database"  # connecting would create one

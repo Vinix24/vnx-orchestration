@@ -1,0 +1,1 @@
+- `vnx grant run <grant_id> --item <id>` runs the next plan task under a standing grant once (ADR-116); the switch stays off.

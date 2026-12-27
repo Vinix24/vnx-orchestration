@@ -81,7 +81,7 @@ Lists which `ready` deliverables may start now, in priority order.
 
 ### 5. Promote
 
-The operator moves a deliverable `proposed` to `ready`. A T0 may do it only under the project mandate, or through `scripts/planning_cli.py::promote_under_grant` for the one deliverable of its open claim on a standing grant (ADR-116; no command calls it yet).
+The operator moves a deliverable `proposed` to `ready`. A T0 may do it only under the project mandate, or through `scripts/planning_cli.py::promote_under_grant` for the one deliverable of its open claim on a standing grant (ADR-116; `vnx grant run` calls it).
 
 - **Who decides**: human; mechanical for the mandate check (`off`, `signed`, `plan_gate_cleared`).
 - **What is checked**: state is `proposed`; the track's plan gate does not block; an agent never promotes `learning` or `dreaming` output (`OPERATOR_ONLY_OUTPUT_KINDS`); the actor class may promote. Under a grant the mandate check is replaced: the switch is on, the class is `t0`, and the grants ledger holds an open claim of this very process for this deliverable on a grant that is not revoked; anything else returns a code of ADR-116 (`tests/test_promote_under_grant.py::test_without_positive_proof_nothing_is_promoted`).
