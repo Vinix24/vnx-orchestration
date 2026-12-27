@@ -25,7 +25,7 @@ Its protected branches are guarded by a `reference-transaction` hook, in the bar
 
 **How the door moves a protected branch.** One function in `forge.py` does it, and nothing else in the repository. It calls `git -c core.hooksPath=<an empty folder that VNX owns> update-ref <ref> <new> <old>`, with the old tip as the condition.
 
-- This is the same way around the hook that anybody has, on purpose. The hook is no lock, so a secret or a marker in the environment would only look like one. What makes a move right is the `merged` line of decision 9, and decision 12 finds a move without it.
+- This is the same way around the hook that anybody has, on purpose. The hook is no lock, so a secret or a marker in the environment would only look like one. What makes a move right is the `merged` line of decision 9 or the `returned` line of decision 12, and decision 12 finds a move without one.
 - A test fails on a second place in `scripts/` that turns the hook off for a protected branch. `lane_publication.py`, `export_toolkit_plugin.sh` and `harness_sandbox_probe.py` turn hooks off today for something else and stay.
 
 **2. The change number.** A change is the local form of a pull request. Its number comes from the same row of integers as a PR, starts at 900000001 and is shown as `L-1`, so `L-12` is 900000012. Requests, results, rounds, obligations and takeover keep their keys, and a verdict stays bound to the exact head. One function learns to read `L-1`: `pr_number_from_pr_id` in `scripts/lib/gate_obligations.py`. See "Readers of the number".
@@ -87,7 +87,7 @@ The merge commit carries `VNX-Change: L-12` and the digest of `evidence`.
 | `bound`, and the commit is not on the branch | the change is open again |
 | `merged` | the merge is complete |
 
-The last line can be in an archived part of the ledger (ADR-119). Every reader of the three lines, here and in decisions 11 and 12, goes through `ledger_segments` and `verify_ledger` in `scripts/lib/ndjson_hash_chain.py`, never through the live file alone. A part that cannot be read is a refusal, never "no line".
+The last line can be in an archived part of the ledger (ADR-119). Every reader of these lines, and of `baseline` and `returned`, here and in decisions 11 and 12, goes through `ledger_segments` and `verify_ledger` in `scripts/lib/ndjson_hash_chain.py`, never through the live file alone. A part that cannot be read is a refusal, never "no line".
 
 **11. Local mode needs a verified chain, and anybody can check a merge.** The switch refuses while the chain is off or does not verify, because the way back leans on it. `vnx change verify <change>`, or `<from>..<to>`, checks without a model and without a network:
 
@@ -95,12 +95,21 @@ The last line can be in an archived part of the ledger (ADR-119). Every reader o
 - every required seat has a PASS on that head;
 - the test ran on that tree. Somebody who does not trust the ledger can run the tests again, because the tree is exact.
 
-**12. A merge outside the door is found by comparing two places.** The tip of a protected branch in the local origin has to equal the last `merged` line. The same branch in the checkout of the project has to be equal to that tip or behind it, because a `git update-ref` in the checkout is what the source project did.
+**12. A merge outside the door is found by comparing two places.** The tip of a protected branch in the local origin has to equal the last `merged` line. Until the first merge after the switch, the `baseline` of decision 16 counts as that line, here and for the command below. The same branch in the checkout of the project has to be equal to that tip or behind it, because a `git update-ref` in the checkout is what the source project did.
 
 - When one of the two differs, the next merge is refused, `vnx doctor` is red and one open item is made.
-- The way out is `vnx change adopt <from>..<to>`: the commits become a change and get the review and the tests that they missed. When that change is refused, the branch goes back to the last `merged` line, after a question to the operator, and the commits stay in the change.
+- The way out is `vnx change adopt <from>..<to>`: the commits become a change and get the review and the tests that they missed. When that change is refused, the commits stay in the change and the branch goes back to the last `merged` line.
+- The way back needs the yes of the operator. It goes through the function of decision 1 and writes a ledger line `returned`, with the branch, the tip it left and the tip it went to. From then on that line is the last line of the branch, for the comparison too.
 
-**The checkout of the project moves forward by one command only.** In local mode it fetches from the local origin and moves the protected branch through the function of decision 1. It does so only when the target is the tip of the last `merged` line, the move is a fast-forward and the working tree is clean. The hook keeps refusing everything else. The command moves the ref first and then the files, with `git read-tree -m -u <old> <new>`: the hook refuses `git merge --ff-only`, and that leaves changed files behind.
+**The checkout of the project moves by one command only.** In local mode it fetches from the local origin and moves the protected branch through the function of decision 1. It does so only when the target is the tip of the last line of the branch, the move is a fast-forward and no tracked file is changed. One move may be no fast-forward: the last line is `returned`, the checkout stands on the tip that was left, and the target is the tip it went to. The hook keeps refusing everything else. The steps, with the git commands tried in a throwaway repository:
+
+1. The clean check ignores untracked files, as `scripts/update_main_cli.py` does today. Then `git read-tree -n -m -u <old> <new>` tries the move. It refuses when an untracked or a changed file is in the way, and nothing has changed.
+2. The command writes old and new in a file in the state of VNX, moves the ref, moves the files with `git read-tree -m -u <old> <new>`, and removes that file. It does not use `git merge --ff-only`: the hook refuses that, and it leaves changed files behind.
+
+**After a crash halfway** the command finds that file at the start and finishes that move first, before the clean check. The ref moves when it still stands on old. After a crash in the middle of the files `read-tree -m` refuses ("Entry 'a' not uptodate"), so the command compares the files itself:
+
+- Every path that old or new tracks is as in old or as in new, and absent counts where one of them lacks it: `git read-tree --reset -u <new>` finishes the move, and the tree is clean.
+- A path is neither: somebody changed or made it after the crash. The command names it and changes nothing, because `--reset` would overwrite it without a message, an untracked file too.
 
 ### The switch to local mode
 
@@ -113,7 +122,7 @@ The switch is a list of steps with one ledger line for each. Until the last line
 - the project id resolves only from the address of `origin`. The project then needs its id in its own configuration first; see "Readers of the address";
 - the chain is off or does not verify;
 - the project's test command is absent, or the list of CI jobs is not approved;
-- a `core.hooksPath` in the system, global or local git configuration of the machine takes the hook of the bare repository or of the checkout out of use. A global value was tried: a push then goes through without a message. `vnx doctor` checks the same while local mode is on;
+- a `core.hooksPath` in the system, global or local git configuration of the machine takes the hook of the bare repository or of the checkout out of use. A global value was tried: a push then goes through without a message. LF-7 sets `core.hooksPath` in the bare repository itself, which wins over a global value; the check stays for the checkout. `vnx doctor` checks the same while local mode is on;
 - no backup folder is set, or a restore of a trial backup fails;
 - GitHub is known not to allow a merge commit for this repository. When that cannot be read, the switch says so and the operator decides.
 
@@ -184,12 +193,12 @@ At most 300 changed lines per part.
 | LF-4 | the obligation runner, the recorder and the lane ask `forge.py`. No change in behaviour | 4 | LF-2 |
 | LF-5 | the guarded start of `gh` and the test on new callers | 5, 25 | LF-1 |
 | LF-6 | the change table, links and ledger; `vnx change list` and `show`; `L-12` is read as a number | 2, 23, 24 | LF-1 |
-| LF-7 | the local origin, the hook in both places, the local side of `forge.py` for reading; the function that moves a protected branch, the command that moves the checkout forward, the check on `core.hooksPath` | 1, 4, 12, 14, 24 | LF-2, LF-6 |
+| LF-7 | the local origin, the hook in both places, the local side of `forge.py` for reading; the function that moves a protected branch, the command that moves the checkout, with its way back and its recovery after a crash, the check on `core.hooksPath` | 1, 4, 12, 14, 24 | LF-2, LF-6 |
 | LF-8 | the mode record with its turn and lock; the lane publishes to the home of that moment | 3, 13 | LF-7 |
 | LF-9 | the three lines and the local merge as a function, with recovery after a crash at each point; it moves the branch with the function of LF-7 | 9, 10, 22 | LF-3, LF-7, MR-2 and MR-3 of ADR-109 |
 | LF-10 | `vnx change merge` through the door, with the four outcomes | 7, 8 | LF-8, LF-9 |
 | LF-11 | `vnx change verify`, the check on merges outside the door, `vnx doctor` | 11, 12 | LF-9 |
-| LF-12 | `vnx change adopt` and the baseline | 12, 16 | LF-10, LF-11 |
+| LF-12 | `vnx change adopt`, the baseline and the line `returned` | 12, 16 | LF-10, LF-11 |
 | LF-13 | the copy after each merge, `vnx forge restore` | 17 | LF-9 |
 | LF-14 | `vnx forge local --check` and the switch, with the import without a network | 6, 13 to 16, 27, 28 | LF-5, LF-8, LF-11, LF-12, LF-13 |
 | LF-15 | the return, first half: taking in GitHub's main, the outgoing checks, the one PR, operations with an id | 18 (1, 2), 20, 21 | LF-14 |
