@@ -1,0 +1,1 @@
+- `reload_plist.sh` reports a KeepAlive job as loaded only when it runs, and exits 1 otherwise; the receipt processor no longer makes the `current_state.md` write that never succeeded from an installed release (OI-3687, OI-3691).

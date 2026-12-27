@@ -70,6 +70,10 @@ def modern_verbs(loaded: Path) -> str:
         f'    grep -qxF "${{2##*/}}" "{loaded}" 2>/dev/null || exit 3\n'
         f'    [ -n "${{STUB_STUCK:-}}" ] || {{ grep -vxF "${{2##*/}}" "{loaded}" > "{loaded}.new"; mv "{loaded}.new" "{loaded}"; }} ;;\n'
         f'  print) grep -qxF "${{2##*/}}" "{loaded}" 2>/dev/null || exit 113\n'
+        # a running job by default; STUB_PRINT_OUT replaces it, STUB_PID=changing gives a new pid per read
+        '    if [ -n "${STUB_PRINT_OUT+x}" ]; then printf "%b" "$STUB_PRINT_OUT"\n'
+        '    else pid=4242; [ "${STUB_PID:-}" != changing ] || pid=$$\n'
+        '      printf "\\tstate = running\\n\\tpid = %s\\n" "$pid"; fi\n'
         '    exit "${STUB_PRINT_RC:-0}" ;;\n'
     )
 
