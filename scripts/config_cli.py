@@ -8,6 +8,8 @@ for no value, nothing else on stdout; exit 0 ok, 2 unknown key, 3 a storage laye
 ``set``/``unset`` (PR-10b) write the project row through ``config_store_db`` or, with ``--global``,
 the global file through ``config_global``; both need a non-blank ``--reason`` and operator mode.
 The layer that refuses names why: exit 2 unknown key, 3 a store unreadable, 4 refused.
+A value, ``--reason`` or ``--approval-id`` that looks like a secret is refused before any store is
+touched, and no error line repeats it.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ for _path in (SCRIPT_DIR, SCRIPT_DIR / "lib"):
         sys.path.insert(0, str(_path))
 
 import config_registry as cr  # noqa: E402
+import secret_patterns  # noqa: E402
 
 EXIT_OK = 0
 EXIT_UNKNOWN_KEY = 2
@@ -138,6 +141,18 @@ def cmd_explain(args, pid, resolver, out, err) -> int:
     return EXIT_UNREADABLE if unreadable else EXIT_OK
 
 
+def _refuses_secret(args, err) -> bool:
+    """True when input that would reach a store or an audit row matches a secret pattern."""
+    given = (("value", getattr(args, "value", None)), ("--reason", args.reason),
+             ("--approval-id", args.approval_id))
+    hits = [f"{name} ({', '.join(found)})" for name, text in given
+            if text is not None and (found := secret_patterns.find(text))]
+    if hits:
+        err(f"vnx config {args.verb}: {secret_patterns.mask(args.key)}: refused, looks like a secret: "
+            f"{'; '.join(hits)}. Nothing written.")
+    return bool(hits)
+
+
 def cmd_write(args, pid, state_dir: Optional[Path], out, err) -> int:
     """``set``/``unset``: refuse before any write unless every precondition holds; then show ``get``."""
     from vnx_mode import VNXMode, read_mode
@@ -148,7 +163,7 @@ def cmd_write(args, pid, state_dir: Optional[Path], out, err) -> int:
         return EXIT_REFUSED
     entry = cr.CONFIG_REGISTRY.get(args.key)
     if entry is None:
-        err(f"{verb}: unknown key {args.key}")
+        err(f"{verb}: unknown key {secret_patterns.mask(args.key)}")
         return EXIT_UNKNOWN_KEY
     if state_dir is None:
         err(f"{verb}: no project store resolved, nothing written")
@@ -161,10 +176,10 @@ def cmd_write(args, pid, state_dir: Optional[Path], out, err) -> int:
     try:
         result = _write_global(args, entry) if args.glob else _write_project(args, pid, state_dir)
     except (ValueError, TypeError, PermissionError) as exc:
-        err(f"{verb}: refused: {exc}")
+        err(f"{verb}: refused: {secret_patterns.mask(str(exc))}")
         return EXIT_REFUSED
     except (sqlite3.Error, OSError, RuntimeError) as exc:  # GlobalConfigUnreadable is a RuntimeError
-        err(f"{verb}: store unreadable, nothing written: {type(exc).__name__}: {exc}")
+        err(f"{verb}: store unreadable, nothing written: {type(exc).__name__}: {secret_patterns.mask(str(exc))}")
         return EXIT_UNREADABLE
     if result is not None:
         err(result)
@@ -239,6 +254,8 @@ def main(argv: Optional[Sequence[str]] = None, *, resolver: Optional[cr.DbResolv
          out: Callable[[str], Any] = print, err: Optional[Callable[[str], Any]] = None) -> int:
     err = err or (lambda msg: print(msg, file=sys.stderr))
     args = build_parser().parse_args(argv)
+    if args.verb in ("set", "unset") and _refuses_secret(args, err):
+        return EXIT_REFUSED  # before the store is resolved: a broken store cannot change the answer
     if resolver is None and state_dir is None:
         try:
             project_id, state_dir = _project_store(args.project_id)

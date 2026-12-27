@@ -225,3 +225,66 @@ def test_missing_project_db_refuses(store):
     (store / "runtime_coordination.db").unlink()
     code, out, err = _w(store, "set", PROJ, "5", "--reason", "r")
     assert code == 3 and "does not exist" in err and not (store / "runtime_coordination.db").exists()
+
+
+# --- a value that looks like a secret (OI-3606) -------------------------------------------------
+# Built from parts, so that no scanner sees a key in this file.
+INVENTED = "sk" + "-" + "invented0123456789abcdef"
+
+
+def _refused(state, argv, field):
+    code, out, err = _w(state, *argv)
+    assert code == 4 and out == "" and f"{field} (sk_key)" in err and INVENTED not in err
+    assert len(err.splitlines()) == 1
+    assert _audit(state) == ([], []) and not Path(os.environ["VNX_GLOBAL_CONFIG_FILE"]).exists()
+    conn = sqlite3.connect(str(state / "runtime_coordination.db"))
+    try:
+        assert conn.execute("SELECT name FROM sqlite_master").fetchall() == []
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("argv, field", [
+    (["set", PROJ, INVENTED, "--reason", "r"], "value"),
+    (["set", GLOB, INVENTED, "--global", "--reason", "r"], "value"),
+    (["set", PROJ, "5", "--reason", INVENTED], "--reason"),
+    (["set", GLOB, "h", "--global", "--reason", INVENTED], "--reason"),
+    (["set", PROJ, "5", "--reason", "r", "--approval-id", INVENTED], "--approval-id"),
+    (["set", GLOB, "h", "--global", "--reason", "r", "--approval-id", INVENTED], "--approval-id"),
+    (["unset", PROJ, "--reason", INVENTED], "--reason"),
+    (["unset", GLOB, "--global", "--reason", "r", "--approval-id", INVENTED], "--approval-id"),
+    (["set", APPROVAL, INVENTED, "--reason", "r", "--approval-id", "a1"], "value"),
+])
+def test_secret_is_refused_before_any_write(store, argv, field):
+    _refused(store, argv, field)
+
+
+def test_secret_refusal_does_not_need_a_store(monkeypatch):
+    def broken(_pid):
+        raise OSError("no store")
+
+    monkeypatch.setattr(config_cli, "_project_store", broken)
+    out, err = [], []
+    code = config_cli.main(["set", PROJ, INVENTED, "--reason", "r"], out=out.append, err=err.append)
+    assert code == 4 and out == [] and INVENTED not in "".join(err)
+
+
+def test_unknown_key_line_is_masked(store):
+    code, out, err = _w(store, "unset", INVENTED, "--reason", "r")
+    assert code == 2 and out == "" and "<secret>" in err and INVENTED not in err
+
+
+@pytest.mark.parametrize("exc, code", [(ValueError, 4), (OSError, 3)])
+def test_error_lines_are_masked(store, monkeypatch, exc, code):
+    def raises(*_args):
+        raise exc(f"bad {INVENTED}")
+
+    monkeypatch.setattr(config_cli, "_write_project", raises)
+    got, out, err = _w(store, "set", PROJ, "5", "--reason", "r")
+    assert got == code and out == "" and "bad <secret>" in err and INVENTED not in err
+
+
+def test_every_registry_default_passes_the_secret_check():
+    hits = {key: found for key, entry in cr.CONFIG_REGISTRY.items()
+            if entry.default is not None and (found := config_cli.secret_patterns.find(str(entry.default)))}
+    assert hits == {}
