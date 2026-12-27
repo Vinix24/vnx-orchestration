@@ -1066,6 +1066,18 @@ def _decide_work(provider: str, text: str, project_id: Optional[str], root: Opti
     return None
 
 
+def start_refusal(receiver: str, text: str, *, project_id: Optional[str], paths: Iterable = ()) -> Optional[str]:
+    """``work_refusal`` for a start outside the door, with the project root and paths resolved as the envelope does."""
+    root, places = None, []
+    if receiver not in PERSONAL_PROVIDERS:
+        try:
+            root, *places = content_paths(paths)
+        except Exception as exc:  # ``text`` None refuses every outside provider
+            text = None
+            logger.warning("content check: project root or paths unreadable (%s)", type(exc).__name__)
+    return work_refusal(receiver, text=text, project_id=project_id or None, project_root=root, paths=places)
+
+
 def work_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path],
                  paths: Iterable = (), boundary: Optional[Boundary] = None,
                  observed: Optional[Callable[[str, str], None]] = None, quiet: bool = False) -> Optional[str]:

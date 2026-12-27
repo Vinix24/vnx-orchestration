@@ -487,6 +487,22 @@ def _select_enabled_receipts(receipts: List[Dict[str, Any]]):
     return prov, kept, refusal, len(receipts) - len(kept)
 
 
+def _classify_checked(prov: ClassifierProvider, prompt: str, receipts: List[Dict[str, Any]]):
+    """``prov.classify`` behind the content check (ADR-117): its result, or the skip as a dict."""
+    from classifier_providers.base import prompt_refusal
+    from vnx_paths import project_id_from_state_dir
+
+    own = project_id_from_state_dir(state_dir()) or None
+    named = {str(r["project_id"]) for r in receipts if r.get("project_id") not in (None, "", UNKNOWN)}
+    for project_id in [own, *sorted(named - {own})]:
+        refusal = prompt_refusal(prov, prompt, project_id=project_id)
+        if refusal is not None:
+            logger.warning("receipt_classifier skipped: %s", refusal)
+            return {"status": "skipped", "reason": "content_refused", "provider": prov.name,
+                    "detail": refusal, "content_refused_receipts": len(receipts)}
+    return prov.classify(prompt)
+
+
 def _run_classification(
     receipts: List[Dict[str, Any]],
     *,
@@ -519,10 +535,10 @@ def _run_classification(
             }
     prompt = _build_prompt(receipts)
 
-    result: ClassifierResult = prov.classify(prompt)
-    # The ledger's amount, when the call was booked. None means the ledger
-    # refused or could not write the line: track no cost at all rather than a 0
-    # the call may not have cost, and record why in the result.
+    result = _classify_checked(prov, prompt, receipts)
+    if isinstance(result, dict):
+        return result
+    # None cost: the ledger could not book the call; track nothing, never a 0.
     cost_error = (result.extra or {}).get("cost_error")
     if result.cost_usd is not None and result.cost_usd > 0:
         track_cost(prov.name, result.cost_usd)

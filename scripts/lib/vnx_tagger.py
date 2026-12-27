@@ -72,6 +72,7 @@ CREATE INDEX IF NOT EXISTS idx_tagging_events_recent ON tagging_events(project_i
 # Calls skipped because the operator switched the tagger's provider family off. A run reads the
 # delta (``enrich_pattern_tags``) so the skip is counted where the tagger keeps its stats.
 _switch_skips = 0
+_content_skips = 0
 _switch_skips_lock = threading.Lock()
 
 
@@ -85,6 +86,18 @@ def _record_switch_skip(exc: Exception) -> None:
     with _switch_skips_lock:
         _switch_skips += 1
     logger.warning("vnx_tagger: LLM tagging skipped, provider switched off: %s", exc)
+
+
+def content_skip_count() -> int:
+    with _switch_skips_lock:
+        return _content_skips
+
+
+def _record_content_skip(refusal: str) -> None:
+    global _content_skips
+    with _switch_skips_lock:
+        _content_skips += 1
+    logger.warning("vnx_tagger: LLM tagging skipped: %s", refusal)
 
 
 def is_enabled() -> bool:
@@ -152,9 +165,16 @@ def _llm_tags_with_cost(
     import provider_switch
     try:
         from classifier_providers import get_provider
+        from classifier_providers.base import prompt_refusal
         name = get_tagger_provider_name()
         provider = get_provider(name, project_id=project_id) if project_id else get_provider(name)
         if not provider.is_available():
+            return [], 0.0
+        prompt = _build_prompt(text or "", paths)
+        own_project = None if project_id == provider_switch.SCOPE_GLOBAL else project_id
+        refusal = prompt_refusal(provider, prompt, project_id=own_project, paths=paths or ())
+        if refusal is not None:
+            _record_content_skip(refusal)
             return [], 0.0
         result = provider.classify(_build_prompt(text or "", paths), _max_tokens=200)
         if result.error:
@@ -265,7 +285,7 @@ def enrich_pattern_tags(
         pass
     # The process project only labels the audit event when a row carries no project of its own.
     # It never decides the provider switch: that is resolved per row from the row's project_id.
-    _skips_before = switch_skip_count()
+    _skips_before, _content_before = switch_skip_count(), content_skip_count()
     _provider = get_tagger_provider_name()
     try:
         for tbl in tbls:
@@ -301,7 +321,13 @@ def enrich_pattern_tags(
             out[tbl] = n
     finally:
         conn.close()
-    skipped = switch_skip_count() - _skips_before
-    if skipped:
-        out["_provider_switched_off"] = skipped
+    return _with_skips(out, _skips_before, _content_before)
+
+
+def _with_skips(out: dict, skips_before: int, content_before: int) -> dict:
+    """Add the calls a run skipped, per cause, to its counts."""
+    if switch_skip_count() > skips_before:
+        out["_provider_switched_off"] = switch_skip_count() - skips_before
+    if content_skip_count() > content_before:
+        out["_content_refused"] = content_skip_count() - content_before
     return out

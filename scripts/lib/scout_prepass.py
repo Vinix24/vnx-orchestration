@@ -285,6 +285,7 @@ _ALLOWED_SCOUT_PROVIDERS = frozenset({"deepseek", "ollama", "gemini", "codex"})
 
 # Scout model calls skipped because the operator switched the provider family off, per process.
 SCOUT_SWITCH_SKIPS: Dict[str, int] = {"count": 0}
+SCOUT_CONTENT_SKIPS: Dict[str, int] = {"count": 0}
 
 
 def scout_prepass_enabled() -> bool:
@@ -437,7 +438,7 @@ def _project_of_state_dir(state_dir: "Path | str | None") -> Optional[str]:
 
 
 def _invoke_scout_model(
-    prompt: str, provider_name: str, project_id: Optional[str] = None
+    prompt: str, provider_name: str, project_id: Optional[str] = None, paths: "List[str] | None" = None
 ) -> "tuple[Optional[Dict[str, Any]], str, Optional[float], int]":
     """Call the cheap key-auth classifier.
 
@@ -451,7 +452,7 @@ def _invoke_scout_model(
     """
     try:
         from classifier_providers import get_provider
-        from classifier_providers.base import describe_unavailable
+        from classifier_providers.base import describe_unavailable, prompt_refusal
         import provider_switch
     except ImportError:
         return None, "", 0.0, 0
@@ -466,6 +467,11 @@ def _invoke_scout_model(
         return None, "", 0.0, 0
     if not provider.is_available():
         logger.debug("scout: provider %r unavailable (%s)", provider_name, describe_unavailable(provider))
+        return None, "", 0.0, 0
+    refusal = prompt_refusal(provider, prompt, project_id=project_id, paths=paths or ())
+    if refusal is not None:
+        SCOUT_CONTENT_SKIPS["count"] += 1
+        logger.warning("scout: skipped: %s", refusal)
         return None, "", 0.0, 0
     result = provider.classify(prompt)
     model = str((result.extra or {}).get("model") or "")
@@ -655,7 +661,7 @@ def maybe_run_scout(
         provider_name = _scout_provider_name()
         prompt = _build_scout_prompt(instruction_text, candidate_refs)
         parsed, model, cost_usd, latency_ms = _invoke_scout_model(
-            prompt, provider_name, _project_of_state_dir(state_dir))
+            prompt, provider_name, _project_of_state_dir(state_dir), paths=dispatch_paths)
         if not parsed:
             return None
         sidecar = _assemble_sidecar(dispatch_id, parsed, candidate_refs, provider_name, model, sha)
@@ -700,10 +706,12 @@ def scout_pending_sweep(
     if not pending.is_dir():
         return summary
     skips_before = SCOUT_SWITCH_SKIPS["count"]
+    content_before = SCOUT_CONTENT_SKIPS["count"]
     try:
         return _sweep_bundles(pending, state_dir, limit, summary)
     finally:
         summary["provider_switched_off"] = SCOUT_SWITCH_SKIPS["count"] - skips_before
+        summary["content_refused"] = SCOUT_CONTENT_SKIPS["count"] - content_before
 
 
 def _sweep_bundles(pending: Path, state_dir: "Path | str", limit: "int | None",
