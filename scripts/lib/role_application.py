@@ -55,10 +55,11 @@ D1 no-enrichment policy was correctly applied", not "content reached the prompt"
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -212,6 +213,33 @@ def _lower_tier_present(
     return None
 
 
+def _proves_project_text(verify):
+    """Add to the verdict whether the project's own role text reached the prompt."""
+    @functools.wraps(verify)
+    def checked(final_prompt, terminal_id, role, **kwargs):
+        verdict = verify(final_prompt, terminal_id, role, **kwargs)
+        if verdict.tier == TIER_SUPPRESSED_REVIEWER:
+            return verdict
+        try:
+            from skill_context import project_role_text  # noqa: PLC0415
+
+            block, note = project_role_text(role)
+            missing = bool(block) and _normalize_ws(block) not in _normalize_ws(final_prompt)
+            if missing:
+                note = "a project role text exists and is not in the final prompt"
+        except Exception as exc:  # noqa: BLE001 — never raises; the failure is the verdict
+            missing, note = True, f"project role text not verified: {exc}"
+        if not note:
+            return verdict
+        return replace(
+            verdict,
+            role_applied=verdict.role_applied and not missing,
+            reason="; ".join(filter(None, (verdict.reason, note))),
+        )
+    return checked
+
+
+@_proves_project_text
 def verify_role_applied(
     final_prompt: str,
     terminal_id: str,
