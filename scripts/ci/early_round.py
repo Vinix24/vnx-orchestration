@@ -132,7 +132,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         return 2
     at, base = roots[0], vector[roots[0]][:-len("tests")]
     _say(summary, args.summary)
-    shadow._write_vector(path, vector[:at] + [base + f for f in files] + vector[at + 1:] + ["--maxfail=1"])
+    shadow._write_vector(path, vector[:at] + [base + f for f in files] + vector[at + 1:] + ["--maxfail=1", "-pearly_stop"])
     return 0
 
 

@@ -14,7 +14,7 @@ FILES = {
     "scripts/lib/widget.py": "X = 1\n",
     "tests/walker.py": "import os\nLIST = list(os.walk('.'))\n",
     "tests/test_zz_touched.py": "def test_t():\n    assert False\n",
-    "tests/test_widget.py": "import time\ndef test_w():\n    time.sleep(30)\n",
+    "tests/test_widget.py": "import time\ndef test_w():\n    time.sleep(60)\n",
     "tests/test_scan.py": "from pathlib import Path\ndef test_s():\n    list(Path('.').rglob('*.py'))\n",
     "tests/test_helper.py": "import walker\n",
     "tests/test_tmp.py": "def test_x(tmp_path):\n    list(tmp_path.rglob('*.py'))\n",
@@ -68,7 +68,8 @@ def test_order_cap_and_vector(repo, capsys):
     assert plan(repo, "--source", str(repo.parent / "source.json")) == 0
     assert chosen(repo) == ["zz_touched", "widget", "helper", "scan", "imports"]
     assert [vector(repo)[0], *vector(repo)[6:]] == ["-q", "-p", "no:cacheprovider", "-n", "2", "--dist",
-                                                   "loadfile", "--no-loadscope-reorder", "--maxfail=1"]
+                                                   "loadfile", "--no-loadscope-reorder", "--maxfail=1",
+                                                   "-pearly_stop"]
     assert er.WORDS in capsys.readouterr().out
 
 
@@ -127,6 +128,11 @@ def test_real_pytest_stops_at_the_first_failure(repo):
     if importlib.util.find_spec("xdist") is None:
         at = args.index("-n")
         args = [a for a in args[:at] + args[at + 4:] if a != "--no-loadscope-reorder"]
-    done = subprocess.run([sys.executable, "-m", "pytest", *args, "--junitxml=j.xml"], cwd=repo,
-                          capture_output=True, text=True, timeout=25)
-    assert done.returncode == 1 and 'name="test_w"' not in (repo / "j.xml").read_text()
+    env = {**os.environ, "PYTHONPATH": str(Path(er.__file__).parent)}
+    env.pop("PYTEST_XDIST_WORKER", None)  # this test may itself run in a worker; its child is a controller
+    done = subprocess.run([sys.executable, "-m", "pytest", *args, "--junitxml=j.xml"], cwd=repo, env=env,
+                          capture_output=True, text=True, timeout=50)
+    xml = (repo / "j.xml").read_text()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert 'classname="tests.test_zz_touched" name="test_t"' in xml and "<failure" in xml
+    assert 'name="test_w"' not in xml

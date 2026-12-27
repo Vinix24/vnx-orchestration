@@ -7,7 +7,7 @@
 
 ## Context
 
-A builder hears of a failing test after the whole CI run, 17 minutes. A small selection beside it finds 48 of 59 real failures of the last 18 days and knows the first after about 3 minutes.
+A builder hears of a failing test after the whole CI run, 17 minutes. A small selection beside it finds 49 of 59 real failures of the last 18 days and knows the first after about 3 minutes.
 
 ## Decision
 
@@ -19,6 +19,7 @@ A builder hears of a failing test after the whole CI run, 17 minutes. A small se
 6. **Off by default.** The workflow that calls it is a later change and has to switch it on.
 7. **No history** of recently failed tests (3 of 59).
 8. **No concurrency group** on `VNX CI` or `Impact shadow` (ADR-098).
+9. **A plugin ends the run at the first failure** (`scripts/ci/early_stop.py`): with `--dist loadfile`, `--maxfail=1` lets the other workers finish their files and ends with exit 2, not 1.
 
 ## Consequences
 
