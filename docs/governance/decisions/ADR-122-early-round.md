@@ -23,7 +23,7 @@ A builder hears of a failing test after the whole CI run, 17 minutes. A small se
 
 ## Consequences
 
-The script has `plan` today; `signal` (decisions 3 and 4) is still to be built. A green early check says nothing about the change. A reader takes the word, and treats an absent word as unknown.
+A green early check says nothing about the change. A reader takes the word, and treats an absent word as unknown.
 
 ## Way back
 

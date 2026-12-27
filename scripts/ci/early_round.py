@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """The early round (ADR-122): the tests a change is most likely to break, beside the full round.
 
-``plan`` rewrites ``<args-dir>/parallel.args`` to those tests. Nothing here decides anything: the full round
-always runs.
+``plan`` rewrites ``<args-dir>/parallel.args`` to those tests; ``signal`` turns the evidence of the run
+into one word. Nothing here decides anything: the full round always runs.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import statistics
+import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling scripts, not a package
@@ -19,6 +22,7 @@ import profile_a_shard as pas
 import test_shard_plan as tsp
 
 WORDS = "Green here means: nothing found early. The full round decides."
+CONFIRM_SECONDS = 180
 SEARCHES = re.compile(r"""glob\([^#\n]*\.(?:py|sh|md|ya?ml)["']|ls-files|git["', ]+grep|os\.walk\(""")
 
 
@@ -136,6 +140,84 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rerun_options(vector: list[str]) -> list[str]:
+    options, values = [], iter(vector)
+    for arg in values:
+        if arg in ("-n", "--dist", "--maxfail"):
+            next(values, None)
+        elif arg != "-pearly_stop" and not arg.startswith(("--dist=", "--maxfail=", "-n=")) and not (arg.endswith(".py") and arg[0] != "-"):
+            options.append(arg)
+    return options
+
+
+def _confirm(args_dir: Path, case: ET.Element) -> tuple[str, str]:
+    """Run the file of the first failed case once more, alone: (word, test file)."""
+    try:
+        vector = shadow._read_vector(args_dir / "parallel.args")
+    except (OSError, ValueError):
+        return "not_run:args_unreadable", "-"
+    files = {a[a.rfind("/tests/") + 1:]: a for a in vector if a.endswith(".py") and "/tests/" in a}
+    rel = case.get("file")
+    if rel not in files:  # a collection error carries its module in ``name``
+        rel = tsp._map_classname(case.get("classname") or case.get("name") or "", tsp._module_index(files))
+    if rel not in files:
+        return "not_run:junit_unreadable", "-"
+    cmd = [sys.executable, "-m", "pytest", *_rerun_options(vector), files[rel]]
+    try:
+        code = subprocess.run(cmd, cwd=files[rel][:-len(rel)] or ".", stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=CONFIRM_SECONDS).returncode
+    except subprocess.TimeoutExpired:
+        return "not_run:confirm_timeout", "-"
+    except OSError:
+        return "not_run:pytest_exit", "-"
+    # 2 is a collection error that happens again; anything else says nothing about the test.
+    return {0: "unconfirmed", 1: "confirmed", 2: "confirmed"}.get(code, "not_run:pytest_exit"), rel
+
+
+def verdict(evidence: Path, args_dir: Path) -> tuple[str, str]:
+    code = _text(evidence / "exit-parallel")
+    if code is None:
+        return "not_run:no_exit", "-"
+    code = code.strip()
+    if code not in ("0", "1", "2"):  # 2: under xdist, --maxfail and collection errors end this way
+        return "not_run:pytest_exit", "-"
+    try:
+        root = ET.fromstring((evidence / "junit-parallel.xml").read_bytes())
+    except (OSError, ET.ParseError, LookupError, ValueError):  # the last two: a bad declared encoding
+        return "not_run:junit_unreadable", "-"
+    if root.tag not in ("testsuites", "testsuite"):
+        return "not_run:junit_unreadable", "-"
+    ran = [c for c in root.iter("testcase") if c.find("skipped") is None]
+    if not ran and code != "2":
+        return "not_run:zero_tests", "-"
+    failed = [c for c in ran if c.find("failure") is not None or c.find("error") is not None]
+    if bool(failed) != (code != "0"):  # exit code and XML disagree: neither is proof
+        return "not_run:pytest_exit" if code == "2" else "not_run:junit_unreadable", "-"
+    return _confirm(args_dir, failed[0]) if failed else ("nothing_found", "-")
+
+
+def cmd_signal(args: argparse.Namespace) -> int:
+    word, test = verdict(Path(args.evidence), Path(args.args_dir))
+
+    def known(value: str | None) -> str:
+        return value if value and re.fullmatch(r"[\w.-]+", value) else "-"
+
+    env = os.environ
+    line = (f"early_round: {word} head={known(env.get('EARLY_ROUND_HEAD'))} base={known(env.get('EARLY_ROUND_BASE'))} "
+            f"candidate={known(env.get('GITHUB_SHA'))} run={known(env.get('GITHUB_RUN_ID'))}"
+            f"/{known(env.get('GITHUB_RUN_ATTEMPT'))} test={test}")
+    if word == "unconfirmed":
+        line += f"\nflaky: {test} failed once and passed alone"
+    try:
+        _say(line, args.summary)
+        if args.output:
+            with open(args.output, "a", encoding="utf-8") as handle:
+                handle.write(f"word={word}\n")
+    except OSError as exc:  # vnx-silent-except: the check never turns red; an absent word reads as unknown
+        print(f"early_round: could not write the signal ({type(exc).__name__})", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -145,8 +227,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--source", help="output of test_shard_plan.py select-source")
     p.add_argument("--cap-seconds", type=float, default=1200)
     p.set_defaults(func=cmd_plan)
-    p.add_argument("--args-dir", required=True)
-    p.add_argument("--summary")
+    s = sub.add_parser("signal", help="turn the evidence of the run into one word")
+    s.add_argument("--evidence", required=True)
+    s.add_argument("--output")
+    s.set_defaults(func=cmd_signal)
+    for each in (p, s):
+        each.add_argument("--args-dir", required=True)
+        each.add_argument("--summary")
     args = parser.parse_args(argv)
     return args.func(args)
 
