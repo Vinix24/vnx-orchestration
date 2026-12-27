@@ -3882,15 +3882,18 @@ def _operator_command(args: argparse.Namespace, *target: str) -> str:
 
 
 def _print_promote_way_out(args: argparse.Namespace, row: Any, track_id: Optional[str], refusal: str) -> None:
-    """After a refusal for who asks: the operator's command, and the setting when that is the reason (OI-3679)."""
+    """After a refusal for who asks: the operator's command, and the setting when a wider value helps (OI-3679)."""
     lines = ["The operator runs this in an own terminal:", f"  {_operator_command(args, args.dispatch_id)}"]
     if track_id and track_id != "-":
         lines += ["or, for the whole track:", f"  {_operator_command(args, '--track', track_id)}"]
     if _MANDATE_KEY in refusal and actor_class.derive() == actor_class.T0 and not _operator_only_kind(row):
-        lines += [f"{_MANDATE_KEY} in the project configuration decides whether the T0 may do this itself. "
-                  "It is changed with (VALUE: signed or plan_gate_cleared):",
-                  f"  vnx config set {_MANDATE_KEY} VALUE --reason REASON --approval-id APPROVAL_ID "
-                  f"--project-id {shlex.quote(args.project_id)}"]
+        mandate, _why = _promotion_mandate(_resolve_state_dir(args.state_dir), args.project_id)
+        if wider := {"off": "signed or plan_gate_cleared", "signed": "plan_gate_cleared"}.get(mandate):
+            binary = Path(__file__).resolve().parents[1] / "bin" / "vnx"  # the packaged `vnx` has no `config`
+            command = shlex.quote(str(binary) if binary.is_file() else "vnx")
+            lines += [f"{_MANDATE_KEY} in the project configuration is {mandate} now (VALUE: {wider}):",
+                      f"  {command} config set {_MANDATE_KEY} VALUE --reason REASON --approval-id APPROVAL_ID "
+                      f"--project-id {shlex.quote(args.project_id)}"]
     print("\n".join(lines), file=sys.stderr)
 
 
@@ -3949,8 +3952,12 @@ def _promote_listed(state_dir: Path, project_id: str, track_id: str, dispatch_id
             return "it changed since it was listed", {}
         return _promotion_refusal(state_dir, project_id, row, track)
 
-    if promoted := _promote_deliverable(state_dir, project_id, dispatch_id, may_promote) is None:
-        print(f"Promoted {dispatch_id}: proposed -> ready")  # at once: a later crash must not hide it
+    try:
+        if promoted := _promote_deliverable(state_dir, project_id, dispatch_id, may_promote) is None:
+            print(f"Promoted {dispatch_id}: proposed -> ready")  # at once: a later crash must not hide it
+    except sqlite3.Error as exc:
+        print(f"Cannot promote {dispatch_id!r}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return False
     return promoted
 
 

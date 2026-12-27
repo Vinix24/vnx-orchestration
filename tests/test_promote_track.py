@@ -1,4 +1,5 @@
 """A refused promote names the way out; the operator promotes a track with one command (OI-3679)."""
+import io
 import json
 import shlex
 import sqlite3
@@ -54,19 +55,22 @@ def _run(state_dir, *target):
     return pc.main(["deliverable", "promote", *target, "--project-id", PROJECT_ID, "--state-dir", str(state_dir)])
 
 
-def _block(monkeypatch):
-    gate = pc.plan_gate_enforcement
-    monkeypatch.setattr(gate, "plan_gate_state", lambda *a: gate.UNRESOLVED)
-
-
 def test_refused_t0_gets_both_commands_and_the_setting(state, monkeypatch, capsys):
     monkeypatch.setenv("CLAUDE_ROLE", "orchestrator")
     assert _run(state, "d1") == 1
     err = capsys.readouterr().err
-    one, track, setting = [line.strip() for line in err.splitlines() if line.startswith("  vnx ")]
+    one, track, setting = [line.strip() for line in err.splitlines() if line.startswith("  ")]
     assert err.index("may not promote") < err.index(one) and "rm x" not in err
     assert "VNX_T0_PROMOTION_MANDATE in the project configuration" in err
-    assert config_cli.build_parser().parse_args(shlex.split(setting)[2:]).project_id == PROJECT_ID
+    monkeypatch.setattr(pc, "_promotion_grant", lambda *a: pc.plan_gate_enforcement.PromotionGrant.ABSENT)
+    for mandate, said in (("plan_gate_cleared", ""), (None, ""), ("signed", "is signed now (VALUE: plan_gate_cleared)")):
+        monkeypatch.setattr(pc, "_promotion_mandate", lambda *a: (mandate, "unreadable"))
+        assert _run(state, "d1") == 1
+        err = capsys.readouterr().err
+        assert err.count("vnx deliverable promote ") == 2 and said in err and ("config set" in err) is bool(said)
+    command = shlex.split(setting)
+    assert pc.Path(command[0]).is_file() and command[0].endswith("/bin/vnx")
+    assert config_cli.build_parser().parse_args(command[2:]).project_id == PROJECT_ID
     assert _run(state, "learn") == 1
     err = capsys.readouterr().err
     assert "vnx deliverable promote learn " in err and "VNX_T0_PROMOTION_MANDATE" not in err
@@ -83,7 +87,7 @@ def test_other_refusals_get_no_extra_lines(state, monkeypatch, capsys):
     monkeypatch.setenv("CLAUDE_ROLE", "orchestrator")
     _sql(state, "UPDATE dispatches SET state = 'ready' WHERE dispatch_id = 'd2'")
     assert _run(state, "d2") == 1
-    _block(monkeypatch)
+    monkeypatch.setattr(pc.plan_gate_enforcement, "plan_gate_state", lambda *a: pc.plan_gate_enforcement.UNRESOLVED)
     assert _run(state, "d1") == 1
     err = capsys.readouterr().err
     assert "found 'ready'" in err and "is blocked" in err and "vnx " not in err
@@ -103,13 +107,9 @@ def test_operator_promotes_the_track(state, monkeypatch, capsys):
     assert "Not included" in apart and "learn" in apart and "dream" in apart and "other" not in out
 
 
-@pytest.mark.parametrize("answer", ["1", "yes", "", None])
+@pytest.mark.parametrize("answer", ["1\n", "yes\n", "\n", ""])
 def test_no_exact_number_promotes_nothing(state, monkeypatch, answer):
-    def reply(_prompt):
-        if answer is None:
-            raise EOFError
-        return answer
-    monkeypatch.setattr("builtins.input", reply)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(answer))
     assert _run(state, "--track", TRACK) == 1
     assert set(_states(state).values()) == {"proposed"} and _events(state) == []
 
@@ -129,13 +129,17 @@ def test_only_the_operator_promotes_a_track(state, monkeypatch, capsys, env, man
 
 def test_change_between_list_and_answer(state, monkeypatch, capsys):
     def reply(_prompt):
-        _sql(state, "UPDATE dispatches SET state = 'expired' WHERE dispatch_id = 'd1'")
+        _sql(state, "UPDATE dispatches SET state = 'expired' WHERE dispatch_id = 'd2'")
         _seed(state, "late", "doc")
-        return "2"
+        _sql(state, "CREATE TRIGGER t BEFORE UPDATE ON dispatches WHEN OLD.dispatch_id = 'd1' "  # fails d1 only
+             "BEGIN SELECT json('broken'); END")
+        return "3"
     monkeypatch.setattr("builtins.input", reply)
+    _seed(state, "d3", "doc")
     assert _run(state, "--track", TRACK) == 1
-    assert [_states(state)[did] for did in ("d1", "d2", "late")] == ["expired", "ready", "proposed"]
-    assert "Not promoted: d1" in capsys.readouterr().err
+    assert [_states(state)[did] for did in ("d1", "d2", "d3", "late")] == ["proposed", "expired", "ready", "proposed"]
+    err = capsys.readouterr().err
+    assert "Cannot promote 'd1': OperationalError: malformed JSON" in err and "Not promoted: d1, d2" in err
 
 
 def test_an_id_or_a_track_never_both(state, monkeypatch):

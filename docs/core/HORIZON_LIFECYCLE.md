@@ -141,7 +141,7 @@ Who reads the record, and what is refused without it:
   opt-in of the track) and `signed` need a signature that verifies; `plan_gate_cleared` also accepts an
   unsigned record, and a light track without one. For actor class `operator` the record is not read;
   every other class is refused. `vnx deliverable list --json` shows the answer for a T0 as `promote_grant`.
-  A refusal for who asks names the command the operator runs, and `VNX_T0_PROMOTION_MANDATE` when the setting is the reason.
+  A refusal for who asks names the command the operator runs, and `VNX_T0_PROMOTION_MANDATE` when a wider value can help.
   `vnx deliverable promote --track <track>` is for the operator only: it lists the proposed deliverables and promotes exactly those after the operator types their number (learning and dreaming outcomes stay per item).
 - **Signing.** `cmd_plan_gate_sign` refuses without a record (exit 3), for an actor class other than
   `operator` (exit 2), and without a signer file that names the identity (exit 4).
