@@ -82,7 +82,7 @@ Rules:
 ## Planning steps
 
 1. **Analyze Requirements**: Break down into testable requirements
-2. **Clarify**: Get the operator's decision per touched risk class (see "Clarify before the PR split")
+2. **Clarify**: Per touched risk class write a default answer; get the operator's decision where the default does not fit, you cannot tell, or the class never gets a default (see "Clarify before the PR split")
 3. **PR Decomposition**: Split into 300-450 line PRs with clear scope; above 450 split, bundle serially dependent changes on the same files into one PR
 4. **Skill Assignment**: Map appropriate @skill to each PR
 5. **Dependency Mapping**: Define PR execution order (must be acyclic)
