@@ -1,1 +1,0 @@
-- Staging no longer puts scripts/ ahead of scripts/lib on the import path, so reading a PR by number no longer fails on the daily_metrics script shadowing the package.

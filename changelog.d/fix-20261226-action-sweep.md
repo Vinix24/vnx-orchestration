@@ -1,1 +1,0 @@
-- `vnx action sweep` closes what has passed its time, and `resolve` shows the content when only the service named another account (ADR-118, AB-6c).

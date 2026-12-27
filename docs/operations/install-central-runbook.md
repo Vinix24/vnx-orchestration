@@ -328,6 +328,15 @@ Four steps stay operator actions. VNX does not do them for you:
 
 ## Rollback procedure
 
+### Migrations in release v1.15.0
+
+Release 1.15.0 migrates no store: no new migration file, no `user_version` change
+(`runtime_coordination.db` stays at 39, `quality_intelligence.db` at 37) and no table or
+column change. What a re-pin to 1.14.0 does to the approval ledger, the ledger of agent turns
+and the nightly analysis is in the "Migrations and rollback" paragraphs of the
+[1.15.0 section of the CHANGELOG](../../CHANGELOG.md); those paragraphs are the source
+and are not copied here.
+
 ### Migrations in release v1.14.0
 
 Release 1.14.0 migrates no store: no new migration file, no `user_version` change

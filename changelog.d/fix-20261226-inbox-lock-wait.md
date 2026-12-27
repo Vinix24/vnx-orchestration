@@ -1,1 +1,0 @@
-- fix(inbox): a writer can say how long it waits for the lock of the inbox (`deadline` on `open_point` and `append_line`, `wait_s` on `open_missing`); without it nothing changes.

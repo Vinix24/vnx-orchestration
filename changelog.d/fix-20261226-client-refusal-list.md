@@ -1,1 +1,0 @@
-- The nightly analysis follows the operator's client refusal list (`client_refusal_list`): a session of or about a client that said no is not analysed, and an unusable list closes the analysis (OI-3651).

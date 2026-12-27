@@ -1,1 +1,0 @@
-- fix(tests): a stop signal that bash loses in a parse error is sent once more, and the msg test renames its used store instead of deleting it (OI-3608, OI-3622)

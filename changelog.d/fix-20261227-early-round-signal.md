@@ -1,1 +1,0 @@
-- CI: `scripts/ci/early_round.py signal` turns the early round into one word, confirms a failure with one rerun and names a flaky file (ER1, ADR-122).

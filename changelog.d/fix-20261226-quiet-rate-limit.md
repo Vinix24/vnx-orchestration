@@ -1,1 +1,0 @@
-- After a GitHub rate-limit refusal the quiet time stops reading commit dates and the review waits for the next tick (OI-3657).
