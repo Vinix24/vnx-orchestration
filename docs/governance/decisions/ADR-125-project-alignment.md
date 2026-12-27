@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-12-27 (track `fleet-check-skills-hooks-permissions`, FC-0, dispatch `dlv-1e43b17611e7`). Accepted when it merges.
 **Date:** 2026-12-27
-**Decided by:** the T0, on the measurement of 2026-12-22 over the consumer projects. FC-1 to FC-4 build these decisions and cite them by number.
+**Decided by:** the T0, on the measurement of 2026-12-22 over the consumer projects. FC-1a to FC-4 build these decisions and cite them by number.
 **Cross-refs:** ADR-005 (append-only ledger), ADR-007 (project id in every central table; no table here), ADR-026 (one store per project), ADR-032 (`.claude/skills` is a mixed folder, `skills.yaml` a mixed file), ADR-051 (the pin decides at run time), ADR-059 (the lane puts the skills of a role in the worktree), ADR-063 (unknown is never zero), ADR-087 (configuration layers and scope), ADR-108 (the codex layer of a T0).
 
 **Deterministic or model.** Everything here is deterministic: name lists, byte comparison, a closed set of states, a lock and exit codes. No model judges whether a difference matters.
@@ -26,8 +26,6 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 - `allowed_values` in the registry compares the whole value, so it cannot check a list. The write path (`config_store_db._coerce`) and every reader call the parser instead.
 - Readers are strict: an unreadable store is `unmeasured` for a check and a refusal for a writer, never the default.
 
-*Built by FC-2.*
-
 **2. Every writer of a mirror reads the key and stops looking at `PATH`.** The machine then no longer decides what a repository holds.
 
 | Place today | Change |
@@ -36,12 +34,10 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 | `bin/vnx`, `cmd_bootstrap_skills` (the codex and the gemini block) | the key instead of `command -v` |
 | `bin/vnx`, `_skills_sync_mirrors` | the key instead of `command -v` and the existing folder; `--for` with an undeclared harness is refused |
 | `install.sh`, `bootstrap_provider_skills` | the key instead of `command -v` |
-| `scripts/setup_multi_model_skills.sh` | removed: no code calls it, and it links all folders without any check |
+| `scripts/setup_multi_model_skills.sh` | removed, also from the list in `scripts/ci/check_caller_folder.py`: no code calls it, and it links all folders without any check |
 
 - An existing folder of an undeclared harness stays and is reported (decision 4). The fabric cannot know who still uses it.
 - Not changed: `agent_skill_materialize.py` writes in a dispatch worktree and not in the project. `_pretrust_gemini` and its twin in `cmd_bootstrap_terminals` prepare the CLI of the machine, so there `PATH` is the right question.
-
-*Built by FC-2.*
 
 **3. A release carries two lists of names, and they decide ownership.** On `shipped`: canon. On `retired`: a leftover that the project removes itself. On neither: `project_owned`, never touched. Without the second list, a leftover and a project's own skill look the same.
 
@@ -52,9 +48,7 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 - **A release without the file** gives `unmeasured` for everything, never `equal`. An unreadable or malformed file does the same.
 - A name on either list belongs to the fabric. A project that wants its own skill uses another name.
 - `skills.yaml` holds the project's own registrations (ADR-032), so only its presence is checked. An extra file inside a canon skill folder is judged by the same two lists.
-- A hook is matched on event and script path under an engine root, never on the text `scripts/hooks/` alone. FC-3 gives `is_vnx_owned_hook` this test, so `regen-settings`, the preflight and apply judge a hook the same way.
-
-*Built by FC-1.*
+- A hook is matched on event and script path under an engine root, never on the text `scripts/hooks/` alone. FC-2 gives `is_vnx_owned_hook` this test, so `regen-settings`, the preflight and apply judge a hook the same way.
 
 **4. Seven states, a closed set.** One item has one state, so two readers cannot count differently.
 
@@ -71,14 +65,10 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 - **A canon skill that a project changed on purpose is a deviation.** The way to keep it is a skill with its own name. A `.vnx-skip-sync` marker in a project folder does not change the state.
 - A permission rule is a string, so it is never `differs`. A shipped `allow` rule that the project itself denies is `project_owned`: a project may be stricter than the release.
 
-*Built by FC-1.*
-
 **5. The comparison is against the release that the pin names, never the newest.** A project is right when it matches what it runs. The tree comes from `pinned_engine.resolve_engine_for_checkout`, on the checkout that is measured, so a branch with a new pin is held against that new pin.
 
 - No pin gives `SOURCE_DECLARED`, which is the running tree: that is `unmeasured`. A `PinnedEngineRefused` is `unmeasured` too.
 - The running engine supplies the check, the pinned tree supplies the lists and the content. An older release therefore needs no check of its own.
-
-*Built by FC-1.*
 
 **6. A check reads, and prints names and states.** It never prints the content of settings, hook commands or role files, also not on an error path, because its output lands in logs and session files.
 
@@ -87,8 +77,6 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 - Exit 0: aligned. Exit 1: at least one deviation. Exit 2: something is `unmeasured`, also when there are deviations as well; those are still printed.
 - The check over the fleet writes no file in this version. Its reader is the T0 that runs it.
 - `_hook_line` and the JSON of `rollout_preflight.py` print whole hook commands today, and `_drift` in `fleet_role_drift.py` returns lines of a role file. The check takes neither output over, and FC-4 brings the hook output of the preflight under this rule.
-
-*Built by FC-1 (one project) and FC-4 (fleet).*
 
 **7. Apply writes only in the current project, and never deletes.** A command that reaches into another repository, or removes something, cannot be reviewed by the project that owns the files.
 
@@ -102,8 +90,6 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 - **A second apply** on an aligned project writes no project file and makes no backup.
 - **A crash halfway** releases the lock and leaves `applying`. A check that finds `applying` for its checkout while the lock is free reports a deviation. The same command finishes the work: it compares again, writes what still differs and keeps the first backup.
 
-*Built by FC-3.*
-
 **8. A switch is complete when the main checkout is measured, not when a command ended.**
 
 1. The new pin and the result of apply go in one PR of the project itself, so a revert takes both back.
@@ -113,13 +99,21 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 - The result is a new class `alignment` in `_project_entry`. It reports and stays out of `BLOCKING_CLASSES` until every consumer project was aligned once. Then a PR adds it, with the exit 0 of each project as evidence; no code derives that moment.
 - The class `hooks` blocks a rollout today and keeps doing so. This ADR does not loosen it.
 
-*Built by FC-4.*
-
 **9. What this does not do.** No hook and no CI step in a consumer repository, and no writing in another project: a consumer decides itself when it changes. The skills that a project keeps in its own rules folder are not compared. Role files stay with `vnx role sync` and `fleet_role_drift.py`; `env` keys and `worker_permissions.yaml` stay with `vnx regen-settings`.
+
+The parts that build these decisions:
+
+| Part | Builds |
+|---|---|
+| FC-1a | the key `VNX_PROJECT_HARNESSES` with its parser, and every writer of a mirror (decisions 1 and 2) |
+| FC-1b | `templates/release_surface.json` with its generator and CI check, and `vnx align check` for the skills of one project (decisions 3 to 6) |
+| FC-2 | the hooks and the permission rules in the lists and in the check, the new test in `is_vnx_owned_hook`, and the line in `vnx doctor` (decisions 3, 4 and 6) |
+| FC-3 | `vnx align apply`, and the check over the fleet (decisions 6 and 7) |
+| FC-4 | the class `alignment` and the hook output in `rollout_preflight.py`, and the procedure of the switch (decisions 6 and 8) |
 
 ## Consequences
 
-- The releases of today have no lists, so every project is `unmeasured` until it pins a release with FC-1 in it.
+- The releases of today have no lists, so every project is `unmeasured` until it pins a release with FC-1b in it.
 - A project with interactive codex or gemini sessions must set the key before its first apply. Until then its mirror is an `undeclared_folder` and is no longer refreshed.
 - The key lives in the store of the project and not in git. A second machine has to declare it again, or set it in the environment.
 - A changed canon skill shows as a deviation until the project renames it. That is work for the project, once.
@@ -127,7 +121,7 @@ A version switch changes the pin of a project and nothing else. Measured on 2026
 
 ## The way back
 
-FC-1 and FC-4 only read, so a plain revert is enough. After a revert of FC-2 the mirrors follow `PATH` again. A project undoes an apply by reverting its own PR, or from the backup.
+FC-1b, FC-2 and FC-4 add no writer, so a plain revert is enough. After a revert of FC-1a the mirrors follow `PATH` again. A project undoes an apply by reverting its own PR, or from the backup.
 
 ## Alternatives
 
