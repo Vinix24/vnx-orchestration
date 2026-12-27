@@ -65,3 +65,20 @@ def test_unreadable_file_raises_naming_the_path(monkeypatch, tmp_path, content):
     with pytest.raises(proportionality_rubric.ProportionalityRubricError) as excinfo:
         proportionality_rubric.risk_classes()
     assert str(path) in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("code", "phrase"),
+    [
+        ("T3", "an unknown outcome: check it before sending again"),
+        ("T3", "stays in a list an operator reads"),
+        ("T3", "never ends in a final state on its own"),
+        ("T6", "not running at all is reported to a person"),
+        ("T6", "empty or stale source is not a success"),
+        ("T7", "literal action the user is shown, on a clean installation"),
+    ],
+)
+def test_real_skill_row_keeps_its_minimum_mechanism_sentence(code, phrase):
+    lines = proportionality_rubric._SKILL_PATH.read_text(encoding="utf-8").splitlines()
+    row = next(line for line in lines if line.startswith(f"| {code} — "))
+    assert phrase in row.split(" | ")[2]
