@@ -195,3 +195,22 @@ def test_processor_pid_file_without_a_pid_is_named(tmp_path, monkeypatch, pid_te
     stderr = _reload_processor(tmp_path, monkeypatch, pid_text)
     assert message in stderr
     assert "kickstart" not in stderr
+
+
+def test_live_supervisor_is_named_and_left_alive(tmp_path, monkeypatch):
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        pids = tmp_path / "home" / ".vnx-data" / PROJECT / "pids"
+        pids.mkdir(parents=True)
+        (pids / "receipt_processor_supervisor.pid").write_text(f"{holder.pid}\n")
+        host = Host(tmp_path, monkeypatch, [])
+        _no_sleep(tmp_path)
+        name = "com.vnx.receipt-processor"
+        result = _run(["/bin/bash", str(LAUNCHD_DIR / "reload_plist.sh"), name], {**host.env, "STUB_PRINT_OUT": NOT_RUNNING})
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"An earlier supervisor may hold the lock: pid {holder.pid} (" in result.stderr
+        assert "Loaded:" not in result.stdout
+        assert holder.poll() is None
+    finally:
+        holder.kill()
+        holder.wait(timeout=10)

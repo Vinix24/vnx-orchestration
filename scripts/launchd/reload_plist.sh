@@ -327,9 +327,9 @@ _wait_until_running() {
     return 1
 }
 
-# Read only: names the processor that may hold the singleton lock. Never stops anything.
+# Read only: names the processes that may hold a singleton lock. Never stops anything.
 _report_processor_holder() {
-    local pids_dir pid_file pid="" command_name
+    local pids_dir pid_file
     # The environment the plist gives the supervisor, so the same folder comes out.
     pids_dir="$(cd "$VNX_HOME" && env -i HOME="$HOME" PATH="$PATH" VNX_HOME="$VNX_HOME" \
         VNX_PROJECT_ID="$PROJECT_ID" bash -c 'source "$1" >/dev/null && printf "%s" "$VNX_PIDS_DIR"' \
@@ -341,8 +341,15 @@ _report_processor_holder() {
     pid_file="$pids_dir/receipt_processor.sh.pid"
     if [ ! -f "$pid_file" ]; then
         echo "  Pid file is missing: $pid_file" >&2
-        return 0
+    else
+        _report_pid_file processor "$pid_file"
     fi
+    pid_file="$pids_dir/receipt_processor_supervisor.pid"
+    [ ! -f "$pid_file" ] || _report_pid_file supervisor "$pid_file"
+}
+
+_report_pid_file() {
+    local role="$1" pid_file="$2" pid="" command_name
     if ! pid="$(cat "$pid_file")"; then
         echo "  Pid file cannot be read: $pid_file" >&2
     elif [ -z "$pid" ]; then
@@ -353,7 +360,7 @@ _report_processor_holder() {
         echo "  Pid file names pid $pid, which cannot be signalled (not running): $pid_file" >&2
     else
         command_name="$(ps -p "$pid" -o comm= 2>/dev/null)" || command_name="unknown"
-        echo "  An earlier processor may hold the lock: pid $pid ($command_name), from $pid_file" >&2
+        echo "  An earlier $role may hold the lock: pid $pid ($command_name), from $pid_file" >&2
         echo "  Operator step 1: kill $pid   (check the process first; kill -9 $pid if it stays)" >&2
         echo "  Operator step 2: launchctl kickstart $SERVICE" >&2
     fi

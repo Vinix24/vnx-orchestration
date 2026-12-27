@@ -1,0 +1,1 @@
+- A receipt processor now holds its own lock (bash 3.2 kept the supervisor's), the supervisor exits 75 while another process holds it, and `reload_plist.sh` also names a live supervisor (OI-3695).
