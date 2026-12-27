@@ -153,6 +153,20 @@ def _refuses_secret(args, err) -> bool:
     return bool(hits)
 
 
+def _masked_store_error(exc: BaseException) -> str:
+    """``mask`` over a store error, keeping the global file paths: a long one reads as a header value."""
+    import config_global
+
+    text = str(exc)
+    paths = [str(config_global.audit_log_path()), str(config_global.config_file_path())]
+    for i, path in enumerate(paths):
+        text = text.replace(path, f"\0{i}")
+    text = secret_patterns.mask(text)
+    for i, path in enumerate(paths):
+        text = text.replace(f"\0{i}", path)
+    return text
+
+
 def cmd_write(args, pid, state_dir: Optional[Path], out, err) -> int:
     """``set``/``unset``: refuse before any write unless every precondition holds; then show ``get``."""
     from vnx_mode import VNXMode, read_mode
@@ -179,7 +193,7 @@ def cmd_write(args, pid, state_dir: Optional[Path], out, err) -> int:
         err(f"{verb}: refused: {secret_patterns.mask(str(exc))}")
         return EXIT_REFUSED
     except (sqlite3.Error, OSError, RuntimeError) as exc:  # GlobalConfigUnreadable is a RuntimeError
-        err(f"{verb}: store unreadable, nothing written: {type(exc).__name__}: {secret_patterns.mask(str(exc))}")
+        err(f"{verb}: store unreadable, nothing written: {type(exc).__name__}: {_masked_store_error(exc)}")
         return EXIT_UNREADABLE
     if result is not None:
         err(result)
