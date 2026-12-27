@@ -1,4 +1,5 @@
 import json, os, shutil, subprocess, sys  # noqa: E401
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -528,6 +529,122 @@ def test_a_word_the_hook_does_not_know_does_nothing(pair):
     before = ledger(pair)
     assert result(run(pair, "newer-word", {"tool_input": {"to": sock()}})) == (0, "", "")
     assert ledger(pair) == before
+
+
+def sweep(box, when):
+    line = {"message_id": None, "event": "sweep", "project_id": None, "runner": "porter", "rung": 0, "reported": 0}
+    agent_messages.transact(messages_dir(box), lambda fold: [line], now=when)
+
+
+def certain(pair, switch="1"):
+    """Everything a refusal needs: the switch on and a fresh sweep of the fixed runner."""
+    sweep(pair, datetime.now(timezone.utc))
+    return {"VNX_MSG_REFUSE_SENDMESSAGE": switch, "VNX_MSG_SWEEP_FRESH_S": "3600"}
+
+
+@pytest.mark.parametrize("to", [sock(), NAME], ids=["socket", "name"])
+def test_a_send_that_the_mailbox_takes_is_denied(pair, to):
+    code, out, err = send(pair, to, **certain(pair))
+    assert (code, err) == (0, "")
+    said = json.loads(out)["hookSpecificOutput"]
+    assert set(said) == {"hookEventName", "permissionDecision", "permissionDecisionReason"}
+    assert (said["hookEventName"], said["permissionDecision"]) == ("PreToolUse", "deny")
+    reason = said["permissionDecisionReason"]
+    assert "was not sent" in reason and f"holds the role {PEER}." in reason
+    assert (f"vnx msg send --to {PEER} --kind request|blocker|info --class public|own --key <key> "
+            "--body-file <file or ->") in reason
+    assert BODY not in out and NAME not in out and "uds:" not in out and str(pair) not in out
+
+
+def old_sweep(box):
+    sweep(box, datetime(2020, 1, 1, tzinfo=timezone.utc))
+
+
+def read_only(box):
+    messages_dir(box).chmod(0o500)
+
+
+def damaged(box):
+    with (messages_dir(box) / "messages.ndjson").open("a") as handle:
+        handle.write('{"message_id":null,"event":"sweep",\n')  # its event is known: the listeners stay
+
+
+# Each case changes one thing: (change of the box, extra payload, extra environment).
+THROUGH = {
+    "receiver-not-certain": (damaged, {}, {}),
+    "sweep-stale": (old_sweep, {}, {}),
+    "sweep-age-unreadable": (None, {}, {"VNX_MSG_SWEEP_FRESH_S": "-"}),
+    "folder-read-only": (read_only, {}, {}),
+    "limit-zero": (None, {}, {"VNX_MSG_RATE_PER_HOUR": "0"}),
+    "notice-only": (None, {"tool_input": {"to": sock(), "notify_when_idle": True}}, {}),
+    "blank-message": (None, {"tool_input": {"to": sock(), "message": "  "}}, {}),
+    "message-not-text": (None, {"tool_input": {"to": sock(), "message": {"type": "x"}}}, {}),
+    "key-not-a-switch": (None, {}, {"VNX_MSG_REFUSE_SENDMESSAGE": "maybe"}),
+    "limit-unreadable": (None, {}, {"VNX_MSG_RATE_PER_HOUR": "many"}),
+}
+
+
+@pytest.mark.parametrize("change, extra, env", THROUGH.values(), ids=THROUGH)
+def test_one_thing_not_certain_lets_the_message_through_with_the_hint(request, pair, change, extra, env):
+    on = certain(pair)
+    if change:
+        change(pair)
+    try:
+        code, out, err = send(pair, sock(), extra, **{**on, **env})
+    finally:
+        messages_dir(pair).chmod(0o700)
+    assert code == 0 and "permissionDecision" not in out
+    assert f"holds the role {PEER}. Next time use:" in out
+    unreadable = request.node.callspec.id in ("key-not-a-switch", "limit-unreadable", "sweep-age-unreadable")
+    assert ("refusal not decided: config_invalid" in err) is unreadable
+
+
+NO_ROUTE = ("off", "dispatch", "subagent", "sender-without-role", "receiver-released", "policy-refuses",
+            "other-start-time", "broken-record", "bridge")
+
+
+@pytest.mark.parametrize("case", NO_ROUTE)
+def test_no_route_is_never_denied(pair, case):
+    on = certain(pair)
+    damage, to, extra, env = SILENT[case]
+    if damage:
+        damage(pair)
+    assert send(pair, to, extra, **{**on, **env}) == (0, "", "")
+
+
+@pytest.mark.parametrize("broken", ["roles.json", "messages.ndjson"])
+def test_an_unreadable_roles_file_or_ledger_never_exits_2(pair, broken):
+    on = certain(pair)
+    path = pair / broken if broken == "roles.json" else messages_dir(pair) / broken
+    path.unlink()
+    path.mkdir()
+    code, out, err = send(pair, sock(), **on)
+    assert (code, out) == (1, "") and err.startswith("[vnx msg] doorbell send failed: ")
+
+
+def test_with_the_key_off_the_output_is_that_of_today(pair):
+    on = certain(pair, switch="0")
+    hint = ("[vnx msg] That session holds the role demo/t1. Next time use: vnx msg send --to demo/t1 --kind "
+            "request|blocker|info --class public|own --key <key> --body-file <file or ->\n"
+            "A message to a role survives a rotation and gets an acknowledgement.")
+    today = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": hint}}) + "\n"
+    assert send(pair, sock(), **on) == (0, today, "")
+    assert send(pair, "somebody-else", **on) == (0, "", "")
+
+
+@pytest.mark.parametrize("sent, denied", [(1, True), (2, False)], ids=["one-less", "reached"])
+def test_the_hourly_limit_of_the_route_lets_the_message_through(pair, sent, denied):
+    on = certain(pair)
+    stamp = datetime.now(timezone.utc)
+    for number in range(sent):
+        key = f"k{number}"
+        line = {"message_id": agent_messages.message_id_for(ROLE, key), "event": "sent", "project_id": "demo",
+                "from_role": ROLE, "from_session": SID, "from_account": "vnx", "from_harness": "claude_code",
+                "generation": 1, "idempotency_key": key, "to_role": PEER, "kind": "info", "data_class": "own",
+                "body": "x", "ref": None, "reply_to": None}
+        agent_messages.transact(messages_dir(pair), lambda fold: [line], now=stamp)
+    out = send(pair, sock(), VNX_MSG_RATE_PER_HOUR="2", **on)[1]
+    assert ('"deny"' in out) is denied
 
 
 RINGS = (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')

@@ -163,8 +163,23 @@ def _start(cwd: str, session: str) -> None:
     print(f"[vnx msg] {role}: {code}{missing}. This session does not hold the role and gets no ring.")
 
 
+def _refuses(message, directory: Path, fold, book, route: tuple) -> bool:
+    """Whether this ``SendMessage`` is refused. A call without text stays: the mailbox has no notice."""
+    if not isinstance(message, str) or not message.strip():
+        return False
+    try:
+        import agent_messages
+
+        return agent_messages.refuses_sendmessage(directory, fold, book, *route, now=datetime.now(timezone.utc))
+    except Exception as exc:  # vnx-silent-except: every failure lets the message through; stderr names it
+        code = getattr(exc, "code", None) or type(exc).__name__
+        print(f"[vnx msg] doorbell send: refusal not decided: {code}", file=sys.stderr)
+        return False
+
+
 def _sent(session: str, payload: dict) -> None:
-    """``PreToolUse`` of ``SendMessage``: one hint when the mailbox takes this route. Never a permission decision."""
+    """``PreToolUse`` of ``SendMessage``: one hint when the mailbox takes this route. With
+    ``VNX_MSG_REFUSE_SENDMESSAGE`` on and the mailbox certain to take it now, the call is denied."""
     tool_input = payload.get("tool_input")
     to = tool_input.get("to") if isinstance(tool_input, dict) else None
     if "agent_id" in payload or not isinstance(to, str):  # ``agent_id``: a subagent holds no role of its own
@@ -173,12 +188,19 @@ def _sent(session: str, payload: dict) -> None:
     import agent_message_roles as roles
     import agent_messages
 
-    listeners = agent_messages.read_fold(agent_messages.msg_dir()).listeners
-    if not any(line.session == session for line in listeners.values()):
+    directory = agent_messages.msg_dir()
+    fold = agent_messages.read_fold(directory)
+    if not any(line.session == session for line in fold.listeners.values()):
         return
-    text = agent_message_hint.send_text(to, session, listeners, roles.load_roles(), _switch("VNX_MSG_CROSS_ACCOUNT"))
-    if text:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}))
+    book = roles.load_roles()
+    route = agent_message_hint.send_route(to, session, fold.listeners, book, _switch("VNX_MSG_CROSS_ACCOUNT"))
+    if not route:
+        return
+    if _refuses(tool_input.get("message"), directory, fold, book, route):
+        said = {"permissionDecision": "deny", "permissionDecisionReason": agent_message_hint.refusal_text(route[1])}
+    else:
+        said = {"additionalContext": agent_message_hint.send_text(route[1])}
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **said}}))
 
 
 def _project_rings(folder: str, word: str) -> bool:

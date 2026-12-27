@@ -370,6 +370,19 @@ which dies with a rotation. A user-level `PreToolUse` hook on that tool therefor
 no permission decision and never exit 2, and the message goes out. Refusing is a later choice of the operator. The start
 text and the hint ask `check_send` with the class that `effective_class` gives the folder of the sender.
 
+*Amendment of 27 December 2026.* The operator can now choose to refuse, with `VNX_MSG_REFUSE_SENDMESSAGE`, default 0,
+needs approval. With it on, a call that would get the hint gets `permissionDecision: "deny"` with the role and the
+`vnx msg send` command, at exit 0. A refusal that leaves no other way loses the message, so the call goes through with
+the hint unless all of these are certain:
+
+- the receiver holds its role now (`listening`): otherwise nobody is there to read the post;
+- messages are on, the ledger was read, the fixed runner is fresh (the check of `vnx msg send`) and the ledger folder
+  can be written: otherwise the send can fail, or nobody follows up a missing acknowledgement;
+- the hourly limit of the route is not reached, counted by the function the send uses: otherwise both ways are closed;
+- the call holds a `message` with text: a call with only `notify_when_idle` asks for a notice, which the mailbox lacks.
+
+A key, a ledger, a roles file or a session record that cannot be read lets the message through. Exit 2 is never used.
+
 ## Amendment of 27 December 2026: the bell and `cd`
 
 Measured with Claude Code 2.1.357: a `cd` (also `cd` back) clears the watched files; "awake after 2 s" was measured without a `cd`.
