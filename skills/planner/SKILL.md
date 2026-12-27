@@ -39,8 +39,8 @@ existing order, paths, task class and size limit.
 Proportionality names the minimum mechanism. Often an operator decision unlocks it, such as
 whether a migration is allowed. Ask for that decision before the PR split, so a builder never makes it.
 
-For each T1-T8 class a deliverable touches, write one closed question to the operator. The
-answer picks the minimum mechanism. Class ids come from `skills/proportionality/SKILL.md`.
+For each T1-T8 class a deliverable touches, first write a default answer; make it a closed question to
+the operator only when the default does not fit or you cannot tell. The answer picks the minimum mechanism. Class ids come from `skills/proportionality/SKILL.md`.
 
 | Class | Question | What the answer decides |
 |---|---|---|
@@ -59,7 +59,8 @@ four review rounds to new bypasses and went back to plan, while the OS sandbox w
 
 Rules:
 
-- The planner proposes a default answer per class and asks only when the default does not fit; a class with a default that fits gets its line in the plan, not a question.
+- The planner proposes a default answer per class and asks only when the default does not fit or it cannot tell; a class with a default that fits gets its line in the plan, not a question.
+- A migration, personal data to a new destination (T4), an access state that ends open (T2) and the security, permission or sandbox path never get a default: they stay a question to the operator, always.
 - Every question is closed (yes or no, or one of named options) and carries the planner's advice.
   Fill in the concrete options for the deliverable, such as the destinations for T4.
 - Only touched classes get a question. When none is touched, the plan says
@@ -72,11 +73,11 @@ Rules:
 
   Use as few points as possible: one point per deliverable, never more than five open at once.
 - PR decomposition starts only after every question has an operator answer. No answer, or an
-  answer that picks none of the options, is not a decision.
+  answer that picks none of the options, is not a decision. A class with a default does not hold up the decomposition.
 - Write every answer into the plan under the deliverable as a decision, with the answer quoted
   and the inbox id.
-- The dispatch brief carries that decision word for word under a heading `## Decisions`.
-  A brief that touches a class without a decision is not ready to stage.
+- The dispatch brief carries, under a heading `## Decisions`, for each touched class either that quoted answer with its inbox id
+  or the line `default: <answer>, because <reason>`, word for word. A brief that touches a class with neither is not ready to stage.
 
 ## Planning steps
 
@@ -157,7 +158,7 @@ Track `<track_id>`
 current users, acceptance evidence, and the smaller alternative]
 
 ### Decisions
-[One line per touched class: the question, the operator's answer quoted, the inbox id; or "None, no T1-T8 class touched"]
+[One line per touched class: either the question, the operator's answer quoted and the inbox id, or `default: <answer>, because <reason>`; or "None, no T1-T8 class touched"]
 
 ### Removal list
 [Candidates and dispositions, or "None" with the reason]
