@@ -1,0 +1,1 @@
+- Tests: the kimi heartbeat tests for active and concurrent workers set their own clock, so a loaded runner can no longer fake a silence (OI-3708).

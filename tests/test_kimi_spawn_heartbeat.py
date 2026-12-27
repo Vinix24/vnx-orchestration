@@ -390,122 +390,139 @@ class TestHeartbeatKilledEventSetAtKillDecision(_IsolatedDataDirCase):
                 thread.join(timeout=3.0)
 
 
-class TestHeartbeatMonitorLoopFalsePositiveGuard(_IsolatedDataDirCase):
+class _SetClock:
+    """Stands in for worker_heartbeat's ``time``: silence passes only when the test says so."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+
+class _Lockstep:
+    # Stands in for the stop event: the loop waits at every poll until the test lets it do one check.
+    def __init__(self):
+        self.arrived, self.go, self.stop = threading.Semaphore(0), threading.Semaphore(0), False
+
+    def wait(self, timeout=None):
+        self.arrived.release()
+        assert self.go.acquire(timeout=30), "the test never let the loop go on"
+        return self.stop
+
+
+class _Monitor:
+    """A real heartbeat loop on a real sleeper, advanced one check at a time."""
+
+    def __init__(self, case, name, terminal_id="T1"):
+        from provider_spawns.kimi_spawn import _heartbeat_monitor_loop
+
+        self.proc = _spawn_real_sleeper()
+        self.log_path = Path(case._tmpdir.name) / f"{name}.log"
+        self.log_path.write_text("")
+        self.gate, self.killed = _Lockstep(), threading.Event()
+        self.thread = threading.Thread(
+            target=_heartbeat_monitor_loop,
+            args=(self.proc, self.log_path, _unique_id(f"dispatch-{name}"), terminal_id,
+                  "kimi-k2.6", self.gate, self.killed),
+            daemon=True,
+        )
+        case.addCleanup(self.close)
+        self.thread.start()
+        case.assertTrue(self.gate.arrived.acquire(timeout=30), "the loop never reached its first poll")
+
+    def write_activity(self):
+        with open(self.log_path, "ab") as fh:
+            fh.write(b'{"type":"tool_call"}\n')
+
+    def check_once(self):
+        """One check; returns when the loop waits again or has ended after a kill."""
+        self.gate.go.release()
+        while not self.gate.arrived.acquire(timeout=0.01):
+            if not self.thread.is_alive():
+                break
+
+    def close(self):
+        self.gate.stop = True
+        self.gate.go.release()
+        self.thread.join(timeout=5.0)
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(timeout=2.0)
+
+
+class _SetClockCase(_IsolatedDataDirCase):
+    """A 600s threshold on a clock the test sets, so a slow machine cannot fake a silence."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = _SetClock()
+        # The module's name only: patching time.monotonic itself would stop ``threading``.
+        for patcher in (
+            patch("worker_heartbeat._DEFAULT_SILENCE_THRESHOLD_SECONDS", 600),
+            patch("worker_heartbeat.time", self.clock),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+
+class TestHeartbeatMonitorLoopFalsePositiveGuard(_SetClockCase):
     """The calibration finding that MUST NOT regress: a worker producing
     periodic read-only tool-call activity (no file writes, but a steady
     trickle of stdout bytes — Read/Grep/Bash tool_call+tool_result pairs)
     must NOT be killed, even across a span exceeding what a naive
     worktree-mutation-only check would tolerate."""
 
-    def setUp(self):
-        super().setUp()
-        env_patch = patch("worker_heartbeat._DEFAULT_SILENCE_THRESHOLD_SECONDS", 0.6)
-        env_patch.start()
-        self.addCleanup(env_patch.stop)
-
     def test_periodic_activity_within_threshold_never_killed(self):
-        from provider_spawns.kimi_spawn import _heartbeat_monitor_loop
-
-        proc = _spawn_real_sleeper()
-        log_path = Path(self._tmpdir.name) / "active.log"
-        log_path.write_text("")
-
-        stop_event = threading.Event()
-        killed_event = threading.Event()
-        thread = threading.Thread(
-            target=_heartbeat_monitor_loop,
-            args=(proc, log_path, _unique_id("dispatch-active"), "T1", "kimi-k2.6", stop_event, killed_event),
-            kwargs={"poll_interval": 0.02},
-            daemon=True,
-        )
-        thread.start()
-        try:
-            # Simulate a worker whose gaps between tool calls (0.05s) stay far
-            # under the 0.6s threshold — the scaled-down analogue of kimi's
-            # measured <=209s inter-step gaps against the 600s default. The
-            # headroom (0.55s) is 27x the 0.02s poll, so a scheduler stall on
-            # a loaded runner has to exceed half a second to fake a silence.
-            # The run spans over three thresholds.
-            deadline = time.monotonic() + 2.0
-            with open(log_path, "ab", buffering=0) as fh:
-                while time.monotonic() < deadline:
-                    fh.write(b'{"type":"tool_call"}\n')
-                    time.sleep(0.05)
-
+        monitor = _Monitor(self, "active")
+        # A line at every seventh 30s poll: gaps of 210s, the scale of kimi's measured
+        # <=209s inter-step gaps. The 70 polls span 2100s, over three thresholds.
+        for poll in range(1, 71):
+            self.clock.now += 30
+            if poll % 7 == 0:
+                monitor.write_activity()
+            monitor.check_once()
             self.assertFalse(
-                killed_event.is_set(),
-                "false positive: a worker with sub-threshold activity gaps must not be killed",
+                monitor.killed.is_set(),
+                f"false positive at {self.clock.now:.0f}s: sub-threshold gaps must not be killed",
             )
-            self.assertTrue(_pid_alive(proc.pid), "process must still be running")
-        finally:
-            stop_event.set()
-            thread.join(timeout=2.0)
-            if _pid_alive(proc.pid):
-                proc.kill()
-                proc.wait(timeout=2.0)
+        self.assertIsNone(monitor.proc.poll(), "process must still be running")
+
+    def test_silent_worker_killed_at_the_threshold_not_before(self):
+        monitor = _Monitor(self, "border")
+        monitor.check_once()  # the first check sees the log and starts the silence
+
+        self.clock.now = 599
+        monitor.check_once()
+        self.assertFalse(monitor.killed.is_set(), "599s of silence is under the threshold")
+        self.assertIsNone(monitor.proc.poll())
+
+        self.clock.now = 600
+        monitor.check_once()
+        self.assertTrue(monitor.killed.is_set(), "600s of silence must be killed")
+        self.assertIsNotNone(monitor.proc.poll(), "worker process must actually be dead")
 
 
-class TestHeartbeatConcurrencyIsolation(_IsolatedDataDirCase):
+class TestHeartbeatConcurrencyIsolation(_SetClockCase):
     """Two concurrent dispatches must never mask each other's liveness — the
     exact failure mode of the shared ~/.kimi/logs/kimi.log this design avoids."""
 
-    def setUp(self):
-        super().setUp()
-        env_patch = patch("worker_heartbeat._DEFAULT_SILENCE_THRESHOLD_SECONDS", 0.6)
-        env_patch.start()
-        self.addCleanup(env_patch.stop)
-
     def test_dead_dispatch_does_not_mask_live_dispatch(self):
-        from provider_spawns.kimi_spawn import _heartbeat_monitor_loop
+        dead = _Monitor(self, "dead")
+        alive = _Monitor(self, "alive", terminal_id="T2")
+        for _ in range(30):
+            self.clock.now += 30
+            alive.write_activity()
+            dead.check_once()
+            alive.check_once()
 
-        proc_dead = _spawn_real_sleeper()
-        proc_alive = _spawn_real_sleeper()
-
-        log_dead = Path(self._tmpdir.name) / "dead.log"
-        log_dead.write_text("")
-        log_alive = Path(self._tmpdir.name) / "alive.log"
-        log_alive.write_text("")
-
-        stop_dead, killed_dead = threading.Event(), threading.Event()
-        stop_alive, killed_alive = threading.Event(), threading.Event()
-
-        t_dead = threading.Thread(
-            target=_heartbeat_monitor_loop,
-            args=(proc_dead, log_dead, _unique_id("dispatch-dead"), "T1", "kimi-k2.6", stop_dead, killed_dead),
-            kwargs={"poll_interval": 0.02},
-            daemon=True,
+        self.assertTrue(dead.killed.is_set(), "the genuinely stuck dispatch must still be killed")
+        self.assertFalse(
+            alive.killed.is_set(),
+            "a live, concurrently-running dispatch must not be killed by another dispatch's silence",
         )
-        t_alive = threading.Thread(
-            target=_heartbeat_monitor_loop,
-            args=(proc_alive, log_alive, _unique_id("dispatch-alive"), "T2", "kimi-k2.6", stop_alive, killed_alive),
-            kwargs={"poll_interval": 0.02},
-            daemon=True,
-        )
-        t_dead.start()
-        t_alive.start()
-        try:
-            deadline = time.monotonic() + 1.5
-            with open(log_alive, "ab", buffering=0) as fh:
-                while time.monotonic() < deadline:
-                    fh.write(b'{"type":"tool_call"}\n')
-                    time.sleep(0.05)
-
-            self.assertTrue(killed_dead.wait(timeout=5.0), "the genuinely stuck dispatch must still be killed")
-            self.assertFalse(
-                killed_alive.is_set(),
-                "a live, concurrently-running dispatch must not be killed by another dispatch's silence",
-            )
-            self.assertFalse(_pid_alive(proc_dead.pid))
-            self.assertTrue(_pid_alive(proc_alive.pid))
-        finally:
-            stop_dead.set()
-            stop_alive.set()
-            t_dead.join(timeout=2.0)
-            t_alive.join(timeout=2.0)
-            for p in (proc_dead, proc_alive):
-                if _pid_alive(p.pid):
-                    p.kill()
-                    p.wait(timeout=2.0)
+        self.assertIsNotNone(dead.proc.poll())
+        self.assertIsNone(alive.proc.poll())
 
 
 class TestSpawnKimiHeartbeatWiring(_IsolatedDataDirCase):
