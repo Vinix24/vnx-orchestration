@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -162,18 +163,24 @@ def _cmd_unpark(args) -> int:
 
 
 def _cmd_done(args) -> int:
-    """Transition a track to phase=done. --reason is required."""
+    """Close a track on the evidence `objective close` asks for. --reason is required."""
     project_id = args.project_id
     state_dir = _state_dir_for(args)
     tracks_lib = _require_tracks_lib(state_dir)
 
     try:
-        track = tracks_lib.transition_phase(
-            state_dir, args.track_id, project_id,
-            to_phase="done",
-            actor="operator",
-            reason=args.reason,
-        )
+        track = tracks_lib.get_track(state_dir, args.track_id, project_id)
+        if track is None or track["phase"] == "done":
+            # Unknown or already done: the single writer refuses, or does nothing.
+            track = tracks_lib.transition_phase(
+                state_dir, args.track_id, project_id,
+                to_phase="done", actor="operator", reason=args.reason,
+            )
+        else:
+            rc = _close_on_evidence(args, state_dir, tracks_lib)
+            if rc:
+                return rc
+            track = tracks_lib.get_track(state_dir, args.track_id, project_id)
         print(f"  Closed {track['track_id']} [{project_id}] (phase: {track['phase']})")
         print(f"  Reason: {args.reason}")
         if track.get("completed_at"):
@@ -182,6 +189,90 @@ def _cmd_done(args) -> int:
     except Exception as exc:
         print(f"  Error: {exc}", file=sys.stderr)
         return 1
+
+
+def _close_on_evidence(args, state_dir: Path, tracks_lib: Any) -> int:
+    """Walk the track to done when the close evidence is there; 0 closed, else the exit code.
+
+    Nothing is written unless the read-only derivation already says 'done'.
+    """
+    import objective_reconcile
+    import planning_cli
+    import track_reconciler
+
+    track_id, project_id = args.track_id, args.project_id
+    repo_root = Path(args.project_dir).resolve() if args.project_dir != "." else None
+    evidence = objective_reconcile.gather_close_evidence(
+        state_dir, project_id, track_id, repo_root=repo_root)
+    merged = evidence["merged_pr_numbers"]
+    result = track_reconciler.peek_derived_status(
+        state_dir, track_id, project_id, repo_root=repo_root, _merged_pr_numbers=merged)
+    if result["derived_status"] == "done":
+        result = track_reconciler.close_track_if_done(
+            state_dir, track_id, project_id, actor="operator", reason=args.reason,
+            repo_root=repo_root, merged_pr_numbers=merged)
+        action = result["action"]
+        if action == "closed":
+            return 0
+        if action != "noop_not_terminal":
+            hint = " (track is parked: un-park it first)" if action == "rejected_parked" else ""
+            print(f"  Error: not closed: {action}{hint} {result.get('error', '')}".rstrip(),
+                  file=sys.stderr)
+            return 1
+
+    # A PR without an answer from gh is unknown, not unmerged.
+    if planning_cli._close_gh_unavailable(evidence):
+        unread = evidence["pr_numbers"] - merged
+    else:
+        unread = {r["number"] for r in evidence["pr_results"] if r["state"] is None} - merged
+    _print_not_closed(args, state_dir, tracks_lib, result, evidence, unread)
+    return 2
+
+
+def _print_not_closed(args, state_dir: Path, tracks_lib: Any, result: dict[str, Any],
+                      evidence: dict[str, Any], unread: set) -> None:
+    """Name on stderr what is missing, then the two commands that close the track."""
+    from track_reconciler import TERMINAL_DISPATCH_STATES
+
+    track_id, project_id = args.track_id, args.project_id
+    lines = [f"Track {track_id} [{project_id}] was NOT closed."]
+    if unread:
+        lines.append(f"GitHub could not be read (gh={evidence['gh_health']}): "
+                     f"{_pr_list(unread)} not verified, so the evidence is unknown.")
+    else:
+        lines.append(f"Missing: derived status is '{result['derived_status']}', not 'done'.")
+    open_prs = evidence["pr_numbers"] - evidence["merged_pr_numbers"] - unread
+    if open_prs:
+        lines.append(f"Open PRs: {_pr_list(open_prs)}")
+    over = TERMINAL_DISPATCH_STATES | {"withdrawn"}
+    open_work = [
+        f"{d['dispatch_id']} ({d['state']})"
+        for d in tracks_lib.get_linked_dispatches(state_dir, track_id, project_id)
+        if d["state"] not in over
+    ]
+    if open_work:
+        lines.append(f"Open deliverables: {', '.join(open_work)}")
+    blockers = [
+        o["oi_id"] for o in tracks_lib.get_linked_open_items(state_dir, track_id, project_id)
+        if o["link_type"] == "blocks"
+    ]
+    if blockers:
+        lines.append(f"Open blocker items: {', '.join(blockers)}")
+    deps = (result.get("blocking_detail") or {}).get("blocking_deps") or []
+    if deps:
+        lines.append(f"Unfinished dependencies: {', '.join(d['track_id'] for d in deps)}")
+    if result.get("delivery_hold"):
+        lines.append(f"Delivery hold: {result['delivery_hold']['reason']}")
+    base = f"vnx objective close {shlex.quote(track_id)} --project-id {shlex.quote(project_id)}"
+    lines.append("When the evidence is there:")
+    lines.append(f"  {base} --apply --approval-id <id>")
+    lines.append("For work without a PR:")
+    lines.append(f'  {base} --attest "<reason>" --apply --approval-id <id>')
+    print("\n".join(f"  {line}" for line in lines), file=sys.stderr)
+
+
+def _pr_list(numbers: set) -> str:
+    return ", ".join(f"#{n}" for n in sorted(numbers))
 
 
 def _cmd_oi_close(args) -> int:

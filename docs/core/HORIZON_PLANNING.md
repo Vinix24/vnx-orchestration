@@ -58,7 +58,7 @@ the tracks DB, reached through `vnx horizon`, not a hand-maintained file.
 
 A close that goes on writes a `track_closeout_gate` event to `track_events.ndjson` first, with the setting, the exit code and the names of the checks that did not pass. The dry run shows the same result, writes no event and opens no point. `--attest` is never refused by the gate: it runs the closeout too (not under `off`), and its `track_ops_attest` event carries the same fields under `closeout`.
 
-The gate binds `close` only. `vnx objective reconcile --apply` (also as the SessionStart auto-close), a direct call of `track_reconciler.close_track_if_done` and `vnx track done` close a track without a closeout.
+The gate binds `close` only. `vnx objective reconcile --apply` (also as the SessionStart auto-close), a direct call of `track_reconciler.close_track_if_done` and `vnx track done` close a track without a closeout. `vnx track done` does ask for the close evidence of `close` (derived status `done`, else exit `2` and nothing is written), but runs no closeout check.
 
 ### Deliverable verbs
 

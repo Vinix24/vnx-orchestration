@@ -664,7 +664,7 @@ def _register_track_subparser(subparsers: argparse.Action) -> None:
                            help="project_id (default: resolved from git remote / VNX_PROJECT_ID)")
     ts_parser.add_argument("--project-dir", default=".", metavar="DIR")
 
-    tdone_parser = track_subs.add_parser("done", help="close a track (transition to phase=done)")
+    tdone_parser = track_subs.add_parser("done", help="close a track; asks for the close evidence of `objective close`")
     tdone_parser.add_argument("track_id", metavar="TRACK_ID")
     tdone_parser.add_argument("--project-id", required=True, metavar="PROJECT_ID",
                               help="project_id for this track (required; ADR-007)")

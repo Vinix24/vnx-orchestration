@@ -45,7 +45,7 @@ def close_track_if_done(
     track_id: str,
     project_id: str,
     *,
-    actor: str,
+    actor: str, reason: Optional[str] = None,
     evidence: Optional[EvidenceSnapshot] = None,
     approval_id: Optional[str] = None,
     include_parked: bool = False,
@@ -181,7 +181,7 @@ def close_track_if_done(
 
     return _walk_to_done(
         state_dir, track_id, project_id, path, payload,
-        actor=actor,
+        actor=actor, reason=reason,
         approval_id=approval_id,
         declared_phase=declared,
         target=target,
@@ -227,6 +227,7 @@ def _walk_to_done(
     payload: Dict[str, Any],
     *,
     actor: str,
+    reason: Optional[str],
     approval_id: Optional[str],
     declared_phase: str,
     target: str,
@@ -245,7 +246,7 @@ def _walk_to_done(
             tracks_lib.transition_phase(
                 state_dir, track_id, project_id, step,
                 actor=actor,
-                reason=f"close-the-loop ({declared_phase}->{target}, derived={derived_status})",
+                reason=reason or f"close-the-loop ({declared_phase}->{target}, derived={derived_status})",
                 approval_id=approval_id,
             )
             cur = step

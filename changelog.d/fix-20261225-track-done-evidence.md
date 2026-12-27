@@ -1,0 +1,1 @@
+- `vnx track done` now closes a track only on the evidence `vnx objective close` asks for; without it, it exits 2, writes nothing and names what is open.
