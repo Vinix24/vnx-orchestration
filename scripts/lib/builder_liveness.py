@@ -96,7 +96,8 @@ class Waits:
         self._tasks: Set[str] = set()
         self._background: Set[str] = set()
         self._seen_tools: Set[str] = set()
-        self._seen_tasks: Set[str] = set()
+        self._seen_tasks: Set[str] = set()  # named by any event: may be closed
+        self._started: Set[str] = set()  # had a task_started: a second one is wrong
 
     def unparsed_line(self) -> None:
         self._trusted = False
@@ -146,8 +147,10 @@ class Waits:
         if not _usable_id(task):
             self._trusted = False
         elif subtype == "task_started":
-            if task in self._seen_tasks:
+            # The background set can name a task before its start: that is no second open.
+            if task in self._started:
                 self._trusted = False
+            self._started.add(task)
             self._seen_tasks.add(task)
             self._tasks.add(task)
         elif subtype == "task_notification":

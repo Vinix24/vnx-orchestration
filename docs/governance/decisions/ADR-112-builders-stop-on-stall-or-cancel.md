@@ -166,6 +166,7 @@ Measured in the archives of the last 140 builders (25,640 events), which settles
 - `task_started` and `task_notification` came 1,016 times each, always as a pair per `task_id`, also for foreground commands. Notification status: `completed` 876, `failed` 112, `stopped` 28.
 - A `task_updated` patch with a status says `completed`, `failed` or `killed`, with `end_time`. 54 patches held only `is_backgrounded`.
 - `background_tasks_changed` holds a list `tasks` of `task_id`, `task_type` and `description`, empty when the last one is gone.
+- Of 193 tasks in a background set, 160 were named by the set before their `task_started` and 33 after it, so only a second `task_started` is a second open.
 - No build ended with an open tool call, task or background set, and no `tool_result` came without its `tool_use`.
 
 Part 1 (`builder_liveness.py`, the judgement alone) is built and called by nothing.

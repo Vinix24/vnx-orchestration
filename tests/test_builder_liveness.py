@@ -112,6 +112,25 @@ def ids(snapshot):
     return [w.id for w in snapshot.open]
 
 
+def test_a_set_that_names_a_task_before_its_start_keeps_the_list_trusted():
+    named = system("background_tasks_changed",
+                   tasks=[{"task_id": "a", "task_type": "local_bash", "description": "run"}])
+    start = system("task_started", task_id="a", tool_use_id="t",
+                   task_type="local_bash", description="run")
+    waits = bl.Waits()
+    for event in (named, start):
+        waits.feed(event)
+    assert waits.snapshot() == bl.Snapshot((bl.Wait("task", "a"),), True)
+    waits.feed(updated(status="completed", end_time=1))
+    waits.feed(system("task_notification", task_id="a", status="completed",
+                      output_file="", summary="run"))
+    assert waits.snapshot() == bl.Snapshot((), True)
+
+
+def test_a_set_after_the_start_keeps_the_list_trusted():
+    assert fold(started(), changed("a")) == bl.Snapshot((bl.Wait("task", "a"),), True)
+
+
 @pytest.mark.parametrize("events", [
     (use("t"), started(), updated(status="completed", end_time=1), notified(), result("t")),
     (started(), changed("a"), changed()),
@@ -146,6 +165,9 @@ def test_wakeup_takes_the_time_of_the_event():
     (use("t"), result("t"), result("t")),
     (use("t"), use("t")),
     (started(), started()),
+    (started(), changed("a"), started()),
+    (changed("a"), started(), started()),
+    (started(), changed("a"), changed(), started()),
     (notified(),),
     (updated(status="completed"),),
     (started(), updated(status="paused")),
