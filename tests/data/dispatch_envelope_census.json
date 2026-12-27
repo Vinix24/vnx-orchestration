@@ -2424,7 +2424,7 @@
     },
     {
       "file": "tests/test_login_ended_reason.py",
-      "line": 100,
+      "line": 101,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_headless_plan"
@@ -2764,6 +2764,55 @@
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_resolve_phantom_diff"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 16,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern",
+      "symbol": "_govern"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 17,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 17,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 45,
+      "mechanism": "patch-string",
+      "module_target": "envelope_govern",
+      "symbol": "_archive_dispatch_events"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 46,
+      "mechanism": "patch-string",
+      "module_target": "envelope_govern",
+      "symbol": "_clear_dispatch_events"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 47,
+      "mechanism": "patch-string",
+      "module_target": "envelope_govern",
+      "symbol": "_receipt_exists_for_dispatch"
+    },
+    {
+      "file": "tests/test_phantom_guard_declared_failure.py",
+      "line": 78,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern",
+      "symbol": "_guard_status"
     },
     {
       "file": "tests/test_phantom_guard_fix_forward.py",
@@ -3588,6 +3637,7 @@
     "envelope_govern::_emit_govern_receipt",
     "envelope_govern::_emit_govern_report",
     "envelope_govern::_govern",
+    "envelope_govern::_guard_status",
     "envelope_govern::_log_govern_outcome",
     "envelope_govern::_name_ended_login",
     "envelope_govern::_receipt_cost",
