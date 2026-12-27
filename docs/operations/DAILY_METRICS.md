@@ -58,6 +58,18 @@ On exit 1, `daily` reports `command_failed` and exits 1 after writing its beacon
 bash scripts/launchd/vnx_pinned_launcher.sh <id> scripts/daily_metrics.py calibration-report
 ```
 
+## Lead time: where the hours went
+
+`vnx daily-metrics lead-time --project-id <id> [--since ISO] [--until ISO] [--json] [--state-dir DIR]` is read-only and not part of `daily`. It reads `t0_receipts.ndjson` and `operator_queue.ndjson`, and splits the window so each moment counts once:
+
+- `builder`: at least one dispatch between its `dispatch_started` and `dispatch_finished`.
+- `review`: no builder, and a `review_gate_request` waits for the `review_gate_result` of the same PR and gate.
+- `silent_over_1h`: gaps of more than one hour with neither; the three longest are listed.
+- `short_gaps`: the other gaps. A gap cut by the window counts with its part inside.
+- `not_measured`: what could not be measured, with a number. A start without a finish counts for nothing, also while it runs.
+
+It does not measure why a gap happened, or whether the work waited for an inbox answer: the questions stand beside the hours, never in them. Lines that name none of the four events are not parsed, so damage in them is not counted. Exit 0 with the hours, 1 with the reason there are none, 2 for a refused call.
+
 ## What `report --check` checks
 
 Exit 0 only when every condition holds. Otherwise exit 1, and `unmet` names each failed condition. The window is the last seven settled UTC days, ending at the newest settled day (`now >= day + 1 day + 2 h`).
