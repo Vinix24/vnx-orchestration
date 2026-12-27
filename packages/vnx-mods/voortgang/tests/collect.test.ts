@@ -22,7 +22,7 @@ import {
   isDispatchId,
   isProjectId,
   isStale,
-  isUnreadable,
+  unreadableSource,
   objectiveArgv,
   parseJson,
   planOf,
@@ -429,7 +429,7 @@ describe('one project', () => {
     expect(project.hasStore && project.tracks.isOk && project.tracks.value.tracks.length).toBe(TRACKS.length)
     expect(project.hasStore && project.deliverables.isOk && project.deliverables.value.byTrack['ci-profile']?.items.length).toBe(8)
     expect(project.hasStore && project.prTracks).toEqual({ 2063: 'kosten' })
-    expect(isUnreadable(project)).toBe(false)
+    expect(unreadableSource(project)).toBeNull()
     expect(isOutdated(project)).toBe(false)
   })
 
@@ -439,7 +439,7 @@ describe('one project', () => {
 
     expect(project).toEqual({ id: 'project-a', hasStore: false, reason: 'geen store' })
     expect(asked).toEqual([])
-    expect(isUnreadable(project)).toBe(true)
+    expect(unreadableSource(project)).toEqual({ name: 'store', reason: 'geen store' })
   })
 
   test('turns a rejecting exists or read into onbeschikbaar for that part only', async () => {
@@ -488,7 +488,7 @@ describe('one project', () => {
     const project = await healthy({ ...healthyFiles('project-a'), [indexOf('project-a')]: indexJson({ ageMinutes: 120 }) })
 
     expect(isOutdated(project)).toBe(true)
-    expect(isUnreadable(project)).toBe(false)
+    expect(unreadableSource(project)).toBeNull()
   })
 
   test('leaves a PR out of prTracks when its dispatch spec is gone, has no track, or its id is not one directory name', async () => {
@@ -505,7 +505,7 @@ describe('one project', () => {
     expect(unnamed.hasStore && unnamed.prTracks).toEqual({})
     expect(unsafe.hasStore && unsafe.prTracks).toEqual({})
     expect(asked.some(path => path.includes('..'))).toBe(false)
-    expect(isUnreadable(gone)).toBe(false)
+    expect(unreadableSource(gone)).toBeNull()
   })
 })
 
@@ -637,7 +637,7 @@ describe('the status line', () => {
   })
 
   test('says ? for a track when the deliverables could not be read, and onleesbaar', async () => {
-    expect(await lineOf([trackOf('aaa'), trackOf('bbb')], 'exit')).toBe('project-a · aaa: ? · bbb: ? · 1 bouwer · onleesbaar')
+    expect(await lineOf([trackOf('aaa'), trackOf('bbb')], 'exit')).toBe('project-a · aaa: ? · bbb: ? · 1 bouwer · onleesbaar: leveringen')
   })
 
   test('says geen tracks in beweging when no track is shown', async () => {
@@ -647,7 +647,7 @@ describe('the status line', () => {
   test('says tracks onbekend, not geen tracks in beweging, when the tracks could not be read', async () => {
     const project = await collectProject(ioOf(healthyFiles('project-a'), [], () => ({ exitCode: 1, stdout: '' })), 'project-a', ROOT, BIN, NOW)
 
-    expect(statusLine(modelOf(project))).toBe('project-a · tracks onbekend · 1 bouwer · onleesbaar')
+    expect(statusLine(modelOf(project))).toBe('project-a · tracks onbekend · 1 bouwer · onleesbaar: tracks +1')
   })
 
   test('names bouwer for one, bouwers for more, and nothing at zero', async () => {
@@ -677,19 +677,19 @@ describe('the status line', () => {
     const both = await healthy({ ...files, [indexOf('project-a')]: indexJson({ ageMinutes: 90 }) })
 
     expect(statusLine(modelOf(old))).toBe(`${H} · verouderd`)
-    expect(statusLine(modelOf(broken))).toBe('project-a · kosten: geen plan · viaref: geen plan · 1 bouwer · onleesbaar')
-    expect(statusLine(modelOf(both))).toContain(' · verouderd · onleesbaar')
+    expect(statusLine(modelOf(broken))).toBe('project-a · kosten: geen plan · viaref: geen plan · 1 bouwer · onleesbaar: bouwer d-live-1')
+    expect(statusLine(modelOf(both))).toContain(' · verouderd · onleesbaar: bouwer d-live-1')
   })
 
   test('leaves the bouwers out, not 0, when the live work could not be read', async () => {
     const files = { ...healthyFiles('project-a'), [indexOf('project-a')]: indexJson({ liveWork: { available: false, reason: 'x' }, outcomes: { available: false } }), [stateOf('project-a')]: '{' }
     const project = await collectProject(ioOf(files, [], () => ({ exitCode: 1, stdout: '' })), 'project-a', ROOT, BIN, NOW)
 
-    expect(statusLine(modelOf(project))).toBe('project-a · tracks onbekend · onleesbaar')
+    expect(statusLine(modelOf(project))).toBe('project-a · tracks onbekend · onleesbaar: bouwers +4')
   })
 
   test('counts a project without a store as unreadable with unknown tracks', () => {
-    expect(statusLine(modelOf({ id: 'project-a', hasStore: false, reason: 'geen store' }))).toBe('project-a · tracks onbekend · onleesbaar')
+    expect(statusLine(modelOf({ id: 'project-a', hasStore: false, reason: 'geen store' }))).toBe('project-a · tracks onbekend · onleesbaar: store')
   })
 
   test('no longer carries the PR count, te promoveren or uitkomsten', async () => {
@@ -832,7 +832,7 @@ describe('the open PRs of a track', () => {
 
     expect(project.hasStore && project.builders.isOk && project.builders.value[0]?.who).toEqual({ isOk: true, value: { model: null, trackId: 'bld', prId: '7' } })
     expect(shownTracksOf(project)?.find(one => one.track.id === 'bld')?.builders).toBe(1)
-    expect(isUnreadable(project)).toBe(false)
+    expect(unreadableSource(project)).toBeNull()
   })
 
   test('note under Tracks that recent deliverables are not seen when the deliverables could not be read', async () => {
@@ -842,6 +842,62 @@ describe('the open PRs of a track', () => {
     expect(deliverablesNotice(failed)).toBe('leveringen onleesbaar: vnx exit 2, tracks met alleen recente leveringen ontbreken')
     expect(deliverablesNotice(await healthy())).toBeNull()
     expect(summaryLines(modelOf(failed))[1]).toBe('leveringen onleesbaar: vnx exit 2, tracks met alleen recente leveringen ontbreken')
+  })
+})
+
+describe('the unreadable source', () => {
+  type Stored = Extract<ProjectModel, { hasStore: true }>
+  const broken = { isOk: false as const, reason: 'kapot\nregel twee' }
+  const withSources = async (...breaks: ((project: Stored) => void)[]) => {
+    const project = (await healthy()) as Stored
+    breaks.forEach(one => one(project))
+
+    return project
+  }
+  const builderOf = (project: Stored) => (project.builders.isOk ? project.builders.value[0] : undefined)!
+  const SOURCES: [string, (project: Stored) => void][] = [
+    ['index', p => (p.index = broken)],
+    ['bouwers', p => p.index.isOk && (p.index.value.liveWork = broken)],
+    ['bouwers', p => (p.builders = broken)],
+    ['uitkomsten', p => p.index.isOk && (p.index.value.outcomes = broken)],
+    ['status', p => (p.state = broken)],
+    ["PR's", p => p.state.isOk && (p.state.value.prs = broken)],
+    ['tracks', p => (p.tracks = broken)],
+    ['leveringen', p => (p.deliverables = broken)],
+    ['bouwer d-live-1', p => (builderOf(p).task = broken)],
+    ['bouwer d-live-1', p => (builderOf(p).who = broken)],
+    ['bouwer d-live-1', p => (builderOf(p).minutes = broken)],
+    ['bouwer', p => Object.assign(builderOf(p), { dispatchId: '../x', task: broken })],
+  ]
+
+  test('is named for each source alone, in the line and with its reason on one line in the summary', async () => {
+    for (const [name, breakIt] of SOURCES) {
+      const project = await withSources(breakIt)
+
+      expect(unreadableSource(project)).toEqual({ name, reason: broken.reason })
+      expect(statusLine(modelOf(project)).endsWith(` · onleesbaar: ${name}`)).toBe(true)
+      expect(summaryLines(modelOf(project)).at(-1)).toBe(`onleesbaar: ${name}, kapot regel twee`)
+    }
+  })
+
+  test('is the first of two with +1, and a summary line for each', async () => {
+    const project = await withSources(p => (p.deliverables = broken), p => (p.state = broken))
+
+    expect(statusLine(modelOf(project)).endsWith(' · onleesbaar: status +1')).toBe(true)
+    expect(summaryLines(modelOf(project)).slice(-2)).toEqual(['onleesbaar: status, kapot regel twee', 'onleesbaar: leveringen, kapot regel twee'])
+  })
+
+  test('is null when all could be read, and the line has no word for it', async () => {
+    const project = await healthy()
+
+    expect(unreadableSource(project)).toBeNull()
+    expect(statusLine(modelOf(project))).not.toContain('onleesbaar')
+  })
+
+  test('is the index alone for an unreadable index file', async () => {
+    const project = await healthy({ ...healthyFiles('project-a'), [indexOf('project-a')]: '{' })
+
+    expect(statusLine(modelOf(project))).toBe('project-a · viaref: geen plan · fresh ▓▓▓▓▓▓▓▓ 1/1 · onleesbaar: index')
   })
 })
 
@@ -965,7 +1021,7 @@ describe('the builders of a project', () => {
     const project = await healthy(files)
 
     expect(project.hasStore && project.builders.isOk).toBe(true)
-    expect(isUnreadable(project)).toBe(true)
+    expect(unreadableSource(project)?.name).toBe('bouwer d-live-1')
   })
 
   test('refuses a dispatch id that is not one directory name, and reads nothing for it', async () => {
