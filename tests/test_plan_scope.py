@@ -598,6 +598,20 @@ def test_security_path_lists_are_pinned():
         ("scripts/action_cli.py", "action-box"),
         ("scripts/lib/standing_grant", "standing-grant"),
         ("scripts/grant_cli.py", "standing-grant"),
+        ("scripts/pr_merge.py", "merge-door"),
+        ("scripts/lib/merge_preflight_", "merge-door"),
+        ("scripts/lib/merge_target.py", "merge-door"),
+        ("scripts/lib/pr_size_policy.py", "merge-door"),
+        ("scripts/lib/attest", "merge-door"),
+        ("scripts/review_gate_manager.py", "review-gate"),
+        ("scripts/lib/review_seat_evaluation.py", "review-gate"),
+        ("scripts/lib/review_seats.py", "review-gate"),
+        ("scripts/lib/review_rounds.py", "review-gate"),
+        ("scripts/lib/gate_stack_resolver.py", "review-gate"),
+        ("scripts/lib/gate_lane_contract.py", "review-gate"),
+        ("scripts/lib/smart_router.py", "review-gate"),
+        ("scripts/lib/dispatch_cli.py", "dispatch-door"),
+        ("scripts/lib/dispatch_plan.py", "dispatch-door"),
     )
     assert getattr(smart_router, "_SECURITY_DIR_NAMES", None) == (("hooks", "hooks"),)
     assert getattr(smart_router, "_SECURITY_NAME_MARKERS", None) == (
@@ -637,7 +651,7 @@ def test_security_path_kind_per_kind(kind, positives, negative):
 @pytest.mark.parametrize("category, positives, negative", [
     ("schema", ["scripts/migrations/0040_x.sql", "schemas/migrations/0041_y.sql", "schemas/runtime_coordination.sql"],
      "docs/core/SCHEMA_NOTES.md"),
-    ("gate-merge", ["scripts/pr_merge.py", "scripts/lib/plan_gate_panel.py", "scripts/lib/verify_pr.py",
+    ("gate-merge", ["scripts/pre_merge_gate.py", "scripts/lib/plan_gate_panel.py", "scripts/lib/verify_pr.py",
                     "scripts/lib/gate_executor.py", "scripts/ci/xdist_parity_history.py",
                     "configs/plan_gate_panel.yaml", ".vnx/governance_profiles.yaml",
                     ".vnx/governance_enforcement.yaml"],
@@ -794,7 +808,7 @@ def test_deliverable_add_and_set_store_dispatch_paths(state_dir):
 def test_second_seat_decision_function():
     second_seat_from_start = _new("plan_gate_panel", "second_seat_from_start")
     assert second_seat_from_start(None) is None
-    assert second_seat_from_start(["scripts/lib/dispatch_cli.py"]) is None
+    assert second_seat_from_start(["scripts/lib/report_writer.py"]) is None
     assert second_seat_from_start(["hooks/x.sh"]) == "security path hooks/x.sh"
     assert second_seat_from_start(["scripts/migrations/0001.sql"]) == (
         "schema path scripts/migrations/0001.sql"

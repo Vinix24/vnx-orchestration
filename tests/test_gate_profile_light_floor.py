@@ -62,13 +62,13 @@ class TestLightOnAReversiblePath:
         assert resolve_review_seats().seats == ("codex_gate",)
 
     def test_light_gives_one_seat_on_a_gate_merge_only_path(self, light, tmp_path):
-        risk = _risk("scripts/lib/review_seats.py")
+        risk = _risk("scripts/lib/gate_recorder.py")
         assert risk.risk_class == "high" and [c for _p, c in risk.deciding] == ["gate-merge"]
         required = _required(tmp_path, risk)
         assert required.seats == ("codex_gate",) and required.error == ""
 
     def test_gate_merge_only_over_several_files_is_still_one_seat(self, light, tmp_path):
-        risk = _risk("scripts/lib/review_seats.py", "scripts/pr_merge.py", "docs/a.md")
+        risk = _risk("scripts/lib/gate_recorder.py", "scripts/lib/verify_pr.py", "docs/a.md")
         assert _required(tmp_path, risk).seats == ("codex_gate",)
 
 
@@ -89,11 +89,11 @@ class TestLightRefusesOnASignalPath:
         assert required.seats == () and "light" in required.error and "irreversible" in required.error
 
     def test_gate_merge_plus_a_signal_path_is_not_gate_merge_only(self, light, tmp_path):
-        risk = _risk("scripts/lib/review_seats.py", ".github/workflows/ci.yml")
+        risk = _risk("scripts/lib/gate_recorder.py", ".github/workflows/ci.yml")
         assert "light" in _required(tmp_path, risk).error
 
     def test_gate_merge_with_an_irreversible_spec_is_refused(self, light, tmp_path):
-        risk = _risk("scripts/lib/review_seats.py", irreversible=True)
+        risk = _risk("scripts/lib/gate_recorder.py", irreversible=True)
         assert "light" in _required(tmp_path, risk).error
 
     @pytest.mark.parametrize("risk", [None, "critical", "high", "", "weird", 7])
@@ -245,7 +245,7 @@ class TestARecordedStackBelowTheCurrentConfiguration:
         monkeypatch.setenv("VNX_GOVERNANCE_PROFILE", "light")
         assert "gate profile light" in _required(tmp_path, _risk(SECURITY)).error
 
-    @pytest.mark.parametrize("path", ["docs/readme.md", "scripts/lib/review_seats.py"])
+    @pytest.mark.parametrize("path", ["docs/readme.md", "scripts/lib/gate_recorder.py"])
     def test_a_reversible_or_gate_merge_only_head_is_not_refused(self, monkeypatch, tmp_path, path):
         _record_under(monkeypatch, tmp_path, "a", "2026-11-08T10:00:00Z", profile="light")
         monkeypatch.setenv("VNX_GOVERNANCE_PROFILE", "standard")

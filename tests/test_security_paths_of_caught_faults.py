@@ -32,6 +32,14 @@ INBOX = ["scripts/lib/inbound_inbox.py", "scripts/inbox_cli.py", "scripts/lib/op
          "scripts/lib/operator_queue_ask.py", "scripts/lib/operator_queue_dream_analyzer.py",
          "scripts/lib/operator_queue_grant.py", "scripts/lib/operator_queue_inbox.py",
          "scripts/lib/operator_queue_steering_verdict.py"]
+MERGE_DOOR = ["scripts/pr_merge.py", "scripts/lib/merge_preflight_adr_check.py",
+              "scripts/lib/merge_preflight_ci_check.py", "scripts/lib/merge_target.py",
+              "scripts/lib/pr_size_policy.py", "scripts/lib/attestation.py", "scripts/lib/attest_override.py",
+              "scripts/lib/attest_record.py"]
+REVIEW_GATE = ["scripts/review_gate_manager.py", "scripts/lib/review_seat_evaluation.py",
+               "scripts/lib/review_seats.py", "scripts/lib/review_rounds.py", "scripts/lib/gate_stack_resolver.py",
+               "scripts/lib/gate_lane_contract.py", "scripts/lib/smart_router.py"]
+DISPATCH_DOOR = ["scripts/lib/dispatch_cli.py", "scripts/lib/dispatch_plan.py"]
 #: ``plan_scope_rule_version()`` on origin/main before this change.
 VERSION_BEFORE = "71754c023adb457d"
 
@@ -58,7 +66,27 @@ def test_the_inbox_import_is_security():
     _assert_kind(INBOX, "inbox-import")
 
 
+@pytest.mark.parametrize("paths, kind", [
+    (MERGE_DOOR, "merge-door"), (REVIEW_GATE, "review-gate"), (DISPATCH_DOOR, "dispatch-door"),
+])
+def test_the_doors_that_decide_about_reviews_and_merges_are_security(paths, kind):
+    _assert_kind(paths, kind)
+
+
+def test_a_change_to_the_merge_door_alone_needs_both_seats():
+    risk = _risk("scripts/pr_merge.py")
+    decision = review_seat_evaluation.seats_for_signals(review_seat_evaluation.SeatSignalInput(
+        stack=("codex_gate", "kimi_gate"), seat1_outcome="pass", seat1_reviewer="codex_gate",
+        seat1_takeover_from="", real_warning_count=0, prescan_count=0, risk_class=risk.risk_class,
+        risk_paths=risk.deciding, irreversible=False, head_sha="b" * 40))
+    assert (decision.signals, decision.seats) == (("security_path",), ("codex_gate", "kimi_gate"))
+    assert review_seat_evaluation._signal_risk(risk) is True
+
+
 @pytest.mark.parametrize("path, category", [
+    ("scripts/lib/review_prune_shadow.py", "gate-merge"),
+    ("scripts/review_calibration_report.py", None),
+    ("scripts/planning_cli.py", None),
     ("scripts/gate_obligation_runner.py", "gate-merge"),
     ("scripts/lib/gate_recorder.py", "gate-merge"),
     ("scripts/lib/review_delta_compare.py", "gate-merge"),

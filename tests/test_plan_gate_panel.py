@@ -2435,7 +2435,7 @@ def test_cmd_plan_gate_run_every_variant_runs_the_one_default_seat(tmp_path, mon
     doc.write_text("## Approach\nGeneric widget fix.\n", encoding="utf-8")
     runs = [
         ("feat-default", "scripts/lib/some_utility.py", None),
-        ("feat-core", "scripts/lib/dispatch_cli.py", None),
+        ("feat-core", "scripts/lib/subprocess_dispatch.py", None),
         ("feat-new", "docs/operations/foo.md", "01_code_generation"),
     ]
     for track_id, paths, task_class in runs:

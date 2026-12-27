@@ -122,7 +122,7 @@ This amendment is written before the rule is active. The key `VNX_REVIEW_SEAT_RU
 - **The measurement.** On 165 heads with a codex PASS and a second-seat verdict, 16 were real faults. With a real codex warning the second seat returned FAIL on 12 of 72 heads; without one on 4 of 93. Per seat: kimi via its own CLI 4 of 26 against 0 of 37, deepseek 8 of 45 against 4 of 54. Twelve of the sixteen came from the DeepSeek seat, which is no longer the default seat; on kimi the sample is 4 FAIL in 63.
 - **The rule.** After a codex PASS on a head the door asks the second seat only when at least one signal holds:
   1. **Real warning.** The first seat reports at least one warning that is not a pre-scan notice.
-  2. **Security path.** `smart_router.security_path_kind`, or the category `security`.
+  2. **Security path.** `smart_router.security_path_kind`, or the category `security`. Since 2026-12-25 (decision 197) that table also lists the code that decides about reviews, merges and dispatches, as the kinds `merge-door`, `review-gate` and `dispatch-door`.
   3. **Schema.** The category `schema`.
   4. **Irreversible.** `irreversible` in the spec is true.
   5. **Sample.** `int(sha256(head_sha), 16) % 5 == 0`. Deterministic, so a dry run and the merge see the same head the same way; it keeps the miss ratio measurable.

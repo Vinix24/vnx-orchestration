@@ -1001,6 +1001,23 @@ _SECURITY_PREFIXES: tuple[tuple[str, str], ...] = (
     ("scripts/action_cli.py", "action-box"),
     ("scripts/lib/standing_grant", "standing-grant"),
     ("scripts/grant_cli.py", "standing-grant"),
+    # The merge door: decides whether a PR lands, and what counts as attested.
+    ("scripts/pr_merge.py", "merge-door"),
+    ("scripts/lib/merge_preflight_", "merge-door"),
+    ("scripts/lib/merge_target.py", "merge-door"),
+    ("scripts/lib/pr_size_policy.py", "merge-door"),
+    ("scripts/lib/attest", "merge-door"),
+    # The review gate: which seats read a change and which rules weigh it.
+    ("scripts/review_gate_manager.py", "review-gate"),
+    ("scripts/lib/review_seat_evaluation.py", "review-gate"),
+    ("scripts/lib/review_seats.py", "review-gate"),
+    ("scripts/lib/review_rounds.py", "review-gate"),
+    ("scripts/lib/gate_stack_resolver.py", "review-gate"),
+    ("scripts/lib/gate_lane_contract.py", "review-gate"),
+    ("scripts/lib/smart_router.py", "review-gate"),
+    # The dispatch door: decides what runs, on which lane and with which rights.
+    ("scripts/lib/dispatch_cli.py", "dispatch-door"),
+    ("scripts/lib/dispatch_plan.py", "dispatch-door"),
 )
 # A directory named hooks anywhere in the path (hooks/, .claude/hooks/, ...).
 _SECURITY_DIR_NAMES: tuple[tuple[str, str], ...] = (("hooks", "hooks"),)
