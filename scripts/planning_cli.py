@@ -54,6 +54,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import sqlite3
 import sys
@@ -3872,13 +3873,100 @@ def _promote_deliverable(
     return None
 
 
+def _operator_command(args: argparse.Namespace, *target: str) -> str:
+    """The promote command the operator types; built from ids and arguments only, never from a title."""
+    words = ["vnx", "deliverable", "promote", *target, "--project-id", args.project_id]
+    if project_dir := getattr(args, "project_dir", None):
+        words += ["--project-dir", str(Path(project_dir).resolve())]
+    return shlex.join(words)
+
+
+def _print_promote_way_out(args: argparse.Namespace, row: Any, track_id: Optional[str], refusal: str) -> None:
+    """After a refusal for who asks: the operator's command, and the setting when that is the reason (OI-3679)."""
+    lines = ["The operator runs this in an own terminal:", f"  {_operator_command(args, args.dispatch_id)}"]
+    if track_id and track_id != "-":
+        lines += ["or, for the whole track:", f"  {_operator_command(args, '--track', track_id)}"]
+    if _MANDATE_KEY in refusal and actor_class.derive() == actor_class.T0 and not _operator_only_kind(row):
+        lines += [f"{_MANDATE_KEY} in the project configuration decides whether the T0 may do this itself. "
+                  "It is changed with (VALUE: signed or plan_gate_cleared):",
+                  f"  vnx config set {_MANDATE_KEY} VALUE --reason REASON --approval-id APPROVAL_ID "
+                  f"--project-id {shlex.quote(args.project_id)}"]
+    print("\n".join(lines), file=sys.stderr)
+
+
 def cmd_deliverable_promote(args: argparse.Namespace) -> int:
     state_dir, project_id = _resolve_state_dir(args.state_dir), args.project_id
-    if _promote_deliverable(state_dir, project_id, args.dispatch_id, lambda _conn, row, track_id: _promotion_refusal(
-            state_dir, project_id, row, track_id)) is not None:
+    if getattr(args, "track", None) is not None:
+        return _promote_track(args, state_dir, project_id)
+    asked: list[tuple[Any, Optional[str], str]] = []  # filled only when the refusal is about who asks
+
+    def may_promote(_conn: sqlite3.Connection, row: Any, track_id: Optional[str]) -> tuple[Optional[str], dict]:
+        answer = _promotion_refusal(state_dir, project_id, row, track_id)
+        asked.extend([(row, track_id, answer[0])] if answer[0] else [])
+        return answer
+
+    refused = _promote_deliverable(state_dir, project_id, args.dispatch_id, may_promote)
+    for row, track_id, refusal in asked:  # after the reason, outside the write lock
+        _print_promote_way_out(args, row, track_id, refusal)
+    if refused is None:
+        print(f"Promoted {args.dispatch_id}: proposed -> ready")
+    return 0 if refused is None else 1
+
+
+def _listed_line(row: sqlite3.Row) -> str:
+    return f"  {row['dispatch_id']}  {json.loads(row['metadata_json'] or '{}').get('title', '')!r}"
+
+
+def _list_and_confirm(state_dir: Path, project_id: str, track_id: str) -> list[str]:
+    """Show the proposed rows and ask for their number; the ids to promote, empty without that exact number."""
+    conn = _db_conn(state_dir)
+    try:
+        rows = conn.execute("SELECT * FROM dispatches WHERE project_id = ? AND track = ? AND state = 'proposed' "
+                            "ORDER BY id", (project_id, track_id)).fetchall()
+    finally:
+        conn.close()
+    listed = [row for row in rows if not _operator_only_kind(row)]
+    if apart := [_listed_line(row) for row in rows if _operator_only_kind(row)]:
+        print("Not included (learning and dreaming outcomes are decided per item):", *apart, sep="\n")
+    if not listed:
+        print(f"No proposed deliverable to promote on track {track_id!r}.")
+        return []
+    print(f"Proposed deliverables of track {track_id!r}:", *map(_listed_line, listed), sep="\n")
+    try:
+        answer = input(f"Type the number of deliverables listed ({len(listed)}) to promote them: ")
+    except EOFError:
+        answer = ""
+    if answer.strip() != str(len(listed)):
+        print("Not confirmed. Nothing promoted.", file=sys.stderr)
+        return []
+    return [row["dispatch_id"] for row in listed]
+
+
+def _promote_listed(state_dir: Path, project_id: str, track_id: str, dispatch_id: str) -> bool:
+    """Promote one listed id with the rule of the single command, in its own transaction."""
+    def may_promote(_conn: sqlite3.Connection, row: Any, track: Optional[str]) -> tuple[Optional[str], dict]:
+        if track != track_id or _operator_only_kind(row):
+            return "it changed since it was listed", {}
+        return _promotion_refusal(state_dir, project_id, row, track)
+
+    if promoted := _promote_deliverable(state_dir, project_id, dispatch_id, may_promote) is None:
+        print(f"Promoted {dispatch_id}: proposed -> ready")  # at once: a later crash must not hide it
+    return promoted
+
+
+def _promote_track(args: argparse.Namespace, state_dir: Path, project_id: str) -> int:
+    """``deliverable promote --track``: the operator only, after typing the number of listed deliverables."""
+    track_id = args.track
+    if (cls := actor_class.derive()) != actor_class.OPERATOR:
+        print(f"Cannot promote a track: actor class {cls!r} may not, only the operator. The operator runs this in an "
+              f"own terminal:\n  {_operator_command(args, '--track', track_id)}", file=sys.stderr)
         return 1
-    print(f"Promoted {args.dispatch_id}: proposed -> ready")
-    return 0
+    if _track_blocks_promotion(state_dir, project_id, track_id, track_id):
+        return 1
+    ids = _list_and_confirm(state_dir, project_id, track_id)
+    if left := [did for did in ids if not _promote_listed(state_dir, project_id, track_id, did)]:
+        print(f"Not promoted: {', '.join(left)}", file=sys.stderr)
+    return 0 if ids and not left else 1
 
 
 def _standing_grant_refusal(
@@ -6728,13 +6816,7 @@ def _add_deliverable_parsers(sub: Any, common: Any) -> None:
     p_dlist.add_argument("--all", action="store_true", help="also show withdrawn deliverables (hidden by default)")
     p_dlist.set_defaults(func=cmd_deliverable_list)
 
-    p_dpromote = dlv_sub.add_parser(
-        "promote",
-        help="human gate: promote deliverable from proposed -> ready",
-    )
-    common(p_dpromote)
-    p_dpromote.add_argument("dispatch_id")
-    p_dpromote.set_defaults(func=cmd_deliverable_promote)
+    _add_deliverable_promote_parser(dlv_sub, common)
 
     p_dclose = dlv_sub.add_parser(
         "close",
@@ -6781,6 +6863,16 @@ def _add_deliverable_parsers(sub: Any, common: Any) -> None:
     p_dset.set_defaults(func=cmd_deliverable_set)
     _add_deliverable_retarget_parser(dlv_sub, common)
     _add_deliverable_dependency_parsers(dlv_sub, common)
+
+
+def _add_deliverable_promote_parser(dlv_sub: Any, common: Any) -> None:
+    """``deliverable promote``: one id, or every proposed deliverable of ``--track`` (OI-3679)."""
+    p = dlv_sub.add_parser("promote", help="human gate: promote deliverable from proposed -> ready")
+    common(p)
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("dispatch_id", nargs="?")
+    target.add_argument("--track", metavar="TRACK_ID", help="operator only: every proposed deliverable of the track")
+    p.set_defaults(func=cmd_deliverable_promote)
 
 
 def _add_deliverable_dependency_parsers(dlv_sub: Any, common: Any) -> None:

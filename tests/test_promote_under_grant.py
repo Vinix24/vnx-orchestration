@@ -141,7 +141,7 @@ def test_two_processes_promote_one_row_once(db, monkeypatch, call, who, good):
     ("operator", "UPDATE tracks SET derived_status = 'blocked'", A, "Cannot promote 'dlv-aa': track 'trk-1' is blocked (plan-first gate not passed, or a "
      "hard dependency is open). Close the blocking open-items first, then re-run promote.\n"),
     ("worker", "", A, "Cannot promote 'dlv-aa': actor class 'worker' may not promote: VNX_T0_PROMOTION_MANDATE=off and track 'trk-1' has no "
-     "autonomous_promotion_eligible opt-in; the operator promotes\n")])
+     "autonomous_promotion_eligible opt-in; the operator promotes\nThe operator runs this in an own terminal:\n  vnx deliverable promote dlv-aa --project-id vnx-dev\nor, for the whole track:\n  vnx deliverable promote --track trk-1 --project-id vnx-dev\n")])
 def test_the_command_says_what_it_always_said(db, monkeypatch, capsys, who, change, item, said):
     patch(actor_class, "derive", who)(db, monkeypatch), sql(db, change)
     assert (command(db, item), *capsys.readouterr()) == ((1, "", said) if said else (0, "Promoted dlv-aa: proposed -> ready\n", ""))
