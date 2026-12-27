@@ -23,6 +23,7 @@ import gate_status
 from failure_classification import VERDICT_ENTRY_PREFIX, VERDICT_WITHOUT_FINDINGS
 from gate_lane_contract import canonical_review_verdict
 from gate_outcome import GateOutcome, GateRequest, commit_gate_outcome
+from review_report_counts import advisory_record_fields, notice_section, split_prescan_notices
 from final_prompt_integrity import final_prompt_sha_for_dispatch
 from codex_parser import (
     VERDICT_READABLE_BINARIES,
@@ -72,7 +73,10 @@ def _format_findings_section(
     ``severity: blocking`` string literal — in code the reviewer merely read,
     never in its verdict (OI-1394). Only this section is ever counted.
     """
+    advisory, notices = split_prescan_notices(advisory)
     lines = ["## Findings", "", f"Blocking count: {len(blocking)}", f"Advisory count: {len(advisory)}"]
+    if notices:
+        lines.append(f"Pre-scan notices: {len(notices)}")
     if blocking:
         lines.append("")
         lines.append("### Blocking")
@@ -93,6 +97,8 @@ def _format_findings_section(
             message = finding.get("message", "") if isinstance(finding, dict) else str(finding)
             severity = finding.get("severity", "warning") if isinstance(finding, dict) else "warning"
             lines.append(f"- {message} (severity: {severity})")
+    if notices:
+        lines += notice_section(notices)
     return "\n".join(lines)
 
 
@@ -972,7 +978,7 @@ def _book_completed_run(
         "report_path": str(report_file),
         "findings": findings,
         "blocking_findings": blocking,
-        "advisory_findings": advisory,
+        **advisory_record_fields(advisory),
         "required_reruns": [],
         "residual_risk": residual_risk,
         "duration_seconds": duration_seconds,

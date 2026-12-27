@@ -88,6 +88,7 @@ from gate_lane_contract import (
 )
 from gate_artifacts import _compute_contract_hash
 from gate_prompt import build_review_prompt, merge_scan_findings, scan_diff_for_instructions
+from review_report_counts import advisory_record_fields
 from gate_report_recovery import (
     AmbiguousRecoveryCandidates,
     extract_relabeled_verdict,
@@ -1125,10 +1126,10 @@ def _build_record(state: GateRunState, facts: VerdictFacts, contract_hash: str, 
         "model": state.args.model,
         "dispatch_id": state.dispatch_id,
         "blocking_findings": facts.blocking,
-        "advisory_findings": merge_scan_findings(
+        **advisory_record_fields(merge_scan_findings(
             [f for f in (facts.verdict.get("findings") or []) if f not in facts.blocking],
             state.scan_findings,
-        ),
+        )),
         "required_reruns": [],
         "residual_risk": facts.residual,
         "failure_reason": facts.lifted_reason or "",
