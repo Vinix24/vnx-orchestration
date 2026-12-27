@@ -469,7 +469,7 @@ curation step itself is not proven.
 - The prompt starts with the catch-up step: run `/build-log wrap --from-transcript <path>`
   before anything else, and read the transcript only through
   `t0_rotation_state.py transcript-digest --transcript <path>`. Closing the old window does not
-  wait for that step: the delivery job closes it on a confirmed delivery (after the `/goal`
+  wait for that step: the delivery job closes it on a confirmed delivery (before the `/goal`
   follow-up when there is one). The wrap reads the predecessor's transcript file, which closing
   its window does not touch.
 - `transcript-digest --transcript PATH [--max-bytes 200000]` prints the user and assistant text
@@ -551,11 +551,12 @@ printed its last stdout line. One job does everything, in this order
    characters found, `transcript`, atomically) and a window is touched. A refused append, or one
    that does not finish in 60 s, leaves both windows open, writes no `delivery.json`, sends no
    `/goal` and says so in both windows with `tmux display-message`.
-3. `confirmed`: when `goal.txt` exists the `/goal` follow-up runs first and is waited for, and
-   only then the old window is killed, while the new window still exists. The job hands the
-   follow-up the transcript it just read (`--transcript`, the path in `delivery.json`); the
-   follow-up never searches for one. The follow-up reports its own outcome; the old window closes
-   after it either way.
+3. `confirmed`: the old window is killed first, while the new window still exists, because the
+   goal of the old session ends with its window. When tmux fails to kill it and it is not shown
+   to be gone, `delivery_job.log` and a `display-message` in the new window say that it is still
+   open. Then, when `goal.txt` exists, the `/goal` follow-up runs and is waited for. The job hands
+   the follow-up the transcript it just read (`--transcript`, the path in `delivery.json`); the
+   follow-up never searches for one. The follow-up reports its own outcome in the new window.
 4. `mismatch` / `timeout`: nothing is typed, nothing is closed, display-message names the
    outcome in both windows. The operator decides.
 
@@ -565,7 +566,7 @@ of its own.
 **Why one job on the tmux server.** The old window is killed while the spawner, which runs as a
 tool call inside it, may still be running. The job is handed to `tmux run-shell -b`, which runs
 on the tmux server and survives the kill. The `/goal` follow-up is a step of that job, never a
-second job beside it: a confirmed delivery cannot close the window before the follow-up ran, and
+second job beside it: a confirmed delivery closes the window before the follow-up runs, and
 a failed delivery cannot be followed by a `/goal`.
 
 **The `/goal` follow-up reads the successor's transcript, not the screen.** On 2026-10-22 two
@@ -659,7 +660,7 @@ All `state_mutation`, `source: t0_context_rotation`:
 | `t0_context_rotation_pending` | a T0 session first crosses force, and again when it crosses hard |
 | `t0_context_rotation_wrap_skipped` | a `--skip-wrap-reason` run, before any window opens: `reason`, `transcript`, `handoff`, `run_dir` (also `file`), `old_window`, `pane`, `session_id` |
 | `t0_context_rotation_started` | the successor window is up and was started with the kickoff as start argument |
-| `t0_context_rotation_delivery` | the delivery check ended: `outcome` = `confirmed`, `mismatch` or `timeout`, `old_window_close`. Booked before `delivery.json` and before any window is closed |
+| `t0_context_rotation_delivery` | the delivery check ended: `outcome` = `confirmed`, `mismatch` or `timeout`; `old_window_close` = `closing` (a close is about to be tried), `left_open` (outcome not `confirmed`), `skipped_new_window_gone` or `skipped_tmux_timeout` (tmux did not answer; the old window stays open). Booked before `delivery.json` and before any window is closed |
 | `t0_context_rotation_kickoff_done` | `t0_rotation_state.py kickoff-done`, booked before `kickoff_done.json` (a refused append exits 1 and writes no marker): the successor finished its kickoff (`--catch-up-done` first checks the handoff carries a wrap newer than the skip receipt, exit 3 if not) |
 | `t0_context_rotation_goal_followup` | the `/goal` follow-up ended: `outcome` = `confirmed` (a `/goal` entry in the successor's transcript), `unconfirmed` or `turn_timeout`; `fallback` = `none`, `typed` (the LET OP line went in on an idle turn) or `not_typed`; `screen_goal_active` = `1` when the pane showed `/goal active`, a second opinion only |
 
