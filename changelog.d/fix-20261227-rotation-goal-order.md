@@ -1,0 +1,1 @@
+- A T0 rotation closes the old window before it sends the running `/goal` to the successor, and says so when tmux fails to close it (OI-3680).

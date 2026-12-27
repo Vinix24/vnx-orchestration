@@ -21,6 +21,7 @@ on the old spawner fails on what the spawner does and never on a missing name.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -270,7 +271,14 @@ elif cmd == "capture-pane":
         screen = "\n".join(lines + [footer])
     print(screen)
 elif cmd == "list-windows":
-    print("@1" if os.environ.get("STUB_NEW_WINDOW_GONE") else "@1\n@7")
+    # STUB_KILL_REFUSED=present|gone|unlistable: what the listing says after a refused kill-window.
+    after = os.environ.get("STUB_KILL_REFUSED") if any(c[0] == "kill-window" for c in calls()) else ""
+    if after == "unlistable":
+        sys.exit(1)
+    print("@1" if os.environ.get("STUB_NEW_WINDOW_GONE") else "@7" if after == "gone" else "@1\n@7")
+elif cmd == "kill-window" and os.environ.get("STUB_KILL_REFUSED"):
+    sys.stderr.write("stub: kill-window refused\n")
+    sys.exit(1)
 elif cmd == "run-shell":
     # STUB_TRANSCRIPT=expanded|plain: the successor "received" its start argument, so the delivery
     # job finds a transcript <config dir>/projects/-p/<session uuid>.jsonl, written in the form
@@ -1722,13 +1730,13 @@ def test_a_goal_run_with_a_refused_receipt_types_no_goal_and_closes_nothing(rig)
     assert all("receipt" in c[-1] for c in _notes(rig)) and len(_notes(rig)) == 2
 
 
-def test_the_goal_followup_comes_after_a_confirmed_delivery_and_before_the_old_window_closes(goal_spawn):
+def test_a_confirmed_delivery_closes_the_old_window_before_the_goal_followup(goal_spawn):
     rig = goal_spawn.rig
     assert goal_spawn.proc.returncode == 0
     calls = _calls(rig)
-    goal_enter = max(i for i, c in enumerate(calls) if c[:1] == ["send-keys"] and c[-1] == "Enter")
+    [goal_typed] = _typed_at(rig, "/goal ")
     kill_old = next(i for i, c in enumerate(calls) if c == ["kill-window", "-t", OLD_WIN])
-    assert goal_enter < kill_old
+    assert kill_old < goal_typed
     assert len([c for c in calls if c[0] == "run-shell"]) == 1, "one server job, not two"
     delivery = json.loads((_run_dir(rig) / "delivery.json").read_text(encoding="utf-8"))
     assert delivery["outcome"] == "confirmed"
@@ -1909,6 +1917,7 @@ def test_the_fallback_waits_for_an_idle_turn(rig):
     [outcome] = _goal_outcomes(rig)
     assert outcome["outcome"] == "unconfirmed" and outcome["fallback"] == "typed"
     assert any(c[c.index("-t") + 1] == NEW_WIN and "unconfirmed" in c[-1] for c in _notes(rig))
+    assert _kills(rig) == [["kill-window", "-t", OLD_WIN]]
 
 
 def test_a_turn_that_never_ends_books_turn_timeout_and_types_nothing(rig):
@@ -1924,7 +1933,7 @@ def test_a_turn_that_never_ends_books_turn_timeout_and_types_nothing(rig):
     assert outcome["outcome"] == "turn_timeout" and outcome["fallback"] == "not_typed"
     notes = [c for c in _notes(rig) if c[c.index("-t") + 1] == NEW_WIN]
     assert notes and "turn_timeout" in notes[-1][-1]
-    assert _kills(rig) == [["kill-window", "-t", OLD_WIN]], "the job closes the old window after the follow-up"
+    assert _kills(rig) == [["kill-window", "-t", OLD_WIN]], "the old window is closed once"
 
 
 @pytest.mark.parametrize("screen", ["2.1.308", "legacy"])
@@ -1958,6 +1967,57 @@ def test_the_job_hands_the_transcript_of_the_delivery_check_to_the_followup(rig)
     assert argv[0] == "--goal-followup"
     assert argv[argv.index("--transcript") + 1] == delivery["transcript"]
     assert _kills(rig) == [["kill-window", "-t", OLD_WIN]]
+
+
+def test_the_old_window_closes_before_a_long_kickoff_turn_ends(rig):
+    """OI-3680: until its window closes, the goal of the old session keeps starting turns there."""
+    _handoff(rig, HANDOFF_BASE + GOAL_SECTION)
+    proc = _spawn(rig, env_extra={"STUB_TRANSCRIPT": "expanded", "STUB_TURN_CAPTURES": "12"})
+    assert proc.returncode == 0, proc.stderr
+    [killed] = [i for i, c in enumerate(_calls(rig)) if c[0] == "kill-window"]
+    [goal_typed] = _typed_at(rig, "/goal ")
+    assert killed < _turn_ends(rig)[0] < goal_typed
+
+
+def _goal_job(rig, records, extra_env: Dict[str, str]):
+    """The delivery job with a goal file; the follow-up is a script that only leaves a mark."""
+    mark, recorder = rig["tmp"] / "followup-ran", rig["tmp"] / "followup-recorder.sh"
+    recorder.write_text(f"touch {shlex.quote(str(mark))}\n", encoding="utf-8")
+    goal = rig["tmp"] / "goal.txt"
+    goal.write_text(GOAL_LINE, encoding="utf-8")
+    proc, _, _ = _job(rig, records, extra_env=extra_env,
+                      extra_args=("--goal-file", str(goal), "--followup-script", str(recorder)))
+    return proc, mark.exists()
+
+
+@pytest.mark.parametrize("after, said", [("present", True), ("unlistable", True), ("gone", False)])
+def test_a_refused_kill_window_is_said_unless_the_old_window_is_gone(rig, after, said):
+    proc, followed = _goal_job(rig, [KICKOFF_RECORD], {"STUB_KILL_REFUSED": after})
+    assert proc.returncode == 0 and followed, proc.stderr
+    assert ("still open" in proc.stderr) is said
+    assert [c[c.index("-t") + 1] for c in _notes(rig)] == ([NEW_WIN] if said else [])
+
+
+def test_a_hung_kill_window_is_said_and_does_not_raise(monkeypatch, capsys):
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import t0_rotation_delivery_job as job
+
+    def hung(tmux, *argv):
+        raise subprocess.TimeoutExpired(argv, 30)
+
+    told: List[list] = []
+    monkeypatch.setattr(job, "_tmux", hung)
+    monkeypatch.setattr(job, "_say", lambda tmux, windows, message: told.append(windows))
+    job._close_old_window(argparse.Namespace(tmux="tmux", new_window=NEW_WIN, old_window=OLD_WIN))
+    assert told == [[NEW_WIN]] and "still open" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("content, env", [("another message", {}),
+                                          (f"/kickoff rotatie {JOB_RUN_ID}", {"STUB_NEW_WINDOW_GONE": "1"})])
+def test_a_goal_job_without_a_successor_closes_nothing(rig, content, env):
+    record = {"type": "user", "message": {"role": "user", "content": content}}
+    _goal_job(rig, [record], env)
+    assert _kills(rig) == []
 
 
 def test_the_followup_without_a_transcript_types_nothing(rig):

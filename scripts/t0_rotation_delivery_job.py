@@ -11,10 +11,10 @@ this job may close. One job, in this order:
      require that the ledger took it, BEFORE ``delivery.json`` exists and before any window is
      touched (ADR-005). A refused or hung append leaves both windows open and says so in both;
   3. write ``delivery.json`` (atomic);
-  4. ``confirmed``: hand over the /goal follow-up when ``goal.txt`` exists (the spawner's
-     ``--goal-followup`` mode, waited for, given the transcript of step 1: it reads the end of the
-     kickoff turn and the arrival of /goal there), and only then close the old window, while the
-     new window still exists.
+  4. ``confirmed``: close the old window while the new window still exists (the goal of the old
+     session ends with its window), then hand over the /goal follow-up when ``goal.txt`` exists
+     (the spawner's ``--goal-followup`` mode, waited for, given the transcript of step 1: it reads
+     the end of the kickoff turn and the arrival of /goal there).
      ``mismatch`` / ``timeout``: type nothing, close nothing, name the outcome in both windows.
 """
 from __future__ import annotations
@@ -84,14 +84,32 @@ def _close_decision(outcome: str, tmux: str, new_window: str) -> str:
 
 def _goal_followup(args: argparse.Namespace, transcript: Path) -> int:
     """The /goal follow-up of the spawner, run to its end, on the transcript the delivery check
-    read. Its own outcome is booked and spoken by the follow-up itself; the old window closes
-    after it either way."""
+    read. Its own outcome is booked and spoken by the follow-up itself, in the new window; the old
+    window was dealt with before it."""
     done = subprocess.run(
         ["bash", args.followup_script, "--goal-followup", "--target", args.new_window,
          "--goal-file", args.goal_file, "--event-file", args.goal_file,
          "--transcript", str(transcript)],
         check=False)
     return done.returncode
+
+
+def _close_old_window(args: argparse.Namespace) -> None:
+    """Close the old window while the new one exists. A failed close is said, unless a listing
+    that was read shows the old window gone. A hung tmux never costs the /goal follow-up."""
+    try:
+        if not window_exists(args.tmux, args.new_window):
+            return
+        if _tmux(args.tmux, "kill-window", "-t", args.old_window).returncode == 0:
+            return
+        listing = _tmux(args.tmux, "list-windows", "-a", "-F", "#{window_id}")
+        if listing.returncode == 0 and args.old_window not in listing.stdout.split():
+            return
+    except subprocess.TimeoutExpired:
+        pass
+    message = f"the old window {args.old_window} is still open and its goal still runs"
+    sys.stderr.write(f"t0_rotation_delivery_job: kill-window failed; {message}\n")
+    _say(args.tmux, [args.new_window], f"VNX t0-rotate: {message}; close it yourself")
 
 
 def run_job(args: argparse.Namespace) -> int:
@@ -119,10 +137,10 @@ def run_job(args: argparse.Namespace) -> int:
         _say(args.tmux, both, f"VNX t0-rotate: first message NOT confirmed ({outcome}); both "
                               f"windows stay open, nothing was typed, see {run_dir / DELIVERY_FILE}")
         return 1
+    if close == "closing":
+        _close_old_window(args)
     if transcript and args.goal_file and Path(args.goal_file).is_file():
         _goal_followup(args, transcript)
-    if close == "closing" and window_exists(args.tmux, args.new_window):
-        _tmux(args.tmux, "kill-window", "-t", args.old_window)
     return 0
 
 

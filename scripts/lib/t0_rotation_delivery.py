@@ -2,7 +2,7 @@
 
 The pure half of the delivery check: reading the successor's transcript and judging its first
 message. No window is touched here. The job that acts on the verdict (receipt, ``delivery.json``,
-the /goal follow-up, closing the old window) is ``scripts/t0_rotation_delivery_job.py``, next to
+closing the old window, the /goal follow-up) is ``scripts/t0_rotation_delivery_job.py``, next to
 the spawner, because no ``scripts/lib`` module may drive tmux directly.
 
 The spawner starts the successor with the first message as the positional prompt argument of
