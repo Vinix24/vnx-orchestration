@@ -53,7 +53,7 @@ vnx --version
 
 ## Packaging smoke tests
 
-Two scripts exercise the built wheel end to end, each building it from repo
+Two smoke scripts exercise the built wheel end to end, each building it from repo
 root if no wheel path is supplied:
 
 ```bash
@@ -67,6 +67,9 @@ bash scripts/test_wheel_install.sh
 ```
 
 `scripts/ci/pip_install_smoke.sh` runs in CI as Profile D (`.github/workflows/vnx-ci.yml`).
+
+A third script, `scripts/ci/upgrade_from_pypi.py --candidate <wheel> --workdir <new dir>`,
+upgrades the last two PyPI releases to it (network; exit 1 failed, 2 not run; CI: `upgrade-from-pypi.yml`).
 
 ## Notes
 
