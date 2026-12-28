@@ -3433,24 +3433,19 @@ def build_runtime_snapshot(
 
 
 def _codex_builder_enabled(spec: DispatchSpec, data_dir: Path) -> bool:
-    """Whether codex may build in the project of ``spec``. Only a codex spec reads the key, and only a stored
-    ``1`` is on: the environment needs no approval, so it is not a layer here. A doubt is off, with a line that
-    names the key and never the value."""
+    """Whether codex may build in the project of ``spec``: only a ``1`` in its project row with an approval id. The
+    environment and the global file count for nothing. A doubt is off, with a line that names the key, never the value."""
     if spec.provider != Provider.CODEX:
         return False
-    import config_registry
     import config_store_db
 
     try:
-        value, source = config_registry.resolve_with_source(
-            CODEX_BUILDER_SWITCH, spec.project_id,
-            config_store_db.make_db_resolver(lambda _pid: data_dir / "state", raise_on_error=True),
-            strict_resolver=True, layers=("project_config", "global_config", "default"))
-    except Exception as exc:  # reported below as unreadable, and off
-        value, source = None, type(exc).__name__
-    if value not in ("0", "1"):
-        print(f"[dispatch_cli] [WARN] {CODEX_BUILDER_SWITCH} cannot be read or is no switch ({source}); it counts as off",
-              file=sys.stderr)
+        value, reason = config_store_db.read_approved(data_dir / "state", spec.project_id, CODEX_BUILDER_SWITCH), "no switch"
+    except Exception as exc:  # reported below, and off
+        value, reason = "", type(exc).__name__
+    if value not in (None, "0", "1"):
+        print(f"[dispatch_cli] [WARN] {CODEX_BUILDER_SWITCH} cannot be read, has no approval id or is no switch ({reason}); "
+              "it counts as off", file=sys.stderr)
     return value == "1"
 
 

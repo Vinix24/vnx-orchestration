@@ -291,8 +291,7 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
     "VNX_CODEX_BUILDER": _e(
         "VNX_CODEX_BUILDER", "bool", "0", "dispatch",
         "A dispatch with provider=codex may build: codex runs in its own sandbox and the lane commits its work. Off, the "
-        "door refuses it as lane_unsandboxed. Only a stored value counts (project row or global file, both with an "
-        "approval id); the environment is not read, and an unreadable value is off.",
+        "door refuses it as lane_unsandboxed. Only the project row with an approval id counts, no global file, no environment.",
         approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     # bouwer-sandbox P3d (operator decision c64df14c): read by harness_probe_budget.probe_cap_usd.
     "VNX_HARNESS_PROBE_CAP_USD": _e(
