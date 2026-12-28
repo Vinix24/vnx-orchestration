@@ -74,6 +74,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import exclusion_list
 from changelog_fragments import README_PATH, is_fragment_path
 
 PROFILE_LIGHT = "light"
@@ -84,7 +87,6 @@ CONFTEST_NAME = "conftest.py"
 EXCLUSIONS_PATH = Path("scripts/ci/test_exclusions.txt")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_INLINE_COMMENT_RE = re.compile(r"[ \t]*#.*")  # the consumer's inline-comment sed
 
 
 class MalformedPathsError(ValueError):
@@ -178,16 +180,11 @@ def tests_path_kind(path: str) -> str | None:
 
 
 def parse_exclusion_entry(raw: str) -> str:
-    """Return the file path one exclusions-file line names, or ``""``.
+    """Return the file one exclusions-file line leaves out, or ``""``.
 
-    The rules of ``build_ignore`` in ``profile_a_pytest_args.sh``: a blank line or
-    whole-line ``#`` comment names nothing, an inline ``#`` starts the reason and
-    whitespace is removed; a nodeid entry yields its file part.
+    A row with a test or class name leaves out no file.
     """
-    stripped = raw.strip()
-    if not stripped or stripped.startswith("#"):
-        return ""
-    return "".join(_INLINE_COMMENT_RE.sub("", raw, count=1).split()).split("::", 1)[0]
+    return next(iter(exclusion_list.excluded_files(raw)), "")
 
 
 def read_exclusion_entries(text: str) -> list[str]:

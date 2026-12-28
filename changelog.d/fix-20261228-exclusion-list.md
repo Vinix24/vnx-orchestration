@@ -1,0 +1,1 @@
+- ci: every excluded test now has an owner and an end: named tests moved from the Profile A script into `scripts/ci/test_exclusions.txt`, each row carries `oi=`/`until=` or `runs-in=`, and the CI summary shows expired rows (FQ-2, part a).

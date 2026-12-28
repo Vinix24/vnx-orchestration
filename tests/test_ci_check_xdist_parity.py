@@ -1268,9 +1268,8 @@ def test_a_script_change_that_emits_the_same_vectors_keeps_the_fingerprint(tmp_p
 
 
 def test_a_changed_k_filter_changes_the_fingerprint(tmp_path):
-    edited = ARGS_SCRIPT.read_text(encoding="utf-8").replace(
-        'QUARANTINE_K="not TestFlagGateClaude', 'QUARANTINE_K="not TestOtherQuarantine and not TestFlagGateClaude', 1)
-    assert _emitted_fingerprint(_root(tmp_path, "orig")) != _emitted_fingerprint(_root(tmp_path, "edit", script=edited))
+    named = _root(tmp_path, "edit", exclusions="tests/test_gone.py  # OI-0\ntests/test_x.py::test_other  # OI-0\n")
+    assert _emitted_fingerprint(_root(tmp_path, "orig")) != _emitted_fingerprint(named)
 
 
 def test_the_fingerprint_cli(tmp_path, capsys):

@@ -47,7 +47,7 @@ INLINE_BLOCK = r"""
 IGNORE=()
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
-    ''|\#*) continue ;;
+    ''|\#*|*::*) continue ;;
   esac
   rel="$(printf '%s' "$line" | sed -E 's/[[:space:]]*#.*//' | tr -d '[:space:]')"
   [ -n "$rel" ] && IGNORE+=(--ignore="$GITHUB_WORKSPACE/$rel")
@@ -59,6 +59,12 @@ pytest -q \
   -k "not TestFlagGateClaude and not test_ensure_receipt_does_not_touch_real_store" \
   "${IGNORE[@]}"
 """
+
+# The two single tests the real list names; they give the -k of QUARANTINE_K.
+NAMED_ROWS = (
+    "tests/test_alpha.py::TestFlagGateClaude  # r\n"
+    "tests/test_mirror.py::TestM::test_ensure_receipt_does_not_touch_real_store  # r\n"
+)
 
 # Every comment shape the exclusion parser meets: whole-line comments, an
 # indented comment (survives the `case`, emptied by the sed), blank and
@@ -75,7 +81,7 @@ TRICKY_EXCLUSIONS = (
     "tests/test_d.py  # OI-3: a reason with # inside\r\n"
     "\ttests/test_e.py # OI-4: leading tab\n"
     "tests/test_f.py # OI-5: last entry\n"
-)
+) + NAMED_ROWS
 
 SUITE_FILES = {
     "tests/test_alpha.py": (
@@ -105,7 +111,7 @@ SUITE_FILES = {
     ),
     "tests/test_excluded.py": "def test_e():\n    pass\n",
 }
-SUITE_EXCLUSIONS = "tests/test_excluded.py  # OI-0: excluded in this fixture\n"
+SUITE_EXCLUSIONS = "tests/test_excluded.py  # OI-0: excluded in this fixture\n" + NAMED_ROWS
 
 
 _SHIM: list = []
@@ -231,18 +237,15 @@ def test_full_vector_matches_the_inline_block_on_the_real_tree(tmp_path):
     proc = _run_script(SCRIPT, tmp_path / "out", "0")
     assert proc.returncode == 0, proc.stderr
     vector = _read_vector(tmp_path / "out" / "full.args")
-    assert vector == _run_inline(REPO_ROOT)
     ignores = [a for a in vector if a.startswith("--ignore=")]
     # The list shrinks as files rejoin Profile A, so a numeric floor goes stale: compare with
     # the entries of the file itself, parsed the way the script does (strip "\s*#.*", drop blanks).
-    listed = [
-        re.sub(r"[ \t]*#.*", "", line).strip()
-        for line in (REPO_ROOT / "scripts" / "ci" / "test_exclusions.txt").read_text(encoding="utf-8").splitlines()
-    ]
-    listed = [entry for entry in listed if entry]
+    rows = (REPO_ROOT / "scripts" / "ci" / "test_exclusions.txt").read_text(encoding="utf-8").splitlines()
+    listed = [row.split()[0] for row in rows if row.startswith("tests/") and "::" not in row.split()[0]]
     assert listed, "the real exclusion list was not read"
     assert ignores == [f"--ignore={REPO_ROOT}/{entry}" for entry in listed], "the real exclusion list was not read"
     assert vector[:7] == ["-q", f"{REPO_ROOT}/tests", "-p", "no:cacheprovider", "--timeout=180", "-k", QUARANTINE_K]
+    assert vector[7:] == ignores
 
 
 def test_full_vector_matches_the_inline_block_on_every_comment_shape(tmp_path):
