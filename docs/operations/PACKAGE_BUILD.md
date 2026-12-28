@@ -70,6 +70,7 @@ bash scripts/test_wheel_install.sh
 
 A third script, `scripts/ci/upgrade_from_pypi.py --candidate <wheel> --workdir <new dir>`,
 upgrades the last two PyPI releases to it (network; exit 1 failed, 2 not run; CI: `upgrade-from-pypi.yml`).
+It also fails when a SQLite file of an upgraded project is gone, damaged, lower in `user_version` or short of rows.
 
 ## Notes
 

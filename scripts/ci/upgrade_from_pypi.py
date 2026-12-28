@@ -5,13 +5,17 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import re
 import shlex
+import sqlite3
+import stat
 import subprocess
 import sys
 import time
 import urllib.request
 from collections import namedtuple
+from contextlib import closing
 from pathlib import Path
 
 PYPI_URL = "https://pypi.org/pypi/vnx-orchestration/json"
@@ -19,8 +23,11 @@ VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 STAND_INS = ("launchctl", "systemctl", "tmux", "osascript", "open", "security", "claude")
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 CONTROL_STEPS = ("venv", "git-init", "git-commit", "install", "init", "doctor")
-OLD_STEPS = CONTROL_STEPS + ("upgrade", "version", "dispatch-help")
-AFTER_UPGRADE = ("version", "doctor", "dispatch-help")
+OLD_STEPS = CONTROL_STEPS + ("upgrade", "version", "dispatch-help", "dispatch-load")
+AFTER_UPGRADE = ("version", "doctor", "dispatch-help", "dispatch-load")
+FRESH_INSTALL = ("init", "doctor")  # the control world steps whose output is checked for markers
+NO_AGENT = "no-such-agent"
+OWN_EXIT_RULE = ("doctor", "dispatch-load")  # a non-zero exit can be the good answer here
 BAD_MARKERS = ("Traceback (most recent call last)", "VNXDataDirMismatchWarning", "could not resolve a project_id")
 Step = namedtuple("Step", "name code seconds stdout stderr")
 
@@ -70,14 +77,17 @@ def judge(steps: list, expected: tuple, candidate: "str | None" = None, control:
     """``(reasons, notes)``; ``candidate`` None is the control world, ``control`` None excuses no failing check."""
     ran = {step.name: step for step in steps}
     reasons, notes = [(name, f"{name} did not run") for name in expected if name not in ran], []
-    reasons += [(s.name, f"{s.name} exited {s.code}") for s in steps if s.name != "doctor" and s.code != 0]
+    reasons += [(s.name, f"{s.name} exited {s.code}") for s in steps if s.name not in OWN_EXIT_RULE and s.code != 0]
     failing = doctor_failing(ran["doctor"].stdout) if "doctor" in ran else None
     if "doctor" in ran and failing is None:
         reasons.append(("doctor", f"doctor --json printed no readable JSON (exit {ran['doctor'].code})"))
     elif "doctor" in ran and ran["doctor"].code != (1 if failing else 0):
         reasons.append(("doctor", f"doctor exited {ran['doctor'].code} with {len(failing)} failing checks"))
-    for step in (s for s in steps if candidate and s.name in AFTER_UPGRADE):
-        if step.name == "version" and f"vnx {candidate}" not in step.stdout.splitlines():
+    load = ran.get("dispatch-load")
+    if load and not (load.code == 1 and f"agent '{NO_AGENT}' not found" in load.stdout + load.stderr):
+        reasons.append((load.name, f"dispatch-load exited {load.code} without exit 1 and 'agent not found'"))
+    for step in (s for s in steps if s.name in (AFTER_UPGRADE if candidate else FRESH_INSTALL)):
+        if candidate and step.name == "version" and f"vnx {candidate}" not in step.stdout.splitlines():
             reasons.append((step.name, f"vnx --version does not name {candidate}"))
         output = step.stdout + step.stderr
         reasons += [(step.name, f"{m!r} in the output of {step.name}") for m in BAD_MARKERS if m in output]
@@ -87,6 +97,64 @@ def judge(steps: list, expected: tuple, candidate: "str | None" = None, control:
         else:
             reasons.append(("doctor", f"doctor check {check} fails after the upgrade"))
     return reasons, notes
+
+
+def read_database(path: Path) -> "tuple | str":
+    """``(user_version, {ordinary table: rows})``, or the reason why the file could not be read."""
+    try:
+        # mode=ro, not immutable=1: immutable skips the -wal file, where committed rows of a WAL store can be.
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            found = db.execute("PRAGMA integrity_check").fetchall()
+            if found != [("ok",)]:
+                return f"integrity_check is not ok: {found[:3]}"
+            names = [row[1] for row in db.execute("PRAGMA main.table_list")
+                     if row[2] == "table" and not row[1].startswith("sqlite_")]
+            rows = {n: db.execute('SELECT COUNT(*) FROM "{}"'.format(n.replace('"', '""'))).fetchone()[0]
+                    for n in names}
+            return db.execute("PRAGMA user_version").fetchone()[0], rows
+    except (sqlite3.Error, OSError) as exc:
+        return f"does not open: {exc}"
+
+
+def read_store(root: Path) -> dict:
+    """Every regular ``*.db`` below the home and the project of a world, keyed by its path below ``root``."""
+    found = {}
+
+    def unlisted(exc: OSError) -> None:
+        found[str(exc.filename)] = f"folder not listed: {exc}"
+
+    for top in (root / "home", root / "project"):
+        for folder, _, files in os.walk(top, onerror=unlisted):
+            for path in (Path(folder) / f for f in files if f.endswith(".db")):
+                key = path.relative_to(root).as_posix()
+                try:
+                    if stat.S_ISREG(path.lstat().st_mode):
+                        found[key] = read_database(path)
+                except OSError as exc:
+                    found[key] = f"does not open: {exc}"
+    return found
+
+
+def judge_store(before: dict, after: dict) -> list:
+    """Reasons why the store did not survive; no table is left out, the steps after the upgrade prune none."""
+    reasons = [] if before else ["no SQLite file below home and project before the upgrade"]
+    for name, old in sorted(before.items()):
+        new = after.get(name)
+        if isinstance(old, str):
+            reasons.append(f"{name} was unreadable before the upgrade: {old}")
+        elif new is None:
+            reasons.append(f"{name} is gone after the upgrade")
+        elif isinstance(new, str):
+            reasons.append(f"{name} {new}")
+        else:
+            if new[0] < old[0]:
+                reasons.append(f"{name} user_version went from {old[0]} down to {new[0]}")
+            for table, rows in sorted(old[1].items()):
+                if rows and table not in new[1]:
+                    reasons.append(f"{name} table {table} with {rows} rows is gone")
+                elif rows and new[1][table] < rows:
+                    reasons.append(f"{name} table {table} went from {rows} to {new[1][table]} rows")
+    return [("store", reason) for reason in reasons]
 
 
 def build_env(home: Path, tmp: Path, path: str) -> dict:
@@ -104,7 +172,8 @@ def run_step(name: str, argv: list, env: dict, cwd: Path) -> Step:
     return Step(name, code, time.monotonic() - start, out, err)
 
 
-def run_world(root: Path, first: str, candidate: "Path | None") -> list:
+def run_world(root: Path, first: str, candidate: "Path | None") -> tuple:
+    """``(steps, (store before, store after))``; the control world has no stores (None)."""
     home, tmp, project, venv = (root / n for n in ("home", "tmp", "project", "venv"))
     for folder in (home, tmp, project, root / "stand-ins"):
         folder.mkdir(parents=True)
@@ -128,22 +197,28 @@ def run_world(root: Path, first: str, candidate: "Path | None") -> list:
          "commit", "-q", "--allow-empty", "-m", "one commit")
     step("install", pip, "install", "--no-cache-dir", first)
     step("init", vnx, "init", "--non-interactive", "--project-dir", project, "--project-id", "smoke")
+    before = read_store(root) if candidate else None
     if candidate:
         step("upgrade", pip, "install", "--no-cache-dir", "--upgrade", candidate)
         step("version", vnx, "--version")
     step("doctor", vnx, "doctor", "--json", "--project-dir", project)
     if candidate:
         step("dispatch-help", vnx, "dispatch-agent", "--help")
-    return steps
+        step("dispatch-load", vnx, "dispatch-agent", "--agent", NO_AGENT, "--instruction", "x")
+    return steps, (before, read_store(root)) if candidate else None
 
 
 def trial(candidate: Path, version: str, old_versions: list, workdir: Path) -> int:
-    base = run_world(workdir / "control", str(candidate), None)
+    base, _ = run_world(workdir / "control", str(candidate), None)
     control = next((doctor_failing(s.stdout) for s in base if s.name == "doctor"), None)
     worlds = [(old, run_world(workdir / f"from-{old}", f"vnx-orchestration=={old}", candidate))
               for old in old_versions]
     judged = [("control", base, judge(base, CONTROL_STEPS))]
-    judged += [(old, steps, judge(steps, OLD_STEPS, version, control)) for old, steps in worlds]
+    for old, (steps, (before, after)) in worlds:
+        reasons, notes = judge(steps, OLD_STEPS, version, control)
+        compared = sum(isinstance(v, tuple) and isinstance(after.get(k), tuple) for k, v in before.items())
+        print(f"{old}: store: {compared} SQLite files compared")
+        judged.append((old, steps, (reasons + judge_store(before, after), notes)))
     for label, steps, (reasons, notes) in judged:
         for step in (s for s in steps if any(name == s.name for name, _ in reasons)):
             print(f"--- last lines of {label} {step.name} ---", *(step.stdout + step.stderr).splitlines()[-30:], sep="\n")
