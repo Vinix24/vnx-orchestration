@@ -22,6 +22,7 @@ These tests run the real ``install-central.sh`` functions via bash subprocess
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -45,10 +46,13 @@ def _script_without_main() -> str:
     return head
 
 
-def _run_function(driver: str, *, cwd: Path | None = None) -> subprocess.CompletedProcess:
+def _run_function(
+    driver: str, *, cwd: Path | None = None, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     """Source the script (minus main) then run ``driver`` bash, capturing output."""
     program = _script_without_main() + "\n" + driver + "\n"
     env = {k: v for k, v in os.environ.items() if not k.startswith("VNX_")}
+    env.update(extra_env or {})
     return subprocess.run(
         ["bash", "-c", program],
         cwd=str(cwd) if cwd else None,
@@ -163,6 +167,49 @@ def test_verify_install_does_not_contaminate_version_dir(tmp_path):
     result = _run_function(_verify_driver(target))
     assert result.returncode == 0, result.stderr + result.stdout
     assert not (version_dir / ".vnx-data").exists()
+
+
+# ── verify_install runs the real schema check ────────────────────────────────
+def _make_real_tree(tmp_path: Path) -> tuple[Path, Path]:
+    target = _make_install_tree(tmp_path, with_marker=True)
+    version_dir = target / "versions" / _VERSION
+    for name in ("scripts", "schemas"):
+        shutil.copytree(_REPO_ROOT / name, version_dir / name, ignore=shutil.ignore_patterns("__pycache__"))
+    return target, version_dir
+
+
+def test_schema_check_passes_isolated_from_the_operator_shell(tmp_path):
+    target, version_dir = _make_real_tree(tmp_path)
+    home, project = tmp_path / "home", tmp_path / "invented-project"
+    home.mkdir()
+    project.mkdir()
+    before = sorted(version_dir.rglob("*"))
+    result = _run_function(_verify_driver(target), extra_env={
+        "HOME": str(home),
+        "VNX_PROJECT_ID": "invented-project",
+        "VNX_DATA_DIR": str(project),
+        "VNX_STATE_DIR": str(project / "state"),
+    })
+    assert result.returncode == 0, result.stderr
+    assert "Schema validation passed" in result.stdout, result.stderr
+    assert list(project.iterdir()) == []
+    assert list(home.iterdir()) == []
+    assert sorted(version_dir.rglob("*")) == before
+
+
+def test_schema_check_names_the_error_and_goes_on(tmp_path):
+    target, version_dir = _make_real_tree(tmp_path)
+    with (version_dir / "schemas" / "quality_intelligence.sql").open("a") as schema:
+        schema.write("\nCREATE TABLE broken (;\n")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    result = _run_function(_verify_driver(target), extra_env={"TMPDIR": str(scratch)})
+    assert result.returncode == 0, result.stderr
+    warning = [line for line in result.stderr.splitlines() if "Schema validation" in line]
+    assert len(warning) == 1 and "Failed to initialize database:" in warning[0], result.stderr
+    assert "\x1b" not in warning[0]
+    assert "Verification complete" in result.stdout
+    assert list(scratch.iterdir()) == []
 
 
 if __name__ == "__main__":  # pragma: no cover
