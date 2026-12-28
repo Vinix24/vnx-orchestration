@@ -1,0 +1,36 @@
+# ADR-127: After the accept the routine runs by itself
+
+**Status:** proposed
+**Date:** 2026-12-28
+
+## Context
+
+After T0 accepted a piece of work the rest needs no judgment: wait for CI, ask the reviewers, merge. T0 did that by hand or with shell scripts outside the repository that stop with the session.
+
+## Decision
+
+`vnx pr-carry start <pr> --dispatch-id <id>` starts one chain per PR in its own process session, so it outlives the session. It starts only when the last outcome decision of the dispatch in this project is `accept` and the open PR is on the branch `dispatch/<id>`. The head at that moment is pinned.
+
+The steps, in order:
+
+1. **CI** on the pinned head, through the shared snapshot (ADR-120) and the workflow the merge door uses. Built.
+2. **Review seats.** Follows. Until then a green CI ends in `ready_for_review`.
+3. **Merge.** Follows, and is off unless the operator switches it on per project.
+
+Every step is a `pr_carry_step` event (ADR-005), written before the step counts as done. The state file holds codes, numbers and ids only.
+
+## What the chain never does
+
+- book an accept;
+- close an open item or a deliverable;
+- use an `--override` flag;
+- start a round;
+- try again by itself.
+
+## What a stop means
+
+A stop is an end line with a code. It asks T0 to look; nothing is retried. A project that switched the CI requirement off gets `no_ci`: the chain never goes on without test evidence. An answer it does not know is a stop. A new `start` continues: a step done for the same pinned head is not done again, another head is a new chain.
+
+## Why there is no daemon that restarts a chain
+
+A chain that died did so for a reason nobody has judged. A restarter would be an automatic retry, which the list above forbids, and a second long-running process that can fail on its own. `wait` and `status` report `died`; T0 decides whether to start again.

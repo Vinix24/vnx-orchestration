@@ -390,6 +390,9 @@ Main window (read-only probe, ADR-073):
   main-window status [--json]        The merges since the last green heavy main run and GO/NO-GO for one more (exit 0 GO, 1 NO-GO, 2 could not run)
   ci wait --pr N --head SHA [--timeout MIN] [--json]  Wait for the CI of this head through the shared snapshot (exit 0 success, 3 not, 6 moved or closed, 7 not known)
   ci status [--refresh] [--json]     The shared CI snapshot with its age (ADR-120)
+  pr-carry start <pr> --dispatch-id ID  After the accept, carry this PR by itself in the background (ADR-127; exit 0 started, 3 refused)
+  pr-carry wait <pr> [--timeout MIN]  Until the chain ended (exit 0 ready_for_review, 3 needs T0, 7 not known, 8 died)
+  pr-carry status <pr>               Step, age of the last progress and end of one chain
   update-main [--check] [--timeout SECONDS]  Fast-forward the main checkout after the review seats that read it (--check: exit 1 when a seat reads)
 
 Memory ledger (ADR-078):
@@ -2924,6 +2927,9 @@ main() {
       ;;
     ci)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/ci_cli.py" --project-root "$PROJECT_ROOT" "$@"
+      ;;
+    pr-carry)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/pr_carry_cli.py" --project-root "$PROJECT_ROOT" "$@"
       ;;
     update-main)
       exec "$VNX_PYTHON" "$VNX_HOME/scripts/update_main_cli.py" --repo "$PROJECT_ROOT" "$@"
