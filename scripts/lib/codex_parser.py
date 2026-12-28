@@ -209,6 +209,23 @@ def _normalize_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return normalized
 
 
+def answer_findings(stdout: str) -> List[Any]:
+    """The findings of a calibration answer (ADR-102), with every severity as the reviewer wrote it.
+
+    A first review reads a missing severity as ``warning``; here that default would
+    turn an omission into a confirmed advisory rating, so a missing severity stays
+    ``None`` and a finding that is no object stays as it is: ``calibration_answer``
+    refuses both. The other fields go through :func:`_normalize_findings`, as in the
+    first review, or a good answer would not match its own finding. An answer without
+    a verdict block or a findings list gives ``[]`` (refused as empty); prose bullets
+    are not read, because their severity is a default too.
+    """
+    raw = extract_verdict_block(stdout).get("findings")
+    if not isinstance(raw, list):
+        return []
+    return [{**_normalize_findings([f])[0], "severity": f.get("severity")} if isinstance(f, dict) else f for f in raw]
+
+
 # The one place besides the start of a line where a verdict object may open: right
 # behind a json-fence opener on the same line (```json {...}), the one-line form
 # the fenced reader always accepted. ``gate_prompt.sanitize_diff`` rewrites a
