@@ -18,6 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import agent_messages as am
 
+_HELP = {"--ref": f"path, PR or decision id, at most {am.REF_MAX} bytes",
+         "--note": f"text for the sender, at most {am.NOTE_MAX} bytes",
+         "--runner": f"name of the scheduled runner, at most {am.RUNNER_MAX} bytes"}
+
 
 class ModuleAbsent(Exception):
     pass
@@ -34,17 +38,17 @@ def _parser() -> argparse.ArgumentParser:
         if message:
             cmd.add_argument("message_id")
         for flag in flags:
-            cmd.add_argument(flag)
+            cmd.add_argument(flag, help=_HELP.get(flag))
         return cmd
 
     send = command("send", _send, "write one message, then ring", "--ref", "--reply-to")
     send.add_argument("--to", required=True, help="<project>/<role>")
     send.add_argument("--kind", required=True, choices=("request", "blocker", "info"))
     send.add_argument("--class", dest="data_class", required=True, choices=("public", "own", "client", "private"))
-    send.add_argument("--key", required=True, help="idempotency key; the same key and content is the same message")
+    send.add_argument("--key", required=True, help=f"idempotency key, at most {am.KEY_MAX} bytes; the same key and content is the same message")
     body = send.add_mutually_exclusive_group(required=True)
-    body.add_argument("--body")
-    body.add_argument("--body-file", help="a file, or - for stdin")
+    body.add_argument("--body", help=f"the text, at most {am.BODY_MAX} bytes")
+    body.add_argument("--body-file", help=f"a file, or - for stdin; at most {am.BODY_MAX} bytes")
     command("inbox", _inbox, "everything of this role that still waits")
     command("ack", _ack, "take a message, or confirm the outcome of your own", message=True)
     update = command("update", _update, "set waiting, done or declined; new only out of unknown", "--note", "--decision",
