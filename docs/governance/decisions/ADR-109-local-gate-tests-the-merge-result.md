@@ -188,3 +188,9 @@ Each PR is a worker dispatch through the door, review gates as the routing floor
 - Keys, states, reasons, commands and fields are English (CLAUDE.md build rules).
 
 **Not decided here:** the go/no-go threshold of the 14-day re-measurement (the operator sets it on the first measurement); whether any other project gets the component. It is per project, default off, and this ADR names only mission-control and seocrawler-v2.
+
+## Amendment 27 December 2026: a change can live on the machine (ADR-124)
+
+`pr_number` may hold a change number (900000001 and up, shown as `L-1`). Where this ADR says that the runner or the door reads the head or the tip of the base "from GitHub" or "from origin", it asks the home of the change, and only that home.
+
+**Correction of decision 2.** The table does not come from a new schema file after `runtime_coordination_v9.sql`: `v10` exists, number 11 is taken by `_migrate_v11_composite_keys` in `coordination_db.py`, and a database whose `user_version` is already higher skips the file without a message. The table is made by its own module with `CREATE TABLE IF NOT EXISTS`, as `config_store_db.py` (its docstring gives the reason) and `dispatch_outcome_classifier.py` do. The same holds for the tables of ADR-124.

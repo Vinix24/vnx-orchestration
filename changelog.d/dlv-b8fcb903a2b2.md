@@ -1,0 +1,1 @@
+- ADR-124 (LF-1): how a project builds, reviews, tests and merges without GitHub and comes back with the proof, with the table of every caller of `gh`. ADR-109 now accepts a change number, and its table no longer comes from a numbered schema file.
