@@ -126,6 +126,7 @@ _PR1_ROWS = {k for k, e in cr.CONFIG_REGISTRY.items() if e.read_site_wired is Fa
     "VNX_T0_PROMOTION_MANDATE",  # P8: off|signed|plan_gate_cleared
     "VNX_HARNESS_SEAT_ADMISSION",  # bouwer-sandbox P5a: observe|enforce
     "VNX_CONTENT_CLASS_OWN",  # ADR-117: observe|refuse
+    "VNX_MERGE_RESULT_MODE",  # ADR-109: off|enforce
     "VNX_BUSINESS",  # ADR-118: off|shadow|trial|on
     "VNX_T0_ROTATE_EFFORT",  # rotation: low|medium|high|xhigh|max
     "VNX_TRACK_CLOSEOUT_GATE",  # CG-4: off|warn|refuse

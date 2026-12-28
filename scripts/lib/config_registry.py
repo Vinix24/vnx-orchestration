@@ -814,6 +814,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
             ("VNX_MERGE_RESULT_TIMEOUT_S", "integer", "3600", "time limit of the test command in seconds."),
             ("VNX_MERGE_RESULT_HEARTBEAT_S", "integer", "30", "seconds between two heartbeats of a run."),
             ("VNX_MERGE_RESULT_HEARTBEAT_TTL_S", "integer", "120", "heartbeat age after which a run is interrupted; at least 3 intervals."))},
+    "VNX_MERGE_RESULT_MODE": _e(
+        "VNX_MERGE_RESULT_MODE", "enum", "off", "gate",
+        "ADR-109: enforce: the merge door refuses a PR without a green test on the merge with the base of now. "
+        "off: it does not look. An unknown value reads as enforce.", scope="project", approval=True,
+        allowed_values=("off", "enforce"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # A wired flag, not PR-2 metadata. Kept as the LAST governance-enforcement-stack entry: the
     # ledger generator takes the last-inserted key, canonical_flags() the marked one, so both agree.
     "VNX_CI_GATE_REQUIRED": _e(

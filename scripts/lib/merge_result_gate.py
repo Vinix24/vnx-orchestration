@@ -101,6 +101,13 @@ def _merged_tree(root: Path, base: str, head: str) -> str:
     return tree
 
 
+def read_merged_tree(root: Path, base: str, head: str) -> str:
+    """``_merged_tree`` for the door: fetches the pair when a commit is missing and moves no ref."""
+    if any(_git(root, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0 for sha in (base, head)):
+        _git_ok(root, "fetch", "--no-tags", "--no-write-fetch-head", "origin", base, head)
+    return _merged_tree(root, base, head)
+
+
 def _kill_group(proc: subprocess.Popen) -> None:
     """Kill the group and wait, at most two seconds, until none of it is left."""
     for _ in range(100):
