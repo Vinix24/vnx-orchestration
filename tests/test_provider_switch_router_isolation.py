@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from checkout_guard import child_pytest_env
+
 REPO = Path(__file__).resolve().parent.parent
 LIB = REPO / "scripts" / "lib"
 if str(LIB) not in sys.path:
@@ -60,8 +62,8 @@ def test_an_operator_file_that_switches_every_family_off_does_not_change_the_rou
         operator_home):
     """No router test takes the switched-off path (the router logs it as ``OllamaAdapter not
     called``; no router test switches a family off itself), and the file passes."""
-    env = {k: v for k, v in os.environ.items()
-           if k != provider_switch.SWITCH_FILE_ENV and not k.startswith("PYTEST_")
+    env = {k: v for k, v in child_pytest_env(os.environ).items()
+           if k != provider_switch.SWITCH_FILE_ENV
            and not k.startswith(provider_switch.OVERRIDE_ENV_PREFIX)}
     env["HOME"] = str(operator_home)
     # The user site follows HOME; keep it where this interpreter found its packages.

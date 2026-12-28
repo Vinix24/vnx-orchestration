@@ -61,6 +61,12 @@ class TestBuildLaneKey:
 # ---------------------------------------------------------------------------
 
 class TestDispatchDisablesCacheControlForDeepSeek:
+    @pytest.fixture(autouse=True)
+    def _no_worktree_in_the_checkout(self, tmp_path):
+        """The lane makes its worktree under ``<checkout>/.vnx-data/worktrees``; run it in tmp_path."""
+        with patch("provider_dispatch._prepare_provider_workdir", return_value=(None, tmp_path)):
+            yield
+
     def test_deepseek_contract_says_no_cache_control(self):
         """The contract for the deepseek lane explicitly marks cache_control=False."""
         contract = get_contract("litellm:deepseek:deepseek-v4-pro")

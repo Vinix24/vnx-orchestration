@@ -16,6 +16,7 @@ for _p in (str(REPO_ROOT), str(REPO_ROOT / "scripts" / "lib")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from checkout_guard import child_pytest_env  # noqa: E402
 import prevention_rule_store as store  # noqa: E402
 from vnx_cli import _engine  # noqa: E402
 from vnx_cli.main import main as vnx_main  # noqa: E402
@@ -232,7 +233,7 @@ def test_env_survives_a_foreign_writer_of_its_state_dir(tmp_path, mode):
     """A writer holding the previous parameter's path (also as it lands under a reused tmp_path name),
     or resolving the env, does not break the fixture."""
     (tmp_path / "foreign_writer.py").write_text(_FOREIGN_WRITER)
-    child_env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "VNX_"))}
+    child_env = {k: v for k, v in child_pytest_env(os.environ).items() if not k.startswith("VNX_")}
     child_env.update(PYTHONPATH=str(tmp_path), FOREIGN_WRITER_MODE=mode,
                      FOREIGN_WRITER_REPORT=str(tmp_path / "injected"))
     target = f"{Path(__file__)}::test_approve_without_both_criteria_is_exit_2_and_writes_nothing"
