@@ -627,3 +627,64 @@ def test_dead_absolute_pin_after_boundary_is_still_reported_missing(tmp_path):
     assert {Path(f.raw_path).name for f in findings} == {
         "gone-quoted.sh", "gone-assigned.sh", "gone-spaced.sh",
     }
+
+
+# ---------------------------------------------------------------------------
+# 11. ``git -C <project>`` and unknown command substitutions
+# ---------------------------------------------------------------------------
+
+_PROJECT_FOLDERS = [
+    ".", '"."', "$CLAUDE_PROJECT_DIR", '"$CLAUDE_PROJECT_DIR"', "${CLAUDE_PROJECT_DIR}",
+    '"${CLAUDE_PROJECT_DIR}"', "${CLAUDE_PROJECT_DIR:-.}", '"${CLAUDE_PROJECT_DIR:-.}"',
+    '\\"${CLAUDE_PROJECT_DIR:-.}\\"',
+]
+
+
+def _git_c_command(folder: str) -> str:
+    return (
+        f"bash -c 'f=\"$(git -C {folder} rev-parse --show-toplevel 2>/dev/null || echo .)"
+        "/scripts/x.sh\"; exec bash \"$f\"'"
+    )
+
+
+@pytest.mark.parametrize("present", [True, False])
+@pytest.mark.parametrize("folder", _PROJECT_FOLDERS)
+def test_git_c_project_folder_is_the_project_root(tmp_path, folder, present):
+    if present:
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "x.sh").write_text("x")
+    _write_settings(tmp_path, _stop_hook(_git_c_command(folder)))
+
+    findings = check_project_hook_pins(tmp_path)
+
+    assert [f.status for f in findings] == [STATUS_OK if present else STATUS_MISSING]
+    assert findings[0].resolved_path == str(tmp_path / "scripts" / "x.sh")
+
+
+@pytest.mark.parametrize("command", [
+    _git_c_command("/somewhere/else"),
+    _git_c_command('"$CLAUDE_PROJECT_DIR/sub"'),
+    "bash $(anything)/scripts/x.sh",
+    'bash "$(dirname "$(readlink f)")"/scripts/x.sh',
+    "bash `pwd`/scripts/x.sh",
+    "bash ${OTHER:-$(git rev-parse --show-toplevel)}/scripts/x.sh",
+])
+def test_unknown_substitution_is_unresolved(tmp_path, command):
+    _write_settings(tmp_path, _stop_hook(command))
+
+    findings = check_project_hook_pins(tmp_path)
+
+    assert [f.status for f in findings] == [STATUS_UNRESOLVED]
+
+
+def test_dead_pin_inside_a_substitution_is_still_reported(tmp_path):
+    _write_settings(tmp_path, _stop_hook(f'echo "$(bash {tmp_path}/gone.sh)"'))
+
+    assert [f.status for f in check_project_hook_pins(tmp_path)] == [STATUS_MISSING]
+
+
+def test_repo_settings_json_has_no_failed_pin():
+    findings = check_project_hook_pins(REPO)
+
+    assert findings
+    assert [f for f in findings if f.status == STATUS_MISSING] == []
