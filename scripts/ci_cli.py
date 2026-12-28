@@ -39,7 +39,7 @@ def _typed(pattern: str, kind: Callable[[str], Any]) -> Callable[[str], Any]:
 
 def _say(problem: Optional[cs.NotKnown]) -> None:
     if problem:
-        print(f"{problem.code}: {' '.join(mask(problem.said).split())[:400]}", file=sys.stderr)
+        print(f"{problem.code}: {' '.join(mask(problem.said).split())[:200]}", file=sys.stderr)
 
 
 def _judge(snap: cs.CiSnapshot, reading: cs.Reading, pr: int, head: str, deadline: float, since: bool) -> Result:
@@ -65,13 +65,17 @@ def _judge(snap: cs.CiSnapshot, reading: cs.Reading, pr: int, head: str, deadlin
     return Result(7, unknown) if word is None else Result(0 if word == "success" else 3, word, row["run"])
 
 
-def wait(snap: cs.CiSnapshot, pr: int, head: str, timeout_s: float, interval_s: float = 30.0) -> Result:
-    """A 3 or a 6 needs a reading from after the start: the shared one can be from before a push or a re-run."""
+def wait(snap: cs.CiSnapshot, pr: int, head: str, timeout_s: float, interval_s: float = 30.0,
+         on_fresh: Optional[Callable[[cs.Reading], None]] = None) -> Result:
+    """A 3 or a 6 needs a reading from after the start: the shared one can be from before a push or a re-run.
+    ``on_fresh`` gets every reading that was fresh."""
     started, deadline, best = time.time(), time.monotonic() + timeout_s, Result(7, "incomplete")
     while True:
         late = time.monotonic() >= deadline
         reading = snap.read(interval_s, deadline)
         _say(reading.problem)
+        if on_fresh and reading.fresh:
+            on_fresh(reading)
         since = reading.data["read_at"] >= started
         found = _judge(snap, reading, pr, head, deadline, since)
         if found.exit in (3, 6) and not since:  # also not through ``best`` at the deadline

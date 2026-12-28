@@ -20,6 +20,7 @@ NOT_KNOWN = frozenset({"no_run", "incomplete", "rate_limited", "refresh_busy", "
 PAGE, OWN_CALLS, REFRESH_S, BACKOFF_S, BACKOFF_MAX_S, BLOCK_MAX_S = 100, 10, 20.0, 60.0, 900.0, 3600.0
 _SHA, _WORD, _DIGITS = re.compile(r"[0-9a-f]{40}"), re.compile(r"[a-z_]{1,40}"), re.compile(r"[0-9]{1,10}")
 _ORIGIN = re.compile(r"(?:https://(?:[^@/]*@)?|ssh://git@|git@)github\.com[:/]([\w-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII)
+_WORKFLOW_PATH = re.compile(r"\.github/workflows/(\w[\w.-]*\.ya?ml)", re.ASCII)
 _SHAPE = (ValueError, KeyError, TypeError, AttributeError, RecursionError)
 
 
@@ -147,7 +148,9 @@ class CiSnapshot:
             raise NotKnown("failed", "no GitHub login" if origin else "no GitHub origin")
         self.repo, self.workflow = origin.group(1).lower(), workflow
         folder = Path(os.path.realpath(Path.home() / ".vnx-data")) / "_ci_snapshot" / self.login
-        self.path = folder / f"{self.repo.replace('/', '-')}.json"
+        # The default workflow keeps the name its running readers know; every other one gets its own file.
+        other = "" if workflow == WORKFLOW else f"--{workflow}"
+        self.path = folder / f"{self.repo.replace('/', '-')}{other}.json"
         try:
             for made in (folder.parent, folder):
                 made.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -257,6 +260,20 @@ class CiSnapshot:
                     break
         return {**old, "read_at": now, "tried_at": now, "blocked_until": 0, "strikes": 0, "error": OK, "complete": complete,
                 "etags": [tag, runs_tag], "runs": runs, "prs": prs}, problem
+
+    def workflow_file(self, name: str, deadline: float) -> str:
+        """The file of the one workflow called ``name``; zero, two or a list that is not whole is NotKnown."""
+        def files(body: Any) -> List[str]:
+            rows = body["workflows"]
+            if body["total_count"] != len(rows):
+                raise ValueError("more than one page")
+            return [_WORKFLOW_PATH.fullmatch(row["path"]).group(1) for row in rows if row["name"] == name]
+
+        limit = min(deadline, time.monotonic() + REFRESH_S)
+        found = _ask(f"repos/{self.repo}/actions/workflows?per_page={PAGE}", limit, files)[0]
+        if len(found) != 1:
+            raise NotKnown("unreadable", f"{len(found)} workflows are called {name!r}")
+        return found[0]
 
     def pull_state(self, number: int, deadline: float) -> str:
         """``open``, ``closed``, ``merged`` or ``not_found``, for a number that a complete reading does not hold; else NotKnown."""

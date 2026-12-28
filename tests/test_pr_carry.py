@@ -1,0 +1,252 @@
+"""pr-carry (ADR-127) through the real command, against a fake ``gh`` and an invented home.
+
+No top-level import of the new module: on the base code every test fails on its own assertion."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+CLI = REPO / "scripts" / "pr_carry_cli.py"
+HEAD, OTHER_HEAD = "a" * 40, "b" * 40
+PROJECT, DISPATCH = "carry-proj", "dlv-carry-1"
+INVENTED = "gh" + "p_" + "Z9" * 18
+
+FAKE_GH = r'''
+import base64, json, os, sys, time
+from pathlib import Path
+ctl = json.loads(Path(os.environ["FAKE_GH_CTL"]).read_text())
+args = " ".join(sys.argv[1:])
+Path(os.environ["FAKE_GH_CTL"]).with_name("calls").open("a").write(json.dumps(sys.argv[1:]) + "\n")
+def fail(text):
+    sys.stderr.write(text)
+    sys.exit(1)
+def answer(body):
+    print("HTTP/2.0 200 OK\n\n" + json.dumps(body))
+    sys.exit(0)
+if ctl.get("fail_on") and ctl["fail_on"] in args:
+    fail("HTTP 500 " + ctl["error"])
+if "config get user" in args or "api --hostname github.com user" in args:
+    print("tester")
+elif args.startswith("pr view"):
+    print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"]}))
+elif "/contents/" in args:
+    if ctl.get("protection") is None:
+        fail("HTTP 404: Not Found")
+    print(json.dumps({"content": base64.b64encode(ctl["protection"].encode()).decode()}))
+elif "commits/main" in args:
+    print("c" * 40)
+elif "actions/workflows?" in args:
+    end = time.monotonic() + 15
+    while ctl.get("hold") and not Path(ctl["hold"]).exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    ctl = json.loads(Path(os.environ["FAKE_GH_CTL"]).read_text())
+    rows = [{"name": n, "path": ".github/workflows/" + f} for n, f in ctl["workflows"]]
+    answer({"total_count": len(rows), "workflows": rows})
+elif "/runs?" in args:
+    rows = [{"id": 77, "run_attempt": 1, "status": ctl["status"], "conclusion": ctl["conclusion"],
+             "event": "pull_request", "head_sha": ctl["run_head"]}]
+    answer({"workflow_runs": rows if "workflows/" + ctl["workflows"][0][1] + "/" in args else []})
+elif "pulls?state=open" in args:
+    answer([{"number": 5, "head": {"sha": ctl["list_head"]}}] if ctl["list_head"] else [])
+elif "/pulls/5" in args:
+    answer({"state": "closed", "merged": False})
+else:
+    fail("unexpected call: " + args)
+'''
+
+
+class World:
+    def __init__(self, tmp: Path):
+        self.tmp, self.root, self.state = tmp, tmp / "proj", tmp / "data" / "state"
+        self.home, self.ctl_path = tmp / "home", tmp / "ctl.json"
+        for folder in (self.root, self.state, self.home, tmp / "bin"):
+            folder.mkdir(parents=True)
+        (tmp / ".vnx-project-id").write_text(PROJECT + "\n")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "remote", "add", "origin",
+                        "https://github.com/acme/widget.git"], check=True)
+        fake = tmp / "bin" / "gh"
+        fake.write_text(f"#!{sys.executable}\n{FAKE_GH}")
+        fake.chmod(0o755)
+        self.ctl = {"head": HEAD, "branch": f"dispatch/{DISPATCH}", "state": "OPEN", "list_head": HEAD,
+                    "run_head": HEAD, "status": "completed", "conclusion": "success",
+                    "workflows": [["VNX CI", "vnx-ci.yml"]]}
+        self.set()
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("VNX_") and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PROJECT_ROOT")}
+        self.env.update(HOME=str(self.home), PATH=f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                        FAKE_GH_CTL=str(self.ctl_path), PROJECT_ROOT=str(self.root), VNX_PROJECT_ID=PROJECT,
+                        VNX_DATA_DIR=str(tmp / "data"), VNX_DATA_DIR_EXPLICIT="1", VNX_STATE_DIR=str(self.state))
+
+    def set(self, **changes):
+        self.ctl.update(changes)
+        part = self.ctl_path.with_suffix(".part")
+        part.write_text(json.dumps(self.ctl))
+        os.replace(part, self.ctl_path)
+
+    def decide(self, *decisions, project=PROJECT, tail=""):
+        lines = [json.dumps({"decision_type": "outcome_decision", "decision": d, "project_id": project,
+                             "dispatch_id": DISPATCH}) + "\n" for d in decisions]
+        (self.state / "t0_decision_log.jsonl").write_text("".join(lines) + tail)
+
+    def command(self, *args):
+        return [sys.executable, str(CLI), "--project-root", str(self.root), *args]
+
+    def run(self, *args):
+        return subprocess.run(self.command(*args), env=self.env, capture_output=True, text=True, timeout=90)
+
+    def start(self, *extra):
+        return self.run("start", "5", "--dispatch-id", DISPATCH, *extra)
+
+    def wait(self, minutes="1"):
+        return self.run("wait", "5", "--timeout", minutes, "--json")
+
+    def file(self, suffix="json") -> Path:
+        return self.state / "pr_carry" / f"5.{suffix}"
+
+    def events(self):
+        ledger = self.state / "t0_receipts.ndjson"
+        rows = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.is_file() else []
+        return [r for r in rows if r.get("event_type") == "pr_carry_step"]
+
+
+def until(condition, seconds=30.0):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "condition not reached"
+        time.sleep(0.05)
+
+
+@pytest.fixture
+def world(tmp_path):
+    made = World(tmp_path)
+    made.decide("accept")
+    yield made
+    try:  # a chain that a failed test left behind must not outlive it
+        pid = json.loads(made.file().read_text())["pid"]
+        if pid != os.getpid():  # one test writes the pid of the test run itself
+            os.kill(pid, 9)
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def ended(world, *start_args):
+    started = world.start(*start_args)
+    assert started.returncode == 0, started.stdout + started.stderr
+    done = world.wait()
+    assert done.stdout, done.stderr
+    return done.returncode, json.loads(done.stdout.splitlines()[-1])
+
+
+CASES = [
+    ({}, 0, "ready_for_review", "passed"),
+    ({"conclusion": "failure"}, 3, "ci_red", "ci_red"),
+    ({"conclusion": "neutral"}, 7, "ci_unknown", "ci_unknown"),
+    ({"list_head": OTHER_HEAD}, 3, "head_moved", "head_moved"),
+    ({"list_head": None}, 3, "pr_closed", "pr_closed"),
+    ({"workflows": [["VNX CI", "checks.yml"]]}, 0, "ready_for_review", "passed"),
+    ({"workflows": [["VNX CI", "a.yml"], ["VNX CI", "b.yml"]]}, 7, "ci_unknown", "ci_unknown"),
+    ({"workflows": [["Build", "vnx-ci.yml"]]}, 7, "ci_unknown", "ci_unknown"),
+]
+
+
+@pytest.mark.parametrize("changes,code,word,event", CASES)
+def test_each_outcome_of_the_ci_step(world, changes, code, word, event):
+    world.set(**changes)
+    exit_code, end = ended(world)
+    assert (exit_code, end["result"], end["head"]) == (code, word, HEAD)
+    assert [(e["step"], e["code"], e["project_id"], e["pr_number"], e["commit_sha"]) for e in world.events()] == [
+        ("ci", event, PROJECT, 5, HEAD)]
+    if word == "ci_red":
+        assert end["run_id"] == 77
+
+
+def test_a_run_still_going_at_the_limit_is_timed_out(world):
+    world.set(status="in_progress", conclusion=None)
+    exit_code, end = ended(world, "--ci-limit-minutes", "0.1")
+    assert (exit_code, end["result"], end["step"]) == (3, "timed_out", 1)
+
+
+@pytest.mark.parametrize("setting,code,word", [("0", 3, "no_ci"), ("maybe", 7, "ci_unknown")])
+def test_the_ci_requirement_switched_off_or_unreadable_never_goes_on(world, setting, code, word):
+    (world.tmp / "vnxhome").mkdir()  # no fabric dial that keeps CI required whatever the project says
+    world.env.update(VNX_CI_GATE_REQUIRED=setting, VNX_HOME=str(world.tmp / "vnxhome"))
+    exit_code, end = ended(world)
+    assert (exit_code, end["result"]) == (code, word)
+
+
+def test_an_event_that_cannot_be_written_stops_the_chain(world):
+    (world.state / "t0_receipts.ndjson").mkdir()
+    exit_code, end = ended(world)
+    assert (exit_code, end["result"]) == (3, "ledger_unwritable")
+    assert json.loads(world.file().read_text())["done"] == 0
+
+
+@pytest.mark.parametrize("arrange", [
+    lambda w: (w.state / "t0_decision_log.jsonl").write_text(""),
+    lambda w: w.decide("reject"),
+    lambda w: w.decide("accept", "reject"),
+    lambda w: w.decide("accept", project="other-proj"),
+    lambda w: w.decide("accept", tail="{half\n"),
+    lambda w: (w.state / "t0_decision_log.jsonl").unlink(),
+], ids=["none", "reject", "replaced", "other-project", "broken-line", "no-log"])
+def test_without_an_accept_nothing_starts(world, arrange):
+    arrange(world)
+    refused = world.start()
+    assert (refused.returncode, refused.stdout.strip()) == (3, "no_accept pr=5")
+    assert not world.file().exists() and world.events() == []
+
+
+@pytest.mark.parametrize("changes,word", [({"branch": "dispatch/dlv-carry-10"}, "other_dispatch"),
+                                          ({"state": "MERGED"}, "pr_closed"), ({"head": "abc"}, "pr_unreadable")])
+def test_a_pr_that_is_not_the_one_of_the_dispatch_is_refused(world, changes, word):
+    world.set(**changes)
+    refused = world.start()
+    assert (refused.returncode, refused.stdout.strip()) == (3, f"{word} pr=5")
+    assert not world.file().exists()
+
+
+@pytest.mark.parametrize("content", ['{"schema": "pr_carry/1", "pr"', '{"schema": "pr_carry/1", "pr": 5}'],
+                         ids=["half-line", "other-shape"])
+def test_an_unreadable_state_file_is_a_stop_and_is_not_overwritten(world, content):
+    world.file().parent.mkdir()
+    world.file().write_text(content)
+    refused, waited, listed = world.start(), world.wait(), world.run("status", "5")
+    assert (refused.returncode, waited.returncode, listed.returncode) == (3, 3, 7)
+    assert refused.stdout.startswith("state_unreadable") and "state_unreadable pr=5" in listed.stdout
+    assert world.file().read_text() == content
+
+
+@pytest.mark.parametrize("fail_on", ["pr view", "actions/workflows?"])
+def test_an_invented_key_in_an_error_of_gh_reaches_nothing(world, fail_on):
+    world.set(fail_on=fail_on, error=INVENTED)
+    started = world.start()
+    said = started.stdout + started.stderr
+    if started.returncode == 0:
+        done = world.wait()
+        said += done.stdout + done.stderr
+    kept = [p.read_text() for p in world.state.rglob("*") if p.is_file()]
+    assert started.returncode == (3 if fail_on == "pr view" else 0), said
+    assert INVENTED not in said + "".join(kept)
+    assert "<secret>" in said + "".join(kept)
+
+
+def test_each_workflow_has_its_own_snapshot_file_and_the_default_keeps_its_name(world, monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lib"))
+    import ci_snapshot as cs
+
+    for name, value in world.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert cs.CiSnapshot(world.root).path.name == "acme-widget.json"
+    assert cs.CiSnapshot(world.root, workflow="other.yml").path.name == "acme-widget--other.yml.json"
