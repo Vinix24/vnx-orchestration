@@ -790,12 +790,18 @@ def _book_unavailable_calibration(
     pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any], requests_dir: Path, results_dir: Path,
 ) -> Dict[str, Any]:
     """ADR-102: a re-ask that did not run or was refused books unavailable with its record, never completed."""
+    extra: Dict[str, Any] = {"calibration": calibration.record}
+    if not gate_calibration.book_unavailable_line(
+        results_dir.parent, gate=gate, pr=pr_number if pr_number is not None else pr_id,
+        request_payload=request_payload, record=calibration.record,
+    ):
+        extra["calibration_line"] = "failed"
     return gate_recorder.record_failure(
         gate=gate, pr_number=pr_number, pr_id=pr_id,
         result={"reason": calibration.reason.partition(":")[0], "reason_detail": calibration.reason,
                 "duration_seconds": duration_seconds, "partial_output_lines": 0, "runner_pid": os.getpid()},
         request_payload=request_payload, requests_dir=requests_dir, results_dir=results_dir,
-        extra={"calibration": calibration.record},
+        extra=extra,
     )
 
 

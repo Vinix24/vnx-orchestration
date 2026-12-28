@@ -46,9 +46,11 @@ A missing receipt file or no matching merge leaves proposals pending without err
 
 `daily` runs `calibration-report` after `verdict`. It writes the table of `scripts/review_calibration_report.py` to `<state dir>/review_calibration/<YYYY>-W<ww>.md` and `.json`: the last full ISO week with status `final` and the running week with status `running` (rewritten each run). A week whose `.json` says `final` is never rewritten, also when a run with an earlier `--now` treats it as the running week; it is printed as `null`. It prints `{"calibration_report": {"final": <path or null>, "running": <path or null>}}`. When no report is written:
 
-- Exit 0: `review_gates/rounds.ndjson` is absent (a project without review rounds). It prints `{"calibration_report": "ledger_absent", "ledger": <path>}` and `daily` does not fail on it.
+- Exit 0: `review_gates/rounds.ndjson` and `review_gates/calibration_unavailable.ndjson` are absent (a project without review rounds). It prints `{"calibration_report": "ledger_absent", "ledger": <path>}` and `daily` does not fail on it.
 - Exit 1: the ledger exists but is not a regular file or cannot be read. It prints `{"calibration_report": "ledger_unreadable", "reason": ...}`.
 - Exit 1: the `.json` of either week exists but does not parse or has no known status (or is a dangling symlink). Neither week is written and the message names the path.
+
+The report also counts the re-asks in `calibration_unavailable.ndjson` (ADR-102); when that file cannot be read, nothing is written and it exits 1.
 
 A malformed line in a readable ledger does not stop the report: it is written, and names the line under `UNREADABLE lines (not counted)`.
 
