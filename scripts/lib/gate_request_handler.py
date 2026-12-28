@@ -977,7 +977,7 @@ class GateRequestHandlerMixin:
         reason = result.get("reason", "")
         if reason == "parse_error":
             return "unreadable_verdict"
-        if reason == "no_verdict":
+        if reason in ("no_verdict", "github_rate_limited"):  # GitHub's limit is no reviewer's: no takeover
             return "no_response"
         if reason == QUOTA_REFUSAL_REASON:
             # The record SAYS it is a quota refusal, because gate_recorder

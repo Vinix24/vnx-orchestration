@@ -376,6 +376,8 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     "review_scratch_location_unresolved",
     "read_deny_unavailable",  # read deny for restricted roots not built or not proven; never started
     "connectors_not_closed",  # an MCP server of the codex seat is on, or could not be ruled out; never started
+    # GitHub's rate limit refused the diff: no reviewer started; run again after the reset.
+    "github_rate_limited",
     # ADR-102: the severity re-ask was not run or its answer refused: absence, not a verdict.
     "calibration_not_run", "calibration_refused",
     # The gate ran to completion and investigated nothing (OI-1485). Absence

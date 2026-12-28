@@ -36,6 +36,7 @@ from unified_report_schema import SchemaViolation, extract_frontmatter, parse_fr
 import gate_recorder as _rec
 import gate_calibration
 import gate_status
+import gh_failure
 import main_checkout_lock
 from failure_classification import find_codex_model_refusal
 from providers import provider_registry
@@ -226,14 +227,23 @@ def _diff_step(step: str, run: Callable[[], "subprocess.CompletedProcess[str]"])
     return result.stdout
 
 
+def _refuse_rate_limit(result: "subprocess.CompletedProcess[str]") -> "subprocess.CompletedProcess[str]":
+    """``result`` as it is, unless GitHub's rate limit refused the ``gh`` call: then ``GhRefused``."""
+    if result.returncode != 0:
+        failure = gh_failure.read_failure(result.returncode, result.stdout, result.stderr)
+        if failure.code == gh_failure.RATE_LIMITED:
+            raise gh_failure.GhRefused(failure)
+    return result
+
+
 def _pr_base_and_head(pr_number: int) -> Tuple[str, str]:
     """Base branch name and head sha of the PR, refused unless safe to hand to git.
 
     A base name with ``:`` would be a refspec that moves a local branch.
     """
     step = "gh pr view"
-    raw = _diff_step(step, lambda: subprocess.run(
-        ["gh", "pr", "view", str(pr_number), "--json", "baseRefName,headRefOid"], **_DIFF_STEP_RUN))
+    raw = _diff_step(step, lambda: _refuse_rate_limit(subprocess.run(
+        ["gh", "pr", "view", str(pr_number), "--json", "baseRefName,headRefOid"], **_DIFF_STEP_RUN)))
     try:
         data = json.loads(raw)
         base, head = data["baseRefName"], data["headRefOid"]
@@ -1241,9 +1251,9 @@ class GateRunner:
                     reason_detail=f"{binary} binary not found in PATH",
                 )
 
-        prompt = self._resolve_prompt(gate, request_payload)
-        if prompt and "prompt" not in request_payload:
-            request_payload["prompt"] = prompt
+        prompt, refused = self._prompt_or_rate_limit(gate, request_payload, pr_number=pr_number, pr_id=pr_id)
+        if refused is not None:
+            return refused
 
         self._mark_executing(gate, request_payload, pr_number=pr_number, pr_id=pr_id)
 
@@ -1383,6 +1393,24 @@ class GateRunner:
         elif not prompt and self._is_harness_lane_gate(gate):
             prompt = self._build_harness_lane_prompt(gate, request_payload)
         return prompt
+
+    def _prompt_or_rate_limit(
+        self, gate: str, request_payload: Dict[str, Any], *, pr_number: Optional[int], pr_id: str,
+    ) -> Tuple[str, Optional[Dict[str, Any]]]:
+        """``(prompt, None)``, or ``("", record)`` when GitHub's rate limit refused the diff."""
+        started = time.monotonic()
+        try:
+            prompt = self._resolve_prompt(gate, request_payload)
+        except gh_failure.GhRefused as exc:
+            # No wait, unlike the publication: a review has its own time limit and holds a review slot.
+            # ``unavailable``, not ``not_executable``: that one ends the seat and hands it on.
+            return "", self._record_lane_failure(
+                gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+                reason="github_rate_limited", reason_detail=str(exc), started=started, output_lines=0,
+            )
+        if prompt and "prompt" not in request_payload:
+            request_payload["prompt"] = prompt
+        return prompt, None
 
     def _mark_executing(
         self, gate: str, request_payload: Dict[str, Any], *,
@@ -1838,7 +1866,7 @@ class GateRunner:
             ["gh", "pr", "diff", str(pr_number)],
             capture_output=True, text=True, timeout=60,
         )
-        if result.returncode != 0:
+        if _refuse_rate_limit(result).returncode != 0:
             if "too_large" in result.stderr or "HTTP 406" in result.stderr:
                 return _local_pr_diff(pr_number)
             raise RuntimeError(
