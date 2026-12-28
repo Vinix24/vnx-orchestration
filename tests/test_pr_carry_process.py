@@ -75,7 +75,7 @@ def test_wait_ends_on_its_own_limit_while_the_chain_runs(world):
 def test_the_chain_waits_and_reports_it_never_merges_and_writes_nothing_to_github(world):
     assert world.start().returncode == 0 and json.loads(world.wait().stdout)["result"] == "ready_for_review"
     calls = [json.loads(line) for line in (world.tmp / "calls").read_text().splitlines()]
-    assert calls and all(c[:2] in (["pr", "view"], ["pr", "list"]) or c[0] == "api" for c in calls), calls
+    assert calls and all(c[:2] in (["pr", "view"], ["pr", "list"], ["config", "get"]) or c[0] == "api" for c in calls), calls
     assert not [a for c in calls for a in c if "merge" in a or a.startswith(("-X", "--method", "-f", "-F", "--input"))]
 
 
