@@ -49,8 +49,23 @@ def _program_name(masked: str) -> str:
     return UNKNOWN_PROGRAM
 
 
+def _is_secret_option(word: str) -> bool:
+    """An option such as ``--password``; of a glued form only the name part counts."""
+    return word.startswith("-") and bool(_SECRET_OPTION.search(word.partition("=")[0]))
+
+
+def _holds_secret_option(raw: str, word: str) -> bool:
+    """One shell word with white space inside (quotes, ``$(...)``) that names a secret option."""
+    return any(map(str.isspace, raw)) and any(map(_is_secret_option, re.split(r"[\s;&|()<>`$]+", word)))
+
+
 def _hide_option_values(masked: str) -> str:
-    """The word after an option such as ``--password`` becomes ``<secret>``."""
+    """Hide what may be the value of a secret option as ``<secret>``.
+
+    The word after such an option is always hidden, also one that starts with a dash; when it
+    names a secret option itself, the word after it goes too. A word of only shell signs or a
+    new line ends the search. A word that holds a command with a secret option is hidden whole.
+    """
     text = masked.replace("\\\n", "")  # a shell joins continued lines
     out, pos, i, hide = [], 0, 0, False
     while i < len(text):
@@ -60,11 +75,10 @@ def _hide_option_values(masked: str) -> str:
             i += 1
             continue
         word = re.sub(r"[\"'\\]", "", text[i:end])
-        if hide and not word.startswith("-") and word.strip(";&|()<>"):
+        if (hide and word.strip(";&|()<>")) or _holds_secret_option(text[i:end], word):
             out += [text[pos:i], secret_patterns.SECRET]
-            pos, hide = end, False
-        else:
-            hide = word.startswith("-") and "=" not in word and bool(_SECRET_OPTION.search(word))
+            pos = end
+        hide = "=" not in word and _is_secret_option(word)
         i = end
     return "".join(out) + text[pos:]
 

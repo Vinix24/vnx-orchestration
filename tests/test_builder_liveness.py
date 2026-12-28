@@ -248,6 +248,16 @@ def test_imports_start_no_process_and_open_no_file():
     "gh --Auth-TOKEN 'hunter2 value' x",
     "cli --api_key \\\n  hunter2value",
     "cli --client-secret-file \"hunter2value\"",
+    "cli --password \"-hunter2value\"",
+    "cli --password '-hunter2value'",
+    "cli --password -hunter2value",
+    "cli --token --password hunter2value",
+    "bash -c \"x --token hunter2value\"",
+    "bash -c 'x --token hunter2value'",
+    "bash -c \"x '--passwd=hunter2value'\"",
+    "echo $(x --token hunter2value)",
+    "echo \"$(x --token hunter2value)\"",
+    "echo `x --token hunter2value`",
 ])
 def test_the_value_behind_an_option_is_hidden(command):
     shown = bl.shown_command(command)[1]
@@ -255,6 +265,20 @@ def test_the_value_behind_an_option_is_hidden(command):
 
 
 def test_an_option_after_a_secret_option_and_an_unreadable_command():
-    assert bl.shown_command("cli --password --verbose out")[1] == "cli --password --verbose out"
+    assert bl.shown_command("cli --password --verbose out")[1] == "cli --password <secret> out"
     assert bl.shown_command("cli --password\nls")[1] == "cli --password\nls"
     assert bl.shown_command("cli --password 'hunter2") == (bl.WITHHELD, bl.WITHHELD)
+
+
+@pytest.mark.parametrize("command", [
+    'git commit -m "add the option"',
+    "pytest -k token tests/x.py",
+    'bash -c "pytest -k token tests/x.py"',
+])
+def test_a_command_without_a_secret_option_stays_readable(command):
+    assert bl.shown_command(command)[1] == command
+
+
+def test_the_quoted_command_is_hidden_as_one_word():
+    assert bl.shown_command('bash -c "x --token abc" next') == ("bash", "bash -c <secret> next")
+    assert bl.shown_command("cli --password && ls")[1] == "cli --password && ls"

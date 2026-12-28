@@ -84,6 +84,16 @@ def test_the_text_in_the_file_is_short_masked_and_one_line(tmp_path, command):
     assert len(text) <= 200 and "\n" not in text
 
 
+@pytest.mark.parametrize("command", [
+    'cli --password "-invented-value"',
+    'bash -c "x --token invented-value"',
+])
+def test_neither_the_file_nor_the_printed_line_holds_an_option_value(tmp_path, command):
+    assert b"invented-value" not in warn(tmp_path, waits_on=command).read_bytes()
+    lines = bw.warning_lines("fix-a", read(tmp_path))
+    assert "<secret>" in lines[0] and "invented-value" not in lines[0]
+
+
 @pytest.mark.parametrize("content, reason", [
     ('{"schema": "builder_wa', "not_json"), ("rubbish", "not_json"), ("[]", "bad_content"),
     ('{"schema": "builder_warning/1", "project_id": "bravo"}', "foreign_content"),
