@@ -62,7 +62,7 @@ def test_a_draft_is_deferred_for_every_gate_and_nothing_is_written(tmp_path, mon
     dry = runner.run(state, write=False)["outcomes"]
     real = runner.run(state)["outcomes"]
     assert manager.calls == [] and [path.read_bytes() for path in paths] == before
-    assert not list((state / "review_gates").rglob("*.json"))
+    assert not [p for sub in ("requests", "results") for p in (state / "review_gates" / sub).rglob("*") if p.is_file()]
     assert [o["action"] for o in dry] == ["would_defer"] * 2
     assert [o["detail"] for o in dry] == [o["detail"] for o in real]
     for part in (f"PR #{PR}", HEAD[:8], "draft", f"gh pr ready {PR}", KEY):
