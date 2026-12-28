@@ -1,6 +1,5 @@
 """ADR-100, part 4: VNX_CODEX_BUILDER lets codex build; off by default, and every doubt is off."""
 import sqlite3
-import sys
 from dataclasses import replace
 
 import pytest
@@ -84,8 +83,7 @@ def test_the_row_of_another_project_opens_nothing(tmp_path, monkeypatch):
 def test_the_environment_opens_nothing(tmp_path, monkeypatch, name):
     monkeypatch.setenv(name, "1")  # no approval stands behind it: any process can set it
     _assert_refused(*_door(tmp_path, monkeypatch))
-    result = compile_plan(_make_vspec(provider=Provider.CODEX, tmp_path=tmp_path), _healthy_snapshot())
-    _assert_refused(False, result)
+    _assert_refused(False, compile_plan(_make_vspec(provider=Provider.CODEX, tmp_path=tmp_path), _healthy_snapshot()))
 
 
 @pytest.mark.parametrize("provider", REFUSED)
@@ -106,8 +104,7 @@ def test_a_claude_dispatch_never_reads_the_key(tmp_path, monkeypatch):
     on, plan = _door(tmp_path, monkeypatch, provider="claude")
     assert on is False and plan.lane == "claude_headless"
     monkeypatch.setattr(config_store_db, "make_db_resolver", _boom)
-    assert sys.modules["dispatch_cli"]._codex_builder_enabled(
-        _make_vspec(tmp_path=tmp_path).spec, tmp_path) is False
+    assert r29.dispatch_cli._codex_builder_enabled(_make_vspec(tmp_path=tmp_path).spec, tmp_path) is False
 
 
 def test_the_key_is_off_and_needs_an_approval():

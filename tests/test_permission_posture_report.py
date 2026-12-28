@@ -586,7 +586,7 @@ def test_proof_is_shown_apart_and_changes_no_verdict(proof, monkeypatch):
                              {"dimension": "network", "outcome": "failed", "effect_absent": False})
     assert (code, data["conditions"], data["verdict"]) == (before[0], before[1]["conditions"], before[1]["verdict"]) and code == 0
     assert data["lanes"][0]["proof"] == {**dict.fromkeys(phm.DIMENSIONS, "not_measured"), CELL[1]: "qualified", "mcp": "stale", "network": "failed"}
-    assert "proof qualified: 1 of 48 cells" in text and "proof failed: claude_headless/network\n" in text
+    assert "proof qualified: 1 of 56 cells" in text and "proof failed: claude_headless/network\n" in text
     assert "proof stale: claude_headless/mcp\n" in text and "proof unreadable: none\n" in text and secret not in text + json.dumps(data)
     monkeypatch.setenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS", "0")
     assert report({})[1]["lanes"][0]["proof"][CELL[1]] == "stale"

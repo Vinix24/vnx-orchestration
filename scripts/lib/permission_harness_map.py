@@ -66,7 +66,7 @@ _CODEX = {  # a review
     "network": (DEGRADED, "the sandbox mode decides network, not the policy"),
     "hooks": (UNSUPPORTED, "no hook mechanism"),
 }
-# Fixed by codex_builder_argv.py and not taken from the policy, so mostly degraded; the check runs before each start.
+# Fixed by the profile of the builder (ADR-100) and not taken from the policy, so mostly degraded; the check runs before each start.
 _CODEX_BUILDER = {
     "filesystem_read": (DEGRADED, "the sandbox profile lists what may be read; the check proves a file beside the checkout shut"),
     "filesystem_write": (DEGRADED, "the sandbox profile opens the checkout and one scratch folder; the check proves .git and beside it shut"),

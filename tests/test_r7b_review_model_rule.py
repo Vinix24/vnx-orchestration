@@ -248,7 +248,8 @@ class TestServedBy:
 
 
 class TestModelMatchHop:
-    def test_codex_same_model_is_allowed_by_default(self, tmp_path):
+    def test_codex_same_model_is_allowed_by_hand_only(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(KEY, "codex_gate")
         builder = _builder(tmp_path, "codex", "gpt-6-astra")
         assert review_vendor.vendor_match_hop("codex_gate", builder) is None
 
