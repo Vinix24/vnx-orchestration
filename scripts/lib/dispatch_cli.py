@@ -44,6 +44,7 @@ from dispatch_spec import (  # noqa: E402
     write_paths,
 )
 from dispatch_plan import (  # noqa: E402
+    CODEX_BUILDER_SWITCH,
     HEADLESS_LANE_TERMINAL,
     ConstraintVerdict,
     ExecutionPlan,
@@ -3427,8 +3428,30 @@ def build_runtime_snapshot(
         worker_claude_override_reason=worker_claude_override_reason,
         # RS-2: the same root the role registry above came from, so a declared
         # skill is resolved against the checkout the dispatch will run in.
-        claude_api_metered=claude_api_metered, repo_root=_resolve_repo_root(),
+        claude_api_metered=claude_api_metered, repo_root=_resolve_repo_root(), codex_builder_enabled=_codex_builder_enabled(spec, data_dir),
     )
+
+
+def _codex_builder_enabled(spec: DispatchSpec, data_dir: Path) -> bool:
+    """Whether codex may build in the project of ``spec``. Only a codex spec reads the key, and only a stored
+    ``1`` is on: the environment needs no approval, so it is not a layer here. A doubt is off, with a line that
+    names the key and never the value."""
+    if spec.provider != Provider.CODEX:
+        return False
+    import config_registry
+    import config_store_db
+
+    try:
+        value, source = config_registry.resolve_with_source(
+            CODEX_BUILDER_SWITCH, spec.project_id,
+            config_store_db.make_db_resolver(lambda _pid: data_dir / "state", raise_on_error=True),
+            strict_resolver=True, layers=("project_config", "global_config", "default"))
+    except Exception as exc:  # reported below as unreadable, and off
+        value, source = None, type(exc).__name__
+    if value not in ("0", "1"):
+        print(f"[dispatch_cli] [WARN] {CODEX_BUILDER_SWITCH} cannot be read or is no switch ({source}); it counts as off",
+              file=sys.stderr)
+    return value == "1"
 
 
 def _override_gate_and_effective_model(

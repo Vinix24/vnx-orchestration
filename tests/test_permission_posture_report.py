@@ -160,7 +160,7 @@ def test_project_source_error_is_unreadable(tmp_path, monkeypatch, capsys, sourc
         assert "VNX_PROJECT_ID" in output
 
 
-def test_report_lists_all_six_lanes(tmp_path, monkeypatch):
+def test_report_lists_every_lane(tmp_path, monkeypatch):
     # The fallback role makes worker_permissions warn, so an empty stderr is a proof.
     state, root = build(tmp_path, monkeypatch, table=dict(phm._TABLE), fallback=True)
     proc = subprocess.run([sys.executable, str(SCRIPT), "--json", "--state-dir", str(state),
@@ -170,7 +170,7 @@ def test_report_lists_all_six_lanes(tmp_path, monkeypatch):
     assert proc.stderr == ""  # as a program it prints no worker_permissions warning
     report = json.loads(proc.stdout)
     assert proc.returncode == 1  # this store has no operator decision, so the flip is blocked
-    assert [r["lane"] for r in report["lanes"]] == list(phm.LANES) and len(report["lanes"]) == 6
+    assert [r["lane"] for r in report["lanes"]] == list(phm.LANES) and len(report["lanes"]) == 7
     assert set(report["lanes"][0]["capabilities"]) == set(phm.DIMENSIONS)
     assert report["verdict"] == "blocked" and report["flip_ready"] is False
 

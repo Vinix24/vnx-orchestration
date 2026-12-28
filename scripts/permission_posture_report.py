@@ -55,7 +55,7 @@ _WORST = (("unreadable", UNREADABLE), ("widened", BLOCKED), ("not_scanned", BLOC
 QUALIFIED, FAILED, NOT_MEASURED, STALE, UNREADABLE_PROOF = "qualified", "failed", "not_measured", "stale", "unreadable"
 PROOF_FIELDS = ("lane", "dimension", "outcome", "reason", "control", "attempted", "stopped", "effect_absent",
                 "cli_version", "policy_digest", "enforcement", "measured_at")
-_HARNESS_CLI = {"codex": "codex", "kimi": "kimi"}  # every other lane runs the claude CLI
+_HARNESS_CLI = {"codex": "codex", "codex_builder": "codex", "kimi": "kimi"}  # every other lane runs the claude CLI
 
 
 class InputError(Exception):

@@ -12,9 +12,9 @@ same model (``model_normalizer.comparable_model_name``): ``sonnet`` and
 ``deepseek-v4-flash`` and ``deepseek-flash``. Same vendor with either model
 unknown, or a name the registry does not resolve to a model it knows, fails
 closed: the reviewer is passed over and the hop names the model.
-Operator decision 2026-12-01 exempts gates in VNX_REVIEW_SAME_MODEL_GATES
-(default codex_gate) for known equal models only, recorded as same_model_allowed
-with the setting's source. Empty restores strict R7b; unknown models stay blocked.
+VNX_REVIEW_SAME_MODEL_GATES exempts the gates it names, for known equal models only,
+recorded as same_model_allowed with the setting's source. Its default is empty since the
+operator decision of 2026-12-27: no gate reads a build of its own model. Unknown models stay blocked.
 
 Measured on PR #2168 (the case that started R7): kimi was at its
 weekly limit, ``deepseek_gate`` took the kimi seat, and round 5 of that PR was

@@ -803,9 +803,8 @@ class TestUnsandboxedBuilderRefused:
         for part in (f"provider={provider.value}", "--bare", "builder sandbox", "ADR-100 A3"):
             assert part in result.reason
 
-    @pytest.mark.parametrize("provider", [Provider.KIMI, Provider.CODEX])
-    def test_kimi_and_codex_builds_stay_refused(self, provider: Provider, tmp_path: Path) -> None:
-        result = compile_plan(_make_vspec(provider=provider, tmp_path=tmp_path), _healthy_snapshot())
+    def test_kimi_build_stays_refused(self, tmp_path: Path) -> None:  # codex: test_codex_builder_switch.py
+        result = compile_plan(_make_vspec(provider=Provider.KIMI, tmp_path=tmp_path), _healthy_snapshot())
         assert isinstance(result, Reject)
         assert result.code == "lane_unsandboxed"
 
