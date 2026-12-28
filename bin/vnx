@@ -1417,29 +1417,33 @@ cmd_bootstrap_skills() {
   # Codex CLI: reads project skills from .agents/skills/ (project-scoped).
   # We no longer sync to ~/.codex/skills/ (global) to avoid polluting user's
   # global config. Project-local skills are sufficient for VNX dispatches.
-  if command -v codex >/dev/null 2>&1; then
-    local codex_skills_dir="$PROJECT_ROOT/.agents/skills"
+  local declared provider codex_skills_dir
+  declared="$(_declared_harnesses "${1:-}")" || return 1
+  for provider in codex gemini; do
+    codex_skills_dir="$PROJECT_ROOT/.agents/skills"
+    [ "$provider" = codex ] || codex_skills_dir="$PROJECT_ROOT/.gemini/skills"
+    _harness_declared "$declared" "$provider" "$codex_skills_dir" || continue
     mkdir -p "$codex_skills_dir"
     if command -v rsync >/dev/null 2>&1; then
       rsync -a "$shipped_skills_dir/" "$codex_skills_dir/"
     else
       cp -R "$shipped_skills_dir/." "$codex_skills_dir/"
     fi
-    log "[bootstrap-skills] Synced skills to Codex: $codex_skills_dir"
-  fi
+    log "[bootstrap-skills] Synced skills to $provider: $codex_skills_dir"
+  done
+}
 
-  # Gemini CLI: reads skills from <project>/.gemini/skills/ (workspace).
-  # Uses same SKILL.md format, just different discovery directory.
-  if command -v gemini >/dev/null 2>&1; then
-    local gemini_skills_dir="$PROJECT_ROOT/.gemini/skills"
-    mkdir -p "$gemini_skills_dir"
-    if command -v rsync >/dev/null 2>&1; then
-      rsync -a "$shipped_skills_dir/" "$gemini_skills_dir/"
-    else
-      cp -R "$shipped_skills_dir/." "$gemini_skills_dir/"
-    fi
-    log "[bootstrap-skills] Synced skills to Gemini: $gemini_skills_dir"
-  fi
+# The declared harnesses, each with a comma behind it (ADR-125). $1: a state dir other than the current one.
+_declared_harnesses() {
+  "$VNX_PYTHON" "$VNX_HOME/scripts/lib/project_harnesses.py" "$PROJECT_ROOT" "${1:-$VNX_STATE_DIR}" | tr '\n' , ||
+    { err "no codex or gemini skill mirror is written: the declared harnesses cannot be read"; return 1; }
+}
+
+# Is harness $2 one of the names $1? If not, and folder $3 exists, say that $3 stays as it is and why.
+_harness_declared() {
+  [[ ",$1" != *",$2,"* ]] || return 0
+  [ ! -e "$3" ] || log "left $3 as it is: $2 is not declared. To declare it: vnx config set VNX_PROJECT_HARNESSES $1$2 --reason \"<why>\"" >&2
+  return 1
 }
 
 # cmd_skills_sync — idempotent refresh of an EXISTING project's skills from the
@@ -1463,12 +1467,14 @@ cmd_skills_sync() {
   done
 
   _skills_sync_preflight || return 1
+  local declared; declared="$(_declared_harnesses)" || [ -z "$target" ] || return 1  # before the first write
+  [ -z "$target" ] || _harness_declared "$declared" "$target" "$PROJECT_ROOT/.claude/skills" || return 1
   local shipped_skills_dir="$VNX_HOME/skills"
   local project_skills_dir="$PROJECT_ROOT/.claude/skills"
   _skills_sync_excludes "$shipped_skills_dir"
 
   # Itemized dry-run: lines NOT starting with '.' are real changes (transfers/creates).
-  local changes do_mirror=0 refreshed=0
+  local changes refreshed=0
   changes="$(rsync -ai --dry-run "${SKILLS_SYNC_EXCLUDES[@]}" "$shipped_skills_dir/" "$project_skills_dir/" 2>/dev/null \
     | grep -vE '^(\.| *$|sending|sent |total )' || true)"
 
@@ -1481,14 +1487,10 @@ cmd_skills_sync() {
       log "[skills-sync] dry-run (default). Re-run with --apply to update (a backup is made first)."
     else
       _skills_sync_refresh "$shipped_skills_dir" "$project_skills_dir" || return 1
-      do_mirror=1; refreshed=1
+      refreshed=1
     fi
   fi
-  # An explicit --for is the operator's intent: mirror whether or not .claude/skills changed.
-  [ -n "$target" ] && do_mirror=1
-  if [ "$do_mirror" -eq 1 ]; then
-    _skills_sync_mirrors "$apply" "$target" "$shipped_skills_dir" || return 1
-  fi
+  [ -n "$declared" ] && _skills_sync_mirrors "$apply" "$target" "$shipped_skills_dir" "$declared" || return 1
   [ "$refreshed" -eq 1 ] && log "[skills-sync] done. Had local skill edits? Diff against $PROJECT_ROOT/.claude/skills.bak.* and re-apply them."
   return 0
 }
@@ -1531,18 +1533,13 @@ _skills_sync_refresh() {
   log "[skills-sync] refreshed .claude/skills/ from $VNX_HOME (project-only skills preserved)"
 }
 
-# Mirror to the provider skill paths. With an explicit --for only that provider is
-# mirrored, installed CLI or not; without it the CLI probe and an existing dir gate
-# each mirror, exactly as bootstrap-skills does.
+# Mirror to the skill path of each declared harness ($4), new folder or not; with --for only to that one.
 _skills_sync_mirrors() {
   local apply="$1" target="$2" provider dir
   for provider in codex gemini; do
     if [ "$provider" = "codex" ]; then dir=".agents/skills"; else dir=".gemini/skills"; fi
-    if [ -n "$target" ]; then
-      [ "$target" = "$provider" ] || continue
-    else
-      command -v "$provider" >/dev/null 2>&1 && [ -d "$PROJECT_ROOT/$dir" ] || continue
-    fi
+    [ "${target:-$provider}" = "$provider" ] || continue
+    _harness_declared "$4" "$provider" "$PROJECT_ROOT/$dir" || continue
     _skills_sync_mirror_one "$provider" "$PROJECT_ROOT/$dir" "$apply" "$3" || return 1
   done
 }
@@ -1602,8 +1599,8 @@ Usage: vnx skills <command>
 Commands:
   sync [--for codex|gemini] [--apply|--dry-run]
                              Refresh .claude/skills/ from the installed VNX (canonical),
-                             with a timestamped backup. --for also mirrors to that provider's
-                             skill dir, installed CLI or not. Default is --dry-run (preview).
+                             with a timestamped backup, and the mirror of each harness in
+                             VNX_PROJECT_HARNESSES (--for: only that one). Default is --dry-run (preview).
 HELP
   else
     err "[skills] unknown subcommand: $sub (try 'vnx skills --help')"

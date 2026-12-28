@@ -32,7 +32,7 @@ from vnx_skills import resolve_sync_set, SKILL_OPT_OUT_MARKER  # noqa: E402
 
 def _run_sync(project_root: Path, *args: str):
     env = dict(os.environ)
-    env["VNX_PROJECT_ROOT"] = str(project_root)
+    env.update(VNX_PROJECT_ROOT=str(project_root), HOME=str(project_root / "home"))
     return subprocess.run(
         ["bash", str(VNX), "skills", "sync", *args],
         capture_output=True, text=True, env=env, cwd=str(project_root),
@@ -154,7 +154,7 @@ def _run_for(project_root: Path, tmp_path: Path, *args: str, extra_env=None):
     env = {
         "PATH": str(bindir), "HOME": str(home),
         "VNX_PROJECT_ROOT": str(project_root),
-        "VNX_HOME": str(REPO), "VNX_STATE_DIR": str(tmp_path / "state"),
+        "VNX_HOME": str(REPO), "VNX_STATE_DIR": str(tmp_path / "state"), "VNX_PROJECT_HARNESSES": "claude,codex,gemini",
     }
     env.update(extra_env or {})
     return subprocess.run(
@@ -201,12 +201,11 @@ class TestSkillsSyncForProvider:
         r = _run_for(project["root"], tmp_path, "--for")
         assert r.returncode != 0
 
-    def test_auto_detect_without_for_keeps_cli_probe(self, project, tmp_path):
+    def test_without_for_a_declared_mirror_does_not_need_the_cli(self, project, tmp_path):
         (project["root"] / ".agents/skills").mkdir(parents=True)
         r = _run_for(project["root"], tmp_path, "--apply")
         assert r.returncode == 0, r.stderr
-        # codex is not on PATH: today's probe leaves the existing mirror untouched.
-        assert not (project["root"] / ".agents/skills/horizon/SKILL.md").exists()
+        assert (project["root"] / ".agents/skills/horizon/SKILL.md").is_file()
 
     def test_auto_detect_mirrors_when_cli_present(self, project, tmp_path):
         (project["root"] / ".agents/skills").mkdir(parents=True)

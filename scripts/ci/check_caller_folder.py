@@ -30,7 +30,7 @@ scripts/hooks/path_parity_check.sh scripts/hooks/pretooluse_block_raw_claude_spa
 scripts/hooks/session_reconcile_cleanup.sh scripts/hooks/stop_report_hook.sh scripts/install_nightly_crons.sh scripts/launchd/reload_plist.sh
 scripts/lib/receipt_processor/rp_dispatch.sh scripts/lib/receipt_processor/rp_end_line.sh scripts/lib/receipt_processor/rp_extract.sh
 scripts/lib/receipt_processor/rp_pattern.sh scripts/nightly_intelligence_pipeline.sh scripts/probe_agent_layout.sh
-scripts/probe_agent_skill_discovery.sh scripts/receipt_processor.sh scripts/setup/install_local_gemma.sh scripts/setup_multi_model_skills.sh
+scripts/probe_agent_skill_discovery.sh scripts/receipt_processor.sh scripts/setup/install_local_gemma.sh
 scripts/t0_rotate_spawn.sh scripts/test_wheel_install.sh scripts/vnx_worktree_merge_data.sh
 """.split())
 

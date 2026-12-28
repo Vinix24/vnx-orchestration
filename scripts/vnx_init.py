@@ -34,6 +34,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
 from mcp_server_config import write_terminal_mcp_configs
+import project_harnesses
 from project_id_derivation import PROJECT_FILE_NAME, derive_project_id
 from project_id_migration import resolve_init_project_id, run_quality_intelligence_migration
 from vnx_install import check_packages
@@ -363,12 +364,20 @@ def bootstrap_skills(paths: Dict[str, str]) -> StepResult:
         f"{reg_copied} registry file(s) seeded, {reg_preserved} preserved (already present)"
     ]
 
-    # Multi-provider sync
+    return _sync_declared_mirrors(paths, project_root, shipped, canon_dirs, target, refreshed, details)
+
+
+def _sync_declared_mirrors(paths, project_root, shipped, canon_dirs, target, refreshed, details) -> StepResult:
+    """The mirror of each declared harness (ADR-125), then the result of the whole skills step."""
+    try:
+        names = project_harnesses.declared_in(project_root, paths["VNX_STATE_DIR"])
+    except project_harnesses.HarnessesUnreadable as e:
+        return StepResult("skills", FAIL, f"No codex or gemini skill mirror written: {e}", details)
     for cli, skill_dir in [
         ("codex", project_root / ".agents" / "skills"),
         ("gemini", project_root / ".gemini" / "skills"),
     ]:
-        if shutil.which(cli):
+        if cli in names:
             r, p = _refresh_canon_skills(canon_dirs, skill_dir)
             try:
                 reg_c, reg_p = _refresh_registry_files(shipped, skill_dir)
@@ -379,6 +388,9 @@ def bootstrap_skills(paths: Dict[str, str]) -> StepResult:
                 f"preserved {p} project skill(s), "
                 f"{reg_c} registry file(s) seeded, {reg_p} preserved (already present)"
             )
+        elif skill_dir.exists():
+            details.append(f"Left {skill_dir} as it is: {cli} is not declared. To declare it: vnx config set "
+                           f'{project_harnesses.KEY} {",".join((*names, cli))} --reason "<why>"')
 
     return StepResult("skills", PASS,
                       f"Refreshed {refreshed} canon skill(s) in {target}", details)

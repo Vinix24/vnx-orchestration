@@ -179,8 +179,9 @@ def test_daily_metrics_preparation_refuses_symlink(daily_metrics_init, relative,
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def vnx_env(tmp_path):
+def vnx_env(tmp_path, monkeypatch):
     """Create a minimal VNX project structure with paths dict."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     project_root = tmp_path / "project"
     project_root.mkdir()
     vnx_home = tmp_path / "vnx-system"
