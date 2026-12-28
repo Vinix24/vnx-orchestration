@@ -1,0 +1,1 @@
+- The merge door calls the gate of `VNX_MERGE_RESULT_MODE` (default `off`): with `enforce` it refuses a PR without a green test on its merge with the base of now, looks again under the main lock, and asks for the test again, never for a review (ADR-109).

@@ -1,4 +1,5 @@
-"""The ``merge_result`` preflight of the merge door (ADR-109 MR-3a): the gate and its mode."""
+"""The ``merge_result`` preflight of the merge door (ADR-109 MR-3a): the gate, its mode and the door."""
+import json
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
@@ -8,13 +9,42 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / name) for name in ("scripts/lib", "tests")]
+sys.path[:0] = [str(ROOT / name) for name in ("scripts", "scripts/lib", "tests")]
 
 import merge_preflight_merge_result as preflight  # noqa: E402
 import merge_result_gate as mrg  # noqa: E402
+import pr_merge  # noqa: E402
 from test_merge_result_gate import world  # noqa: E402,F401
+from test_pr_merge_door_permit import GO, PR, PR_DATA, SHA, _merged, _refusal, _run, door  # noqa: E402,F401
+from test_pr_merge_main_gate import _lock_is_free, _lock_path  # noqa: E402
 
-PR = 7
+EXAMPLE = ROOT / "tests" / "data" / "merge_door_mode_off.json"  # recorded with the door before MR-3a
+# Another value in every run, checkout or environment. The log lines of the config reader are left out for the same reason.
+VOLATILE = {"timestamp", "integrity_sha256", "door_version", "published_at", "ingested_at", "outcome_id", "writer_sha", "actor_class",
+            "task_class", "tier_to", "merge_tree_unavailable"}
+
+
+def plain(value):
+    if isinstance(value, dict):
+        return {k: "*" if k in VOLATILE else plain(v) for k, v in value.items()}
+    if isinstance(value, str):
+        return "\n".join(line for line in value.split("\n") if not line.startswith('{"code":'))
+    return [plain(v) for v in value] if isinstance(value, list) else value
+
+
+def off_example(door, capsys, tmp_path):
+    seen = {}
+    for name, merged, read in (("merged", True, _merged), ("refused", False, _refusal)):
+        door.merge = lambda merged=merged: (merged, "" if merged else "closed")
+        seen[name] = {"exit": _run(), "printed": plain([*capsys.readouterr()]), "receipt": plain(read(door))}
+    pr_merge._run_review_gate = lambda pr, **k: (dict(GO, verdict="NO-GO", message="review"), {})  # the fixture restores it
+    seen["json"] = {"exit": _run("--json", "--dry-run"), "printed": plain([*capsys.readouterr()])}
+    return json.loads(json.dumps(seen).replace(SHA, "HEAD").replace(str(tmp_path), "TMP"))
+
+
+def test_mode_off_leaves_output_and_receipts_as_they_were(door, capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(pr_merge, "check_merge_result", lambda *a: pytest.fail("mode off looks at nothing"))
+    assert off_example(door, capsys, tmp_path) == json.loads(EXAMPLE.read_text()) and not _lock_path(door).exists()
 
 
 def tree_of(world):
@@ -102,3 +132,68 @@ def test_only_off_is_off(tmp_path, monkeypatch):
     for store, cause in ((lambda: (tmp_path, "p1"), "project_config_error"), (boom, "OSError")):
         mode, note = preflight.read_mode(store)
         assert mode == "enforce" and f"cannot be read ({cause})" in note
+
+
+@pytest.fixture
+def on(door, world, monkeypatch):
+    monkeypatch.setenv(preflight.MODE_KEY, "Enforce")
+    for name, value in {"resolve_merge_target": lambda root, **k: pr_merge.MergeTarget(project_root=world.root, repo="acme/widgets"),
+                        "active_store": lambda: (world.state, "p1"), "_run_pr_size_gate": lambda *a: dict(GO),
+                        "_run_ci_gate": lambda pr, **k: (dict(GO), dict(PR_DATA, headRefOid=world.head))}.items():
+        monkeypatch.setattr(pr_merge, name, value)
+    monkeypatch.setattr("forge_check_run._owner_repo_from_remote", lambda root: "acme/widgets")
+    return door
+
+
+def test_enforce_merges_a_tested_pair_under_the_lock(on, world):
+    run_id, free = row(world), []
+    assert _run("--dry-run") == 0 and not _lock_path(on).exists()
+    on.merge = lambda: free.append(_lock_is_free(on)) or (True, "")
+    assert _run() == 0 and free == [False] and len(on.of("POST")) == 1
+    receipt = _merged(on)
+    record = receipt["preflight_gates"][3]
+    assert (receipt["merge_result"]["run_id"], receipt["merge_result"]["base_sha"]) == (run_id, world.base)
+    assert (record["gate"], record["verdict"], record["mode"]) == ("merge_result", "GO", "enforce") and "'Enforce'" in record["mode_note"]
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+def test_a_moved_main_refuses_without_a_permit_and_no_flag_opens_it(on, world, monkeypatch, waiting):
+    row(world)
+    pause = pr_merge._run_pause_gate
+
+    def moving(*args, **again):  # it runs after the first look, and once more under the lock
+        again or world.commit({"c.txt": "new\n"})
+        return pause(*args, **again)
+
+    monkeypatch.setattr(pr_merge, "_run_pause_gate", moving) if waiting else world.commit({"c.txt": "new\n"})
+    assert _run("--override-reason", "please") == 1 and on.of("POST") == [] and on.receipts("pr_merged") == []
+    receipt = _refusal(on)
+    (record,) = [gate for gate in receipt["preflight_gates"] if gate["gate"] == "merge_result"]
+    assert (receipt["refused_by"], record["reason_code"], receipt["merge_result"]["state"]) == ("merge_result", "main_moved", "missing")
+
+
+def test_an_untested_pr_is_refused_in_a_dry_run_too_and_the_help_says_no_flag_opens_it(on, world, capsys):
+    assert _run("--dry-run", "--override-reason", "please") == 1 and not _lock_path(on).exists()
+    assert "vnx merge-result run 7" in "".join(capsys.readouterr())
+    with pytest.raises(SystemExit):
+        pr_merge.main(["--help"])
+    assert "Never opens merge_result" in " ".join(capsys.readouterr().out.split())
+    assert {f"scripts/lib/{name}.py" for name in ("merge_preflight_merge_result", "merge_result_gate", "merge_result_store")} <= set(
+        pr_merge._DOOR_INTEGRITY_PATHS)
+
+
+def test_a_gate_that_refuses_earlier_leaves_the_record_not_evaluated(on, monkeypatch):
+    monkeypatch.setattr(pr_merge, "_run_review_gate", lambda pr, **k: (dict(GO, verdict="NO-GO", message="review"), {}))
+    assert _run() == 1
+    receipt = _refusal(on)
+    record = receipt["preflight_gates"][3]
+    assert (record["gate"], record["verdict"], record["mode"]) == ("merge_result", "not_evaluated", "enforce")
+    assert "review" in record["message"] and "merge_result" not in receipt
+
+
+def test_a_lost_record_is_not_told_as_mode_off(on, world, monkeypatch):
+    row(world)
+    ledger = pr_merge._preflight_ledger
+    monkeypatch.setattr(pr_merge, "_merge_result_record", lambda evaluated: None)
+    monkeypatch.setattr(pr_merge, "_preflight_ledger", lambda evaluated, **k: [r for r in ledger(evaluated, **k) if r["gate"] != "merge_result"])
+    assert _run() == 1 and on.of("POST") == [] and _refusal(on)["refused_by"] == "door"
