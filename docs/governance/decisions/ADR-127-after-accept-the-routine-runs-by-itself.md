@@ -9,7 +9,7 @@ After T0 accepted a piece of work the rest needs no judgment: wait for CI, ask t
 
 ## Decision
 
-`vnx pr-carry start <pr> --dispatch-id <id>` starts one chain per PR in its own process session, so it outlives the session. It starts only when the last outcome decision of the dispatch in this project is `accept` and the open PR is on the branch `dispatch/<id>`. The head at that moment is pinned.
+One chain per accepted PR waits for CI on the pinned head; it never retries, overrides or books an accept. `vnx pr-carry start <pr> --dispatch-id <id>` starts one chain per PR in its own process session, so it outlives the session. It starts only when the last outcome decision of the dispatch in this project is `accept` and the open PR is on the branch `dispatch/<id>`. The head at that moment is pinned.
 
 The steps, in order:
 

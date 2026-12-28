@@ -25,6 +25,7 @@ import base64, json, os, sys, time
 from pathlib import Path
 ctl = json.loads(Path(os.environ["FAKE_GH_CTL"]).read_text())
 args = " ".join(sys.argv[1:])
+Path(os.environ["FAKE_GH_CTL"]).with_name("calls").open("a").write(json.dumps(sys.argv[1:]) + "\n")
 def fail(text):
     sys.stderr.write(text)
     sys.exit(1)
