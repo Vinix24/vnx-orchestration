@@ -329,9 +329,9 @@ def spawn_claude(
 
     # Apply env overrides (same logic as delivery.py for byte-identical timeouts).
     chunk_timeout = _env_seconds("VNX_CHUNK_TIMEOUT", chunk_timeout)
-    total_deadline = _env_seconds("VNX_TOTAL_DEADLINE", total_deadline)
+    total_deadline, reader_options = _env_seconds("VNX_TOTAL_DEADLINE", total_deadline), _reader_options(cancel_request, guard)
 
-    adapter, reader_options = SubprocessAdapter(), _reader_options(cancel_request, guard)
+    adapter = SubprocessAdapter()
     deliver_result = adapter.deliver(
         terminal_id,
         dispatch_id,
