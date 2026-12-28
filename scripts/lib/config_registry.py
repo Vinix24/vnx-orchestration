@@ -386,6 +386,16 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_OUTCOME_GROUNDING_V2", "bool", "0", "intelligence",
         "Junction-grounded confidence updates from receipts.",
         subsystem="intelligence-self-learning-loop", status="ACTIVATE"),
+    "VNX_BUILDER_STALL_SECONDS": _e(  # both keys: ADR-112 decision 3, read by builder_thresholds.py
+        "VNX_BUILDER_STALL_SECONDS", "string", "1800", "dispatch",
+        "Seconds of silence after which a builder that is proven to hang may be stopped; 600 to 14400, "
+        "any other value falls back to 1800.", approval=True,
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
+    "VNX_BUILDER_WAIT_WARN_SECONDS": _e(
+        "VNX_BUILDER_WAIT_WARN_SECONDS", "string", "3600", "dispatch",
+        "Seconds a silent builder may wait before a warning, which never stops it; 600 to 86400, "
+        "any other value falls back to 3600.", approval=True,
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_HAIKU_CLASSIFY": _e(
         "VNX_HAIKU_CLASSIFY", "bool", "0", "intelligence",
         "Use Haiku for high-volume receipt classification.",

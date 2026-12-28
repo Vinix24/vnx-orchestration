@@ -27,6 +27,7 @@ scripts/lib/headless_adapter.py:gate_timeout name handed in by the caller: env_v
 scripts/lib/plan_gate_panel.py:_seat_env_pins name handed in by the caller: key
 scripts/lib/provider_dispatch.py:_dispatch_litellm name handed in by the caller: required_key
 scripts/lib/provider_spawns/claude_spawn.py:_env_seconds name handed in by the caller: name
+scripts/lib/subprocess_adapter.py:_env_seconds name handed in by the caller: name
 scripts/lib/provider_spawns/claude_spawn.py:_received_env_value name handed in by the caller: name
 scripts/lib/provider_switch.py:decide name handed in by the caller: env_key
 scripts/lib/provider_switch.py:write_refusals name handed in by the caller: name
