@@ -34,6 +34,7 @@ from governance_receipts import utc_now_iso
 from headless_adapter import gate_timeout, gate_stall_threshold
 from unified_report_schema import SchemaViolation, extract_frontmatter, parse_frontmatter
 import gate_recorder as _rec
+import codex_parser
 import gate_calibration
 import gate_status
 import gh_failure
@@ -769,6 +770,30 @@ def _harness_lane_reask(dispatcher: Any, gate: str, provider: str, model: str, p
     return text
 
 
+class _GuardedReask:
+    """The re-ask of a harness lane under the OI-1887 guard: it is a second dispatch through the same lane.
+
+    The checkout is looked at after every re-ask, also a failed one, and never without
+    one. A touched checkout raises inside ``ask``, so the stored calibration attempt is
+    closed as not run, never as a pass a later read could reuse; ``drift`` tells the caller.
+    """
+
+    def __init__(self, ask: Callable[[str], str], drift_since: Callable[[], Optional[str]]) -> None:
+        self._ask, self._drift_since = ask, drift_since
+        self.drift: Optional[str] = None
+
+    def __call__(self, prompt: str) -> str:
+        try:
+            answer = self._ask(prompt)
+        except Exception:
+            self.drift = self._drift_since()
+            raise
+        self.drift = self._drift_since()
+        if self.drift:
+            raise RuntimeError(f"the re-ask touched the main checkout: {self.drift}")
+        return answer
+
+
 def _raise_if_lane_deadline_fired(report_text: str, elapsed: float) -> None:
     """OI-2066: raise :class:`_HarnessLaneDeadlineExceeded` when the returned
     report says the lane's OWN deadline stopped the run.
@@ -1477,6 +1502,8 @@ class GateRunner:
             )
 
         calibration = None
+        # K2b: every run books its own cost line when it ends, before the verdict is recorded.
+        book = partial(_book_gate_run_cost, gate=gate, request_payload=request_payload, pr_number=pr_number, pr_id=pr_id, state_dir=self._state_dir)
         try:
             plan = review_delta_decide.plan_round(  # DR-6: under delta the codex seat may decide with the delta round
                 gate=gate, prompt=prompt, request_payload=request_payload, state_dir=self._state_dir, worktree=worktree_path,
@@ -1487,11 +1514,12 @@ class GateRunner:
                 request_payload=request_payload,
                 cwd=worktree_path,
             )
+            book(result=result)
             if result["status"] != "failed":  # ADR-102: the re-ask runs in the same worktree
                 calibration = self._calibrate(
                     gate=gate, stdout=plan.stdout_for(result["stdout"]), request_payload=request_payload,
                     pr_number=pr_number, pr_id=pr_id, ask=lambda p: self._reask_codex(
-                        gate=gate, binary=binary, prompt=p, request_payload=request_payload, cwd=worktree_path))
+                        gate=gate, binary=binary, prompt=p, request_payload=request_payload, cwd=worktree_path, book=book))
         except provider_switch.ProviderDisabledError as exc:
             # Layer 1 refused the launch: the family was switched off after run()
             # decided. Nothing started, so this books the refusal, not a failure.
@@ -1504,18 +1532,13 @@ class GateRunner:
             # The gate never started: no model to launch it with (OI-2062). Booked
             # like a missing binary, so the request ends terminal, never `executing`.
             result = _unlaunched_codex_result("codex_model_unresolved", exc)
+            book(result=result)
         except CodexReviewEffortError as exc:
             # Same shape for an effort codex cannot be launched with (OI-2288).
             result = _unlaunched_codex_result("codex_review_effort_invalid", exc)
+            book(result=result)
         finally:
             remove_gate_worktree(worktree_path, project_root=self._project_root)
-
-        # K2b: the run ended above, so its cost line is booked here — before the
-        # verdict is recorded, and never able to change it.
-        _book_gate_run_cost(
-            gate=gate, request_payload=request_payload, result=result,
-            pr_number=pr_number, pr_id=pr_id, state_dir=self._state_dir,
-        )
 
         if result["status"] == "failed":
             return _rec.record_failure(
@@ -1543,14 +1566,21 @@ class GateRunner:
                     gate=gate, binary=binary, prompt=delta_prompt, timeout=gate_timeout(gate),
                     stall_threshold=gate_stall_threshold(gate), request_payload=dict(request_payload), cwd=cwd))
 
-    def _reask_codex(self, *, gate: str, binary: str, prompt: str, request_payload: Dict[str, Any], cwd: Path) -> str:
-        """ADR-102: the same seat, binary, model and worktree; raises when the re-ask did not complete."""
+    def _reask_codex(self, *, gate: str, binary: str, prompt: str, request_payload: Dict[str, Any], cwd: Path,
+                     book: Callable[..., None]) -> str:
+        """ADR-102: the same seat, binary, model and worktree; raises when the re-ask did not complete.
+
+        ``book`` writes the call's own cost line, also when the call failed."""
         changed = review_instructions_changed(cwd)  # OI-3226: the first run's tests could write this checkout
         if changed:
             raise gate_calibration.InstructionsChanged(changed)
         result = self._run_in_review_scratch(
             gate=gate, binary=binary, prompt=prompt, timeout=gate_timeout(gate),
             stall_threshold=gate_stall_threshold(gate), request_payload=request_payload, cwd=cwd)
+        try:
+            book(result=result)
+        except Exception as exc:  # raised inside ``ask`` it would book the seat unavailable: cost never decides
+            log.warning("gate_runner: %s re-ask cost line not booked: %s: %s", gate, type(exc).__name__, exc)
         if result["status"] == "failed":
             raise RuntimeError(str(result.get("reason") or "reask_failed"))
         return result["stdout"]
@@ -1559,7 +1589,9 @@ class GateRunner:
         self, *, gate: str, stdout: str, request_payload: Dict[str, Any], pr_number: Optional[int],
         pr_id: str, ask: Callable[[str], str],
     ) -> Optional[Any]:
-        """ADR-102, both strategies: ask a fail with nothing blocking back once (same execution id; attempt lock, OI-3216)."""
+        """ADR-102, both strategies: ask a fail with nothing blocking back once (same execution id; attempt lock, OI-3216).
+
+        The answer is read by ``answer_findings``, which keeps each severity as written."""
         verdict = _art._read_verdict(gate, stdout)
         blocking, _advisory = _art._classify_findings(verdict.findings)
         if not gate_calibration.is_calibration_case(
@@ -1569,7 +1601,7 @@ class GateRunner:
             path=gate_calibration.attempt_path(
                 self._state_dir, gate, pr_id or str(pr_number), str(request_payload.get("commit_sha") or "")),
             execution_id=request_payload.get(gate_status.EXECUTION_ID_FIELD), original_verdict=verdict.raw_verdict,
-            findings=verdict.findings, ask=ask, read_findings=lambda text: _art._read_verdict(gate, text).findings)
+            findings=verdict.findings, ask=ask, read_findings=codex_parser.answer_findings)
 
     def _refuse_unresolved_lane(
         self, gate: str, provider: str, pr_number: Optional[int], pr_id: str,
@@ -1664,7 +1696,8 @@ class GateRunner:
         model = os.environ.get(model_env, default_model) if model_env else default_model
         request_payload.update(dispatch_id=dispatch_id, provider=provider, model=model)
 
-        main_checkout_before = _capture_main_checkout_state(self._project_root, branch)
+        drift_since = partial(_main_checkout_drift_since, self._project_root, branch,
+                              _capture_main_checkout_state(self._project_root, branch))
 
         _start = time.monotonic()
         dispatch_exc: Optional[Exception] = None
@@ -1689,17 +1722,12 @@ class GateRunner:
         # FIRST and ONLY write for a touched checkout, short-circuiting every
         # branch below (a raised exception included) rather than wrapping
         # each one's own write after the fact.
-        main_checkout_drift = _main_checkout_drift_since(self._project_root, branch, main_checkout_before)
+        # The ADR-102 re-ask is a second dispatch: _book_lane_report looks again after it.
+        main_checkout_drift = drift_since()
         if main_checkout_drift:
-            log.error(
-                "OI-1887: harness-lane gate=%s pr=%s touched the orchestrator's own "
-                "checkout during dispatch: %s",
-                gate, pr_id or pr_number, main_checkout_drift,
-            )
-            return self._record_lane_failure(
+            return self._record_touched_checkout(
                 gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
-                reason="harness_lane_touched_main_checkout", reason_detail=main_checkout_drift,
-                started=_start, output_lines=len(report_text.splitlines()) if report_text else 0,
+                drift=main_checkout_drift, started=_start, report_text=report_text,
             )
 
         # provider-schakelaar C: the lane refused the call because the family is switched
@@ -1804,23 +1832,42 @@ class GateRunner:
         # ADR-102: the re-ask goes through this run's own dispatcher.
         return self._book_lane_report(
             gate=gate, report_text=report_text, request_payload=request_payload, pr_number=pr_number, pr_id=pr_id,
-            started=_start, final_answer_dir=data_dir,
+            started=_start, final_answer_dir=data_dir, drift_since=drift_since,
             ask=lambda p: _harness_lane_reask(dispatcher, gate, provider, model, p, dispatch_id))
 
     def _book_lane_report(
         self, *, gate: str, report_text: str, request_payload: Dict[str, Any], pr_number: Optional[int], pr_id: str,
-        started: float, final_answer_dir: Path, ask: Callable[[str], str],
+        started: float, final_answer_dir: Path, ask: Callable[[str], str], drift_since: Callable[[], Optional[str]],
     ) -> Dict[str, Any]:
         """ADR-102 re-ask for a report whose verdict block is in the report, then book it.
 
-        A verdict that only the run's final answer carries is not asked back."""
+        A verdict that only the run's final answer carries is not asked back. A re-ask that
+        touched the main checkout books that failure, exactly as the first dispatch does (OI-1887)."""
+        reask = _GuardedReask(ask, drift_since)
         calibration = self._calibrate(
-            gate=gate, stdout=report_text, request_payload=request_payload, pr_number=pr_number, pr_id=pr_id, ask=ask)
+            gate=gate, stdout=report_text, request_payload=request_payload, pr_number=pr_number, pr_id=pr_id, ask=reask)
+        if reask.drift:
+            return self._record_touched_checkout(
+                gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+                drift=reask.drift, started=started, report_text=report_text)
         return _art.materialize_artifacts(
             gate=gate, pr_number=pr_number, pr_id=pr_id, stdout=report_text, request_payload=request_payload,
             duration_seconds=time.monotonic() - started,
             requests_dir=self._requests_dir, results_dir=self._results_dir,
             reports_dir=self._reports_dir, final_answer_dir=final_answer_dir, calibration=calibration,
+        )
+
+    def _record_touched_checkout(
+        self, *, gate: str, pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any],
+        drift: str, started: float, report_text: str,
+    ) -> Dict[str, Any]:
+        """OI-1887: book a dispatch that touched the orchestrator's own checkout, whatever it answered."""
+        log.error("OI-1887: harness-lane gate=%s pr=%s touched the orchestrator's own checkout during dispatch: %s",
+                  gate, pr_id or pr_number, drift)
+        return self._record_lane_failure(
+            gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+            reason="harness_lane_touched_main_checkout", reason_detail=drift,
+            started=started, output_lines=len((report_text or "").splitlines()),
         )
 
     def _record_lane_failure(

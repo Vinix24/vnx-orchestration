@@ -1,0 +1,1 @@
+- A reviewer's calibration answer that leaves a severity out is refused instead of read as a warning, the re-ask of a harness lane falls under the main-checkout guard, and the codex re-ask books its own cost line (ADR-102).
