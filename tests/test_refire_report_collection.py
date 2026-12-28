@@ -152,7 +152,7 @@ def test_whole_lane_books_the_second_attempt_as_success(d):
             patch("envelope_govern._archive_dispatch_events", return_value=("", True)), \
             patch("envelope_govern._clear_dispatch_events"), \
             patch("dispatch_worktree_isolation.resolve_consumer_project_root", return_value=d.tmp):
-        de._work_then_govern(lane_exit, SimpleNamespace(dispatch_id=DID, work_ref=None), spec, worker,
+        de._work_then_govern(lane_exit, SimpleNamespace(dispatch_id=DID, work_ref=None, provider="claude"), spec, worker,
                              lane_word="headless", state_dir=state, wt_path=d.wt, project_root=d.tmp,
                              base_ref="origin/main", target_branch="b", target_remote_head=None,
                              skip_pr=True, integrity=None)

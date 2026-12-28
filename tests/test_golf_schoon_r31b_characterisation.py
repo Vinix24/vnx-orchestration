@@ -34,7 +34,7 @@ def _plan(tmp_path: Path, *, sha=None, lane="provider") -> ExecutionPlan:
     inst.write_text("# Do\nthe work.", encoding="utf-8")
     digest = hashlib.sha256(inst.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
     return ExecutionPlan(
-        dispatch_id=DID, project_id="vnx-dev", provider=Provider.CODEX, model="gpt-5",
+        dispatch_id=DID, project_id="vnx-dev", provider=Provider.KIMI, model="gpt-5",
         lane=lane, adapter="provider", target_id="ephemeral",
         billing="provider_metered", serialization_class=None,
         isolation=Isolation.WORKTREE, require_worktree=True, seed_materialize=False,
@@ -116,7 +116,7 @@ def test_success_order_kwargs_and_result(tmp_path):
     assert trace.names() == ["prepare", "integrity", "budget", "root", "root", "create_wt", "remote_head",
                              "spawned_at", "run", "phantom", "push_pr", "govern",
                              "finalize_lane_exit", "remove_wt", "archive"]
-    assert trace.call("budget")[1:] == (("codex",), {"state_dir": tmp_path / "state"})
+    assert trace.call("budget")[1:] == (("kimi",), {"state_dir": tmp_path / "state"})
     assert trace.call("create_wt")[1:] == ((DID,), {"project_root": tmp_path / "consumer",
                                                     "base_ref": "deadbeef"})
     assert trace.call("remote_head")[2] == {"branch": f"dispatch/{DID}", "repo_root": tmp_path / "consumer"}
@@ -128,13 +128,13 @@ def test_success_order_kwargs_and_result(tmp_path):
     push = trace.call("push_pr")[2]
     assert (push["branch"], push["base_ref"], push["target_remote_head"], push["skip_pr"],
             push["provider"], push["terminal"], push["result"], push["work_ref"]) == (
-        f"dispatch/{DID}", "origin/feature", "abc123", False, "codex", "ephemeral", trace.worker, None)
+        f"dispatch/{DID}", "origin/feature", "abc123", False, "kimi", "ephemeral", trace.worker, None)
     assert push["receipts_file"] == de._receipts_file_for(tmp_path / "state")
     gargs, gkw = trace.call("govern")[1:]
     spec = gargs[0]
     assert (spec.instruction, spec.provider, spec.model, spec.role, spec.parent_dispatch,
             spec.deadline_seconds, spec.dispatch_paths) == (
-        "ENRICHED # Do\nthe work.", "codex", "gpt-5", "backend-developer", "parent-1", 900, ())
+        "ENRICHED # Do\nthe work.", "kimi", "gpt-5", "backend-developer", "parent-1", 900, ())
     assert gargs[1] is trace.after_push
     assert gkw == {"phantom_diff": "DIFF", "integrity": {"ok": True}, "base_ref": "origin/feature",
                    "lifecycle_v3": False}
