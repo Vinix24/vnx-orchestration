@@ -50,7 +50,7 @@ A missing receipt file or no matching merge leaves proposals pending without err
 - Exit 1: the ledger exists but is not a regular file or cannot be read. It prints `{"calibration_report": "ledger_unreadable", "reason": ...}`.
 - Exit 1: the `.json` of either week exists but does not parse or has no known status (or is a dangling symlink). Neither week is written and the message names the path.
 
-The report also counts the re-asks in `calibration_unavailable.ndjson` (ADR-102); when that file cannot be read, nothing is written and it exits 1.
+The report also counts the re-asks in `calibration_unavailable.ndjson` (ADR-102); when that file cannot be read, nothing is written and it exits 1. A re-anchored round is not counted again. A result record with `calibration_line: failed` is shown as missing from the count. `scripts/review_calibration_report.py` itself prints the report and exits 2 when the file cannot be read.
 
 A malformed line in a readable ledger does not stop the report: it is written, and names the line under `UNREADABLE lines (not counted)`.
 

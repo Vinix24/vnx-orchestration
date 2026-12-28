@@ -17,6 +17,7 @@ from governance_receipts import utc_now_iso
 import calibration_answer
 import final_answer_verdict
 import gate_calibration
+import review_rounds
 import gate_depth
 import gate_recorder
 import gate_status
@@ -423,6 +424,7 @@ def _refuse_without_verdict(
     duration_seconds: float, request_payload: Dict[str, Any],
     requests_dir: Path, results_dir: Path,
     recovery: Optional[final_answer_verdict.FinalAnswerVerdict],
+    calibration_record: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Book a run that wrote no verdict as ``unavailable`` (OI-1767, OI-1770).
 
@@ -451,6 +453,10 @@ def _refuse_without_verdict(
     )
     if recovery is not None:
         detail = f"{detail}; {recovery.note()}"
+    extra = _count_uncounted(
+        calibration_record, "no_verdict_block", gate=gate, pr_number=pr_number, pr_id=pr_id,
+        request_payload=request_payload, results_dir=results_dir,
+    )
     return gate_recorder.record_failure(
         gate=gate, pr_number=pr_number, pr_id=pr_id,
         result={
@@ -463,6 +469,7 @@ def _refuse_without_verdict(
         request_payload=request_payload,
         requests_dir=requests_dir,
         results_dir=results_dir,
+        extra=extra or None,
     )
 
 
@@ -711,13 +718,13 @@ def materialize_artifacts(
     if identity_error:
         return _record_refused_run(
             gate, pr_number, pr_id, stdout, duration_seconds, request_payload,
-            requests_dir, results_dir, "gate_dispatch_identity_invalid", identity_error,
+            requests_dir, results_dir, "gate_dispatch_identity_invalid", identity_error, calibration_record=calibration and calibration.record,
         )
 
     report_path = request_payload.get("report_path", "")
     if not report_path:
-        return gate_recorder.record_failure_simple(
-            **_fail, reason="artifact_materialization_failed",
+        return _record_uncounted(
+            calibration and calibration.record, **_fail, reason="artifact_materialization_failed",
             reason_detail="No report_path in request payload",
         )
 
@@ -754,8 +761,8 @@ def materialize_artifacts(
         report_file.parent.mkdir(parents=True, exist_ok=True)
         report_file.write_text(report_text, encoding="utf-8")
     except OSError as exc:
-        return gate_recorder.record_failure_simple(
-            **_fail, reason="artifact_materialization_failed",
+        return _record_uncounted(
+            calibration and calibration.record, **_fail, reason="artifact_materialization_failed",
             reason_detail=f"Failed to write report: {exc}",
         )
 
@@ -768,11 +775,11 @@ def materialize_artifacts(
         except OSError:
             pass
         if file_err:
-            return gate_recorder.record_failure_simple(
-                **_fail, reason="artifact_materialization_failed", reason_detail=file_err,
+            return _record_uncounted(
+                calibration and calibration.record, **_fail, reason="artifact_materialization_failed", reason_detail=file_err,
             )
-        return gate_recorder.record_failure_simple(
-            **_fail, reason=content_err[0], reason_detail=content_err[1],
+        return _record_uncounted(
+            calibration and calibration.record, **_fail, reason=content_err[0], reason_detail=content_err[1],
         )
     return _refuse_or_book_run(
         gate=gate, pr_number=pr_number, pr_id=pr_id, stdout=stdout,
@@ -790,12 +797,10 @@ def _book_unavailable_calibration(
     pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any], requests_dir: Path, results_dir: Path,
 ) -> Dict[str, Any]:
     """ADR-102: a re-ask that did not run or was refused books unavailable with its record, never completed."""
-    extra: Dict[str, Any] = {"calibration": calibration.record}
-    if not gate_calibration.book_unavailable_line(
-        results_dir.parent, gate=gate, pr=pr_number if pr_number is not None else pr_id,
-        request_payload=request_payload, record=calibration.record,
-    ):
-        extra["calibration_line"] = "failed"
+    extra = _count_uncounted(
+        calibration.record, calibration.reason.partition(":")[0], gate=gate, pr_number=pr_number, pr_id=pr_id,
+        request_payload=request_payload, results_dir=results_dir,
+    )
     return gate_recorder.record_failure(
         gate=gate, pr_number=pr_number, pr_id=pr_id,
         result={"reason": calibration.reason.partition(":")[0], "reason_detail": calibration.reason,
@@ -803,6 +808,74 @@ def _book_unavailable_calibration(
         request_payload=request_payload, requests_dir=requests_dir, results_dir=results_dir,
         extra=extra,
     )
+
+
+def _count_uncounted(
+    calibration_record: Optional[Dict[str, Any]], reason: str, *, gate: str, pr_number: Optional[int], pr_id: str,
+    request_payload: Dict[str, Any], results_dir: Path,
+) -> Dict[str, Any]:
+    """Write the report's line for a re-ask that gets no round; returns what the record carries about it."""
+    if not calibration_record:
+        return {}
+    extra: Dict[str, Any] = {"calibration": calibration_record}
+    if not gate_calibration.book_unavailable_line(
+        results_dir.parent, gate=gate, pr=pr_number if pr_number is not None else pr_id,
+        request_payload=request_payload, record=calibration_record, reason=reason,
+    ):
+        extra["calibration_line"] = "failed"
+    return extra
+
+
+def _record_uncounted(
+    calibration_record: Optional[Dict[str, Any]], *, reason: str, reason_detail: str, **run: Any,
+) -> Dict[str, Any]:
+    """:func:`gate_recorder.record_failure_simple` for a run whose re-ask must still be counted."""
+    if not calibration_record:
+        return gate_recorder.record_failure_simple(reason=reason, reason_detail=reason_detail, **run)
+    extra = _count_uncounted(
+        calibration_record, reason, **{k: v for k, v in run.items() if k != "requests_dir"})
+    return gate_recorder.record_failure(
+        result={"reason": reason, "reason_detail": reason_detail, "duration_seconds": 0.0,
+                "partial_output_lines": 0, "runner_pid": os.getpid()},
+        extra=extra, **run,
+    )
+
+
+def _calibration_of_result(
+    calibration_record: Optional[Dict[str, Any]], result_payload: Dict[str, Any],
+    request_payload: Dict[str, Any], results_dir: Path,
+) -> Dict[str, Any]:
+    """The calibration fields of a result about to be written; one that books no round is counted here."""
+    if not calibration_record:
+        return {}
+    gate = result_payload["gate"]
+    if review_rounds.line_from_payload(
+        {**result_payload, "calibration": calibration_record}, gate=gate, project_id="",
+    ) is not None:
+        return {"calibration": calibration_record}
+    return _count_uncounted(
+        calibration_record, str(result_payload.get("reason") or result_payload["status"]), gate=gate,
+        pr_number=result_payload["pr_number"], pr_id=result_payload["pr_id"],
+        request_payload=request_payload, results_dir=results_dir,
+    )
+
+
+def _unless_round_landed(
+    calibration_record: Optional[Dict[str, Any]], result_payload: Dict[str, Any], results_dir: Path,
+) -> Optional[Dict[str, Any]]:
+    """None when this run's round is in the ledger although its result write failed: it is counted there."""
+    gates = results_dir.parent
+    line = review_rounds.line_from_payload(
+        result_payload, gate=result_payload["gate"], project_id=review_rounds.store_project_id(gates))
+    if not calibration_record or line is None:
+        return calibration_record
+    try:
+        booked = review_rounds.read_ledger(review_rounds.ledger_path(gates)).lines
+    except review_rounds.RoundLedgerError as exc:  # no proof of a round: count it in the other ledger
+        logger.warning("round ledger unread after a failed result write: %s", exc)
+        return calibration_record
+    landed = any((b.key, b.recorded_at, b.calibration) == (line.key, line.recorded_at, line.calibration) for b in booked)
+    return None if landed else calibration_record
 
 
 def _recovered_verdict(
@@ -858,7 +931,7 @@ def _refuse_or_book_run(
         return _record_refused_run(
             gate, pr_number, pr_id, stdout, duration_seconds, request_payload,
             requests_dir, results_dir,
-            "gate_execution_degenerate", gate_depth.degenerate_detail(depth),
+            "gate_execution_degenerate", gate_depth.degenerate_detail(depth), calibration_record=calibration_record,
             extra={
                 "execution_depth": depth.to_dict(),
                 "degenerate_report_path": str(report_file),
@@ -904,7 +977,7 @@ def _refuse_or_book_run(
     if _verdict_is_required(gate) and not extract_verdict_block(stdout) and not recovered:
         return _refuse_without_verdict(
             gate, pr_number, pr_id, stdout, duration_seconds, request_payload,
-            requests_dir, results_dir, recovery,
+            requests_dir, results_dir, recovery, calibration_record,
         )
     return _book_completed_run(
         gate=gate, pr_number=pr_number, pr_id=pr_id,
@@ -991,8 +1064,6 @@ def _book_completed_run(
         "execution_depth": depth.to_dict(),
         "recorded_at": now,
     }
-    if calibration_record:
-        result_payload["calibration"] = calibration_record
     if partial:
         result_payload["reason"] = "diff_truncated"
         result_payload["reason_detail"] = coverage_gap
@@ -1018,13 +1089,14 @@ def _book_completed_run(
     _stamp_run_settings(result_payload, request_payload, gate)
     _stamp_verdict_source(result_payload, raw_verdict, recovery)
     _finish_summary(result_payload, gate, raw_verdict, reclassified, depth)
+    result_payload.update(_calibration_of_result(calibration_record, result_payload, request_payload, results_dir))
 
     request = GateRequest(requests_dir, request_payload, {"completed_at": now})
     if (write_err := _write_result_record(
         results_dir, gate, pr_number, pr_id, result_payload, report_file, request, reclassified=reclassified,
     )):
-        return gate_recorder.record_failure_simple(
-            **_fail, reason="artifact_materialization_failed", reason_detail=write_err,
+        return _record_uncounted(
+            _unless_round_landed(calibration_record, result_payload, results_dir), **_fail, reason="artifact_materialization_failed", reason_detail=write_err,
         )
 
     _write_pipeline_sidecar(reports_dir, result_payload, real_dispatch_id, gate, pr_number, pr_id)
@@ -1037,13 +1109,18 @@ def _record_refused_run(
     gate: str, pr_number: Optional[int], pr_id: str, stdout: str,
     duration_seconds: float, request_payload: Dict[str, Any],
     requests_dir: Path, results_dir: Path, reason: str, reason_detail: str,
-    **extra_kw: Any,
+    calibration_record: Optional[Dict[str, Any]] = None, **extra_kw: Any,
 ) -> Dict[str, Any]:
     """Book a run refused by the identity guard (OI-1725) or as degenerate (OI-1485).
 
     ``extra_kw`` carries ``extra=`` for the degenerate refusal only, so the
-    identity refusal calls ``record_failure`` without it, as it always did.
+    identity refusal without a re-ask calls ``record_failure`` without it, as it always did.
     """
+    if counted := _count_uncounted(
+        calibration_record, reason, gate=gate, pr_number=pr_number, pr_id=pr_id,
+        request_payload=request_payload, results_dir=results_dir,
+    ):
+        extra_kw["extra"] = {**extra_kw.get("extra", {}), **counted}
     return gate_recorder.record_failure(
         gate=gate, pr_number=pr_number, pr_id=pr_id,
         result={

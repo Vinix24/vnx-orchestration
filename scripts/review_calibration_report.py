@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Weekly calibration report per reviewer seat, read from ``review_gates/rounds.ndjson``
-and, for re-asks that booked ``unavailable``, ``review_gates/calibration_unavailable.ndjson``.
+and, for re-asks without a round, ``review_gates/calibration_unavailable.ndjson``.
+A re-anchored round is the verdict already counted and is skipped. A result in
+``review_gates/results`` with ``calibration_line: failed`` is a re-ask missing from the count.
 
-Read-only: it opens both append-only ledgers for reading and writes nothing.
-A missing, unreadable or partly malformed ledger is reported as such and is never
-shown as a week with zero contradictions (exit 2 when the ledger cannot be read).
+Read-only: it writes nothing. A missing, unreadable or partly malformed ledger is
+reported as such and is never shown as a week with zero contradictions (exit 2 when
+either ledger cannot be read; the report of the other one is still printed).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -108,6 +111,43 @@ def _unavailable_rows(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, 
     return list(rows.values()), bad
 
 
+def _lost_lines(results_dir: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
+    """``(records with calibration_line=failed, unreadable)``; only files naming the field are parsed."""
+    try:
+        names = sorted(e.name for e in os.scandir(results_dir) if e.name.endswith(".json"))
+    except FileNotFoundError:
+        return [], []
+    except OSError as exc:
+        return [], [{"file": results_dir.name, "error": str(exc)}]
+    lost, bad = [], []
+    for name in names:
+        try:
+            raw = (results_dir / name).read_bytes()
+            if b'"calibration_line"' not in raw:
+                continue
+            record = json.loads(raw)
+            if not (record.get("calibration_line") == "failed" and isinstance(record.get("gate"), str)
+                    and _week_of(record.get("recorded_at"))):
+                raise ValueError("calibration_line, gate or recorded_at is not as written")
+        except (OSError, ValueError, AttributeError) as exc:  # named in the report, never counted as nothing
+            bad.append({"file": name, "error": str(exc)})
+            continue
+        lost.append(record)
+    return lost, bad
+
+
+def _missing_reasks(lost: List[Dict[str, Any]], counted: List[Dict[str, Any]], window: List[str],
+                    seat: str) -> List[Dict[str, Any]]:
+    """Per seat and week; an execution whose line did land after all is not missing."""
+    landed = {row["execution_id"] for row in counted if row["execution_id"]}
+    missing: Counter = Counter()
+    for record in lost:
+        name, week = review_rounds.payload_seat(record["gate"], record), _week_of(record["recorded_at"])
+        if week in window and (not seat or name == seat) and record.get("execution_id") not in landed:
+            missing[(name, week)] += 1
+    return [{"seat": name, "week": week, "count": count} for (name, week), count in sorted(missing.items())]
+
+
 def _cell(cells: Dict[Tuple[str, str], Dict[str, Any]], seat: str, week: str) -> Dict[str, Any]:
     return cells.setdefault((seat, week), {**{c: 0 for c in COLUMNS}, "reasons": Counter()})
 
@@ -129,7 +169,10 @@ def build_report(ledger_file: Path, *, project_id: str = "", weeks: int = 4, sea
     ledger_file = Path(ledger_file)
     unavailable, unavailable_bad = _unavailable_rows(ledger_file.with_name(gate_calibration.UNAVAILABLE_LEDGER))
     absent = review_rounds.ledger_state(ledger_file) == "absent"
-    if absent and not (unavailable or unavailable_bad):
+    lost, results_bad = _lost_lines(ledger_file.with_name("results"))
+    if project_id and review_rounds.store_project_id(ledger_file.parent) not in ("", project_id):
+        lost = []  # the results of a store belong to the project it names
+    if absent and not (unavailable or unavailable_bad or lost):
         raise review_rounds.RoundLedgerError(f"round ledger {ledger_file} does not exist")
     try:
         text = "" if absent else ledger_file.read_text(encoding="utf-8")
@@ -143,6 +186,8 @@ def build_report(ledger_file: Path, *, project_id: str = "", weeks: int = 4, sea
         if project_id and row.get("project_id") != project_id:
             continue
         if seat and row.get("seat") != seat:
+            continue
+        if row.get("reanchored_from"):  # the verdict of another head, counted there
             continue
         week = _week_of(row.get("recorded_at"))
         if week is None:
@@ -168,6 +213,8 @@ def build_report(ledger_file: Path, *, project_id: str = "", weeks: int = 4, sea
         ],
         "unreadable_lines": [{"line": bad.number, "error": bad.error} for bad in parsed.bad],
         "undated_lines": undated,
+        "missing_reasks": _missing_reasks(lost, unavailable, window, seat),
+        "unreadable_results": results_bad,
     }
     report["unreadable_lines"] += unavailable_bad
     return report
@@ -195,6 +242,12 @@ def render_table(report: Dict[str, Any]) -> str:
     for r in report["rows"]:
         if r["reasons"]:
             out.append(f"reasons {r['seat']} {r['week']}: " + ", ".join(f"{k}={v}" for k, v in sorted(r["reasons"].items())))
+    if report["missing_reasks"]:
+        out.append("MISSING from the count (calibration line not written): " + ", ".join(
+            f"{m['seat']} {m['week']}={m['count']}" for m in report["missing_reasks"]))
+    if report["unreadable_results"]:
+        out.append("UNREADABLE results (not checked): " + ", ".join(
+            f"{b['file']} ({b['error']})" for b in report["unreadable_results"]))
     if report["unreadable_lines"]:
         out.append("UNREADABLE lines (not counted): " + ", ".join(
             f"{_where(b)} ({b['error']})" for b in report["unreadable_lines"]))
@@ -230,6 +283,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"review_calibration_report: ledger unreadable: {exc}", file=sys.stderr)
         return EXIT_UNREADABLE
     print(json.dumps(report, indent=2, sort_keys=True) if args.json else render_table(report))
+    for bad in report["unreadable_lines"]:
+        if "file" in bad and bad["line"] is None:
+            print(f"review_calibration_report: ledger unreadable: {_where(bad)}: {bad['error']}", file=sys.stderr)
+            return EXIT_UNREADABLE
     return 0
 
 
