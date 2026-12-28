@@ -346,6 +346,12 @@ def _cmd_deliverable_withdraw(args: Any) -> int:
     return pc.cmd_deliverable_withdraw(args)
 
 
+def _cmd_deliverable_end_attempt(args: Any) -> int:
+    pc = _require_planning_cli()
+    _prep(args)
+    return pc.cmd_deliverable_end_attempt(args)
+
+
 def _cmd_deliverable_depend(args: Any) -> int:
     pc = _require_planning_cli()
     _prep(args)
@@ -378,6 +384,7 @@ _DELIVERABLE_DISPATCH: dict[str, Callable[[Any], int]] = {
     "set": _cmd_deliverable_set,
     "retarget": _cmd_deliverable_retarget,
     "withdraw": _cmd_deliverable_withdraw,
+    "end-attempt": _cmd_deliverable_end_attempt,
     "depend": _cmd_deliverable_depend,
     "undepend": _cmd_deliverable_undepend,
     "deps": _cmd_deliverable_deps,

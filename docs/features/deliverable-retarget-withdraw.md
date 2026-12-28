@@ -4,7 +4,7 @@ An operator can move a deliverable that has not started to another track, or end
 
 ## How
 
-Run `vnx deliverable retarget <dispatch-id> --objective <track> --reason "..."` to move one (add `--include-parked` for a parked target), or `vnx deliverable withdraw <dispatch-id> --reason "..."` to end one that was never built. See `vnx deliverable --help` for the full verb list. Background: [horizon planning](../modules/horizon-planning.md) and the [objective reconcile runbook](../operations/OBJECTIVE_RECONCILE.md).
+Run `vnx deliverable retarget <dispatch-id> --objective <track> --reason "..."` to move one (add `--include-parked` for a parked target), or `vnx deliverable withdraw <dispatch-id> --reason "..."` to end one that was never built. A failed round (`failed_delivery` or `timed_out`) that is no deliverable is ended with `vnx deliverable end-attempt <dispatch-id> --reason "..." [--replaced-by <dispatch-id>]`; it becomes `expired` and proves no delivery. See `vnx deliverable --help` for the full verb list. Background: [horizon planning](../modules/horizon-planning.md) and the [objective reconcile runbook](../operations/OBJECTIVE_RECONCILE.md).
 
 ## Modules
 

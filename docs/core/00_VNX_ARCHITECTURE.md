@@ -819,7 +819,7 @@ deliverables, dispatches and the dependencies between tracks are rows in it.
 `init-feature`, `dispatch` and `test*` verbs of `scripts/pr_queue_manager.py`
 are gone (`CHANGELOG.md`, 1.8.0, track `retire-feature-plan`, A6). A deliverable
 is planned and managed with `vnx deliverable` (`add`, `list`, `promote`,
-`close`, `set`, `retarget`, `withdraw`; the same verbs sit under `vnx horizon
+`close`, `set`, `retarget`, `withdraw`, `end-attempt`; the same verbs sit under `vnx horizon
 deliverable`). `retarget` and `withdraw` shipped in v1.8.0 (ADR-049, status Proposed). The
 dependency check of `pr_queue_manager.py` (`check_pr_dependencies`) answers from
 `track_dependencies`, and missing evidence counts as not ready. The roadmap

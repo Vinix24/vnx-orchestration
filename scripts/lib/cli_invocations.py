@@ -28,7 +28,7 @@ KNOWN_SUBCOMMANDS = tuple("""
 accept action claim classes grant offer probe propose repair resolve result
 ack activate add agents align analyze-sessions approve attest backfill backfill-reason batch bootstrap-hooks bootstrap-skills
 bootstrap-terminals check ci cleanup close closeout config context-manifest cost-report costs daily-metrics decide-rule decide-steering
-deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor done dream drift fabric-audit finish-worktree fireable gate
+deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor done dream drift end-attempt fabric-audit finish-worktree fireable gate
 gate-check gate-profile gate-reanchor grounding-shadow guard handoff help history horizon impact inbox init init-db
 insights install install-check install-git-hooks install-scheduler install-shell-helper install-validate
 intelligence-export intelligence-import issue learning link-pr list list-projects listen main-window mandate mark-ready

@@ -5032,8 +5032,11 @@ def _withdraw_check(conn: sqlite3.Connection, project_id: str, dispatch_id: str)
     return row
 
 
-def _withdraw_write(conn: sqlite3.Connection, project_id: str, dispatch_id: str, row: sqlite3.Row, reason: str) -> bool:
-    """Swap the row from its read track+state to withdrawn with its event in one transaction; False if it changed.
+def _withdraw_write(
+    conn: sqlite3.Connection, project_id: str, dispatch_id: str, row: sqlite3.Row, reason: str,
+    to_state: str = WITHDRAWN_STATE, event_type: str = WITHDRAWN_EVENT, extra: Optional[dict] = None,
+) -> bool:
+    """Swap the row from its read track+state to *to_state* (default withdrawn) with its event in one transaction; False if it changed.
 
     The track is in the swap: a retarget that moved the row in between leaves it untouched, so the
     event never names a track the deliverable has left. Any error, a failed commit included, rolls
@@ -5045,12 +5048,12 @@ def _withdraw_write(conn: sqlite3.Connection, project_id: str, dispatch_id: str,
         if conn.execute(
             "UPDATE dispatches SET state = ?, updated_at = ? "
             "WHERE dispatch_id = ? AND project_id = ? AND track IS ? AND state = ?",
-            (WITHDRAWN_STATE, _now_utc(), dispatch_id, project_id, track, prior),
+            (to_state, _now_utc(), dispatch_id, project_id, track, prior),
         ).rowcount == 1:
             _append_coordination_event(
-                conn, event_type=WITHDRAWN_EVENT, dispatch_id=dispatch_id, from_state=prior,
-                to_state=WITHDRAWN_STATE, actor="operator", reason=reason, project_id=project_id,
-                metadata={"track": track, "prior_state": prior},
+                conn, event_type=event_type, dispatch_id=dispatch_id, from_state=prior,
+                to_state=to_state, actor="operator", reason=reason, project_id=project_id,
+                metadata={"track": track, "prior_state": prior, **(extra or {})},
             )
             conn.commit()
             return True
@@ -5108,6 +5111,96 @@ def cmd_deliverable_withdraw(args: argparse.Namespace) -> int:
     else:
         print(f"\nvnx deliverable withdraw: {args.dispatch_id} (project '{project_id}')\n")
         print(f"  {prior} -> withdrawn on {row['track']} (reason: {reason})\n")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# A failed round: end-attempt (OI-3375)
+# ---------------------------------------------------------------------------
+
+# Its own name: the derived status reads deliverable_superseded and pr_merged as proof of delivery.
+ATTEMPT_ENDED_EVENT = "dispatch_attempt_ended"
+_ENDABLE_ATTEMPT_STATES = ("failed_delivery", "timed_out")
+
+
+def _end_attempt_refused(message: object, rc: int = 2) -> int:
+    print(f"deliverable end-attempt: {message}. No change made.", file=sys.stderr)
+    return rc
+
+
+def _end_attempt_check(
+    conn: sqlite3.Connection, project_id: str, dispatch_id: str, replaced_by: Optional[str],
+) -> sqlite3.Row:
+    """The failed round to end, or ``_WithdrawRefused`` naming why it may not be ended."""
+    query = "SELECT * FROM dispatches WHERE dispatch_id = ? AND project_id = ?"
+    row = conn.execute(query, (dispatch_id, project_id)).fetchone()
+    if row is None:
+        raise _WithdrawRefused(f"dispatch not found: {dispatch_id!r} (project {project_id!r})")
+    ref = (row["output_ref"] or "").strip() if "output_ref" in row.keys() else ""
+    if ref and _is_deliverable_row(row["metadata_json"]):
+        raise _WithdrawRefused(f"{dispatch_id!r} is a deliverable: use `vnx deliverable close` "
+                               "or `vnx deliverable withdraw`")
+    if row["state"] not in _ENDABLE_ATTEMPT_STATES:
+        raise _WithdrawRefused(f"{dispatch_id!r} has state {row['state']!r}: "
+                               "only failed_delivery or timed_out can be ended")
+    if replaced_by is not None:
+        if replaced_by == dispatch_id:
+            raise _WithdrawRefused("--replaced-by names the row itself")
+        successor = conn.execute(query, (replaced_by, project_id)).fetchone()
+        if successor is None:
+            raise _WithdrawRefused(f"--replaced-by {replaced_by!r} is not in project {project_id!r}")
+        if successor["track"] != row["track"]:
+            raise _WithdrawRefused(f"--replaced-by {replaced_by!r} stands on another track")
+        if successor["state"] != "completed":
+            raise _WithdrawRefused(f"--replaced-by {replaced_by!r} has state {successor['state']!r}, not 'completed'")
+    if not _has_table(conn, "coordination_events"):
+        raise _WithdrawRefused("the store has no coordination_events table, so the end cannot be recorded")
+    return row
+
+
+def cmd_deliverable_end_attempt(args: argparse.Namespace) -> int:
+    """End a failed round (``failed_delivery``/``timed_out`` -> ``expired``) with one event (OI-3375).
+
+    It says nothing about delivery. Order and exits as ``withdraw``: all checks (refusal: exit 2),
+    the ``state_mutation`` receipt, then the compare-and-swap with its event.
+    """
+    project_id, reason = (args.project_id or "").strip(), (args.reason or "").strip()
+    if not project_id:
+        return _end_attempt_refused("--project-id is required (ADR-007): none was supplied or resolved")
+    if not reason:
+        return _end_attempt_refused("--reason is required and may not be empty")
+    successor = {} if args.replaced_by is None else {"replaced_by": args.replaced_by}
+    conn = _db_conn(_resolve_state_dir(args.state_dir))
+    try:
+        row = _end_attempt_check(conn, project_id, args.dispatch_id, args.replaced_by)
+        prior = row["state"]
+        decision = {
+            "end_attempt_id": uuid.uuid4().hex, "dispatch_id": args.dispatch_id, "project_id": project_id,
+            "track": row["track"], "prior_state": prior, "to_state": "expired", "actor": "operator",
+            "reason": reason, **successor,
+        }
+        failed = _deliverable_mutation(
+            conn, _resolve_state_dir(args.state_dir), project_id, decision, "end_attempt",
+            lambda: _withdraw_write(conn, project_id, args.dispatch_id, row, reason,
+                                    "expired", ATTEMPT_ENDED_EVENT, successor),
+            f"{prior!r} on {row['track']!r}",
+        )
+        if failed:
+            return _end_attempt_refused(failed, rc=1)
+    except _WithdrawRefused as exc:
+        return _end_attempt_refused(exc)
+    except _RetargetLedgerFailed as exc:
+        return _end_attempt_refused(exc, rc=1)
+    except sqlite3.Error as exc:  # a read in the checks failed: no receipt, no change
+        return _end_attempt_refused(f"the store refused the end-attempt ({exc})", rc=1)
+    finally:
+        conn.close()
+
+    if args.json:
+        print(json.dumps({"dispatch": args.dispatch_id, "project_id": project_id, "track": row["track"],
+                          "prior_state": prior, "state": "expired", "reason": reason, **successor}, indent=2))
+    else:
+        print(f"deliverable end-attempt: {args.dispatch_id} {prior} -> expired on {row['track']} (reason: {reason})")
     return 0
 
 
@@ -6914,7 +7007,7 @@ def _add_deliverable_dependency_parsers(dlv_sub: Any, common: Any) -> None:
 
 
 def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
-    """``deliverable retarget`` and ``withdraw``: move a deliverable, or end it without delivery."""
+    """``deliverable retarget``, ``withdraw`` and ``end-attempt``: move or end, without delivery."""
     p = dlv_sub.add_parser("retarget", help="move a proposed/ready deliverable to another track")
     common(p)
     p.add_argument("dispatch_id")
@@ -6927,6 +7020,12 @@ def _add_deliverable_retarget_parser(dlv_sub: Any, common: Any) -> None:
     p.add_argument("dispatch_id")
     p.add_argument("--reason", required=True, help="why it is not built (REQUIRED, in the audit event)")
     p.set_defaults(func=cmd_deliverable_withdraw)
+    p = dlv_sub.add_parser("end-attempt", help="end a failed_delivery/timed_out round (not a deliverable)")
+    common(p)
+    p.add_argument("dispatch_id")
+    p.add_argument("--reason", required=True, help="why the round is ended (REQUIRED, in the audit event)")
+    p.add_argument("--replaced-by", dest="replaced_by", metavar="DISPATCH_ID", help="completed successor round")
+    p.set_defaults(func=cmd_deliverable_end_attempt)
 
 
 def _add_objective_queue_parser(obj_sub: Any, common: Any) -> None:

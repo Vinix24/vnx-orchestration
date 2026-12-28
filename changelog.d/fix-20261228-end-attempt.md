@@ -1,0 +1,1 @@
+- `vnx deliverable end-attempt <dispatch-id> --reason TEXT` ends a `failed_delivery` or `timed_out` round as `expired`, so it no longer holds its track on `queued` (OI-3375).
