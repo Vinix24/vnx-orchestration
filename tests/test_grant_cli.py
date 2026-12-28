@@ -87,7 +87,8 @@ def test_a_proposal_without_its_point_is_named_and_repaired(cli, monkeypatch, er
 @pytest.mark.parametrize("status, code, setup", [
     *((2, "input_invalid", lambda cli, over=over: cli.ask(**over)) for over in (
         {"max-uses": "4"}, {"max-uses": FAKE}, {"expires-at": FAKE}, {"items-file": FAKE}, {"items-file": None}, {"item": "dlv-1"},
-        {"action": FAKE}, {"holder": None, "hold": "x/t0"}, {"items": {}}, {"items-file": None, "item": "dlv-1"})),
+        {"action": FAKE}, {"holder": None, "hold": "x/t0"}, {"items": {}}, {"items-file": None, "item": "dlv-1"},
+        *({"items-file": None, "item": word, "action": "next_plan_task", "max-uses": "1", "holder": "vnx-dev/t0"} for word in ("stage", "cancel")))),
     *((2, code, lambda cli, argv=argv: cli.ask([{**ITEM, "argv": argv}])) for code, argv in (
         ("program_not_allowed", ["git"]), ("secret_detected", ["wc", FAKE]), ("restricted_path", ["wc", "../Klanten/zeta"]))),
     (2, "input_invalid", lambda cli: os.environ.update(VNX_PROJECT_ID="../x") or ["list"]),  # monkeypatch puts it back

@@ -41,7 +41,7 @@ Checked in the code of 2026-12-23:
 
 **2. Two actions, one execution path each.**
 
-*`next_plan_task`.* An item is `{"id": "<deliverable id>"}` and counts once. VNX promotes that deliverable and runs `vnx dispatch <id>` without any other argument, so no override, refire or gate option can be passed. It never merges, never skips a gate and never takes a deliverable outside `items`.
+*`next_plan_task`.* An item is `{"id": "<deliverable id>"}` and counts once. VNX promotes that deliverable and runs `vnx dispatch <id>` without any other argument, so no override, refire or gate option can be passed. It never merges, never skips a gate and never takes a deliverable outside `items`. An id that `vnx dispatch` reads as a word of its own (`stage`, `cancel`) is `input_invalid`.
 
 - It needs a deliverable of this project in state `proposed` or `ready`, a staged spec and no receipt yet; else `run` stops with `not_startable`, after the checks of decision 4, and claims nothing. In state `ready` the promotion is skipped.
 - Every hard finding of `deliverable_predecessor_gate.assess` is `predecessor_open`, also `predecessor_unknown`. That function returns no finding when the dependency table is absent; here an absent table is `predecessor_open`.
@@ -74,7 +74,7 @@ None of them has an option that writes a file or starts a program; the man pages
 
 - **Each item once.** The key of a use is grant, item and sequence number. A second call starts nothing and returns the existing outcome or `in_progress`, also after expiry or revocation. `--seq` runs from 1 to `times`; it is required when `times` is above 1 and is 1 otherwise.
 - **`unknown`.** A claim without an outcome whose process is positively gone, or whose number now belongs to a process with another start time, is `unknown`. A process that cannot be read counts as alive. VNX never runs that item again by itself.
-- **`vnx grant sync`** settles open claims whose process is gone. For `next_plan_task` it first looks whether the door knows the dispatch (`dispatch_id_use.has_receipt`, which also sees the start line). If so it writes `done` with reason `door_knows`: handed over, not merged. If not, or when that cannot be read, the use stays `unknown`. A state `proposed` or `ready` proves nothing, because every deliverable has one. A measurement stays `unknown`.
+- **`vnx grant sync`** settles open claims whose process is gone. For `next_plan_task` it first looks whether the door knows the dispatch (`dispatch_id_use.has_receipt`, which also sees the start line; a damaged line proves nothing here). If so it writes `done` with reason `door_knows`: handed over, not merged. If not, or when that cannot be read, the use stays `unknown`. A state `proposed` or `ready` proves nothing, because every deliverable has one. A measurement stays `unknown`.
 - **A claim counts for `max_uses`**, also when it fails or stays `unknown`.
 - `done` for `next_plan_task` means that the door ended with exit 0. Whether the work is good is for the review gates.
 

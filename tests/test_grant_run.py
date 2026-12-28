@@ -1,4 +1,4 @@
-"""ADR-116 SG-2: ``vnx grant run`` for the next plan task. The door is always a script in tmp_path."""
+"""ADR-116 SG-2: ``vnx grant run`` for the next plan task and ``vnx grant sync``. The door is always a script in tmp_path."""
 # ruff: noqa: F811  a fixture that is imported and then asked for
 import collections
 import contextlib
@@ -17,7 +17,7 @@ import grant_cli as gc
 import planning_cli
 import standing_grants as sg
 from test_grant_cli import cli  # noqa: F401  a fixture
-from test_standing_grants_claim import A, BREAK, END, NOW, PID, ROLE, add, box, propose, sql, use  # noqa: F401
+from test_standing_grants_claim import A, BREAK, DAY, END, NOW, PID, ROLE, add, box, claim, patch, propose, sql, use  # noqa: F401
 
 REF, ALIVE, WAIT = f"dispatch:{A}", dispatch_start.probe_process_started_at, subprocess.Popen.wait
 
@@ -134,7 +134,7 @@ def test_twenty_processes_at_the_same_time(run, db, monkeypatch, many):
 
 
 @pytest.mark.parametrize("where", ["claim", "promotion", "door"])
-def test_a_killed_run_is_unknown_and_never_starts_again(run, db, monkeypatch, where):
+def test_a_killed_run_is_unknown_until_the_receipts_hold_its_dispatch(run, db, monkeypatch, where):
     door(db, monkeypatch, "kill -9 $PPID" if where == "door" else "exit 0")
 
     def child():
@@ -146,7 +146,56 @@ def test_a_killed_run_is_unknown_and_never_starts_again(run, db, monkeypatch, wh
         gc.main(list(run.task))
     (gone := multiprocessing.get_context("fork").Process(target=child)).start(), gone.join(60)
     monkeypatch.setattr(dispatch_start, "probe_process_started_at", ALIVE)  # the real one: the process is really gone
-    before, count = db.ledger.read_bytes(), int(where == "door")
+    before, count, receipts = db.ledger.read_bytes(), int(where == "door"), db.state / "t0_receipts.ndjson"
     assert (gone.exitcode, rows(db)[0][A]) == (-9, "proposed" if where == "claim" else "ready")
     assert f"open claim {A}#1 unknown" in run("list")[1] and run(*run.task)[0] == 9 and len(starts(db)) == count
+    damaged = json.dumps({"dispatch_id": A})[:-1] + "\n"
+    for step in (lambda: None, lambda: receipts.write_text(json.dumps({"dispatch_id": A + "x"})), lambda: receipts.write_text(damaged),
+                 lambda: (receipts.unlink(), receipts.mkdir())):
+        step()
+        got, out, _ = run("sync", "--json")
+        assert (got, json.loads(out)["settled"], [one["item_id"] for one in json.loads(out)["unknown"]]) == (0, [], [A])
     assert db.ledger.read_bytes() == before
+    receipts.rmdir(), receipts.write_text(damaged + json.dumps({"dispatch_id": A}))
+    assert "the door knows it" in run("sync")[1] and uses(db) == [("done", "door_knows", None, REF)]
+    assert b'"written_by":"sync"' in (after := run.bytes())[0] and run("sync")[:2] == (0, "nothing to settle\n") and run.bytes() == after
+    assert run(*run.task)[0] == 0 and len(starts(db)) == count
+
+
+def test_sync_opens_the_points_that_are_missing_and_goes_on_after_a_failure(run, db, monkeypatch):
+    (first, *_), second = sg.read_fold(db.state, PID).proposals, propose(db, expires_at=END).proposal_sha256
+    claim(db), sql(db, "DELETE FROM project_config"), db.be("s-9")  # a live claim; then the switch is off and there is no role
+    before, empty, real = db.ledger.read_bytes(), {"opened": [], "settled": [], "unknown": []}, gc.qa.ask
+    db.clock = NOW + 30 * DAY
+    assert json.loads(run("sync", "--json")[1]) == empty and not db.inbox.exists()  # past their end
+    db.clock = NOW
+    with monkeypatch.context() as mp:
+        mp.setattr(gc.qa, "ask", lambda *a, **k: real(*a, **k) if first not in k["ref"] else (_ for _ in ()).throw(OSError()))
+        got, out, err = run("sync", "--json")
+    assert (got, err.split()[0], json.loads(out)) == (4, "ledger_unwritable", {**empty, "opened": [second]})
+    assert [json.loads(run("sync", "--json")[1]) for _ in "12"] == [{**empty, "opened": [first]}, empty]
+    assert [json.loads(line)["opened_by"] for line in db.inbox.read_bytes().splitlines()] == [ROLE, "operating/t0"] and db.ledger.read_bytes() == before
+
+
+def test_sync_settles_the_second_when_the_first_fails_and_never_a_measurement(run, db, monkeypatch):
+    gid, real = grant(db, ["dlv-n1", "dlv-n2"], 2), sg.record_result
+    [claim(db, grant_id=one, item_id=item) for one, item in ((gid, "dlv-n1"), (gid, "dlv-n2"), (db.measure, "m-1"))]
+    (db.state / "t0_receipts.ndjson").write_text("".join(json.dumps({"dispatch_id": one}) + "\n" for one in ("dlv-n1", "dlv-n2", "m-1")))
+    patch(dispatch_start, "probe_process_started_at", ("dead", None))(db, monkeypatch)
+    with monkeypatch.context() as mp:
+        mp.setattr(sg, "record_result", lambda *a, **k: real(*a, **k) if a[3] == 2 else (_ for _ in ()).throw(sg.LedgerUnwritable("ledger_unwritable")))
+        got, out, err = run("sync", "--json")
+    named = {kind: [one["item_id"] for one in json.loads(out)[kind]] for kind in ("settled", "unknown")}
+    assert (got, err.split()[0], named) == (4, "ledger_unwritable", {"settled": ["dlv-n2"], "unknown": ["dlv-n1", "m-1"]})
+    got, out, _ = run("sync")
+    assert got == 0 and f"{gid} dlv-n1#1 done" in out and "m-1#1 unknown, VNX never runs this item again" in out
+
+
+def test_sync_reads_again_what_a_run_wrote_just_before_it_ended(run, db, monkeypatch):
+    claim(db), (db.state / "t0_receipts.ndjson").write_text(json.dumps({"dispatch_id": A}))
+
+    def probe(pid):  # the run writes its failure and ends, after the first read of sync
+        sg.record_result(db.state, PID, db.task, 1, **gc._result("door_failed", 3, REF), written_by="run", now=NOW)
+        return "dead", None
+    monkeypatch.setattr(gc, "_rows", lambda *args: []), monkeypatch.setattr(dispatch_start, "probe_process_started_at", probe)
+    assert run("sync")[:2] == (0, "nothing to settle\n") and uses(db) == [("failed", "door_failed", 3, REF)]

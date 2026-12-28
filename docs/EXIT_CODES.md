@@ -94,8 +94,8 @@ The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_COD
 
 ### Standing grants (`vnx grant`, `scripts/grant_cli.py`)
 
-Decision 4 of ADR-116 has the exit codes and the reason codes (first word on stderr). After a `propose` without a point, repeat it with the `--expires-at` of the message.
-`vnx grant run` also ends with the state of the use: `7` it failed, `8` `in_progress`, `9` `unknown` (its process is gone; it is never started again).
+Decision 4 of ADR-116 has the exit codes and the reason codes (first word on stderr). After a `propose` without a point, run `vnx grant sync`, or repeat it with the `--expires-at` of the message.
+`vnx grant run` also ends with the state of the use: `7` it failed, `8` `in_progress`, `9` `unknown` (its process is gone; `vnx grant sync` settles it when the door knows the dispatch).
 
 ## Notes
 

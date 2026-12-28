@@ -21,6 +21,7 @@ READ_ONLY_PROGRAMS: Mapping[str, frozenset[int]] = MappingProxyType({  # name ->
 _AFTER_DASHES = {"ls": 1, "du": 1, "grep": 2}  # else they read the current folder: at least this many after ``--``
 _FIELDS = {"next_plan_task": {"id"}, "read_only_measurement": {"id", "argv", "times", "timeout_s"}}
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # never an option: the id becomes an argument of ``vnx dispatch``
+DOOR_WORDS = frozenset({"stage", "cancel"})  # the first arguments that ``scripts/commands/dispatch.sh`` takes for another branch
 
 
 def _argv_refusal(argv: object) -> Optional[str]:
@@ -44,7 +45,7 @@ def items_refusal(action: object, items: object) -> Optional[str]:
         return INPUT_INVALID
     for item in items:
         if not isinstance(item, Mapping) or set(item) != fields or not isinstance(name := item["id"], str) or (
-                not _ID.fullmatch(name) or name in seen):
+                not _ID.fullmatch(name) or name in seen or "argv" not in fields and name in DOOR_WORDS):
             return INPUT_INVALID
         seen.add(name)
         if "argv" in fields:
