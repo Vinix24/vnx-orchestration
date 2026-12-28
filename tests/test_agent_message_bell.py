@@ -1,4 +1,4 @@
-import json, os, shutil, subprocess, sys  # noqa: E401
+import fcntl, json, os, shutil, subprocess, sys, time  # noqa: E401
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -684,6 +684,32 @@ def test_a_refusal_that_cannot_be_written_lets_the_message_through(pair):
     refusals(pair).symlink_to(elsewhere)
     code, out, err = send(pair, sock(), **on)
     assert (code, err) == (0, "") and "permissionDecision" not in out and elsewhere.read_text() == ""
+    assert f"holds the role {PEER}." in out and "could not be decided: ledger_not_written." in out
+
+
+def test_a_torn_line_does_not_swallow_the_next_refusal(pair, monkeypatch):
+    on, write = certain(pair), os.write
+
+    def breaks(fd, data):
+        write(fd, data[:7])
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", breaks)
+        assert bell._recorded(messages_dir(pair), (ROLE, PEER)) == "ledger_not_written"
+    assert '"deny"' in send(pair, sock(), **on)[1]
+    piece, line = refusals(pair).read_bytes().splitlines()
+    assert len(piece) == 7 and json.loads(line)["to_role"] == PEER
+
+
+def test_a_lock_that_stays_taken_lets_the_message_through(pair):
+    on = certain(pair)
+    with open(messages_dir(pair) / "messages.ndjson.lock", "rb") as held:
+        fcntl.flock(held, fcntl.LOCK_SH)  # the reads of the hook pass, its write does not
+        began = time.monotonic()
+        code, out, err = send(pair, sock(), **on)
+    assert time.monotonic() - began < 3  # one second of waiting and the start of the hook
+    assert (code, err) == (0, "") and "permissionDecision" not in out and not refusals(pair).exists()
     assert f"holds the role {PEER}." in out and "could not be decided: ledger_not_written." in out
 
 
