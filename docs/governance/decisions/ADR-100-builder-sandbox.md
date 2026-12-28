@@ -95,6 +95,16 @@ Taken 2026-12-10 inside the builder sandbox (HEAD `8855b20ae`, Claude Code 2.1.3
 | M5 | harness lanes | `scripts/lib/subprocess_adapter.py:252`; `scripts/lib/dispatch_plan.py:302`; `tests/test_claude_sandbox_wiring.py:91`; receipts | `_sandbox_step` returns no sandbox when `--bare` is in the args; `_provider_reject` refuses only kimi and codex (and an unresolved AUTO); `test_harness_lane_argv_unchanged` pins it. 22 deepseek-harness builds from 2026-11-10 to 2026-11-23, none since #3273 |
 | M6 | pre-push record | `lane_publication.pre_push_state` (`scripts/lib/lane_publication.py:83`, `:226`); `scripts/pr_merge.py:708`, `:956`, `:1071` | the builder writes the record in its own worktree; only `red` on the pinned sha blocks; `not_run` and `stale` publish. CI runs on every PR and the merge door reads CI and every review seat itself |
 
+**M1, addition 2026-12-28 (OI-3506).** Measured on Claude Code 2.1.357 with the lane's sandbox block:
+`TMPDIR` inside a command stays `/tmp/claude-501` with no variable, with `CLAUDE_TMPDIR` and with
+`CLAUDE_CODE_TMPDIR`; with `CLAUDE_ENV_FILE=<file with export TMPDIR=<own>>` it is `<own>`, also in
+Python's `tempfile`, a `mktemp` template and a child `bash -c`. Claude Code reads the file itself, also
+where `denyRead` covers it, and runs it inside the sandbox. So the lane writes
+`<state dir>/claude_env/<dispatch-id>.sh` (0600, outside `allowWrite`) for a builder and a claude gate
+seat when `VNX_DISPATCH_TMP_ROOT` is set, and removes it at the close. A panel seat gets none, and an
+inherited `CLAUDE_ENV_FILE` never reaches a worker. A failed write is one warning: the commands then
+share `/tmp/claude-<uid>`, which stays writable because Claude Code adds it to every sandbox.
+
 ### Decisions
 
 **A1. No new grant** (M1 to M4). Temporary files, process info and the worktree lock get no write or process grant.

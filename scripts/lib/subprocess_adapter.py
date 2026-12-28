@@ -432,10 +432,14 @@ def _child_env(
     inside the worker, and the project the worker's switch decisions are for: the one the env
     already carries (the outer launchers stamp the door's), else the one its ``VNX_STATE_DIR``
     names. This innermost launcher starts no resolver process of its own (``resolve=False``).
+
+    An inherited ``CLAUDE_ENV_FILE`` is dropped first: it is a script of the session that fired the
+    dispatch and would run before every command of the worker. Only the lane's own passes (OI-3506).
     """
     import provider_switch
 
     merged_env = os.environ.copy()
+    merged_env.pop("CLAUDE_ENV_FILE", None)
     if extra_env:
         merged_env.update({k: v for k, v in extra_env.items() if v is not None})
     if dispatch_id:
