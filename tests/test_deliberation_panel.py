@@ -864,6 +864,22 @@ class TestLedgerReconciliation:
         assert res.unmeasured_seats == []
         assert res.ledger_divergences == []
 
+    def test_ledger_blocked_fails_the_seat_despite_a_full_answer(self, tmp_path):
+        """OI-3689: ``done`` counts as present, ``blocked`` as failed, whatever the text says."""
+        ledger = tmp_path / "t0_receipts.ndjson"
+
+        def dispatcher(provider, model, prompt, did):
+            status = "blocked" if provider == "codex" and "-diverge-" in did else "done"
+            _append_receipt(ledger, {"dispatch_id": did, "status": status})
+            return _fake_report(did, provider, 0, "a complete answer, cites file:line")
+
+        res = dp.run_deliberation(
+            "sweep", "q", dispatcher=dispatcher, roster=ROSTER, max_workers=3,
+            receipts_path=ledger,
+        )
+        assert [s["provider"] for s in res.failed_seats] == ["codex"]
+        assert len(res.present_lenses) == 2
+
     def test_ledger_without_record_marks_seat_unmeasured_not_present(self, tmp_path):
         """Branch 3a: the ledger EXISTS and is readable but has NO record of this
         dispatch-id (e.g. receipt-processing lag) → the seat is UNMEASURED: not
