@@ -239,6 +239,32 @@ class TestStateFreshnessDigestSurfacesAge:
         assert result.returncode == 0, result.stderr
 
 
+def _with_exclusions(tmp_path, monkeypatch, content: bytes) -> str:
+    _clean_env(monkeypatch)
+    t0_dir = _make_terminal_project(tmp_path)
+    _state_dir(tmp_path, monkeypatch)
+    ci = tmp_path / "project" / "scripts" / "ci"
+    ci.mkdir(parents=True)
+    (ci / "test_exclusions.txt").write_bytes(content)
+    return _run_hook(t0_dir, dict(os.environ))["hookSpecificOutput"]["additionalContext"]
+
+
+def test_expired_exclusions_show_five_lines_and_the_rest_as_a_number_without_blocking(tmp_path, monkeypatch):
+    rows = "".join(f"t{n}.py oi=OI-100{n} until=2000-01-01 # r\n" for n in range(7))
+    ctx = _with_exclusions(tmp_path, monkeypatch, rows.encode())
+    assert ctx.count("[EXPIRED EXCLUSION]") == 5 and "(+2 more expired exclusions)" in ctx, ctx
+    assert "[EXPIRED EXCLUSION] t0.py: ended 2000-01-01, " in ctx and "BLOCKED" not in ctx, ctx
+
+    worker = tmp_path / "project" / ".claude" / "terminals" / "T1"
+    worker.mkdir()
+    assert "EXPIRED EXCLUSION" not in json.dumps(_run_hook(worker, dict(os.environ)))
+
+
+def test_an_unreadable_exclusion_list_is_said_to_be_unknown(tmp_path, monkeypatch):
+    ctx = _with_exclusions(tmp_path, monkeypatch, b"\xff\xfe")
+    assert "[unknown] test exclusions: the list could not be read" in ctx, ctx
+
+
 class TestParkedArtifactIsShownNotHiddenAndNotBlocking:
     """absence-is-loud, punt 2: the age of an artifact whose producer the operator
     parked is a decision. It must read as a PARKED line (age and reason both
