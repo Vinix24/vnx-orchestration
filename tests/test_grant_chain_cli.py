@@ -123,9 +123,9 @@ def project(tmp_path):
 
 
 def use_and_revoke(project, grant, used, unused, outcome, code):
-    """Run, run again, report, revoke, run after the revocation, report. The claimed and the result line of the one use."""
+    """Run, run again, report, revoke, run after the revocation, report. The claimed and result line of the use, the first stderr."""
     since = ("grant", "report", "--since", (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d"))
-    first, _ = project("grant", "run", grant, "--item", used, code=code)
+    first, said = project("grant", "run", grant, "--item", used, code=code)
     after, starts = project.ledger.read_bytes(), project.starts.read_bytes() if project.starts.exists() else b""
     assert f"{grant} {used}#1 {outcome}, " in first and project("grant", "run", grant, "--item", used, code=code)[0] == first
     assert project.ledger.read_bytes() == after
@@ -140,12 +140,12 @@ def use_and_revoke(project, grant, used, unused, outcome, code):
     assert project("grant", "run", grant, "--item", used, code=code)[0] == first  # ADR-116, decision 3: also after a revocation
     assert project(*since)[0] == report and project.ledger.read_bytes() == revoked
     assert (project.starts.read_bytes() if project.starts.exists() else b"") == starts
-    return claimed, result
+    return claimed, result, said
 
 
 def test_the_chain_of_a_measurement(project):
     grant = project.grant(*project.measurement())
-    _, result = use_and_revoke(project, grant, "lines", "seconds", "done", 0)
+    _, result, _ = use_and_revoke(project, grant, "lines", "seconds", "done", 0)
     (output,) = (project.state / "standing_grants_output").iterdir()
     assert (result["exit_code"], result["reference"]) == (0, f"standing_grants_output/{output.name}")
     assert output.read_text().split() == ["2", "docs/plan.md"] and output.stat().st_mode & 0o777 == 0o600
@@ -153,7 +153,8 @@ def test_the_chain_of_a_measurement(project):
 
 def test_the_chain_of_a_plan_task(project):
     """The door is the real one. It starts the stand-in worker, which fails, so the door ends with exit 1. ``failed`` and exit 7
-    are therefore the right outcome here: ``done`` would need a model and a pull request."""
+    are therefore the right outcome here: ``done`` would need a model and a pull request. Only macOS with ``sandbox-exec`` starts
+    that worker: elsewhere the door refuses the start, because a builder never runs without its sandbox (ADR-100)."""
     project("objective", "add", "trk-1", "A track", "the plan has a third line", "--plan-scope", "light")
     (project.base / "task.md").write_text("Add a third line to docs/plan.md.\n")
     tasks = []
@@ -164,10 +165,17 @@ def test_the_chain_of_a_plan_task(project):
                 "--role", "backend-developer", "--slot", "T1", "--track", "trk-1")
     used, unused = tasks
     grant = project.grant(*project.propose("next_plan_task", "--item", used, "--item", unused))
-    claimed, result = use_and_revoke(project, grant, used, unused, "failed", 7)
+    claimed, result, said = use_and_revoke(project, grant, used, unused, "failed", 7)
     assert (result["reason"], result["exit_code"], result["reference"]) == ("door_failed", 1, f"dispatch:{used}")
     workers = [line for line in project.starts.read_text().splitlines() if line.startswith("claude -p ")]
-    assert len(workers) == 1 and workers[0].endswith(f"/dispatch-{used}")
+    receipts = map(json.loads, (project.state / "t0_receipts.ndjson").read_text().splitlines())
+    (cost_source,) = [one["cost_source"] for one in receipts if one["event_type"] == "dispatch_governed"]
+    if sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec"):  # the condition of `claude_sandbox._probe_sandbox`
+        assert len(workers) == 1 and workers[0].endswith(f"/dispatch-{used}")
+        assert cost_source != "unavailable:spawn_refused" and "lane_unsandboxed" not in said
+    else:  # the receipt says that no process started, and only the door's stderr says why
+        assert (workers, cost_source) == ([], "unavailable:spawn_refused")
+        assert "deliver() failed for ephemeral \u2014 lane_unsandboxed: needs macOS" in said
     with sqlite3.connect(project.state / "runtime_coordination.db") as conn:
         states = dict(conn.execute("SELECT dispatch_id, state FROM dispatches"))
         events = conn.execute("SELECT event_type, entity_id, actor, metadata_json FROM coordination_events WHERE event_type IN "
