@@ -86,7 +86,7 @@ class EnvLeftBehind:
     def pytest_runtest_teardown(self, item, nextitem):
         failing: list[str] = []
         try:
-            result = yield
+            result = yield  # wide fixtures close in here (_release), ahead of _compare
         finally:
             try:
                 failing = self._compare(item, nextitem)
@@ -131,6 +131,10 @@ class EnvLeftBehind:
             self._broke(f"closing fixture {fixturedef.argname}", exc)
 
     def _release(self, fixturedef) -> None:
+        """A session or package fixture closes inside the teardown of the last test under its
+        node: the run's (session) or the package's. ``pytest_runtest_teardown`` runs ``_compare``
+        after its ``yield``, so ``self.before`` still holds that file's snapshot here.
+        """
         if fixturedef not in self.held:
             return
         order = list(self.held)

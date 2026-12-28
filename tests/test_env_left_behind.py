@@ -182,3 +182,26 @@ def test_what_is_left_of_a_wide_fixture_is_named(tmp_path, change, teardown, kin
     code, output, lines = _run(tmp_path, files, extra=_WIDE.format(scope="session", teardown=teardown))
     assert lines == [_line("test_a.py", "ELB_WIDE", kind, "test_reads")], output
     assert code == 1 and "2 passed, 1 error" in output, output
+
+
+_RECORDS = """
+release, compare = env_left_behind.EnvLeftBehind._release, env_left_behind.EnvLeftBehind._compare
+def note(line):
+    with open("order.txt", "a") as out: out.write(line + "\\n")
+def noted_release(self, fixturedef):
+    if fixturedef.argname == "wide_env" and fixturedef in self.held:
+        note(f"release, before is set: {self.before is not None}")
+    release(self, fixturedef)
+def noted_compare(self, item, nextitem):
+    note(f"compare {item.nodeid}")
+    return compare(self, item, nextitem)
+env_left_behind.EnvLeftBehind._release, env_left_behind.EnvLeftBehind._compare = noted_release, noted_compare
+"""
+
+
+def test_a_session_fixture_closes_before_the_last_comparison(tmp_path):
+    extra = _WIDE.format(scope="session", teardown=_CLOSES) + _RECORDS
+    code, output, _ = _run(tmp_path, {"test_a.py": _READS, "test_b.py": _READS}, extra=extra)
+    assert code == 0, output
+    assert (tmp_path / "order.txt").read_text().splitlines() == [
+        "compare test_a.py::test_reads", "release, before is set: True", "compare test_b.py::test_reads"]
