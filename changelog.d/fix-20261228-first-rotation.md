@@ -1,0 +1,1 @@
+- `vnx msg`: the first planned rotation of a role that never had a listener is accepted, and a text field that is too long is refused with its size and limit (OI-3704, OI-3706).
