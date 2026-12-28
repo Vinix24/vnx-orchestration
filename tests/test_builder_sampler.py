@@ -102,7 +102,7 @@ def test_helpers_and_commands():
     assert pids(sampler) == [200, 202, 301]
     assert sampler.live_commands[1][1:] == (T0, "pytest", "/usr/bin/pytest tests")
     value = "hunter2hunter2hunter2"
-    world.processes = table(p200=proc(BUILDER, 200, " ".join(["deploy", "--password", value])))
+    world.processes = table(p200=proc(BUILDER, 200, "=".join(["deploy --password", value])))
     assert value not in repr(sampler.sample(60))  # the raw command line is masked
 
 
