@@ -56,7 +56,9 @@ def _prompt(monkeypatch, root: Path) -> str:
 
 def test_other_project_gets_the_general_rules_and_none_of_the_fabric(monkeypatch, tmp_path):
     prompt = _prompt(monkeypatch, tmp_path)
-    assert [word for word in FABRIC_ONLY if word in prompt] == []
+    # The prompt names scripts by resolved absolute path, and that folder name is not a rule.
+    rules = prompt.replace(str(REPO), "")
+    assert [word for word in FABRIC_ONLY if word in rules] == []
     assert [rule for rule in GENERAL if rule not in prompt] == []
 
 
