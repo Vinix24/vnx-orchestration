@@ -328,6 +328,26 @@ install_shim() {
   success "Shim installed: ${shim_path}"
 }
 
+# Runs in a subshell of its own: no VNX_* value of the operator's shell may steer
+# the check towards a real project or store.
+_run_schema_check() (
+  local db_init="$1" version_dir="$2" tmp_db="$3" name
+  for name in ${!VNX_@}; do unset "$name"; done
+  VNX_HOME="$version_dir" VNX_DATA_DIR="$tmp_db" VNX_DATA_DIR_EXPLICIT=1 \
+    VNX_STATE_DIR="$tmp_db/state" VNX_PROJECT_ID=install-check \
+    PYTHONDONTWRITEBYTECODE=1 python3 "$db_init"
+)
+
+# The line that says why: the last [ERROR] that is not a closing summary, or the
+# last line of the output when the program crashed or logged no such error.
+_schema_error_line() {
+  printf '%s\n' "$1" | sed $'s/\x1b\\[[0-9;]*m//g' | awk '
+    NF { last = $0 }
+    /^Traceback/ { crashed = 1 }
+    /\[ERROR\]/ && !/(Prerequisites check|Database initialization|Database verification) failed$/ { why = $0 }
+    END { line = (crashed || why == "") ? last : why; print (line == "") ? "no output" : line }'
+}
+
 # ---------------------------------------------------------------------------
 # verify_install — post-install sanity checks
 # ---------------------------------------------------------------------------
@@ -362,11 +382,11 @@ verify_install() {
     if [ -f "$db_init" ]; then
       local tmp_db
       tmp_db="$(mktemp -d "${TMPDIR:-/tmp}/vnx.XXXXXX")" || die "mktemp failed for schema validation"
-      if VNX_HOME="$version_dir" VNX_DATA_DIR="$tmp_db" VNX_STATE_DIR="$tmp_db/state" \
-           python3 "$db_init" >/dev/null 2>&1; then
+      local check_out
+      if check_out="$(_run_schema_check "$db_init" "$version_dir" "$tmp_db" 2>&1)"; then
         success "Schema validation passed (temp dir)"
       else
-        warn "Schema validation returned non-zero — may need manual 'vnx init-db'"
+        warn "Schema validation returned non-zero: $(_schema_error_line "$check_out")"
       fi
       rm -rf "$tmp_db"
     else

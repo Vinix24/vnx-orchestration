@@ -667,11 +667,9 @@ pyenv global 3.11.9
 
 ### Schema bootstrap check non-zero
 
-The install succeeded but schema validation returned non-zero. Run init-db manually:
-
-```bash
-cd /path/to/your-project && vnx init-db
-```
+The install succeeded, but the new version could not build an empty store in a temporary folder.
+The warning ends with the error line of that check. It is a fault in the schema (or the Python setup)
+of this version, not in the store of a project: report the line, or install another version.
 
 ### Idempotency: re-running with the same version
 
