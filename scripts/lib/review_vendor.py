@@ -54,8 +54,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -87,6 +88,12 @@ _MODEL_PLACEHOLDERS = frozenset({"", "default", "auto", "none"})
 MODEL_MATCH_REASON = "model_matches_builder"
 MODEL_UNKNOWN_REASON = "model_unknown_for_same_vendor"
 MODEL_MATCH_STATUS = "model_match"
+# Programme decision 309, point 4 (operator, 2026-12-27): what codex builds is read by
+# Claude or DeepSeek, never by codex itself, on whatever model and in whatever round.
+NEVER_REVIEWS_ITSELF_VENDORS = frozenset({"openai"})
+NEVER_REVIEWS_ITSELF_REASON = "builder_vendor_never_reviews_itself"
+_DISPATCH_LINE = re.compile(r"^[ \t]*Dispatch-ID:[ \t]*(\S+)[ \t\r]*$", re.MULTILINE)
+_DISPATCH_BRANCH = re.compile(r"(?:^|/)dispatch/([^/\s]+)$")
 
 RULE_APPLIED = "applied"
 RULE_NOT_APPLIED = "not_applied"
@@ -165,6 +172,9 @@ class BuilderVendor:
     # The model the build ran, the spec's own when it names one, else the one its
     # receipt names (empty when neither can be named).
     effective_model: str = ""
+    # Every build in the PR by a vendor of NEVER_REVIEWS_ITSELF_VENDORS, and what was read to find them.
+    own_vendor_builds: Tuple["BuilderVendor", ...] = ()
+    pr_builders: Optional[Dict[str, Any]] = None
 
     @property
     def applies(self) -> bool:
@@ -179,8 +189,9 @@ class BuilderVendor:
             "model": self.model or None,
             "builder_model": self.effective_model or None,
             "source": self.source or None,
-            "rule": RULE_APPLIED if self.applies else RULE_NOT_APPLIED,
+            "rule": RULE_APPLIED if self.applies or self.own_vendor_builds else RULE_NOT_APPLIED,
             "reason": self.reason,
+            **({"pr_builders": self.pr_builders} if self.pr_builders is not None else {}),
         }
 
 
@@ -249,32 +260,90 @@ def resolve_builder_vendor(dispatch_id: Optional[str], *, data_dir: Path) -> Bui
     return found[0]
 
 
+def pr_dispatch_ids(dispatch_id: str, branch: str, messages: Optional[List[str]]) -> Tuple[List[str], str]:
+    """The dispatches that built in a PR, and how far its commits were read.
+
+    The dispatch of the request, the one the head branch names, and each
+    ``Dispatch-ID:`` line of ``messages`` (None: the commits were not read).
+    ``gh`` lists the first 100 commits and says nothing about the rest.
+    """
+    on_branch = _DISPATCH_BRANCH.search(_text(branch))
+    ids = [_text(dispatch_id), on_branch.group(1) if on_branch else ""]
+    for message in messages or ():
+        ids.extend(_DISPATCH_LINE.findall(message))
+    commits = "not_read" if messages is None else "read" if len(messages) < 100 else "first_100_only"
+    return [did for did in dict.fromkeys(ids) if did], commits
+
+
+def with_pr_builders(builder: BuilderVendor, ids: List[str], commits: str, *, data_dir: Path) -> BuilderVendor:
+    """``builder`` with every build among ``ids`` whose vendor never reviews itself.
+
+    A spec counts when its provider or its model names such a vendor, also when
+    the two contradict each other. An id whose spec is absent or names no maker
+    is ``skipped`` on the record, with the reason.
+    """
+    builds: List[BuilderVendor] = []
+    skipped: Dict[str, str] = {}
+    for did in ids:
+        specs, why_none = dispatch_spec_paths(did, data_dir=data_dir)
+        if not specs:
+            skipped[did] = why_none
+        for build in (_builder_from_spec_file(did, path, Path(data_dir)) for path in specs or ()):
+            own = {vendor_of(build.provider), vendor_of(build.model)} & NEVER_REVIEWS_ITSELF_VENDORS
+            if own:
+                builds.append(replace(build, vendor=own.pop()))
+            elif not build.applies:
+                skipped[did] = build.reason
+    return replace(builder, own_vendor_builds=tuple(builds), pr_builders={
+        "dispatch_ids": ids, "commits": commits, "skipped": skipped,
+        "never_reviews_itself": [
+            {"dispatch_id": b.dispatch_id, "vendor": b.vendor, "builder_model": b.effective_model or None} for b in builds
+        ],
+    })
+
+
+def _builds_of_reviewers_vendor(gate: str, builder: Optional[BuilderVendor]) -> List[BuilderVendor]:
+    vendor = gate_vendor(gate)
+    if builder is None or vendor is None:
+        return []
+    return [build for build in (builder, *builder.own_vendor_builds) if build.vendor == vendor]
+
+
 def vendor_match_hop(gate: str, builder: Optional[BuilderVendor]) -> Optional[Dict[str, Any]]:
-    """The takeover hop for ``gate`` when it runs the builder's model, else None.
+    """The takeover hop for ``gate`` when it may not read what ``builder`` built, else None.
 
     A reviewer of another vendor, or of the builder's vendor on a different
     model, is not passed over. Same vendor with either model unknown is (fail
     closed), and the hop says which. Listed gates may run a known equal model.
+    A vendor of NEVER_REVIEWS_ITSELF_VENDORS is passed over on every model, for
+    every build of its own in the PR, unless the gate is listed.
     """
-    if builder is None or not builder.applies:
-        return None
-    reviewer_vendor = gate_vendor(gate)
-    if reviewer_vendor is None or reviewer_vendor != builder.vendor:
-        return None
+    hops = (_build_hop(gate, build) for build in _builds_of_reviewers_vendor(gate, builder))
+    return next((hop for hop in hops if hop is not None), None)
+
+
+def _build_hop(gate: str, builder: BuilderVendor) -> Optional[Dict[str, Any]]:
+    """The hop for ``gate`` over one build of its own vendor, or None when it may read that build."""
     allowed, _source = same_model_gates()
     reviewer_model = gate_lane_contract.gate_model(gate) or ""
     names = (("builder", builder.effective_model), ("reviewer", reviewer_model))
     served = {who: comparable_model_name(name) for who, name in names}
     unresolved = [(who, name) for who, name in names if not served[who]]
-    if not unresolved and (served["builder"] != served["reviewer"] or gate in allowed):
+    never = builder.vendor in NEVER_REVIEWS_ITSELF_VENDORS and gate not in allowed
+    if not never and not unresolved and (served["builder"] != served["reviewer"] or gate in allowed):
         return None
     return {
         "gate": gate,
-        "reason": MODEL_UNKNOWN_REASON if unresolved else MODEL_MATCH_REASON,
+        "reason": NEVER_REVIEWS_ITSELF_REASON if never else MODEL_UNKNOWN_REASON if unresolved else MODEL_MATCH_REASON,
         "status": MODEL_MATCH_STATUS,
         "builder_model": builder.effective_model or None,
         "reviewer_model": reviewer_model or None,
-        "detail": _model_match_detail(gate, reviewer_vendor, reviewer_model, builder, unresolved, served["builder"]),
+        "detail": (
+            f"{gate} is a {builder.vendor} reviewer on {reviewer_model or '(unknown model)'} and dispatch "
+            f"{builder.dispatch_id} built in this PR on {builder.provider or '?'}/"
+            f"{builder.effective_model or '(unknown model)'}: {builder.vendor} never reviews its own build, on whatever model"
+        ) if never else _model_match_detail(
+            gate, builder.vendor or "", reviewer_model, builder, unresolved, served["builder"]),
     }
 
 
@@ -282,20 +351,23 @@ def same_vendor_record(gate: str, builder: Optional[BuilderVendor], record: Dict
     """``record`` (a seat's ``builder_vendor``) as it reads when ``gate`` fills the seat.
 
     A known different model says model_differs; a permitted equal model says
-    same_model_allowed with the setting's source. Unknown models grant nothing.
-    Any other record comes back unchanged.
+    same_model_allowed with the setting's source, and so does the record of a
+    listed gate whose vendor never reviews itself, on another model too.
+    Unknown models grant nothing. Any other record comes back unchanged.
     """
-    if builder is None or not builder.applies or gate_vendor(gate) != builder.vendor:
+    builds = _builds_of_reviewers_vendor(gate, builder)
+    if builder is None or not builds:
         return record
     allowed, source = same_model_gates()
     reviewer_model = gate_lane_contract.gate_model(gate)
-    built, reviewed = comparable_model_name(builder.effective_model), comparable_model_name(reviewer_model)
-    if not built or not reviewed or (built == reviewed and gate not in allowed):
+    built, reviewed = [comparable_model_name(b.effective_model) for b in builds], comparable_model_name(reviewer_model)
+    by_setting = reviewed in built or gate_vendor(gate) in NEVER_REVIEWS_ITSELF_VENDORS
+    if not all(built) or not reviewed or (by_setting and gate not in allowed):
         return record
     return {
         **record,
-        "rule": "same_model_allowed" if built == reviewed else RULE_MODEL_DIFFERS,
-        **({"same_model_gates_source": source} if built == reviewed else {}),
+        "rule": "same_model_allowed" if reviewed in built else RULE_MODEL_DIFFERS,
+        **({"same_model_gates_source": source} if by_setting else {}),
         "builder_model": builder.effective_model or None,
         "reviewer_model": reviewer_model,
     }

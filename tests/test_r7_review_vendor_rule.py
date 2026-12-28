@@ -286,7 +286,7 @@ class TestVendorRuleInTheWalk:
         assert seat["gate"] == "glm_gate"
         assert seat["seat"] == "codex_gate"
         assert seat["takeover_from"] == "codex_gate"
-        assert seat["takeover_reason"] == MODEL_MATCH_REASON
+        assert seat["takeover_reason"] == review_vendor.NEVER_REVIEWS_ITSELF_REASON
         assert not (store["requests"] / f"pr-{pr}-codex_gate.json").exists()
 
     def test_only_same_vendor_reviewers_left_ends_unfilled_never_on_deepseek(self, store):
