@@ -41,7 +41,7 @@ import stat
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, Dict, List, Optional, Sequence
+from typing import IO, Callable, Dict, List, Optional, Sequence
 
 from atomic_io import atomic_write_text
 
@@ -421,6 +421,12 @@ def create_gate_worktree(
     A worktree whose step 3 failed is removed before the error is raised.
     """
     root = fetch_branch(branch, gate=gate, identifier=identifier, project_root=project_root)
+    return _add_detached(root, f"origin/{branch}", branch, gate, identifier, _install_review_instructions)
+
+
+def _add_detached(root: Path, commit: str, branch: str, gate: str, identifier: str,
+                  prepare: Callable[[Path], None]) -> Path:
+    """Check *commit* out in a new worktree under its lifetime lock, then *prepare* it; *branch* is for the messages."""
     wt_path = _worktree_dir(root, gate, identifier)
     wt_path.parent.mkdir(parents=True, exist_ok=True)
     # Taken BEFORE the checkout exists: no remover ever sees an unlocked gate tree.
@@ -430,7 +436,7 @@ def create_gate_worktree(
     try:
         with _worktree_lock(root):
             subprocess.run(
-                ["git", "worktree", "add", "--detach", str(wt_path), f"origin/{branch}"],
+                ["git", "worktree", "add", "--detach", str(wt_path), commit],
                 cwd=str(root), check=True, capture_output=True, text=True, timeout=30,
             )
         created = True
@@ -445,7 +451,7 @@ def create_gate_worktree(
             _release_lifetime_lock(wt_path)
 
     try:
-        _install_review_instructions(wt_path)
+        prepare(wt_path)
     except GateWorktreeError as exc:
         remove_gate_worktree(wt_path, project_root=root)
         raise GateWorktreeError(
@@ -453,8 +459,35 @@ def create_gate_worktree(
             f"branch={branch!r}: {exc}"
         ) from exc
 
-    log.info("gate worktree created: %s (origin/%s, detached)", wt_path, branch)
+    log.info("gate worktree created: %s (%s, detached)", wt_path, commit)
     return wt_path.resolve()
+
+
+def create_merge_result_worktree(*, project_root: Path, pr_number: int, commit: str) -> Path:
+    """Check the merge result *commit* of a PR out (ADR-109); no AGENTS.md: the tree is what is tested."""
+    if type(pr_number) is not int or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", str(commit)):
+        raise GateWorktreeError("create_merge_result_worktree: invalid PR number or commit")
+    root = _resolve_project_root(project_root)
+    return _add_detached(root, commit, commit, "merge-result", str(pr_number), lambda wt_path: None)
+
+
+def remove_dead_merge_result_worktrees(project_root: Path) -> None:
+    """Remove the merge-result worktrees whose lifetime lock is free: the maker is gone. Never raises."""
+    try:
+        import worktree_location
+        root = _resolve_project_root(project_root)
+        found = worktree_location.create_root_for(root).glob(f"{_MANAGED_WORKTREE_PREFIX}merge-result-*")
+        for wt_path in [path for path in found if path.is_dir()]:
+            handle = open(gate_lifetime_lock_path(wt_path), "a+")
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:  # vnx-silent-except: a live run holds it
+                handle.close()
+                continue
+            _lifetime_locks[str(wt_path.resolve())] = handle
+            remove_gate_worktree(wt_path, project_root=root)
+    except Exception as exc:  # vnx-silent-except: cleanup must not end a run; what stays is logged
+        log.warning("dead merge-result worktrees not removed: %s", exc)
 
 
 def _rmtree_fallback_refusal(resolved: Path, root: Path) -> str:

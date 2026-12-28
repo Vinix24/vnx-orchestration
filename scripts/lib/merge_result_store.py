@@ -224,13 +224,19 @@ class MergeResultStore:
 
     def evidence(self, pr_number: int, head_sha: str, base_sha: str) -> Evidence:
         """Read-only answer for one exact pair; never raises for a damaged store."""
+        return self._read("pr_number=? AND head_sha=? AND base_sha=?", pr_number, head_sha, base_sha)
+
+    def run(self, run_id: str) -> Evidence:
+        """The same read-only answer for one run."""
+        return self._read("run_id=?", run_id)
+
+    def _read(self, where: str, *args) -> Evidence:
         try:
             uri = db_path_from_state_dir(self.state_dir).resolve().as_uri() + "?mode=ro"
             with closing(sqlite3.connect(uri, uri=True)) as conn:
                 conn.row_factory = sqlite3.Row
                 return _judge(conn.execute(
-                    "SELECT * FROM merge_result_runs WHERE project_id=? AND pr_number=?"
-                    " AND head_sha=? AND base_sha=? ORDER BY attempt DESC",
-                    (self.project_id, pr_number, head_sha, base_sha)).fetchall())
-        except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError) as exc:
+                    f"SELECT * FROM merge_result_runs WHERE project_id=? AND {where}"
+                    " ORDER BY attempt DESC", (self.project_id, *args)).fetchall())
+        except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError, IndexError) as exc:
             return Evidence("unreadable", reason=f"{type(exc).__name__}: {exc}")

@@ -29,6 +29,7 @@ pre_push_command: "<shell command>"
 ```
 
 - **The file must be committed.** A builder works in a fresh git worktree, which holds only tracked files. An ignored or untracked `config.yml` gives `no_command`. If `.gitignore` ignores `.vnx/`, replace that line with `.vnx/*` followed by a negation line for `.vnx/config.yml` (the same name with a leading `!`), and commit the file.
+- `pre_push_check.py --command "<shell command>"` runs that command in the place of this key; an empty value is no option.
 - One line, no trailing comment. One pair of surrounding quotes is removed.
 - The command runs with `/bin/sh` from the repository root.
 

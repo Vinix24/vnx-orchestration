@@ -137,6 +137,14 @@ def test_a_damaged_column_is_unreadable(tmp_path, column, value):
     assert store.evidence(*PAIR).state == "unreadable"
 
 
+def test_a_missing_column_is_unreadable(tmp_path):
+    store = make(tmp_path)
+    assert passed(store, *running(store))
+    assert store.run(store.evidence(*PAIR).run_id).state == "pass" and store.run("x").state == "unreadable"
+    sql(tmp_path, "ALTER TABLE merge_result_runs DROP COLUMN command_digest")
+    assert store.evidence(*PAIR).state == "unreadable"
+
+
 def test_missing_stores_are_unreadable_and_stay_untouched(tmp_path):
     store, db = make(tmp_path), tmp_path / "runtime_coordination.db"
     assert store.evidence(*PAIR).state == "unreadable" and not db.exists()

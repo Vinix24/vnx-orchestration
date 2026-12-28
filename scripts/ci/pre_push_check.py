@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pre-push check: run what CI would run on the files this branch touched.
 
-Usage: pre_push_check.py [--base origin/main] [--repo <dir>] [--record <path>]
+Usage: pre_push_check.py [--base origin/main] [--repo <dir>] [--record <path>] [--command <shell command>]
 
 Touched files are `git diff --name-only --diff-filter=d <base>...HEAD`
 (committed work only, deleted files left out). Steps, in order, each with a
@@ -621,8 +621,8 @@ def run_plugin(repo: Path, command: str) -> int:
     return 1
 
 
-def run_check(repo: Path, base: str, pre_existing: list[str], red: list) -> int:
-    command = read_config_command(repo)
+def run_check(repo: Path, base: str, pre_existing: list[str], red: list, command: str = "") -> int:
+    command = command if command.strip() else read_config_command(repo)
     if command:
         return 0 if guarded("pre_push_command", lambda: run_plugin(repo, command) == 0, red) else 1
     if not (repo / FABRIC_MARKER).is_file():
@@ -667,12 +667,12 @@ def record_lines(output: str) -> list[str]:
     return lines
 
 
-def _checked(repo: Path, base: str, record: Path | None) -> int:
+def _checked(repo: Path, base: str, record: Path | None, command: str = "") -> int:
     tee = _Tee(sys.stdout)
     pre_existing: list[str] = []
     red: list[tuple[str, bool]] = []
     with contextlib.redirect_stdout(tee):
-        code = run_check(repo, base, pre_existing, red)
+        code = run_check(repo, base, pre_existing, red, command)
     if record is None:
         return code
     output = tee.getvalue()
@@ -706,6 +706,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="origin/main", help="base ref (default origin/main)")
     parser.add_argument("--repo", default=".", help="repository directory (default .)")
     parser.add_argument("--record", default=None, help="write a JSON record of the result to this path")
+    parser.add_argument("--command", default="", help="run this in the place of pre_push_command (empty: no option)")
     args = parser.parse_args(argv)
     record = Path(args.record).resolve() if args.record else None
     if record is not None:
@@ -720,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
             raise BadInput(f"not a directory: {repo}")
         repo = Path(git(repo, "rev-parse", "--show-toplevel").strip())
         git(repo, "rev-parse", "--verify", "--quiet", f"{args.base}^{{commit}}")
-        return _checked(repo, args.base, record)
+        return _checked(repo, args.base, record, args.command)
     except BadInput as exc:
         print(f"pre-push check: bad input: {exc}", file=sys.stderr)
         return 2
