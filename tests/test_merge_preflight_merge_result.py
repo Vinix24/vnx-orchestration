@@ -14,6 +14,7 @@ sys.path[:0] = [str(ROOT / name) for name in ("scripts", "scripts/lib", "tests")
 import merge_preflight_merge_result as preflight  # noqa: E402
 import merge_result_gate as mrg  # noqa: E402
 import pr_merge  # noqa: E402
+from append_receipt_internals.payload import _CHAIN_LINK_ENV_FIELDS  # noqa: E402
 from test_merge_result_gate import world  # noqa: E402,F401
 from test_pr_merge_door_permit import GO, PR, PR_DATA, SHA, _merged, _refusal, _run, door  # noqa: E402,F401
 from test_pr_merge_main_gate import _lock_is_free, _lock_path  # noqa: E402
@@ -21,7 +22,7 @@ from test_pr_merge_main_gate import _lock_is_free, _lock_path  # noqa: E402
 EXAMPLE = ROOT / "tests" / "data" / "merge_door_mode_off.json"  # recorded with the door before MR-3a
 # Another value in every run, checkout or environment. The log lines of the config reader are left out for the same reason.
 VOLATILE = {"timestamp", "integrity_sha256", "door_version", "published_at", "ingested_at", "outcome_id", "writer_sha", "actor_class",
-            "task_class", "tier_to", "merge_tree_unavailable"}
+            "merge_tree_unavailable"}
 
 
 def plain(value):
@@ -44,6 +45,8 @@ def off_example(door, capsys, tmp_path):
 
 def test_mode_off_leaves_output_and_receipts_as_they_were(door, capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(pr_merge, "check_merge_result", lambda *a: pytest.fail("mode off looks at nothing"))
+    for name, _field in _CHAIN_LINK_ENV_FIELDS:  # a builder's lane sets these and the receipt writer copies them
+        monkeypatch.delenv(name, raising=False)
     assert off_example(door, capsys, tmp_path) == json.loads(EXAMPLE.read_text()) and not _lock_path(door).exists()
 
 
