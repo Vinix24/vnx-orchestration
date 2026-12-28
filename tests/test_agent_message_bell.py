@@ -660,6 +660,40 @@ def test_the_hourly_limit_of_the_route_lets_the_message_through(pair, sent, deni
     assert ('"deny"' in out) is denied
 
 
+def refusals(box):
+    return messages_dir(box) / "sendmessage-refusals.ndjson"
+
+
+def test_a_denied_call_leaves_one_line_without_the_text(pair):
+    on = certain(pair)
+    before = ledger(pair)
+    assert '"deny"' in send(pair, sock(), **on)[1]
+    assert ledger(pair) == before and refusals(pair).stat().st_mode & 0o777 == 0o600
+    (line,) = [json.loads(row) for row in refusals(pair).read_text().splitlines()]
+    assert set(line) == {"schema", "event_id", "ts", "project_id", "from_role", "to_role"}
+    assert (line["schema"], line["project_id"]) == ("sendmessage_refusal/1", "demo")
+    assert (line["from_role"], line["to_role"]) == (ROLE, PEER)
+    for path in messages_dir(pair).rglob("*"):
+        assert path.is_dir() or BODY.encode() not in path.read_bytes(), path
+
+
+def test_a_refusal_that_cannot_be_written_lets_the_message_through(pair):
+    on = certain(pair)
+    elsewhere = pair / "elsewhere"
+    elsewhere.write_text("")
+    refusals(pair).symlink_to(elsewhere)
+    code, out, err = send(pair, sock(), **on)
+    assert (code, err) == (0, "") and "permissionDecision" not in out and elsewhere.read_text() == ""
+    assert f"holds the role {PEER}." in out and "could not be decided: ledger_not_written." in out
+
+
+@pytest.mark.parametrize("switch, env", [("0", {}), ("1", {"VNX_MSG_RATE_PER_HOUR": "0"})],
+                         ids=["off", "not-certain"])
+def test_no_refusal_makes_no_file(pair, switch, env):
+    assert send(pair, sock(), **{**certain(pair, switch=switch), **env})[0] == 0
+    assert not refusals(pair).exists()
+
+
 RINGS = (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')
 def watched(box):
     said = {"hookEventName": "CwdChanged", "watchPaths": [str(bell.bell_path(messages_dir(box), ROLE))]}

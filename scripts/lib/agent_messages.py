@@ -30,6 +30,7 @@ import config_registry
 logger = logging.getLogger(__name__)
 
 LEDGER, LOCK, SCHEMA = "messages.ndjson", "messages.ndjson.lock", "agent_message/1"
+REFUSALS, REFUSAL_SCHEMA = "sendmessage-refusals.ndjson", "sendmessage_refusal/1"
 LOCK_WAIT_S, LINE_MAX, BODY_MAX = 10.0, 32768, 4096
 STATES = ("new", "taken", "waiting", "done", "declined", "unknown")
 OUTCOMES = frozenset({"waiting", "done", "declined", "unknown"})
@@ -474,11 +475,11 @@ def read_fold(directory: Path) -> Fold:
     return _read(directory).snapshot()
 
 
-def _append(directory: Path, payload: bytes) -> None:
+def _append(directory: Path, payload: bytes, name: str = LEDGER) -> None:
     """One O_APPEND write, continued after a short one, then fsync. What stays behind on an error is a torn line."""
-    fd = os.open(directory / LEDGER, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = os.open(directory / name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
-        _own_file(fd, LEDGER)
+        _own_file(fd, name)
         os.fchmod(fd, 0o600)
         view = memoryview(payload)
         while view:
@@ -494,6 +495,38 @@ def _append(directory: Path, payload: bytes) -> None:
         os.fsync(parent)
     finally:
         os.close(parent)
+
+
+def record_refusal(directory: Path, from_role: str, to_role: str, *, now: datetime) -> None:
+    """One line per refused ``SendMessage``, in its own file: older releases count an unknown line in the ledger as
+    damaged. No lock, one write. Raises when the line is not on disk."""
+    line = {"schema": REFUSAL_SCHEMA, "event_id": "E-" + secrets.token_hex(8),
+            "ts": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "project_id": from_role.split("/")[0], "from_role": from_role, "to_role": to_role}
+    _append(Path(directory), json.dumps(line, separators=(",", ":")).encode("utf-8") + b"\n", REFUSALS)
+
+
+def refused_last_24h(directory: Path, now: datetime) -> Optional[int]:
+    """The refusals of the last 24 hours. No file is 0; a file or a line that cannot be read is None, never a count."""
+    try:
+        fd = os.open(Path(directory) / REFUSALS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            _own_file(handle.fileno(), REFUSALS)
+            data = handle.read()
+        *lines, torn = data.split(b"\n")
+        if torn:
+            return None
+        count = 0
+        for raw in lines:
+            line = json.loads(raw.decode("utf-8"))
+            if line["schema"] != REFUSAL_SCHEMA:
+                return None
+            count += _parse_ts(line["ts"]) > now - timedelta(hours=24)
+        return count
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):  # vnx-silent-except: None is "unknown"
+        return None
 
 
 def _complete(line: Mapping[str, Any], stamp: str) -> Dict[str, Any]:
@@ -917,4 +950,4 @@ def status(directory: Path, *, now: datetime) -> dict:
             rows.append({"message_id": m.message_id, "from_role": m.from_role, "to_role": m.to_role, "kind": m.kind,
                          "state": m.state, "age_s": int((now - _parse_ts(m.ts)).total_seconds()) if m.ts else None})
     return {"errors": errors, "counts": counts, "messages": rows, "listeners": listeners,
-            "enabled": enabled_setting()}
+            "enabled": enabled_setting(), "sendmessage_refused_24h": refused_last_24h(directory, now)}

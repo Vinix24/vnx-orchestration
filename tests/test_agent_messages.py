@@ -686,6 +686,26 @@ def test_the_switch_off_writes_nothing_and_an_old_sweep_blocks_only_the_first_wr
     assert am.status(world.box, now=NOW)["errors"] == []
 
 
+def test_status_counts_the_refusals_of_the_last_24_hours(world):
+    def count():
+        told = am.status(world.box, now=NOW)
+        return told["sendmessage_refused_24h"], told["errors"]
+
+    world.send()
+    assert count() == (0, [])
+    for hours in (25, 2, 0):
+        am.record_refusal(world.box, "alpha/t0", "beta/t0", now=NOW - timedelta(hours=hours))
+    assert count() == (2, [])
+    path = world.box / "sendmessage-refusals.ndjson"
+    sound = path.read_bytes()
+    for damage in (b"{\n", b"[]\n", b'{"schema":"other/1"}\n', b'{"schema":"sendmessage_refusal/1","ts":null}\n', b"{"):
+        path.write_bytes(sound + damage)
+        assert count() == (None, []), damage
+    path.unlink()
+    path.mkdir()
+    assert count() == (None, [])
+
+
 CONTRACT_MODULES = ("agent_message_roles", "agent_message_policy", "agent_message_read_policy",
                     "agent_message_bell", "agent_message_sweep")
 MERGED = [m for m in CONTRACT_MODULES if (LIB / f"{m}.py").exists()]  # of this checkout, not of another one on the path
