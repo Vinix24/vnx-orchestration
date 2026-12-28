@@ -39,6 +39,10 @@ _SCHEMA = f"""CREATE TABLE IF NOT EXISTS merge_result_runs (
     UNIQUE (project_id, pr_number, head_sha, base_sha, attempt))"""
 
 
+class StoreUnreadable(RuntimeError):
+    """The store is there and cannot be read."""
+
+
 class Evidence(NamedTuple):
     state: str  # "pass", another state of the table, or "unreadable"
     run_id: Optional[str] = None
@@ -229,6 +233,28 @@ class MergeResultStore:
     def run(self, run_id: str) -> Evidence:
         """The same read-only answer for one run."""
         return self._read("run_id=?", run_id)
+
+    def runs(self, pr_number: int, limit: int = 10) -> list:
+        """Newest runs of one PR, read-only, no claim id. No store: []. Damaged store: StoreUnreadable; damaged row: unreadable."""
+        try:
+            db = db_path_from_state_dir(self.state_dir)
+            try:
+                db.stat()
+            except FileNotFoundError:  # vnx-silent-except: no store yet is the empty answer
+                return []
+            with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                conn.row_factory = sqlite3.Row
+                if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='merge_result_runs'").fetchone():
+                    return []
+                found = conn.execute(
+                    "SELECT * FROM merge_result_runs WHERE project_id=? AND pr_number=?"
+                    " ORDER BY created_at DESC, attempt DESC LIMIT ?",
+                    (self.project_id, pr_number, limit)).fetchall()
+            return [{**{k: row[k] for k in row.keys() if k != "claim_id"}, "state": judged.state,
+                     "reason": judged.reason if judged.state == "unreadable" else row["reason"]}
+                    for row in found for judged in (_judge([row]),)]
+        except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError, IndexError) as exc:
+            raise StoreUnreadable(type(exc).__name__) from exc
 
     def _read(self, where: str, *args) -> Evidence:
         try:

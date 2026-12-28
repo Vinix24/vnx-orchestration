@@ -28,6 +28,7 @@ from merge_result_store import Evidence, MergeResultStore, _is_sha
 LOG_DIR = "merge_result_logs"
 _CHECK = Path(__file__).resolve().parents[1] / "ci" / "pre_push_check.py"
 _GIT_TIMEOUT_S, _GH_TIMEOUT_S = 60, 30
+RED_TAIL = "pre-push check: RED, do not push. Fix, commit, run it again."  # last line of pre_push_check.py, no cause
 _IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (
     ("NAME", "VNX merge result"), ("EMAIL", "merge-result@vnx.invalid"), ("DATE", "2000-01-01T00:00:00Z"))}
 # The check becomes the leader of the group. Its stdin is a pipe that only the runner holds: when the
@@ -131,6 +132,14 @@ def _read_record(path: Path, code: int) -> dict:
     return record
 
 
+def _red_line(lines: list) -> str:
+    """The last filled line before the fixed text of a red check, else the last filled line."""
+    filled = [line.strip() for line in lines if line.strip()]
+    if RED_TAIL in filled:
+        filled = filled[:filled.index(RED_TAIL)] or filled
+    return filled[-1] if filled else "no output"
+
+
 class _Run:
     def __init__(self, root: Path, store: MergeResultStore, run_id: str, pr_number: int, pair: tuple[str, str],
                  command: str, timeout_s: float, heartbeat_s: float, read_pr: Callable[[], PullRequest]) -> None:
@@ -182,8 +191,7 @@ class _Run:
             log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             # The lines are masked by the check; the write makes the file with mode 0600.
             atomic_write_text(log_dir / f"{self.run_id}.log", "\n".join(record["lines"]) + "\n")
-            filled = [line.strip() for line in record["lines"] if line.strip()]
-            raise _Stop("fail", f"{record['cause']}: {filled[-1] if filled else 'no output'}")
+            raise _Stop("fail", f"{record['cause']}: {_red_line(record['lines'])}")
         if verdict != "green":
             raise _Stop("runner_error", "not_configured" if verdict == "no_command" else "dirty")
         if (record["head_sha"], record["tree"]) != (commit, self.tree):
