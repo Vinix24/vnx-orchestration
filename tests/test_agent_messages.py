@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -684,6 +685,40 @@ def test_the_switch_off_writes_nothing_and_an_old_sweep_blocks_only_the_first_wr
         assert "VNX_MSG_ENABLED" in str(refused("disabled", call))
     assert ledger(world.box) == before and len(am.inbox(world.box, cwd=world.at("beta"))) == 2
     assert am.status(world.box, now=NOW)["errors"] == []
+
+
+def test_status_counts_the_refusals_of_the_last_24_hours(world):
+    def count():
+        told = am.status(world.box, now=NOW)
+        return told["sendmessage_refused_24h"], told["errors"]
+
+    world.send()
+    assert count() == (0, [])
+    for hours in (25, 2, 0):
+        am.record_refusal(world.box, "alpha/t0", "beta/t0", now=NOW - timedelta(hours=hours))
+    assert count() == (2, [])
+    path = world.box / "sendmessage-refusals.ndjson"
+    sound = path.read_bytes()
+    for damage in (b"{\n", b"[]\n", b'{"schema":"other/1"}\n', b'{"schema":"sendmessage_refusal/1","ts":null}\n', b"{"):
+        path.write_bytes(sound + damage)
+        assert count() == (None, []), damage
+    old, fresh = sound.split(b"\n", 1)
+    path.write_bytes(b"{\n" + sound)
+    assert count() == (2, [])
+    path.write_bytes(old + b"\n{\n" + fresh)
+    assert count() == (None, [])
+    path.unlink()
+    path.mkdir()
+    assert count() == (None, [])
+
+
+def test_two_writers_of_refusals_lose_no_line(world, monkeypatch):
+    monkeypatch.setattr(am, "REFUSAL_WAIT_S", 30.0)  # the count is under test, not the speed of this disk
+    world.send()
+
+    with ThreadPoolExecutor(2) as pool:  # ``list`` raises what a writer raised
+        list(pool.map(lambda _: [am.record_refusal(world.box, A, B, now=NOW) for _ in range(20)], range(2)))
+    assert am.refused_last_24h(world.box, NOW) == 40
 
 
 CONTRACT_MODULES = ("agent_message_roles", "agent_message_policy", "agent_message_read_policy",
