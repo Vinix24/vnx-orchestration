@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 from atomic_io import atomic_write_json, slot_lock
-from failure_classification import GATE_QUOTA_REFUSAL_REASON
+from failure_classification import GATE_GITHUB_RATE_LIMITED_REASON, GATE_QUOTA_REFUSAL_REASON
 # The billing table is owned by gate_billing_table, not by this module: the door
 # reads it with only scripts/lib on sys.path, and this module's imports
 # (governance_receipts -> append_receipt) need scripts/ as well (OI-2022). The
@@ -342,6 +342,7 @@ def gate_provider_reachability(
 # full measurement and the reasoning behind classifying at write time live at
 # is_quota_refusal_text below.
 QUOTA_REFUSAL_REASON = GATE_QUOTA_REFUSAL_REASON
+GITHUB_RATE_LIMITED_REASON = GATE_GITHUB_RATE_LIMITED_REASON
 
 # Infrastructure/execution failures — NOT semantic gate verdicts.
 # gate_failed means "gate completed with blocking findings"; only emit it for reasons
@@ -377,7 +378,7 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     "read_deny_unavailable",  # read deny for restricted roots not built or not proven; never started
     "connectors_not_closed",  # an MCP server of the codex seat is on, or could not be ruled out; never started
     # GitHub's rate limit refused the diff: no reviewer started; run again after the reset.
-    "github_rate_limited",
+    GITHUB_RATE_LIMITED_REASON,
     # ADR-102: the severity re-ask was not run or its answer refused: absence, not a verdict.
     "calibration_not_run", "calibration_refused",
     # The gate ran to completion and investigated nothing (OI-1485). Absence

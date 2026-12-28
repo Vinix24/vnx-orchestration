@@ -206,6 +206,8 @@ PROVIDER_SWITCHED_OFF = "provider_switched_off"
 # fails open the first time a reader knows one word and the writer uses the
 # other.
 GATE_QUOTA_REFUSAL_REASON = "lane_exhausted"
+# GitHub's rate limit refused a review's diff; here for the same reason as above.
+GATE_GITHUB_RATE_LIMITED_REASON = "github_rate_limited"
 
 # Prefix of the one synthetic blocking entry gate_artifacts adds to a rejection
 # that has no blocking finding (OI-1938). Lives here, stdlib-only, so both the

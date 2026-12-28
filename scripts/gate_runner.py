@@ -1406,7 +1406,7 @@ class GateRunner:
             # ``unavailable``, not ``not_executable``: that one ends the seat and hands it on.
             return "", self._record_lane_failure(
                 gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
-                reason="github_rate_limited", reason_detail=str(exc), started=started, output_lines=0,
+                reason=_rec.GITHUB_RATE_LIMITED_REASON, reason_detail=str(exc), started=started, output_lines=0,
             )
         if prompt and "prompt" not in request_payload:
             request_payload["prompt"] = prompt
@@ -1827,9 +1827,9 @@ class GateRunner:
         self, *, gate: str, pr_number: Optional[int], pr_id: str, request_payload: Dict[str, Any],
         reason: str, reason_detail: str, started: float, output_lines: int,
     ) -> Dict[str, Any]:
-        """Book a harness-lane execution failure for ``gate`` (``unavailable``, never ``failed``).
+        """Book an execution failure for ``gate``, of any lane (``unavailable``, never ``failed``).
 
-        ``reason`` is one of the lane's ``gate_recorder.EXECUTION_FAILURE_REASONS``;
+        ``reason`` is one of ``gate_recorder.EXECUTION_FAILURE_REASONS``;
         the duration runs from ``started`` to now.
         """
         return _rec.record_failure(
