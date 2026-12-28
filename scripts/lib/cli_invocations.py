@@ -32,7 +32,7 @@ deliverable depend deps dismiss dispatch dispatch-agent dispatch-cleanup doctor 
 gate-check gate-profile gate-reanchor grounding-shadow guard handoff help history horizon impact inbox init init-db
 insights install install-check install-git-hooks install-scheduler install-shell-helper install-validate
 intelligence-export intelligence-import issue learning link-pr list list-projects listen main-window mandate mark-ready
-memory merge-preflight migrate missing-reasons morning-round msg new new-worktree objective observe oi-close override package-check park
+memory merge-preflight merge-result migrate missing-reasons morning-round msg new new-worktree objective observe oi-close override package-check park
 patch-agent-files pause plan-gate pool pr-ready pre-push-check preflight promote providers ps publish queue queue-status
 quiesce-check reblock receipt reconcile reconcile-review reconcile-streak recover regen-settings regen-worker-permissions
 register release remove-dependency reopen replay report resolve-finding restart restore resume retarget review revoke

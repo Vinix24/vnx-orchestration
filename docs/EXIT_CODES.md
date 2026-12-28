@@ -98,6 +98,9 @@ Decision 4 of ADR-116 has the exit codes and the reason codes (first word on std
 `vnx grant run` also ends with the state of the use: `7` it failed, `8` `in_progress`, `9` `unknown` (its process is gone; `vnx grant sync` settles it when the door knows the dispatch, and a measurement stays `unknown`). Without `--seq` an item with `times` above 1 is `input_invalid`, exit `2`.
 `vnx grant report --since <date> [--json]` ends with `0` for `used <n> times` and `used 0 times`, and with `5` for `not readable: <reason>`. A time without an offset, or a date later than now, is `input_invalid`, exit `2`.
 
+### Merge result (`vnx merge-result`, `scripts/merge_result_cli.py`, ADR-109)
+`0` a pass (`run`) or found (`status`). `1` every other outcome of a run, no run found, or a store that is `unreadable`. `2` a wrong call or a setting that is refused.
+
 ## Notes
 
 - Scripts should default to JSON output for machine parsing.
