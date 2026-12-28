@@ -1,0 +1,1 @@
+- The read loop of the claude lane can run under a guard instead of its two clocks (ADR-112, BS-1 part 3c), with the keys `VNX_BUILDER_STALL_SECONDS` and `VNX_BUILDER_WAIT_WARN_SECONDS`; nothing passes a guard yet.
