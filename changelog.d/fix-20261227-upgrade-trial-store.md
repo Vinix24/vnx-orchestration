@@ -1,0 +1,1 @@
+- The upgrade trial now fails when the SQLite store of an upgraded project does not survive, when a fresh install prints a bad marker, or when `dispatch-agent` does not load.
