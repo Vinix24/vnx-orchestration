@@ -130,6 +130,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "with worktree_root_parent_missing; a missing <parent>/<project> directory is created on "
         "first use (mode 755).", scope="project",
         subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_PROJECT_HARNESSES": _e(
+        "VNX_PROJECT_HARNESSES", "string", "claude", "dispatch",
+        "Harnesses with interactive sessions here (ADR-125): claude, or claude with codex and/or gemini, by commas. The skill "
+        "mirrors .agents/skills and .gemini/skills follow it, not the CLI on PATH. A door dispatch needs no mirror.",
+        subsystem="headless-dispatch-routing", status="ACTIVATE"),
     "VNX_PROJECT_ROLE_TEXT": _e(
         "VNX_PROJECT_ROLE_TEXT", "bool", "0", "dispatch",
         "Put the project's own agents/<role>/CLAUDE.md beside the central role text in a worker "

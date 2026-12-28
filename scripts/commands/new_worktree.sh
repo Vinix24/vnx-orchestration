@@ -167,7 +167,7 @@ HELP
 
   # ── Step 3: Bootstrap primitives ─────────────────────────────────────
   log "[new-worktree] Running bootstrap-skills..."
-  cmd_bootstrap_skills || log "[new-worktree] WARN: bootstrap-skills had issues (non-fatal)"
+  cmd_bootstrap_skills "$_saved_vnx_state_dir" || log "[new-worktree] WARN: bootstrap-skills had issues (non-fatal)"
 
   log "[new-worktree] Running bootstrap-terminals..."
   cmd_bootstrap_terminals || log "[new-worktree] WARN: bootstrap-terminals had issues (non-fatal)"

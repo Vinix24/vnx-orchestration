@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import config_registry
+import project_harnesses
 import review_scope
 
 _SCHEMA = """
@@ -148,6 +149,8 @@ def _coerce(type_: str, value: Any, key: str = "", allowed_values: Optional[tupl
     coerced = _coerce_type(type_, value)
     if allowed_values is not None and coerced not in allowed_values:
         raise ValueError(f"{key}: value {coerced!r} is not one of {list(allowed_values)}")
+    if key == project_harnesses.KEY:
+        project_harnesses.parse(coerced)
     return coerced
 
 
