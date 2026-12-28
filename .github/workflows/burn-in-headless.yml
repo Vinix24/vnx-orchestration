@@ -193,31 +193,4 @@ jobs:
           VNX_HOME: ${{ github.workspace }}/.claude/vnx-system
         run: |
           set -euo pipefail
-          python3 - <<'EOF'
-          import json, os, sys
-          from pathlib import Path
-
-          fixtures_dir = Path(os.environ.get("VNX_HOME", ".")) / "tests/fixtures"
-          if not fixtures_dir.is_dir():
-              print("no fixtures dir — skipping")
-              sys.exit(0)
-
-          errors = []
-          for f in fixtures_dir.glob("*.json"):
-              try:
-                  data = json.loads(f.read_text())
-                  required = {"dispatch_id", "task_class"}
-                  missing = required - data.keys()
-                  if missing:
-                      errors.append(f"{f.name}: missing keys {missing}")
-              except json.JSONDecodeError as e:
-                  errors.append(f"{f.name}: invalid JSON — {e}")
-
-          if errors:
-              print("Fixture validation failures:")
-              for e in errors:
-                  print(f"  {e}")
-              sys.exit(1)
-
-          print(f"All {len(list(fixtures_dir.glob('*.json')))} fixture(s) valid.")
-          EOF
+          python3 "$VNX_HOME/scripts/ci/check_dispatch_fixtures.py" "$VNX_HOME/tests/fixtures"
