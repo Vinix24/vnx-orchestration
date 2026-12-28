@@ -1,0 +1,1 @@
+- fix(t0): a T0 started by `vnx start` or by a rotation also gets `idleCompaction: false`, so a T0 that waits for builds is no longer summarised after about an hour of standing still (OI-3585).

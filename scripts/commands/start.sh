@@ -224,14 +224,13 @@ cmd_start() {
       [ "$t0_skip" = "1" ] && t0_skip_flag=" --dangerously-skip-permissions"
       # The T0 auto-compacts above the HARD rotation band (flag: this session only, not inherited
       # by the `claude -p` workers the T0 starts). A failed budget call must not block the start.
-      local t0_compact_window
-      t0_compact_window="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --compact-window 2>/dev/null)" || t0_compact_window=""
-      case "$t0_compact_window" in
-        ''|*[!0-9]*)
-          log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_compact_window}'); launching with 700000"
-          t0_compact_window=700000 ;;
-      esac
-      t0_cmd="claude --model $t0_model --settings '{\"autoCompactWindow\":$t0_compact_window}' $t0_flags$t0_skip_flag" ;;
+      local t0_settings t0_settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
+      t0_settings="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --claude-settings 2>/dev/null)" || t0_settings=""
+      if ! [[ $t0_settings =~ $t0_settings_re ]]; then
+        log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_settings}'); launching with 700000"
+        t0_settings='{"autoCompactWindow":700000,"idleCompaction":false}'
+      fi
+      t0_cmd="claude --model $t0_model --settings '$t0_settings' $t0_flags$t0_skip_flag" ;;
   esac
   _vnx_start_cleanup  # only now, after the T0 provider gate: a refused start kills nothing
 

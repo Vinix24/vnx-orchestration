@@ -52,7 +52,7 @@ A store that is missing is "no row". A store that is locked or unreadable gives 
 the default with one stderr line; the guard never raises on it. A value that does not parse as a
 positive integer falls back to that key's registry default, loudly on stderr, rather than disabling
 the band. Values that break warn < force < hard give the defaults for all three, on stderr.
-``--compact-window`` follows the same values (project of the current directory).
+``--compact-window`` and ``--claude-settings`` follow the same values (project of the current directory).
 """
 from __future__ import annotations
 
@@ -351,6 +351,12 @@ def compact_window(th: Thresholds) -> int:
     return th.hard + COMPACT_MARGIN_TOKENS
 
 
+def claude_settings(th: Thresholds) -> str:
+    """One-line ``--settings`` JSON for a Claude T0: the window, and no compaction of a waiting session."""
+    settings = {"autoCompactWindow": compact_window(th), "idleCompaction": False}
+    return json.dumps(settings, separators=(",", ":"))
+
+
 def effort(project_root: Optional[Path] = None) -> str:
     """``--effort`` level for the successor T0. A value outside the allowed list, or a layer that
     cannot be read, gives the registry default with one stderr line."""
@@ -392,11 +398,14 @@ def main(argv: Optional[list] = None) -> int:
     if args == ["--compact-window"]:
         sys.stdout.write(f"{compact_window(thresholds(_cli_root()))}\n")
         return 0
+    if args == ["--claude-settings"]:
+        sys.stdout.write(f"{claude_settings(thresholds(_cli_root()))}\n")
+        return 0
     if args == ["--effort"]:
         sys.stdout.write(f"{effort(_cli_root())}\n")
         return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
-        sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window | --effort\n")
+        sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window | --claude-settings | --effort\n")
         return 2
     th = thresholds(_cli_root())
     result = measure(args[0])

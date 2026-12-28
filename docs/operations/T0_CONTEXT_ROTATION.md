@@ -699,15 +699,22 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
 
 Claude Code compacts a session on its own at 400k tokens by default (`autoCompactWindow`). That is
 below the FORCE and HARD bands, and after a compaction the guard measures the small post-compact
-count, so no band would ever fire. A T0 therefore starts with `--settings '{"autoCompactWindow":<n>}'`,
+count, so no band would ever fire. A T0 therefore starts with
+`--settings '{"autoCompactWindow":<n>,"idleCompaction":false}'`,
 where `<n>` is `compact_window()` in `scripts/lib/t0_context_budget.py`: the HARD band plus 100000
-(700000 with the default bands; `t0_context_budget.py --compact-window` prints it). No config key:
+(700000 with the default bands; `t0_context_budget.py --compact-window` prints it, and
+`--claude-settings` prints the whole JSON that both launch paths pass). No config key:
 the window follows the bands. It is set in both T0 launch paths, `scripts/t0_rotate_spawn.sh` and
 `scripts/commands/start.sh` (claude branch only). A flag is used, not an exported env var, because a
 flag applies to that session only; an env var would reach every `claude -p` the T0 starts. A failed
 budget call launches with 700000 and logs one line; it never blocks a rotation or a start.
 
-Auto-compaction stays on as a safety net. If it fires anyway, the transcript holds a compact
+`idleCompaction` is a second Claude Code setting, on by default: a session that stands still for
+about an hour and holds more than `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` is summarised, whatever
+`autoCompactWindow` says. A T0 waits for builds, so it is off for a T0. A T0 started by hand with
+plain `claude` does not have this setting, nor the window.
+
+Auto-compaction at `autoCompactWindow` stays on as a safety net. If it fires anyway, the transcript holds a compact
 boundary with `compactMetadata.trigger == "auto"` (a manual `/compact` writes `"manual"` and does not
 count). A guarded T0 with such a boundary and no rotation latch for the session is treated as FORCE
 whatever the post-compact count: the prompt context says the session auto-compacted instead of
