@@ -1160,17 +1160,22 @@ def _register_deliverable_list_verb(subs: argparse.Action) -> None:
 
 
 def _register_deliverable_retarget_verb(subs: argparse.Action) -> None:
-    """`deliverable retarget` and `withdraw`: move, or end, a deliverable that has not started."""
+    """`deliverable retarget`, `withdraw` and `end-attempt`: move or end, without delivery."""
     p = subs.add_parser("retarget", help="move a proposed/ready deliverable to another track")
     _common_horizon_args(p)
     p.add_argument("dispatch_id")
     p.add_argument("--objective", required=True, metavar="TRACK_ID", help="the track to move it to")
     p.add_argument("--reason", required=True, help="why it moves (REQUIRED, in the audit event)")
     p.add_argument("--include-parked", action="store_true", dest="include_parked", help="allow a parked target")
-    p = subs.add_parser("withdraw", help="end a proposed/ready deliverable that will not be built")
+    p = subs.add_parser("withdraw", help="end a proposed/ready/failed_delivery/timed_out deliverable")
     _common_horizon_args(p)
     p.add_argument("dispatch_id")
     p.add_argument("--reason", required=True, help="why it is not built (REQUIRED, in the audit event)")
+    p = subs.add_parser("end-attempt", help="end a failed_delivery/timed_out round (not a deliverable)")
+    _common_horizon_args(p)
+    p.add_argument("dispatch_id")
+    p.add_argument("--reason", required=True, help="why the round is ended (REQUIRED, in the audit event)")
+    p.add_argument("--replaced-by", dest="replaced_by", metavar="DISPATCH_ID", help="completed successor round")
     _register_deliverable_dependency_verbs(subs)
 
 
