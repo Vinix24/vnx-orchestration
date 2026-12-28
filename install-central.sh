@@ -332,7 +332,9 @@ install_shim() {
 # the check towards a real project or store.
 _run_schema_check() (
   local db_init="$1" version_dir="$2" tmp_db="$3" name
-  for name in ${!VNX_@}; do unset "$name"; done
+  for name in $(compgen -e); do
+    case "$name" in VNX_*) unset "$name" ;; esac
+  done
   VNX_HOME="$version_dir" VNX_DATA_DIR="$tmp_db" VNX_DATA_DIR_EXPLICIT=1 \
     VNX_STATE_DIR="$tmp_db/state" VNX_PROJECT_ID=install-check \
     PYTHONDONTWRITEBYTECODE=1 python3 "$db_init"
