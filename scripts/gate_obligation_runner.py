@@ -284,6 +284,10 @@ runner fulfils them:
       (one WARNING) or ``--force-rerun`` does not wait; a date GitHub refuses on a
       NAMED rate limit (not a bare 403) waits for the next tick. The setting only delays:
       the obligation stays pending and the merge door is unchanged.
+  18. ``VNX_GATE_OBLIGATION_SKIP_DRAFTS`` (default 0, off) defers a launch on an
+      OPEN PR that the tick's snapshot marks ``isDraft`` exactly ``true``, until
+      ``gh pr ready``. Nothing is written and no attempt is counted.
+      ``--force-rerun`` does not wait; an unusable value counts as off.
 
 Scheduling: launchd ``com.vnx.gate-obligation-runner.plist`` (StartInterval
 900s); also safe to run manually at any time — fulfilment is idempotent
@@ -361,6 +365,7 @@ _LOG = logging.getLogger("gate_obligation_runner")
 
 _GH_TIMEOUT_SECONDS = 20
 _QUIET_MINUTES_KEY = "VNX_GATE_OBLIGATION_QUIET_MINUTES"
+_SKIP_DRAFTS_KEY = "VNX_GATE_OBLIGATION_SKIP_DRAFTS"
 
 # An obligation whose PR can't be resolved because the environment is wrong
 # (repo unattributable, no GitHub remote, gh unusable) is a config FAULT, not a
@@ -996,6 +1001,7 @@ class _GithubSnapshot:
         self._refs_loaded = False
         # OI-3649: the project's quiet time and one commit-date read per head.
         self.quiet_minutes = 0
+        self.skip_drafts = False
         self._commit_dates: Dict[str, Any] = {}
         # The tick's per-obligation fallback cap (OI-2459 round 2). Carried by
         # the snapshot because the snapshot IS the tick's GitHub context.
@@ -1012,7 +1018,7 @@ class _GithubSnapshot:
             self._prs_loaded = True
             data = _gh_json(
                 ["pr", "list", "--state", "all",
-                 "--json", "number,state,headRefName,headRefOid",
+                 "--json", "number,state,headRefName,headRefOid,isDraft",
                  "--limit", str(_PR_SNAPSHOT_LIMIT)],
                 owner_repo=self.owner_repo,
             )
@@ -1135,18 +1141,35 @@ def _parse_commit_date(data: Any, sha: str) -> Any:
     return date
 
 
+def _read_project_setting(state_dir: Path, key: str) -> str:
+    """``key`` for the project whose store is ``state_dir``; ValueError when a layer is unreadable."""
+    resolver, project_id = None, None
+    if config_runtime.autowire(state_dir=state_dir):
+        resolver, project_id = config_runtime.strict_resolver()
+    value, source = config_registry.resolve_with_source(
+        key, project_id, resolver, use_default_resolver=False, strict_resolver=True,
+    )
+    if source in config_registry.ERROR_SOURCES:
+        raise ValueError(source)
+    return value
+
+
+def _read_skip_drafts(state_dir: Path) -> bool:
+    """Whether drafts wait; unusable counts as off, so a broken setting never holds a review back."""
+    try:
+        value = str(_read_project_setting(state_dir, _SKIP_DRAFTS_KEY)).strip().lower()
+        if value not in ("1", "true", "yes", "on", "0", "false", "no", "off", ""):
+            raise ValueError(f"not a boolean: {value!r}")
+    except (TypeError, ValueError) as exc:
+        _LOG.warning("gate_obligation_runner: %s unusable (%s), drafts are reviewed", _SKIP_DRAFTS_KEY, exc)
+        return False
+    return value in ("1", "true", "yes", "on")
+
+
 def _read_quiet_minutes(state_dir: Path) -> int:
     """The quiet time of the project whose store is ``state_dir``; unusable counts as 0."""
     try:
-        resolver, project_id = None, None
-        if config_runtime.autowire(state_dir=state_dir):
-            resolver, project_id = config_runtime.strict_resolver()
-        value, source = config_registry.resolve_with_source(
-            _QUIET_MINUTES_KEY, project_id, resolver, use_default_resolver=False,
-        )
-        if source in config_registry.ERROR_SOURCES:
-            raise ValueError(source)
-        return int(value)
+        return int(_read_project_setting(state_dir, _QUIET_MINUTES_KEY))
     except (TypeError, ValueError) as exc:
         _LOG.warning("gate_obligation_runner: %s unusable (%s), no quiet wait", _QUIET_MINUTES_KEY, exc)
         return 0
@@ -1176,6 +1199,22 @@ def _quiet_wait_decision(
         f"PR #{pr_number} head {sha[:8]} is {int(age_seconds // 60)} minutes old, younger "
         f"than the quiet time of {snapshot.quiet_minutes} minutes ({_QUIET_MINUTES_KEY})"
     ), "quiet_wait": True}
+
+
+def _draft_wait_decision(
+    pr_number: Optional[int], snapshot: Optional[_GithubSnapshot],
+) -> Optional[Dict[str, Any]]:
+    """A deferral while the snapshot says the PR is a draft, else None (item 18)."""
+    if snapshot is None or not snapshot.skip_drafts:
+        return None
+    row = snapshot.pr_by_number(pr_number)
+    if not row or row.get("isDraft") is not True:
+        return None
+    head = str(row.get("headRefOid") or "unknown")[:8]
+    return {**_deferred_decision(
+        f"PR #{pr_number} head {head} is a draft: the review waits until "
+        f"`gh pr ready {pr_number}` ({_SKIP_DRAFTS_KEY})"
+    ), "draft_wait": True}
 
 
 def _new_github_snapshot(owner_repo: Optional[str]) -> Optional[_GithubSnapshot]:
@@ -1224,6 +1263,7 @@ def _tick_github_context(
     snapshot = _new_github_snapshot(owner_repo)
     if snapshot is not None:
         snapshot.quiet_minutes = _read_quiet_minutes(state_dir)
+        snapshot.skip_drafts = _read_skip_drafts(state_dir)
     return owner_repo, snapshot
 
 
@@ -3492,7 +3532,8 @@ def _pr_state_decision(
             "is booked, re-checked next tick (OI-2461)"
         )
     if pr_state == "OPEN":
-        return _quiet_wait_decision(pr_number, snapshot) or {"kind": "attempt_gate"}
+        return (_draft_wait_decision(pr_number, snapshot)
+                or _quiet_wait_decision(pr_number, snapshot) or {"kind": "attempt_gate"})
     if pr_state in ("MERGED", "CLOSED"):
         return _pr_retire_decision(pr_number, owner_repo, pr_state, lookup, snapshot)
     return _pr_state_unknown_decision(pr_number, owner_repo, lookup, attempts)
@@ -4093,8 +4134,11 @@ def _apply_force_rerun(
     Only a decision in :data:`_FORCEABLE_DECISIONS`, only for a resolved PR,
     and only when gh confirms the PR is still OPEN: a merged or closed PR keeps
     its rescue, and so does a PR whose state cannot be read. A quiet wait
-    (OI-3649) is passed too: the operator asked for the run now.
+    (OI-3649) or a draft wait (item 18) is passed too: the operator asked for
+    the run now.
     """
+    if force_rerun and decision.get("draft_wait"):
+        return {"kind": "attempt_gate", "forced_over": "draft_wait"}
     if force_rerun and decision.get("quiet_wait"):
         return {"kind": "attempt_gate", "forced_over": "quiet_wait"}
     if not force_rerun or decision["kind"] not in _FORCEABLE_DECISIONS:
@@ -4105,6 +4149,13 @@ def _apply_force_rerun(
     if not owner_repo or _pr_state_from_github(resolution.pr_number, owner_repo, snapshot=snapshot) != "OPEN":
         return decision
     return {"kind": "attempt_gate", "forced_over": decision["kind"]}
+
+
+def _name_draft_override(outcome: Dict[str, Any], decision: Dict[str, Any]) -> Dict[str, Any]:
+    """The outcome, naming the draft wait when ``--force-rerun`` went over it."""
+    if decision.get("forced_over") == "draft_wait":
+        outcome["forced_over"] = "draft_wait"
+    return outcome
 
 
 def _launch_context(
@@ -5050,8 +5101,8 @@ def fulfill_obligation(
         return _fulfill_stay_pending(path, outcome, attempts=attempts, now=now)
 
     return _fulfill_attempt_gate(
-        state_dir, path, record, resolution, outcome, dispatch_id=dispatch_id, gate=gate,
-        attempts=attempts, now=now, force_rerun=force_rerun, snapshot=snapshot,
+        state_dir, path, record, resolution, _name_draft_override(outcome, decision), dispatch_id=dispatch_id,
+        gate=gate, attempts=attempts, now=now, force_rerun=force_rerun, snapshot=snapshot,
     )
 
 
