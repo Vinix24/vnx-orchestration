@@ -243,42 +243,34 @@ def test_imports_start_no_process_and_open_no_file():
     assert not called & {"open", "__import__", "exec", "eval"}
 
 
-@pytest.mark.parametrize("command", [
-    "mysql --password hunter2value -e x",
-    "gh --Auth-TOKEN 'hunter2 value' x",
-    "cli --api_key \\\n  hunter2value",
-    "cli --client-secret-file \"hunter2value\"",
-    "cli --password \"-hunter2value\"",
-    "cli --password '-hunter2value'",
-    "cli --password -hunter2value",
-    "cli --token --password hunter2value",
-    "bash -c \"x --token hunter2value\"",
-    "bash -c 'x --token hunter2value'",
-    "bash -c \"x '--passwd=hunter2value'\"",
-    "echo $(x --token hunter2value)",
-    "echo \"$(x --token hunter2value)\"",
-    "echo `x --token hunter2value`",
+@pytest.mark.parametrize("command, program, shown", [
+    ("/x/bin/one_test_run.sh /opt/homebrew/bin/python3.12 -m pytest tests/test_a.py -q", "one_test_run.sh",
+     "one_test_run.sh /opt/homebrew/bin/python3.12 -m pytest tests/test_a.py -q"),
+    ("sleep 600", "sleep", "sleep …"),
+    ("cd /x/y && gh run watch 123 --exit-status", "cd", "cd /x/y && gh … --exit-status"),
+    ('bash -c "pytest tests/x.py"', "bash", "bash -c …"),
+    ("FOO=1 npm run build", "npm", "… npm …"),
+    ('git commit -m "add the option"', "git", "git … -m …"),
+    ("pytest -k token tests/x.py", "pytest", "pytest -k … tests/x.py"),
+    ("a | b || c ; d", "a", "a | b || c ; d"),
+    ("ruff check \\\n  setup.py --out:x --a_b=c", "ruff", "ruff … setup.py --out:… --a_b=…"),
+    ("tool -x -xy -xyz -9 ~/a u@h:/b " + "a" * 61 + "/b", "tool", "tool -x -xy -x… …"),
+    ("'my tool' x", bl.UNKNOWN_PROGRAM, "…"),
+    ("", bl.UNKNOWN_PROGRAM, ""),
+    # after a secret option: every option and loose sign too, until one word is hidden
+    ("cli --password --verbose a/b c/d", "cli", "cli --password … c/d"),
+    ("cli --token > a/b c/d", "cli", "cli --token … c/d"),
+    ("cli --password && ls", "cli", "cli --password && ls"),
+    ("cli --file:token a/b", "cli", "cli --file:… a/b"),
+    # a quoted sign is an argument, and behind << stands free text
+    ('cut -d "|" word \\; word', "cut", "cut -d …"),
+    ("cat <<EOF > a.txt\nx: |\n  word\nEOF", "cat", "cat …"),
 ])
-def test_the_value_behind_an_option_is_hidden(command):
-    shown = bl.shown_command(command)[1]
-    assert "<secret>" in shown and "hunter2" not in shown
+def test_the_exact_text_of_a_command(command, program, shown):
+    assert bl.shown_command(command) == (program, shown)
+    assert bl.shown_command(shown)[1] == shown  # a reader may filter the text once more
 
 
-def test_an_option_after_a_secret_option_and_an_unreadable_command():
-    assert bl.shown_command("cli --password --verbose out")[1] == "cli --password <secret> out"
-    assert bl.shown_command("cli --password\nls")[1] == "cli --password\nls"
+def test_a_command_a_shell_cannot_read_is_withheld():
     assert bl.shown_command("cli --password 'hunter2") == (bl.WITHHELD, bl.WITHHELD)
-
-
-@pytest.mark.parametrize("command", [
-    'git commit -m "add the option"',
-    "pytest -k token tests/x.py",
-    'bash -c "pytest -k token tests/x.py"',
-])
-def test_a_command_without_a_secret_option_stays_readable(command):
-    assert bl.shown_command(command)[1] == command
-
-
-def test_the_quoted_command_is_hidden_as_one_word():
-    assert bl.shown_command('bash -c "x --token abc" next') == ("bash", "bash -c <secret> next")
-    assert bl.shown_command("cli --password && ls")[1] == "cli --password && ls"
+    assert bl.shown_command("sk-" + "invented0" * 4)[0] == bl.UNKNOWN_PROGRAM

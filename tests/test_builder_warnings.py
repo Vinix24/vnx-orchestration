@@ -17,6 +17,7 @@ import build_t0_state as bts  # noqa: E402
 import builder_warnings as bw  # noqa: E402
 import vnx_status as vs  # noqa: E402
 from append_receipt_internals.lifecycle import AppendReceiptError  # noqa: E402
+from builder_liveness import shown_command  # noqa: E402
 
 AT = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc)
 
@@ -84,14 +85,45 @@ def test_the_text_in_the_file_is_short_masked_and_one_line(tmp_path, command):
     assert len(text) <= 200 and "\n" not in text
 
 
-@pytest.mark.parametrize("command", [
-    'cli --password "-invented-value"',
-    'bash -c "x --token invented-value"',
-])
-def test_neither_the_file_nor_the_printed_line_holds_an_option_value(tmp_path, command):
-    assert b"invented-value" not in warn(tmp_path, waits_on=command).read_bytes()
+# V is the value; ~ is an equals sign, so that this file holds no text that looks like a secret.
+FORMS = [
+    "cli --password V", "cli --password~V", "cli --passwd~V", "cli --credential~V", "cli --password:V",
+    "cli --token -- V", "cli --token ~ V", "cli --token > V", "cli --token --password V",
+    "cli --Auth-TOKEN 'V x'", "cli --api_key \\\n V", 'cli --password "-V"', 'cli --password "--V"',
+    "PASSWD~V cli", "DB_PASS~V cli", "MY_CREDENTIAL~V cli", "curl https://u:V@host/x", "curl -u u:V",
+    'curl -H "X-Api-Key: V"', "sshpass -p V ssh", "mysql -pV", "echo V | docker login",
+    "cli --password a/V", "cli --password /V/b+c", "cli --pass a/V", "cli --auth -- a/V", "cli --token~ a/V",
+    "cli --token \\\n a/V", "cli --token \\ \n a/V", "cli --token -v a/V", "cli --token> a/V",
+    "cat <<EOF\npassword: V\nEOF", "cat <<EOF\npassword: |\n  V\nEOF", "cat <<EOF\na/V\nEOF",
+]
+WRAPS = ["%s", 'bash -c "%s"', "echo $(%s)", 'echo "$(%s)"', "echo `%s`", "cat <<EOF\n%s\nEOF"]
+
+
+@pytest.mark.parametrize("wrap", WRAPS)
+@pytest.mark.parametrize("form", FORMS)
+def test_no_form_shows_the_value_anywhere(tmp_path, form, wrap):
+    command = (wrap % form).replace("~", "=").replace("V", "hunter2value")
+    assert "hunter2" not in repr(shown_command(command))
+    assert b"hunter2" not in warn(tmp_path, waits_on=command).read_bytes()
     lines = bw.warning_lines("fix-a", read(tmp_path))
-    assert "<secret>" in lines[0] and "invented-value" not in lines[0]
+    assert lines[0].startswith("waits 65 min on ") and "hunter2" not in lines[0]
+
+
+def test_state_and_dispatch_id_are_shown_whole_and_a_withheld_command_stays(tmp_path):
+    dispatch = "fix-s" + "k-20261228-builder-warnings-r3"  # the masker would take this for a value
+    warn(tmp_path, dispatch=dispatch, waits_on="cli 'open")
+    found = read(tmp_path, dispatch=dispatch)
+    assert (found[0]["state"], found[0]["waits_on"]) == ("waiting", "<command withheld>")
+    line = bw.warning_lines(dispatch, found)[0]
+    assert "on <command withheld> (" in line and f"vnx dispatch cancel {dispatch} --reason" in line
+
+
+def test_a_command_that_is_no_text_is_refused(tmp_path):
+    with pytest.raises(TypeError):
+        warn(tmp_path, waits_on=5)
+    path = warn(tmp_path)
+    path.write_text(path.read_text().replace('"pytest"', "5"))
+    assert read(tmp_path) == [bw.unreadable("bad_content")]
 
 
 @pytest.mark.parametrize("content, reason", [

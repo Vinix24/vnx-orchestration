@@ -24,72 +24,73 @@ WITHHELD = "<command withheld>"
 UNKNOWN_PROGRAM = "<unknown>"
 SHOWN_CHARS = 200
 
-_SECRET_OPTION = re.compile(r"password|passwd|token|secret|key|credential", re.I)
+HIDDEN = "…"
+_SECRET_OPTION = re.compile(r"pass|auth|token|secret|key|credential", re.I)
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
-_PROGRAM = re.compile(r"[\w.+-]+")
+_PROGRAM = re.compile(r"(?:[\w.+-]*/)*([\w.+][\w.+-]{0,59})")
+_LONG_OPTION = re.compile(r"(--[A-Za-z][A-Za-z0-9_-]{0,59})(?:([=:]).*)?", re.S)
+_SHORT_OPTION = re.compile(r"-[A-Za-z][A-Za-z0-9_-]?")
+_PATH = re.compile(r"(?!-)[A-Za-z0-9._+-]{0,60}(?:/[A-Za-z0-9._+-]{0,60})+")
+_FILE = re.compile(r"(?!-)[A-Za-z0-9._+-]{1,60}\.(?:py|sh|md|json|ts|js|yaml|txt)")
+_TOOLS = ("pytest", "pip", "npm", "node", "git", "gh", "vnx", "ruff")
+_SIGNS = ("&&", "||", "|", ";")
+_QUOTED_SIGN = re.compile(r"""(?<!\S)(?:\\(?:\||;)|"(?:&&|\|\|?|;)"|'(?:&&|\|\|?|;)')(?!\S)""")
 _UPDATE_END = ("completed", "failed", "killed")
 _NOTIFY_END = ("completed", "failed", "stopped")
 _TASK_SUBTYPES = ("task_started", "task_updated", "task_notification", "background_tasks_changed")
 
 
-def _program_name(masked: str) -> str:
-    """First word of a masked command that is no assignment, without its directory."""
-    i = 0
-    while i < len(masked):
-        if masked[i].isspace():
-            i += 1
-            continue
-        assigned = _ASSIGNMENT.match(masked, i)
-        start = assigned.end() if assigned else i
-        end = secret_patterns.shell_value_end(masked, start)
-        if not assigned:
-            name = masked[start:end].strip("\"'").rsplit("/", 1)[-1] if end else ""
-            return name[:SHOWN_CHARS] if _PROGRAM.fullmatch(name) else UNKNOWN_PROGRAM
-        i = end or start
-    return UNKNOWN_PROGRAM
+def _safe_word(word: str) -> str:
+    """The part of one word that cannot be a secret; ``…`` stands for the rest."""
+    option = _LONG_OPTION.fullmatch(word)
+    if option:
+        return option[1] + (option[2] + HIDDEN if option[2] else "")
+    if _SHORT_OPTION.fullmatch(word):
+        return word
+    if re.match(r"-[A-Za-z]", word):  # ``-pvalue``: a value can be glued to the letter
+        return word[:2] + HIDDEN
+    return word if word in _TOOLS or _PATH.fullmatch(word) or _FILE.fullmatch(word) else HIDDEN
 
 
-def _is_secret_option(word: str) -> bool:
-    """An option such as ``--password``; of a glued form only the name part counts."""
-    return word.startswith("-") and bool(_SECRET_OPTION.search(word.partition("=")[0]))
+def _safe_words(command: str) -> Tuple[str, List[str]]:
+    """(program name, the words to show) of a command; an allow list decides.
 
-
-def _holds_secret_option(raw: str, word: str) -> bool:
-    """One shell word with white space inside (quotes, ``$(...)``) that names a secret option."""
-    return any(map(str.isspace, raw)) and any(map(_is_secret_option, re.split(r"[\s;&|()<>`$]+", word)))
-
-
-def _hide_option_values(masked: str) -> str:
-    """Hide what may be the value of a secret option as ``<secret>``.
-
-    The word after such an option is always hidden, also one that starts with a dash; when it
-    names a secret option itself, the word after it goes too. A word of only shell signs or a
-    new line ends the search. A word that holds a command with a secret option is hidden whole.
+    After an option with a secret name every word is hidden, up to and including the first
+    that is no option and no loose sign. Behind ``<<`` stands free text: all of it is hidden.
     """
-    text = masked.replace("\\\n", "")  # a shell joins continued lines
-    out, pos, i, hide = [], 0, 0, False
-    while i < len(text):
-        end = secret_patterns.shell_value_end(text, i)
-        if end is None:
-            hide = hide and text[i] != "\n"
-            i += 1
+    text = _QUOTED_SIGN.sub("''", re.sub(r"\\\r?\n", "", command))  # a quoted sign is an argument
+    first, shown = "", []
+    program_next, secret_next = True, False
+    for word in shlex.split(text):
+        if word in _SIGNS:
+            program_next, secret_next = True, False
+            shown.append(word)
             continue
-        word = re.sub(r"[\"'\\]", "", text[i:end])
-        if (hide and word.strip(";&|()<>")) or _holds_secret_option(text[i:end], word):
-            out += [text[pos:i], secret_patterns.SECRET]
-            pos = end
-        hide = "=" not in word and _is_secret_option(word)
-        i = end
-    return "".join(out) + text[pos:]
+        safe = HIDDEN if secret_next or "<<" in word else _safe_word(word)
+        if secret_next:
+            secret_next = word.startswith("-") or not word.strip("=:<>& \t\r\n")
+        elif word.startswith("-"):
+            secret_next = bool(_SECRET_OPTION.search(re.split("[=:]", word)[0]))
+        elif program_next and word != HIDDEN and not _ASSIGNMENT.match(word):
+            found = _PROGRAM.fullmatch(word)
+            safe = found[1] if found else HIDDEN
+            first = first or (found[1] if found else UNKNOWN_PROGRAM)
+        program_next = program_next and (word == HIDDEN or bool(_ASSIGNMENT.match(word)))
+        if safe != HIDDEN or shown[-1:] != [HIDDEN]:
+            shown.append(safe)
+        if "<<" in word:
+            break
+    return first or UNKNOWN_PROGRAM, shown
 
 
 def shown_command(command: Any) -> Tuple[str, str]:
-    """(program name, at most 200 characters) of a command, masked before it is cut."""
+    """(program name, at most 200 characters) of a command: only words that cannot be a secret."""
     try:
-        masked = secret_patterns.mask(command)
-        shlex.split(command)  # a command a shell cannot read is withheld
-        masked = _hide_option_values(masked)
-        return _program_name(masked), masked[:SHOWN_CHARS]
+        program, words = _safe_words(command)
+        text = secret_patterns.mask(" ".join(words))
+        if secret_patterns.mask(program) != program:
+            program = UNKNOWN_PROGRAM
+        return program, text[:SHOWN_CHARS]
     except Exception:  # vnx-silent-except: the fixed text is the visible failure; raw text never leaves
         return WITHHELD, WITHHELD
 

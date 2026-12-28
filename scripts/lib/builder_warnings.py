@@ -14,7 +14,8 @@ from typing import Any, Dict, List, NamedTuple, Optional
 
 from append_receipt_internals.lifecycle import end_intent_path
 from atomic_io import atomic_write_json
-from builder_liveness import shown_command
+from builder_liveness import SHOWN_CHARS, WITHHELD, shown_command
+import secret_patterns
 
 SCHEMA = "builder_warning/1"
 KINDS = ("deadline", "wait", "unmeasured")
@@ -27,11 +28,24 @@ class Listing(NamedTuple):
     error: Optional[str]
 
 
+def _one_line(text: str) -> str:
+    """The exact text without white space other than a space and without control characters."""
+    return "".join(" " if c.isspace() else c for c in text
+                   if c.isspace() or not unicodedata.category(c).startswith("C"))
+
+
 def _short(text: str) -> str:
-    """One terminal-safe line, masked before it is cut at 200 characters."""
-    clean = "".join(" " if c.isspace() else c for c in text
-                    if c.isspace() or not unicodedata.category(c).startswith("C"))
-    return shown_command(clean)[1]
+    """A text that is no command: one line, masked before it is cut at 200 characters."""
+    return secret_patterns.mask(_one_line(text))[:SHOWN_CHARS]
+
+
+def _command(value: Any) -> Optional[str]:
+    """A command as it may be shown. Text that was made here before comes back the same."""
+    if value is None or value == WITHHELD:
+        return value
+    if not isinstance(value, str):
+        raise TypeError("a command is text")
+    return shown_command(value)[1]
 
 
 def _whole(value: Any) -> bool:
@@ -69,7 +83,7 @@ def write_warning(state_dir: Any, project_id: str, dispatch_id: str, attempt: in
         "schema": SCHEMA, "project_id": project_id, "dispatch_id": dispatch_id, "attempt": attempt,
         "kind": kind, "number": number, "state": _short(state), "silence_seconds": silence_seconds,
         "age_seconds": age_seconds, "planned_seconds": planned_seconds,
-        "waits_on": None if waits_on is None else _short(waits_on),
+        "waits_on": _command(waits_on),
         "warned_at": _utc(warned_at).isoformat()})
     return path
 
@@ -99,12 +113,11 @@ def _read_one(path: Path, expected: Dict[str, Any]) -> Dict[str, Any]:
                for key, value in expected.items()):
             return unreadable("foreign_content")
         times = ("silence_seconds", "age_seconds", "planned_seconds")
-        waits_on = data["waits_on"]
         if not (_whole(data["number"]) and all(_seconds(data[k]) for k in times)):
             return unreadable("bad_content")
         return {"kind": data["kind"], "number": data["number"], "state": _short(data["state"]),
                 **{k: data[k] for k in times},
-                "waits_on": None if waits_on is None else _short(waits_on),
+                "waits_on": _command(data["waits_on"]),
                 "warned_at": _utc(data["warned_at"]).isoformat()}
     except (AttributeError, KeyError, TypeError, ValueError):
         return unreadable("bad_content")
@@ -142,7 +155,7 @@ def _line(dispatch_id: str, warning: Dict[str, Any]) -> str:
     if kind == "unreadable":
         return f"warnings unreadable: {_short(warning['reason'])}"
     if kind == "wait":
-        on = f" on {_short(warning['waits_on'])}" if warning["waits_on"] else ""
+        on = f" on {_command(warning['waits_on'])}" if warning["waits_on"] else ""
         text = f"waits {_minutes(warning['silence_seconds'])}{on} (warning {warning['number']})"
     elif kind == "deadline":
         planned = warning["planned_seconds"]
@@ -152,7 +165,7 @@ def _line(dispatch_id: str, warning: Dict[str, Any]) -> str:
         text = f"silent {_minutes(warning['silence_seconds'])} and cannot be measured"
     else:
         raise ValueError("unknown kind")
-    return f'{text}; cancel with: vnx dispatch cancel {_short(dispatch_id)} --reason "..."'
+    return f'{text}; cancel with: vnx dispatch cancel {_one_line(dispatch_id)} --reason "..."'
 
 
 def warning_lines(dispatch_id: str, warnings: Any) -> List[str]:
