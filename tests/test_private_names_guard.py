@@ -59,6 +59,13 @@ def test_a_name_inside_a_longer_word_does_not_match_but_separators_do(repo):
     assert _run(repo).stdout.splitlines() == ["a.py:2: private name #5", "a.py:3: private name #3"]
 
 
+def test_a_name_is_refused_bare_in_other_capitals_and_after_a_dot_claude_prefix(repo):
+    _commit(repo, {"a.py": "zorblax\nzOrBlAx\nP = '~/.claude-zorblax'\n"})
+    r = _run(repo)
+    assert r.returncode == 1 and _leaks(r) == []
+    assert r.stdout.splitlines() == [f"a.py:{line}: private name #3" for line in (1, 2, 3)]
+
+
 def test_stdin_is_scanned_and_text_only_skips_the_tree(repo):
     _commit(repo, {"a.py": "zorblax\n"})
     r = _run(repo, "--text-only", "--stdin", stdin="title\nbody with Quentaro\n")

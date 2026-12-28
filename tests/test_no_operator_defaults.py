@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-_SALES = "sales" + "minds"
 _VX = "Vinix" + "24"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
@@ -134,8 +133,8 @@ def test_clean_tree_is_green(tmp_path):
 @pytest.mark.parametrize("name", ["permission_events_sources", "permission_applied_check"])
 def test_ag3_new_account_literal_is_red(tmp_path, name):
     rel = f"scripts/lib/{name}.py"
-    repo = _repo(tmp_path, {rel: f'P = "~/.claude-{_SALES}"\n'})
-    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} claude-{_SALES} ")
+    repo = _repo(tmp_path, {rel: f'P = "~/.claude-{VINCENT}"\n'})
+    assert on.compare(on.scan(repo), on.generate([]))[0].startswith(f"NEW {rel} {VINCENT} ")
 
 
 def test_new_line_in_a_file_that_already_has_an_allowed_one_is_red(tmp_path):
@@ -175,10 +174,10 @@ def test_deleting_a_fixed_finding_without_its_row_is_red(tmp_path):
 
 def test_new_file_and_other_names_are_red(tmp_path):
     repo, allow = _baseline(tmp_path)
-    (repo / "scripts/c.py").write_text(f"# {_VX}/x\nP = '~/.claude-{_SALES}'\n", encoding="utf-8")
+    (repo / "scripts/c.py").write_text(f"# {_VX}/x\nP = '~/.claude-{VINCENT}'\n", encoding="utf-8")
     _git(repo, "add", "-A")
     names = sorted(p.split()[2] for p in on.compare(on.scan(repo), allow))
-    assert names == [_VX, f"claude-{_SALES}"]
+    assert names == [_VX, VINCENT]
 
 
 def test_untracked_files_tests_and_markdown_are_out_of_scope(tmp_path):
@@ -246,7 +245,6 @@ def test_table_rows_for_the_fourth_name_are_complete_and_valid():
 # --- AG-G3: bare vnx-dev, the wider scope, two more names ---------------------------------------
 
 VINCENT = "vincent" + "vandeth"
-SALES = "sales" + "minds"
 
 
 def _new_file_verdict(tmp_path, rel, text):
@@ -282,19 +280,14 @@ def test_installers_and_codeowners_are_in_scope(tmp_path, rel):
     assert len(problems) == 1 and problems[0].startswith(f"NEW {rel} {VINCENT} ")
 
 
-@pytest.mark.parametrize("name", [VINCENT, SALES])
+@pytest.mark.parametrize("name", [VINCENT, _VX])
 def test_new_file_with_each_extra_name_is_red(tmp_path, name):
     problems = _new_file_verdict(tmp_path, "scripts/n.py", f"# owner: {name}\n")
     assert len(problems) == 1 and problems[0].startswith(f"NEW scripts/n.py {name} ")
 
 
-def test_claude_prefixed_name_is_one_finding_not_two(tmp_path):
-    repo = _repo(tmp_path, {"scripts/a.py": "P = '~/.claude-" + SALES + "'\n"})
-    assert sorted(n for (_, n, _) in on.scan(repo)) == ["claude-" + SALES]
-
-
 def test_extra_names_are_case_sensitive_and_markdown_stays_out(tmp_path):
-    repo = _repo(tmp_path, {"configs/a.js": f"// {VINCENT.upper()} {SALES.title()}\n", "configs/n.md": VINCENT + "\n"})
+    repo = _repo(tmp_path, {"configs/a.js": f"// {VINCENT.upper()} {_VX.lower()}\n", "configs/n.md": VINCENT + "\n"})
     assert on.scan(repo) == {}
 
 
