@@ -965,6 +965,20 @@ During `vnx init`, skills are synced to all provider directories:
 
 Each skill has a `SKILL.md` with YAML frontmatter (required for Codex CLI discovery) and a `references/` directory mapping to project files.
 
+### Skill alignment (`vnx align check`)
+
+`vnx skills sync` copies the skills of the running engine into a project. `vnx align check [--json] [--project-dir DIR]` says whether that is needed: it compares each skill folder of the project (`.claude/skills/`, plus the mirror of each harness in `VNX_PROJECT_HARNESSES`) with the release that `.vnx-version` pins, and changes nothing ([ADR-125](../governance/decisions/ADR-125-project-alignment.md)). It prints names and states, never the content of a file. Exit 0 means aligned, 1 a deviation, 2 that something is `unmeasured` (deviations are then printed too). The names come from `templates/release_surface.json` in the pinned release; a project on a release without that file is `unmeasured`. A PR that adds, drops or renames a skill file runs `scripts/release/release_surface.py write`; a test refuses a stale list.
+
+| State | Meaning |
+|---|---|
+| `equal` | shipped by the release, with the same bytes |
+| `differs` | shipped, but a file of the skill is missing or has another text; a deviation, also when the project changed it on purpose |
+| `missing` | shipped, and not in this folder; a deviation |
+| `retired` | shipped by an earlier release and dropped since; a deviation, and the project removes it |
+| `project_owned` | on neither list of the release: the project's own, and no deviation |
+| `undeclared_folder` | a mirror with shipped skills of a harness the project does not declare; its content is not compared |
+| `unmeasured` | no pin, a release without the list, or something that cannot be read; the line ends with the kind of the error |
+
 ### Tmux Environment Isolation
 
 **Problem**: the tmux server's global environment carries stale VNX variables from previously launched projects.

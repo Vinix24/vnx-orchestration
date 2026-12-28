@@ -294,6 +294,8 @@ Commands:
                      (exit 0 green, 1 red, 2 usage)
   skills sync        Refresh ./\.claude/skills from the installed VNX (canonical),
                      with a timestamped backup. Default --dry-run; --apply to update.
+  align check [--json] [--project-dir DIR]  Compare the skills with the release the project pins
+                     (read-only; exit 0 aligned, 1 a deviation, 2 something unmeasured)
   bootstrap-terminals  Create ./\.claude/terminals (default: T0..T3)
   bootstrap-hooks    Deploy SessionStart hooks to .claude/hooks/ + settings.json
   regen-settings     Patch-manage settings.json (--merge|--full|--validate)
@@ -2904,6 +2906,9 @@ main() {
     gate-profile)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/gate_profile_cli.py" "$@"
       ;;
+    align)
+      PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/align_cli.py" --project-root "$PROJECT_ROOT" --state-dir "$VNX_STATE_DIR" "$@"
+      ;;
     config)
       PYTHONPATH="$VNX_HOME/scripts/lib${PYTHONPATH:+:$PYTHONPATH}" exec "$VNX_PYTHON" "$VNX_HOME/scripts/config_cli.py" "$@"
       ;;
@@ -3027,6 +3032,7 @@ main() {
 # then writes one line, detached, into the store this call resolved (VNX_STATE_DIR), exit code and output unchanged.
 # The door (`dispatch`) stays out, its process tree unchanged; VNX_CLI_RECORDED=$$ stops vnx_cli.main recording twice.
 if [ "${1:-help}" = dispatch ]; then main "$@"; exit $?; fi
+[ "${1:-}" != align ] || export PYTHONDONTWRITEBYTECODE=1  # it may not change the engine tree, nor may the recorder below
 _vnx_t0="${EPOCHREALTIME:-}" _vnx_ms=- _vnx_tty=0; [ -t 0 ] && _vnx_tty=1; export VNX_CLI_RECORDED="$$"
 set +e; (set -e; main "$@"); _vnx_rc=$?; set -e
 [ -n "$_vnx_t0" ] && _vnx_ms=$(( (${EPOCHREALTIME//[!0-9]/} - ${_vnx_t0//[!0-9]/}) / 1000 ))
