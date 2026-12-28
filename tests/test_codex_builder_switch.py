@@ -12,7 +12,6 @@ from dispatch_spec import Provider
 from test_dispatch_plan import _healthy_snapshot, _make_vspec
 
 SWITCH = "VNX_CODEX_BUILDER"
-REFUSED = [Provider.KIMI, Provider.DEEPSEEK_HARNESS, Provider.GLM_HARNESS]
 
 
 @pytest.fixture(autouse=True)
@@ -22,8 +21,7 @@ def _no_env(monkeypatch):
 
 
 def _store(tmp_path, value, project="vnx-dev"):
-    state = tmp_path / "vnx-data/state"
-    state.mkdir(parents=True)
+    (state := tmp_path / "vnx-data/state").mkdir(parents=True)
     with sqlite3.connect(state / "runtime_coordination.db") as conn:
         config_store_db.set_config(conn, project, SWITCH, "1", actor="test", approval_id="a-1")
         conn.execute("UPDATE project_config SET config_value = ?", (value,))
@@ -31,16 +29,14 @@ def _store(tmp_path, value, project="vnx-dev"):
 
 def _door(tmp_path, monkeypatch, provider="codex"):
     """What the door measures for ``provider``, and what compile_plan makes of it."""
-    snap, _ = r29._snapshot(tmp_path, monkeypatch, provider=provider)
-    on = snap.codex_builder_enabled
+    on = r29._snapshot(tmp_path, monkeypatch, provider=provider)[0].codex_builder_enabled
     return on, compile_plan(_make_vspec(provider=Provider(provider), tmp_path=tmp_path),
                             replace(_healthy_snapshot(), codex_builder_enabled=on))
 
 
 def _assert_refused(on, result):
     assert on is False and isinstance(result, Reject) and result.code == "lane_unsandboxed"
-    assert f"vnx config set {SWITCH} 1" in result.reason and "--approval-id" in result.reason
-    assert "no builder sandbox" not in result.reason
+    assert f"vnx config set {SWITCH} 1" in result.reason and "--approval-id" in result.reason and "no builder sandbox" not in result.reason
 
 
 @pytest.mark.parametrize("value, noisy", [(None, False), ("0", False), ("maybe", True), ("", True)])
@@ -48,8 +44,7 @@ def test_off_unset_or_no_switch_refuses_and_names_the_key(tmp_path, monkeypatch,
     if value is not None:
         _store(tmp_path, value)
     _assert_refused(*_door(tmp_path, monkeypatch))
-    err = capsys.readouterr().err
-    assert (SWITCH in err) is noisy and "maybe" not in err
+    assert (SWITCH in (err := capsys.readouterr().err)) is noisy and "maybe" not in err
 
 
 @pytest.mark.parametrize("how", ["store", "raises"])
@@ -86,7 +81,7 @@ def test_the_environment_opens_nothing(tmp_path, monkeypatch, name):
     _assert_refused(False, compile_plan(_make_vspec(provider=Provider.CODEX, tmp_path=tmp_path), _healthy_snapshot()))
 
 
-@pytest.mark.parametrize("provider", REFUSED)
+@pytest.mark.parametrize("provider", [Provider.KIMI, Provider.DEEPSEEK_HARNESS, Provider.GLM_HARNESS])
 def test_kimi_and_the_harness_lanes_stay_refused_with_the_key_on(tmp_path, provider):
     snapshot = replace(_healthy_snapshot(), codex_builder_enabled=True)
     result = compile_plan(_make_vspec(provider=provider, tmp_path=tmp_path), snapshot)
@@ -108,5 +103,4 @@ def test_a_claude_dispatch_never_reads_the_key(tmp_path, monkeypatch):
 
 
 def test_the_key_is_off_and_needs_an_approval():
-    entry = config_registry.CONFIG_REGISTRY[SWITCH]
-    assert (entry.type, entry.default, entry.scope, entry.requires_approval) == ("bool", "0", "project", True)
+    assert ((entry := config_registry.CONFIG_REGISTRY[SWITCH]).type, entry.default, entry.scope, entry.requires_approval) == ("bool", "0", "project", True)
