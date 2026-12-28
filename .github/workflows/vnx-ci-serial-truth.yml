@@ -282,6 +282,26 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  excluded-tests:
+    name: Excluded tests (nightly)
+    runs-on: ubuntu-24.04
+    if: ${{ github.ref == 'refs/heads/main' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - *xdist-checkout
+      - *xdist-prelude
+      - name: Check the ends of the exclusion list
+        run: python3 scripts/ci/check_test_exclusions.py .
+      - name: Run the excluded tests
+        if: ${{ !cancelled() }}
+        env:
+          VNX_HOME: ${{ steps.prelude.outputs.vnx-home }}
+          VNX_DATA_DIR: ${{ steps.prelude.outputs.vnx-data-dir }}
+        run: python3 scripts/ci/run_excluded_tests.py . --summary "$GITHUB_STEP_SUMMARY"
+
   parity:
     name: Serial truth vs xdist shape
     runs-on: ubuntu-24.04

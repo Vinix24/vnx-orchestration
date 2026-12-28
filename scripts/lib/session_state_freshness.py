@@ -87,7 +87,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -254,13 +254,49 @@ def assess_artifact_freshness(
     }
 
 
+def expired_exclusions(project_root: Optional[Path], today: date) -> Optional[list]:
+    """Expired exclusions; ``[]`` without any or without a list, ``None`` when a list cannot be read."""
+    if project_root is None:
+        return []
+    path = project_root / "scripts" / "ci" / "test_exclusions.txt"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None if path.is_symlink() else []
+    except (OSError, UnicodeDecodeError):
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+    try:
+        import exclusion_list
+        from check_test_exclusions import _parse_day
+    except ImportError:
+        return None
+    finally:
+        sys.path.pop(0)
+    expired = []
+    for row in exclusion_list.parse_rows(text):
+        found, problems = exclusion_list.fields(row)
+        if not problems and found.get("runs-in") and "until" not in found:
+            continue
+        until = _parse_day(found.get("until"))
+        if problems or until is None:
+            return None
+        if today > until:
+            expired.append({"row": row.target, "oi": found.get("oi", "no open item"),
+                            "until": until.isoformat(), "days": (today - until).days})
+    return expired
+
+
 def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", required=True, help="Resolved VNX_STATE_DIR")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
+    parser.add_argument("--project-root", type=Path, help="Project whose test exclusions are read")
+    parser.add_argument("--today", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
 
     result = assess_artifact_freshness(Path(args.state_dir))
+    result["expired_exclusions"] = expired_exclusions(args.project_root, args.today)
     if args.json:
         print(json.dumps(result))
     else:
