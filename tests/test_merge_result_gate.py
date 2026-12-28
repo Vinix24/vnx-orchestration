@@ -193,9 +193,10 @@ def test_conflict_names_the_paths_and_a_missing_object_is_no_conflict(world):
 @pytest.mark.parametrize("event, state, reason", [
     ("limit", "timeout", "the test ran past its limit of 1s"), (OSError, "runner_error", "heartbeat_lost"),
     ("cancel", "cancelled", "operator"), (KeyboardInterrupt, "cancelled", "runner stopped by KeyboardInterrupt"),
-    (SystemExit, "cancelled", "runner stopped by SystemExit")])
+    (SystemExit, "cancelled", "runner stopped by SystemExit"), ("late", "runner_error", "heartbeat_lost")])
 def test_what_ends_a_run_early_kills_the_whole_group(world, monkeypatch, event, state, reason):
-    real, after = MergeResultStore.heartbeat, []
+    real, after, beats = MergeResultStore.heartbeat, [], []
+    late = event == "late"  # OSError, after a beat of the running command that returns once the sleeper runs
 
     def beat(store, run_id, claim_id):
         if world.sleeping():
@@ -203,13 +204,21 @@ def test_what_ends_a_run_early_kills_the_whole_group(world, monkeypatch, event, 
             if event == "cancel":
                 assert store.cancel(run_id, "operator")
             elif event != "limit":
-                raise event
-        return real(store, run_id, claim_id)
+                raise OSError if late else event
+        alive = real(store, run_id, claim_id)
+        beats.append(1)
+        if late and len(beats) == 3:  # the first two come before the command; last_beat is set after this wait
+            end = time.monotonic() + 10
+            while not world.sleeping() and time.monotonic() < end:
+                time.sleep(0.02)
+        return alive
 
     monkeypatch.setattr(MergeResultStore, "heartbeat", beat)
-    monkeypatch.setattr(mrg, "monotonic", lambda: 100.0 if world.sleeping() else 0.0)
+    # Each failed heartbeat moves the clock on, so the age passes the limit from any last_beat.
+    monkeypatch.setattr(mrg, "monotonic", lambda: 100.0 * (1 + len(after)) if world.sleeping() else 0.0)
+    command = f"sleep 0.5; {world.sleep}" if late else world.sleep
     with pytest.raises(event) if event in (KeyboardInterrupt, SystemExit) else contextlib.nullcontext():
-        assert world.run(world.sleep, timeout_s=1 if event == "limit" else 1000)[::3] == (state, reason)
+        assert world.run(command, timeout_s=1 if event == "limit" else 1000)[::3] == (state, reason)
     assert world.rows() == [(state, reason)] and world.sleeper_gone()
     assert event == "limit" or after == [1]  # the first heartbeat after the event ends the run
     assert '"state":"pass"' not in (world.state / LEDGER).read_text()
