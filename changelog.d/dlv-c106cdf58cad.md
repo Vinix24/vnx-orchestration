@@ -1,0 +1,1 @@
+- The sampler of processes and worktree below a silent builder (BS-1, part 2, ADR-112): `scripts/lib/builder_sampler.py`, called by nothing yet.
