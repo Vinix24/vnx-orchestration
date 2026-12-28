@@ -17,11 +17,12 @@ Path resolution handles every idiom observed across the live fleet
   - literal absolute paths                          (mission-control, SEOcrawler, sales-copilot)
   - ``~/...``                                        (home-relative)
   - ``$(git rev-parse --show-toplevel ...)/rel``      (this repo's own settings.json)
+  - ``$(git -C <project> rev-parse ...)/rel``         (``<project>``: ``.`` or ``$CLAUDE_PROJECT_DIR``)
   - ``$CLAUDE_PROJECT_DIR/rel`` / ``$PROJECT_ROOT/rel``  (Claude Code / VNX project-root vars)
   - ``${VNX_HOME}/rel`` / ``$VNX_HOME/rel``           (engine-relative)
 
 A token that cannot be deterministically resolved (references an unrecognized
-env var, or ``VNX_HOME`` with no candidate base found) is reported as
+env var or command substitution, or ``VNX_HOME`` with no candidate base found) is reported as
 "unresolved", never "missing" — guessing wrong would produce a false FAIL,
 and a check that cries wolf on healthy projects is worse than no check. An
 unresolved token is NOT proof of coverage either: both the CLI output and
@@ -57,7 +58,17 @@ STATUS_MISSING = "missing"
 STATUS_UNRESOLVED = "unresolved"
 
 _GITROOT_SENTINEL = "\x00GITROOT\x00"
-_GIT_TOPLEVEL_RE = re.compile(r"\$\(git rev-parse --show-toplevel[^)]*\)")
+_SUBST_SENTINEL = "\x00SUBST\x00"
+# The body of a substitution that yields this project's root. ``git -C`` counts
+# only when its folder is the project itself, quoted or with escaped quotes.
+_GIT_TOPLEVEL_RE = re.compile(
+    r"\s*git\s+(?:-C\s+(?:\\?[\"'])?"
+    r"(?:\.|\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR(?::-\.)?\})"
+    r"(?:\\?[\"'])?\s+)?"
+    r"rev-parse\s+--show-toplevel(?:\s+2>\s*/dev/null)?(?:\s*\|\|[^|&;]*)?\s*"
+)
+# What may stand between a substitution and the ``/`` of the path it prefixes.
+_SUBST_TAIL_RE = re.compile(r"(?:\\?[\"'}])*(?=/)")
 # An absolute (``/``) or home-relative (``~``) token must start at a token
 # boundary: not preceded by a word character, ``.``, ``-`` or ``/``. Without
 # that, the slash in a relative fragment such as ``scripts/hooks/x.sh`` inside
@@ -68,6 +79,8 @@ _GIT_TOPLEVEL_RE = re.compile(r"\$\(git rev-parse --show-toplevel[^)]*\)")
 _PATH_TOKEN_RE = re.compile(
     r"(?:"
     + re.escape(_GITROOT_SENTINEL)
+    + r"|"
+    + re.escape(_SUBST_SENTINEL)
     + r"|\$\{[A-Z_][A-Z0-9_]*\}|\$[A-Z_][A-Z0-9_]*|(?<![\w.\-/])[~/])"
     r'[^\s"\'\)]*\.(?:sh|py|mjs|js)'
 )
@@ -123,9 +136,47 @@ def iter_hook_commands(settings: dict) -> Iterator[Tuple[str, str, str]]:
                     yield event, matcher, command
 
 
+def _substitution_end(command: str, start: int) -> Optional[int]:
+    """Index just past the substitution opening at ``start``; None if unclosed."""
+    if command[start] == "`":
+        end = command.find("`", start + 1)
+        return None if end < 0 else end + 1
+    depth = 0
+    for i in range(start + 1, len(command)):
+        depth += {"(": 1, ")": -1}.get(command[i], 0)
+        if depth == 0:
+            return i + 1
+    return None
+
+
+def _mask_substitutions(command: str) -> str:
+    """Replace each substitution that prefixes a path with a sentinel.
+
+    Without this the ``/rel`` behind it reads as an absolute path nobody wrote.
+    A substitution that prefixes nothing stays, so a path inside it is checked.
+    """
+    out: List[str] = []
+    done = 0
+    for opening in re.finditer(r"\$\(|`", command):
+        start = opening.start()
+        end = _substitution_end(command, start) if start >= done else None
+        tail = _SUBST_TAIL_RE.match(command, end) if end else None
+        if not tail:
+            continue
+        # A closing brace means ``${VAR:-$(...)}``: VAR may point elsewhere.
+        is_root = (
+            opening.group() == "$("
+            and "}" not in tail.group()
+            and _GIT_TOPLEVEL_RE.fullmatch(command, start + 2, end - 1)
+        )
+        out += [command[done:start], _GITROOT_SENTINEL if is_root else _SUBST_SENTINEL]
+        done = tail.end()
+    return "".join(out) + command[done:]
+
+
 def extract_path_tokens(command: str) -> List[str]:
     """Extract candidate script-path tokens from a hook command string, deduped."""
-    masked = _GIT_TOPLEVEL_RE.sub(_GITROOT_SENTINEL, command)
+    masked = _mask_substitutions(command)
     seen: List[str] = []
     for token in _PATH_TOKEN_RE.findall(masked):
         if token not in seen:
@@ -211,6 +262,7 @@ def check_project_hook_pins(project_root: Path) -> List[HookPinFinding]:
             seen.add(key)
             resolved, status = resolve_token(token, project_root)
             display = token.replace(_GITROOT_SENTINEL, "$(git rev-parse --show-toplevel)")
+            display = display.replace(_SUBST_SENTINEL, "$(...)")
             findings.append(HookPinFinding(
                 event=event, matcher=matcher, raw_path=display,
                 resolved_path=str(resolved) if resolved is not None else None,
