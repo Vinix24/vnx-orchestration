@@ -34,7 +34,7 @@ def install(tmp_path_factory) -> Path:
     return site
 
 
-def _run(site: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
+def _run(site: Path, tmp_path: Path, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     stubs = tmp_path / "stubs"
     stubs.mkdir(exist_ok=True)
     launchctl = stubs / "launchctl"
@@ -45,7 +45,7 @@ def _run(site: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
     env = {"HOME": str(home), "PATH": f"{stubs}:/usr/bin:/bin", "PYTHONPATH": str(site)}
     return subprocess.run(
         [sys.executable, "-m", "vnx_cli.main", *args],
-        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300,
+        cwd=cwd or tmp_path, env=env, capture_output=True, text=True, timeout=300,
     )
 
 
@@ -153,3 +153,46 @@ def test_doctor_login_check_wires_no_store_beside_the_package(install, tmp_path)
     assert "claude:login" in output and "logins: not measured" not in output
     assert "VNXDataDirMismatchWarning" not in output
     assert "could not resolve a project_id" not in output
+
+
+def test_first_init_names_no_data_dir_in_the_package(install, tmp_path):
+    project = tmp_path / "fresh"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    before = _snapshot(install)
+
+    result = _run(install, tmp_path, "init", "--non-interactive",
+                  "--project-dir", str(project), "--project-id", "smoke", cwd=project)
+
+    assert result.returncode == 0, result.stderr
+    assert "VNXDataDirMismatchWarning" not in result.stdout + result.stderr
+    assert _snapshot(install) == before
+    state = tmp_path / "home" / ".vnx-data" / "smoke" / "state"
+    assert (state / "runtime_coordination.db").is_file()
+    assert (state / "quality_intelligence.db").is_file()
+
+
+def test_importing_the_database_bootstrap_changes_no_environment(install, tmp_path):
+    code = ("import os, sys; sys.path.insert(0, sys.argv[1]); before = dict(os.environ); "
+            "import quality_db_init; assert dict(os.environ) == before, "
+            "sorted(set(os.environ) - set(before))")
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(install / "vnx_orchestration" / "scripts")],
+        cwd=tmp_path, env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        capture_output=True, text=True, timeout=300,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_bootstrap_script_makes_the_database_in_the_given_state_dir(install, tmp_path):
+    engine = install / "vnx_orchestration"
+    data = tmp_path / "data"
+    (tmp_path / ".vnx-project-id").write_text("smoke\n", encoding="utf-8")
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "VNX_HOME": str(engine),
+           "VNX_DATA_DIR": str(data), "VNX_STATE_DIR": str(data / "state")}
+    result = subprocess.run(
+        [sys.executable, str(engine / "scripts" / "quality_db_init.py")],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (data / "state" / "quality_intelligence.db").is_file()

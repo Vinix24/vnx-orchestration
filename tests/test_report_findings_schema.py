@@ -152,7 +152,6 @@ class TestReportFindingsSchemaCreation:
 
         with (
             patch.object(qdi, "DB_PATH", db_path),
-            patch.object(qdi, "SCHEMAS_DIR", schemas_dir),
             patch.object(qdi, "STATE_DIR", tmp_path),
             patch.object(qdi, "SCHEMA_FILE", schemas_dir / "quality_intelligence.sql"),
         ):
@@ -183,7 +182,6 @@ class TestReportFindingsSchemaCreation:
 
         with (
             patch.object(qdi, "DB_PATH", db_path),
-            patch.object(qdi, "SCHEMAS_DIR", schemas_dir),
             patch.object(qdi, "STATE_DIR", tmp_path),
             patch.object(qdi, "SCHEMA_FILE", schemas_dir / "quality_intelligence.sql"),
         ):
@@ -213,7 +211,6 @@ class TestReportFindingsSchemaCreation:
 
         with (
             patch.object(qdi, "DB_PATH", db_path),
-            patch.object(qdi, "SCHEMAS_DIR", schemas_dir),
             patch.object(qdi, "STATE_DIR", tmp_path),
             patch.object(qdi, "SCHEMA_FILE", schemas_dir / "quality_intelligence.sql"),
         ):
