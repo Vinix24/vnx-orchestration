@@ -1,0 +1,1 @@
+- `vnx align check` compares the skills of a project with the release it pins and names every deviation; it changes nothing (FC-1b, ADR-125).
