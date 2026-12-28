@@ -288,7 +288,23 @@ def _run_daily_commands(args: argparse.Namespace, project_id: str, now: datetime
     return problems
 
 
+def _ci_reader_failures(results: dict[str, dict[str, Any] | None]) -> list[dict[str, Any]]:
+    """One failure per CI reader whose result has a ``reason``, the measure of its beacon.
+
+    ``None`` is a project without that reader. The local gate records no attempts,
+    so its count is 0.
+    """
+    return [{"ci_reader_failed": name, "reason": result["reason"],
+             "skipped_attempts": len(result.get("skipped_attempts", []))}
+            for name, result in results.items() if result is not None and result["reason"]]
+
+
 def _run_daily(args: argparse.Namespace) -> int:
+    """Run ``daily``; every step runs before the failures are counted.
+
+    Exit 1 when a command module failed to import or exited nonzero, or a CI reader
+    (GitHub or local gate) returned a ``reason``. Exit 2 without a project id.
+    """
     project_id = _resolve_project_id(args)
     if project_id is None:
         print("error: --project-id or VNX_PROJECT_ID is required", file=sys.stderr)
@@ -301,10 +317,11 @@ def _run_daily(args: argparse.Namespace) -> int:
             print("skipped: locked")
             return EXIT_OK
         github_result = collect_mod.collect_ci_runs(project_id, now, _state_dir(args, project_id))
-        collect_mod.collect_local_gate_runs(project_id, now, _state_dir(args, project_id),
-                                            github_result=github_result)
+        local_result = collect_mod.collect_local_gate_runs(
+            project_id, now, _state_dir(args, project_id), github_result=github_result)
         _collect_window(store, project_id, now)
         failures = _run_daily_commands(args, project_id, now, store)
+        failures += _ci_reader_failures({"ci_runs": github_result, "ci_runs_local_gate": local_result})
         for failure in failures:
             print(json.dumps(failure), file=sys.stderr)
         collect_mod.write_beacon(_state_dir(args, project_id), store, now)

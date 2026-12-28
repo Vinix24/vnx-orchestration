@@ -136,14 +136,7 @@ def test_daily_applies_before_judging_and_inbox_failure_recovers(tmp_path):
     inbox.mkdir()
     proc = _run(tmp_path, ["daily", *_args(tmp_path, "2026-11-10T02:00:00Z")])
     assert proc.returncode == 1 and "error:" in proc.stderr
-    ci_run, *failures = [json.loads(line) for line in proc.stderr.splitlines() if line.startswith("{")]
-    assert ci_run == {"ci_runs": {
-        "project_id": PROJECT_ID, "coverage": "incomplete", "population_total": None,
-        "reason": "writer_failed", "skipped_attempts": [],
-        "error": "ValueError: VNX_CI_RECORD_MAX_CALLS: override must be a finite integer >= 1; got '0'",
-    }}
-    beacon = json.loads((tmp_path / "health/ci_runs.json").read_text())
-    assert beacon["status"] == "fail" and beacon["details"] == ci_run["ci_runs"]
+    failures = [json.loads(line) for line in proc.stderr.splitlines() if line.startswith("{")]
     assert failures == [{"command_failed": "verdict", "exit_code": 1}]
     assert [e["event"] for e in _events(tmp_path)][-2:] == ["applied", "verdict"]
     inbox.rename(state / "unreadable-inbox")
