@@ -379,14 +379,15 @@ def _codex_policy_record(
     import permission_harness_map as phm
 
     built = builder_policy(cmd, cwd)
+    lane = "codex_builder" if built else "codex"
     profile = review_profile(cmd)
     denied = list((profile or {}).values()).count("deny")
     flags = [f"{PROFILE_FS_KEY}=<{denied} denied roots>" if a.startswith(f"{PROFILE_FS_KEY}=") else a for a in cmd[2:]]
     record = phm.material_record(
-        "codex", None if digest == _POLICY_ABSENT else digest, built[1] if built else flags, dispatch_id,
+        lane, None if digest == _POLICY_ABSENT else digest, built[1] if built else flags, dispatch_id,
     )
     if not record["lane_known"]:
-        raise ValueError("codex lane is not in the capability matrix")
+        raise ValueError(f"{lane} lane is not in the capability matrix")
     record["terminal_id"] = terminal_id
     if digest == _POLICY_ABSENT:
         record["policy_state"] = _POLICY_ABSENT
@@ -406,8 +407,8 @@ def _codex_policy_record(
     }
     record["layer1"] = {
         "fs": mode,
-        "tools": {d: phm.capability_for("codex", d)["level"] for d in ("tools_allow", "tools_deny")},
-        "mcp": phm.capability_for("codex", "mcp")["level"],
+        "tools": {d: phm.capability_for(lane, d)["level"] for d in ("tools_allow", "tools_deny")},
+        "mcp": phm.capability_for(lane, "mcp")["level"],
     }
     return record
 
@@ -454,7 +455,7 @@ def _build_cmd(model: Optional[str], cwd: Optional[Any] = None, project_id: Opti
     """Build the codex exec argv for a start in ``cwd`` (None: this process's).
 
     Always the read-only review form (ADR-100 decision 4): ``--sandbox read-only``, or the read-deny
-    profile. A build starts with ``_builder_start``; the door still refuses it as ``lane_unsandboxed``.
+    profile. A build starts with ``_builder_start``; the door admits it only with ``VNX_CODEX_BUILDER`` on.
     """
     return [*codex_review_argv_prefix(cwd=cwd, project_id=project_id), "--model", _resolve_codex_model(model)]
 

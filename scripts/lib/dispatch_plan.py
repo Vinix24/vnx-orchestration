@@ -138,6 +138,7 @@ class RuntimeSnapshot:
     # from. None = caller supplied no root; a declared skill is then REFUSED.
     repo_root: Optional[Path] = None
     waived_guarantees: tuple[Mapping[str, str], ...] = ()
+    codex_builder_enabled: bool = False  # CODEX_BUILDER_SWITCH for the project of the spec, read by the door
     effective_model: Optional[str] = None  # Door-checked model; D4 must not reread mutable config.
 
 
@@ -299,8 +300,11 @@ def _skill_reject(spec: DispatchSpec, snapshot: RuntimeSnapshot) -> Optional[Rej
     return Reject("unknown-skill", f"skill {slug!r} not found; looked for {searched}")
 
 
-def _provider_reject(provider: Provider) -> Reject | None:
-    """The providers the door never compiles: an unresolved AUTO, kimi, codex and the harness lanes.
+CODEX_BUILDER_SWITCH = "VNX_CODEX_BUILDER"
+
+
+def _provider_reject(provider: Provider, codex_builder_enabled: bool = False) -> Reject | None:
+    """The providers the door does not compile: an unresolved AUTO, kimi, the harness lanes, and codex while its key is off.
 
     ADR-100 decisions 4 and 5 and amendment A3. Only builds reach this function: the review
     seats and the plan-gate panel start ``provider_dispatch.py`` without ``compile_plan``.
@@ -316,11 +320,12 @@ def _provider_reject(provider: Provider) -> Reject | None:
             "provider=kimi is refused as a builder: kimi runs with --yolo and has no path scope "
             "and no sandbox (ADR-100 decision 5, builder sandbox)",
         )
-    if provider == Provider.CODEX:  # a codex build has no sandbox mode that lets it write safely
+    if provider == Provider.CODEX and codex_builder_enabled is not True:
         return Reject(
             "lane_unsandboxed",
-            "provider=codex is refused as a builder: codex has no builder sandbox; codex runs "
-            "only as a read-only reviewer (ADR-100 decision 4, builder sandbox)",
+            f"provider=codex is refused as a builder: {CODEX_BUILDER_SWITCH} is off for this project. The operator turns "
+            f"it on with `vnx config set {CODEX_BUILDER_SWITCH} 1 --reason REASON --approval-id APPROVAL_ID` "
+            "(ADR-100 decision 4)",
         )
     if provider in (Provider.DEEPSEEK_HARNESS, Provider.GLM_HARNESS):  # --bare skips the sandbox
         return Reject(
@@ -389,7 +394,7 @@ def compile_plan(vspec: ValidatedSpec, snapshot: RuntimeSnapshot) -> ExecutionPl
 
     # D1 — lane resolution from provider
     provider = spec.provider
-    provider_reject = _provider_reject(provider)
+    provider_reject = _provider_reject(provider, snapshot.codex_builder_enabled)
     if provider_reject is not None:
         return provider_reject
     is_claude_lane = provider == Provider.CLAUDE

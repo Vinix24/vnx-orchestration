@@ -31,7 +31,7 @@ def write(tmp_path, monkeypatch, temp_consumer_repo):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("VNX_GLOBAL_CONFIG_FILE", str(tmp_path / "global.json"))
     monkeypatch.setattr(cc, "_unconfigured_notice_given", False)
-    monkeypatch.setattr(dispatch_plan, "_provider_reject", lambda provider: None)  # codex and deepseek as builder: only the content decides
+    monkeypatch.setattr(dispatch_plan, "_provider_reject", lambda provider, *on: None)  # codex and deepseek as builder: only the content decides
     pin_boundary(monkeypatch, tmp_path / "boundary.json")
     def _write(**keys):
         (tmp_path / "boundary.json").write_text(json.dumps({

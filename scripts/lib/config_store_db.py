@@ -27,6 +27,7 @@ with ``ALTER TABLE ... ADD COLUMN`` when missing, so a new and an existing datab
 """
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import uuid
 from pathlib import Path
@@ -120,6 +121,25 @@ def read_config(
         if raise_on_error:
             raise
         return None
+    return row[0] if row else None
+
+
+class ApprovalMissing(Exception):
+    """The row exists, but no approval id stands behind it."""
+
+
+def read_approved(state_dir: Path, project_id: str, key: str) -> Optional[str]:
+    """The value of ``key`` from the ``project_config`` row alone, no other layer. No database, table or row: None.
+    A row with an absent or blank approval id raises ApprovalMissing; a database error raises."""
+    db = Path(state_dir) / "runtime_coordination.db"
+    if not db.exists():
+        return None
+    with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+        row = conn.execute(
+            "SELECT config_value, approval_id FROM project_config WHERE project_id = ? AND config_key = ?",
+            (project_id, key)).fetchone() if has_config_tables(conn) else None
+    if row and not (isinstance(row[1], str) and row[1].strip()):
+        raise ApprovalMissing(f"{key}: the stored row has no approval id")
     return row[0] if row else None
 
 

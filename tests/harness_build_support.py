@@ -16,5 +16,5 @@ def harness_builder_admitted(monkeypatch):
     refuse = dispatch_plan._provider_reject
     harness = (Provider.DEEPSEEK_HARNESS, Provider.GLM_HARNESS)
     monkeypatch.setattr(
-        dispatch_plan, "_provider_reject", lambda p: None if p in harness else refuse(p),
+        dispatch_plan, "_provider_reject", lambda p, *on: None if p in harness else refuse(p, *on),
     )

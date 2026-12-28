@@ -213,6 +213,7 @@ def test_a_builder_starts_inside_its_boundary_and_the_record_says_so(world, link
     record = json.loads(text)
     assert record["layer0"] == {"git_boundary": "worktree", "sandbox": "vnx-builder", "cwd": "<checkout>",
                                 "write": ["checkout", "scratch"], "network": False, "denied_roots": 4}
+    assert (record["lane"], record["lane_known"]) == ("codex_builder", True) and "network" not in record["unsupported"]
     assert record["layer1"]["fs"] == "vnx-builder" and world.name not in text and "/Volumes" not in text
 
 
@@ -234,7 +235,7 @@ def test_only_the_plan_adapter_starts_a_builder():
     assert len(calls) == 4 and [name for name, words in calls.items() if "builder" in words] == [("envelope_adapters_provider.py", "_run_codex")]
 
 
-def test_the_door_still_refuses_and_a_start_without_builder_is_a_review():
+def test_the_door_refuses_by_default_and_a_start_without_builder_is_a_review():
     from dispatch_plan import Provider, _provider_reject
     from provider_spawns import codex_spawn
     assert _provider_reject(Provider.CODEX).code == "lane_unsandboxed"

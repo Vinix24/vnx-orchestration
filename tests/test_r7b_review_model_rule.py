@@ -248,7 +248,8 @@ class TestServedBy:
 
 
 class TestModelMatchHop:
-    def test_codex_same_model_is_allowed_by_default(self, tmp_path):
+    def test_codex_same_model_is_allowed_by_hand_only(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(KEY, "codex_gate")
         builder = _builder(tmp_path, "codex", "gpt-6-astra")
         assert review_vendor.vendor_match_hop("codex_gate", builder) is None
 
@@ -486,8 +487,12 @@ class TestSameModelSetting:
         if source == "override":
             monkeypatch.setenv(OVERRIDE, "codex_gate,glm_gate")
         expected = {"env": "deepseek_gate", "project_config": "claude_gate", "override": "glm_gate"}
-        assert review_vendor.same_model_gates() == ({"codex_gate", *([expected[source]] if source in expected else [])}, source)
+        gates = {"codex_gate", *([expected[source]] if source in expected else [])} if source != "default" else set()
+        assert review_vendor.same_model_gates() == (gates, source)
         builder = _builder(tmp_path, "codex", "openai/gpt-6-astra")
+        if source == "default":
+            assert review_vendor.vendor_match_hop("codex_gate", builder)["reason"] == "model_matches_builder"
+            return
         assert review_vendor.vendor_match_hop("codex_gate", builder) is None
         record = review_vendor.same_vendor_record("codex_gate", builder, builder.to_record())
         assert record["rule"] == "same_model_allowed" and record["same_model_gates_source"] == source
@@ -573,6 +578,7 @@ def _request(pr: int, stack: list, dispatch_id: str) -> dict:
 class TestModelRuleInTheWalk:
     @pytest.mark.parametrize("chain", ["codex_gate,deepseek_gate,claude_gate", ""])
     def test_codex_keeps_its_seat_and_records_the_exemption(self, store, monkeypatch, chain):
+        monkeypatch.setenv(KEY, "codex_gate")  # by hand; the default gives no exemption
         monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", chain)
         _builder(store["data_dir"], "codex", "gpt-6-astra")
         seat = _request(2300, None, "dlv-built")["requested"][0]
@@ -581,9 +587,28 @@ class TestModelRuleInTheWalk:
         record = seat["builder_vendor"]
         assert record["rule"] == "same_model_allowed"
         assert record["builder_model"] == record["reviewer_model"] == "gpt-6-astra"
-        assert record["same_model_gates_source"] == "default"
+        assert record["same_model_gates_source"] == "env"
         on_disk = json.loads((store["requests"] / "pr-2300-codex_gate.json").read_text())
         assert on_disk["builder_vendor"] == record
+
+    def test_by_default_another_vendor_reads_a_codex_build(self, store):
+        _builder(store["data_dir"], "codex", "gpt-6-astra")
+        seat = _request(2303, None, "dlv-built")["requested"][0]
+        assert (seat["seat"], seat["gate"], seat["takeover_reason"]) == ("codex_gate", "deepseek_gate", "model_matches_builder")
+        assert seat["takeover_path"][0]["builder_model"] == "gpt-6-astra" in seat["takeover_path"][0]["detail"]
+        assert not (store["requests"] / "pr-2303-codex_gate.json").exists()
+
+    def test_a_claude_build_keeps_codex_as_its_first_seat(self, store):
+        _builder(store["data_dir"], "claude", "opus")
+        seat = _request(2304, None, "dlv-built")["requested"][0]
+        assert seat["gate"] == seat["seat"] == "codex_gate" and "takeover_reason" not in seat
+
+    def test_without_another_vendor_a_codex_build_gets_no_reviewer(self, store, monkeypatch):
+        monkeypatch.setenv("VNX_REVIEW_GATE_TAKEOVER_CHAIN", "codex_gate")
+        _builder(store["data_dir"], "codex", "gpt-6-astra")
+        seat, = _request(2307, ["codex_gate"], "dlv-built")["requested"]
+        assert seat["status"] == "chain_exhausted" and [hop["gate"] for hop in seat["takeover_path"]] == ["codex_gate"]
+        assert not (store["requests"] / "pr-2307-codex_gate.json").exists()
 
     def test_a_deepseek_flash_build_keeps_seat_2_on_deepseek_gate_on_v4_pro(self, store):
         pr = 2301

@@ -1,4 +1,4 @@
-"""The boundary of a codex builder, proven before each start (ADR-100). The door still refuses codex."""
+"""The boundary of a codex builder, proven before each start (ADR-100). The door admits it only with ``VNX_CODEX_BUILDER`` on."""
 from __future__ import annotations
 
 import contextlib

@@ -160,7 +160,7 @@ def test_project_source_error_is_unreadable(tmp_path, monkeypatch, capsys, sourc
         assert "VNX_PROJECT_ID" in output
 
 
-def test_report_lists_all_six_lanes(tmp_path, monkeypatch):
+def test_report_lists_every_lane(tmp_path, monkeypatch):
     # The fallback role makes worker_permissions warn, so an empty stderr is a proof.
     state, root = build(tmp_path, monkeypatch, table=dict(phm._TABLE), fallback=True)
     proc = subprocess.run([sys.executable, str(SCRIPT), "--json", "--state-dir", str(state),
@@ -170,7 +170,7 @@ def test_report_lists_all_six_lanes(tmp_path, monkeypatch):
     assert proc.stderr == ""  # as a program it prints no worker_permissions warning
     report = json.loads(proc.stdout)
     assert proc.returncode == 1  # this store has no operator decision, so the flip is blocked
-    assert [r["lane"] for r in report["lanes"]] == list(phm.LANES) and len(report["lanes"]) == 6
+    assert [r["lane"] for r in report["lanes"]] == list(phm.LANES) and len(report["lanes"]) == 7
     assert set(report["lanes"][0]["capabilities"]) == set(phm.DIMENSIONS)
     assert report["verdict"] == "blocked" and report["flip_ready"] is False
 
@@ -586,7 +586,7 @@ def test_proof_is_shown_apart_and_changes_no_verdict(proof, monkeypatch):
                              {"dimension": "network", "outcome": "failed", "effect_absent": False})
     assert (code, data["conditions"], data["verdict"]) == (before[0], before[1]["conditions"], before[1]["verdict"]) and code == 0
     assert data["lanes"][0]["proof"] == {**dict.fromkeys(phm.DIMENSIONS, "not_measured"), CELL[1]: "qualified", "mcp": "stale", "network": "failed"}
-    assert "proof qualified: 1 of 48 cells" in text and "proof failed: claude_headless/network\n" in text
+    assert "proof qualified: 1 of 56 cells" in text and "proof failed: claude_headless/network\n" in text
     assert "proof stale: claude_headless/mcp\n" in text and "proof unreadable: none\n" in text and secret not in text + json.dumps(data)
     monkeypatch.setenv("VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS", "0")
     assert report({})[1]["lanes"][0]["proof"][CELL[1]] == "stale"

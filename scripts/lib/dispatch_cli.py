@@ -44,6 +44,7 @@ from dispatch_spec import (  # noqa: E402
     write_paths,
 )
 from dispatch_plan import (  # noqa: E402
+    CODEX_BUILDER_SWITCH,
     HEADLESS_LANE_TERMINAL,
     ConstraintVerdict,
     ExecutionPlan,
@@ -3427,8 +3428,25 @@ def build_runtime_snapshot(
         worker_claude_override_reason=worker_claude_override_reason,
         # RS-2: the same root the role registry above came from, so a declared
         # skill is resolved against the checkout the dispatch will run in.
-        claude_api_metered=claude_api_metered, repo_root=_resolve_repo_root(),
+        claude_api_metered=claude_api_metered, repo_root=_resolve_repo_root(), codex_builder_enabled=_codex_builder_enabled(spec, data_dir),
     )
+
+
+def _codex_builder_enabled(spec: DispatchSpec, data_dir: Path) -> bool:
+    """Whether codex may build in the project of ``spec``: only a ``1`` in its project row with an approval id. The
+    environment and the global file count for nothing. A doubt is off, with a line that names the key, never the value."""
+    if spec.provider != Provider.CODEX:
+        return False
+    import config_store_db
+
+    try:
+        value, reason = config_store_db.read_approved(data_dir / "state", spec.project_id, CODEX_BUILDER_SWITCH), "no switch"
+    except Exception as exc:  # reported below, and off
+        value, reason = "", type(exc).__name__
+    if value not in (None, "0", "1"):
+        print(f"[dispatch_cli] [WARN] {CODEX_BUILDER_SWITCH} cannot be read, has no approval id or is no switch ({reason}); "
+              "it counts as off", file=sys.stderr)
+    return value == "1"
 
 
 def _override_gate_and_effective_model(

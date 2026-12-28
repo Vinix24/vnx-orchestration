@@ -287,6 +287,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_PAID_LANE_DAILY_BUDGET_USD", "float", "5.00", "dispatch",
         "Daily USD cap of the paid provider lanes. Raising it waives the 5 USD/day paid-lane cost cap.",
         approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    # ADR-100 decision 4, part 4: read by dispatch_cli._codex_builder_enabled.
+    "VNX_CODEX_BUILDER": _e(
+        "VNX_CODEX_BUILDER", "bool", "0", "dispatch",
+        "A dispatch with provider=codex may build: codex runs in its own sandbox and the lane commits its work. Off, the "
+        "door refuses it as lane_unsandboxed. Only the project row with an approval id counts, no global file, no environment.",
+        approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     # bouwer-sandbox P3d (operator decision c64df14c): read by harness_probe_budget.probe_cap_usd.
     "VNX_HARNESS_PROBE_CAP_USD": _e(
         "VNX_HARNESS_PROBE_CAP_USD", "float", "2.0", "dispatch",
@@ -532,10 +538,10 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "standard.", approval=True,
         subsystem="governance-enforcement-stack", status="LIVE"),
     "VNX_REVIEW_SAME_MODEL_GATES": _e(
-        "VNX_REVIEW_SAME_MODEL_GATES", "string", "codex_gate", "gate",
+        "VNX_REVIEW_SAME_MODEL_GATES", "string", "", "gate",
         "Comma-separated model review gates allowed on the builder's known, equal model. "
-        "Empty restores strict R7b; unknown gates are refused by review_vendor. "
-        "Default codex_gate: operator decision 2026-12-01.", approval=True,
+        "Unknown gates are refused by review_vendor. Default empty, the strict R7b rule: operator decision "
+        "2026-12-27, no gate reads a build of its own model (it replaces the default of 2026-12-01).", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Track tweede-stoel-op-signaal, PR 5. The key review_seat_evaluation.active_seat_rule
     # reads through config_runtime.get (the merge door and vnx-gate/review share that one

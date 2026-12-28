@@ -1658,7 +1658,7 @@ class GateRequestHandlerMixin:
 
         MODEL (R7b, operator decisions 2026-10-22 and 2026-12-01): a seat skips
         the builder's model unless VNX_REVIEW_SAME_MODEL_GATES allows that gate
-        (default codex_gate, known models only; recorded as same_model_allowed
+        (default none, known models only; recorded as same_model_allowed
         with its config source by ``review_vendor``); the same
         vendor on another model may take the seat, and the seat's
         ``builder_vendor`` record then says ``rule: model_differs``. Non-exempt
