@@ -33,6 +33,11 @@ skills:
     file: "proportionality/SKILL.md"
     type: reference
 
+  project-questions:
+    name: "@project-questions"
+    file: "project-questions/SKILL.md"
+    type: planning
+
   architect:
     name: "@architect"
     file: "architect/SKILL.md"

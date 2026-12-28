@@ -62,6 +62,8 @@ still open; a repair, docs, a decided removal or a small addition on an existing
 2. **Plan-first GATE (hard, see below)** — produce the plan doc, run the plan-gate (one
    seat, a second on BLOCK). No deliverable promotes until
    this passes.
+   - For a new project or large new feature, run `@project-questions` before writing the plan.
+     A plan does not go to the plan-gate while a question is `open`.
 3. **Deliverables** — `vnx horizon deliverable add --objective <track> --output-kind
    {pr,doc,...} --title "..."` (alias: `vnx deliverable add`) per planned output. Each lands
    `proposed`. The human gate `vnx horizon deliverable promote` is the only path to `ready` —

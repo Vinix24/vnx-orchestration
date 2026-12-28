@@ -7,3 +7,4 @@ Notes:
 - Claude Code skills are expected under `./.claude/skills/` in the target project.
 - `vnx init` bootstraps `./.claude/skills/` by linking or copying from `./.vnx/skills/`.
 
+- `project-questions` asks the operator at most ten critical questions before a plan exists.
