@@ -381,7 +381,8 @@ the hint unless all of these are certain:
 - the hourly limit of the route is not reached, counted by the function the send uses: otherwise both ways are closed;
 - the call holds a `message` with text: a call with only `notify_when_idle` asks for a notice, which the mailbox lacks.
 
-A key, a ledger, a roles file or a session record that cannot be read lets the message through. Exit 2 is never used.
+A key, a ledger, a roles file or a session record that cannot be read lets the message through. When that stops the check of a call that gets the
+hint, the hint also names the reason. Exit 2 is never used.
 
 ## Amendment of 27 December 2026: the bell and `cd`
 

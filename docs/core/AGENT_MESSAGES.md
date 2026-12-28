@@ -96,7 +96,8 @@ The operator can have such a message refused (ADR-115, amendment of 27 December 
 `vnx config set VNX_MSG_REFUSE_SENDMESSAGE 0 --global --reason "<why>" --approval-id <id>`. The reason names the role and the command and says
 that the message was not sent. The message still goes through, with the hint, unless the receiver is `listening`,
 messages are on, the ledger was read, the runner is fresh, the ledger folder can be written, the route is below
-`VNX_MSG_RATE_PER_HOUR` and the call holds a `message` with text. Whatever cannot be read lets it through.
+`VNX_MSG_RATE_PER_HOUR` and the call holds a `message` with text. Whatever cannot be read lets it through; when that
+stops the check of a call that gets the hint, the hint also names the reason.
 
 The class of the sender's folder counts in this hint and in the start text: a role in a client folder without a row in
 `own_message_senders` can write to nobody, and an unreadable boundary file is named with its reason code.

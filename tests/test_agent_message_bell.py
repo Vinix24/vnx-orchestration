@@ -596,7 +596,20 @@ def test_one_thing_not_certain_lets_the_message_through_with_the_hint(request, p
     assert code == 0 and "permissionDecision" not in out
     assert f"holds the role {PEER}. Next time use:" in out
     unreadable = request.node.callspec.id in ("key-not-a-switch", "limit-unreadable", "sweep-age-unreadable")
-    assert ("refusal not decided: config_invalid" in err) is unreadable
+    assert err == ""
+    assert ("could not be decided" in out) is unreadable
+    assert ("could not be decided: config_invalid." in out) is unreadable
+
+
+def test_an_error_that_is_no_refusal_shows_only_the_name_of_its_type(pair):
+    on = certain(pair)
+    with (copy(pair) / "scripts" / "lib" / "agent_messages.py").open("a") as handle:
+        handle.write('\ndef refuses_sendmessage(*args, **kwargs):\n    raise ValueError("/private/place")\n')
+    code, out, err = send(pair, sock(), root=pair, **on)
+    assert (code, err) == (0, "") and "/private/place" not in out
+    said = json.loads(out)["hookSpecificOutput"]
+    assert "permissionDecision" not in said
+    assert said["additionalContext"].endswith("\nThe refusal is on or unreadable, and could not be decided: ValueError.")
 
 
 NO_ROUTE = ("off", "dispatch", "subagent", "sender-without-role", "receiver-released", "policy-refuses",

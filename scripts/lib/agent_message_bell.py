@@ -163,18 +163,17 @@ def _start(cwd: str, session: str) -> None:
     print(f"[vnx msg] {role}: {code}{missing}. This session does not hold the role and gets no ring.")
 
 
-def _refuses(message, directory: Path, fold, book, route: tuple) -> bool:
-    """Whether this ``SendMessage`` is refused. A call without text stays: the mailbox has no notice."""
+def _refuses(message, directory: Path, fold, book, route: tuple) -> tuple[bool, str | None]:
+    """(refuse, code of why that could not be decided, else ``None``). A call without text stays: no notice."""
     if not isinstance(message, str) or not message.strip():
-        return False
+        return False, None
     try:
         import agent_messages
 
-        return agent_messages.refuses_sendmessage(directory, fold, book, *route, now=datetime.now(timezone.utc))
-    except Exception as exc:  # vnx-silent-except: every failure lets the message through; stderr names it
-        code = getattr(exc, "code", None) or type(exc).__name__
-        print(f"[vnx msg] doorbell send: refusal not decided: {code}", file=sys.stderr)
-        return False
+        return agent_messages.refuses_sendmessage(directory, fold, book, *route, now=datetime.now(timezone.utc)), None
+    except Exception as exc:  # vnx-silent-except: every failure lets the message through; the hint names it
+        code = getattr(exc, "code", None)  # never the text of the exception, it can hold a path
+        return False, code if isinstance(code, str) and _CODE.fullmatch(code) else type(exc).__name__
 
 
 def _sent(session: str, payload: dict) -> None:
@@ -196,10 +195,14 @@ def _sent(session: str, payload: dict) -> None:
     route = agent_message_hint.send_route(to, session, fold.listeners, book, _switch("VNX_MSG_CROSS_ACCOUNT"))
     if not route:
         return
-    if _refuses(tool_input.get("message"), directory, fold, book, route):
+    refuse, undecided = _refuses(tool_input.get("message"), directory, fold, book, route)
+    if refuse:
         said = {"permissionDecision": "deny", "permissionDecisionReason": agent_message_hint.refusal_text(route[1])}
     else:
-        said = {"additionalContext": agent_message_hint.send_text(route[1])}
+        text = agent_message_hint.send_text(route[1])
+        if undecided:
+            text += f"\nThe refusal is on or unreadable, and could not be decided: {undecided}."
+        said = {"additionalContext": text}
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **said}}))
 
 
