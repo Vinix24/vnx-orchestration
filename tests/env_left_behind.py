@@ -13,10 +13,24 @@ Not covered: a write while pytest collects, and a file whose last test never ran
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 
 import pytest
 
-FAILS = False  # round two turns this on
+FAILS = True
+ADVICE = ("Use monkeypatch.setenv in the test, or add the name to PRODUCT_WRITES in "
+          "tests/env_left_behind.py when the product writes it.")
+# What the product writes for the process it is about to start, per file that writes it.
+# In a test that process goes on, so ``product_env_put_back`` puts these back after each test.
+PRODUCT_WRITES = (
+    ("scripts/lib/dispatch_cli.py", (
+        "VNX_CURRENT_MODEL", "VNX_CURRENT_PROVIDER", "VNX_CURRENT_TERMINAL", "VNX_TASK_CLASS",
+        "VNX_TIER_TO", "VNX_TIER_FROM", "VNX_WORK_REF", "VNX_PARENT_DISPATCH", "VNX_PR_ID")),
+    ("scripts/lib/provider_dispatch.py", ("VNX_ROUTE_STRATEGY",)),
+    ("scripts/lib/gate_executor.py", ("VNX_CODEX_HEADLESS_ENABLED",)),
+)
+PRODUCT_NAMES = tuple(name for _, names in PRODUCT_WRITES for name in names)
 KNOWN: frozenset[tuple[str, str]] = frozenset()  # (file, variable) pairs that do not fail
 IGNORED = (  # pytest and xdist write these themselves
     "PYTEST_CURRENT_TEST", "PYTEST_VERSION",
@@ -57,6 +71,20 @@ def _put_back(values: dict[str, str | None], target=os.environ) -> None:
             target[name] = value
 
 
+def unwritten(writes, root: Path) -> list[tuple[str, str]]:
+    """The (file, name) pairs whose file no longer assigns ``os.environ[name]``."""
+    return [(file, name) for file, names in writes
+            for text in [(root / file).read_text(encoding="utf-8")] for name in names
+            if not re.search(rf"""os\.environ\[\s*["']{re.escape(name)}["']\s*\]\s*=(?!=)""", text)]
+
+
+@pytest.fixture(autouse=True)
+def product_env_put_back():
+    before = {name: os.environ.get(name) for name in PRODUCT_NAMES}
+    yield
+    _put_back(before)
+
+
 class EnvLeftBehind:
     def __init__(self, config: pytest.Config) -> None:
         self.config = config
@@ -94,7 +122,7 @@ class EnvLeftBehind:
                 self._broke(f"after {item.nodeid}", exc)
                 self.before = None
         if FAILS and failing:
-            pytest.fail("\n".join(failing), pytrace=False)
+            pytest.fail("\n".join([*failing, ADVICE]), pytrace=False)
         return result
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)

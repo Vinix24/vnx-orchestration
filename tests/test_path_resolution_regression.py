@@ -467,16 +467,18 @@ class TestEnsureEnv:
 
     def test_populates_missing_keys(self, monkeypatch):
         _clean_env(monkeypatch)
-        paths = vnx_paths.ensure_env()
-        for key in paths:
-            assert os.environ.get(key) == paths[key]
+        with patch.dict(os.environ):  # ensure_env writes keys monkeypatch never saw
+            paths = vnx_paths.ensure_env()
+            for key in paths:
+                assert os.environ.get(key) == paths[key]
 
     def test_does_not_overwrite_existing(self, tmp_path, monkeypatch):
         _clean_env(monkeypatch)
         custom = str(tmp_path / "custom-state")
         monkeypatch.setenv("VNX_STATE_DIR", custom)
-        vnx_paths.ensure_env()
-        assert os.environ["VNX_STATE_DIR"] == custom
+        with patch.dict(os.environ):
+            vnx_paths.ensure_env()
+            assert os.environ["VNX_STATE_DIR"] == custom
 
 
 # ---------------------------------------------------------------------------

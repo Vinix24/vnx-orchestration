@@ -157,6 +157,8 @@ def _isolate_resource_tracker_os() -> None:
 
 _isolate_resource_tracker_os()
 import env_left_behind  # noqa: E402
+# First autouse fixture, so it closes after every monkeypatch has been undone.
+from env_left_behind import product_env_put_back  # noqa: E402,F401
 
 # A new entry in the root of the checkout fails the test that made it (FQ-3). Imported
 # here, before every fixture below, so its first listing comes before what they write.
