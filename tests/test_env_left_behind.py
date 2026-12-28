@@ -12,40 +12,30 @@ TESTS_DIR = Path(__file__).resolve().parent
 SECTION = "environment left behind"
 FAKE_VALUE = "sk-" + "ant-" + "Z9" * 20
 
-_CONFTEST = """
-import env_left_behind
-
-def pytest_configure(config):
-    env_left_behind.register(config)
+_CONFTEST = """import env_left_behind
+def pytest_configure(config): env_left_behind.register(config)
 """
 
-_LEAKS = """
-import os
+_LEAKS = """import os
 
-def test_quiet():
-    pass
+def test_quiet(): pass
 
 def test_leaks():
     os.environ["ELB_ADDED"] = {value!r}
     os.environ["ELB_CHANGED"] = {value!r}
     del os.environ["ELB_REMOVED"]
 
-def test_last():
-    pass
+def test_last(): pass
 """
 
-_NEXT = """
-import os
-
+_NEXT = """import os
 def test_sees_the_environment_from_before():
     assert "ELB_ADDED" not in os.environ
     assert os.environ["ELB_CHANGED"] == "old"
     assert os.environ["ELB_REMOVED"] == "old"
 """
 
-_MODULE_FIXTURE = """
-import os
-import pytest
+_MODULE_FIXTURE = """import os, pytest
 
 @pytest.fixture(scope="module", autouse=True)
 def _module_env():
@@ -53,8 +43,7 @@ def _module_env():
     yield
     {teardown}
 
-def test_one():
-    assert os.environ["ELB_MODULE"] == "x"
+def test_one(): assert os.environ["ELB_MODULE"] == "x"
 
 def test_two(monkeypatch):
     monkeypatch.setenv("ELB_PATCHED", "x")
@@ -66,13 +55,11 @@ def _run(root: Path, files: dict[str, str], *args: str, extra: str = "") -> tupl
     (root / "conftest.py").write_text(_CONFTEST + extra, encoding="utf-8")
     for name, body in files.items():
         (root / name).write_text(body, encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")} | {"ELB_CHANGED": "old", "ELB_REMOVED": "old"}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(TESTS_DIR), env.get("PYTHONPATH")]))
-    env.update(ELB_CHANGED="old", ELB_REMOVED="old")
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(root), *args, str(root)],
-        capture_output=True, text=True, cwd=str(root), env=env, timeout=120,
-    )
+        capture_output=True, text=True, cwd=str(root), env=env, timeout=120)
     output = proc.stdout + proc.stderr
     lines, inside = [], False
     for line in proc.stdout.splitlines():
@@ -87,11 +74,7 @@ def _line(file: str, name: str, kind: str, test: str) -> str:
     return f"{file}: {name} {kind}, first changed in {file}::{test}"
 
 
-_LEFT = [
-    _line("test_a.py", "ELB_ADDED", "added", "test_leaks"),
-    _line("test_a.py", "ELB_CHANGED", "changed", "test_leaks"),
-    _line("test_a.py", "ELB_REMOVED", "removed", "test_leaks"),
-]
+_LEFT = [_line("test_a.py", f"ELB_{kind.upper()}", kind, "test_leaks") for kind in ("added", "changed", "removed")]
 _TWO_FILES = {"test_a.py": _LEAKS.format(value=FAKE_VALUE), "test_b.py": _NEXT}
 
 
@@ -125,7 +108,11 @@ def test_fails_switch_fails_only_the_file_that_left_it(tmp_path, known, code):
     assert "ERROR test_b.py" not in output and FAKE_VALUE not in output
 
 
-@pytest.mark.parametrize("broken, where", [("_snapshot", "before"), ("_differences", "after")])
+@pytest.mark.parametrize("broken, where", [
+    ("_snapshot", "before test_a.py::test_one"), ("_differences", "after test_a.py::test_one"),
+    ("EnvLeftBehind._hold", "after fixture tmp_path_factory"),
+    ("EnvLeftBehind._release", "closing fixture tmp_path_factory"),
+])
 def test_a_failure_of_the_plugin_is_a_line_and_fails_no_test(tmp_path, broken, where):
     extra = f"""
 env_left_behind.FAILS = True
@@ -135,8 +122,9 @@ def _boom(*args):
 
 env_left_behind.{broken} = _boom
 """
-    code, output, lines = _run(tmp_path, {"test_a.py": "def test_one():\n    pass\n"}, extra=extra)
-    assert (code, lines) == (0, [f"plugin error {where} test_a.py::test_one: RuntimeError"]), output
+    code, output, lines = _run(tmp_path, {"test_a.py": "def test_one(tmp_path_factory):\n    pass\n"}, extra=extra)
+    # A broken _snapshot also fails around the session fixture, with a line of its own.
+    assert code == 0 and f"plugin error {where}: RuntimeError" in lines, output
     assert FAKE_VALUE not in output
 
 
@@ -153,3 +141,44 @@ def test_findings_of_two_xdist_workers_stand_once(tmp_path):
     code, output, lines = _run(tmp_path, files, "-n", "2", "--dist", "loadfile")
     assert code == 0, output
     assert lines == [_line(f"test_{n}.py", f"ELB_{n.upper()}", "added", "test_leaks") for n in ("a", "b")]
+
+
+_WIDE = """import os, pytest
+
+@pytest.fixture(scope={scope!r})
+def wide_env():
+    os.environ["ELB_WIDE"] = "x"
+    del os.environ["ELB_REMOVED"]
+    yield
+    os.environ["ELB_REMOVED"] = "old"
+    {teardown}
+
+env_left_behind.FAILS = True
+"""
+_CLOSES = 'del os.environ["ELB_WIDE"]'
+_READS = """import os
+def test_reads(wide_env):
+    assert os.environ["ELB_WIDE"] == "x" and "ELB_REMOVED" not in os.environ
+"""
+
+
+@pytest.mark.parametrize("scope, first, args", [
+    ("session", _READS, ()), ("package", _READS, ()), ("session", "def test_quiet():\n    pass\n", ()),
+    ("session", _READS, ("-n", "2", "--dist", "loadfile")),
+], ids=["session", "package", "first-used-later", "xdist"])
+def test_what_an_open_wide_fixture_sets_stays(tmp_path, scope, first, args):
+    if args:
+        pytest.importorskip("xdist")
+    files = {"__init__.py": "", "test_a.py": first, "test_b.py": _READS, "test_c.py": _READS}
+    code, output, lines = _run(tmp_path, files, *args, extra=_WIDE.format(scope=scope, teardown=_CLOSES))
+    assert (code, lines) == (0, []) and "3 passed" in output, output
+
+
+@pytest.mark.parametrize("change, teardown, kind", [
+    ('    os.environ["ELB_WIDE"] = "y"\n', _CLOSES, "changed"), ("", "pass", "added"),
+], ids=["a-test-changes-it", "never-put-back"])
+def test_what_is_left_of_a_wide_fixture_is_named(tmp_path, change, teardown, kind):
+    files = {"test_a.py": _READS + change, "test_b.py": _READS}
+    code, output, lines = _run(tmp_path, files, extra=_WIDE.format(scope="session", teardown=teardown))
+    assert lines == [_line("test_a.py", "ELB_WIDE", kind, "test_reads")], output
+    assert code == 1 and "2 passed, 1 error" in output, output
