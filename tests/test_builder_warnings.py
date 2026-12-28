@@ -92,9 +92,11 @@ FORMS = [
     "cli --Auth-TOKEN 'V x'", "cli --api_key \\\n V", 'cli --password "-V"', 'cli --password "--V"',
     "PASSWD~V cli", "DB_PASS~V cli", "MY_CREDENTIAL~V cli", "curl https://u:V@host/x", "curl -u u:V",
     'curl -H "X-Api-Key: V"', "sshpass -p V ssh", "mysql -pV", "echo V | docker login",
-    "cli --password a/V", "cli --password /V/b+c", "cli --pass a/V", "cli --auth -- a/V", "cli --token~ a/V",
-    "cli --token \\\n a/V", "cli --token \\ \n a/V", "cli --token -v a/V", "cli --token> a/V",
-    "cat <<EOF\npassword: V\nEOF", "cat <<EOF\npassword: |\n  V\nEOF", "cat <<EOF\na/V\nEOF",
+    "sshpass -p a/V", "curl -u a/V", "echo a/V | docker login", "gh secret set NAME --body a/V", "redis-cli -a a/V",
+    "vault kv put x a/V", "curl hooks.example.com/services/T0/B0/V", "cli --verbose a/V", "cli -- a/V", "cli a/V",
+    "cli # a/V", "cli < a/V", "curl h.com/services/V", "curl h.com/V/x", "cli /V", "cli /V/b+c", "cli ./V",
+    "cli a/V/b.json",
+    "cat <<EOF\npassword: V\nEOF", "cat <<EOF\npassword: |\n  V\nEOF",
 ]
 WRAPS = ["%s", 'bash -c "%s"', "echo $(%s)", 'echo "$(%s)"', "echo `%s`", "cat <<EOF\n%s\nEOF"]
 

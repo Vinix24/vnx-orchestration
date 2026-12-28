@@ -30,8 +30,7 @@ _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 _PROGRAM = re.compile(r"(?:[\w.+-]*/)*([\w.+][\w.+-]{0,59})")
 _LONG_OPTION = re.compile(r"(--[A-Za-z][A-Za-z0-9_-]{0,59})(?:([=:]).*)?", re.S)
 _SHORT_OPTION = re.compile(r"-[A-Za-z][A-Za-z0-9_-]?")
-_PATH = re.compile(r"(?!-)[A-Za-z0-9._+-]{0,60}(?:/[A-Za-z0-9._+-]{0,60})+")
-_FILE = re.compile(r"(?!-)[A-Za-z0-9._+-]{1,60}\.(?:py|sh|md|json|ts|js|yaml|txt)")
+_FILE = re.compile(r"(?:[A-Za-z0-9._+-]{0,60}/)*(?!-)([A-Za-z0-9._+-]{1,60}\.(?:py|sh|md|json|ts|js|yaml|txt))")
 _TOOLS = ("pytest", "pip", "npm", "node", "git", "gh", "vnx", "ruff")
 _SIGNS = ("&&", "||", "|", ";")
 _QUOTED_SIGN = re.compile(r"""(?<!\S)(?:\\(?:\||;)|"(?:&&|\|\|?|;)"|'(?:&&|\|\|?|;)')(?!\S)""")
@@ -49,7 +48,8 @@ def _safe_word(word: str) -> str:
         return word
     if re.match(r"-[A-Za-z]", word):  # ``-pvalue``: a value can be glued to the letter
         return word[:2] + HIDDEN
-    return word if word in _TOOLS or _PATH.fullmatch(word) or _FILE.fullmatch(word) else HIDDEN
+    found = _FILE.fullmatch(word)  # a path can be a secret: only the name of a file leaves
+    return word if word in _TOOLS else found[1] if found else HIDDEN
 
 
 def _safe_words(command: str) -> Tuple[str, List[str]]:
