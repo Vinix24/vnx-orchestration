@@ -780,6 +780,19 @@ def get_pr_base_branch(pr_number: Optional[int]) -> str:
     return _gh_pr_view_field(pr_number, "baseRefName")
 
 
+def get_pr_commit_messages(pr_number: Optional[int]) -> Optional[List[str]]:
+    """The messages of the PR's commits via ``gh pr view --json commits``; None when they cannot be read.
+
+    An empty or malformed list is None too: a PR has commits. ``gh`` cuts a long
+    headline and puts the rest first in the body, so a trailer stays a whole line.
+    """
+    commits = _gh_pr_view_json(pr_number, "commits")
+    if not isinstance(commits, list) or not commits or not all(
+            isinstance(c, dict) and isinstance(c.get("messageBody"), str) for c in commits):
+        return None
+    return [f"{c.get('messageHeadline') or ''}\n{c['messageBody']}" for c in commits]
+
+
 def get_pr_state(pr_number: Optional[int], *, repo: str) -> str:
     """The state of PR ``pr_number`` in ``repo`` (``owner/name``) via ``gh pr view --json state``.
 

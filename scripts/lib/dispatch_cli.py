@@ -4509,6 +4509,14 @@ def _owner_finish(
         )
 
 
+# Programme decision 309: VNX_CODEX_BUILDER admits a spec that names codex, never a choice of the router.
+_ROUTER_CODEX_REJECT = Reject(
+    "lane_unsandboxed",
+    "provider=codex is refused as a builder: the router chose it for a provider=auto spec, and the router "
+    "may not start a codex build. A spec has to name provider=codex itself (ADR-100 decision 4)",
+)
+
+
 def _route_provider_pre_validate(
     spec: DispatchSpec,
 ) -> "tuple[Optional[Reject], DispatchSpec, Optional[str]]":
@@ -4537,6 +4545,8 @@ def _route_provider_pre_validate(
         return Reject("router-registry-drift", str(exc)), spec, door_route_reason
     if result is not None and result.route is not None:
         new_provider, new_model, route_reason = result.route
+        if new_provider == Provider.CODEX:
+            return _ROUTER_CODEX_REJECT, spec, route_reason
         spec = dataclasses.replace(spec, provider=new_provider, model=new_model)
         return None, spec, route_reason
     # Router declined or could not resolve (T0, VNX_SMART_ROUTER_DISABLE, or a

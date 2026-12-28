@@ -827,7 +827,7 @@ def _stub_gate_identity_gh_calls(monkeypatch: pytest.MonkeyPatch) -> None:
             isinstance(argv, (list, tuple))
             and len(argv) >= 6
             and list(argv[:3]) == ["gh", "pr", "view"]
-            and ((argv[4] == "--json" and argv[5] in ("headRefOid", "headRefName")) or base_lookup(argv))
+            and ((argv[4] == "--json" and argv[5] in ("headRefOid", "headRefName", "commits")) or base_lookup(argv))
         ):
             return _subprocess.CompletedProcess(list(argv), 1, stdout="", stderr="")
         return real_run(argv, **kwargs)

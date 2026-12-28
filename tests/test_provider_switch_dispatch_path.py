@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
@@ -494,16 +495,24 @@ def _route_auto(tmp_path: Path, monkeypatch, capsys) -> str:
     return captured.out + captured.err
 
 
+@pytest.mark.parametrize("codex_builder", [False, True])
 def test_an_auto_spec_walking_past_deepseek_and_kimi_never_builds_on_codex(
-        switch_file, store, tmp_path, monkeypatch, capsys):
+        switch_file, store, tmp_path, monkeypatch, capsys, codex_builder):
     """deepseek and kimi off: the router never offers kimi (ADR-100 decision 5) and walks to
-    codex, which the door refuses as a builder (ADR-100 decision 4), so nothing builds on codex."""
+    codex, which the door refuses as a choice of the router, also with VNX_CODEX_BUILDER on."""
+    monkeypatch.setitem(globals(), "clean_snapshot", lambda s=replace(clean_snapshot(), codex_builder_enabled=codex_builder): s)
     write_switches(switch_file, global_={"deepseek": False, _K: False})
     out = _route_auto(tmp_path, monkeypatch, capsys)
 
-    assert "REJECT [lane_unsandboxed]: provider=codex" in out
+    assert "REJECT [lane_unsandboxed]: provider=codex" in out and "the router chose it" in out
     assert "provider:     codex" not in out
     assert _K not in out  # kimi is never named as a candidate
+
+
+def test_a_spec_that_names_codex_builds_with_the_switch_on(switch_file, store, tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(globals(), "clean_snapshot", lambda s=replace(clean_snapshot(), codex_builder_enabled=True): s)
+    assert Door().run(make_spec(tmp_path, provider="codex"), dry_run=True) == 0, capsys.readouterr().err
+    assert "provider:     codex" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------

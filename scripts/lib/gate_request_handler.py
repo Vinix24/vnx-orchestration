@@ -30,6 +30,7 @@ from gate_recorder import (
     gate_provider_reachability,
     gate_switch_refusal,
     get_pr_base_branch,
+    get_pr_commit_messages,
     get_pr_head_sha,
     resolve_gate_provider,
     result_is_for_head,
@@ -53,9 +54,11 @@ from provider_switch import SCOPE_GLOBAL, SOURCE_LANE_UNSANDBOXED, SwitchDecisio
 from review_vendor import (
     MODEL_MATCH_STATUS,
     BuilderVendor,
+    pr_dispatch_ids,
     resolve_builder_vendor,
     same_vendor_record,
     vendor_match_hop,
+    with_pr_builders,
 )
 from claude_github_receipt import (
     ClaudeGitHubReviewReceipt,
@@ -804,15 +807,26 @@ class GateRequestHandlerMixin:
     def _claude_gate_available(self) -> bool:
         return gate_is_available("claude_gate", state_dir=getattr(self, "state_dir", None))
 
-    def _builder_vendor(self, dispatch_id: str) -> BuilderVendor:
+    def _builder_vendor(
+        self, dispatch_id: str, pr_number: int, branch: str, known: Optional[Dict[str, Any]] = None,
+    ) -> BuilderVendor:
         """The vendor of the builder the review request names, read from this store's specs (R7).
 
         The store is the one the review gates live in (``results_dir`` is
         ``<data_dir>/state/review_gates/results``), never the store the
         environment names.
+
+        It carries every build in the PR whose vendor never reviews itself. The
+        commits cost one ``gh`` call per request: a seat that moves on passes
+        its own ``builder_vendor`` record as ``known`` and reads them from there.
         """
         state_dir = getattr(self, "state_dir", None) or Path(self.results_dir).parent.parent
-        builder = resolve_builder_vendor(dispatch_id, data_dir=Path(state_dir).parent)
+        read = (known or {}).get("pr_builders")
+        ids, commits = (read["dispatch_ids"], read["commits"]) if read else pr_dispatch_ids(
+            dispatch_id, branch, get_pr_commit_messages(pr_number),
+        )
+        data_dir = Path(state_dir).parent
+        builder = with_pr_builders(resolve_builder_vendor(dispatch_id, data_dir=data_dir), ids, commits, data_dir=data_dir)
         logger.info(
             "gate_request_handler: builder vendor for dispatch=%r -- %s (rule %s)",
             dispatch_id, builder.vendor or "unknown", "applied" if builder.applies else "not applied",
@@ -1940,7 +1954,7 @@ class GateRequestHandlerMixin:
         chain = _build_review_gate_takeover_chain()
         head = _PrHead(pr_number, head_sha)
         rounds = _PrRounds.read(self.results_dir.parent, pr_number)
-        builder = self._builder_vendor(dispatch_id)
+        builder = self._builder_vendor(dispatch_id, pr_number, branch)
         risk = self._review_risk(pr_number=pr_number, head=head, caller_class=risk_class, dispatch_id=dispatch_id)
         risk_record = risk.to_record()
 
@@ -2234,7 +2248,7 @@ class GateRequestHandlerMixin:
         if successor is None:
             return None
         others = {gate: holder for gate, holder in held.items() if holder != seat}
-        builder = self._builder_vendor(dispatch_id)
+        builder = self._builder_vendor(dispatch_id, pr_number, branch, payload.get("builder_vendor"))
         reader, walked, refusal = self._walk_takeover_chain(
             successor, pr_number, chain, self._seat_switch_refusal(successor), head=head, held=others,
             builder=builder,

@@ -1,0 +1,1 @@
+- `codex_gate` never reads a pull request in which codex built, on any model or in any round, and the router can no longer start a codex build from a `provider=auto` spec.
