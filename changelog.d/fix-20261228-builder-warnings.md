@@ -1,0 +1,1 @@
+- Live work, `vnx status` and `PROJECT_STATUS.md` show the warnings about a waiting builder (nothing writes one yet); a value behind an option such as `--password` is masked.

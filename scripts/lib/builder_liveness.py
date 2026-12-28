@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -23,6 +24,7 @@ WITHHELD = "<command withheld>"
 UNKNOWN_PROGRAM = "<unknown>"
 SHOWN_CHARS = 200
 
+_SECRET_OPTION = re.compile(r"password|passwd|token|secret|key|credential", re.I)
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 _PROGRAM = re.compile(r"[\w.+-]+")
 _UPDATE_END = ("completed", "failed", "killed")
@@ -47,10 +49,32 @@ def _program_name(masked: str) -> str:
     return UNKNOWN_PROGRAM
 
 
+def _hide_option_values(masked: str) -> str:
+    """The word after an option such as ``--password`` becomes ``<secret>``."""
+    text = masked.replace("\\\n", "")  # a shell joins continued lines
+    out, pos, i, hide = [], 0, 0, False
+    while i < len(text):
+        end = secret_patterns.shell_value_end(text, i)
+        if end is None:
+            hide = hide and text[i] != "\n"
+            i += 1
+            continue
+        word = re.sub(r"[\"'\\]", "", text[i:end])
+        if hide and not word.startswith("-") and word.strip(";&|()<>"):
+            out += [text[pos:i], secret_patterns.SECRET]
+            pos, hide = end, False
+        else:
+            hide = word.startswith("-") and "=" not in word and bool(_SECRET_OPTION.search(word))
+        i = end
+    return "".join(out) + text[pos:]
+
+
 def shown_command(command: Any) -> Tuple[str, str]:
     """(program name, at most 200 characters) of a command, masked before it is cut."""
     try:
         masked = secret_patterns.mask(command)
+        shlex.split(command)  # a command a shell cannot read is withheld
+        masked = _hide_option_values(masked)
         return _program_name(masked), masked[:SHOWN_CHARS]
     except Exception:  # vnx-silent-except: the fixed text is the visible failure; raw text never leaves
         return WITHHELD, WITHHELD

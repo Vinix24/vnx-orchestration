@@ -117,7 +117,7 @@ The request carries who asked and when. The worktree is preserved, as on every s
 | `dispatch_outcome_classifier._map_captured_reason` | `failure_reason`, not `reason` | needs both values; without them it says `provider-error` |
 | `failure_classification.FAILURE_CLASSES` | status, error, flag | needs both; its table in `tier_routing.py:136` must hold no retry or climb for `cancelled` |
 
-**7. A warning reaches the T0 or is tried again.** A warning is one operator-queue point per dispatch and kind (`deadline`, `wait`, `unmeasured`), updated and not repeated, and it shows in `live_work`. It names dispatch, age, state and the command it waits on. The event archive and `t0_escalations_log.py` get a line too, but an archive line alone does not count as delivered. When the point cannot be written, the lane tries again on the next sample; a failed warning never stops the builder.
+**7. A warning reaches the T0 in live work.** A warning is one small file per project, dispatch, attempt and kind (`deadline`, `wait`, `unmeasured`) beside the cancel request, replaced and not repeated (`builder_warnings.py`). `live_work` carries it, and `vnx status` and `PROJECT_STATUS.md` print it with the time and the command it waits on. The event archive and `t0_escalations_log.py` get a line too, but an archive line alone does not count as delivered. When the file cannot be written, the lane tries again on the next sample; a failed warning never stops the builder.
 
 **8. Text that leaves is short and masked.** A warning holds the program name and at most 200 characters of the command, through `secret_patterns.mask`, masked before it is cut. A cancel reason has at most 500 characters and is refused when `secret_patterns.find` hits, before the first write; the refusal names the pattern, never the text. Error paths use the same function, and when masking fails a fixed text takes its place.
 
@@ -172,11 +172,14 @@ Measured in the archives of the last 140 builders (25,640 events), which settles
 
 Part 1 (`builder_liveness.py`, the judgement alone) is built and called by nothing.
 
+## Amendment 2026-12-28: the warning goes to live work (BS-1 part 3b)
+
+The operator's decision names the T0, and only the T0 can cancel. The operator queue is for questions to the operator. Live work is where the T0 looks at what runs. The T0 still has to look; nothing rings. This closes open point 6.
+
 ## Open points
 
 The plan does not fit the code here. The build named settles each one before it starts; none is decided by this ADR.
 
 1. **BS-2 has no lane.** It names codex, and deepseek and glm if they have a caller; the door refuses all three. What is left is the text in `DISPATCH_RULES.md`.
-6. **BS-1, the queue point.** The queue has no reference form for a dispatch warning (`operator_queue_ask.py:34`) and no line kind that updates a point (`operator_queue.py:39`). `live_work` items have no warning field (`build_t0_state.py:1178`).
 7. **BS-1, the slot wait.** A waiter for a claude slot gives up after 14,400 s because no holder could last longer (`dispatch_serialization.py:101`). That reason no longer holds.
 8. **BS-1, gaps.** The claude lane sees no sequence number in the stream; the one in the archive is its own. A lost event cannot be seen, only a line that does not parse.

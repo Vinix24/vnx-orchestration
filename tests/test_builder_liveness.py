@@ -238,6 +238,23 @@ def test_imports_start_no_process_and_open_no_file():
     tree = ast.parse((LIB / "builder_liveness.py").read_text(encoding="utf-8"))
     names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert names <= {"__future__", "math", "re", "dataclasses", "typing", "secret_patterns"}
+    assert names <= {"__future__", "math", "re", "dataclasses", "typing", "shlex", "secret_patterns"}
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert not called & {"open", "__import__", "exec", "eval"}
+
+
+@pytest.mark.parametrize("command", [
+    "mysql --password hunter2value -e x",
+    "gh --Auth-TOKEN 'hunter2 value' x",
+    "cli --api_key \\\n  hunter2value",
+    "cli --client-secret-file \"hunter2value\"",
+])
+def test_the_value_behind_an_option_is_hidden(command):
+    shown = bl.shown_command(command)[1]
+    assert "<secret>" in shown and "hunter2" not in shown
+
+
+def test_an_option_after_a_secret_option_and_an_unreadable_command():
+    assert bl.shown_command("cli --password --verbose out")[1] == "cli --password --verbose out"
+    assert bl.shown_command("cli --password\nls")[1] == "cli --password\nls"
+    assert bl.shown_command("cli --password 'hunter2") == (bl.WITHHELD, bl.WITHHELD)

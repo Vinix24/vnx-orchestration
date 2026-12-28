@@ -1210,6 +1210,34 @@ def _classify_live_row(
     }
 
 
+def _bucket_live_rows(
+    rows: List[tuple], claims_dir: Path, now: datetime, pr_by_dispatch: Dict[str, Any],
+) -> Dict[str, List[Dict[str, Any]]]:
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "live": [], "starting": [], "stale": [], "unmeasured": [],
+    }
+    for row in rows:
+        bucket, item = _classify_live_row(row, claims_dir, now, pr_by_dispatch)
+        buckets[bucket].append(item)
+    return buckets
+
+
+def _attach_warnings(buckets: Dict[str, List[Dict[str, Any]]], state_dir: Path, project_id: str) -> None:
+    """Give every item its builder warnings (ADR-112); the folder is listed once per build."""
+    listing = None
+    for item in (i for items in buckets.values() for i in items):
+        try:
+            import builder_warnings
+
+            listing = listing or builder_warnings.list_warnings(state_dir, project_id)
+            item["warnings"] = builder_warnings.read_warnings(
+                state_dir, project_id, item["dispatch_id"],
+                since=_parse_utc(item["started_at"]), listing=listing,
+            )
+        except Exception as exc:  # vnx-silent-except: returned as a visible unreadable entry; never breaks the state build
+            item["warnings"] = [{"kind": "unreadable", "reason": f"reader_raised:{type(exc).__name__}"}]
+
+
 def _build_live_work(
     state_dir: Path,
     project_id: str,
@@ -1266,12 +1294,8 @@ def _build_live_work(
     pr_by_dispatch, linked_prs = _link_open_prs(pr_queue)
     actual_now = now if now is not None else _now_utc()
     claims_dir = claims_dir_for_state_dir(state_dir)
-    buckets: Dict[str, List[Dict[str, Any]]] = {
-        "live": [], "starting": [], "stale": [], "unmeasured": [],
-    }
-    for row in rows:
-        bucket, item = _classify_live_row(row, claims_dir, actual_now, pr_by_dispatch)
-        buckets[bucket].append(item)
+    buckets = _bucket_live_rows(rows, claims_dir, actual_now, pr_by_dispatch)
+    _attach_warnings(buckets, state_dir, project_id)
 
     return {
         "available": True,
@@ -1340,6 +1364,11 @@ def measure_live_sections(
     }
 
 
+def _slim_warnings(warnings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The index has a size budget: the command is cut shorter there."""
+    return [{**w, "waits_on": w["waits_on"][:60]} if w.get("waits_on") else w for w in warnings]
+
+
 def _live_work_index_summary(live_work: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Compact live_work for the always-loaded t0_index.json (<=5KB budget).
 
@@ -1351,10 +1380,16 @@ def _live_work_index_summary(live_work: Optional[Dict[str, Any]]) -> Dict[str, A
         return {"available": False, "reason": live_work.get("reason") or "live_work not built"}
 
     def _slim(item: Dict[str, Any], *keys: str) -> Dict[str, Any]:
-        return {k: item.get(k) for k in keys}
+        slim = {k: item.get(k) for k in keys}
+        if item.get("warnings"):
+            slim["warnings"] = _slim_warnings(item["warnings"])
+        return slim
 
     running = (live_work.get("live") or []) + (live_work.get("starting") or [])
+    unmeasured = (live_work.get("unmeasured") or [])[:_INDEX_LIVE_WORK_STALE_CAP]
+    warned = {i.get("dispatch_id"): _slim_warnings(i["warnings"]) for i in unmeasured if i.get("warnings")}
     return {
+        **({"unmeasured_warnings": warned} if warned else {}),
         "available": True,
         "counts": live_work.get("counts") or {},
         "live": [
@@ -1365,9 +1400,7 @@ def _live_work_index_summary(live_work: Optional[Dict[str, Any]]) -> Dict[str, A
             _slim(i, "dispatch_id", "state", "age_seconds", "lock")
             for i in (live_work.get("stale") or [])[:_INDEX_LIVE_WORK_STALE_CAP]
         ],
-        "unmeasured": [
-            i.get("dispatch_id") for i in (live_work.get("unmeasured") or [])
-        ][:_INDEX_LIVE_WORK_STALE_CAP],
+        "unmeasured": [i.get("dispatch_id") for i in unmeasured],
         "open_prs": [
             p for p in (live_work.get("open_prs") or []) if p.get("dispatch_id")
         ][:_INDEX_LIVE_WORK_LIVE_CAP],

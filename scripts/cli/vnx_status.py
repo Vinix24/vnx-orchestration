@@ -24,6 +24,7 @@ sys.path.insert(0, str(_SCRIPTS_DIR / "lib"))
 # build_t0_state.py (the live measurement) lives in scripts/, not scripts/lib/.
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.append(str(_SCRIPTS_DIR))
+from builder_warnings import warning_lines  # noqa: E402
 from health_status import worst_status  # noqa: E402
 from vnx_paths import ensure_env  # noqa: E402
 
@@ -270,6 +271,11 @@ def _print_prs(cs: dict) -> None:
         print(f"  {_c('dim', chr(8226))} {pr}")
 
 
+def _print_warnings(item: dict) -> None:
+    for line in warning_lines(str(item.get("dispatch_id", "?")), item.get("warnings")):
+        print(f"      {_c('yellow', line)}")
+
+
 def _print_live_work(t0: dict, live: dict | None = None) -> None:
     # D5: what runs comes from the dispatches table plus the occupancy flock
     # (build_t0_state._build_live_work). The headless lane uses no terminals.
@@ -299,18 +305,21 @@ def _print_live_work(t0: dict, live: dict | None = None) -> None:
             f"{str(item.get('dispatch_id', '?'))[:45]}  "
             f"{_c('dim', str((item.get('age_seconds') or 0) // 60) + ' min')}{pr}"
         )
+        _print_warnings(item)
     for item in stale:
         print(
             f"  {_c('yellow', 'stale')} "
             f"{str(item.get('dispatch_id', '?'))[:45]}  "
             f"{_c('dim', str(item.get('state', '?')) + ', lock ' + str(item.get('lock', '?')))}"
         )
+        _print_warnings(item)
     for item in unmeasured:
         print(
             f"  {_c('red', 'unmeasured')} "
             f"{str(item.get('dispatch_id', '?'))[:45]}  "
             f"{_c('dim', str(item.get('state', '?')) + ', ' + str(item.get('lock', '?')))}"
         )
+        _print_warnings(item)
 
 
 def _print_decisions(cs: dict) -> None:
