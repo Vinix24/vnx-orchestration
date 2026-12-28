@@ -872,21 +872,148 @@ def test_the_nightly_header_says_why_the_main_guard_exists():
     assert "skipped" in header and "_rollup_all_green" in header, "the header names what the guard really does"
 
 
-def test_the_serial_truth_job_allows_eighty_minutes_and_the_others_keep_theirs():
+def test_the_serial_truth_job_allows_three_hundred_minutes_and_the_others_keep_theirs():
     jobs = _jobs(NIGHTLY)
-    assert jobs["serial-truth"]["timeout-minutes"] == 80
-    assert jobs["xdist-shape"]["timeout-minutes"] == 35
+    assert jobs["serial-truth"]["timeout-minutes"] == 300
+    assert jobs["xdist-shape"]["timeout-minutes"] == 70
     assert jobs["parity"]["timeout-minutes"] == 20
     assert [jobs[j]["timeout-minutes"] for j in ("shard-parity", "shard-shape")] == [20, 26] == [20, _jobs(WORKFLOW)["profile-a-shard-1"]["timeout-minutes"]]
+    for job_id in ("serial-truth", "xdist-shape"):
+        assert _step(jobs[job_id], "limit_warning")["env"]["LIMIT_MINUTES"] == jobs[job_id]["timeout-minutes"], job_id
 
 
 def test_the_serial_truth_timeout_comment_names_the_measured_wall_time():
     text = _nightly_text()
     job = text.split("  serial-truth:\n", 1)[1].split("\n  xdist-shape:\n", 1)[0]
-    assert "52" in job and "54.8" in job, job
-    assert "OI-2523" in job
-    assert "35.4" not in job, "the comment still cites the pre-switch measurement"
+    assert all(n in job for n in ("52290207168", "140 minutes", "124 minutes", "59027", "OI-3534")), job
+    assert "54.8" not in job, "the comment still cites the old measurement"
 
+
+def _limit_warning(tmp_path: Path, job_id: str, files: dict, **extra) -> tuple:
+    for phase, text in files.items():
+        (tmp_path / f"duration-{phase}-s").write_text(text, encoding="utf-8")
+    step = _step(_jobs(NIGHTLY)[job_id], "limit_warning")
+    assert step["continue-on-error"] is True and step["if"] == "${{ always() }}"
+    summary = tmp_path / "summary.md"
+    env = {**os.environ, "LIMIT_MINUTES": str(step["env"]["LIMIT_MINUTES"]), "PHASES": step["env"]["PHASES"],
+           "EVIDENCE": str(tmp_path), "GITHUB_JOB": job_id, "GITHUB_STEP_SUMMARY": str(summary),
+           "SERIAL_ACTIVE": "true", **extra}
+    proc = subprocess.run(["bash", "-c", step["run"]], capture_output=True, text=True, env=env)
+    assert proc.returncode == 0, proc.stderr
+    lines = summary.read_text(encoding="utf-8").splitlines() if summary.exists() else []
+    assert proc.stdout.splitlines() == [f"::warning file=.github/workflows/vnx-ci-serial-truth.yml::{x}" for x in lines]
+    return tuple(lines)
+
+
+@pytest.mark.parametrize(("job_id", "files", "warns"), [
+    ("serial-truth", {"full": "13500\n"}, False),  # exactly 75% of 300 minutes
+    ("serial-truth", {"full": "13501\n"}, True),
+    ("xdist-shape", {"serial": "150\n", "parallel": "3000\n"}, False),
+    ("xdist-shape", {"serial": "151\n", "parallel": "3000\n"}, True),
+])
+def test_a_round_above_three_quarters_of_its_limit_warns(tmp_path, job_id, files, warns):
+    lines = _limit_warning(tmp_path, job_id, files)
+    assert len(lines) == int(warns)
+    limit = _jobs(NIGHTLY)[job_id]["timeout-minutes"]
+    assert all(f"limit of {limit} min" in x and "vnx-ci-serial-truth.yml" in x for x in lines)
+
+
+@pytest.mark.parametrize("files", [{}, {"full": ""}, {"full": "abc"}, {"full": "-1"}, {"full": "1\n2"}])
+def test_a_missing_or_unreadable_duration_is_said_in_one_line(tmp_path, files):
+    [line] = _limit_warning(tmp_path, "serial-truth", files)
+    assert "the duration is not there for: full" in line
+
+
+@pytest.mark.parametrize(("files", "missing", "above"), [
+    ({"parallel": "60"}, "serial", False), ({"serial": "60"}, "parallel", False), ({"parallel": "4000"}, "serial", True)])
+def test_one_of_the_two_phases_is_said_and_still_measured(tmp_path, files, missing, above):
+    [line] = _limit_warning(tmp_path, "xdist-shape", files)
+    assert f"not there for: {missing} " in line and ("above 75%" in line) is above
+
+
+@pytest.mark.parametrize(("active", "said"), [("false", 0), ("", 1), ("bogus", 1)])
+def test_only_an_inactive_serial_phase_may_have_no_duration(tmp_path, active, said):
+    assert len(_limit_warning(tmp_path, "xdist-shape", {"parallel": "60"}, SERIAL_ACTIVE=active)) == said
+
+
+GH_STAND_IN = """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+world = json.loads(os.environ["GH_WORLD"])
+with open(os.environ["GH_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+call = " ".join(args[:2])
+if call == "issue list":
+    call += " label" if "--label" in args else " search"
+if call in world["fail"]:
+    sys.exit(4)
+if call == "label create":
+    open(os.environ["GH_LOG"] + ".label", "w").close()
+if call == "issue create" and "--label" in args:
+    if not (world["label"] or os.path.exists(os.environ["GH_LOG"] + ".label")):
+        sys.exit("could not add label: 'xdist-parity' not found")
+if call == "issue list label" and world["labelled"]:
+    print(world["labelled"])
+if call == "issue list search":
+    print(json.dumps(world["found"]))
+"""
+ISSUE_TITLE = "xdist parity: the nightly serial truth found a difference"
+
+
+def _report(tmp_path: Path, verdict: dict, **world) -> tuple:
+    (tmp_path / "verdict").mkdir()
+    (tmp_path / "verdict" / "xdist-parity-verdict.json").write_text(json.dumps(verdict), encoding="utf-8")
+    (tmp_path / "gh").write_text(GH_STAND_IN, encoding="utf-8")
+    (tmp_path / "gh").chmod(0o755)
+    log = tmp_path / "gh.log"
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log),
+           "GH_WORLD": json.dumps({"label": False, "labelled": None, "found": [], "fail": [], **world}),
+           "PARITY_WORK": str(tmp_path), "GITHUB_WORKSPACE": str(REPO_ROOT), "GITHUB_REPOSITORY": "o/r"}
+    proc = subprocess.run(["bash", "-c", _step(_jobs(NIGHTLY)["parity"], "report")["run"]],
+                          capture_output=True, text=True, env=env)
+    calls = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    return proc, calls
+
+
+def _made(calls: list) -> list:
+    return [c for c in calls if c[:2] in (["issue", "create"], ["issue", "comment"])]
+
+
+DIRTY = {"exit": 1, "verdict": "different", "step_failures": []}
+
+
+@pytest.mark.parametrize("label", [False, True], ids=["label-missing", "label-present"])
+def test_a_red_night_makes_the_label_and_opens_its_issue(tmp_path, label):
+    proc, calls = _report(tmp_path, DIRTY, label=label)
+    assert proc.returncode == 1, proc.stderr
+    assert calls[0][:3] == ["label", "create", "xdist-parity"] and "--force" in calls[0]
+    [made] = _made(calls)
+    assert made[:2] == ["issue", "create"] and "xdist-parity" in made and ISSUE_TITLE in made
+
+
+@pytest.mark.parametrize("fail", [["label create"], ["issue list label"], ["issue list search"]])
+def test_a_failed_label_or_lookup_still_opens_the_issue_and_ends_red(tmp_path, fail):
+    proc, calls = _report(tmp_path, DIRTY, fail=fail)
+    assert proc.returncode == 1 and "::warning::" in proc.stdout, proc.stderr
+    [made] = _made(calls)
+    assert made[:2] == ["issue", "create"] and ("--label" in made) is (fail != ["label create"])
+
+
+@pytest.mark.parametrize(("world", "number"), [
+    ({"label": True, "labelled": 11}, "11"),
+    ({"fail": ["label create"], "found": [{"number": 12, "title": ISSUE_TITLE}]}, "12"),
+    ({"label": True, "found": [{"number": 8, "title": ISSUE_TITLE + " again"}, {"number": 13, "title": ISSUE_TITLE}]}, "13"),
+], ids=["with-label", "without-label", "near-title"])
+def test_an_open_issue_gets_a_comment_with_or_without_the_label(tmp_path, world, number):
+    proc, calls = _report(tmp_path, DIRTY, **world)
+    assert proc.returncode == 1, proc.stderr
+    [made] = _made(calls)
+    assert made[:3] == ["issue", "comment", number]
+
+
+def test_a_night_on_which_parity_holds_calls_gh_not_at_all(tmp_path):
+    proc, calls = _report(tmp_path, {"exit": 0, "step_failures": []})
+    assert proc.returncode == 0 and calls == [], proc.stderr
 
 
 # --- C4b: the nightly also compares the serial truth with the four Profile A shards ----------------

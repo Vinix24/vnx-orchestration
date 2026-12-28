@@ -205,29 +205,32 @@ A value other than `0` or `1` is refused with exit 2
 ## The nightly serial truth
 
 `.github/workflows/vnx-ci-serial-truth.yml` keeps the serial measurement after
-the switch. It runs on a schedule (`cron: "23 3 * * *"`,
-`.github/workflows/vnx-ci-serial-truth.yml:22-23`) and on manual dispatch
-(`.github/workflows/vnx-ci-serial-truth.yml:24`), always the full sweep with no
-light/heavy classifier (`.github/workflows/vnx-ci-serial-truth.yml:18-19`).
+the switch. It runs on a schedule (`cron: "23 3 * * *"`) and on manual
+dispatch, always the full sweep with no light/heavy classifier.
 
-It has **three jobs**:
+It has **six jobs** (`shard-shape` is a matrix of four):
 
-1. `serial-truth` — the full serial sweep with `VNX_CI_XDIST: "0"`
-   (`.github/workflows/vnx-ci-serial-truth.yml:36-78`, timeout 80 at
-   `.github/workflows/vnx-ci-serial-truth.yml:42`).
+1. `serial-truth` — the full serial sweep with `VNX_CI_XDIST: "0"`, limit 300
+   minutes: one process over the whole tree, about 140 minutes on 28-12.
 2. `xdist-shape` — the same two-phase shape as Profile A, with
-   `VNX_CI_XDIST: "1"` (`.github/workflows/vnx-ci-serial-truth.yml:81-189`,
-   timeout 35 at `.github/workflows/vnx-ci-serial-truth.yml:84`).
-3. `parity` — needs both, downloads their evidence, runs
-   `check_xdist_parity.py compare`, records the verdict, then fails the
-   workflow and opens or comments on **one issue labelled `xdist-parity`**
-   (`.github/workflows/vnx-ci-serial-truth.yml:193-424`, issue step at
-   `.github/workflows/vnx-ci-serial-truth.yml:382-424`).
+   `VNX_CI_XDIST: "1"`, limit 70 minutes (longest measured round 33 min 39 s).
+3. `shard-shape` — the four Profile A shards, limit 26 minutes each.
+4. `excluded-tests` — the tests on the exclusion list, limit 30 minutes.
+5. `parity` — compares `serial-truth` with `xdist-shape` through
+   `check_xdist_parity.py compare`, records the verdict, and on a difference
+   fails and opens or comments on **one issue labelled `xdist-parity`**.
+6. `shard-parity` — the same steps for `serial-truth` against the shards.
 
-Every job carries `if: github.ref == 'refs/heads/main'`
-(`.github/workflows/vnx-ci-serial-truth.yml:38`,
-`.github/workflows/vnx-ci-serial-truth.yml:83`,
-`.github/workflows/vnx-ci-serial-truth.yml:196`).
+`serial-truth` and `xdist-shape` write a `::warning` and a step summary line when
+their test time is above 75% of the limit, or when a duration is not there. This
+never fails the job.
+
+The issue step creates the `xdist-parity` label itself. When that fails, the
+issue is opened without it; an open issue is found by label, then by its fixed
+title. `parity` and `shard-parity` can run at the same moment: both may then
+find no open issue and each open one. Later nights comment on one of them.
+
+Every job carries `if: github.ref == 'refs/heads/main'`.
 
 **Why its name is not "VNX CI".** `merge_preflight_ci_check` and
 `pre_merge_gate` select runs by the workflow name "VNX CI"
@@ -237,8 +240,7 @@ and `closure_verifier` and `gate_executor` read every check run of a PR's head
 The nightly's check runs attach to `main`'s commit — a squash merge creates a
 new commit that no PR has as its head — so it can never become merge evidence.
 The header states the reason and says the D4 tests pin both the workflow name
-and the readers' selection
-(`.github/workflows/vnx-ci-serial-truth.yml:10-16`).
+and the readers' selection.
 
 ## Test stability (advice)
 
