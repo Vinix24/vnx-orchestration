@@ -8,7 +8,7 @@ that recognises a value, here or in a caller, goes through it."""
 from __future__ import annotations
 
 import re
-from typing import Callable, List, NamedTuple, Optional, Union
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple, Union
 
 SECRET = "<secret>"
 _CHARS = r"[A-Za-z0-9_+/=-]"
@@ -16,11 +16,11 @@ _CHARS = r"[A-Za-z0-9_+/=-]"
 # The only quote grammar in the module. A quote that never closes runs to the end of the
 # text (fail-closed): the second alternative of each quoted form takes the rest.
 #   $'...'  bash escapes, backslash takes any next char (so \' stays inside)
-#   "..."   read by ``_dq_end``: backslash escapes, a substitution inside is its own context
+#   "..."   read by ``_read``: backslash escapes, a substitution inside is its own context
 #   '...'   no escapes
 # A value is one or more adjacent segments (bash glues them): a"b c"d is one word.
 # A command substitution ($(...) with nesting, or `...`) is one more segment, read by
-# ``_substitution_end``; one that never closes runs to the end of the line.
+# ``_read``; one that never closes runs to the end of the line.
 _SEGMENT = re.compile(r"\$'(?:\\[\s\S]|[^'\\])*'|\$'[\s\S]*|'[^']*'|'[\s\S]*|[^\s\"'\\$`]|\\[\s\S]|\$(?![('])")
 _BACKTICK = re.compile(r"`(?:\\[\s\S]|[^`\\\n])*`")
 
@@ -29,62 +29,83 @@ def _line_end(text: str, i: int) -> int:
     return len(text) if n < 0 else n
 
 
+# A run of characters that mean nothing in any context. "=" ends a run too: a value can start
+# behind it, and such a start has to fall on a position that an earlier reading stopped at.
+_RUN = re.compile(r"[^\s\"'\\$`()=]+")
+_VALUE, _DQ, _PAREN = 0, 1, 2  # the contexts: a bare value, inside "...", inside $( ) or ( )
+_Known = Dict[Tuple[int, int], int]
+
+
+def _step(text: str, state: int, j: int) -> Tuple[Optional[int], int, int]:
+    """One step of a reading in ``state`` at ``j``: (end, _, _) when the context ends here,
+    a complement (``~end``) for a paren that never closes; else (None, state, position) of
+    what to read next, where another state or a position behind "(" is a nested context."""
+    c = text[j : j + 1]
+    if not c or (c == "\n" and state == _PAREN):
+        end = min(j, len(text))
+        return (~end if state == _PAREN else end), state, j
+    if state == _VALUE and (c.isspace() or (c == "\\" and j + 1 == len(text))):
+        return j, state, j
+    if (c == '"' and state == _DQ) or (c == ")" and state == _PAREN):
+        return j + 1, state, j
+    if c == '"':
+        return None, _DQ, j + 1
+    if c == "\\":
+        return None, state, j + 2
+    if c == "`":
+        b = _BACKTICK.match(text, j)
+        return None, state, b.end() if b else _line_end(text, j)
+    if state != _DQ and (c == "'" or text.startswith("$'", j)):
+        return None, state, _SEGMENT.match(text, j).end()
+    if state != _PAREN and text.startswith("$(", j):
+        return None, _PAREN, j + 2
+    run = _RUN.match(text, j)
+    return None, state, run.end() if run else j + 1
+
+
+def _read(text: str, state: int, j: int, known: _Known) -> int:
+    """End of the context ``state`` when it is read from ``j``. The end depends on nothing
+    but (state, position), so ``known`` keeps it for every position passed: many readings
+    that share it take time in proportion to the text. The nesting is a list, not the call
+    stack, so no depth makes it fail. An unclosed "..." ends at the end of the text, an
+    unbalanced substitution, with every paren around it, at the end of the line (fail-closed)."""
+    waiting: List[Tuple[int, List[int]]] = []
+    path: List[int] = []
+    while True:
+        end = known.get((state, j))
+        if end is None:
+            path.append(j)
+            end, nxt, to = _step(text, state, j)
+            if end is None:
+                if nxt != state or (state == _PAREN and text[j] == "("):
+                    waiting.append((state, path))
+                    state, path = nxt, []
+                j = to
+                continue
+        while True:
+            known.update(((state, p), end) for p in path)
+            if not waiting:
+                return ~end if end < 0 else end
+            state, path = waiting.pop()
+            if end >= 0 or state != _PAREN:
+                break
+        j = ~end if end < 0 else end
+
+
 def _dq_end(text: str, i: int) -> int:
-    """End of the double-quoted string opening at ``i``: backslash takes the next char,
-    ``$(`` and a backtick jump through ``_substitution_end``, only an unnested quote
-    closes; an unclosed one runs to the end of the text (fail-closed)."""
-    j = i + 1
-    while j < len(text):
-        if text[j] == '"':
-            return j + 1
-        if text.startswith("$(", j) or text[j] == "`":
-            j = max(_substitution_end(text, j), j + 1)
-        else:
-            j += 2 if text[j] == "\\" else 1
-    return len(text)
+    """End of the double-quoted string opening at ``i``: backslash takes the next char, a
+    substitution inside is its own context, only an unnested quote closes."""
+    return _read(text, _DQ, i + 1, {})
 
 
-def _substitution_end(text: str, i: int) -> int:
-    """End of the substitution opening at ``i`` (``$(`` or a backtick); an unbalanced one
-    ends at the end of the line (fail-closed)."""
-    if text[i] == "`":
-        b = _BACKTICK.match(text, i)
-        return b.end() if b else _line_end(text, i)
-    depth, j = 0, i + 1  # text[i:i+2] == "$("; the "(" is at i+1
-    while j < len(text) and text[j] != "\n":
-        c = text[j]
-        if c == '"':
-            j = _dq_end(text, j)
-        elif c == "'" or text.startswith("$'", j):
-            j = _SEGMENT.match(text, j).end()
-        elif c == "`":
-            j = _substitution_end(text, j)
-        else:
-            depth += (c == "(") - (c == ")")
-            if c == ")" and depth == 0:
-                return j + 1
-            j += 2 if c == "\\" else 1
-    return _line_end(text, j)  # from j: a quote read inside may already span lines
-
-
-def shell_value_end(text: str, start: int = 0) -> Optional[int]:
+def shell_value_end(text: str, start: int = 0, known: Optional[_Known] = None) -> Optional[int]:
     """End index of the shell value that begins at ``start``, or None when no value
     starts there. An unclosed quote ends at ``len(text)``, an unbalanced substitution at
-    the end of its line; never a tail is left over."""
+    the end of its line; never a tail is left over. Calls on one text can share ``known``."""
     if not isinstance(text, str):
         raise TypeError("shell_value_end() needs str")
-    i = start
-    while i < len(text):
-        if text.startswith("$(", i) or text[i] == "`":
-            i = max(_substitution_end(text, i), i + 1)
-        elif text[i] == '"':
-            i = _dq_end(text, i)
-        else:
-            m = _SEGMENT.match(text, i)
-            if not m:
-                break
-            i = m.end()
-    return i if i > start else None
+    end = _read(text, _VALUE, start, {} if known is None else known)
+    return end if end > start else None
 
 
 _Repl = Union[str, Callable[["re.Match[str]"], str]]
@@ -123,13 +144,21 @@ PATTERNS: List[SecretPattern] = [
     _p("authorization_header", r"\bAuthorization:[^\r\n]*", flags=re.IGNORECASE),
     # An unterminated block is masked to the end: fail-closed.
     _p("pem_block", r"-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\Z)", flags=re.DOTALL),
-    _p("jwt", r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"),
+    # Tried once per word, at its first "eyJ": from each one, a long "eyJ-eyJ-" is quadratic.
+    _p(
+        "jwt",
+        r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-])((?:(?!\beyJ)[A-Za-z0-9_-])*)"
+        r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+        r"\1" + SECRET,
+    ),
     # Only in an '=' position or as a header value: a loose sha or id stays. After '='
     # the whole shell value goes (also when quoted); a header value goes to the next space.
+    # A header name is read once, from the start of its word (also "--Header:"), and {40} is
+    # enough in a lookahead: {40,} reads a long "====" again from every "=".
     _p(
         "long_value",
-        r"(=)(?!<secret>)(?=(?:\$?[\"'])?" + _CHARS + r"{40,})"
-        + r"|(\b[A-Za-z][\w-]*:[ \t]+)(?!<secret>)(?=" + _CHARS + r"{40,})\S+",
+        r"(=)(?!<secret>)(?=(?:\$?[\"'])?" + _CHARS + r"{40})"
+        + r"|(?<![\w-])((?=[\w-]*?\b[A-Za-z])[\w-]*:[ \t]+)(?!<secret>)(?=" + _CHARS + r"{40})\S+",
         lambda m: (m.group(1) or m.group(2)) + SECRET,
     ),
 ]
@@ -158,21 +187,30 @@ def mask(text: str) -> str:
         raise TypeError("mask() needs str")
     for p in _WHOLE:
         text = _mask_one(p, text, True)
-    text = _mask_one(_FRAGMENT_VALUE, text, True, lambda v: any(p.regex.search(v) for p in _IN_WORD))
+    # No fragment holds a space, "=" or backslash, so none crosses the start or end of a value.
+    fragments = sorted((m.start() for p in _IN_WORD for m in p.regex.finditer(text)), reverse=True)
+    text = _mask_one(_FRAGMENT_VALUE, text, True, fragments)
     for p in _FRAGMENTS:
         text = _mask_one(p, text, False)
     return text
 
 
-def _mask_one(p: SecretPattern, text: str, whole: bool, need: Optional[Callable[[str], bool]] = None) -> str:
+def _mask_one(p: SecretPattern, text: str, whole: bool, needed: Optional[List[int]] = None) -> str:
+    """``needed``: positions, last one first; only a value that holds one of them is masked."""
     out, pos = [], 0
+    known: _Known = {}
     for m in p.regex.finditer(text):
         if m.start() < pos:
             continue
         end = m.end()
+        if needed is not None:
+            while needed and needed[-1] < end:
+                needed.pop()
+            if not needed:
+                break
         if m.lastindex == 1 and whole:
-            end = shell_value_end(text, end) or end
-            if need is not None and not need(text[m.end():end]):
+            end = shell_value_end(text, end, known) or end
+            if needed is not None and end <= needed[-1]:
                 continue
         out.append(text[pos:m.start()])
         out.append(m.expand(p.repl) if isinstance(p.repl, str) else p.repl(m))

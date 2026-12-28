@@ -14,6 +14,6 @@ PATTERNS = [
     Patroon('bearer', re.compile('\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}')),
     Patroon('authorization_header', re.compile('\\bAuthorization:[^\\r\\n]*', re.IGNORECASE)),
     Patroon('pem_block', re.compile('-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\\Z)', re.DOTALL)),
-    Patroon('jwt', re.compile('\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+')),
-    Patroon('long_value', re.compile('(=)(?!<secret>)(?=(?:\\$?[\\"\'])?[A-Za-z0-9_+/=-]{40,})|(\\b[A-Za-z][\\w-]*:[ \\t]+)(?!<secret>)(?=[A-Za-z0-9_+/=-]{40,})\\S+')),
+    Patroon('jwt', re.compile('(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-])((?:(?!\\beyJ)[A-Za-z0-9_-])*)\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+')),
+    Patroon('long_value', re.compile('(=)(?!<secret>)(?=(?:\\$?[\\"\'])?[A-Za-z0-9_+/=-]{40})|(?<![\\w-])((?=[\\w-]*?\\b[A-Za-z])[\\w-]*:[ \\t]+)(?!<secret>)(?=[A-Za-z0-9_+/=-]{40})\\S+')),
 ]
