@@ -42,6 +42,15 @@ _listdir, _SEP = os.listdir, os.sep
 _IN_XDIST_CHILD = re.fullmatch(r"gw\d+", os.environ.get("PYTEST_XDIST_WORKER", "")) is not None
 
 
+def child_pytest_env(environ) -> dict[str, str]:
+    """``environ`` for a child pytest of this checkout: no ``PYTEST_*`` but the xdist worker id.
+
+    The child loads the guard. Without the id it takes itself for a serial run and is failed on
+    an entry that a neighbour of its worker made.
+    """
+    return {k: v for k, v in environ.items() if k == "PYTEST_XDIST_WORKER" or not k.startswith("PYTEST_")}
+
+
 def _listing(directory: Path) -> set[str] | None:
     """Entry names of ``directory``; ``None`` when there is no such directory.
 

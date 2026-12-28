@@ -31,12 +31,14 @@ def test_b_after():
 """
 
 
-def _run(root: Path, body: str, *args: str, conftest: str = "", worker: str | None = None):
+def _run(root: Path, body: str, *args: str, conftest: str = "", worker: str | None = None,
+         env: dict[str, str] | None = None):
     (root / "tests").mkdir(parents=True, exist_ok=True)
     (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (root / "tests" / "conftest.py").write_text(_CONFTEST + conftest, encoding="utf-8")
     (root / "tests" / "test_inner.py").write_text(body, encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_ADDOPTS", "PYTEST_XDIST"))}
+    if env is None:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_ADDOPTS", "PYTEST_XDIST"))}
     if worker is not None:
         env["PYTEST_XDIST_WORKER"] = worker
     return subprocess.run(
@@ -172,6 +174,22 @@ def test_only_a_worker_id_turns_the_finding_into_a_warning(tmp_path, worker):
     assert result.returncode == (0 if worker == "gw0" else 1), result.stdout
     assert (warned in result.stdout) is (worker == "gw0")
     assert ("2 passed, 1 error" in result.stdout) is (worker != "gw0")
+
+
+def test_child_env_of_a_worker_is_not_failed_on_an_entry_that_appears_meanwhile(tmp_path):
+    parent = {**os.environ, "PYTEST_XDIST_WORKER": "gw0", "PYTEST_ADDOPTS": "--no-such-option"}
+    result = _run(tmp_path, _MAKES_DATA_DIR, env=checkout_guard.child_pytest_env(parent))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WARNING checkout guard (inside an xdist worker, not failed)" in result.stdout
+
+
+@pytest.mark.parametrize("worker", ["gw3", None])
+def test_child_env_has_the_worker_id_exactly_when_the_parent_has_it(worker):
+    parent = {"PATH": "/bin", "PYTEST_CURRENT_TEST": "x", "PYTEST_XDIST_TESTRUNUID": "u"}
+    if worker is not None:
+        parent["PYTEST_XDIST_WORKER"] = worker
+    expected = {"PATH": "/bin"} if worker is None else {"PATH": "/bin", "PYTEST_XDIST_WORKER": worker}
+    assert checkout_guard.child_pytest_env(parent) == expected
 
 
 def test_patched_path_functions_do_not_reach_the_guard(tmp_path):

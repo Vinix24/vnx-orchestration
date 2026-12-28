@@ -1,0 +1,1 @@
+- test(isolation): a child pytest of this checkout keeps PYTEST_XDIST_WORKER, so it is not failed on the entry of a neighbour; the DeepSeek dispatch test no longer makes a worktree in the checkout.
