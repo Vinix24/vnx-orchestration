@@ -10,8 +10,12 @@ _RECEIPTS = "t0_receipts.ndjson"
 _DB = "runtime_coordination.db"
 
 
-def has_receipt(state_dir: Path, dispatch_id: str) -> bool:
-    """True when a receipt names exactly ``dispatch_id``; a corrupt line that mentions it counts as one."""
+def has_receipt(state_dir: Path, dispatch_id: str, *, corrupt_counts: bool = True) -> bool:
+    """True when a receipt names exactly ``dispatch_id``. ``corrupt_counts`` says what a damaged line with the id is:
+
+    - True answers "may this id have been used?": it counts as a receipt, so the door refuses the id.
+    - False answers "is it proven that the door knows this dispatch?": it is skipped, only a whole line counts.
+    """
     path = state_dir / _RECEIPTS
     if not path.exists():
         return False
@@ -22,7 +26,9 @@ def has_receipt(state_dir: Path, dispatch_id: str) -> bool:
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
-                return True
+                if corrupt_counts:
+                    return True
+                continue
             if isinstance(rec, dict) and rec.get("dispatch_id") == dispatch_id:
                 return True
     return False

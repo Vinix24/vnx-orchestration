@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx grant propose | show | list | accept | revoke | run, with the exit codes of ADR-116, decision 4.
+"""vnx grant propose | show | list | accept | revoke | run | sync, with the exit codes of ADR-116, decision 4.
 The first word on stderr is the reason code. An error text holds no path, argument or role."""
 from __future__ import annotations
 
@@ -37,7 +37,8 @@ def _parser() -> argparse.ArgumentParser:
     for run, text, *ids in ((_propose, "write one proposal and ask the operator"), (_list, "every proposal with its state"),
                             (_show, "one proposal with every item in full", "proposal_sha256"),
                             (_accept, "write the grant of an answered point", "point_id"), (_revoke, "take a grant back", "grant_id"),
-                            (_run, "claim one item of a grant and execute it once", "grant_id")):
+                            (_run, "claim one item of a grant and execute it once", "grant_id"),
+                            (_sync, "open missing points and settle the claims of a process that is gone")):
         cmd = commands[run] = sub.add_parser(run.__name__[1:], help=text, allow_abbrev=False)  # a part of a flag is unknown
         cmd.set_defaults(run=run)
         cmd.add_argument("--json", action="store_true")
@@ -70,6 +71,15 @@ def _checkout() -> tuple:
         raise sg.InputRefused("input_invalid", "the current folder is not in a checkout")
     return cwd, root
 
+def _open_point(project: str, state: Path, data: dict, opened_by, now: datetime) -> bool:  # False: the point was there
+    try:
+        return qa.ask(project, bron="besluit", ref=f"grant:{data['proposal_sha256']}", vraag=data["question"], opened_by=opened_by(),
+                      kopieerblok=data["copy_block"], sluit_bij="an answer, or expires_at", now=now.isoformat(), state_dir=state) is not None
+    except Exception as exc:  # its text can hold a path; the line stands, so the caller has to know the way on
+        code = {oq.QueueUnreadable: "ledger_unreadable"}.get(type(exc), "ledger_unwritable" if isinstance(exc, OSError) else "unexpected")
+        raise sg.GrantError(code, f"the proposal stands without a point ({type(exc).__name__}); run vnx grant sync, or repeat the same "
+                                  f"vnx grant propose with --expires-at {data['expires_at']}") from None
+
 def _propose(args, project: str, state: Path, now: datetime) -> int:
     try:
         items = [{"id": one} for one in args.item] if args.items_file is None else json.loads(
@@ -79,13 +89,7 @@ def _propose(args, project: str, state: Path, now: datetime) -> int:
     cwd, root = _checkout()
     data = _asked(sg.propose(state, project_id=project, holder_role=args.holder, action=args.action, scope_ref=args.scope_ref,
                              items=items, max_uses=args.max_uses, expires_at=args.expires_at, root=root, cwd=cwd, now=now))
-    try:
-        qa.ask(project, bron="besluit", ref=f"grant:{data['proposal_sha256']}", vraag=data["question"], opened_by=sg.caller(cwd)[0],
-               kopieerblok=data["copy_block"], sluit_bij="an answer, or expires_at", now=now.isoformat(), state_dir=state)
-    except Exception as exc:  # its text can hold a path; the line stands, so the caller has to know the way on
-        code = {oq.QueueUnreadable: "ledger_unreadable"}.get(type(exc), "ledger_unwritable" if isinstance(exc, OSError) else "unexpected")
-        raise sg.GrantError(code, f"the proposal stands without a point ({type(exc).__name__}); repeat the same vnx grant propose "
-                                  f"with --expires-at {data['expires_at']}") from None
+    _open_point(project, state, data, lambda: sg.caller(cwd)[0], now)
     return _out(args, data, [f"{name}: {value}" for name, value in data.items()])
 
 def state_name(proposal: sg.Proposal, grant, claims: int, asked: bool, answered: bool, now: datetime) -> str:
@@ -208,10 +212,65 @@ def _run(args, project: str, state: Path, now: datetime) -> int:
         try:
             use = sg.record_result(state, project, use.grant_id, use.execution, **result, written_by="run", now=datetime.now(timezone.utc))
         except Exception as exc:
-            raise sg.LedgerUnwritable("ledger_unwritable", f"the claim stays open ({getattr(exc, 'code', type(exc).__name__)})") from None
+            raise sg.LedgerUnwritable("ledger_unwritable", f"the claim stays open ({getattr(exc, 'code', type(exc).__name__)}); "
+                                                           "vnx grant sync settles it") from None
     data = {**{name: value for name, value in vars(use).items() if name != "fresh"}, "state": (name := sg.state_of(use))}
     _out(args, data, [f"{use.grant_id} {use.item_id}#{use.seq} {name}, reason: {use.reason or 'none'}, reference: {use.reference or 'none'}"])
     return RAN[name]
+
+def _settle(use: sg.Execution, action: str, state: Path, project: str, now: datetime) -> bool:
+    """Write ``done`` when the door knows the dispatch of this claim; False leaves it ``unknown``."""
+    try:
+        known = action == sg.PLAN_TASK and dispatch_id_use.has_receipt(state, use.item_id, corrupt_counts=False) is True
+    except Exception:  # vnx-silent-except: receipts that cannot be read prove nothing; the answer shows the claim as unknown
+        known = False
+    if known:
+        sg.record_result(state, project, use.grant_id, use.execution, outcome="done", reason="door_knows", exit_code=None,
+                         duration_ms=None, reference=f"dispatch:{use.item_id}", written_by="sync", now=now)
+    return known
+
+def sync(state_dir: Path, project_id: str, *, now: datetime) -> dict:
+    """Open the missing points and settle the claims whose process is gone: ``opened``, ``settled`` and ``unknown``.
+    The first failure is raised after the last step, with this answer in its ``answer``."""
+    answer, failed = {"opened": [], "settled": [], "unknown": []}, []
+    for one in _rows(project_id, state_dir, now):
+        try:
+            if one["state"] == "proposed_not_asked" and _open_point(project_id, state_dir, one, lambda: one["proposed_by"], now):
+                answer["opened"].append(one["proposal_sha256"])
+        except sg.GrantError as exc:
+            failed.append(exc)
+    gone = [key for key, use in sg.read_fold(state_dir, project_id).executions.items() if sg.state_of(use) == "unknown"]
+    fold = sg.read_fold(state_dir, project_id)  # again: a `run` can write its outcome and end between the read and the probe
+    for use in (fold.executions[key] for key in gone):
+        if use.outcome is not None:
+            continue
+        kind = "unknown"
+        try:
+            if _settle(use, fold.proposals[fold.grants[use.grant_id].proposal_sha256].action, state_dir, project_id, now):
+                kind = "settled"
+        except sg.GrantError as exc:
+            failed.append(exc)
+        answer[kind].append({name: getattr(use, name) for name in ("grant_id", "execution", "item_id", "seq")})
+    if failed:
+        failed[0].answer = answer
+        raise failed[0]
+    return answer
+
+def _sync(args, project: str, state: Path, now: datetime) -> int:
+    failed = None
+    try:
+        answer = sync(state, project, now=now)
+    except sg.GrantError as exc:
+        failed, answer = exc, getattr(exc, "answer", None)
+        if answer is None:
+            raise
+    after = {"settled": "done, the door knows it", "unknown": "unknown, VNX never runs this item again by itself"}
+    _out(args, answer, [*(f"opened the point of {sha[:12]}" for sha in answer["opened"]), *(
+        f"{one['grant_id']} {one['item_id']}#{one['seq']} {text}" for kind, text in after.items() for one in answer[kind])]
+        or ["nothing to settle"])
+    if failed is not None:  # what did succeed is on stdout
+        raise failed
+    return 0
 
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
