@@ -190,9 +190,9 @@ def test_rerun_after_lost_gh_response_finds_the_same_pr(env):
 
     def fake_run(cmd):
         seen.append(cmd)
-        if cmd[:3] == ["gh", "pr", "list"]:
-            body = "[]" if len(seen) == 1 else '[{"number": 5, "state": "OPEN"}]'
-            return subprocess.CompletedProcess(cmd, 0, body, "")
+        if cmd[:3] == ["gh", "api", "-i"]:
+            row = {"number": 5, "state": "open", "head": {"ref": f"dispatch/{DID}", "repo": {"full_name": "r"}}, "base": {"repo": {"full_name": "r"}}}
+            return subprocess.CompletedProcess(cmd, 0, f"HTTP/2.0 200 OK\n\n{json.dumps([row][:len(seen) - 1])}", "")
         return subprocess.CompletedProcess(cmd, 1, "", "network lost")  # response lost
 
     with patch("gh_pr_ensure.subprocess.run", side_effect=gh_only(fake_run)):

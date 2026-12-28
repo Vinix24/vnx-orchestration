@@ -145,7 +145,8 @@ class _GhStub:
             "#!/bin/sh\n"
             'echo "$(pwd -P)|$*" >> "$GH_STUB_LOG"\n'
             'case "$1 $2" in\n'
-            '  "pr list") printf "%s" "$GH_STUB_PR_LIST" ;;\n'
+            '  "api -i") ref=$(echo "${3##*%3A}" | sed "s|%2F|/|g"); printf "HTTP/2.0 200 OK\\n\\n"\n'
+            '    echo "$GH_STUB_PR_LIST" | sed "s|REF|$ref|" ;;\n'
             '  "pr create")\n'
             '    if [ -n "$GH_STUB_CREATE_FAIL" ]; then echo "gh: boom" >&2; exit 1; fi\n'
             '    echo "https://github.com/o/r/pull/${GH_STUB_CREATE_NUMBER:-777}" ;;\n'
@@ -159,7 +160,7 @@ class _GhStub:
         self._mp = monkeypatch
 
     def existing_pr(self, number: int) -> None:
-        self._mp.setenv("GH_STUB_PR_LIST", f'[{{"number": {number}, "state": "OPEN"}}]')
+        self._mp.setenv("GH_STUB_PR_LIST", f'[{{"number": {number}, "state": "open", "head": {{"ref": "REF", "repo": {{"full_name": "r"}}}}, "base": {{"repo": {{"full_name": "r"}}}}}}]')
 
     def create_fails(self) -> None:
         self._mp.setenv("GH_STUB_CREATE_FAIL", "1")

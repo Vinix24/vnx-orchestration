@@ -456,10 +456,16 @@ def _enforce_push_pr(
         completion_text=result.completion_text,
         status="failure",
         token_usage=result.token_usage,
-        error=f"dispatch_branch_no_pr (state={state}): {pr_result.reason}",
+        error=_publication_error(state, pr_result.reason or ""),
         session_id=result.session_id,
         model=result.model,
     )
+
+
+def _publication_error(state: str, reason: str) -> str:
+    """``dispatch_branch_no_pr`` only when there is none; a question GitHub did not answer keeps its own code."""
+    code = "lane_pr_failed" if reason.startswith("failed:") else "dispatch_branch_no_pr"
+    return reason if reason.startswith("rate_limited") else f"{code} (state={state}): {reason}"
 
 
 def _resolve_base_sha(*, repo_root: Path, base_ref: str) -> "str | None":

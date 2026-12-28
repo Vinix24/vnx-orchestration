@@ -688,6 +688,8 @@ def _enforce_pr_exists_open_pr(
         )
 
     reason = result.get("reason") or f"gh pr create failed for branch {branch!r}"
+    if reason.startswith("rate_limited"):
+        reason += f"; the push stands at commit {_get_remote_head(branch=branch, repo_root=run_dir) or 'unknown'}"
     logger.warning(
         "pr_enforcement: REJECTED dispatch=%s branch=%s — %s", dispatch_id, branch, reason,
     )
@@ -1267,7 +1269,7 @@ def _record_corrective_receipt(
         "status": "failed",
         "autopr_rejected": True,
         "autopr_reason": reason,
-        "autopr_kind": kind,
+        "autopr_kind": "rate_limited" if kind == "pr_failed" and reason.startswith("rate_limited") else kind,
         # OI-1415: the canonical failure_reason field (receipt_schema.py /
         # failure_classification.py, read generically by e.g.
         # dispatch_outcome_classifier._classify_receipts) — same text as
