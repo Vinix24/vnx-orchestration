@@ -238,6 +238,52 @@ def test_imports_start_no_process_and_open_no_file():
     tree = ast.parse((LIB / "builder_liveness.py").read_text(encoding="utf-8"))
     names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert names <= {"__future__", "math", "re", "dataclasses", "typing", "secret_patterns"}
+    assert names <= {"__future__", "math", "re", "dataclasses", "typing", "shlex", "secret_patterns"}
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert not called & {"open", "__import__", "exec", "eval"}
+
+
+@pytest.mark.parametrize("command, program, shown", [
+    ("/x/bin/one_test_run.sh /opt/homebrew/bin/python3.12 -m pytest tests/test_a.py -q", "one_test_run.sh",
+     "one_test_run.sh python3.12 … pytest …"),
+    ("sleep 600", "sleep", "sleep …"),
+    ("cd /x/y && gh run watch 123 --exit-status", "cd", "cd … && gh …"),
+    ('bash -c "pytest tests/x.py"', "bash", "bash …"),
+    ("/usr/bin/bash /x/run.sh a.py", "bash", "bash run.sh …"),
+    ("python3 -u a.py", "python3", "python3 …"),
+    ("tool a.sh", "tool", "tool …"),
+    ("FOO=1 npm run build", "npm", "… npm …"),
+    ("a | b || /x/make c ; docker d && npx", "a", "a | … || make … ; docker … && npx"),
+    ("ruff check \\\n  setup.py --out:x", "ruff", "ruff …"),
+    ("'my tool' x", bl.UNKNOWN_PROGRAM, "…"),
+    ("", bl.UNKNOWN_PROGRAM, ""),
+])
+def test_the_exact_text_of_a_command(command, program, shown):
+    assert bl.shown_command(command) == (program, shown)
+    assert bl.shown_command(shown)[1] == shown  # a reader may filter the text once more
+
+
+# An invented value in seven forms; none may leave when it stands where an argument stands.
+VALUES = ("hunter2", "hunter2.txt", "a/hunter2", "a/hunter2.md", "--hunter2", "-hunter2", "hunter2=x")
+PLACES = (
+    "tool -p V", "tool --body V", "tool --password V", "tool --password~V", "tool -pV", "tool V",
+    "echo V | tool", "x && tool V", "python3 -m pytest V", 'bash -c "tool V"', "cat <<EOF\nV\nEOF",
+    "A=V tool", 'tool "a V"', """tool ''";" V""",
+)
+
+
+@pytest.mark.parametrize("value", VALUES)
+def test_no_word_of_an_argument_is_shown(value):
+    for place in PLACES:
+        command = place.replace("~", "=").replace("V", value)  # ~: no secret-like text in this file
+        assert "hunter2" not in repr(bl.shown_command(command)), command
+
+
+def test_the_script_of_an_interpreter_is_shown():
+    # the file that bash runs is what T0 looks for, so it shows whatever its name is
+    assert bl.shown_command("bash hunter2.txt") == ("bash", "bash hunter2.txt")
+
+
+def test_a_command_a_shell_cannot_read_is_withheld():
+    assert bl.shown_command("cli --password 'hunter2") == (bl.WITHHELD, bl.WITHHELD)
+    assert bl.shown_command("sk-" + "invented0" * 4)[0] == bl.UNKNOWN_PROGRAM

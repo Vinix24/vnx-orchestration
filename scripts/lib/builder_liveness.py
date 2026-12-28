@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -23,35 +24,54 @@ WITHHELD = "<command withheld>"
 UNKNOWN_PROGRAM = "<unknown>"
 SHOWN_CHARS = 200
 
+HIDDEN = "…"
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
-_PROGRAM = re.compile(r"[\w.+-]+")
+_PROGRAM = re.compile(r"(?:[\w.+-]*/)*([\w.+][\w.+-]{0,59})")
+_FILE = re.compile(r"(?:[A-Za-z0-9._+-]{0,60}/)*(?!-)([A-Za-z0-9._+-]{1,60}\.(?:py|sh|md|json|ts|js|yaml|txt))")
+_INTERPRETER = re.compile(r"python(?:3(?:\.\d{1,3})?)?|bash|sh|zsh|node")
+_TOOLS = ("pytest", "pip", "npm", "node", "git", "gh", "vnx", "ruff", "npx", "make", "docker", "sleep", "cd")
+_SIGNS = ("&&", "||", "|", ";")
 _UPDATE_END = ("completed", "failed", "killed")
 _NOTIFY_END = ("completed", "failed", "stopped")
 _TASK_SUBTYPES = ("task_started", "task_updated", "task_notification", "background_tasks_changed")
 
 
-def _program_name(masked: str) -> str:
-    """First word of a masked command that is no assignment, without its directory."""
-    i = 0
-    while i < len(masked):
-        if masked[i].isspace():
-            i += 1
+def _listed(word: str) -> str:
+    """The name of the fixed list that a word ends in, else ``…``."""
+    name = word.rsplit("/", 1)[-1]
+    return name if name in _TOOLS or _INTERPRETER.fullmatch(name) else HIDDEN
+
+
+def _safe_words(command: str) -> Tuple[str, List[str]]:
+    """(program name, the words to show) of a command: every other word is ``…``.
+
+    Shown: the first program, an interpreter's script, names of the fixed list, loose signs.
+    """
+    words = shlex.split(re.sub(r"\\\r?\n", "", command))
+    shown = [word if word in _SIGNS else _listed(word) for word in words]
+    program = UNKNOWN_PROGRAM
+    for at, word in enumerate(words):
+        if word in _SIGNS or word == HIDDEN or _ASSIGNMENT.match(word):
             continue
-        assigned = _ASSIGNMENT.match(masked, i)
-        start = assigned.end() if assigned else i
-        end = secret_patterns.shell_value_end(masked, start)
-        if not assigned:
-            name = masked[start:end].strip("\"'").rsplit("/", 1)[-1] if end else ""
-            return name[:SHOWN_CHARS] if _PROGRAM.fullmatch(name) else UNKNOWN_PROGRAM
-        i = end or start
-    return UNKNOWN_PROGRAM
+        found = _PROGRAM.fullmatch(word)
+        if found:
+            program = shown[at] = found[1]
+            behind = words[at + 1] if at + 1 < len(words) else ""
+            script = _FILE.fullmatch(behind) if _INTERPRETER.fullmatch(program) else None
+            if script:
+                shown[at + 1] = script[1]
+        break
+    return program, [w for i, w in enumerate(shown) if w != HIDDEN or shown[i - 1:i] != [HIDDEN]]
 
 
 def shown_command(command: Any) -> Tuple[str, str]:
-    """(program name, at most 200 characters) of a command, masked before it is cut."""
+    """(program name, at most 200 characters) of a command: no free word of an argument."""
     try:
-        masked = secret_patterns.mask(command)
-        return _program_name(masked), masked[:SHOWN_CHARS]
+        program, words = _safe_words(command)
+        text = secret_patterns.mask(" ".join(words))
+        if secret_patterns.mask(program) != program:
+            program = UNKNOWN_PROGRAM
+        return program, text[:SHOWN_CHARS]
     except Exception:  # vnx-silent-except: the fixed text is the visible failure; raw text never leaves
         return WITHHELD, WITHHELD
 

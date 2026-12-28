@@ -209,7 +209,7 @@ def test_waits_on_names_an_open_wait_and_shows_no_secret():
     seen.heard("init", {}, 1)
     table[200] = bs.Process(100, 200, "S", START, f"env {assigned} deploy-tool")
     shown = seen.look(100).warnings[0].waits_on
-    assert "deploy-tool" in shown and value not in shown
+    assert shown == "env …" and value not in shown
 
 
 def test_the_real_sampler_gives_all_three_verdicts():
