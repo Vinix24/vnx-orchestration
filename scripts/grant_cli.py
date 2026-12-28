@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx grant propose | show | list | accept | revoke | run | sync, with the exit codes of ADR-116, decision 4.
+"""vnx grant propose | show | list | accept | revoke | run | sync | report, with the exit codes of ADR-116, decision 4.
 The first word on stderr is the reason code. An error text holds no path, argument or role."""
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import json
 import logging.handlers
 import os
+import re
 import select
 import shutil
 import signal
@@ -46,11 +47,13 @@ def _parser() -> argparse.ArgumentParser:
                             (_show, "one proposal with every item in full", "proposal_sha256"),
                             (_accept, "write the grant of an answered point", "point_id"), (_revoke, "take a grant back", "grant_id"),
                             (_run, "claim one item of a grant and execute it once", "grant_id"),
-                            (_sync, "open missing points and settle the claims of a process that is gone")):
+                            (_sync, "open missing points and settle the claims of a process that is gone"),
+                            (_report, "what the grants were used for since a date")):
         cmd = commands[run] = sub.add_parser(run.__name__[1:], help=text, allow_abbrev=False)  # a part of a flag is unknown
         cmd.set_defaults(run=run)
         cmd.add_argument("--json", action="store_true")
         [cmd.add_argument(one) for one in ids]
+    commands[_report].add_argument("--since", type=_since, required=True, help="YYYY-MM-DD, or a full time with an offset")
     commands[_revoke].add_argument("--reason", required=True)
     commands[_run].add_argument("--item", required=True)
     commands[_run].add_argument("--seq", type=int, help="1 to times of the item; required when times is above 1")
@@ -374,6 +377,63 @@ def _sync(args, project: str, state: Path, now: datetime) -> int:
     if failed is not None:  # what did succeed is on stdout
         raise failed
     return 0
+
+def _since(text: str) -> datetime:
+    """``YYYY-MM-DD`` is the start of that day in the zone of this machine; a full time needs its offset."""
+    value = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            return value.astimezone()
+        except OverflowError:  # argparse only refuses a ValueError
+            raise ValueError("the date is out of range") from None
+    if value.tzinfo is None:
+        raise ValueError("a time needs an offset")
+    return value
+
+def _use(use: sg.Execution, fold: sg.Fold) -> dict:
+    """One claim as `report` gives it. `state_of` calls a process it cannot read alive, so that claim is ``open`` (ADR-116, d.3)."""
+    return {"ts": use.ts, "role": use.role, "action": fold.proposals[fold.grants[use.grant_id].proposal_sha256].action,
+            "item_id": use.item_id, "grant_id": use.grant_id, "execution": use.execution,
+            "outcome": use.outcome or {"in_progress": "open", "unknown": "unknown"}[sg.state_of(use)],
+            "reference": use.reference and sg._masked(use.reference)}
+
+def report(state_dir: Path, project_id: str, *, since: datetime, now: datetime) -> dict:
+    """The claims since ``since`` and every open claim (ADR-116, decision 7). It never raises and writes no line."""
+    data = {"answer": "not_readable", "reason": None, "uses": [], "open": []}
+    try:
+        if since > now:
+            return {**data, "reason": "input_invalid the date is later than now"}
+        fold = sg.read_fold(state_dir, project_id)
+        for use in fold.executions.values():
+            recent = sg.am._parse_ts(use.ts) >= since
+            if recent or use.outcome is None:
+                entry = _use(use, fold)
+                data["uses"] += [entry] if recent else []
+                data["open"] += [entry] if use.outcome is None else []
+        points = [at for line, at in sg._inbox(state_dir, project_id, "opened", "kind") if str(line.get("ref")).startswith("grant:")]
+        if points and (fold.first_ts is None or since < fold.first_ts and min(points) < fold.first_ts):
+            data["reason"] = "ledger_unreadable the inbox has a grant point from before the first ledger line"
+        else:
+            data["answer"] = "used" if data["uses"] else "zero"
+    except sg.GrantError as exc:
+        data["reason"] = str(exc)
+    except Exception as exc:  # vnx-silent-except: the answer stays not_readable; the text can hold a path
+        data["reason"] = f"unexpected {type(exc).__name__}"
+    return data
+
+def _report(args, project: str, state: Path, now: datetime) -> int:
+    if args.since > now:
+        raise sg.InputRefused("input_invalid", "--since is later than now")
+    data = report(state, project, since=args.since, now=now)
+    off = [] if sg.enabled(project, state) else ["standing grants are off; what happened before stays readable"]
+    if args.json and off:
+        print(off[0], file=sys.stderr)  # stdout is the dict alone
+    uses, still_open = ([f"{one['ts']} {one['role']} {one['action']} {one['item_id']} {one['grant_id']}#{one['execution']} "
+                         f"{one['outcome']} {one['reference'] or 'none'}" for one in data[name]] for name in ("uses", "open"))
+    unread = data["answer"] == "not_readable"
+    last = f"not readable: {data['reason']}" if unread else f"used {len(uses)} times"
+    _out(args, data, [*off, *uses, *(f"open claim {line}" for line in still_open), last])
+    return STATUS["ledger_unreadable"] if unread else 0
 
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
