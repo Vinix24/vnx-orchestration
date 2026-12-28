@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Weekly calibration report per reviewer seat, read from ``review_gates/rounds.ndjson``.
+"""Weekly calibration report per reviewer seat, read from ``review_gates/rounds.ndjson``
+and, for re-asks that booked ``unavailable``, ``review_gates/calibration_unavailable.ndjson``.
 
-Read-only: it opens the append-only round ledger for reading and writes nothing.
+Read-only: it opens both append-only ledgers for reading and writes nothing.
 A missing, unreadable or partly malformed ledger is reported as such and is never
 shown as a week with zero contradictions (exit 2 when the ledger cannot be read).
 """
@@ -17,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
+import gate_calibration  # noqa: E402
 import review_rounds  # noqa: E402
 
 EXIT_UNREADABLE = 2
@@ -68,14 +70,69 @@ def _raw_rows(text: str, bad_numbers: set) -> List[Tuple[int, Dict[str, Any]]]:
     return rows
 
 
+def _unavailable_problem(row: Any) -> str:
+    """Why a line of the unavailable ledger cannot be counted; ``""`` when it can."""
+    if not isinstance(row, dict) or row.get("schema") != gate_calibration.UNAVAILABLE_SCHEMA:
+        return "not a line of a known schema"
+    for name in ("project_id", "seat", "execution_id"):
+        if not isinstance(row.get(name), str):
+            return f"{name} is not a string"
+    if not isinstance(row.get("calibration"), dict):
+        return "calibration is not an object"
+    return "" if _week_of(row.get("recorded_at")) else "recorded_at is no timestamp with a zone"
+
+
+def _unavailable_rows(path: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """``(rows, unreadable)``, one row per execution; an absent file has neither."""
+    try:
+        if review_rounds.ledger_state(path) == "absent":
+            return [], []
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:  # named in the report, never read as no lines
+        return [], [{"file": path.name, "line": None, "error": str(exc)}]
+    rows: Dict[Any, Dict[str, Any]] = {}
+    bad: List[Dict[str, Any]] = []
+    for number, raw in enumerate(lines, start=1):
+        if not raw.strip():
+            continue
+        try:
+            row = json.loads(raw)
+            problem = _unavailable_problem(row)
+        except ValueError as exc:
+            problem = str(exc)
+        if problem:
+            bad.append({"file": path.name, "line": number, "error": problem})
+            continue
+        execution = row["execution_id"] or number  # a line without an id is its own execution
+        rows.setdefault((row["project_id"], row["seat"], execution), row)
+    return list(rows.values()), bad
+
+
+def _cell(cells: Dict[Tuple[str, str], Dict[str, Any]], seat: str, week: str) -> Dict[str, Any]:
+    return cells.setdefault((seat, week), {**{c: 0 for c in COLUMNS}, "reasons": Counter()})
+
+
+def _count_contradiction(cell: Dict[str, Any], calibration: Any) -> None:
+    cell["contradictions"] += 1
+    column, reason = _bucket(calibration)
+    cell[column] += 1
+    if column in ("refused_or_not_run", "other"):
+        cell["reasons"][reason] += 1
+
+
 def build_report(ledger_file: Path, *, project_id: str = "", weeks: int = 4, seat: str = "",
                  now: Optional[datetime] = None) -> Dict[str, Any]:
-    """The report dict. Raises :class:`review_rounds.RoundLedgerError` when the ledger cannot be read."""
+    """The report dict. Raises :class:`review_rounds.RoundLedgerError` when the round ledger cannot be read.
+
+    A round ledger that does not exist is one without rounds only when there are unavailable re-asks to show.
+    """
     ledger_file = Path(ledger_file)
-    if review_rounds.ledger_state(ledger_file) == "absent":
+    unavailable, unavailable_bad = _unavailable_rows(ledger_file.with_name(gate_calibration.UNAVAILABLE_LEDGER))
+    absent = review_rounds.ledger_state(ledger_file) == "absent"
+    if absent and not (unavailable or unavailable_bad):
         raise review_rounds.RoundLedgerError(f"round ledger {ledger_file} does not exist")
     try:
-        text = ledger_file.read_text(encoding="utf-8")
+        text = "" if absent else ledger_file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise review_rounds.RoundLedgerError(f"round ledger {ledger_file} could not be read ({exc})") from exc
     parsed = review_rounds.parse_ledger(ledger_file, text)
@@ -93,15 +150,17 @@ def build_report(ledger_file: Path, *, project_id: str = "", weeks: int = 4, sea
             continue
         if week not in window:
             continue
-        cell = cells.setdefault((str(row.get("seat")), week), {**{c: 0 for c in COLUMNS}, "reasons": Counter()})
+        cell = _cell(cells, str(row.get("seat")), week)
         cell["rounds"] += 1
         if "calibration" in row:
-            cell["contradictions"] += 1
-            column, reason = _bucket(row["calibration"])
-            cell[column] += 1
-            if column in ("refused_or_not_run", "other"):
-                cell["reasons"][reason] += 1
-    return {
+            _count_contradiction(cell, row["calibration"])
+    for row in unavailable:
+        if (project_id and row["project_id"] != project_id) or (seat and row["seat"] != seat):
+            continue
+        week = _week_of(row["recorded_at"])
+        if week in window:
+            _count_contradiction(_cell(cells, row["seat"], week), row["calibration"])
+    report = {
         "ledger": str(ledger_file), "project_id": project_id, "weeks": window,
         "rows": [
             {"seat": key[0], "week": key[1], **{c: cell[c] for c in COLUMNS}, "reasons": dict(cell["reasons"])}
@@ -110,6 +169,15 @@ def build_report(ledger_file: Path, *, project_id: str = "", weeks: int = 4, sea
         "unreadable_lines": [{"line": bad.number, "error": bad.error} for bad in parsed.bad],
         "undated_lines": undated,
     }
+    report["unreadable_lines"] += unavailable_bad
+    return report
+
+
+def _where(bad: Dict[str, Any]) -> str:
+    """A round-ledger line by number; another file by its name, and its line when one is known."""
+    if "file" not in bad:
+        return str(bad["line"])
+    return bad["file"] if bad["line"] is None else f"{bad['file']}:{bad['line']}"
 
 
 def render_table(report: Dict[str, Any]) -> str:
@@ -129,7 +197,7 @@ def render_table(report: Dict[str, Any]) -> str:
             out.append(f"reasons {r['seat']} {r['week']}: " + ", ".join(f"{k}={v}" for k, v in sorted(r["reasons"].items())))
     if report["unreadable_lines"]:
         out.append("UNREADABLE lines (not counted): " + ", ".join(
-            f"{b['line']} ({b['error']})" for b in report["unreadable_lines"]))
+            f"{_where(b)} ({b['error']})" for b in report["unreadable_lines"]))
     if report["undated_lines"]:
         out.append("UNDATED lines (not counted): " + ", ".join(str(n) for n in report["undated_lines"]))
     return "\n".join(out)

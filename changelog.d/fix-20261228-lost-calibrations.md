@@ -1,0 +1,1 @@
+- The weekly calibration report now counts a re-ask that failed or was refused, recorded in `review_gates/calibration_unavailable.ndjson` (ADR-102).

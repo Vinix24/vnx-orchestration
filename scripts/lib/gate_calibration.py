@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -17,7 +18,10 @@ import atomic_io
 import calibration_answer as ca
 import final_answer_verdict
 import gate_prompt
+import gate_status
+import review_rounds
 import secret_patterns
+import state_writer
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +35,36 @@ QUESTION = (
 
 REASON_INSTRUCTIONS_CHANGED = "instructions_changed"
 
+#: Re-asks that booked ``unavailable``: no verdict, so no round, but the weekly report counts them.
+UNAVAILABLE_LEDGER = "calibration_unavailable.ndjson"
+UNAVAILABLE_SCHEMA = 1
+
 
 class InstructionsChanged(RuntimeError):
     """Raised by ``ask`` before any provider call: the reviewer's instruction files were altered (OI-3226)."""
+
+
+def book_unavailable_line(
+    review_gates_dir: Path, *, gate: str, pr: Any, request_payload: Dict[str, Any], record: Dict[str, Any],
+) -> bool:
+    """Append the report's line for a re-ask that booked ``unavailable``; False when it did not land."""
+    path = Path(review_gates_dir) / UNAVAILABLE_LEDGER
+    try:
+        state_writer.append_locked(path, {
+            "schema": UNAVAILABLE_SCHEMA,
+            "project_id": review_rounds.store_project_id(review_gates_dir),
+            "gate": gate,
+            "seat": review_rounds.payload_seat(gate, request_payload),
+            "pr": pr,
+            "head_sha": str(request_payload.get("commit_sha") or ""),
+            "execution_id": str(request_payload.get(gate_status.EXECUTION_ID_FIELD) or ""),
+            "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "calibration": record,
+        })
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("calibration line not written to %s: %s", path, exc)
+        return False
+    return True
 
 
 def is_calibration_case(canonical_verdict: str, findings: List[Dict[str, Any]], parsed: bool,
