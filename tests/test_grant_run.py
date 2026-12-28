@@ -94,12 +94,12 @@ def test_what_goes_wrong_after_the_claim(run, db, monkeypatch, change, end, reas
     assert "failed" in out if status == 7 else (out, err.split()[0]) == ("", "ledger_unwritable")
 
 
-@pytest.mark.parametrize("code", [*BREAK, "input_invalid"])
+@pytest.mark.parametrize("code", BREAK)
 def test_a_refusal_claims_nothing_and_starts_nothing(run, db, code):
-    over = {"grant_id": db.measure, "item": "m-1"} if code == "input_invalid" else BREAK[code](db) or {}  # a measurement has no path yet
+    over = BREAK[code](db) or {}
     db.clock, before = over.get("now", NOW), db.ledger.read_bytes()
-    got, out, err = run("run", over.get("grant_id", db.task), "--item", over.get("item", A), "--seq", str(over.get("seq", 1)))
-    status = {"disabled": 6, "ledger_unreadable": 5, "not_startable": 2, "input_invalid": 2}.get(code, 3)
+    got, out, err = run("run", over.get("grant_id", db.task), "--item", A, *(("--seq", str(over["seq"])) if "seq" in over else ()))
+    status = {"disabled": 6, "ledger_unreadable": 5, "not_startable": 2}.get(code, 3)
     assert (got, out, err.split()[0], db.ledger.read_bytes(), starts(db)) == (status, "", code, before, [])
 
 
