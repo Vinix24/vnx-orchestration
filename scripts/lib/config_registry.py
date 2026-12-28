@@ -807,13 +807,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "A value that is not a whole number keeps the tree.",
         approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # ADR-109 decision 8: read by scripts/merge_result_cli.py. The command is code that runs on this machine.
-    **{f"VNX_MERGE_RESULT_{name}": _e(
-        f"VNX_MERGE_RESULT_{name}", kind, default, "gate", f"ADR-109: {text}", scope="project", approval=name == "COMMAND",
-        subsystem="governance-enforcement-stack", status="ACTIVATE") for name, kind, default, text in (
-            ("COMMAND", "string", "", "test command of a merge-result run; empty falls back to pre_push_command."),
-            ("TIMEOUT_S", "integer", "3600", "time limit of the test command in seconds."),
-            ("HEARTBEAT_S", "integer", "30", "seconds between two heartbeats of a run."),
-            ("HEARTBEAT_TTL_S", "integer", "120", "heartbeat age after which a run is interrupted; at least 3 intervals."))},
+    **{key: _e(
+        key, kind, default, "gate", f"ADR-109: {text}", scope="project", approval=key == "VNX_MERGE_RESULT_COMMAND",
+        subsystem="governance-enforcement-stack", status="ACTIVATE") for key, kind, default, text in (
+            ("VNX_MERGE_RESULT_COMMAND", "string", "", "test command of a merge-result run; empty falls back to pre_push_command."),
+            ("VNX_MERGE_RESULT_TIMEOUT_S", "integer", "3600", "time limit of the test command in seconds."),
+            ("VNX_MERGE_RESULT_HEARTBEAT_S", "integer", "30", "seconds between two heartbeats of a run."),
+            ("VNX_MERGE_RESULT_HEARTBEAT_TTL_S", "integer", "120", "heartbeat age after which a run is interrupted; at least 3 intervals."))},
     # A wired flag, not PR-2 metadata. Kept as the LAST governance-enforcement-stack entry: the
     # ledger generator takes the last-inserted key, canonical_flags() the marked one, so both agree.
     "VNX_CI_GATE_REQUIRED": _e(

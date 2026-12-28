@@ -15,7 +15,8 @@ import merge_result_store as mrs
 import operator_queue as oq
 from project_root import resolve_project_id, resolve_project_root
 
-PREFIX, SIGNALS = "VNX_MERGE_RESULT_", (signal.SIGINT, signal.SIGTERM)
+COMMAND, TTL = "VNX_MERGE_RESULT_COMMAND", "VNX_MERGE_RESULT_HEARTBEAT_TTL_S"
+SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 class _Refused(Exception):
     """A setting or a place that the command does not accept: exit 2."""
@@ -38,25 +39,24 @@ def _parser() -> argparse.ArgumentParser:
 def _say(text: str, file=None) -> None:  # no control character reaches the terminal
     print("".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text), file=file, flush=True)
 
-def _setting(name: str, project: str, state: Path) -> str:
-    key = PREFIX + name
+def _setting(key: str, project: str, state: Path) -> str:
     resolver = config_store_db.make_db_resolver(lambda _pid: state, raise_on_error=True)
     value, source = config_registry.resolve_with_source(key, project, resolver, strict_resolver=True)
     if value is None:  # an unreadable source is unknown, never the default
         raise _Refused(f"{key} cannot be read ({source})")
     return value
 
-def _seconds(name: str, project: str, state: Path) -> int:
+def _seconds(key: str, project: str, state: Path) -> int:
     try:
-        return _whole(_setting(name, project, state).strip())
+        return _whole(_setting(key, project, state).strip())
     except argparse.ArgumentTypeError:
-        key, default = PREFIX + name, config_registry.CONFIG_REGISTRY[PREFIX + name].default
+        default = config_registry.CONFIG_REGISTRY[key].default
         _say(f"{key} is not a whole number above 0; using the default {default}", sys.stderr)
         return int(default)
 
 def _source(command: str, root: Path) -> str:
     if command.strip():
-        return PREFIX + "COMMAND"
+        return COMMAND
     try:
         found = runpy.run_path(str(gate._CHECK))["read_config_command"](root)
     except Exception as exc:  # only the announcement: the run reads the file of the merge result itself
@@ -69,10 +69,10 @@ def _stop(signum, frame):
     raise KeyboardInterrupt
 
 def _run(args, project: str, root: Path, state: Path) -> int:
-    command = _setting("COMMAND", project, state)
-    timeout, beat, ttl = (_seconds(n, project, state) for n in ("TIMEOUT_S", "HEARTBEAT_S", "HEARTBEAT_TTL_S"))
+    command = _setting(COMMAND, project, state)
+    timeout, beat, ttl = (_seconds(key, project, state) for key in ("VNX_MERGE_RESULT_TIMEOUT_S", "VNX_MERGE_RESULT_HEARTBEAT_S", TTL))
     if ttl < 3 * beat:
-        raise _Refused(f"{PREFIX}HEARTBEAT_TTL_S must be at least three times {PREFIX}HEARTBEAT_S")
+        raise _Refused(f"{TTL} must be at least three times VNX_MERGE_RESULT_HEARTBEAT_S")
     _say(f"time limit {timeout}s, command from: {_source(command, root)}")
     before = {one: signal.signal(one, _stop) for one in SIGNALS}
     try:
@@ -104,7 +104,7 @@ def _view(row: dict, state: Path) -> dict:
     return view
 
 def _status(args, project: str, root: Path, state: Path) -> int:
-    ttl = timedelta(seconds=_seconds("HEARTBEAT_TTL_S", project, state))
+    ttl = timedelta(seconds=_seconds(TTL, project, state))
     store = mrs.MergeResultStore(state, project, lambda: datetime.now(timezone.utc), ttl, os.getpid(), socket.gethostname())
     try:
         rows = store.runs(args.pr)
