@@ -22,7 +22,7 @@ FAILS = True
 ADVICE = ("Use monkeypatch.setenv in the test, or add the name to PRODUCT_WRITES in "
           "tests/env_left_behind.py when the product writes it.")
 # What the product writes for the process it is about to start, per file that writes it.
-# In a test that process goes on, so ``product_env_put_back`` puts these back after each test.
+# In a test that process goes on, so the plugin puts these back after each test (``_arm``).
 PRODUCT_WRITES = (
     ("scripts/lib/dispatch_cli.py", (
         "VNX_CURRENT_MODEL", "VNX_CURRENT_PROVIDER", "VNX_CURRENT_TERMINAL", "VNX_TASK_CLASS",
@@ -78,13 +78,6 @@ def unwritten(writes, root: Path) -> list[tuple[str, str]]:
             if not re.search(rf"""os\.environ\[\s*["']{re.escape(name)}["']\s*\]\s*=(?!=)""", text)]
 
 
-@pytest.fixture(autouse=True)
-def product_env_put_back():
-    before = {name: os.environ.get(name) for name in PRODUCT_NAMES}
-    yield
-    _put_back(before)
-
-
 class EnvLeftBehind:
     def __init__(self, config: pytest.Config) -> None:
         self.config = config
@@ -92,6 +85,7 @@ class EnvLeftBehind:
         self.before: dict[str, str] | None = None
         self.first: dict[str, str] = {}
         self.test = ""
+        self.armed = False  # the put-back of PRODUCT_NAMES is registered for this test
         # Open wide fixture, in setup order: (opening test, name to the value it covers).
         self.held: dict[object, tuple[str, dict[str, str | None]]] = {}
         self.left: dict[str, str] = {}  # not put back at closing: name to opening test
@@ -102,12 +96,25 @@ class EnvLeftBehind:
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_runtest_setup(self, item):
-        self.test = item.nodeid
+        self.test, self.armed = item.nodeid, False
         if self.before is None:
             try:
                 self.before, self.first = _snapshot(), {}
             except Exception as exc:  # vnx-silent-except: the error becomes a line in the section
                 self._broke(f"before {item.nodeid}", exc)
+        return (yield)
+
+    def _arm(self, item) -> None:
+        """Before the first function fixture: finalizers run last in, first out, so this one
+        runs after every ``monkeypatch`` undo. Module and class values stay until they close."""
+        if not self.armed:
+            self.armed = True
+            before = {name: os.environ.get(name) for name in PRODUCT_NAMES}
+            item.addfinalizer(lambda: _put_back(before))
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(self, item):
+        self._arm(item)  # a test without any function fixture
         return (yield)
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -127,6 +134,8 @@ class EnvLeftBehind:
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_fixture_setup(self, fixturedef, request):
+        if fixturedef.scope == "function":
+            self._arm(request.node)
         before = None
         try:
             if fixturedef.scope in WIDE:

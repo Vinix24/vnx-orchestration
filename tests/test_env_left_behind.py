@@ -229,8 +229,47 @@ def test_what_the_product_writes_is_put_back_after_each_test(tmp_path, monkeypat
     for name in env_left_behind.PRODUCT_NAMES:
         monkeypatch.delenv(name, raising=False)
     files = {"test_a.py": _WRITES.format(lib=str(TESTS_DIR.parent / "scripts" / "lib"))}
-    code, output, lines = _run(tmp_path, files, head="from env_left_behind import product_env_put_back\n")
+    code, output, lines = _run(tmp_path, files, head="")
     assert (code, lines) == (0, []) and "2 passed" in output, output
+
+
+_ISOLATE = "import pytest\n@pytest.fixture(autouse=True)\ndef _isolate(monkeypatch): pass\n"
+_MODULE_PRODUCT = """import os, pytest
+@pytest.fixture(scope="module", autouse=True)
+def _module_env():
+    os.environ["VNX_CURRENT_MODEL"] = "module"
+    yield
+    del os.environ["VNX_CURRENT_MODEL"]
+def test_one(): os.environ["VNX_CURRENT_MODEL"] = "product"
+def test_two(): assert os.environ["VNX_CURRENT_MODEL"] == "module"
+"""
+
+
+@pytest.mark.parametrize("undo", ['setenv("VNX_CURRENT_MODEL", "z")', 'delenv("VNX_CURRENT_MODEL")'],
+                         ids=["setenv", "delenv"])
+def test_the_put_back_comes_after_the_undo_of_monkeypatch(tmp_path, monkeypatch, undo):
+    for name in env_left_behind.PRODUCT_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    body = _WRITES.format(lib=str(TESTS_DIR.parent / "scripts" / "lib"))
+    body = body.replace("def test_calls_the_product():", "def test_calls_the_product(monkeypatch):")
+    body = body.replace('== "m"\n', f'== "m"\n    monkeypatch.{undo}\n')
+    # test_b.py: what a module fixture sets stays until that fixture closes.
+    code, output, lines = _run(tmp_path, {"test_a.py": body, "test_b.py": _MODULE_PRODUCT}, head="", extra=_ISOLATE)
+    assert (code, lines) == (0, []) and "4 passed" in output, output
+
+
+class TestUnderTheRealConftest:
+    """A class fixture closes right after the put-back of its only test."""
+
+    @pytest.fixture(scope="class")
+    def model_is_as_before(self):
+        before = os.environ.get("VNX_CURRENT_MODEL")
+        yield
+        assert os.environ.get("VNX_CURRENT_MODEL") == before
+
+    def test_order(self, model_is_as_before, monkeypatch):
+        os.environ["VNX_CURRENT_MODEL"] = "written-by-the-product"
+        monkeypatch.setenv("VNX_CURRENT_MODEL", "z")
 
 
 def test_a_left_variable_fails_by_default_and_says_what_to_do(tmp_path):
