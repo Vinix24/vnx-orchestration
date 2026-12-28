@@ -14,10 +14,11 @@ import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import Callable, Optional
 
 import lane_publication
 import secret_patterns
+import worker_permissions
 
 GIT_TIMEOUT_S = 120
 MAX_NAMES = 20
@@ -57,6 +58,21 @@ def read_inputs(*, project_root: Path, wt_path: Path, instruction: str, dispatch
     return CommitInputs(found[0], str(Path(found[1]) / "objects"), *who, subject or f"dispatch({dispatch_id})")
 
 
+def write_rule(role: Optional[str], dispatch_paths: "list[str]") -> "Callable[[str], bool]":
+    """What the write hook lets *role* write in this dispatch (raw ``path:access`` entries), for a repository path.
+
+    Read before the worker starts. The hook blocks every write under a policy it cannot prove; here that refuses.
+    """
+    try:
+        profile = worker_permissions.resolve_worker_profile(role)
+    except worker_permissions.UnknownRoleError:
+        profile = worker_permissions.default_code_worker_profile()
+    except worker_permissions.PermissionPolicyRefused as exc:
+        raise LaneCommitRefused("permission_policy_refused", exc.reason) from exc
+    scope = worker_permissions.resolve_dispatch_write_scope(dispatch_paths)
+    return lambda name: worker_permissions.match_file_write_scope(name, profile, scope)
+
+
 def names_text(names: "list[str]") -> str:
     """At most ``MAX_NAMES`` names, quoted (a name can hold a newline) and masked."""
     more = f" (+{len(names) - MAX_NAMES} more)" if len(names) > MAX_NAMES else ""
@@ -64,17 +80,17 @@ def names_text(names: "list[str]") -> str:
 
 
 class _Git:
-    """Git in *cwd* with a fixed environment and no hooks; a non-zero exit is a refusal."""
+    """Git in *cwd* with a fixed environment and no hooks; an exit code outside *ok* is a refusal."""
 
     def __init__(self, cwd: Path, hooks: Path, env: "dict[str, str]") -> None:
         self.cwd, self.hooks, self.env = cwd, hooks, env
 
-    def __call__(self, *args: str, stdin: bytes = b"") -> bytes:
+    def __call__(self, *args: str, stdin: bytes = b"", ok: "tuple[int, ...]" = (0,)) -> bytes:
         proc = subprocess.run(
             ["git", "--no-replace-objects", "--literal-pathspecs", "-c", f"core.hooksPath={self.hooks}",
              "-c", "core.fsmonitor=false", *args],
             cwd=self.cwd, env=self.env, input=stdin, capture_output=True, timeout=GIT_TIMEOUT_S)
-        if proc.returncode != 0:
+        if proc.returncode not in ok:
             why = secret_patterns.mask(proc.stderr.decode("utf-8", "replace").strip()[:400])
             raise LaneCommitRefused("commit_git_failed", f"git {args[0]} rc={proc.returncode}: {why}")
         return proc.stdout
@@ -96,13 +112,39 @@ def _is_lane_path(name: str) -> bool:
     return PurePosixPath(name).parts[0].casefold() == ".vnx"
 
 
-def _select(git: _Git, wt_path: Path, scope: "Optional[list[str]]") -> "tuple[list[str], list[str]]":
-    """``(paths to commit, new files left out)`` for the index that holds the base."""
-    folders = None if scope is None else [PurePosixPath(entry).parts for entry in scope]
+def _lines(names: "list[str]") -> bytes:
+    return b"\0".join(map(os.fsencode, names))
 
+
+def _refuse_filtered(git: _Git, chosen: "list[str]") -> None:
+    """No filter runs here, so the raw content of a file with one would land in the commit."""
+    fields = git("check-attr", "--stdin", "-z", "filter", stdin=_lines(chosen)).split(b"\0")
+    if fields[:-1:3] != list(map(os.fsencode, chosen)):
+        raise LaneCommitRefused("commit_git_failed", "git check-attr did not answer for every path")
+    if found := [name for name, value in zip(chosen, fields[2::3]) if value not in (b"unspecified", b"unset")]:
+        raise LaneCommitRefused("filter_attribute", names_text(found))
+
+
+def _newly_ignored(git: _Git, base: Path) -> "list[str]":
+    """The new files an ignore rule of this run hides; *base* gets the ``.gitignore`` files of the base."""
+    ignored = [name for name in git.names("ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+               if not _is_lane_path(name)]
+    if not ignored:
+        return []
+    base.mkdir()
+    rules = [name for name in git.names("ls-files", "-z") if PurePosixPath(name).name == ".gitignore"]
+    git("checkout-index", f"--prefix={base}/", "-z", "--stdin", stdin=_lines(rules))
+    before = _Git(base, git.hooks, {**git.env, "GIT_WORK_TREE": str(base)})
+    # check-ignore refuses literal pathspecs, so "./" keeps a name that starts with ":" a name. Exit code 1: no match.
+    old = set(before("--no-literal-pathspecs", "check-ignore", "--no-index", "--stdin", "-z", ok=(0, 1),
+                     stdin=_lines([f"./{name}" for name in ignored])).split(b"\0"))
+    return [name for name in ignored if os.fsencode(f"./{name}") not in old]
+
+
+def _select(git: _Git, wt_path: Path, allowed: "Callable[[str], bool]") -> "tuple[list[str], list[str]]":
+    """``(paths to commit, new files left out)`` for the index that holds the base."""
     def goes_in(name: str) -> bool:
-        parts = PurePosixPath(name).parts
-        return not _is_lane_path(name) and (folders is None or any(parts[:len(f)] == f for f in folders))
+        return not _is_lane_path(name) and allowed(name)
 
     links = [row.split("\t", 1)[1] for row in git.names("ls-files", "-s", "-z") if row.startswith(_GITLINK)]
     changed, new = git.changed("diff-files"), git.names("ls-files", "--others", "--exclude-standard", "-z")
@@ -120,10 +162,10 @@ def _select(git: _Git, wt_path: Path, scope: "Optional[list[str]]") -> "tuple[li
 
 
 def commit_builder_work(*, inputs: CommitInputs, project_root: Path, wt_path: Path, base_sha: Optional[str],
-                        scope: "Optional[list[str]]", dispatch_id: str, provider: str, model: str) -> "list[str]":
-    """Commit the builder's work on *base_sha*; the new files outside *scope* that stayed out are returned.
+                        allowed: "Callable[[str], bool]", dispatch_id: str, provider: str, model: str) -> str:
+    """Commit the builder's work on *base_sha*; the text names the new files that stayed out, ``""`` for none.
 
-    *scope* holds the paths with write access; ``None`` means that the dispatch declared no paths.
+    *allowed* says whether a path may be written (``write_rule``).
     """
     if not base_sha:
         raise LaneCommitRefused("base_unknown", "the worktree claim names no base")
@@ -144,8 +186,10 @@ def commit_builder_work(*, inputs: CommitInputs, project_root: Path, wt_path: Pa
                 raise LaneCommitRefused("head_moved", f"HEAD {head[:12]}, base {base_sha[:12]}")
             own("read-tree", head)
             own("update-index", "-q", "--refresh")
-            chosen, left_out = _select(own, wt_path, scope)
-            own("add", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=b"\0".join(map(os.fsencode, chosen)))
+            chosen, left_out = _select(own, wt_path, allowed)
+            _refuse_filtered(own, chosen)
+            hidden = _newly_ignored(own, Path(tmp) / "base")
+            own("add", "--pathspec-from-file=-", "--pathspec-file-nul", stdin=_lines(chosen))
             tree = own("write-tree").decode().strip()
             if sorted(own.changed("diff-tree", "-r", head, tree)) != sorted(chosen):
                 raise LaneCommitRefused("worktree_changed", "the files changed while the lane was committing")
@@ -158,4 +202,5 @@ def commit_builder_work(*, inputs: CommitInputs, project_root: Path, wt_path: Pa
                 raise
     except (OSError, subprocess.SubprocessError) as exc:
         raise LaneCommitRefused("commit_git_failed", type(exc).__name__) from exc
-    return left_out
+    return "; ".join(f"{why}: {names_text(names)}" for why, names in (
+        ("left out, outside the write scope", left_out), ("hidden by an ignore rule of this run", hidden)) if names)

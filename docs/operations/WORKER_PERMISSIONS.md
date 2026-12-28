@@ -166,6 +166,8 @@ excluded: this mechanism enforces WRITE scope only, so `read` honestly means
 "not a write grant", not an additional read-side restriction the fabric does
 not otherwise have).
 
+The commit by the lane for a codex builder (`scripts/lib/lane_commit.py`, ADR-100) applies both checks to every path, also when `VNX_ENFORCE_WORKER_PERMISSIONS` is off.
+
 Wiring (historical, the exporting lane is removed): the tmux-spawn lane's
 `TmuxInteractiveDispatch._spawn_session()` used to JSON-encode `dispatch_paths`
 into the worker's pane as `VNX_DISPATCH_PATHS` (alongside `VNX_WORKER_ROLE`);

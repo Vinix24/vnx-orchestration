@@ -49,7 +49,7 @@ from dispatch_spec import DispatchPath, Isolation, Provider
 def _make_provider_plan(
     tmp_path: Path,
     *,
-    provider: Provider = Provider.CODEX,
+    provider: Provider = Provider.KIMI,
     model: str = "gpt-test",
     dispatch_id: str = "test-dispatch-pr3",
     target_id: str = "T1",
@@ -401,7 +401,7 @@ def test_instruction_read_from_file(tmp_path, monkeypatch):
     inst_file = tmp_path / "inst.md"
     inst_file.write_text(raw_text, encoding="utf-8")
 
-    plan = _make_provider_plan(tmp_path, provider=Provider.CODEX, instruction_file=inst_file)
+    plan = _make_provider_plan(tmp_path, provider=Provider.GEMINI, instruction_file=inst_file)
     permit = issue_permit(plan)
 
     state_dir = tmp_path / "state"
@@ -411,11 +411,11 @@ def test_instruction_read_from_file(tmp_path, monkeypatch):
 
     received_prompts: list = []
 
-    def fake_codex(prompt, model, dispatch_id, terminal_id, event_writer, cwd, extra_env=None, **_skill_inputs):
+    def fake_gemini(prompt, model, dispatch_id, terminal_id, event_writer, cwd, extra_env=None, **_skill_inputs):
         received_prompts.append(prompt)
         return _FakeSpawnResult()
 
-    monkeypatch.setattr("provider_spawns.codex_spawn.spawn_codex", fake_codex)
+    monkeypatch.setattr("provider_spawns.gemini_spawn.spawn_gemini", fake_gemini)
     monkeypatch.setattr("provider_dispatch._extract_token_usage", lambda r, p: {})
     # _prepare falls back silently (intelligence_injection not available in tests)
 
@@ -438,7 +438,7 @@ def test_instruction_read_from_file(tmp_path, monkeypatch):
         result = run_envelope_plan(plan, permit, state_dir=state_dir, data_dir=data_dir)
 
     assert result.status == "success"
-    assert received_prompts, "spawn_codex was not called"
+    assert received_prompts, "spawn_gemini was not called"
     # The raw text (possibly enriched, but since intelligence_injection is absent,
     # it equals the file content) must reach the spawn unmodified in its base form
     assert "claude -p" in received_prompts[0]

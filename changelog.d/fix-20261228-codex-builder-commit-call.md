@@ -1,0 +1,1 @@
+- The lane commits what a codex builder left, held by the same write rule as the hook; a file with a git filter is refused and newly ignored files are named. The door still refuses codex.

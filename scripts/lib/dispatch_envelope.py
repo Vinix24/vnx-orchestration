@@ -261,6 +261,38 @@ def _capture_remote_url(repo_root):
         return None
 
 
+def _capture_commit_inputs(plan, project_root, wt_path):
+    """``(inputs, write rule)`` for the commit by the lane, read before the worker; None unless codex builds."""
+    from dispatch_spec import Provider  # noqa: PLC0415
+    if plan.provider != Provider.CODEX:
+        return None
+    from lane_commit import read_inputs, write_rule  # noqa: PLC0415
+    return read_inputs(
+        project_root=Path(project_root), wt_path=Path(wt_path), dispatch_id=plan.dispatch_id,
+        instruction=Path(plan.instruction_file).read_text(encoding="utf-8"),
+    ), write_rule(plan.role, list(_raw_paths(plan)))
+
+
+def _commit_builder_work(plan, result, captured, wt_path, project_root):
+    """Commit what a successful codex builder left (ADR-100); a refusal is a failed run with its reason."""
+    if captured is None or result.status != "success":
+        return result
+    from dispatch_worktree_isolation import read_worktree_base_sha  # noqa: PLC0415
+    from lane_commit import LaneCommitRefused, commit_builder_work  # noqa: PLC0415
+    inputs, allowed = captured
+    try:
+        note = commit_builder_work(
+            inputs=inputs, allowed=allowed, project_root=Path(project_root), wt_path=Path(wt_path),
+            base_sha=read_worktree_base_sha(plan.dispatch_id, project_root=project_root)[0],
+            dispatch_id=plan.dispatch_id, provider=plan.provider.value, model=plan.model or "default")
+    except LaneCommitRefused as exc:
+        logger.warning("envelope: lane commit REFUSED dispatch=%s: %s", plan.dispatch_id, exc)
+        return dataclasses.replace(result, returncode=1, status="failure", error=str(exc))
+    if not note:
+        return result
+    return dataclasses.replace(result, completion_text=f"{result.completion_text}\n[lane-commit] {note}")
+
+
 def _enforce_push_pr(
     *,
     dispatch_id: str,
@@ -1287,14 +1319,14 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
     _phantom_diff: Optional[str] = None
     _prior_result: "Optional[_AdapterResult]" = None  # worker output before any close-out stumble
     result: "Optional[_AdapterResult]" = None  # bound for the exit's end line, even if the block raises
-    start = datetime.now(timezone.utc)
-    end = start
+    start = end = datetime.now(timezone.utc)
     remote_url = _capture_remote_url(project_root)  # must run before the worker: it shares this config
     try:
-        result = run_worker()
-        _prior_result = result
+        commit_inputs = _capture_commit_inputs(plan, project_root, wt_path)
+        result = _prior_result = run_worker()
         end = datetime.now(timezone.utc)
         _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)
+        result = _commit_builder_work(plan, result, commit_inputs, wt_path, project_root)
         try:
             _phantom_diff = _resolve_phantom_diff(
                 plan.dispatch_id,
