@@ -153,6 +153,15 @@ class Sampler:
         self._forget_worktree()
 
     @property
+    def interval(self) -> float:
+        return self._interval
+
+    @property
+    def sampled_at(self) -> Optional[float]:
+        """The ``now`` of the last real read; an answer from before it is not a new sample."""
+        return self._sampled_at
+
+    @property
     def live_commands(self) -> Optional[Tuple[LiveCommand, ...]]:
         return self._commands
 
