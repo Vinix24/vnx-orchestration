@@ -477,12 +477,12 @@ takeover_err="$("$PYTHON" "$STATE_PY" takeover --run-dir "$RUN_DIR" --role-dir "
 
 # The T0 auto-compacts above the HARD band, so a rotation always fires first. A flag, not an env var:
 # it applies to this session only and is not inherited by the `claude -p` workers the T0 starts.
-compact_window="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --compact-window 2>/dev/null)" || compact_window=""
-case "$compact_window" in
-  ''|*[!0-9]*)
-    log "compact-window: t0_context_budget.py --compact-window failed (got '${compact_window}'); launching with 700000"
-    compact_window=700000 ;;
-esac
+claude_settings="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --claude-settings 2>/dev/null)" || claude_settings=""
+settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
+if ! [[ $claude_settings =~ $settings_re ]]; then
+  log "compact-window: t0_context_budget.py --compact-window failed (got '${claude_settings}'); launching with 700000"
+  claude_settings='{"autoCompactWindow":700000,"idleCompaction":false}'
+fi
 # The effort level Claude Code saves belongs to one model version, so it is passed explicitly: a
 # new version behind the `opus` alias would otherwise start on its own default. The value goes into
 # a typed shell line, so only an allowed word passes. The helper prints its own warning.
@@ -493,7 +493,7 @@ case "$effort" in
     log "WARNING: VNX_T0_ROTATE_EFFORT: t0_context_budget.py --effort failed; launching with xhigh"
     effort=xhigh ;;
 esac
-launch="claude --model opus --effort $effort --settings '{\"autoCompactWindow\":$compact_window}'"
+launch="claude --model opus --effort $effort --settings '$claude_settings'"
 case "$RC_MODE" in
   on) launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;
   auto) [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && launch="$launch --remote-control $(printf '%q' "$OLD_NAME")" ;;

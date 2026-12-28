@@ -230,6 +230,12 @@ def test_the_cli_prints_the_compact_window(monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == "700000"
 
 
+def test_the_cli_prints_the_claude_settings_on_one_line(monkeypatch, capsys):
+    monkeypatch.setenv(budget.HARD_KEY, "650000")
+    assert budget.main(["--claude-settings"]) == 0
+    assert capsys.readouterr().out == '{"autoCompactWindow":750000,"idleCompaction":false}\n'
+
+
 def _trigger_boundary(trigger) -> dict:
     meta = {"preTokens": 165374, "postTokens": 9000}
     if trigger is not _ABSENT:

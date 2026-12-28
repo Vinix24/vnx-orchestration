@@ -561,7 +561,7 @@ def _launch_line(rig) -> str:
     return next(t for t in _typed(rig) if "--session-id" in t)
 
 
-SETTINGS_FLAG_RE = re.compile(r""" --settings '\{"autoCompactWindow":\d+\}'""")
+SETTINGS_FLAG_RE = re.compile(r""" --settings '\{"autoCompactWindow":\d+,"idleCompaction":false\}'""")
 
 
 def _launch(rig) -> str:
@@ -2259,13 +2259,13 @@ def _settings_arg(rig) -> str:
 def test_the_launch_line_carries_the_auto_compact_window_above_the_hard_band(rig):
     _handoff(rig, HANDOFF_BASE)
     assert _spawn(rig).returncode == 0
-    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000}
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000, "idleCompaction": False}
 
 
 def test_the_window_follows_a_changed_hard_band(rig):
     _handoff(rig, HANDOFF_BASE)
     assert _spawn(rig, env_extra={"VNX_T0_ROTATE_HARD_TOKENS": "650000"}).returncode == 0
-    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 750000}
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 750000, "idleCompaction": False}
 
 
 def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
@@ -2276,8 +2276,9 @@ def test_a_failing_budget_call_launches_with_700000_and_logs_it(rig):
                       f'exec {sys.executable} "$@"\n')
     broken.chmod(0o755)
     proc = _spawn(rig, env_extra={"VNX_PYTHON": str(broken)})
-    assert "compact-window: t0_context_budget.py --compact-window failed" in proc.stderr
-    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000}
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr.count("compact-window: t0_context_budget.py --compact-window failed") == 1
+    assert json.loads(_settings_arg(rig)) == {"autoCompactWindow": 700000, "idleCompaction": False}
 
 
 # ── takeover.json: who handed the message role to whom (MSG-2e) ──────────────
