@@ -658,6 +658,79 @@ def _receipts_rotating_report(capsys: pytest.CaptureFixture[str]) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# OI-3602: a ledger is cut at the newline only
+# ---------------------------------------------------------------------------
+
+def _raw_record(seq: int, timestamp: float, data: str = "") -> str:
+    return json.dumps({"seq": seq, "timestamp": timestamp, "data": data}, ensure_ascii=False) + "\n"
+
+
+def _seqs(content: bytes) -> list[int]:
+    """The ``seq`` of every line; a line that is half a record fails to parse."""
+    return [json.loads(line)["seq"] for line in content.decode("utf-8").split("\n") if line]
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"], ids=["u0085", "u2028", "u2029"])
+class TestLedgerCutAtNewlineOnly:
+    def _receipts(self, tmp_path: Path, monkeypatch, separator: str) -> Path:
+        """Five records over a cap of three; the first one that stays live holds ``separator``."""
+        monkeypatch.setattr(cs, "RECEIPTS_MAX_RECORDS", 3)
+        live = _setup_state(tmp_path) / "t0_receipts.ndjson"
+        live.write_bytes("".join(
+            _raw_record(seq, seq, f"a{separator}b" if seq == 2 else "") for seq in range(5)).encode("utf-8"))
+        return live
+
+    def test_receipts_rotation_keeps_the_border_record_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separator: str
+    ) -> None:
+        live = self._receipts(tmp_path, monkeypatch, separator)
+        before = live.read_bytes()
+
+        assert cs.compact_receipts(live.parent) == 0
+
+        archived = gzip.decompress(next((live.parent / "archive").glob("*.gz")).read_bytes())
+        assert (_seqs(archived), _seqs(live.read_bytes())) == ([0, 1], [2, 3, 4])
+        assert archived + live.read_bytes() == before
+
+    def test_dry_run_counts_the_records(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], separator: str
+    ) -> None:
+        live = self._receipts(tmp_path, monkeypatch, separator)
+
+        assert cs.compact_receipts(live.parent, dry_run=True) == 0
+        dry = _receipts_rotating_report(capsys)
+        assert cs.compact_receipts(live.parent) == 0
+        real = _receipts_rotating_report(capsys)
+
+        assert (dry["archive_lines"], dry["keep_lines"]) == (2, 3)
+        assert (real["archive_lines"], real["keep_lines"]) == (2, 3)
+
+    def test_intelligence_archive_moves_the_border_record_whole(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separator: str
+    ) -> None:
+        monkeypatch.setattr(cs, "INTELLIGENCE_ARCHIVE_MIN_MB", 0)
+        live = _setup_state(tmp_path) / "t0_intelligence_archive.ndjson"
+        old, new = time.time() - 8 * 86400, time.time()
+        before = (_raw_record(0, old) + _raw_record(1, old, f"a{separator}b")
+                  + _raw_record(2, new)).encode("utf-8")
+        live.write_bytes(before)
+
+        assert cs.compact_intelligence_archive(live.parent) == 0
+
+        archived = gzip.decompress(next((live.parent / "archive").glob("*.gz")).read_bytes())
+        assert (_seqs(archived), _seqs(live.read_bytes())) == ([0, 1], [2])
+        assert archived + live.read_bytes() == before
+
+
+@pytest.mark.parametrize("text", ["", "\n", "a", "a\n", "a\n\nb", "a\r\nb\rc\u2028d\n"])
+def test_ledger_lines_join_back_to_the_text(text: str) -> None:
+    lines = cs._ledger_lines(text)
+    assert "".join(lines) == text
+    assert len(lines) == text.count("\n") + (text != "" and not text.endswith("\n"))
+
+
+# ---------------------------------------------------------------------------
 # HC-1 (OI-2977): the size limit is measured before a chained ledger is refused
 # ---------------------------------------------------------------------------
 
