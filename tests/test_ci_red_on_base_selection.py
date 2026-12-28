@@ -60,7 +60,7 @@ tests/test_nodeid.py::TestNodeid::test_one  # OI-2: only this node is red
 EXPECTED = {
     "selected": ["tests/test_added.py", "tests/test_changed.py",
                  "tests/test_excluded.py", "tests/test_nodeid.py"],
-    "excluded_touched": ["tests/test_excluded.py", "tests/test_nodeid.py"],
+    "excluded_touched": ["tests/test_excluded.py"],  # a named row leaves out no file
     "deleted": ["tests/test_removed.py"],
     "conftest_changed": ["tests/conftest.py"],
 }
@@ -102,7 +102,7 @@ def test_cli_prints_the_exact_selection(tree):
 
 def test_excluded_but_touched_file_is_selected_and_marked(tree):
     payload = _cli(tree)
-    for path in ("tests/test_excluded.py", "tests/test_nodeid.py"):
+    for path in ("tests/test_excluded.py",):
         assert path in payload["selected"], f"{path} must still be selected to run"
         assert path in payload["excluded_touched"]
 
@@ -159,7 +159,7 @@ TRICKY_EXCLUSIONS = (
 def test_exclusion_entries_follow_the_consumer_format():
     assert selector.read_exclusion_entries(TRICKY_EXCLUSIONS) == [
         "tests/test_a.py", "tests/test_b.py", "tests/test_c.py",
-        "tests/test_d.py", "tests/test_e.py", "tests/test_f.py"]
+        "tests/test_e.py", "tests/test_f.py"]
 
 
 UNREADABLE = [

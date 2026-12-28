@@ -123,9 +123,9 @@ def test_lists_taken_off_quarantine_included_and_still_excluded_left_out(tmp_pat
     profile = (CI / "profile_a_pytest_args.sh").read_text()
     root, base, head = tree(
         tmp_path,
-        {stability.PROFILE: profile.replace("not TestFlagGateClaude and ", ""), stability.SERIAL: "",
+        {stability.PROFILE: profile, stability.SERIAL: "",
          "tests/test_still.py": PASSES},
-        before={"tests/test_flag.py": "class TestFlagGateClaude:\n    pass\n",
+        before={stability.PROFILE: profile + 'QUARANTINE_K="not TestFlagGateClaude"\n', "tests/test_flag.py": "class TestFlagGateClaude:\n    pass\n",
                 "tests/test_serial.py": PASSES, stability.SERIAL: "tests/test_serial.py::test_ok\n"},
         excluded=["tests/test_still.py"])
     selection = stability.select(root, base, head, tmp_path / "paths.txt")

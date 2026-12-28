@@ -59,10 +59,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/vnx_resolve_root.sh"
 # remnant of that cause. Its root cause is not yet attributed and a bisect over
 # the collection order was deliberately NOT attempted (three earlier dispatches
 # sank into that hole). The other seven tests in the file keep running — that
-# is why this is a -k name filter, not an entry in test_exclusions.txt (which
-# excludes whole files). TestFlagGateClaude: see the header of
-# test_exclusions.txt.
-QUARANTINE_K="not TestFlagGateClaude and not test_ensure_receipt_does_not_touch_real_store"
+# is why its row in test_exclusions.txt carries a name: build_ignore turns it
+# into the -k expression and leaves the file in. TestFlagGateClaude likewise.
+# No name is typed here.
+#
 PER_TEST_TIMEOUT=180
 # The runner has 4 vCPUs (plan ci-profile-a-xdist, settings from SEOcrawler B2).
 XDIST_WORKERS=4
@@ -76,25 +76,25 @@ refuse() {
   exit 2
 }
 
-# The explicit exclusion list lives in scripts/ci/test_exclusions.txt — each
-# entry is red on main (OI-906) and cites the open item tracking its repair;
-# nothing is excluded silently. The parsing below is the inline block this
-# script replaced in vnx-ci.yml, unchanged in effect (golden test:
-# tests/test_ci_profile_a_pytest_args.py). EXCLUDED keeps the relative paths,
-# newline-delimited, for the serial-list checks.
+# Reads scripts/ci/test_exclusions.txt (format in its header). A row that is a
+# file becomes --ignore; a row with a name only adds `not <name>` to the -k
+# expression. EXCLUDED keeps the whole files for the serial-list checks.
+#
 build_ignore() {
   IGNORE=()
   EXCLUDED=$'\n'
+  QUARANTINE_K=""
   local line rel
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      ''|\#*) continue ;;
+    rel="$(printf '%s' "$line" | sed -E -e 's/[[:space:]]*#.*//' -e 's/^[[:space:]]+//' -e 's/[[:space:]].*//')"
+    case "$rel" in
+      '') ;;
+      *::*) QUARANTINE_K="${QUARANTINE_K:+$QUARANTINE_K and }not ${rel##*::}" ;;
+      *)
+        IGNORE+=(--ignore="$ROOT/$rel")
+        EXCLUDED="$EXCLUDED$rel"$'\n'
+        ;;
     esac
-    rel="$(printf '%s' "$line" | sed -E 's/[[:space:]]*#.*//' | tr -d '[:space:]')"
-    if [ -n "$rel" ]; then
-      IGNORE+=(--ignore="$ROOT/$rel")
-      EXCLUDED="$EXCLUDED$rel"$'\n'
-    fi
   done < "$ROOT/scripts/ci/test_exclusions.txt"
 }
 

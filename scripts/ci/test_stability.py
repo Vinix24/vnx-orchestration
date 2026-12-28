@@ -25,6 +25,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import classify_ci_profile as classify  # noqa: E402
+import exclusion_list  # noqa: E402
 
 PROFILE = "scripts/ci/profile_a_pytest_args.sh"
 EXCLUSIONS = "scripts/ci/test_exclusions.txt"
@@ -55,10 +56,10 @@ def at_base(root: Path, base: str, path: str) -> str:
 
 
 def profile_settings(text: str) -> dict:
-    """Timeout, workers, dist flags, plugin flags and quarantine, read from the Profile A script."""
+    """Timeout, workers, dist flags and plugin flags, read from the Profile A script."""
     patterns = {
         "timeout": r"^PER_TEST_TIMEOUT=(\d+)$", "workers": r"^XDIST_WORKERS=(\d+)$",
-        "quarantine": r'^QUARANTINE_K="([^"$]*)"$', "base": r"^\s*BASE_ARGS=\((.*)\)$",
+        "base": r"^\s*BASE_ARGS=\((.*)\)$",
         "dist": r'-n "\$XDIST_WORKERS" (--dist \w+(?: --[\w=-]+)*)\)',
     }
     found = {}
@@ -71,11 +72,10 @@ def profile_settings(text: str) -> dict:
     return found
 
 
-def quarantined(settings_text: str) -> set[str]:
-    expression = profile_settings(settings_text)["quarantine"]
-    if not re.fullmatch(r"not \w+(?: and not \w+)*", expression):
-        raise Unusable(f"QUARANTINE_K is not a list of 'not <name>': {expression!r}")
-    return set(re.findall(r"not (\w+)", expression))
+def quarantined(exclusions_text: str, profile_text: str) -> set[str]:
+    """The names left out: the list's rows, plus the literal a base from before those rows typed in the script."""
+    typed = re.search(r'^QUARANTINE_K="(not [^"$]*)"$', profile_text, re.MULTILINE)
+    return set(exclusion_list.quarantine_names(exclusions_text)) | set(re.findall(r"not (\w+)", typed.group(1) if typed else ""))
 
 
 def serial_entries(text: str) -> set[str]:
@@ -100,8 +100,9 @@ def changed_lines(root: Path, base: str, head: str) -> dict[str, float]:
 def select(root: Path, base: str, head: str, paths_file: Path) -> dict:
     """The files to run, the serial ones among them, and the files left out with a reason."""
     profile_text = (root / PROFILE).read_text(encoding="utf-8")
-    settings = profile_settings(profile_text)
-    excluded = set(classify.read_exclusion_entries((root / EXCLUSIONS).read_text(encoding="utf-8")))
+    listed = (root / EXCLUSIONS).read_text(encoding="utf-8")
+    settings = {**profile_settings(profile_text), "quarantine": exclusion_list.quarantine_expression(listed)}
+    excluded = set(classify.read_exclusion_entries(listed))
     serial = serial_entries((root / SERIAL).read_text(encoding="utf-8"))
     paths = paths_file.read_text(encoding="utf-8").splitlines()
     changed = {p for p in classify.select_test_paths(paths, excluded, root=root)["selected"]
@@ -111,7 +112,8 @@ def select(root: Path, base: str, head: str, paths_file: Path) -> dict:
     left_out = {}
     old = at_base(root, base, PROFILE)
     if old:
-        for name in sorted(quarantined(old) - quarantined(profile_text)):
+        before = quarantined(at_base(root, base, EXCLUSIONS), old)
+        for name in sorted(before - quarantined(listed, profile_text)):
             found = files_defining(root, name)
             freed |= found
             if not found:

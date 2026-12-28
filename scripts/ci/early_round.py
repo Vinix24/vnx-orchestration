@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # sibling scripts, not a package
+import exclusion_list
 import impact_shadow as shadow
 import pre_push_check as ppc
 import profile_a_shard as pas
@@ -56,12 +57,19 @@ def source_searchers(repo: Path, tests: list[str]) -> set[str]:
 
 
 def _listed(path: Path, comment: str) -> set[str]:
-    """The test files of an exclusion or serial list; a repo without the list excludes nothing."""
+    """The test files of the serial list; a repo without the list excludes nothing."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return set()
     return {re.sub(comment, "", ln).strip().split("::", 1)[0] for ln in lines} - {""}
+
+
+def _excluded(path: Path) -> set[str]:
+    try:
+        return set(exclusion_list.excluded_files(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return set()
 
 
 def _durations(source: str | None, tests: list[str]) -> dict:
@@ -84,7 +92,7 @@ def choose(args: argparse.Namespace) -> tuple[list[str], str]:
     tests = sorted(p.relative_to(repo).as_posix() for p in (repo / "tests").rglob("test_*.py"))
     picked, searchers = ppc.select_tests(repo, touched), source_searchers(repo, tests)
     lists = repo / "scripts" / "ci"
-    skipped = _listed(lists / "test_exclusions.txt", r"#.*") | _listed(lists / "serial_tests.txt", r"(^|\s+)#.*$")
+    skipped = _excluded(lists / "test_exclusions.txt") | _listed(lists / "serial_tests.txt", r"(^|\s+)#.*$")
     durations = _durations(args.source, tests)
     median = statistics.median(durations.values()) if durations else 1.0
 
