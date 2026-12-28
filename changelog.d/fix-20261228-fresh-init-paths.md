@@ -1,0 +1,1 @@
+- A first `vnx init` of an installed package no longer warns about a data directory inside the package.
