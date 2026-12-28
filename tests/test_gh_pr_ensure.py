@@ -10,13 +10,15 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
 
 import gh_pr_ensure as ghe
 
 
 def _completed(returncode=0, stdout="", stderr=""):
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=f"HTTP/2.0 200 OK\n\n{stdout}", stderr=stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -24,13 +26,12 @@ def _completed(returncode=0, stdout="", stderr=""):
 # ---------------------------------------------------------------------------
 
 def test_find_open_pr_returns_number_when_open_pr_exists(tmp_path):
-    payload = '[{"number": 42, "state": "OPEN"}]'
+    payload = '[{"number": 42, "state": "open", "head": {"ref": "dispatch/x", "repo": {"full_name": "r"}}, "base": {"repo": {"full_name": "r"}}}]'
     with patch("gh_pr_ensure.subprocess.run", return_value=_completed(stdout=payload)) as mock_run:
         result = ghe.find_open_pr("dispatch/x", tmp_path)
     assert result == 42
     args = mock_run.call_args.args[0]
-    assert args[:3] == ["gh", "pr", "list"]
-    assert "--head" in args and "dispatch/x" in args
+    assert args[:3] == ["gh", "api", "-i"] and args[3].endswith("%3Adispatch%2Fx")
 
 
 def test_find_open_pr_returns_none_when_no_pr(tmp_path):
@@ -38,15 +39,15 @@ def test_find_open_pr_returns_none_when_no_pr(tmp_path):
         assert ghe.find_open_pr("dispatch/x", tmp_path) is None
 
 
-def test_find_open_pr_ignores_closed_prs(tmp_path):
+def test_find_open_pr_refuses_closed_prs(tmp_path):
     payload = '[{"number": 7, "state": "CLOSED"}, {"number": 8, "state": "MERGED"}]'
     with patch("gh_pr_ensure.subprocess.run", return_value=_completed(stdout=payload)):
-        assert ghe.find_open_pr("dispatch/x", tmp_path) is None
+        pytest.raises(ghe.GhRefused, ghe.find_open_pr, "dispatch/x", tmp_path)
 
 
-def test_find_open_pr_none_on_gh_failure(tmp_path):
+def test_find_open_pr_raises_on_gh_failure(tmp_path):
     with patch("gh_pr_ensure.subprocess.run", return_value=_completed(returncode=1, stderr="boom")):
-        assert ghe.find_open_pr("dispatch/x", tmp_path) is None
+        pytest.raises(ghe.GhRefused, ghe.find_open_pr, "dispatch/x", tmp_path)
 
 
 def test_find_open_pr_none_on_empty_branch(tmp_path):
@@ -55,9 +56,9 @@ def test_find_open_pr_none_on_empty_branch(tmp_path):
     mock_run.assert_not_called()
 
 
-def test_find_open_pr_none_on_exception(tmp_path):
+def test_find_open_pr_raises_on_exception(tmp_path):
     with patch("gh_pr_ensure.subprocess.run", side_effect=OSError("gh not found")):
-        assert ghe.find_open_pr("dispatch/x", tmp_path) is None
+        pytest.raises(ghe.GhRefused, ghe.find_open_pr, "dispatch/x", tmp_path)
 
 
 # ---------------------------------------------------------------------------

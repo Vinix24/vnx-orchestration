@@ -40,6 +40,7 @@ from typing import Optional
 
 import publication_record
 import secret_patterns
+from gh_failure import RATE_LIMITED
 from gh_pr_ensure import ensure_pr
 
 LANE_PATHS = ((".vnx/pr", "pr_metadata_in_commit"), (".vnx/report", "report_in_commit"),
@@ -663,7 +664,9 @@ def _publish(
         return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
-        return record.end(PublishOutcome(False, "lane_pr_failed", sha=sha, detail=str(pr["reason"]), pre_push=pre))
+        why = str(pr["reason"])  # the push stands; a limit says nothing about whether a PR exists
+        return record.end(PublishOutcome(False, RATE_LIMITED if why.startswith(RATE_LIMITED) else "lane_pr_failed", sha=sha,
+                                         detail=f"commit {sha} is pushed to {ref}; {why}", pre_push=pre))
     return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=_joined(fallback, *notes),
                                      pre_push=pre))
 

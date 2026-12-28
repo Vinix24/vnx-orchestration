@@ -136,6 +136,13 @@ def test_work_ref_without_open_pr_creates_exactly_one_pr_for_work_ref(tmp_path):
     assert LOCAL_NAME not in _remote_branches(local)
 
 
+@pytest.mark.parametrize("reason,code", [("rate_limited: x", "rate_limited: x; the push stands at commit "), ("failed: x", "lane_pr_failed "), ("gh pr", "dispatch_branch_no_pr ")])
+def test_only_a_missing_pr_is_booked_as_one(tmp_path, reason, code):
+    local, handle = _worktree_on_local_name(tmp_path, "oi2658", push_to=REAL_PR_BRANCH)
+    with patch("gh_pr_ensure.ensure_pr", return_value={"pr_number": None, "reason": reason}):
+        assert _run_enforce(tmp_path, local, handle, "oi2658", work_ref=None).error.startswith(code)
+
+
 @pytest.fixture(autouse=True)
 def _lane_publication_out_of_scope():
     """These tests stub the worktree; lane publication has its own real-git tests."""
