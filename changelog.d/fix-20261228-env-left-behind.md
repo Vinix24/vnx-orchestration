@@ -1,0 +1,1 @@
+- test(guard): a test file that leaves an environment variable behind is named in the section `environment left behind` and the environment is put back (report only; `FAILS` is off).

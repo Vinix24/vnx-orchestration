@@ -156,6 +156,8 @@ def _isolate_resource_tracker_os() -> None:
 
 
 _isolate_resource_tracker_os()
+import env_left_behind  # noqa: E402
+
 # A new entry in the root of the checkout fails the test that made it (FQ-3). Imported
 # here, before every fixture below, so its first listing comes before what they write.
 from checkout_guard import (  # noqa: E402,F401
@@ -384,6 +386,7 @@ def _repo_python_census_fixture() -> RepoPythonCensus:
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register custom markers used by integration / canary suites."""
+    env_left_behind.register(config)  # names the test file that leaves an env var behind
     config.addinivalue_line(
         "markers",
         "integration: end-to-end integration tests (slower; opt-in via -m integration)",
