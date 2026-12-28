@@ -83,13 +83,21 @@ read. It is told this with `VNX_MSG_DOORBELL` off as well. When the list cannot 
 `vnx msg status`.
 
 A `SendMessage` to a session that holds a role gets a hint: `PreToolUse` with the matcher `SendMessage` (`send`) says which
-role that session holds and how to write to it with `vnx msg send`. It never refuses. Claude Code shows the text next to
-the result of the tool, so the message has already gone out. The hint comes only when messages are on, the caller is no
+role that session holds and how to write to it with `vnx msg send`. By default it does not refuse. Claude Code shows the
+text next to the result of the tool, so the message has already gone out. The hint comes only when messages are on, the caller is no
 dispatch and no subagent, both sessions hold a role and `check_send` allows the route. The receiver is found by its socket
 (`uds:<directory>/<pid>.sock`, a living process with the start time of the listener) or by its session name, with or
 without ` [ref]`, from `sessions/<pid>.json` of each account. That file format of Claude Code is not documented: a
 missing folder, an unreadable file, a record without `name` or `sessionId`, or a name on two sessions means no hint. A
 failure is one line on stderr with exit 1.
+
+The operator can have such a message refused (ADR-115, amendment of 27 December 2026). On:
+`vnx config set VNX_MSG_REFUSE_SENDMESSAGE 1 --global --reason "<why>" --approval-id <id>`; off:
+`vnx config set VNX_MSG_REFUSE_SENDMESSAGE 0 --global --reason "<why>" --approval-id <id>`. The reason names the role and the command and says
+that the message was not sent. The message still goes through, with the hint, unless the receiver is `listening`,
+messages are on, the ledger was read, the runner is fresh, the ledger folder can be written, the route is below
+`VNX_MSG_RATE_PER_HOUR` and the call holds a `message` with text. Whatever cannot be read lets it through; when that
+stops the check of a call that gets the hint, the hint also names the reason.
 
 The class of the sender's folder counts in this hint and in the start text: a role in a client folder without a row in
 `own_message_senders` can write to nobody, and an unreadable boundary file is named with its reason code.
