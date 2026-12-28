@@ -444,6 +444,8 @@ _NEVER_STARTED_REASONS = frozenset({
     # a launch prerequisite failed, so no process (and no model call) ever started
     "worktree_checkout_failed", "gate_dispatch_identity_invalid", "harness_lane_branch_unavailable",
     "harness_lane_no_model_response",
+    # GitHub's rate limit refused the diff: no reviewer was started
+    gate_recorder.GITHUB_RATE_LIMITED_REASON,
     # not a run at all: ``cleanup_orphan_gates`` ends a stale request it found
     # in a scan (GE-8), so nothing was spawned and nothing was spent
     "abandoned_orphan_request",

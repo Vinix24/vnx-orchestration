@@ -1,0 +1,1 @@
+- A review whose diff GitHub's rate limit refuses is booked `unavailable` / `github_rate_limited` with the reset time instead of raising; no other reviewer takes the seat (OI-3733).

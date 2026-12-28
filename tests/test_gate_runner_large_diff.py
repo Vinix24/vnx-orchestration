@@ -12,7 +12,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import gate_depth  # noqa: E402
+import gate_run_guard  # noqa: E402
 import gate_runner  # noqa: E402
+from gate_request_handler import GateRequestHandlerMixin  # noqa: E402
 from gate_runner import GateRunner  # noqa: E402
 
 _REAL_RUN = subprocess.run
@@ -143,6 +145,60 @@ def test_unusable_pr_view_raises_before_any_git(repo, monkeypatch, view):
     with pytest.raises(RuntimeError, match="gh pr view"):
         GateRunner._fetch_gh_pr_diff(7)
     assert not [c for c in calls if c[0] == "git"]
+
+
+_LIMITED = "HTTP 403: API rate limit exceeded for user ID 1."
+
+
+def _limit_gh(monkeypatch, head, *, step, said=_LIMITED):
+    """``gh`` is refused by the limit at ``step``; its counter is spent and resets in 2100."""
+    _patch_run(monkeypatch, head, stderr=said if step == "diff" else _TOO_LARGE)
+    inner = gate_runner.subprocess.run
+    counter = '{"resources":{"core":{"remaining":0,"reset":4102444800}}}'
+
+    def fake(cmd, **kwargs):
+        if cmd[:3] == ["gh", "api", "rate_limit"]:
+            return subprocess.CompletedProcess(cmd, 0, counter, "")
+        if step == "view" and cmd[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(cmd, 1, "", said)
+        return inner(cmd, **kwargs)
+
+    monkeypatch.setattr(gate_runner.subprocess, "run", fake)
+
+
+@pytest.mark.parametrize("gate", ["codex_gate", "gemini_review", "deepseek_gate"])
+@pytest.mark.parametrize("step", ["diff", "view"])
+def test_rate_limit_is_booked_and_the_request_runs_again(repo, tmp_path, monkeypatch, gate, step):
+    _, head = repo
+    _limit_gh(monkeypatch, head, step=step)
+    monkeypatch.setattr(gate_runner.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(GateRunner, "_refuse_if_switched_off", lambda self, gate, **kw: None)
+    launched = []
+    for path in ("_run_subprocess_path", "_run_harness_lane_path"):
+        monkeypatch.setattr(GateRunner, path, lambda self, **kw: launched.append(kw["gate"]) or {})
+    runner = GateRunner(state_dir=tmp_path / "state", reports_dir=tmp_path / "reports")
+    payload = {"gate": gate, "status": "requested", "pr_number": 7, "branch": "feature", "commit_sha": head}
+
+    record = runner.run(gate=gate, request_payload=payload, pr_number=7)
+
+    assert (record["status"], record["reason"]) == ("unavailable", "github_rate_limited")
+    assert "reset at 2100-01-01T00:00:00Z" in record["reason_detail"]
+    assert "user ID" not in str(record)
+    assert not record["blocking_findings"] and not record["report_path"] and not launched
+    assert GateRequestHandlerMixin._classify_review_seat_failure(None, record) == "no_response"
+    assert not gate_run_guard.reviewer_ran(record)
+
+    _patch_run(monkeypatch, head)
+    runner.run(gate=gate, request_payload=payload, pr_number=7)
+    assert launched == [gate]
+
+
+def test_ordinary_pr_view_failure_raises_with_its_text(repo, monkeypatch):
+    _, head = repo
+    _limit_gh(monkeypatch, head, step="view", said="HTTP 401: Bad credentials")
+    with pytest.raises(RuntimeError) as raised:
+        GateRunner._fetch_gh_pr_diff(7)
+    assert str(raised.value) == "local PR diff: gh pr view failed (exit 1): HTTP 401: Bad credentials"
 
 
 def test_record_without_diff_source_reads_as_gh_pr_diff():
