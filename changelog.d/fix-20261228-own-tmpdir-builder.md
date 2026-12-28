@@ -1,0 +1,1 @@
+- The shell commands of a claude builder and a claude gate seat get the TMPDIR of their own dispatch instead of the folder all Claude sessions share, and an inherited `CLAUDE_ENV_FILE` no longer reaches a worker (OI-3506).

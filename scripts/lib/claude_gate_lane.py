@@ -148,7 +148,8 @@ def seat_env_overlay(dispatch_id: str, data_dir: Path) -> Dict[str, str]:
     import worktree_location  # SV-4: the seat's TMPDIR, made before the spawn; {} when the key is unset
     overlay.update(worktree_location.dispatch_tmp_env(dispatch_id, overlay.get(provider_switch.PROJECT_ENV)))
     from envelope_adapters_claude import _claude_tmp_env  # SV-4e: the seat's sandbox (no explicit write list) already allows that dir
-    overlay.update(_claude_tmp_env(overlay, seat=False))
+    overlay.update(_claude_tmp_env(overlay, seat=False, dispatch_id=dispatch_id,
+                                   state_dir=Path(data_dir) / "state"))
     return overlay
 
 

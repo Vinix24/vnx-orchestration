@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -209,13 +210,17 @@ def resolve_worktree_location(project_id: str, repo_root: Path) -> WorktreeLocat
     return WorktreeLocation(create_root=create, discovery_roots=tuple(roots), unusable_claims=tuple(unusable))
 
 
+def _check_dispatch_id(dispatch_id: str) -> None:
+    if not dispatch_id or "/" in dispatch_id or dispatch_id in (".", "..") or ".." in dispatch_id:
+        raise WorktreeLocationError(REASON_UNREADABLE, f"invalid dispatch id {dispatch_id!r}")
+
+
 def dispatch_tmp_dir(project_id: str, dispatch_id: str) -> Optional[Path]:
     """Per-dispatch TMPDIR path, or None when VNX_DISPATCH_TMP_ROOT is unset (inherit TMPDIR)."""
     raw = _read_key(DISPATCH_TMP_ROOT_KEY)
     if not raw:
         return None
-    if not dispatch_id or "/" in dispatch_id or dispatch_id in (".", "..") or ".." in dispatch_id:
-        raise WorktreeLocationError(REASON_UNREADABLE, f"invalid dispatch id {dispatch_id!r}")
+    _check_dispatch_id(dispatch_id)
     return _prepare(DISPATCH_TMP_ROOT_KEY, raw, project_id) / dispatch_id
 
 
@@ -306,6 +311,40 @@ def dispatch_tmp_env(dispatch_id: str, project_id: Optional[str] = None) -> "dic
     return {"TMPDIR": str(tmp.resolve()), TMPDIR_ENV: str(tmp.resolve())}
 
 
+def _command_env_path(dispatch_id: str, state_dir: Path) -> Path:
+    _check_dispatch_id(dispatch_id)  # the state dir lies outside every builder's allowWrite (ADR-100 M1)
+    return Path(state_dir).resolve() / "claude_env" / f"{dispatch_id}.sh"
+
+
+def write_command_env(dispatch_id: str, state_dir: Path, tmp: str) -> Optional[Path]:
+    """Write the file that gives the sandboxed commands of a claude spawn ``TMPDIR=<tmp>`` (OI-3506).
+
+    None, with one WARNING, when it cannot be written: the spawn then starts as without the file.
+    """
+    import logging
+    from atomic_io import atomic_write_text
+    try:
+        path = _command_env_path(dispatch_id, state_dir)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_write_text(path, f"export TMPDIR={shlex.quote(tmp)}\n")
+        os.chmod(path, 0o600)  # atomic_write_text keeps the mode of a file that was there
+    except Exception as exc:  # vnx-silent-except: this file refuses no spawn; the WARNING names what is lost
+        logging.getLogger(__name__).warning(
+            "command env file of %s not written, its shell commands share /tmp/claude-<uid>: %s", dispatch_id, exc)
+        return None
+    return path
+
+
+def _remove_command_env(dispatch_id: str, state_dir: Optional[Path]) -> None:
+    """Remove the file of :func:`write_command_env`; a failure is one WARNING, a leftover does no harm."""
+    import logging
+    try:
+        if state_dir is not None:
+            _command_env_path(dispatch_id, state_dir).unlink(missing_ok=True)
+    except Exception as exc:  # vnx-silent-except: the close must not fail a governed dispatch; reason logged
+        logging.getLogger(__name__).warning("command env file of %s kept: %s", dispatch_id, exc)
+
+
 def dispatch_tmp_root(project_id: str) -> Optional[Path]:
     """The project's dir under VNX_DISPATCH_TMP_ROOT, without creating it; None when the key is unset."""
     raw = _read_key(DISPATCH_TMP_ROOT_KEY)
@@ -363,11 +402,13 @@ def close_dispatch_tmp(dispatch_id: str, state_dir: Optional[Path], *, repo_root
     """Remove the dispatch TMPDIR at the close, after report, receipt and teardown (SV-4b).
 
     The project is stamped from ``state_dir`` as the spawn did. The dir stays, with a WARNING
-    naming why, when :func:`tmp_removal_refusal` refuses or anything fails.
+    naming why, when :func:`tmp_removal_refusal` refuses or anything fails. The command env file goes
+    first and whatever happens to the dir; it never changes the returned outcome.
     """
     import logging
     import shutil
 
+    _remove_command_env(dispatch_id, state_dir)
     tmp: Optional[Path] = None
     try:
         if not _read_key(DISPATCH_TMP_ROOT_KEY):
