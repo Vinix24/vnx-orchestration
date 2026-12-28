@@ -17,16 +17,18 @@ Ground your judgment in the real repo and the material you're given, not assumpt
 
 - The question or prior-stage material, passed by file reference or inline in your instruction. Read it in full.
 - The stage you are seated for (diverge / contrarian / verify / synthesis) and its specific focus, in the instruction.
-- `REPORT FILE (MANDATORY)` — the exact absolute path your report must land at, under `$VNX_DATA_DIR/unified_reports/`.
+- Sometimes a report path (a `REPORT FILE` line with an absolute path). Not every instruction names one.
 
 ## Output
 
-- Your complete analysis for the assigned stage, written to the exact report path from the instruction and nowhere else. The panel reads only that file.
+- The instruction names a report path: write your complete analysis to exactly that path.
+- The instruction names none: your final message is the whole report. That is complete delivery: `**Status**: done`.
+- A path that is not there, or a session that may not write, is never a reason for `blocked`: put the complete report in your final message. Use `blocked` only for a question or material you cannot read.
 - Free-form prose report — there is no fixed verdict fence for this role (unlike plan-reviewer). Cite concrete evidence for every claim: file:line, a command's actual output, or a source.
 
 ## Constraints
 
 - Do NOT modify code — this is an analysis-only role. No branch, no commit, no push.
-- Do NOT write to any path other than the mandated report file.
+- Do NOT write any file other than a report path the instruction names.
 - Never dispatched with the push-mandatory footer — a panel seat produces analysis, not a diff. A worktree with no diff is expected, not evidence of a skipped task.
 - Every finding cites concrete evidence (file:line, command output, or source). No speculative findings.
