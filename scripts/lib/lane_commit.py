@@ -58,17 +58,16 @@ def read_inputs(*, project_root: Path, wt_path: Path, instruction: str, dispatch
     return CommitInputs(found[0], str(Path(found[1]) / "objects"), *who, subject or f"dispatch({dispatch_id})")
 
 
-def write_rule(role: Optional[str], dispatch_paths: "list[str]") -> "Callable[[str], bool]":
-    """What the write hook lets *role* write in this dispatch (raw ``path:access`` entries), for a repository path.
-
-    Read before the worker starts. The hook blocks every write under a policy it cannot prove; here that refuses.
-    """
-    try:
-        profile = worker_permissions.resolve_worker_profile(role)
-    except worker_permissions.UnknownRoleError:
-        profile = worker_permissions.default_code_worker_profile()
-    except worker_permissions.PermissionPolicyRefused as exc:
-        raise LaneCommitRefused("permission_policy_refused", exc.reason) from exc
+def write_rule(role: Optional[str], dispatch_paths: "list[str]", *, state_dir: Optional[Path] = None) -> "Callable[[str], bool]":
+    """Read before the worker: the ``path:access`` *dispatch_paths* bind, the role only while the write hook is on."""
+    profile = worker_permissions.PermissionProfile(role or "")  # an empty write scope: no limit by role
+    if worker_permissions.worker_permission_enforcement_enabled(state_dir=state_dir):
+        try:
+            profile = worker_permissions.resolve_worker_profile(role)
+        except worker_permissions.UnknownRoleError:
+            profile = worker_permissions.default_code_worker_profile()
+        except worker_permissions.PermissionPolicyRefused as exc:
+            raise LaneCommitRefused("permission_policy_refused", exc.reason) from exc
     scope = worker_permissions.resolve_dispatch_write_scope(dispatch_paths)
     return lambda name: worker_permissions.match_file_write_scope(name, profile, scope)
 
@@ -163,10 +162,7 @@ def _select(git: _Git, wt_path: Path, allowed: "Callable[[str], bool]") -> "tupl
 
 def commit_builder_work(*, inputs: CommitInputs, project_root: Path, wt_path: Path, base_sha: Optional[str],
                         allowed: "Callable[[str], bool]", dispatch_id: str, provider: str, model: str) -> str:
-    """Commit the builder's work on *base_sha*; the text names the new files that stayed out, ``""`` for none.
-
-    *allowed* says whether a path may be written (``write_rule``).
-    """
+    """Commit the builder's work on *base_sha*; the text names the new files that stayed out, ``""`` for none."""
     if not base_sha:
         raise LaneCommitRefused("base_unknown", "the worktree claim names no base")
     who = {f"GIT_{role}_{part}": value for role in ("AUTHOR", "COMMITTER")

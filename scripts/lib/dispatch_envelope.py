@@ -261,16 +261,15 @@ def _capture_remote_url(repo_root):
         return None
 
 
-def _capture_commit_inputs(plan, project_root, wt_path):
+def _capture_commit_inputs(plan, project_root, wt_path, state_dir):
     """``(inputs, write rule)`` for the commit by the lane, read before the worker; None unless codex builds."""
     from dispatch_spec import Provider  # noqa: PLC0415
     if plan.provider != Provider.CODEX:
         return None
     from lane_commit import read_inputs, write_rule  # noqa: PLC0415
-    return read_inputs(
-        project_root=Path(project_root), wt_path=Path(wt_path), dispatch_id=plan.dispatch_id,
-        instruction=Path(plan.instruction_file).read_text(encoding="utf-8"),
-    ), write_rule(plan.role, list(_raw_paths(plan)))
+    text = Path(plan.instruction_file).read_text(encoding="utf-8")
+    inputs = read_inputs(project_root=Path(project_root), wt_path=Path(wt_path), dispatch_id=plan.dispatch_id, instruction=text)
+    return inputs, write_rule(plan.role, list(_raw_paths(plan)), state_dir=state_dir)
 
 
 def _commit_builder_work(plan, result, captured, wt_path, project_root):
@@ -279,18 +278,15 @@ def _commit_builder_work(plan, result, captured, wt_path, project_root):
         return result
     from dispatch_worktree_isolation import read_worktree_base_sha  # noqa: PLC0415
     from lane_commit import LaneCommitRefused, commit_builder_work  # noqa: PLC0415
-    inputs, allowed = captured
     try:
         note = commit_builder_work(
-            inputs=inputs, allowed=allowed, project_root=Path(project_root), wt_path=Path(wt_path),
+            inputs=captured[0], allowed=captured[1], project_root=Path(project_root), wt_path=Path(wt_path),
             base_sha=read_worktree_base_sha(plan.dispatch_id, project_root=project_root)[0],
             dispatch_id=plan.dispatch_id, provider=plan.provider.value, model=plan.model or "default")
     except LaneCommitRefused as exc:
         logger.warning("envelope: lane commit REFUSED dispatch=%s: %s", plan.dispatch_id, exc)
         return dataclasses.replace(result, returncode=1, status="failure", error=str(exc))
-    if not note:
-        return result
-    return dataclasses.replace(result, completion_text=f"{result.completion_text}\n[lane-commit] {note}")
+    return dataclasses.replace(result, completion_text=f"{result.completion_text}\n[lane-commit] {note}") if note else result
 
 
 def _enforce_push_pr(
@@ -1322,7 +1318,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
     start = end = datetime.now(timezone.utc)
     remote_url = _capture_remote_url(project_root)  # must run before the worker: it shares this config
     try:
-        commit_inputs = _capture_commit_inputs(plan, project_root, wt_path)
+        commit_inputs = _capture_commit_inputs(plan, project_root, wt_path, state_dir)
         result = _prior_result = run_worker()
         end = datetime.now(timezone.utc)
         _collect_lane_report(plan.dispatch_id, wt_path, enriched_spec.data_dir, start)

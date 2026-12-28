@@ -28,9 +28,9 @@ def git(cwd, *args):
 @pytest.fixture
 def wt(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1"), monkeypatch.setenv("VNX_GLOBAL_CONFIG_FILE", str(tmp_path / "config.json"))
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data")), monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
-    for name in ("VNX_PROJECT_ROOT", "PROJECT_ROOT", "VNX_HOME", "VNX_STATE_DIR", "VNX_REPORT_PATH", "VNX_DISPATCH_TMPDIR"):
+    for name in ("VNX_PROJECT_ROOT", "PROJECT_ROOT", "VNX_HOME", "VNX_STATE_DIR", "VNX_REPORT_PATH", "VNX_DISPATCH_TMPDIR", "VNX_ENFORCE_WORKER_PERMISSIONS", "VNX_OVERRIDE_ENFORCE_WORKER_PERMISSIONS"):
         monkeypatch.delenv(name, raising=False)
     repo, tree = tmp_path / "repo", tmp_path / "wt"
     git(tmp_path, "init", "-q", "-b", "main", str(repo))
@@ -146,8 +146,7 @@ def test_a_file_that_changes_during_the_commit_is_refused(wt, monkeypatch):
     assert git(wt, "rev-parse", "HEAD") == git(wt, "rev-parse", "main")
 
 
-@pytest.mark.parametrize("base_rule,hidden", [
-    ("old*\n", "':(top)new1', 'src/.gitignore', 'src/own'"), (None, "':(top)new1', 'old1', 'src/.gitignore', 'src/own'")])
+@pytest.mark.parametrize("base_rule,hidden", [("old*\n", "':(top)new1', 'src/.gitignore', 'src/own'"), (None, "':(top)new1', 'old1', 'src/.gitignore', 'src/own'")])
 def test_what_an_ignore_rule_of_the_run_hides_is_named(wt, base_rule, hidden):
     repo = wt.parent / "repo"
     if base_rule:
@@ -162,14 +161,10 @@ def test_what_an_ignore_rule_of_the_run_hides_is_named(wt, base_rule, hidden):
 
 @pytest.mark.parametrize("role,paths,name,allowed", [
     (None, [], "src/new", True), (None, [], "a/b/c/d/e/f/new", False), ("no-such-role", [], "src/new", True),
-    (None, ["src/**"], "src/deep/new", True), (None, ["src/**"], "stray", False),
-    (None, ["src"], "src/deep/new", True), (None, ["src"], "srcs/new", False),
-    (None, ["src/n.py"], "src/n.py", True), (None, ["src/n.py"], "src/n.py.bak", False),
-    (None, ["src:read"], "src/new", False), (None, ["src:read", "stray:create"], "stray", True),
-    ("frontend-developer", ["src", "dashboard"], "src/new", False),
-    ("frontend-developer", ["src", "dashboard"], "dashboard/new", True),
-    ("frontend-developer", [], "src/new", False),
-])
+    (None, ["src/**"], "src/deep/new", True), (None, ["src/**"], "stray", False), (None, ["src"], "src/deep/new", True),
+    (None, ["src"], "srcs/new", False), (None, ["src/n.py"], "src/n.py", True), (None, ["src/n.py"], "src/n.py.bak", False),
+    (None, ["src:read"], "src/new", False), (None, ["src:read", "stray:create"], "stray", True), ("frontend-developer", [], "src/new", False),
+    ("frontend-developer", ["src", "dashboard"], "src/new", False), ("frontend-developer", ["src", "dashboard"], "dashboard/new", True)])
 def test_the_hook_and_the_lane_allow_the_same(wt, monkeypatch, role, paths, name, allowed):
     monkeypatch.setenv("VNX_ENFORCE_WORKER_PERMISSIONS", "1"), monkeypatch.setenv("VNX_WORKER_ROLE", role or "")
     monkeypatch.setenv("VNX_DISPATCH_PATHS", json.dumps(paths))
@@ -184,46 +179,57 @@ def test_the_hook_and_the_lane_allow_the_same(wt, monkeypatch, role, paths, name
             commit(wt, paths, role=role)
 
 
-def test_a_policy_that_cannot_be_read_is_refused(wt, monkeypatch):
-    policy = wt.parent / "broken/.vnx/worker_permissions.yaml"
-    policy.parent.mkdir(parents=True), policy.write_text("profiles: [")
+def test_a_policy_that_cannot_be_read_refuses_only_with_the_hook_on(wt, monkeypatch):
+    (policy := wt.parent / "broken/.vnx/worker_permissions.yaml").parent.mkdir(parents=True), policy.write_text("profiles: [")
     monkeypatch.setenv("VNX_PROJECT_ROOT", str(wt.parent / "broken"))
+    assert lc.write_rule("backend-developer", [])("docs/a.md")
+    monkeypatch.setenv("VNX_ENFORCE_WORKER_PERMISSIONS", "1")
     with pytest.raises(lc.LaneCommitRefused, match="permission_policy_refused"):
         lc.write_rule("backend-developer", [])
+
+
+@pytest.mark.parametrize("switch,config,on", [(None, None, False), ("maybe", None, False), ("1", None, True), (None, "{", True)])
+def test_the_role_counts_only_while_the_hook_is_on(wt, monkeypatch, switch, config, on):
+    names = ["changelog.d/x.md", "docs/core/A.md", "scripts/lib/a.py"]
+    for name in [*names, "stray"]:
+        (wt / name).parent.mkdir(parents=True, exist_ok=True), (wt / name).write_text("base")
+    git(wt, "add", names[1]), git(wt, "commit", "-qm", "doc"), (wt / names[1]).write_text("changed")
+    switch and monkeypatch.setenv("VNX_ENFORCE_WORKER_PERMISSIONS", switch)
+    config and ((wt.parent / "config.json").write_text(config), monkeypatch.setenv("VNX_OVERRIDE_ENFORCEMENT_PROFILE", "shadow"))
+    if on:
+        with pytest.raises(lc.LaneCommitRefused, match="outside_scope: 'docs/core/A.md'"):
+            commit(wt, names, role="backend-developer", base="dispatch/" + DID)
+    else:
+        assert commit(wt, names, role="backend-developer", base="dispatch/" + DID).endswith("write scope: 'stray'")
+        assert git(wt, "diff-tree", "-r", "--name-only", "HEAD~1", "HEAD").split() == names
 
 
 def lane(wt, monkeypatch, work, provider=Provider.CODEX, status="success"):
     """The real work block of the envelope and its push guard; only the publication is a stand-in."""
     repo, seen = wt.parent / "repo", []
-    text = wt.parent / "instruction.md"
-    text.write_text("# feat(x): by the lane\n")
+    (text := wt.parent / "instruction.md").write_text("# feat(x): by the lane\n")
     isolation._write_claim_atomic(DID, worktree_path=wt, project_root=repo, base_ref="main", branch=f"dispatch/{DID}",
                                   base_sha=git(repo, "rev-parse", "main").strip())
-
-    def publish(state, did, wt_path, root, ref, base, result, *rest, **kw):
-        seen.append((state, git(wt_path, "log", "-1", "--format=%s").strip()))
-        return result, None
 
     def worker():
         seen.append("worker"), work()
         return de._AdapterResult(returncode=0, completion_text="done", status=status)
 
-    monkeypatch.setattr(de, "_lane_publish", publish)
-    plan = SimpleNamespace(dispatch_id=DID, provider=provider, model="gpt-x", role=None, instruction_file=text,
-                           work_ref=None, dispatch_paths=(DispatchPath("src/**", PathAccess.READ_WRITE),))
-    result = de._work_then_govern(
+    monkeypatch.setattr(de, "_lane_publish", lambda state, did, wt_path, root, ref, base, result, *rest, **kw: (
+        seen.append((state, git(wt_path, "log", "-1", "--format=%s").strip())) or (result, None)))
+    plan = SimpleNamespace(dispatch_id=DID, provider=provider, model="gpt-x", role=None, instruction_file=text, work_ref=None,
+                           dispatch_paths=(DispatchPath("src/**", PathAccess.READ_WRITE),))
+    return de._work_then_govern(
         SimpleNamespace(govern=lambda spec, result, *a, **kw: result, close=lambda result: None), plan,
         SimpleNamespace(data_dir=None, provider=provider.value, terminal_id="T1"), worker, lane_word="provider",
-        state_dir=wt.parent, wt_path=wt, project_root=repo, base_ref="main", target_branch=f"dispatch/{DID}",
-        target_remote_head=None, skip_pr=True, integrity=None)
-    return result, seen
+        state_dir=wt.parent, wt_path=wt, project_root=repo, base_ref="main", target_branch=f"dispatch/{DID}", skip_pr=True,
+        target_remote_head=None, integrity=None), seen
 
 
 def test_the_lane_commits_for_codex_and_the_push_guard_sees_it(wt, monkeypatch):
     result, seen = lane(wt, monkeypatch, lambda: [(wt / name).write_text("x") for name in ("src/a.py", "stray")])
     assert seen == ["worker", ("committed", "feat(x): by the lane")]
-    assert (result.status, result.completion_text) == (
-        "success", "done\n[lane-commit] left out, outside the write scope: 'stray'")
+    assert (result.status, result.completion_text) == ("success", "done\n[lane-commit] left out, outside the write scope: 'stray'")
 
 
 @pytest.mark.parametrize("provider,status", [(Provider.CLAUDE, "success"), (Provider.CODEX, "failure")])
@@ -232,12 +238,9 @@ def test_no_commit_for_another_builder_or_a_failed_run(wt, monkeypatch, provider
     assert result.status == status and git(wt, "rev-parse", "HEAD") == git(wt, "rev-parse", "main")
 
 
-def test_a_refused_commit_is_a_failed_run_and_the_work_stays(wt, monkeypatch):
+def test_a_refused_commit_or_a_missing_identity_is_a_failed_run(wt, monkeypatch):
     result, seen = lane(wt, monkeypatch, lambda: None)
     assert (result.status, result.returncode, result.error, seen) == ("failure", 1, "no_changes", ["worker"])
-
-
-def test_a_project_without_an_identity_fails_before_the_worker(wt, monkeypatch):
-    git(wt, "config", "--unset", "user.email")
+    git(wt, "config", "--unset", "user.email"), isolation._claim_path(DID, wt.parent / "repo").unlink()
     result, seen = lane(wt, monkeypatch, lambda: None)
     assert result.status == "failure" and "no_identity" in result.error and seen == []
