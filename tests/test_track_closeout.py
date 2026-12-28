@@ -469,3 +469,38 @@ def test_a_plan_row_that_cannot_be_judged_is_unmeasured(state, damage):
     _sql(state, damage)
     found = _open_items(state)
     assert found["status"] == "unmeasured" and PLAN in _detail(found)
+
+
+PHANTOM = "gate:phantom_guard:dlv-9"
+
+
+def _phantom_resolve(sd: Path, track: str = TRACK, project: str = PROJECT) -> None:
+    tracks_lib.unlink_open_item(sd, track, project, PHANTOM, "blocks", reason="merged later")
+
+
+@pytest.mark.parametrize("resolved,code,expected", [
+    (True, 0, f"pass {PHANTOM} merged later"), (False, 1, f"fail {PHANTOM} finding still open")])
+def test_a_phantom_finding_is_judged_from_its_link_row(state, repo, resolved, code, expected):
+    _sql(state, "UPDATE tracks SET goal_state = ?, metadata_json = ?",
+         ("check: `git --version`", '{"plan_scope": "light"}'))
+    _plan_link(state, oi_id=PHANTOM)
+    if resolved:
+        _phantom_resolve(state)
+    result = track_closeout.run_closeout(state, PROJECT, TRACK, repo_root=repo, run_commands=True)
+    assert expected in _detail(_by_name(result)["open_items"])
+    assert result["exit_code"] == code, result["checks"]
+
+
+@pytest.mark.parametrize("track,project", [("other", PROJECT), (TRACK, "proj-b")])
+def test_the_closed_finding_row_of_another_track_or_project_does_not_count(state, track, project):
+    _track(state, track, project=project, pr_ref=None)
+    _plan_link(state, oi_id=PHANTOM)
+    _sql(state, "INSERT INTO track_open_items (track_id, project_id, oi_id, link_type, link_source) "
+                "VALUES (?, ?, ?, 'blocks', 'manual')", (track, project, PHANTOM))
+    _phantom_resolve(state, track, project)
+    assert f"fail {PHANTOM} finding still open" in _detail(_open_items(state))
+
+
+def test_another_gate_id_stays_unmeasured(state):
+    _plan_link(state, oi_id="gate:something_else:x")
+    assert "unmeasured gate:something_else:x linked to the track but not in" in _detail(_open_items(state))
