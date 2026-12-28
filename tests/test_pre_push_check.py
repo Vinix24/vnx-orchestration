@@ -249,6 +249,20 @@ def test_not_a_repo_is_exit_2(tmp_path, capsys):
     assert pps.main(["--repo", str(tmp_path / "absent")]) == 2
 
 
+def test_command_option_wins_and_an_empty_one_is_no_option(tmp_path, capsys):
+    repo, rec = _repo(tmp_path, with_scripts=False), tmp_path / "r.json"
+    _commit(repo, {".vnx/config.yml": "pre_push_command: echo from-file; exit 1\n"})
+
+    def run(*extra):
+        code = pps.main(["--repo", str(repo), "--base", "main", "--record", str(rec), *extra])
+        return code, capsys.readouterr().out, json.loads(rec.read_text())
+    plain = run()
+    assert plain[0] == 1 and "from-file" in plain[2]["lines"]
+    assert run("--command", "") == run("--command= ") == plain
+    code, out, _ = run("--command=echo from-option")
+    assert code == 0 and "from-option" in out and "from-file" not in out
+
+
 def test_unreadable_config_is_exit_2(tmp_path, capsys):
     repo = _repo(tmp_path)
     (repo / ".vnx").mkdir()
