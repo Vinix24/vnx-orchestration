@@ -447,6 +447,9 @@ def _classify_named_ends(
     """
     if error and (error.startswith(CANCELLED_PREFIX) or PROVIDER_SWITCHED_OFF in signal_text):
         return {"failure_class": "cancelled" if error.startswith(CANCELLED_PREFIX) else "provider_switched_off", "failure_reason": error}
+    # A failed pull request step is no failure of the model, and a commit id in it can hold "403".
+    if error and error.startswith(("rate_limited:", "lane_pr_failed", "dispatch_branch_no_pr")):
+        return {"failure_class": "unknown", "failure_reason": error}
     # The builder's text never goes into the reason; ``envelope_govern`` adds which login.
     if _is_login_ended_failure(provider, error, completion):
         reason = (error if error and error.startswith(LOGIN_ENDED_PREFIX)

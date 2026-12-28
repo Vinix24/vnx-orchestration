@@ -7,7 +7,11 @@ import argparse
 import json
 import logging.handlers
 import os
+import select
+import shutil
+import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -20,12 +24,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import dispatch_id_use
 import operator_queue as oq
 import operator_queue_ask as qa
+import secret_patterns
+import standing_grant_scope as scope
 import standing_grants as sg
 from project_root import resolve_project_id, resolve_project_root
 
 STATUS = {"unexpected": 1, "ledger_unwritable": 4, "ledger_unreadable": 5, "disabled": 6}  # else InputRefused 2, Refused 3
 RAN = {"done": 0, "failed": 7, "in_progress": 8, "unknown": 9}  # the exit code of `run` for the state of the use
 DOOR = Path(__file__).resolve().parent.parent / "bin" / "vnx"  # of the fabric that runs this file
+PROGRAM_PATH, CHILD_ENV = "/usr/bin:/bin", {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}  # of a measurement; never from the caller
+OUTPUT_MAX, KILL_WAIT_S = 2 ** 20, 5.0
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message):  # the message repeats the argument, so it is not printed
@@ -45,7 +53,7 @@ def _parser() -> argparse.ArgumentParser:
         [cmd.add_argument(one) for one in ids]
     commands[_revoke].add_argument("--reason", required=True)
     commands[_run].add_argument("--item", required=True)
-    commands[_run].add_argument("--seq", type=int, default=1)
+    commands[_run].add_argument("--seq", type=int, help="1 to times of the item; required when times is above 1")
     ask = commands[_propose]
     for flag, kind, text in (("--holder", str, "<project>/<role>"), ("--action", str, f"{sg.PLAN_TASK} or {sg.MEASUREMENT}"),
                              ("--scope-ref", str, "the plan or the list, a file in this project"), ("--max-uses", int, None)):
@@ -154,15 +162,15 @@ def _revoke(args, project: str, state: Path, now: datetime) -> int:
     data = {**vars(grant), "revoked_before": before, "open": _open(claims)}
     return _out(args, data, [f"{grant.grant_id} {'was revoked before, at' if before else 'revoked'} {grant.revoked_at}", *data["open"]])
 
-def _needs_path(project: str, state: Path, grant_id: str, cwd: Path) -> None:
-    """Refuse, before the claim, a grant whose action has no execution path. The action of a grant id never changes."""
-    try:
-        grant = sg._known_grant(fold := sg.read_fold(state, project), grant_id)
-    except sg.Refused:  # going on could claim what a later read does show, so it ends here with the code that `claim` gives
-        sg._asker(state, project, cwd)
-        raise
-    if fold.proposals[grant.proposal_sha256].action != sg.PLAN_TASK:
-        raise sg.InputRefused("input_invalid", "the action of this grant has no execution path yet")
+def _seq(args, project: str, state: Path, cwd: Path) -> int:
+    """``--seq``, or 1 for an item that runs once. The refusals that `claim` tests before the number stay first."""
+    if args.seq is not None:
+        return args.seq
+    role, _ = sg._asker(state, project, cwd)
+    _, proposal, _ = sg._find_use(sg.read_fold(state, project), role, args.grant_id, args.item, 1)
+    if any(one["id"] == args.item and one.get("times", 1) > 1 for one in proposal.items):
+        raise sg.InputRefused("input_invalid", "--seq is required, this item may run more than once")
+    return 1
 
 def _result(reason, exit_code=None, reference=None, since=None) -> dict:  # the result fields of `record_result`
     return {"outcome": "failed" if reason else "done", "reason": reason, "exit_code": exit_code, "reference": reference,
@@ -194,10 +202,100 @@ def run_plan_task(deliverable_id: str, *, grant_id: str, execution: int, project
     except Exception:  # vnx-silent-except: the reason in the ledger is the failure (ADR-116); its text can hold a path
         return _result("internal_error", reference=reference, since=since)
 
+def _kill_group(child: subprocess.Popen) -> None:
+    """Kill the group and wait until it is empty. The signal goes again each time: a member can fork during the first one."""
+    until = time.monotonic() + KILL_WAIT_S  # a process that hangs in the kernel may not hold `run` for ever
+    while time.monotonic() < until:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            return
+        except PermissionError:  # macOS: only ended processes are left, and nobody has waited for them yet
+            pass
+        child.poll()
+        time.sleep(0.01)
+
+def _collect(child: subprocess.Popen, until: float) -> tuple:
+    """(reason, output). Without a reason the child ended by itself, and only then it is waited for: its id stays its own."""
+    data, pipe = bytearray(), child.stdout.fileno()
+    while (left := until - time.monotonic()) > 0:
+        if not select.select([pipe], [], [], left)[0]:
+            break
+        if not (part := os.read(pipe, 65536)):
+            try:
+                child.wait(max(0, until - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                break
+            return None, bytes(data)
+        data += part
+        if len(data) > OUTPUT_MAX:
+            return "output_too_large", b""
+    return "timeout", b""
+
+def _store(data: bytes, output: Path) -> None:
+    """Write the masked output to a new file; a file that is not whole does not stay."""
+    try:
+        text = secret_patterns.mask(data.decode("utf-8", "replace")).encode()
+    except Exception:  # vnx-silent-except: the fixed text shows the failure (ADR-116, decision 8)
+        text = b"the output could not be masked"
+    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        os.unlink(output)
+        raise
+
+def run_measurement(item, *, root: Path, output: Path) -> dict:
+    """Start the approved command, literally and without a shell; the result fields, it never raises."""
+    since, child = time.monotonic(), None
+    try:
+        argv = list(item["argv"])
+        measured = scope.READ_ONLY_PROGRAMS.get(argv[0])
+        program = None if measured is None else shutil.which(argv[0], path=PROGRAM_PATH)
+        if program is None:
+            return _result("start_failed", since=since)
+        try:
+            child = subprocess.Popen(argv, executable=program, cwd=root, env=CHILD_ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, close_fds=True, start_new_session=True)
+        except (OSError, ValueError):
+            return _result("start_failed", since=since)
+        reason, data = _collect(child, since + item["timeout_s"])
+        if reason is not None:
+            return _result(reason, since=since)
+        _store(data, output)
+        code = child.returncode
+        return _result(None if code in measured else "nonzero_exit", code if code >= 0 else None, f"{output.parent.name}/{output.name}", since)
+    except Exception:  # vnx-silent-except: the reason in the ledger is the failure (ADR-116); its text can hold a path
+        return _result("internal_error", since=since)
+    finally:
+        if child is not None:
+            if child.returncode is None:  # a limit, or an error or interrupt of this process
+                _kill_group(child)
+            child.stdout.close()
+
+def _output_folder(state: Path) -> Path:
+    folder = state / sg.OUTPUT_DIR
+    try:
+        folder.mkdir(0o700)
+    except FileExistsError:
+        pass  # what is there is checked below
+    info = os.lstat(folder)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        raise OSError("the output folder is not a folder of this user")
+    return folder
+
 def _execute(use: sg.Execution, state: Path, root: Path) -> dict:
     try:
+        fold = sg.read_fold(state, use.project_id)
+        proposal = fold.proposals[fold.grants[use.grant_id].proposal_sha256]
         if sg.is_revoked(state, use.project_id, use.grant_id) is not False:
             return _result("revoked_before_start")
+        if proposal.action == sg.MEASUREMENT:
+            item = next(one for one in proposal.items if one["id"] == use.item_id)
+            return run_measurement(item, root=root, output=_output_folder(state) / f"{use.grant_id}-{use.execution}.txt")
         return run_plan_task(use.item_id, grant_id=use.grant_id, execution=use.execution, project_id=use.project_id,
                              state_dir=state, root=root)
     except Exception:  # vnx-silent-except: every exception after the claim is this reason in the ledger, and exit 7
@@ -205,8 +303,8 @@ def _execute(use: sg.Execution, state: Path, root: Path) -> dict:
 
 def _run(args, project: str, state: Path, now: datetime) -> int:
     cwd, root = _checkout()
-    _needs_path(project, state, args.grant_id, cwd)
-    use = sg.claim(state, project, args.grant_id, args.item, args.seq, root=root, cwd=cwd, now=datetime.now(timezone.utc))
+    seq = _seq(args, project, state, cwd)
+    use = sg.claim(state, project, args.grant_id, args.item, seq, root=root, cwd=cwd, now=datetime.now(timezone.utc))
     if use.fresh:
         result = _execute(use, state, root)
         try:
@@ -215,7 +313,12 @@ def _run(args, project: str, state: Path, now: datetime) -> int:
             raise sg.LedgerUnwritable("ledger_unwritable", f"the claim stays open ({getattr(exc, 'code', type(exc).__name__)}); "
                                                            "vnx grant sync settles it") from None
     data = {**{name: value for name, value in vars(use).items() if name != "fresh"}, "state": (name := sg.state_of(use))}
-    _out(args, data, [f"{use.grant_id} {use.item_id}#{use.seq} {name}, reason: {use.reason or 'none'}, reference: {use.reference or 'none'}"])
+    lines = [f"{use.grant_id} {use.item_id}#{use.seq} {name}, reason: {use.reason or 'none'}, reference: {use.reference or 'none'}"]
+    if use.spec_sha256 is None:  # a measurement; its output itself is never printed
+        data["output"] = str(state / use.reference) if use.reference else None
+        code, spent = ("none" if one is None else one for one in (use.exit_code, use.duration_ms))
+        lines.append(f"exit code: {code}, duration: {spent} ms, output: {data['output'] or 'none'}")
+    _out(args, data, lines)
     return RAN[name]
 
 def _settle(use: sg.Execution, action: str, state: Path, project: str, now: datetime) -> bool:

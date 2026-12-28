@@ -52,6 +52,13 @@ def _archive_path(state_dir: Path, stem: str) -> Path:
     return state_dir / "archive" / f"{stem}_{date_str}.ndjson.gz"
 
 
+def _ledger_lines(text: str) -> list[str]:
+    """Cut a ledger at the newline only, keeping it; U+0085, U+2028 and U+2029 stay inside their record."""
+    parts = text.split("\n")
+    last = parts.pop()
+    return [part + "\n" for part in parts] + ([last] if last else [])
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_")
@@ -174,7 +181,7 @@ def compact_intelligence_archive(state_dir: Path, *, dry_run: bool = False) -> i
         return 0
 
     cutoff_ts = time.time() - INTELLIGENCE_ARCHIVE_KEEP_DAYS * 86400
-    lines = live_file.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    lines = _ledger_lines(live_file.read_bytes().decode("utf-8", errors="replace"))
 
     keep, archive = _cia_partition_lines(lines, cutoff_ts)
 
@@ -258,7 +265,7 @@ def _compact_receipts_dry_run(live_file: Path, archive_file: Path) -> int:
     try:
         with ledger_lock_path(live_file).open("a+") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            lines = live_file.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+            lines = _ledger_lines(live_file.read_bytes().decode("utf-8", errors="replace"))
             if len(lines) > RECEIPTS_MAX_RECORDS:
                 refuse_chained_locked(live_file)
     except ChainedLedgerRefused as exc:
@@ -429,7 +436,7 @@ def compact_receipts(state_dir: Path, *, dry_run: bool = False) -> int:
     try:
         def _rewrite(current_content: bytes) -> bytes:
             nonlocal archive_tmp, plan
-            current_lines = current_content.decode("utf-8", errors="replace").splitlines(keepends=True)
+            current_lines = _ledger_lines(current_content.decode("utf-8", errors="replace"))
             if len(current_lines) <= RECEIPTS_MAX_RECORDS:
                 plan = {
                     "action": "within_cap",

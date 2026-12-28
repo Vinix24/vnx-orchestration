@@ -34,13 +34,11 @@ from db_backup_rotation import parse_backup_keep, rotate_backups_safe
 # Increment this constant whenever a new migration block is added.
 HIGHEST_QI_VERSION = 37
 
-# VNX Base Configuration
-PATHS = ensure_env()
-VNX_BASE = Path(PATHS["VNX_HOME"])
-SCHEMAS_DIR = VNX_BASE / "schemas"
-STATE_DIR = Path(PATHS["VNX_STATE_DIR"])
-DB_PATH = STATE_DIR / "quality_intelligence.db"
-SCHEMA_FILE = SCHEMAS_DIR / "quality_intelligence.sql"
+# Importing resolves no path from the environment; main() fills STATE_DIR/DB_PATH.
+_OWN_SCHEMA_FILE = SCRIPT_DIR.parent / "schemas" / "quality_intelligence.sql"
+STATE_DIR: Path | None = None
+DB_PATH: Path | None = None
+SCHEMA_FILE = _OWN_SCHEMA_FILE
 
 # Color codes for terminal output
 class Colors:
@@ -2140,8 +2138,21 @@ def run_qi_three_phase_migration(
     )
 
 
+def _resolve_script_paths() -> None:
+    """Fill each path nobody set from the environment (script run only)."""
+    global STATE_DIR, DB_PATH, SCHEMA_FILE
+    paths = ensure_env()
+    if STATE_DIR is None:
+        STATE_DIR = Path(paths["VNX_STATE_DIR"])
+    if DB_PATH is None:
+        DB_PATH = STATE_DIR / "quality_intelligence.db"
+    if SCHEMA_FILE == _OWN_SCHEMA_FILE:
+        SCHEMA_FILE = Path(paths["VNX_HOME"]) / "schemas" / _OWN_SCHEMA_FILE.name
+
+
 def main():
     """Main execution flow"""
+    _resolve_script_paths()
     print(f"\n{Colors.BLUE}{'='*70}")
     print(f"VNX Quality Intelligence Database Initialization")
     print(f"Version: 8.0.2 (Phase 2)")
