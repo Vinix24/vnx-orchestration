@@ -25,66 +25,47 @@ UNKNOWN_PROGRAM = "<unknown>"
 SHOWN_CHARS = 200
 
 HIDDEN = "…"
-_SECRET_OPTION = re.compile(r"pass|auth|token|secret|key|credential", re.I)
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
 _PROGRAM = re.compile(r"(?:[\w.+-]*/)*([\w.+][\w.+-]{0,59})")
-_LONG_OPTION = re.compile(r"(--[A-Za-z][A-Za-z0-9_-]{0,59})(?:([=:]).*)?", re.S)
-_SHORT_OPTION = re.compile(r"-[A-Za-z][A-Za-z0-9_-]?")
 _FILE = re.compile(r"(?:[A-Za-z0-9._+-]{0,60}/)*(?!-)([A-Za-z0-9._+-]{1,60}\.(?:py|sh|md|json|ts|js|yaml|txt))")
-_TOOLS = ("pytest", "pip", "npm", "node", "git", "gh", "vnx", "ruff")
+_INTERPRETER = re.compile(r"python(?:3(?:\.\d{1,3})?)?|bash|sh|zsh|node")
+_TOOLS = ("pytest", "pip", "npm", "node", "git", "gh", "vnx", "ruff", "npx", "make", "docker", "sleep", "cd")
 _SIGNS = ("&&", "||", "|", ";")
-_QUOTED_SIGN = re.compile(r"""(?<!\S)(?:\\(?:\||;)|"(?:&&|\|\|?|;)"|'(?:&&|\|\|?|;)')(?!\S)""")
 _UPDATE_END = ("completed", "failed", "killed")
 _NOTIFY_END = ("completed", "failed", "stopped")
 _TASK_SUBTYPES = ("task_started", "task_updated", "task_notification", "background_tasks_changed")
 
 
-def _safe_word(word: str) -> str:
-    """The part of one word that cannot be a secret; ``…`` stands for the rest."""
-    option = _LONG_OPTION.fullmatch(word)
-    if option:
-        return option[1] + (option[2] + HIDDEN if option[2] else "")
-    if _SHORT_OPTION.fullmatch(word):
-        return word
-    if re.match(r"-[A-Za-z]", word):  # ``-pvalue``: a value can be glued to the letter
-        return word[:2] + HIDDEN
-    found = _FILE.fullmatch(word)  # a path can be a secret: only the name of a file leaves
-    return word if word in _TOOLS else found[1] if found else HIDDEN
+def _listed(word: str) -> str:
+    """The name of the fixed list that a word ends in, else ``…``."""
+    name = word.rsplit("/", 1)[-1]
+    return name if name in _TOOLS or _INTERPRETER.fullmatch(name) else HIDDEN
 
 
 def _safe_words(command: str) -> Tuple[str, List[str]]:
-    """(program name, the words to show) of a command; an allow list decides.
+    """(program name, the words to show) of a command: every other word is ``…``.
 
-    After an option with a secret name every word is hidden, up to and including the first
-    that is no option and no loose sign. Behind ``<<`` stands free text: all of it is hidden.
+    Shown: the first program, an interpreter's script, names of the fixed list, loose signs.
     """
-    text = _QUOTED_SIGN.sub("''", re.sub(r"\\\r?\n", "", command))  # a quoted sign is an argument
-    first, shown = "", []
-    program_next, secret_next = True, False
-    for word in shlex.split(text):
-        if word in _SIGNS:
-            program_next, secret_next = True, False
-            shown.append(word)
+    words = shlex.split(re.sub(r"\\\r?\n", "", command))
+    shown = [word if word in _SIGNS else _listed(word) for word in words]
+    program = UNKNOWN_PROGRAM
+    for at, word in enumerate(words):
+        if word in _SIGNS or word == HIDDEN or _ASSIGNMENT.match(word):
             continue
-        safe = HIDDEN if secret_next or "<<" in word else _safe_word(word)
-        if secret_next:
-            secret_next = word.startswith("-") or not word.strip("=:<>& \t\r\n")
-        elif word.startswith("-"):
-            secret_next = bool(_SECRET_OPTION.search(re.split("[=:]", word)[0]))
-        elif program_next and word != HIDDEN and not _ASSIGNMENT.match(word):
-            found = _PROGRAM.fullmatch(word)
-            safe = found[1] if found else HIDDEN
-            first = first or (found[1] if found else UNKNOWN_PROGRAM)
-        program_next = program_next and (word == HIDDEN or bool(_ASSIGNMENT.match(word)))
-        if safe != HIDDEN or shown[-1:] != [HIDDEN]:
-            shown.append(safe)
-        if "<<" in word:
-            break
-    return first or UNKNOWN_PROGRAM, shown
+        found = _PROGRAM.fullmatch(word)
+        if found:
+            program = shown[at] = found[1]
+            behind = words[at + 1] if at + 1 < len(words) else ""
+            script = _FILE.fullmatch(behind) if _INTERPRETER.fullmatch(program) else None
+            if script:
+                shown[at + 1] = script[1]
+        break
+    return program, [w for i, w in enumerate(shown) if w != HIDDEN or shown[i - 1:i] != [HIDDEN]]
 
 
 def shown_command(command: Any) -> Tuple[str, str]:
-    """(program name, at most 200 characters) of a command: only words that cannot be a secret."""
+    """(program name, at most 200 characters) of a command: no free word of an argument."""
     try:
         program, words = _safe_words(command)
         text = secret_patterns.mask(" ".join(words))

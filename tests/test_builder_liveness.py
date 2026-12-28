@@ -245,30 +245,43 @@ def test_imports_start_no_process_and_open_no_file():
 
 @pytest.mark.parametrize("command, program, shown", [
     ("/x/bin/one_test_run.sh /opt/homebrew/bin/python3.12 -m pytest tests/test_a.py -q", "one_test_run.sh",
-     "one_test_run.sh … -m pytest test_a.py -q"),
+     "one_test_run.sh python3.12 … pytest …"),
     ("sleep 600", "sleep", "sleep …"),
-    ("cd /x/y && gh run watch 123 --exit-status", "cd", "cd … && gh … --exit-status"),
-    ('bash -c "pytest tests/x.py"', "bash", "bash -c …"),
+    ("cd /x/y && gh run watch 123 --exit-status", "cd", "cd … && gh …"),
+    ('bash -c "pytest tests/x.py"', "bash", "bash …"),
+    ("/usr/bin/bash /x/run.sh a.py", "bash", "bash run.sh …"),
+    ("python3 -u a.py", "python3", "python3 …"),
+    ("tool a.sh", "tool", "tool …"),
     ("FOO=1 npm run build", "npm", "… npm …"),
-    ('git commit -m "add the option"', "git", "git … -m …"),
-    ("pytest -k token tests/x.py", "pytest", "pytest -k … x.py"),
-    ("a | b || c ; d", "a", "a | b || c ; d"),
-    ("ruff check \\\n  setup.py --out:x --a_b=c", "ruff", "ruff … setup.py --out:… --a_b=…"),
-    ("tool -x -xy -xyz -9 ~/a u@h:/b " + "a" * 61 + "/b", "tool", "tool -x -xy -x… …"),
+    ("a | b || /x/make c ; docker d && npx", "a", "a | … || make … ; docker … && npx"),
+    ("ruff check \\\n  setup.py --out:x", "ruff", "ruff …"),
     ("'my tool' x", bl.UNKNOWN_PROGRAM, "…"),
     ("", bl.UNKNOWN_PROGRAM, ""),
-    # after a secret option: every option and loose sign too, until one word is hidden
-    ("cli --password --verbose a.py c.py", "cli", "cli --password … c.py"),
-    ("cli --token > a.py c.py", "cli", "cli --token … c.py"),
-    ("cli --password && ls", "cli", "cli --password && ls"),
-    ("cli --file:token a.py", "cli", "cli --file:… a.py"),
-    # a quoted sign is an argument, and behind << stands free text
-    ('cut -d "|" word \\; word', "cut", "cut -d …"),
-    ("cat <<EOF > a.txt\nx: |\n  word\nEOF", "cat", "cat …"),
 ])
 def test_the_exact_text_of_a_command(command, program, shown):
     assert bl.shown_command(command) == (program, shown)
     assert bl.shown_command(shown)[1] == shown  # a reader may filter the text once more
+
+
+# An invented value in seven forms; none may leave when it stands where an argument stands.
+VALUES = ("hunter2", "hunter2.txt", "a/hunter2", "a/hunter2.md", "--hunter2", "-hunter2", "hunter2=x")
+PLACES = (
+    "tool -p V", "tool --body V", "tool --password V", "tool --password~V", "tool -pV", "tool V",
+    "echo V | tool", "x && tool V", "python3 -m pytest V", 'bash -c "tool V"', "cat <<EOF\nV\nEOF",
+    "A=V tool", 'tool "a V"', """tool ''";" V""",
+)
+
+
+@pytest.mark.parametrize("value", VALUES)
+def test_no_word_of_an_argument_is_shown(value):
+    for place in PLACES:
+        command = place.replace("~", "=").replace("V", value)  # ~: no secret-like text in this file
+        assert "hunter2" not in repr(bl.shown_command(command)), command
+
+
+def test_the_script_of_an_interpreter_is_shown():
+    # the file that bash runs is what T0 looks for, so it shows whatever its name is
+    assert bl.shown_command("bash hunter2.txt") == ("bash", "bash hunter2.txt")
 
 
 def test_a_command_a_shell_cannot_read_is_withheld():
