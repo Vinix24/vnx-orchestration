@@ -125,3 +125,4 @@ Status and relations are what each ADR's header says; `unreadable` means the hea
 | [ADR-122](ADR-122-early-round.md) | The early round beside the full round | proposed | - | 2026-12-27 | Beside, never instead. `scripts/ci/early_round.py` runs beside the full round. |
 | [ADR-124](ADR-124-build-without-github.md) | Build, review, test and merge without GitHub | proposed | - | 2026-12-27 | The local origin. A bare git repository in the data directory of the project, outside every write root of a builder. |
 | [ADR-125](ADR-125-project-alignment.md) | A project carries the skills, hooks and permission rules of its own release | proposed | - | 2026-12-27 | A project declares its harnesses in `VNX_PROJECT_HARNESSES`. |
+| [ADR-126](ADR-126-independent-reproduction.md) | An independent reproduction of a finding | proposed | - | 2026-12-28 | The verifier gets the text of the finding, the old commit as its worktree, and the two paths it may write. |
