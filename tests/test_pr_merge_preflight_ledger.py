@@ -97,6 +97,9 @@ def vnx_env(tmp_path, monkeypatch):
 # helpers
 # ---------------------------------------------------------------------------
 
+RECORDED = [name for name in pr_merge.PREFLIGHT_ORDER if name != "merge_result"]  # off by default: no record
+
+
 def _write_receipts(path: Path, records: List[Dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
@@ -183,7 +186,7 @@ class TestRefusalRecord:
         assert rec["dispatch_id"] == "20260908-d3-ci-nogo"
 
         gates = _by_gate(rec["preflight_gates"])
-        assert list(gates) == list(pr_merge.PREFLIGHT_ORDER)
+        assert list(gates) == RECORDED
         assert gates["ci"]["verdict"] == "NO-GO"
         assert "CI-run niet groen" in gates["ci"]["message"]
         for later in ("review", "adr", "contract_invalid", "branch_protection"):
@@ -347,7 +350,7 @@ class TestMergedReceiptCarriesAllFive:
         merged = _receipts_of(vnx_env["receipts_path"], "pr_merged")
         assert len(merged) == 1
         gates = merged[0]["preflight_gates"]
-        assert [g["gate"] for g in gates] == list(pr_merge.PREFLIGHT_ORDER)
+        assert [g["gate"] for g in gates] == RECORDED
         for g in gates:
             assert g["verdict"] == "GO", g
             assert g["message"], f"{g['gate']} has no message"
@@ -635,7 +638,7 @@ class TestMergedReceiptAlwaysCarriesTheKey:
         pr_merge.merge_pr(7, dispatch_id="20260908-d3-nogates-shape")
 
         gates = _receipts_of(vnx_env["receipts_path"], "pr_merged")[0]["preflight_gates"]
-        assert [g["gate"] for g in gates] == list(pr_merge.PREFLIGHT_ORDER)
+        assert [g["gate"] for g in gates] == RECORDED
         for g in gates:
             assert g["verdict"] == pr_merge.VERDICT_NOT_EVALUATED, g
             assert g["message"] == pr_merge.GATES_NOT_RUN_MESSAGE, g
@@ -687,7 +690,7 @@ class TestOneRecordShape:
         pr_merge.main(["--pr", "7", "--dispatch-id", "20260908-d4ff-shape"])
 
         gates = _refusal(vnx_env["receipts_path"])["preflight_gates"]
-        assert len(gates) == len(pr_merge.PREFLIGHT_ORDER)
+        assert len(gates) == len(RECORDED)
         for g in gates:
             assert set(g) == {
                 "gate", "verdict", "message", "head_sha",

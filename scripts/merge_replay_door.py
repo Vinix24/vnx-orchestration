@@ -181,7 +181,8 @@ def _door_child() -> None:
         recorded(evaluated, refused_by=pr_merge.DOOR_GATE if code else "")
     else:
         code = pr_merge.main(["--pr", str(told["pr"]), "--dispatch-id", told["dispatch"], "--dry-run", "--json"])
-    answer_to.write(json.dumps({"code": code, "order": pr_merge.PREFLIGHT_ORDER, **seen}))
+    order = [record["gate"] for record in seen.get("ledger", ())]  # a gate that is switched off has no record and needs no case
+    answer_to.write(json.dumps({"code": code, "order": order, **seen}))
 
 
 def _template(folder: Path) -> dict[str, str]:
