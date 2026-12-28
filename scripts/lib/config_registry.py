@@ -727,6 +727,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "runner starts a review of it. 0 starts at once. Must be an integer >= 0.",
         scope="project", minimum=0,
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_GATE_OBLIGATION_SKIP_DRAFTS": _e(
+        "VNX_GATE_OBLIGATION_SKIP_DRAFTS", "bool", "0", "gate",
+        "1: the gate obligation runner starts no review of a draft PR; it waits until the PR is "
+        "marked ready.",
+        scope="project",
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_CI_RECORD_MAX_CALLS": _e(
         "VNX_CI_RECORD_MAX_CALLS", "integer", "1000", "gate",
         "GitHub call budget per project per night for ci_run/1 collection (ADR-097 section 3; "
