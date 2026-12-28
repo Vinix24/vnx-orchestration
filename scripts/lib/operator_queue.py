@@ -468,10 +468,11 @@ def open_point(project_id: str, *, bron: int, ref: str, revisie: int = 1, vraag:
 
 
 def close_point(project_id: str, pid: str, *, uitkomst: str, bewijs: str, beantwoord_door: str = "onbekend",
-                now: Optional[str] = None, state_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """Close on source state: ``bewijs`` is required and refused when empty."""
+                now: Optional[str] = None, state_dir: Optional[Path] = None,
+                deadline: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """Close on source state: ``bewijs`` is required and refused when empty. ``deadline`` as in ``append_line``."""
     return append_line(project_id, "closed", {"point_id": pid, "uitkomst": uitkomst, "bewijs": bewijs,
-                                              "beantwoord_door": beantwoord_door}, now=now, state_dir=state_dir)
+                                              "beantwoord_door": beantwoord_door}, now=now, state_dir=state_dir, deadline=deadline)
 
 
 def reserve(project_id: str, choose: Callable[[Dict[str, Any]], List[str]], *, sessie: str, now: Optional[str] = None,

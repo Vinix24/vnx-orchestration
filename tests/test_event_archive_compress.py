@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import itertools
 import os
@@ -279,3 +280,50 @@ def test_symlinked_root_is_named_and_a_plain_root_is_not(tmp_path):
     archive.symlink_to(real, target_is_directory=True)
     assert eac.symlinked_root(store, archive) == archive
     assert eac.symlinked_root(store, tmp_path / "other" / "archive") == tmp_path / "other" / "archive"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of mode 000")
+def test_an_unreadable_oldest_file_is_failed_and_the_others_are_done(tmp_path):
+    bad = _plain(tmp_path, "d1", b"one\n", mtime=OLD - 20, mode=0o000)
+    _plain(tmp_path, "d2", b"two\n", mtime=OLD - 10), _plain(tmp_path, "d3", b"three\n")
+    result = _round(tmp_path, max_files=2)  # a failed file takes no place of the file budget
+    assert _outcomes(result) == [("d1.ndjson", "failed", "PermissionError: Permission denied"),
+                                 ("d2.ndjson", "compressed", None), ("d3.ndjson", "compressed", None)]
+    assert result.files[0].path == str(bad) and result.has_failed and result.stopped == "done"
+    assert _names(tmp_path) == ["d1.ndjson", "d2.ndjson.gz", "d3.ndjson.gz"]
+
+
+@pytest.mark.parametrize("with_gz", [False, True])
+def test_a_file_removed_by_somebody_else_is_skipped(tmp_path, monkeypatch, with_gz):
+    gone = _plain(tmp_path, "d2", b"two\n")
+    _plain(tmp_path, "d1", b"one\n", mtime=OLD - 10)
+    if with_gz:  # removed during the compare of the pair
+        (tmp_path / "d2.ndjson.gz").write_bytes(gzip.compress(b"two\n", mtime=0))
+        real = eac._compare
+
+        def compare(gz, plain):
+            if plain == gone:
+                plain.unlink()
+            return real(gz, plain)
+
+        monkeypatch.setattr(eac, "_compare", compare)
+        free = lambda d: 10**12
+    else:  # removed between the listing and its turn
+        free = lambda d: gone.unlink(missing_ok=True) or 10**12
+    result = _round(tmp_path, free_space=free)
+    assert _outcomes(result) == [("d1.ndjson", "compressed", None), ("d2.ndjson", "skipped", "changed")]
+    assert not result.has_failed and not result.has_divergent
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT])
+def test_a_full_disk_stops_the_round(tmp_path, code):
+    _plain(tmp_path, "d1", b"one\n", mtime=OLD - 10), _plain(tmp_path, "d2", b"two\n")
+    asked = []
+
+    def full(directory):
+        asked.append(directory)
+        raise OSError(code, "full")
+
+    with pytest.raises(OSError, match="full"):
+        _round(tmp_path, free_space=full)
+    assert len(asked) == 1 and _names(tmp_path) == ["d1.ndjson", "d2.ndjson"]
