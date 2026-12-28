@@ -1,0 +1,1 @@
+- The backend-developer rules about VNX's own code (checklist and footer helper name) now reach only builders of VNX; every project gets a short general checklist (OI-3690).

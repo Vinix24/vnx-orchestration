@@ -7,7 +7,7 @@
 - Run targeted pytest with --junitxml=<report path without .md>.junit.xml -o junit_suite_name=<dispatch_id>; the receipt reads that file.
 - Put the run of the new tests on the OLD code under a heading that starts with "Red run" (report_body_contract.RED_RUN_LABELS); any other shown failure counts against the receipt.
 - Before committing Python changes run scripts/ci/check_function_size_ratchet.py --base origin/main --head HEAD: a function over 70 lines may not grow, so put new logic in a new helper.
-- Use atomic_io.atomic_write_text / atomic_write_json for state files, never "<dest>.tmp"; mark a deliberate silent except or non-atomic write with "# vnx-silent-except: <reason>" / "# vnx-atomic-write: <reason>", not "# noqa".
+- Write state files atomically with the project's atomic-write helper, never "<dest>.tmp"; mark a deliberate silent except or non-atomic write with "# vnx-silent-except: <reason>" / "# vnx-atomic-write: <reason>", not "# noqa".
 - Do not rerun, cancel or act on a GitHub Actions run, and do not run a real codex/claude review against a PR: unit tests only.
 - Never force-add (`git add -f`) a path under `claudedocs/` or any other ignored path; a document meant for the public repository goes to `docs/investigations/`.
 
