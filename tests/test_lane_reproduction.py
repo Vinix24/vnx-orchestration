@@ -16,6 +16,7 @@ import dispatch_enricher  # noqa: E402
 import dispatch_envelope as de  # noqa: E402
 import dispatch_worktree_isolation as dwi  # noqa: E402
 import phantom_guard  # noqa: E402
+from dispatch_spec import Provider  # noqa: E402
 from worker_permissions import PermissionProfile, match_bash_deny  # noqa: E402
 
 DID, ROLE, NAME = "rp1-verifier", "finding-verifier", "test_independent_reproduction.py"
@@ -47,7 +48,7 @@ def lane(tmp_path, monkeypatch):
             work(wt)
             return de._AdapterResult(returncode=0, completion_text="done", status=status)
 
-        plan = NS(dispatch_id=DID, work_ref=None, provider="claude", role=role)
+        plan = NS(dispatch_id=DID, work_ref=None, provider=Provider.CODEX if role == ROLE else "claude", role=role)
         spec = NS(role=role, data_dir=tmp_path / "data", provider="claude", terminal_id="T1")
         lane_exit = de._LaneExit(NS(is_v3=False), state_dir=state, wt_path=wt, dispatch_id=DID, project_root=repo, terminal_id="T1")
         with patch.object(de, "_govern", return_value=(None, state / "r")) as govern, patch.object(de, "finalize_lane_exit"), \
@@ -105,6 +106,13 @@ def test_a_failed_store_or_worker_leaves_nothing_either(lane, status, error):
     result = lane.run(lambda wt: (write_test(wt), change_code(wt)), status=status)
     assert result.status == "failure" and (result.error or "").startswith(error)
     lane.nothing_left()
+
+
+def test_an_id_outside_the_store_writes_nothing(lane):
+    real = de.take_reproduction
+    with patch.object(de, "take_reproduction", lambda **kw: real(**{**kw, "dispatch_id": "../out"})):
+        result = lane.run(write_test)
+    assert "invalid dispatch id" in (result.error or "") and not list(lane.state.rglob(NAME))
 
 
 def test_an_unknown_base_is_never_counted_as_zero(lane):
