@@ -54,6 +54,13 @@ _THICK_GOAL = "Ship a coherent plan for the widget. " * 10  # 390 chars
 # Part 1: unit tests directly against resolve_plan_source — no DB, no CLI.
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _seat_ledger_in_tmp(monkeypatch, tmp_path):
+    """No test here writes the seat ledger of the checkout; a test's own patch comes later and wins."""
+    ledger = tmp_path / ".vnx-attest" / "plan-gate-seats.ndjson"
+    monkeypatch.setattr(pgp, "_resolve_seat_ledger_path", lambda data_dir: ledger)
+
+
 def _deliverable(
     ref="dlv-abc123", output_kind="post", title="Q3 launch post",
     status="proposed", metadata=None,

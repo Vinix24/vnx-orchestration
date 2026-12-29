@@ -428,9 +428,9 @@ def test_cmd_plan_gate_run_records_the_scoring_seat_count_of_the_round(tmp_path,
         }
 
     monkeypatch.setattr(pgp, "run_panel", _revise_panel)
-    assert planning_cli.cmd_plan_gate_run(
-        _gate_args(state_dir, doc, track_id="feat-count")
-    ) == 0
+    args = _gate_args(state_dir, doc, track_id="feat-count")
+    args.repo_root = str(tmp_path)  # the pass record lands under tmp_path
+    assert planning_cli.cmd_plan_gate_run(args) == 0
     rounds = [
         rec for _ln, rec, _h in walk_chain(ledger)
         if rec.get("type") == pgt.ROUND_RECORD_TYPE
