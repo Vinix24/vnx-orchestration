@@ -14,6 +14,7 @@ import config_global
 import dispatch_bridge
 from daily_metrics import collect, github_fetch
 from daily_metrics import red_main as reader_mod
+from daily_metrics.github_fetch import RunReader, RunReadFailure
 from daily_metrics.commands import red_main
 
 TODAY = date(2026, 12, 29)
@@ -634,3 +635,64 @@ def test_an_unreadable_commits_answer_is_incomplete_and_is_looked_at_again(state
     assert "commits of tests/test_a.py" in report["incomplete"][0] and report["findings"] == []
     assert not items(state) and not briefs(state)
     assert call(state, gh({1: log(NODE)})) == 0 and len(briefs(state)) == 1
+
+
+FLAG = "--allow-escape-sequences"
+LOG_BYTES = b"\x1b[31mred\x1b[0m\n"
+
+
+def log_runner(*, old=False, refusal=None):
+    """A ``gh`` that records its command lines; ``old`` does not know the flag."""
+    calls = []
+
+    def runner(args, cwd):
+        calls.append(args)
+        if refusal is not None:
+            return 1, b"", refusal
+        if old and FLAG in args:
+            return 1, b"", b"unknown flag: --allow-escape-sequences\n"
+        return 0, LOG_BYTES, b""
+    return runner, calls
+
+
+def test_download_asks_a_new_gh_with_the_flag(tmp_path):
+    runner, calls = log_runner()
+    assert RunReader(tmp_path, 5, runner).download("repos/o/r/actions/jobs/1/logs") == LOG_BYTES
+    assert calls == [["gh", "api", "repos/o/r/actions/jobs/1/logs", FLAG]]
+
+
+@pytest.mark.parametrize("as_text", [False, True])
+def test_download_on_an_old_gh_asks_in_vain_once(tmp_path, as_text):
+    runner, calls = log_runner(old=True)
+    if as_text:
+        as_bytes = runner
+
+        def runner(args, cwd):
+            code, out, err = as_bytes(args, cwd)
+            return code, out, err.decode()
+    reader = RunReader(tmp_path, 5, runner)
+    assert reader.download("first") == LOG_BYTES
+    assert reader.calls == 2
+    assert reader.download("second") == LOG_BYTES
+    assert reader.calls == 3
+    assert calls == [["gh", "api", "first", FLAG], ["gh", "api", "first"], ["gh", "api", "second"]]
+
+
+def test_download_stops_when_the_budget_ends_between_the_two_calls(tmp_path):
+    runner, calls = log_runner(old=True)
+    with pytest.raises(RunReadFailure, match="call_budget_exhausted"):
+        RunReader(tmp_path, 1, runner).download("first")
+    assert calls == [["gh", "api", "first", FLAG]]
+
+
+@pytest.mark.parametrize(("refusal", "reason"), [
+    (b"gh: Not Found (HTTP 404)", "source_missing"),
+    (b"gh: API rate limit exceeded (HTTP 403)", "rate_limited"),
+    ("gh: HTTP 429", "rate_limited"),
+    (b"refusing to print escape sequences; use --allow-escape-sequences", "source_missing"),
+])
+def test_download_gives_another_failure_no_second_try(tmp_path, refusal, reason):
+    runner, calls = log_runner(refusal=refusal)
+    with pytest.raises(RunReadFailure, match=reason):
+        RunReader(tmp_path, 5, runner).download("first")
+    assert len(calls) == 1
