@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import env_left_behind
 import pytest
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -15,6 +16,7 @@ FAKE_VALUE = "sk-" + "ant-" + "Z9" * 20
 _CONFTEST = """import env_left_behind
 def pytest_configure(config): env_left_behind.register(config)
 """
+_REPORT_ONLY = "env_left_behind.FAILS = False\n"
 
 _LEAKS = """import os
 
@@ -50,9 +52,10 @@ def test_two(monkeypatch):
 """
 
 
-def _run(root: Path, files: dict[str, str], *args: str, extra: str = "") -> tuple[int, str, list[str]]:
+def _run(root: Path, files: dict[str, str], *args: str, extra: str = "",
+         head: str = _REPORT_ONLY) -> tuple[int, str, list[str]]:
     """Exit code, whole output and the lines of the section."""
-    (root / "conftest.py").write_text(_CONFTEST + extra, encoding="utf-8")
+    (root / "conftest.py").write_text(_CONFTEST + head + extra, encoding="utf-8")
     for name, body in files.items():
         (root / name).write_text(body, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")} | {"ELB_CHANGED": "old", "ELB_REMOVED": "old"}
@@ -205,3 +208,101 @@ def test_a_session_fixture_closes_before_the_last_comparison(tmp_path):
     assert code == 0, output
     assert (tmp_path / "order.txt").read_text().splitlines() == [
         "compare test_a.py::test_reads", "release, before is set: True", "compare test_b.py::test_reads"]
+
+
+_WRITES = """import os, sys, types
+sys.path.insert(0, {lib!r})
+import dispatch_cli
+
+def test_calls_the_product():
+    plan = types.SimpleNamespace(parent_dispatch="p", task_class="t", tier_from="a", tier_to="b",
+                                 work_ref="w", pr_id="1", model="m", provider="claude", target_id="T0")
+    dispatch_cli._export_worker_env(plan, types.SimpleNamespace(track_id=None), state_dir=None)
+    assert os.environ["VNX_CURRENT_MODEL"] == "m"
+
+def test_next_does_not_see_it():
+    assert "VNX_CURRENT_MODEL" not in os.environ
+"""
+
+
+def test_what_the_product_writes_is_put_back_after_each_test(tmp_path, monkeypatch):
+    for name in env_left_behind.PRODUCT_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    files = {"test_a.py": _WRITES.format(lib=str(TESTS_DIR.parent / "scripts" / "lib"))}
+    code, output, lines = _run(tmp_path, files, head="")
+    assert (code, lines) == (0, []) and "2 passed" in output, output
+
+
+_ISOLATE = "import pytest\n@pytest.fixture(autouse=True)\ndef _isolate(monkeypatch): pass\n"
+_MODULE_PRODUCT = """import os, pytest
+@pytest.fixture(scope="module", autouse=True)
+def _module_env():
+    os.environ["VNX_CURRENT_MODEL"] = "module"
+    yield
+    del os.environ["VNX_CURRENT_MODEL"]
+def test_one(): os.environ["VNX_CURRENT_MODEL"] = "product"
+def test_two(): assert os.environ["VNX_CURRENT_MODEL"] == "module"
+"""
+
+
+@pytest.mark.parametrize("undo", ['setenv("VNX_CURRENT_MODEL", "z")', 'delenv("VNX_CURRENT_MODEL")'],
+                         ids=["setenv", "delenv"])
+def test_the_put_back_comes_after_the_undo_of_monkeypatch(tmp_path, monkeypatch, undo):
+    for name in env_left_behind.PRODUCT_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    body = _WRITES.format(lib=str(TESTS_DIR.parent / "scripts" / "lib"))
+    body = body.replace("def test_calls_the_product():", "def test_calls_the_product(monkeypatch):")
+    body = body.replace('== "m"\n', f'== "m"\n    monkeypatch.{undo}\n')
+    # test_b.py: what a module fixture sets stays until that fixture closes.
+    code, output, lines = _run(tmp_path, {"test_a.py": body, "test_b.py": _MODULE_PRODUCT}, head="", extra=_ISOLATE)
+    assert (code, lines) == (0, []) and "4 passed" in output, output
+
+
+class TestUnderTheRealConftest:
+    """A class fixture closes right after the put-back of its only test."""
+
+    @pytest.fixture(scope="class")
+    def model_is_as_before(self):
+        before = os.environ.get("VNX_CURRENT_MODEL")
+        yield
+        assert os.environ.get("VNX_CURRENT_MODEL") == before
+
+    def test_order(self, model_is_as_before, monkeypatch):
+        os.environ["VNX_CURRENT_MODEL"] = "written-by-the-product"
+        monkeypatch.setenv("VNX_CURRENT_MODEL", "z")
+
+
+def test_a_left_variable_fails_by_default_and_says_what_to_do(tmp_path):
+    code, output, _ = _run(tmp_path, _TWO_FILES, "-rE", head="")
+    assert code == 1 and "1 error" in output, output
+    assert "monkeypatch.setenv" in output and "PRODUCT_WRITES" in output, output
+
+
+def test_every_name_of_the_tuple_is_written_by_its_file():
+    assert env_left_behind.unwritten(env_left_behind.PRODUCT_WRITES, TESTS_DIR.parent) == []
+    invented = (("scripts/lib/gate_executor.py", ("VNX_INVENTED_NAME",)),)
+    assert env_left_behind.unwritten(invented, TESTS_DIR.parent) == [
+        ("scripts/lib/gate_executor.py", "VNX_INVENTED_NAME")]
+
+
+_REPAIRED = ("test_path_resolution_regression.py", "test_plan_scope.py",
+             "test_provider_dispatch_auto_route_step.py", "test_report_classifier.py")
+
+
+@pytest.mark.parametrize("preset", [True, False], ids=["set-at-the-start", "not-set"])
+def test_the_repaired_files_leave_nothing_behind(tmp_path, preset):
+    repo = TESTS_DIR.parent
+    values = {"PROJECT_ROOT": repo, "VNX_CANONICAL_ROOT": repo, "VNX_SKILLS_DIR": repo / "skills",
+              "VNX_INTELLIGENCE_DIR": tmp_path / "intelligence", "VNX_STATE_DIR": tmp_path / "state",
+              "VNX_DATA_HOME": tmp_path / "home", "DEEPSEEK_API_KEY": "not-real",
+              "VNX_HAIKU_CLASSIFY": "0"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k not in values}
+    if preset:
+        env |= {name: str(value) for name, value in values.items()}
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         *(str(TESTS_DIR / name) for name in _REPAIRED)],
+        capture_output=True, text=True, cwd=str(repo), env=env, timeout=600)
+    output = proc.stdout + proc.stderr
+    assert SECTION not in output, output[-6000:]
+    assert proc.returncode == 0, output[-6000:]

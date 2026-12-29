@@ -853,10 +853,11 @@ def test_a_failed_ledger_write_leaves_neither_the_scope_nor_the_blocker(state_di
     def refuse(*_args, **_kwargs):
         raise OSError("injected: the ledger write fails")
 
-    monkeypatch.setattr(state_writer, "append_locked", refuse)
-    with pytest.raises(OSError, match="injected"):
-        _raise(state_dir, "feat-ledger")
-    monkeypatch.undo()
+    # A context of its own: monkeypatch.undo() would also undo the isolation of conftest.
+    with monkeypatch.context() as broken:
+        broken.setattr(state_writer, "append_locked", refuse)
+        with pytest.raises(OSError, match="injected"):
+            _raise(state_dir, "feat-ledger")
 
     assert _meta(state_dir, "feat-ledger") == {
         "plan_scope": "light", "plan_scope_rule": tracks.CREATED_SCOPE_RULE,
