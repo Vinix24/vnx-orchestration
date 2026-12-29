@@ -251,3 +251,20 @@ def test_copy_takes_an_unadded_folder_only_on_request(tmp_path, monkeypatch, wid
     copy = wheel_source_copy.copy_checkout(tmp_path / "copy", **options)
     assert (copy / "tracked.py").is_file()
     assert (copy / "unadded" / "new.py").is_file() is wide
+
+
+def test_sizes_skips_a_vanished_entry_only_and_raises_on_an_unreadable_one(tmp_path, monkeypatch):
+    (tmp_path / "seats.ndjson").write_text("one")
+
+    def _raise(error):
+        def _lstat(path):
+            raise error(path)
+
+        return _lstat
+
+    with monkeypatch.context() as patched:
+        patched.setattr(checkout_guard, "_lstat", _raise(FileNotFoundError))
+        assert checkout_guard._sizes(str(tmp_path)) == {}
+        patched.setattr(checkout_guard, "_lstat", _raise(PermissionError))
+        with pytest.raises(PermissionError):
+            checkout_guard._sizes(str(tmp_path))
