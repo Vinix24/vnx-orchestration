@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run one independent reproduction on the old and the new commit (ADR-126, decisions 4 to 6).
 
-The new tree gets ``tests/`` and the root conftest of the old side, data files too, so no test file of the repair
-decides the result. Each side runs twice in a macOS sandbox that is proven first. Prints one JSON object without
-any text of pytest. Exit 0 for every verdict, 2 for a refusal (``refused`` holds the reason code; no test ran).
+The new tree gets ``tests/``, the root conftest and the pytest settings of the old side, data files too, so no test
+file of the repair decides the result. Each side runs twice, every run in its own proven macOS sandbox. Prints one
+JSON object without any text of pytest. Exit 0 for every verdict, 2 for a refusal (``refused`` holds the reason code; no test ran).
 """
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ import red_on_base as rob
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env
 
 TEST = "tests/test_independent_reproduction.py"
+# A repair that needs its own settings gives a false red, never a false `confirmed` (ADR-126, decision 5).
+PYTEST_SETTINGS = ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", "pyproject.toml")
 VERDICTS = {("red", "green"): "confirmed", ("green", "green"): "not_reproduced",
             ("red", "red"): "not_repaired", ("green", "red"): "wrong_way_round"}
 REASONS = ("test_count", "parameter", "collection_error", "other_exception", "skip", "timeout", "missing_side")
@@ -53,8 +55,8 @@ def resolve_commits(repo: Path, old: str, new: str | None) -> dict:
     return commits
 
 
-def sandbox_command(work: Path, git_dir: Path, home: Path | None = None) -> list:
-    """The command that runs what follows it in the sandbox; its profile is ``work/kit/profile.sb``."""
+def sandbox_command(work: Path, git_dir: Path, tree: Path, folder: Path, home: Path | None = None) -> list:
+    """The command that runs what follows it in the sandbox of one run, which writes only in *tree* and *folder*."""
     try:
         claude_sandbox.preflight()
         named = claude_sandbox.deny_read_paths(home)
@@ -64,10 +66,10 @@ def sandbox_command(work: Path, git_dir: Path, home: Path | None = None) -> list
     def rule(paths, kind="subpath") -> str:
         return " ".join(f"({kind} {json.dumps(str(path), ensure_ascii=False)})" for path in paths)
 
-    profile, main = work / "kit" / "profile.sb", git_dir.parent
+    profile, main = work / "kit" / f"{folder.name}.sb", git_dir.parent
     profile.write_text(f"""(version 1) (allow default) (deny network* appleevent-send job-creation file-write*)
 (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd"))
-(allow file-write* {rule([work / "old", work / "new", work / "run"])} (literal "/dev/null"))
+(allow file-write* {rule([tree, folder])} (literal "/dev/null"))
 (deny file-read* {rule([main])})
 (allow file-read* {rule([git_dir, work])})
 (allow file-read-metadata {rule([main], "literal")}) ; git resolves the way to .git
@@ -84,11 +86,11 @@ def run_env(folder: Path, work: Path) -> dict:
     return {**env, "HOME": str(folder / "home"), "TMPDIR": str(folder / "tmp"), "PYTHONPATH": str(work / "kit")}
 
 
-def prove(command: list, work: Path) -> None:
+def prove(command: list, work: Path, folder: Path) -> None:
     """Refuse unless a write outside and a network connection both fail inside *command*."""
-    argv = [*command, sys.executable, "-c", PROBE, str(work / "run" / "inside"), str(work / "outside")]
+    argv = [*command, sys.executable, "-c", PROBE, str(folder / "probe" / "inside"), str(work / "outside")]
     try:
-        env = run_env(work / "run" / "probe", work)
+        env = run_env(folder / "probe", work)
         done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         raise rob.InputError("sandbox_not_proven", str(exc)) from exc
@@ -132,13 +134,13 @@ def make_trees(repo: Path, work: Path, commits: dict) -> bool:
     if "new" in commits and not refused:
         shutil.rmtree(work / "new" / "tests", ignore_errors=True)  # what is left, a link too, stops the copy
         shutil.copytree(work / "old" / "tests", work / "new" / "tests", symlinks=True)
-        refused = rob.copy_head_tests(work / "old", work / "new", [TEST], ["conftest.py"])
+        refused = rob.copy_head_tests(work / "old", work / "new", [TEST], ["conftest.py", *PYTEST_SETTINGS])
     print(*refused.values(), file=sys.stderr)
     return bool(refused)
 
 
 def reproduce(repo: Path, source: bytes, commits: dict, timeout: float) -> dict:
-    """Prove the sandbox, make the trees, run each side twice; only the evidence in ``run`` stays on disk."""
+    """Prove the sandbox of each run, make the trees, run each side twice; only the evidence in ``run`` stays."""
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="reproduce-finding-")))
     temporary = [work]
     try:
@@ -146,15 +148,17 @@ def reproduce(repo: Path, source: bytes, commits: dict, timeout: float) -> dict:
         (work / "kit" / TEST).write_bytes(source)
         shutil.copy(HERE / "ci" / "pytest_collection_manifest.py", work / "kit")  # the sandbox can close scripts/ci
         git_dir = Path(rob._git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir", strict=True))
-        command = sandbox_command(work, git_dir.resolve())
-        prove(command, work)
+        planned = [(side, work / "run" / f"{side}-{turn}") for side in commits for turn in (1, 2)]
+        commands = {folder: sandbox_command(work, git_dir.resolve(), work / side, folder) for side, folder in planned}
+        for folder, command in commands.items():
+            prove(command, work, folder)
         missing, runs = make_trees(repo, work, commits), []
-        for side, name in [(side, work / "run" / f"{side}-{turn}") for side in commits for turn in (1, 2)]:
-            outcome = "missing_side" if missing else outcome_of(
-                rob.run_side(work / side, [TEST], name, timeout, run_env(name, work), command), work / side)
-            junit = name.with_suffix(".xml")
-            runs.append({"run": name.name, "outcome": outcome, "junit": str(junit) if junit.is_file() else None})
-        temporary = [work / "kit", *(path for path in (work / "run").iterdir() if path.is_dir())]
+        for side, folder in planned:
+            outcome = "missing_side" if missing else outcome_of(rob.run_side(
+                work / side, [TEST], folder / "result", timeout, run_env(folder, work), commands[folder]), work / side)
+            junit = folder / "result.xml"
+            runs.append({"run": folder.name, "outcome": outcome, "junit": str(junit) if junit.is_file() else None})
+        temporary = [work / "kit", *(folder / name for _, folder in planned for name in ("home", "tmp", "probe"))]
         return {"runs": runs, **judge([run["outcome"] for run in runs])}
     finally:
         for path in (work / "old", work / "new", *temporary):

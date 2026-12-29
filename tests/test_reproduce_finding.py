@@ -20,7 +20,7 @@ ENV = "not os.listdir(os.environ['HOME']) and 'INVENTED_PASS' not in os.environ 
 def load(tmp_path, monkeypatch, capsys):
     """``load(*real)`` gives ``run``: the main function, with a fake for each sandbox function not in *real*."""
     repo = _commit_all(tmp_path / "repo", {"pkg.py": "VALUE = 1\n", "tests/want": "0"}, {"pkg.py": "VALUE = 2\n"},
-                       {"conftest.py": ALL_GREEN, "tests/conftest.py": ALL_GREEN, "tests/want": "1", "tests/extra": ""})
+                       {"conftest.py": ALL_GREEN, "pytest.ini": "[pytest]\npython_functions = none_*\n", "tests/conftest.py": ALL_GREEN, "tests/want": "1", "tests/extra": ""})
     (tmp_path / "tmp").mkdir()
     monkeypatch.chdir(repo)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
@@ -65,6 +65,14 @@ def test_the_verdict_or_its_reason(load, expected, options):
     assert result["reason"] or all(Path(run["junit"]).is_file() for run in result["runs"])
 
 
+def test_every_run_gets_the_sandbox_of_its_own_tree_and_folder(load, monkeypatch):
+    run = load()
+    own = lambda *args: ["/usr/bin/env", f"OWN={':'.join(map(str, args[2:4]))}"]
+    monkeypatch.setattr(run.program, "sandbox_command", own)
+    body = "assert pkg.VALUE == 2 and os.environ['OWN'] == os.getcwd() + ':' + os.path.dirname(os.environ['TMPDIR'])"
+    assert run(body=body)[1]["verdict"] == "confirmed"
+
+
 @pytest.mark.parametrize("code,options", [
     ("old_is_no_ancestor", {"old": NEW, "new": OLD}), ("commit_unknown", {"new": "nowhere"}),
     ("test_file_unusable", {}), ("no_sandbox", {}), ("sandbox_not_proven", {})])  # the last: env lets a write through
@@ -89,12 +97,15 @@ def test_host_real_profile_stops_write_network_and_secret(load, tmp_path):
     if sys.platform != "darwin" or subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]).returncode:
         pytest.skip("host_sandbox: needs a macOS host outside any sandbox")
     assert run()[1]["verdict"] == "confirmed"
-    (tmp_path / "work" / "kit").mkdir(parents=True)
+    work = tmp_path / "work"
+    for name in ("kit", "old", "new", "run/old-1", "run/new-1"):
+        (work / name).mkdir(parents=True)
     (tmp_path / ".claude.json").write_text("an invented secret")
-    command = run.program.sandbox_command(tmp_path / "work", tmp_path / "repo" / ".git", home=tmp_path)
+    folder, git_dir = work / "run" / "old-1", tmp_path / "repo" / ".git"
+    command = run.program.sandbox_command(work, git_dir, work / "old", folder, home=tmp_path)
     with socket.create_server(("127.0.0.1", 0)) as server:
         for code in (f"import socket; socket.create_connection({server.getsockname()}, 5)",
                      *(f"open({str(tmp_path / name)!r})" for name in (".claude.json", "repo/pkg.py")),
-                     f"open({str(tmp_path / 'outside')!r}, 'w')"):
+                     *(f"open({str(path)!r}, 'w')" for path in (tmp_path / "outside", work / "new" / "x", work / "run/new-1/x"))):
             done = subprocess.run([*command, sys.executable, "-c", code], capture_output=True, text=True)
             assert done.returncode == 1 and "Operation not permitted" in done.stderr, code
