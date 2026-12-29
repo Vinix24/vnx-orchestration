@@ -130,7 +130,7 @@ def test_failing_local_step_raises_with_its_name(repo, monkeypatch, step):
 def test_empty_local_diff_raises(repo, monkeypatch):
     clone, _ = repo
     _patch_run(monkeypatch, _git(clone, "rev-parse", "HEAD"))
-    with pytest.raises(RuntimeError, match="git diff.*empty"):
+    with pytest.raises(gate_runner.EmptyPrDiff, match="PR #7 has an empty diff"):
         GateRunner._fetch_gh_pr_diff(7)
 
 
