@@ -30,12 +30,15 @@
     two projects' supervisors never share a lock, PID file, or state root
     even while both run concurrently on the same machine.
 
-    KeepAlive only on a NON-zero exit: the supervisor's own singleton
-    enforcement exits 0 (not an error) both when another instance already
-    holds the lock and when the VNX_STATE_DIR/PAUSED marker is present
-    (`vnx resume` clears it) — SuccessfulExit=false means launchd leaves
-    those clean exits alone instead of respawning into a tight loop, and
-    still restarts the supervisor after a real crash (non-zero exit).
+    KeepAlive only on a NON-zero exit. The supervisor exits 0 when another
+    instance already holds the lock and when the VNX_STATE_DIR/PAUSED marker
+    is present (`vnx resume` clears it): launchd leaves those alone instead of
+    respawning into a tight loop. It starts the supervisor again after a crash
+    and after a stop from outside: SIGTERM ends it with 143, SIGINT with 130.
+
+    To stop the job on purpose, take it out with
+    `launchctl bootout gui/$(id -u)/com.vnx.receipt-processor.${VNX_PROJECT_ID}`.
+    After `launchctl kill` it comes back.
 
     Installed manually via reload_plist.sh (not yet wired into vnx init;
     see com.vnx.gate-obligation-runner.plist's comment for the matching
