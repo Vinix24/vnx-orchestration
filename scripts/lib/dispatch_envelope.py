@@ -1360,7 +1360,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         # Rij-7: enforce push+PR BEFORE the teardown removes the worktree (the only
         # handle to the local branch). Only when the worker itself reported success.
         # A finding-verifier publishes nothing: the lane takes its test file (ADR-126).
-        if result.status == "success":
+        if result.status == "success" or is_verifier(enriched_spec.role):
             result = (partial(take_reproduction, _exit) if is_verifier(enriched_spec.role) else _enforce_push_pr)(
                 dispatch_id=plan.dispatch_id,
                 branch=target_branch,
