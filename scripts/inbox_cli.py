@@ -147,7 +147,7 @@ def _show(args, project_id: str, sdir, root) -> int:
 
 
 def _decision_logdir(project_id: str):
-    """<checkout of the project>/daily-log, or None when no checkout is known. Never the folder of the code."""
+    """(<checkout of the project>/daily-log, "") or (None, why not). Never the folder of the code."""
     from forge_project_target import PROJECT_MARKER, checkout_project_id, project_checkout_path
     checkout = project_checkout_path(project_id)
     if checkout is None:
@@ -155,7 +155,15 @@ def _decision_logdir(project_id: str):
         marked = next((d for d in (cwd, *cwd.parents) if (d / PROJECT_MARKER).exists()), None)
         if marked is not None and checkout_project_id(marked) == project_id:
             checkout = marked
-    return checkout / "daily-log" if checkout else None
+        if checkout is None:
+            return None, (f"no checkout of project '{project_id}' is known (not in ~/.vnx/projects.json, no "
+                          ".vnx-project-id with this id here); run `vnx init` in its checkout, the next "
+                          "answer then writes it")
+    elif (found := checkout_project_id(checkout)) != project_id:
+        seen = f"carries project id '{found}'" if found else f"has no valid {PROJECT_MARKER}"
+        return None, (f"registered path {checkout} {seen}, expected '{project_id}'; fix ~/.vnx/projects.json "
+                      "or that marker, the next answer then writes it")
+    return checkout / "daily-log", ""
 
 
 def _register_exposed(logdir: Path) -> bool:
@@ -177,11 +185,9 @@ def _sync_decision(args, project_id: str, sdir, point_id: str) -> None:
     """Decision for the answer just recorded; a failure is named on stderr and never undoes the answer."""
     try:
         import besluiten_adapter
-        logdir = Path(args.logdir) if args.logdir else _decision_logdir(project_id)
+        logdir, why = (Path(args.logdir), "") if args.logdir else _decision_logdir(project_id)
         if logdir is None:
-            return _not_recorded(f"no checkout of project '{project_id}' is known (not in ~/.vnx/projects.json, no "
-                                 ".vnx-project-id with this id here); run `vnx init` in its checkout, the next "
-                                 "answer then writes it")
+            return _not_recorded(why)
         if _register_exposed(logdir):
             return _not_recorded(f"git does not ignore {logdir}/besluiten.ndjson; this file must be ignored first "
                                  "(add it to .gitignore), the next answer then writes it")

@@ -323,3 +323,25 @@ def test_failure_line_names_the_reason(two, monkeypatch, capsys):
     (dirs["proj-a"] / "daily-log").write_text("a file, not a folder")
     err = _answer(dirs, capsys).err
     assert "decision not recorded: FileExistsError: " in err and "File exists" in err
+
+
+@pytest.mark.parametrize("marker,here,seen", [
+    ("proj-b", "code", "carries project id 'proj-b'"),
+    ("proj-b", "proj-a", "carries project id 'proj-b'"),
+    (None, "proj-a", "has no valid .vnx-project-id"),
+    ("not a valid id!", "proj-a", "has no valid .vnx-project-id"),
+])
+def test_registered_path_without_the_marker_of_the_project(two, monkeypatch, capsys, marker, here, seen):
+    """proj-b: proj-a is registered on the folder of proj-b; else the registered folder itself lacks the marker."""
+    dirs, home = two
+    registered = dirs["proj-b" if marker == "proj-b" else "proj-a"]
+    if marker is None:
+        (registered / ".vnx-project-id").unlink()
+    else:
+        (registered / ".vnx-project-id").write_text(marker + "\n")
+    (home / ".vnx" / "projects.json").write_text(
+        json.dumps({"projects": [{"project_id": "proj-a", "path": str(registered)}]}))
+    monkeypatch.chdir(dirs[here])
+    err = _answer(dirs, capsys, "--project-id", "proj-a").err
+    assert f"decision not recorded: registered path {registered} {seen}, expected 'proj-a'" in err
+    assert not any((dirs[n] / "daily-log").exists() for n in ("proj-a", "proj-b", "code"))
