@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -35,7 +36,13 @@ def _accepted(state_dir: Path, project_id: str, dispatch_id: str) -> None:
         raise Refused("no_accept", "the last outcome decision of this dispatch is not accept")
 
 
-def _pinned_head(root: Path, pr: int, dispatch_id: str) -> str:
+def _read_commit(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F]{12,40}", value):
+        raise argparse.ArgumentTypeError("name the commit that was read: 12 to 40 hexadecimal characters")
+    return value.lower()
+
+
+def _pinned_head(root: Path, pr: int, dispatch_id: str, read: str) -> str:
     command = ["gh", "pr", "view", str(pr), "--json", "headRefOid,headRefName,state"]
     try:
         done = subprocess.run(command, cwd=str(root), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
@@ -51,6 +58,8 @@ def _pinned_head(root: Path, pr: int, dispatch_id: str) -> str:
         raise Refused("pr_closed")
     if branch != f"dispatch/{dispatch_id}":
         raise Refused("other_dispatch", "the branch of the PR is not the branch of this dispatch")
+    if not head.startswith(read):
+        raise Refused("head_moved", "the head of the PR is not the commit that was read")
     return head
 
 
@@ -102,7 +111,7 @@ def _start(args: argparse.Namespace, root: Path, state_dir: Path, project_id: st
         else:
             pr_carry.load_state(state_dir, project_id, args.pr)
             _accepted(state_dir, project_id, args.dispatch_id)
-            _spawn(args, root, state_dir, _pinned_head(root, args.pr, args.dispatch_id), lock_fd)
+            _spawn(args, root, state_dir, _pinned_head(root, args.pr, args.dispatch_id, args.head), lock_fd)
             word = "started"
     except pr_carry.StateUnreadable as exc:
         return _refuse(args, Refused(pr_carry.UNREADABLE, str(exc)))
@@ -195,8 +204,8 @@ def _parser() -> argparse.ArgumentParser:
     for command in (start, run):
         command.add_argument("--dispatch-id", required=True)
         command.add_argument("--ci-limit-minutes", type=float, default=pr_carry.LIMITS["ci_minutes"])
+        command.add_argument("--head", required=True, type=_read_commit, help="the commit that was read")
     wait.add_argument("--timeout", type=float, default=pr_carry.LIMITS["wait_minutes"], metavar="MINUTES")
-    run.add_argument("--head", required=True)
     run.add_argument("--ready-fd", type=int, required=True)
     run.add_argument("--lock-fd", type=int, required=True)
     return parser

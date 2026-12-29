@@ -46,7 +46,7 @@ def test_a_step_done_for_this_head_is_not_done_again_and_another_head_starts_ove
 
 def test_two_starts_at_the_same_moment_give_one_chain(world):
     release = held(world)
-    command = world.command("start", "5", "--dispatch-id", DISPATCH)
+    command = world.command("start", "5", "--dispatch-id", DISPATCH, "--head", HEAD)
     both = [subprocess.Popen(command, env=world.env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
     said = sorted(p.communicate(timeout=60)[0].strip() for p in both)
     assert said == ["already_running pr=5", "started pr=5"] and [p.returncode for p in both] == [0, 0]

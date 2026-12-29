@@ -104,11 +104,12 @@ class World:
     def run(self, *args):
         return subprocess.run(self.command(*args), env=self.env, capture_output=True, text=True, timeout=90)
 
-    def start(self, *extra):
-        return self.run("start", "5", "--dispatch-id", DISPATCH, *extra)
+    def start(self, *extra, pr="5"):
+        head = self.ctl["head"] if len(self.ctl["head"]) >= 12 else HEAD
+        return self.run("start", pr, "--dispatch-id", DISPATCH, "--head", head, *extra)
 
-    def wait(self, minutes="1"):
-        return self.run("wait", "5", "--timeout", minutes, "--json")
+    def wait(self, minutes="1", pr="5"):
+        return self.run("wait", pr, "--timeout", minutes, "--json")
 
     def file(self, suffix="json") -> Path:
         return self.state / "pr_carry" / f"5.{suffix}"
@@ -250,3 +251,55 @@ def test_each_workflow_has_its_own_snapshot_file_and_the_default_keeps_its_name(
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     assert cs.CiSnapshot(world.root).path.name == "acme-widget.json"
     assert cs.CiSnapshot(world.root, workflow="other.yml").path.name == "acme-widget--other.yml.json"
+
+
+def test_a_second_chain_on_the_same_head_writes_its_own_line(world):
+    world.set(conclusion="failure")
+    assert ended(world)[1]["result"] == "ci_red"
+    world.set(conclusion="success")  # the red run was run again
+    for cached in (world.home / ".vnx-data").rglob("*.json"):
+        cached.unlink()
+    code, end = ended(world)
+    assert (code, end["result"]) == (0, "ready_for_review")
+    assert [e["code"] for e in world.events()] == ["ci_red", "passed"]
+
+
+def chain_with_a_fault(world, monkeypatch):
+    """The real chain body in this process, with a CI step that raises."""
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lib"))
+    import pr_carry
+
+    def step_ci(ctx):
+        raise RuntimeError("boom")
+
+    for name, value in world.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(pr_carry, "STEPS", (step_ci,))
+    return pr_carry, lambda: pr_carry.chain_main(world.root, world.state, PROJECT, 5, DISPATCH, HEAD, 1.0, lambda: None)
+
+
+def test_an_unexpected_fault_leaves_a_ledger_line(world, monkeypatch):
+    chain_with_a_fault(world, monkeypatch)[1]()
+    assert json.loads(world.file().read_text())["end"]["code"] == "internal_error"
+    assert [(e["step"], e["code"]) for e in world.events()][-1:] == [("ci", "internal_error")]
+
+
+def test_a_fault_stays_the_end_when_its_ledger_line_cannot_be_written(world, monkeypatch, capsys):
+    pr_carry, run = chain_with_a_fault(world, monkeypatch)
+    monkeypatch.setattr(pr_carry, "record_step", lambda *args, **kwargs: False)
+    run()
+    assert json.loads(world.file().read_text())["end"]["code"] == "internal_error"
+    said = capsys.readouterr().err
+    assert "internal_error: RuntimeError: boom" in said and "ledger_unwritable" in said
+
+
+def test_start_refuses_a_head_that_t0_did_not_read(world):
+    refused = world.run("start", "5", "--dispatch-id", DISPATCH, "--head", OTHER_HEAD[:12])
+    assert (refused.returncode, refused.stdout.strip()) == (3, "head_moved pr=5")
+    assert not world.file().exists()
+
+
+def test_start_refuses_a_commit_named_with_too_few_characters(world):
+    refused = world.run("start", "5", "--dispatch-id", DISPATCH, "--head", HEAD[:11])
+    assert refused.returncode == 2 and "12 to 40" in refused.stderr
+    assert not world.file().exists()
