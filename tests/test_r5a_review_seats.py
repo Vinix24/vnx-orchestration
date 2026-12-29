@@ -268,7 +268,7 @@ class TestEverySeatGetsItsOwnReviewer:
         assert [hop["gate"] for hop in codex_seat["takeover_path"]] == ["codex_gate"]
         assert glm_seat["takeover_path"] == [{
             "gate": "glm_gate", "reason": "reads_another_seat", "status": "held",
-            "detail": "glm_gate already reads seat codex_gate in this request",
+            "detail": "glm_gate already reads seat codex_gate on this head",
         }]
         assert "glm_gate reads another seat" in glm_seat["failure_reason"]
         assert [r["gate"] for r in env["receipts"]] == ["glm_gate", "claude_gate"]

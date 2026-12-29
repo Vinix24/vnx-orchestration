@@ -53,6 +53,7 @@ from gate_status import REQUEST_ORIGIN_DOOR, decided_verdict, has_complete_evide
 from governance_emit import _classify_lane_log_text
 import harness_seat_admission
 from provider_switch import SCOPE_GLOBAL, SOURCE_LANE_UNSANDBOXED, SwitchDecision, family_of
+from review_seat_evaluation import read_request, request_unreadable, reviewer_gates, stated_seat
 from review_vendor import (
     MODEL_MATCH_STATUS,
     BuilderVendor,
@@ -617,8 +618,8 @@ def _standing_verdict_gap(existing: Dict[str, Any], head_sha: str) -> str:
     return evidence_error(existing)
 
 
-# A hop for a gate that already reads ANOTHER seat of the same request (OI-2058,
-# R5a). The gate is not unavailable: it is taken, and a reviewer fills at most one
+# A hop for a gate that already reads ANOTHER seat on the same head (OI-2058, R5a;
+# across calls since OI-3808). The gate is not unavailable: it is taken, and a reviewer fills at most one
 # seat, so the seat walks on to the next distinct reviewer.
 _HELD_HOP_STATUS = "held"
 _HELD_HOP_REASON = "reads_another_seat"
@@ -629,7 +630,7 @@ def _held_seat_hop(gate: str, holder: str) -> Dict[str, Any]:
         "gate": gate,
         "reason": _HELD_HOP_REASON,
         "status": _HELD_HOP_STATUS,
-        "detail": f"{gate} already reads seat {holder} in this request",
+        "detail": f"{gate} already reads seat {holder} on this head",
     }
 
 
@@ -698,6 +699,33 @@ def _held_reviewers(requested: Iterable[Dict[str, Any]]) -> Dict[str, str]:
         for payload in requested
         if payload.get("status") not in _REVIEW_REQUEST_REFUSED_STATUSES
     }
+
+
+def _held_on_head(requests_dir: Path, pr_number: int, head_sha: str, asked: Iterable[str]) -> Dict[str, str]:
+    """Reviewer gate -> the seat it reads on ``head_sha`` for an EARLIER call, from the request records (OI-3808).
+
+    The seats of this call (``asked``) are left out: a seat that is asked again holds nothing from before. A
+    refused request holds nothing, and neither does a run that ended without a verdict: ``commit_gate_outcome``
+    ends its request ``unavailable`` or ``not_executable``, both refused statuses. Any other status holds, an
+    unknown one included. A record that is there and cannot be read holds its reviewer, whatever is asked: it may
+    be the evidence of another seat. An unknown head holds nothing, as before OI-3808."""
+    if not head_sha:
+        return {}
+    asked, pr_id, held = frozenset(asked), str(pr_number), {}
+    for gate in reviewer_gates(tuple(asked)):
+        if request_unreadable(requests_dir, pr_id, gate):
+            logger.warning(
+                "gate_request_handler: the request record of %s for pr=%s in %s cannot be read; it counts as "
+                "reading another seat and is not asked", gate, pr_id, requests_dir,
+            )
+            held[gate] = "unknown (unreadable request record)"
+            continue
+        seat = stated_seat(requests_dir, pr_id, gate, head_sha)
+        # A record that is gone since has no status, and that holds too.
+        status = str((read_request(requests_dir, pr_id, gate) or {}).get("status"))
+        if seat and seat not in asked and status not in _REVIEW_REQUEST_REFUSED_STATUSES:
+            held[gate] = seat
+    return held
 
 
 class GateRequestHandlerMixin:
@@ -1382,7 +1410,7 @@ class GateRequestHandlerMixin:
 
         ``reader`` is the first gate on the chain that is not recorded as
         exhausted or unreachable for this PR, not switched off, and not already
-        reading another seat of this request (``held``: reviewer gate -> the
+        reading another seat on this head (``held``: reviewer gate -> the
         seat it reads), and ``path`` is one hop per candidate passed over on the
         way (empty when ``gate`` itself reads). ``reader`` is ``None`` when the
         chain ran out with the last hop still passed over: a named terminal
@@ -1464,7 +1492,7 @@ class GateRequestHandlerMixin:
         ``hop`` is the takeover-path entry when ``current`` is passed over, else
         ``None`` (``current`` reads). ``verdict_stands`` is True only for a
         switched-off candidate whose own decided verdict on this head holds the
-        seat. A candidate already reading another seat of this request is passed
+        seat. A candidate already reading another seat on this head is passed
         over first, whatever its record says: a reviewer fills at most one seat.
         """
         if current in held:
@@ -1641,7 +1669,9 @@ class GateRequestHandlerMixin:
         the next DISTINCT reviewer (deepseek, then glm). A seat with no distinct
         reviewer left is booked unfillable by name (``_chain_exhausted_result``,
         ``reason=no_distinct_reviewer``, ``reviewers_tried``), also when the
-        seat's own gate is held and has no successor.
+        seat's own gate is held and has no successor. ``request_reviews`` adds the
+        reviewers that an EARLIER call gave a seat on this head
+        (``_held_on_head``, OI-3808), except for the seats it asks itself.
 
         Only a request that went out counts. An earlier request the gate itself
         refused (``not_executable``, ``unavailable``, ``blocked``,
@@ -1910,8 +1940,8 @@ class GateRequestHandlerMixin:
         ``DEFAULT_REVIEW_STACK``. An unknown or retired name raises
         ``review_seats.ReviewSeatError`` before anything is requested. The
         entries are requested in stack order; a seat walks the takeover chain
-        past every reviewer an earlier seat of this round already holds
-        (``_dispatch_review_seat``), an extra gate (``ci_gate``, an optional
+        past every reviewer an earlier seat of this round, or a seat of an earlier
+        call on this head, already holds (``_dispatch_review_seat``), an extra gate (``ci_gate``, an optional
         gate) is requested once and fills no seat.
 
         Every seat's payload, and the request record it writes, carries
@@ -1961,6 +1991,7 @@ class GateRequestHandlerMixin:
         builder = self._builder_vendor(dispatch_id, pr_number, branch)
         risk = self._review_risk(pr_number=pr_number, head=head, caller_class=risk_class, dispatch_id=dispatch_id)
         risk_record = risk.to_record()
+        held_before = _held_on_head(self.requests_dir, pr_number, head.sha(), seats.seats)
 
         for gate in seats.stack:
             seat_fields = {
@@ -1973,7 +2004,7 @@ class GateRequestHandlerMixin:
                 override_b3=override_b3, override_b3_carrier=override_b3_carrier,
             ) or self._dispatch_review_seat(
                 gate, pr_number, branch, risk.risk_class, changed_files, mode, dispatch_id, chain=chain,
-                held=_held_reviewers(requested), head=head, seat_fields=seat_fields, builder=builder,
+                held={**held_before, **_held_reviewers(requested)}, head=head, seat_fields=seat_fields, builder=builder,
             )
             requested.append(payload)
             self._emit_review_request_receipt(
@@ -2226,7 +2257,8 @@ class GateRequestHandlerMixin:
         (takeover annotation with the seat's whole path, seat fields, receipt)
         and its payload returned.
 
-        ``held`` is every reviewer of this call that still holds a seat; the
+        ``held`` is every reviewer that still holds a seat, of this call or of an
+        earlier one on this head (``_held_on_head``); the
         seat's own reviewer is left out, so its fresh record decides, not the
         fact that it held the seat. A walk that runs out, or stops at a
         switched-off seat's standing verdict, books nothing here: the seat keeps
