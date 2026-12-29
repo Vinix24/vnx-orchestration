@@ -625,12 +625,34 @@ def _readable(fold: Fold, message_id: str, reader: Listener, book: Any) -> Messa
     return message
 
 
+def _runner_fresh(fold: Fold, now: datetime) -> bool:
+    return _call("sweep_stale", frozenset(), "agent_message_sweep", "runner_is_fresh", fold, now=now,
+                 fresh_s=_number("VNX_MSG_SWEEP_FRESH_S")) is True
+
+
+def sent_last_hour(fold: Fold, from_role: str, to_role: str, now: datetime) -> int:
+    """The messages of this route in the last hour: what ``VNX_MSG_RATE_PER_HOUR`` limits."""
+    return sum((m.from_role, m.to_role) == (from_role, to_role) and _parse_ts(m.ts) > now - timedelta(hours=1)
+               for m in fold.messages.values())
+
+
+def refuses_sendmessage(directory: Path, fold: Fold, book: Any, from_role: str, to_role: str, *,
+                        now: datetime) -> bool:
+    """True only when the switch is on and ``vnx msg send`` can take this route now. No writes; raises when
+    a setting or a check cannot be read."""
+    if not (_flag("VNX_MSG_REFUSE_SENDMESSAGE") and _flag("VNX_MSG_ENABLED")):
+        return False
+    states = _call("roles_unavailable", frozenset(), "agent_message_roles", "listener_states", fold, book)
+    return (states.get(to_role) == "listening" and _runner_fresh(fold, now)
+            and os.access(directory, os.W_OK | os.X_OK)
+            and sent_last_hour(fold, from_role, to_role, now) < _number("VNX_MSG_RATE_PER_HOUR"))
+
+
 def _switch_line(fold: Fold, now: datetime) -> List[dict]:
     """Decision 13: the first write that sees the switch on needs a fresh fixed runner and records it."""
     if fold.switched_on:
         return []
-    if _call("sweep_stale", frozenset(), "agent_message_sweep", "runner_is_fresh", fold, now=now,
-             fresh_s=_number("VNX_MSG_SWEEP_FRESH_S")) is not True:
+    if not _runner_fresh(fold, now):
         raise Refused("sweep_stale", "no fixed runner swept recently: VNX_MSG_SWEEP_FRESH_S")
     return [{"message_id": None, "event": "switch", "project_id": None, "state": "on"}]
 
@@ -698,10 +720,8 @@ def send(directory: Path, *, cwd: Path, to_role: str, kind: str, data_class: str
             line = {"message_id": made[0], "event": "sent", "project_id": me.project_id, "from_role": me.role,
                     "from_session": me.session, "from_account": me.account, "from_harness": me.harness,
                     "generation": me.generation, "idempotency_key": idempotency_key, **content}
-            recent = [m for m in fold.messages.values() if (m.from_role, m.to_role) == (me.role, to_role)
-                      and _parse_ts(m.ts) > now - timedelta(hours=1)]
             _verdict(SEND_CODES, "agent_message_policy", "check_send", line, sender=me, book=book,
-                     sent_last_hour=len(recent), rate_limit=_number("VNX_MSG_RATE_PER_HOUR"),
+                     sent_last_hour=sent_last_hour(fold, me.role, to_role, now), rate_limit=_number("VNX_MSG_RATE_PER_HOUR"),
                      cross_account=_flag("VNX_MSG_CROSS_ACCOUNT"))
             _require_class(content["data_class"])
             return switch + [line]
