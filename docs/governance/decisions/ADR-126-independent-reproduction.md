@@ -60,8 +60,8 @@ A PR that repairs a bug brings its own test. `red_on_base` runs that test on the
 | `verify` | not used: it takes the tests from the new commit |
 | `compare`, `classify_verdict` | not used: every red on the new side becomes `fails_on_head`, and whether that red was an assertion is lost |
 
-- **The test surroundings come from the old commit.** The program writes the file in the old tree, and then copies it to the new tree with the changed conftests and helpers of the old one. A conftest that only the new commit has is deleted there. A conftest of the builder can then not turn the test green. When the new code needs its new conftest, the result can be a false red, not a false `confirmed`.
-- **The file is code from a model, so it runs in a sandbox.** It gets no network, writes only in the two trees and their temp folder, reads no secrets or stores, and has an environment without keys (`env_scrub_patterns.scrub_env`) and an empty `HOME`. Without that sandbox the program refuses, as ADR-100 does for a lane.
+- **The test surroundings come from the old commit.** The program writes the file in the old tree. The new tree gets the whole of `tests/`, the root conftest and the pytest settings (`pytest.ini`, `pyproject.toml` and the other files pytest reads them from) of the old one. One of these that only the new commit has is deleted there. A conftest or a setting of the builder can then not turn the test green. When the new code needs its own, the result can be a false red, not a false `confirmed`.
+- **The file is code from a model, so it runs in a sandbox.** It gets no network, writes in each run only in the tree and the folder of that run, reads no secrets or stores, and has an environment without keys (`env_scrub_patterns.scrub_env`) and an empty `HOME`. Without that sandbox the program refuses, as ADR-100 does for a lane.
 - **Each side runs twice.** Two outcomes that differ are `unusable`: a test that depends on the clock would otherwise confirm by chance.
 
 **6. Five verdicts, a closed set.** "Red" is an assertion failure and nothing else.

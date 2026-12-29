@@ -288,12 +288,13 @@ def read_side(xml_path: Path, manifest_path: Path, exitstatus: int) -> Side:
     return Side(outcomes, nodeids, collection, [])
 
 
-def run_side(tree: Path, files: list, prefix: Path, timeout: float) -> Side:
+def run_side(tree: Path, files: list, prefix: Path, timeout: float, environ=None, command=()) -> Side:
     """One pytest run in *tree*, returned as its evidence (``read_side``) or as the ``problem`` why none."""
+    # environ: instead of the environment of this process; command: what stands in front of pytest (a sandbox)
     xml_path, manifest_path = prefix.with_suffix(".xml"), prefix.with_suffix(".json")
-    env = dict(os.environ)
+    env = dict(os.environ if environ is None else environ)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tree), str(SCRIPTS_CI), env.get("PYTHONPATH")]))
-    argv = [sys.executable, "-m", "pytest", "--continue-on-collection-errors",
+    argv = [*command, sys.executable, "-m", "pytest", "--continue-on-collection-errors",
             "-p", "no:cacheprovider", "-p", "pytest_collection_manifest",
             "--collection-manifest", str(manifest_path), "--collection-manifest-phase", prefix.name,
             "--junitxml", str(xml_path), *files]
