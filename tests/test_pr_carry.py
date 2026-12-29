@@ -97,7 +97,8 @@ def held(name):
 note("ask", os.getpid(), opt("--pr"), opt("--review-stack"), opt("--branch"), sys.argv[1])
 print(ctl.get("out", ""), flush=True); print(ctl.get("say", ""), file=sys.stderr)
 if ctl.get("hang"):
-    note("below", subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True).pid)
+    note("below", subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True).pid,
+         os.getppid())
     time.sleep(60)
 held("before")
 for gate in [] if "out" in ctl else opt("--review-stack").split(","):

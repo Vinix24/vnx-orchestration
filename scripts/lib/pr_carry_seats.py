@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import math
 import os
 import re
 import signal
@@ -31,6 +32,8 @@ FILES_EVERY_S = 5.0  # a look at the record files, on this disk
 HEAD_EVERY_S = 30.0  # a read of the head at GitHub
 HEAD_READS, HEAD_AGAIN_S = 3, 5.0  # before a head is unknown (OI-3786)
 _GRACE_S = 5.0  # between asking a run to stop and forcing it
+_ENDING_S = 2 * (10.0 + _GRACE_S)  # what ``_end_tree`` may take: twice a listing of the processes and the grace
+_OVER_LIMIT = 124  # the exit code of the supervisor that ended its run on the limit
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _TEXT_KEYS = ("message", "summary", "description", "title")
 
@@ -270,8 +273,8 @@ def _own_ask_runs(ctx: pr_carry.Context) -> bool:
 
 @contextlib.contextmanager
 def _review_lock(ctx: pr_carry.Context) -> Iterator[Optional[int]]:
-    """The one review place of the project, or None while another run holds it. The run that is started inherits
-    the descriptor, so the place stays taken when the chain dies and is free when both are gone."""
+    """The one review place of the project, or None while another run holds it. The supervisor and
+    its run inherit the descriptor, so the place stays taken when the chain dies and is free when all are gone."""
     path, own = _review_place(ctx)
     with open(path, "a+b", buffering=0) as place:
         held: Optional[int] = place.fileno()
@@ -308,18 +311,24 @@ def _ask(ctx: pr_carry.Context, asked: Set[str]) -> Tuple[Optional[pr_carry.Outc
 
 
 def _run_child(ctx: pr_carry.Context, command: List[str], held: int) -> Tuple[bool, Optional[str]]:
-    """``(ended in time, reason code)``. The output goes to unlinked files, so only its masked form is kept."""
-    deadline = time.monotonic() + ctx.seat_limit_s
+    """``(ended in time, reason code)``. The output goes to unlinked files, so only its masked form is kept.
+
+    The limit is the supervisor's (``_watch``), so it also holds when this chain dies. A supervisor that hangs is
+    ended here. One that died is no answer: its run may live and hold the lock, and then the seat step waits."""
+    deadline = time.monotonic() + ctx.seat_limit_s + _ENDING_S
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        child = subprocess.Popen(command, cwd=str(ctx.root), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                 pass_fds=(held,))
+        child = subprocess.Popen(  # stdin carries the stderr of the run: what the supervisor says goes to our log
+            [sys.executable, str(Path(__file__).resolve()), "--watch", str(ctx.seat_limit_s), "--", *command],
+            cwd=str(ctx.root), stdin=err, stdout=out, pass_fds=(held,), start_new_session=True)
         while child.poll() is None and time.monotonic() < deadline:
             ctx.progress()
             with contextlib.suppress(subprocess.TimeoutExpired):  # not ended yet: the loop looks again
                 child.wait(timeout=min(FILES_EVERY_S, max(deadline - time.monotonic(), 0.01)))
-        ended = child.poll() is not None
-        if not ended:
+        if child.poll() is None:
             _end_tree(child)
+            ended = False
+        else:
+            ended = child.returncode != _OVER_LIMIT
         texts = [stream.seek(0) or stream.read().decode("utf-8", errors="replace") for stream in (out, err)]
     print(*(mask(text)[-4000:] for text in texts), sep="\n", file=sys.stderr, flush=True)
     try:
@@ -327,6 +336,20 @@ def _run_child(ctx: pr_carry.Context, command: List[str], held: int) -> Tuple[bo
     except (ValueError, KeyError, TypeError, AttributeError):
         named = []  # only ever a hint for a stop; the verdict is the evaluation's
     return ended, next(filter(None, named), None)
+
+
+def _watch(seconds: float, command: List[str]) -> int:
+    """The supervisor between the chain and its run: it stays until the run is gone, and ends it on the limit."""
+    if not (math.isfinite(seconds) and seconds > 0 and command):
+        raise ValueError("a supervisor needs a limit and a command")
+    # the lock is the one other descriptor it inherited, and ``close_fds=False`` passes that on
+    run = subprocess.Popen(command, stdin=subprocess.DEVNULL, stderr=sys.stdin, close_fds=False)
+    try:
+        run.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        _end_tree(run)
+        return _OVER_LIMIT
+    return 0
 
 
 def _descendants(root_pid: int) -> Dict[int, str]:
@@ -421,3 +444,9 @@ def step_warnings(ctx: pr_carry.Context) -> pr_carry.Outcome:
         return _stop(code, gates=sorted({row["gate"] for row in found}), counts=_counted(found))
     stop, _base = _read_pr(ctx)  # once more, right before ``ready``
     return stop or pr_carry.Outcome(True, "passed")
+
+
+if __name__ == "__main__":  # only for ``_run_child``
+    if sys.argv[1:2] != ["--watch"] or sys.argv[3:4] != ["--"]:
+        sys.exit("usage: pr_carry_seats.py --watch <seconds> -- <command>")
+    sys.exit(_watch(float(sys.argv[2]), sys.argv[4:]))

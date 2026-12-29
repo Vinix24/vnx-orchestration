@@ -5,6 +5,7 @@ J1 to J9 are the promises of ADR-128. A test that waits runs the chain in this p
 sleep moves, so it depends on no load; the others run the real command. No reviewer is started."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -15,7 +16,7 @@ import types
 
 import pytest
 
-from test_pr_carry import DISPATCH, HEAD, INVENTED, OTHER_HEAD, PROJECT, ended, in_process, until, world  # noqa: F401
+from test_pr_carry import DISPATCH, HEAD, INVENTED, OTHER_HEAD, PROJECT, REPO, ended, in_process, until, world  # noqa: F401
 
 STACK, TWO = "VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,deepseek_gate"
 WARNING = {"severity": "warning", "message": f"leaks {INVENTED}"}
@@ -375,23 +376,88 @@ for pid in one or pids[:lib.proc_listallpids(pids, ctypes.sizeof(pids))]:
 """
 
 
-def test_a6_a_run_over_the_limit_ends_with_everything_below_it_and_nothing_else(world):
-    """A6"""
+@pytest.fixture
+def hanging(world):
+    """A run that never ends by itself, next to a stranger. Whatever a failed test leaves of them ends here."""
     if sys.platform == "darwin":  # a builder sandbox refuses its setuid ``ps``; CI runs the real one
         shim = world.tmp / "bin" / "ps"
         shim.write_text(f"#!{sys.executable}\n{LIBPROC_PS}")
         shim.chmod(0o755)
     stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    world.review(hang=True)
     try:
-        world.review(hang=True)
-        code, end = ended(world, "--seat-limit-minutes", "0.05")
-        assert (code, end["result"], end["step"]) == (7, "timed_out", 2)
-        child, below = int(world.asked()[0][0]), int(world.asked("below")[0][0])
-        until(lambda: not alive(child) and not alive(below))
-        assert stranger.poll() is None
+        yield stranger
     finally:
         stranger.kill()
         stranger.wait()
+        chains = [json.loads(path.read_text()) for path in world.file().parent.glob("*.json")]
+        for pid in [state["pid"] for state in chains if not state["end"]] + [
+                int(pid) for row in world.asked("below") + [row[:1] for row in world.asked()] for pid in row]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+
+def test_a6_a_run_over_the_limit_ends_with_everything_below_it_and_nothing_else(world, hanging):
+    """A6"""
+    code, end = ended(world, "--seat-limit-minutes", "0.05")
+    assert (code, end["result"], end["step"]) == (7, "timed_out", 2)
+    child, below = int(world.asked()[0][0]), int(world.asked("below")[0][0])
+    until(lambda: not alive(child) and not alive(below))
+    assert hanging.poll() is None
+
+
+def test_a6_the_limit_also_holds_when_the_chain_is_dead(world, hanging):
+    """A6: the run would sleep 60 seconds, so only the limit of 6 seconds ends it within these 30."""
+    assert world.start("--seat-limit-minutes", "0.1").returncode == 0
+    until(lambda: world.asked("below"))
+    os.kill(state_of(world)["pid"], signal.SIGKILL)
+    assert world.wait().returncode == 8  # it died while the run lived
+    child, below = int(world.asked()[0][0]), int(world.asked("below")[0][0])
+    until(lambda: not alive(child) and not alive(below))
+    assert hanging.poll() is None
+    world.review(hold=str(world.tmp / "go"))
+    assert world.start("--seat-limit-minutes", "1", pr="6").returncode == 0
+    until(lambda: [row[1] for row in world.asked()] == ["5", "6"])
+
+
+def test_a5_a_dead_supervisor_is_no_answer_and_no_second_ask(world, hanging):
+    """A5: its run holds the lock, so the chain waits for it, and stops at its own limit of 12 seconds."""
+    assert world.start("--seat-limit-minutes", "0.2").returncode == 0
+    until(lambda: world.asked("below"))
+    os.kill(int(world.asked("below")[0][1]), signal.SIGKILL)
+    done = world.wait()
+    assert (done.returncode, json.loads(done.stdout)["result"], len(world.asked())) == (7, "timed_out", 1)
+    assert alive(int(world.asked()[0][0]))
+
+
+def test_a6_a_supervisor_that_hangs_is_ended_by_the_chain_and_counts_as_the_limit(chain, monkeypatch):
+    """A6: stopped before it starts anything, so nothing but the bound of the chain ends it."""
+    popen, hung = subprocess.Popen, []
+
+    def stopped(command, *args, **kwargs):
+        child = popen(command, *args, **kwargs)
+        if "--watch" in command:
+            child.send_signal(signal.SIGSTOP)
+            hung.append(child)
+        return child
+
+    monkeypatch.setattr(chain.seats.subprocess, "Popen", stopped)
+    monkeypatch.setattr(chain.seats, "_ENDING_S", 0.2, raising=False)
+    monkeypatch.setattr(chain.seats, "_GRACE_S", 0.2)
+    ctx = types.SimpleNamespace(seat_limit_s=0.2, root=chain.world.root, progress=lambda: None)
+    with open(chain.world.tmp / "place", "wb") as place:
+        assert chain.seats._run_child(ctx, [sys.executable, "-c", "pass"], place.fileno()) == (False, None)
+    assert [child.poll() for child in hung] == [-signal.SIGKILL]
+
+
+@pytest.mark.parametrize("arguments", [
+    (), ("--watch", "nan", "--", "true"), ("--watch", "0", "--", "true"), ("--watch", "x", "--", "true"),
+    ("--watch", "5", "--"), ("--watch", "5", "true")])
+def test_a_supervisor_without_a_limit_or_a_command_starts_nothing(world, arguments):
+    """The chain reads 0 and 124 as an answer of the supervisor, so a refusal is neither."""
+    done = subprocess.run([sys.executable, str(REPO / "scripts" / "lib" / "pr_carry_seats.py"), *arguments],
+                          env=world.env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 1 and done.stderr
 
 
 def test_a7_the_exit_code_and_the_output_of_the_run_are_no_pass(chain):
