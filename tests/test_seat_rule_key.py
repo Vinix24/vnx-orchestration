@@ -33,6 +33,7 @@ for _p in (str(VNX_ROOT / "scripts"), str(VNX_ROOT / "scripts" / "lib")):
 
 import closure_verifier
 import forge_gate_publisher as fgp
+import gate_enforcement_verify
 import gate_obligations
 import pr_merge
 import review_risk_class
@@ -638,3 +639,76 @@ def test_closure_demands_every_stack_seat_from_an_inconsistent_signal_record(tmp
     assert "review_seats_not_required" not in checks
 
 
+# ---------------------------------------------------------------------------
+# VNX_REVIEW_SIGNALS_OFF: a project switches sample and real_warning off
+# ---------------------------------------------------------------------------
+
+OFF_KEY = "VNX_REVIEW_SIGNALS_OFF"
+
+
+def _warned_store(tmp_path, monkeypatch, value: Optional[str], head: str = HEAD, warnings: int = 1):
+    store = _store(tmp_path, monkeypatch, head=head)
+    _write(store, "codex_gate")
+    _write_ledger(store, codex=(warnings, 0))
+    _obligation(store)
+    _pin_risk(monkeypatch, head)
+    _key(monkeypatch, _signal())
+    if value is None:
+        monkeypatch.delenv(OFF_KEY, raising=False)
+    else:
+        monkeypatch.setenv(OFF_KEY, value)
+    return store
+
+
+def test_signals_off_the_merge_record_closes_on_seat_1(tmp_path, monkeypatch):
+    store = _warned_store(tmp_path, monkeypatch, " Sample ,REAL_WARNING, sample", head=SAMPLE_HEAD)
+    monkeypatch.setattr(pr_merge, "_do_merge", lambda n, m, h="": (True, ""))
+    gate, _ = _gate(store, monkeypatch)
+
+    rc = pr_merge.main(["--pr", PR_ID, "--dispatch-id", DISPATCH])
+
+    assert rc == pr_merge.EXIT_OK, gate["message"]
+    assert "switched off: real_warning, sample" in gate["message"]
+    rows = [json.loads(line) for line in store["receipts"].read_text(encoding="utf-8").splitlines()]
+    record = [row for row in rows if row.get("event_type") == "pr_merged"][-1]["review_seats"]
+    assert (record["seats"], record["signals"]) == (["codex_gate"], [])
+    assert record["signals_switched_off"] == ["real_warning", "sample"]
+    assert gate_enforcement_verify._recorded_seats(record) == ["codex_gate"]
+    checks = _closure(store, record)
+    assert checks["review_seats_not_required"] == "PASS"
+    assert set(checks.values()) == {"PASS"}, checks
+
+
+def test_signals_off_a_fail_of_seat_2_still_blocks(tmp_path, monkeypatch):
+    store = _warned_store(tmp_path, monkeypatch, "sample,real_warning")
+    _write(store, "kimi_gate", status="fail", report_body=FAIL_REPORT)
+
+    gate, _ = _gate(store, monkeypatch)
+
+    assert gate["verdict"] == "NO-GO"
+    assert gate["review_seats"]["blocking"] == ["kimi_gate"]
+
+
+@pytest.mark.parametrize("name", [
+    "security_path", "schema", "irreversible", "caller_escalation", "real_warnings",
+])
+def test_signals_off_another_name_switches_nothing_off_and_is_logged(tmp_path, monkeypatch, caplog, name):
+    store = _warned_store(tmp_path, monkeypatch, name)
+
+    gate, _ = _gate(store, monkeypatch)
+
+    record = gate["review_seats"]
+    assert (record["seats"], record["signals"]) == (list(STACK), ["real_warning"])
+    assert "signals_switched_off" not in record
+    assert f"names '{name}', which cannot be switched off" in caplog.text
+
+
+def test_signals_off_unset_leaves_the_record_without_the_key(tmp_path, monkeypatch):
+    store = _warned_store(tmp_path, monkeypatch, None, warnings=0)
+    unset, _ = _gate(store, monkeypatch)
+    monkeypatch.setenv(OFF_KEY, "sample,real_warning")
+    nothing_fired, _ = _gate(store, monkeypatch)
+
+    assert "signals_switched_off" not in unset["review_seats"]
+    assert json.dumps(unset["review_seats"]) == json.dumps(nothing_fired["review_seats"])
+    assert "switched off" not in unset["message"]

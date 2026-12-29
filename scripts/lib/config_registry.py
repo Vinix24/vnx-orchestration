@@ -569,6 +569,13 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "row with an approval id since 2026-11-09; every other project has no row and "
         "keeps the risk rule.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    # Read by review_seat_evaluation.switched_off_signals, only under the signal rule.
+    "VNX_REVIEW_SIGNALS_OFF": _e(
+        "VNX_REVIEW_SIGNALS_OFF", "string", "", "gate",
+        "Comma-separated signals that no longer ask the second seat under "
+        "first_seat_or_every_seat_on_signal. Only sample and real_warning can be switched off; "
+        "any other name switches nothing off and is logged. Unset switches nothing off.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Track reviews-zonder-uitkomst D1. Both keys change what the codex review seat runs the
     # PR's tests with, so what a review sees: approval=True like VNX_REVIEW_SEAT_RULE, written
     # to project_config with an approval id. Read by gate_runner.resolve_review_interpreter and
@@ -837,6 +844,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "ADR-109: enforce: the merge door refuses a PR without a green test on the merge with the base of now. "
         "off: it does not look. An unknown value reads as enforce.", scope="project", approval=True,
         allowed_values=("off", "enforce"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_TEST_STABILITY_MODE": _e(
+        "VNX_TEST_STABILITY_MODE", "enum", "off", "gate",
+        "ADR-129: require: the merge door refuses a PR without a green Test stability on its exact head. warn: it "
+        "says so and merges. off: it does not look. An unknown value reads as require.", scope="project", approval=True,
+        allowed_values=("off", "warn", "require"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # A wired flag, not PR-2 metadata. Kept as the LAST governance-enforcement-stack entry: the
     # ledger generator takes the last-inserted key, canonical_flags() the marked one, so both agree.
     "VNX_CI_GATE_REQUIRED": _e(
