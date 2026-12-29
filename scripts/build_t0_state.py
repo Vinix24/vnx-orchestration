@@ -60,6 +60,7 @@ Schema 2.2 change (D5 fabric-state-herstel, live work):
     ``conflicts/`` directory that exists but cannot be listed is not zero:
     its count is ``null`` with a ``*_unmeasured_reason`` and it degrades
     system_health, so the dispatch guard reads WAIT, never GO.
+  - t0_index.json schema ``t0_index/1.8`` (RA-1d, ADR-128) adds ``pr_chains``: the pr-carry chains that no longer run.
   - t0_index.json schema ``t0_index/1.7`` adds ``review_silence`` (OI-3660) and ``logins`` (OI-3664): status and line.
   - t0_index.json schema ``t0_index/1.6`` (permissieblokkades-leren L6) adds ``permission_proposals``: the open
     proposals and notifications of the proposal store, at most 5 plus ``more``; an unreadable store is
@@ -1435,6 +1436,35 @@ def _build_open_outcomes(state_dir: Path, project_id: str) -> Dict[str, Any]:
 
 
 _INDEX_OPEN_OUTCOME_REASON_MAX = 60
+_INDEX_PR_CHAINS_LIMIT = 5
+
+
+def _build_pr_chains(state_dir: Path, project_id: str, pr_queue: Dict[str, Any]) -> Dict[str, Any]:
+    """The pr-carry chains T0 has to look at (RA-1d); only a complete list of open PRs leaves one out."""
+    try:
+        import pr_carry  # type: ignore[import]
+        from pr_queue_state import OPEN_PR_LIMIT  # type: ignore[import]
+        rows = pr_queue.get("open_prs")
+        measured = (pr_queue.get("available") is True and isinstance(rows, list) and len(rows) < OPEN_PR_LIMIT
+                    and all(type(row.get("number")) is int for row in rows))
+        open_prs = {row["number"] for row in rows} if measured else None
+        found = pr_carry.waiting_chains(_central_state_dir_for(state_dir) or state_dir, project_id, open_prs)
+        return {"available": True, "prs_measured": measured, **found}
+    except Exception as exc:  # vnx-silent-except: a bad section must not break the build; it says why
+        return {"available": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def _pr_chains_index_summary(section: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Short ``pr_chains`` for t0_index.json; the full items are in t0_state.json."""
+    section = section or {}
+    if section.get("available") is not True:
+        return {"available": False, "reason": section.get("reason") or "pr_chains missing from the state"}
+    items = section["items"]
+    short = {"available": True, "counts": section["counts"],
+             "items": [{k: i[k] for k in ("pr", "code", "step") if k in i} for i in items[:_INDEX_PR_CHAINS_LIMIT]]}
+    if len(items) > _INDEX_PR_CHAINS_LIMIT:
+        short["more"] = len(items) - _INDEX_PR_CHAINS_LIMIT
+    return short
 
 
 def _permission_open_view(state_dir: Path, project_id: str) -> Dict[str, Any]:
@@ -2951,12 +2981,11 @@ def build_t0_state(
     # R6.1: probe quality_intelligence.db; classify locked/malformed (not premigration)
     db_health, db_reason = _probe_db_health_reason(state_dir / "quality_intelligence.db")
 
-    # Fabric-freshness: resolve the tracks store ONCE (the central per-project
-    # SSOT, with local fallback) and use it for BOTH the reconcile AND the
-    # canonical projection, so the freshness marker and canonical_tracks never
-    # reflect different stores. (Migration 0028 / derived_status is applied by
-    # migrate_future_system.py, NOT by _init_and_check_db; a store without it
-    # degrades to a precondition_unmet marker.)
+    # Fabric-freshness: resolve the tracks store ONCE (the central per-project SSOT, with local
+    # fallback) for BOTH the reconcile AND the canonical projection, so the freshness marker and
+    # canonical_tracks never reflect different stores. (Migration 0028 / derived_status is applied by
+    # migrate_future_system.py, NOT by _init_and_check_db; a store without it degrades to a
+    # precondition_unmet marker.)
     tracks_store = _resolve_tracks_store(state_dir, project_id)
     track_freshness = _reconcile_tracks_fresh(state_dir, project_id, store=tracks_store)
 
@@ -2972,6 +3001,7 @@ def build_t0_state(
     git_context = _build_git_context()
     pr_queue = _build_pr_queue_section(state_dir)  # R7.1: extracted helper
     live_work = _build_live_work(state_dir, project_id, pr_queue)  # D5: DB + occupancy flock
+    pr_chains = _build_pr_chains(state_dir, project_id, pr_queue)  # RA-1d: stopped or died
     strategic_state = _build_strategic_state(state_dir)
     strategic_state_heavy = _build_strategic_state_heavy(state_dir)
     lifecycle_sweep = _lifecycle_sweep_section(state_dir)
@@ -2993,8 +3023,7 @@ def build_t0_state(
     return {
         "schema_version": "2.2",
         "generated_at": _now_iso(),
-        # staleness_seconds removed (R6.4): call compute_staleness_seconds() at read time
-        "queues": queues,
+            "queues": queues,
         "stale_staged": stale_staged,
         "tracks": tracks,
         "track_freshness": track_freshness,
@@ -3009,6 +3038,7 @@ def build_t0_state(
         "git_context": git_context,
         "system_health": system_health,
         "pr_queue": pr_queue,
+        "pr_chains": pr_chains,
         "strategic_state": strategic_state,
         "lifecycle_sweep": lifecycle_sweep,
         "lifecycle_count": lifecycle_count,
@@ -3180,17 +3210,17 @@ def _build_t0_index(state: Dict[str, Any]) -> Dict[str, Any]:
     pr_queue = state.get("pr_queue") or {}
     pr_unavailable = pr_queue.get("available") is False
     index = {
-        "schema": "t0_index/1.7",
+        "schema": "t0_index/1.8",
         "timestamp": state.get("generated_at", ""),
         "git_branch": git_ctx.get("branch", ""),
         "git_head": raw_head[:7],
-        # D5: live_work replaces terminals, queue.active and active_dispatches (headless).
         "queue": {
             "pending": queues.get("pending_count", 0),
             "open_prs": None if pr_unavailable else len(pr_queue.get("open_prs") or []),
             "blocking_open_items": open_items.get("blocker_count", 0),
         },
-        "live_work": _live_work_index_summary(state.get("live_work")),
+        "live_work": _live_work_index_summary(state.get("live_work")),  # D5: replaces terminals and queue.active
+        "pr_chains": _pr_chains_index_summary(state.get("pr_chains")),
         "stale_staged": _stale_staged_index_summary(state.get("stale_staged")),
         "recent_receipts": (state.get("recent_receipts") or [])[:3],
         # D4b: what a T0 still has to decide on; replaces the receipt pull cursor

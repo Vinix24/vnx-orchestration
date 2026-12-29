@@ -14,7 +14,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, NamedTuple, Optional, Tuple
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 
@@ -265,3 +265,28 @@ def view(state_dir: Path, project_id: str, pr: int) -> Tuple[str, Optional[Dict[
     except StateUnreadable:
         return UNREADABLE, None
     return ("running" if alive else "unknown"), state
+
+
+def waiting_chains(state_dir: Path, project_id: str, open_prs: Optional[Collection[int]]) -> Dict[str, Any]:
+    """The chains that no longer run, oldest first, and a count per code. Read only, no lock, no GitHub.
+
+    ``open_prs`` None means unmeasured: then no chain is left out. A listing that fails raises."""
+    try:
+        names = os.listdir(state_dir / "pr_carry")
+    except FileNotFoundError:
+        names = []
+    counts: Dict[str, int] = {}
+    items = []
+    for name in sorted(n for n in names if n.endswith(".json")):
+        stem = name[:-len(".json")]
+        pr = int(stem) if re.fullmatch(r"[1-9][0-9]{0,11}", stem) else None
+        word, state = (UNREADABLE, None) if pr is None else view(state_dir, project_id, pr)
+        closed = pr is not None and open_prs is not None and pr not in open_prs
+        if word == NO_CHAIN or (closed and word != "running"):
+            continue
+        counts[word] = counts.get(word, 0) + 1
+        if word != "running":
+            kept = {k: state[k] for k in ("dispatch_id", "head", "step", "progress_at")} if state else {}
+            items.append({"pr": name if pr is None else pr, "code": word, **kept})
+    items.sort(key=lambda item: item.get("progress_at", 0))  # an unreadable file has no time: it goes first
+    return {"counts": counts, "items": items}

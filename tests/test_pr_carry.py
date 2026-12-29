@@ -340,3 +340,85 @@ def test_start_refuses_a_commit_named_with_too_few_characters(world):
     refused = world.run("start", "5", "--dispatch-id", DISPATCH, "--head", HEAD[:11])
     assert refused.returncode == 2 and "12 to 40" in refused.stderr
     assert not world.file().exists()
+
+
+def chains(world, *open_rows, available=True):
+    """The section of the T0 state over the files of this world."""
+    code = ("import json, sys; from pathlib import Path; sys.path[:0] = sys.argv[1:3]\n"
+            "import build_t0_state as b\n"
+            "print(json.dumps(b._build_pr_chains(Path(sys.argv[3]), sys.argv[4], json.loads(sys.argv[5]))))")
+    queue = {"available": available, "open_prs": [{"number": n} for n in open_rows]}
+    done = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts" / "lib"), str(REPO / "scripts"),
+                           str(world.state), PROJECT, json.dumps(queue)],
+                          env=world.env, capture_output=True, text=True, timeout=90, check=True)
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+def codes(section):
+    return [(item["pr"], item["code"]) for item in section["items"]]
+
+
+def test_a_stopped_chain_is_listed_until_a_new_start_or_a_closed_pr(world):
+    world.set(conclusion="failure")
+    ended(world)
+    section = chains(world, 5)
+    assert section["counts"] == {"ci_red": 1} and section["prs_measured"] is True
+    item = section["items"][0]
+    assert (item["pr"], item["code"], item["step"], item["dispatch_id"], item["head"]) == (5, "ci_red", 1, DISPATCH, HEAD)
+    assert chains(world, 6)["items"] == [] and chains(world)["items"] == []
+    world.set(hold=str(world.tmp / "go"))
+    assert world.start().returncode == 0
+    running = chains(world, 5)
+    assert (running["items"], running["counts"]) == ([], {"running": 1})
+    (world.tmp / "go").write_text("")
+    world.wait()
+
+
+def test_a_killed_chain_is_listed_as_died(world):
+    world.set(hold=str(world.tmp / "go"))
+    assert world.start().returncode == 0
+    os.kill(json.loads(world.file().read_text())["pid"], 9)
+    until(lambda: codes(chains(world, 5)) == [(5, "died")])
+
+
+def test_half_a_file_is_listed_and_hides_no_other_chain(world):
+    world.verdict()
+    ended(world)
+    world.file().with_name("6.json").write_text('{"schema": "pr_carry/1", "pr"')
+    world.file().with_name("notes.json").write_text("{}")
+    assert codes(chains(world, 5, 6)) == [("notes.json", "state_unreadable"), (6, "state_unreadable"), (5, "ready")]
+    assert codes(chains(world, 5)) == [("notes.json", "state_unreadable"), (5, "ready")]
+
+
+def test_a_ready_chain_is_listed(world):
+    world.verdict()
+    ended(world)
+    assert codes(chains(world, 5)) == [(5, "ready")]
+
+
+@pytest.mark.parametrize("rows,available", [((), False), (tuple(range(100, 150)), True)], ids=["unread", "fifty"])
+def test_an_unmeasured_pr_list_leaves_nothing_out(world, rows, available):
+    world.verdict()
+    ended(world)
+    section = chains(world, *rows, available=available)
+    assert section["prs_measured"] is False and codes(section) == [(5, "ready")]
+
+
+def test_reading_the_chains_changes_nothing(world):
+    world.verdict()
+    ended(world)
+    world.file().with_name("6.json").write_text("{half")
+
+    def snapshot():
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in world.file().parent.iterdir()}
+
+    before = snapshot()
+    assert chains(world, 5, 6)["available"] is True
+    assert snapshot() == before
+
+
+def test_no_directory_is_no_chain_and_a_listing_that_fails_is_not(world):
+    assert chains(world) == {"available": True, "prs_measured": True, "counts": {}, "items": []}
+    world.file().parent.write_text("not a directory")
+    failed = chains(world)
+    assert failed["available"] is False and "NotADirectoryError" in failed["reason"] and "items" not in failed
