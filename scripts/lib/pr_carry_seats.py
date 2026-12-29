@@ -3,6 +3,7 @@
 The seat answer is ``evaluate_review_seats``'s alone. The chain asks nobody for a review."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
@@ -150,11 +151,9 @@ def _records_seen(ctx: pr_carry.Context) -> Dict[str, Tuple[int, int, int]]:
     """What tells a new or changed record of this PR from the last look. It only decides when to evaluate."""
     seen = {}
     for path in _results_dir(ctx.state_dir).glob(f"*{ctx.state['pr']}-*.json"):
-        try:
+        with contextlib.suppress(FileNotFoundError):  # gone since the listing: no record
             found = path.stat()
-        except FileNotFoundError:
-            continue
-        seen[path.name] = (found.st_ino, found.st_mtime_ns, found.st_size)
+            seen[path.name] = (found.st_ino, found.st_mtime_ns, found.st_size)
     return seen
 
 

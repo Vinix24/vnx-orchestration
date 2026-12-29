@@ -69,8 +69,7 @@ def _well_formed(data: Any, project_id: str, pr: int) -> bool:
             and isinstance(data["head"], str) and bool(_SHA.fullmatch(data["head"]))
             and all(type(data[k]) is int and data[k] >= 0 for k in ("step", "done"))
             and type(data["pid"]) is int and data["pid"] > 0 and type(data["progress_at"]) in (int, float)
-            and isinstance(data["started_at"], (str, type(None)))
-            and isinstance(data["detail"], (dict, type(None)))
+            and isinstance(data["started_at"], (str, type(None))) and isinstance(data["detail"], (dict, type(None)))
             and (end is None or isinstance(end, dict) and set(end) == {"code", "run_id"}
                  and end["code"] in END_CODES and (end["run_id"] is None or type(end["run_id"]) is int)))
 

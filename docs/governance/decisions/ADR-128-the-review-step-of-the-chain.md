@@ -18,8 +18,7 @@ After CI the chain waits for the verdicts that somebody else asked for, reads th
    - `rejected`: a review on this head has a blocking finding.
    - `needs_reading`: a finding that is not exactly `info`, a required rerun, or a record or field that cannot be read.
    - `seat_unavailable`: a required seat ended without a verdict that counts, or its verdict is gone.
-   - `seats_unknown`: the required seats cannot be established, which is never "no seat needed".
-   - `head_unknown`: GitHub gives no readable head or state. A moved head is `head_moved`, a closed PR `pr_closed`.
+   - `seats_unknown`: the required seats cannot be established, which is never "no seat needed". `head_unknown`: GitHub gives no readable head or state. A moved head is `head_moved`, a closed PR `pr_closed`.
    - `timed_out`: a seat stayed silent until the limit (`--seat-limit-minutes`, 45 by default). Silent is: no record on this head, or one that is still running.
 4. **Waiting is cheap.** The chain looks at the record files every 5 seconds and asks GitHub for the head at most once per 30 seconds, plus once right before a pass. An evaluation fetches the PR for its risk class, so it runs when a record changed and after a read of the head, not at every look.
 5. **What is kept.** The state file and the ledger hold codes, gate names and counts. The text of a finding goes, masked, to the terminal and the log only.

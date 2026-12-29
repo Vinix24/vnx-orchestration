@@ -51,8 +51,7 @@ def steps(world):
     return [(e["step"], e["code"]) for e in world.events()]
 
 
-def head_reads(world):
-    """The reads of the head by the review steps; every other call of ``gh`` asks for other fields."""
+def head_reads(world):  # by the review steps; every other call of ``gh`` asks for other fields
     return sum("baseRefName" in line for line in (world.tmp / "calls").read_text().splitlines())
 
 
@@ -144,8 +143,7 @@ def test_j5_what_the_record_says_decides_the_end(world, record, word, code, step
     assert steps(world)[:-1] == [("ci", "passed"), ("seats", "passed")][:step - 1]
     if word in ("rejected", "needs_reading"):
         assert end["findings"][0]["gate"] == "codex_gate" and end["findings"][0]["report"]
-    if word == "seat_unavailable":
-        assert end["reason"] == "lane_exhausted"
+    assert end.get("reason") == record.get("reason")
 
 
 def test_j5_a_contract_record_that_cannot_be_read_beside_a_pass_needs_reading(world):
@@ -182,7 +180,7 @@ def test_j8_the_text_of_a_finding_stays_out_of_the_state_and_the_ledger(world):
     world.verdict(advisory_findings=[WARNING])
     code, end = ended(world)
     said = json.dumps(end) + world.run("status", "5").stdout
-    assert end["result"] == "needs_reading" and "leaks <secret>" in said and INVENTED not in said
+    assert code == 3 and end["result"] == "needs_reading" and "leaks <secret>" in said and INVENTED not in said
     assert json.loads(world.file().read_text())["detail"] == {"gates": ["codex_gate"], "counts": {"advisory": 1}}
     assert world.events()[-1]["counts"] == {"advisory": 1}
     kept = world.file().read_text() + (world.state / "t0_receipts.ndjson").read_text()
@@ -194,8 +192,8 @@ def test_j9_waiting_does_not_load_github(chain, monkeypatch):
     trace, before = chain.world.tmp / "git-trace", []
     monkeypatch.setenv("GIT_TRACE", str(trace))
     fetches = lambda: trace.read_text().count("built-in: git fetch")  # noqa: E731
-    monkeypatch.setattr(chain.seats, "FILES_EVERY_S", 0.05)
-    monkeypatch.setattr(chain.seats, "HEAD_EVERY_S", 60.0)
+    for name, seconds in (("FILES_EVERY_S", 0.05), ("HEAD_EVERY_S", 60.0)):
+        monkeypatch.setattr(chain.seats, name, seconds)
 
     def arrives():
         before.extend((head_reads(chain.world), fetches()))

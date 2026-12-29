@@ -75,9 +75,9 @@ report.write_text("# review\n\nThe reviewer read the whole diff.\n")
 record = {"gate": gate, "seat": gate, "pr_id": "5", "pr_number": 5, "status": "pass", "commit_sha": head,
           "branch": branch, "contract_hash": "sha256:" + gate, "report_path": str(report), "blocking_findings": [],
           "advisory_findings": [], "recorded_at": "2026-12-29T10:00:00Z", **json.loads(changes)}
-path = gates / "results" / f"pr-5-{gate}.json"
 review_rounds.open_pr(review_rounds.ledger_path(gates), review_rounds.store_project_id(gates), 5,
                       basis=review_rounds.BASIS_NEW, evidence=0)
+path = gates / "results" / f"pr-5-{gate}.json"
 review_rounds.book_result_verdict(path, record, gate=gate, on_disk=None)
 atomic_io.atomic_write_json(path, record)
 '''
