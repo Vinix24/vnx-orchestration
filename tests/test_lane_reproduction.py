@@ -104,7 +104,8 @@ def test_without_a_usable_test_file_the_run_fails(lane, work, reason):
 
 @pytest.mark.parametrize("status,error", [("success", "reproduction_store_failed: "), ("failure", "")])
 def test_a_failed_store_or_worker_keeps_the_tree_and_publishes_nothing(lane, status, error):
-    (lane.state / "reproductions").write_text("a file")
+    if error:  # the store of a failed worker works: only the worker is the reason to keep its tree
+        (lane.state / "reproductions").write_text("a file")
     result = lane.run(lambda wt: (change_code(wt), write_test(wt)), status=status)
     assert result.status == "failure" and (result.error or "").startswith(error)
     assert (lane.wt / "tests" / NAME).read_bytes() == BYTES and not lane.pr.called
