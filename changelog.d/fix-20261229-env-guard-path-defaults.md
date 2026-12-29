@@ -1,0 +1,1 @@
+- test(guard): a path default that `ensure_env` adds is no longer reported as environment left behind, and is still put back at the end of the file (OI-3776).
