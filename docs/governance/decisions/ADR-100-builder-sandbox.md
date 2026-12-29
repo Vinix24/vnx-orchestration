@@ -30,6 +30,7 @@ Claude Code 2.1.334 ships an OS sandbox for Bash (`sandbox-exec` on macOS), swit
 - **`Bash(gh:*)` leaves the worker allow-list** (`scripts/lib/worker_permissions.py:70`); a builder has no `gh` anyway without `~/.config/gh` (Q4).
 - The claude review seat (`claude_gate_lane.run_claude_seat`) runs sandboxed since S4c-1, read-only by tool scope (`Read,Grep,Glob`), with the same block and deny rules, and is refused with `lane_unsandboxed` when the sandbox cannot start.
 - The claude panel seat (plan-gate, deliberation panel, tiebreaker) runs sandboxed since S4c-2 with a write boundary of only its own scratch directory; the lane copies its report from there into the store.
+- **The spawn guard travels in the same `--settings`:** a `PreToolUse` hook on `Bash` that runs `pretooluse_block_raw_claude_spawn.sh` from the fabric, not from the worktree, with `disableAllHooks: false` so that a project's settings do not drop it. The lane tries the guard before each start and refuses with `builder_guard_missing` when it does not work.
 - The harness lanes get the same block. That `--settings` with a `sandbox` key is honoured by the harness config seam (`harness_config_dir.py`, which refuses a hooks block) was not measured; S4 proves it per harness lane and the lane refuses if the proof fails.
 
 **2. The shared git common dir: option A, plus a ref check outside the sandbox** (Q1, Q2).

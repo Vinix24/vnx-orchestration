@@ -421,8 +421,8 @@ class ClaudeSubprocessAdapter:
 
         if stopped := _stopped_by_lane(result, cancel_request, guard):
             return _AdapterResult(status="failure", **stopped, **common)
-        if result.error:
-            return _AdapterResult(status="failure", error=result.error, **common)
+        if error := result.error or common["spawn_refused"]:  # a refused start has no error of its own; the receipt names it
+            return _AdapterResult(status="failure", error=error, **common)
         if result.timed_out:
             return _AdapterResult(status="timeout", timed_out=True, **common)
         if result.stopped_early:
