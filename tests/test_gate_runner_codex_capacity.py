@@ -23,6 +23,7 @@ FAILED = json.dumps({"type": "turn.failed", "error": {"message": SENTENCE}})
 ORDINARY = json.dumps({"type": "turn.started"})
 QUOTED = [json.dumps({"type": "item.completed", "item": {"type": kind, "text": SENTENCE}})
           for kind in ("agent_message", "command_execution")]
+OTHER_TYPE = json.dumps({"type": "item.completed", "message": SENTENCE})
 
 
 @pytest.fixture()
@@ -67,13 +68,19 @@ def test_full_model_has_its_own_reason(codex, tmp_path, script):
     assert result["duration_seconds"] < 2
 
 
-def test_a_later_record_clears_the_report(codex, tmp_path):
-    codex(out=[FULL], later=[ORDINARY], sleep=1.2)
+@pytest.mark.parametrize("script,quiet", [
+    ({"later": [ORDINARY], "sleep": 1.2}, 0.2),
+    ({"sleep": 0}, 30.0),  # ends well with the report still standing; no quiet kill can race the exit
+], ids=["later_record", "exit_zero"])
+def test_a_run_that_recovers_or_ends_well_keeps_its_result(codex, tmp_path, monkeypatch, script, quiet):
+    codex(out=[FULL], **script)
+    monkeypatch.setattr(gate_runner, "CODEX_CAPACITY_QUIET_S", quiet, raising=False)
     assert _run(tmp_path, stall=10)["status"] == "completed"
 
 
 @pytest.mark.parametrize("script", [
     {}, {"out": QUOTED}, {"err": [json.dumps({"type": "error", "message": SENTENCE})]},
+    {"out": [OTHER_TYPE]}, {"out": [SENTENCE]},
 ])
 def test_silence_without_codex_reporting_it_stays_a_stall(codex, tmp_path, script):
     codex(**script)
