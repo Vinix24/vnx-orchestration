@@ -292,19 +292,14 @@ def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any,
 
 
 def _hold_back(state: Path, project: str, reading: Any) -> tuple[list[dict[str, Any]], set[tuple]]:
-    """``(findings that stand, keys held back)``; nothing is asked for a ``done`` one."""
-    if not reading.findings:
-        return [], set()
+    """``(findings that stand, keys held back)``, also of an open claim whose run left the read days."""
     with _locked_ledger(state, write=False) as fd:
-        done = set() if fd is None else {_key(r) for r in _ledger(fd) if r["status"] == "done"}
-    stand, held = [], set()
-    for finding in reading.findings.values():
-        key = _key({"project_id": project, **finding})
-        if key not in done and reading.held_back(finding):
-            held.add(key)
-        else:
-            stand.append(finding)
-    return stand, held
+        records = [] if fd is None else _ledger(fd)
+    done = {_key(r) for r in records if r["status"] == "done"}
+    read = {_key({"project_id": project, **f}): f for f in reading.findings.values()}
+    claims = {_key(r): r for r in records if r["status"] == "claimed" and r["project_id"] == project}
+    held = {k for k, f in {**claims, **read}.items() if k not in done and reading.held_back(f)}
+    return [f for k, f in read.items() if k not in held], held
 
 
 def _setting(key: str, project: str, state: Path) -> str:

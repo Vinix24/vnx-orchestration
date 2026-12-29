@@ -30,6 +30,7 @@ def log(*failed, count=None, message="assert 1 == 0"):
 def commit(url, newer=None):
     """The commits answer: one commit for both sides, unless ``newer`` says otherwise."""
     answer = [{"sha": "c0ffee"}] if newer is None or "sha=trunk" not in url else newer
+    answer = [] if newer == "none" else answer
     return 0, (answer if isinstance(answer, str) else json.dumps(answer)).encode(), b""
 
 
@@ -170,6 +171,7 @@ def test_death_between_item_and_brief_is_taken_up_again(state, monkeypatch):
         with pytest.raises(Died):
             call(state, gh({1: log(NODE)}))
     assert len(items(state)) == 1 and not briefs(state) and ledger(state) == ["claimed"]
+    assert call(state, gh({}, newer=[{"sha": "beef" * 3}])) == 0 and not briefs(state)  # changed since
     assert call(state, gh({})) == 0  # the run has left the window: the claim alone is enough
     assert len(items(state)) == 1 and len(briefs(state)) == 1 and ledger(state) == ["claimed", "done"]
 
@@ -582,6 +584,11 @@ def test_daily_refuses_a_wrong_day_and_names_the_key(state, capsys, monkeypatch,
     assert red_main.SINCE_KEY in capsys.readouterr().err
 
 
+def test_daily_refuses_a_setting_that_cannot_be_read(state, monkeypatch):
+    monkeypatch.setattr(red_main, "resolve_with_source", lambda *a, **k: (None, "unreadable"))
+    assert daily(state, monkeypatch, gh({}))[0] == [{"command_failed": "red_main", "exit_code": 2}]
+
+
 @pytest.mark.parametrize("workflows,started", [("Deploy", [2]), (" CI , Nightly", [1]), (None, [])])
 def test_daily_starts_only_the_named_workflows(state, capsys, monkeypatch, workflows, started):
     runner = Listing(listed(1), listed(2, workflow=8), listed(3, "success"),
@@ -620,7 +627,7 @@ def test_a_test_file_that_changed_since_gives_no_item(state, capsys, newer, word
     assert not items(state) and not briefs(state) and not ledger(state)
 
 
-@pytest.mark.parametrize("newer", ["<html>", {"sha": "c0ffee"}, [{}], [{"sha": None}], [7]])
+@pytest.mark.parametrize("newer", ["<html>", {"sha": "c0ffee"}, [{}], [{"sha": None}], [7], "none"])
 def test_an_unreadable_commits_answer_is_incomplete_and_is_looked_at_again(state, capsys, newer):
     assert call(state, gh({1: log(NODE)}, newer=newer)) == 1
     report = json.loads(capsys.readouterr().out)
