@@ -1,6 +1,8 @@
 """OI-3660: builds without a review verdict give one inbox point. Every id, time and project is invented."""
+import fcntl
 import json
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -130,3 +132,25 @@ def test_the_state_builder(state, monkeypatch):
     assert bts._build_t0_index(docs[1])["review_silence"] == {"status": "silent", "line": "reviews: 20 builds and never a verdict, limit 20"}
     monkeypatch.setattr(rs, "measure", lambda *a, **kw: 1 / 0)
     assert bts._build_t0_index(bts.build_t0_state(state, state.parent / "dispatches"))["review_silence"]["status"] == "unmeasured"
+
+
+@pytest.mark.parametrize("points, then", [(0, "open"), (1, "beantwoord"), (3, "beantwoord")])
+def test_a_held_inbox_lock_stops_nothing_and_takes_one_budget(state, points, then):
+    builds(state, 1, 20)
+    if points:
+        look(state, 20), verdict(state, 21)
+    for revision in range(2, points + 1):  # more open points of the same source
+        oq.open_point(PID, bron=rs.BRON, ref=rs.REF, revisie=revision, vraag="q", sluit_bij="x", opened_by=rs.OPENED_BY, asked_at=iso(20), state_dir=state)
+    ledger = state / oq.LEDGER_FILENAME
+    before = ledger.read_bytes() if ledger.exists() else b""
+    with (state / oq.LOCK_FILENAME).open("a") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        # a daemon thread: without the deadline the call never comes back, and the test still ends
+        got = []
+        call = threading.Thread(target=lambda: got.append(look(state, 22)), daemon=True)
+        call.start()
+        call.join(5)
+        assert got, "refresh still waits for the lock"
+        assert "the inbox is not up to date (TimeoutError)" in got[0][3]
+        assert (ledger.read_bytes() if ledger.exists() else b"") == before
+    assert [point[0] for point in look(state, 22)[2]] == [then] * max(points, 1)

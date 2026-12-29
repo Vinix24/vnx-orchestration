@@ -130,3 +130,7 @@ Dit ADR en de track verwijderen niets na M dagen (OI-1944 acceptatie 1, tweede h
 - **Een divergent paar** blijft staan tot een mens kiest; de nameting meldt het.
 - **Schijfruimte tijdens de inhaalronde:** per bestand even plain plus gz, vandaar de ruimteregel van besluit 6. De handronde draait niet tijdens een Time Machine-backup: een lokale snapshot houdt de blokken vast tot de backup klaar is.
 - Dit ADR wijzigt geen bestaand ADR (ADR-079).
+
+## Amendment (2026-12-28): one failed file does not stop the round (OI-3632)
+
+An `OSError` on one file is the result of that file (`failed`, with its path and the kind of error). The round goes on, the CLI exits 1, and the cleanup sweep logs a line. A plain file that is gone at its turn is `skipped`. A full disk still stops the round.

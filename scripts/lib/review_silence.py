@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
@@ -17,6 +18,7 @@ LIMIT, OFF, DEFAULT_LIMIT = "VNX_REVIEW_SILENCE_LIMIT", "VNX_REVIEW_SILENCE_OFF"
 BRON, REF, OPENED_BY = 8, f"config:{OFF}", "review-silence"
 BUILDS = frozenset({"01_code_generation", "03_refactoring", "05_debugging"})
 _BLOCK, _MOST_BYTES, _WAIT_S = 2**20, 64 * 2**20, 0.2  # seconds for a locked settings store
+_INBOX_WAIT_S = 2.0  # one budget per sync for the lock of the inbox, all points together (OI-3667)
 
 
 def _lines_back(path: Path) -> Iterator[Optional[bytes]]:
@@ -156,9 +158,10 @@ def measure(project_id: str, state_dir: Path, *, now: datetime, receipts: Option
 
 
 def sync_inbox(project_id: str, state_dir: Path, state: Dict[str, Any], now: datetime) -> None:
-    """While the reviews are ``silent`` there is one open point, whatever closed the last one; one of an older silence closes."""
+    """While the reviews are ``silent`` there is one open point, whatever closed the last one; one of an older silence closes.
+    A lock that is not free within the budget raises TimeoutError."""
     lines, last = oq.read_lines(project_id, state_dir=state_dir), state["last_verdict"]
-    where = {"now": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "state_dir": state_dir}
+    where = {"now": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "state_dir": state_dir, "deadline": time.monotonic() + _INBOX_WAIT_S}
     own = {one["point_id"] for one in lines if one["kind"] == "opened" and one["opened_by"] == OPENED_BY}
     same = [one for one in oq._fold(lines).values() if (one["bron"], one["ref"]) == (BRON, REF)]
     for point in (one for one in same if one["point_id"] in own and one["state"] == "open"):

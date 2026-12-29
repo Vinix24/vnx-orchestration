@@ -1,0 +1,1 @@
+- A held inbox lock no longer hangs the T0 state build on the review-silence point (OI-3667), and one unreadable event archive no longer stops the daily compression round (OI-3632).
