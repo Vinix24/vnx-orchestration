@@ -733,3 +733,21 @@ def test_the_real_module_has_the_functions_of_the_contract(module):
              "agent_message_policy": ("effective_class", "check_send"), "agent_message_sweep": ("sweep", "runner_is_fresh"),
              "agent_message_read_policy": ("check_read", "scan_secret"), "agent_message_bell": ("ring",)}[module]
     assert all(callable(getattr(importlib.import_module(module), name)) for name in names)
+
+
+@pytest.mark.parametrize("event,name,limit", [
+    ("sent", "body", 4096), ("sent", "ref", 512), ("transition", "note", 1024), ("sweep", "runner", 64),
+    ("sent", "idempotency_key", 128)])
+def test_a_text_field_at_its_limit_passes_and_one_byte_more_names_it(event, name, limit):
+    wide = "k" if name == "idempotency_key" else "é"  # a key is ASCII; the others count two bytes a letter
+    fits = wide * (limit // len(wide.encode()))
+    am._check_fields(event, **{name: fits})
+    with pytest.raises(am.Refused) as caught:
+        am._check_fields(event, **{name: fits + "x"})
+    assert str(caught.value) == f"field_invalid {name} is too long: {limit + 1} bytes, the limit is {limit}"
+
+
+def test_a_line_with_a_long_text_is_refused_by_name_and_size_without_the_text(box):
+    with pytest.raises(am.Refused) as caught:
+        put(box, sent(body="z" * 4097))
+    assert str(caught.value) == "field_invalid sent: body is too long: 4097 bytes, the limit is 4096"

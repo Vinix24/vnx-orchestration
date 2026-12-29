@@ -60,7 +60,7 @@ What follows from it: a bell is not an instruction from the operator (Haiku said
 | `ref` | path, PR or decision id, at most 512 bytes, else `null`. Required for `client` |
 | `reply_to` | an existing `message_id` between the same two roles, else `null` |
 
-The optional `note` of an `update` is at most 1024 bytes. One line is at most 32768 bytes.
+The optional `note` of an `update` is at most 1024 bytes. One line is at most 32768 bytes. A text that is too long is `field_invalid` with the field, its size and the limit in bytes, never the text.
 
 **4. States and transitions.** The states are `new`, `taken`, `waiting`, `done`, `declined` and `unknown`. An `info` ends at `taken`. Ring attempts, reports and confirmations are lines of their own and never change the state. The table is complete: any other transition is `transition_refused`.
 
@@ -115,7 +115,7 @@ There is no heartbeat: a silent session is not dead. For Claude Code the process
 {"run_id": "rotation-20261222-150000-4242", "role_dir": "/path/to/project", "from_session": "5b0e6c1a", "to_session": "c41d90aa"}
 ```
 
-A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: a release moves the taken messages to `unknown`. Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
+A run id is valid only when that file exists, `run_id` is the run asked for, `role_dir` resolves to this role by the rule of decision 6, `from_session` is the current holder and `to_session` is the session that listens. One exception: a role that never had a listener line, in a ledger without a damaged line, is registered with such a run id without a check of `from_session`, because the old session of the first rotation started before the mailbox did and there is nothing to compare it with (with a damaged line "never" is not certain). A missing or unreadable file, or a missing or empty field, is `run_id_refused`. The message then says to repair the rotation, not to release: a release moves the taken messages to `unknown`. Today the run directory holds no session id of the predecessor. MSG-2e builds the writer in `scripts/t0_rotate_spawn.sh`; MSG-2a only reads the file.
 
 **8. Two checks.** The check on send and the check on every read are separate, and the second one does not trust the first.
 

@@ -255,3 +255,52 @@ def test_listen_and_release_on_the_real_ledger(box, monkeypatch):
     monkeypatch.delitem(sys.modules, "agent_messages")
     box.be("old")
     assert (box.listen()[0].generation, box.release()) == (1, ())
+
+
+def _proved(box, **change):
+    box.prove(**change)
+
+
+def _used(box):  # another role spent this run id
+    import agent_messages
+    agent_messages.transact(box.dir, lambda fold: [
+        {"message_id": None, "event": "listener", "project_id": "programma", "role": "programma/manager",
+         "session": "p", "harness": "claude_code", "action": "registered", "account": "sm", "pid": 9,
+         "pid_started": "s1", "generation": 1, "run_id": RUN, "decision": None}], now=NOW)
+    box.prove()
+
+
+def _held_by_another(box, then_release=False):
+    box.be("holder", pid=3), box.listen()
+    box.release() if then_release else None
+    box.be("new", pid=2), box.prove()
+
+
+@pytest.mark.parametrize("arrange,why", [
+    (_proved, None),
+    (lambda box: _proved(box, from_session="anyone"), None),  # nothing to compare the predecessor with
+    (_used, "used before"),
+    (lambda box: _proved(box, role_dir=str(box.other)), "another role"),
+    (lambda box: _proved(box, to_session="x"), "another holder or successor"),
+    (lambda box: None, "not usable"),
+    (_held_by_another, "another holder or successor"),
+    (lambda box: _held_by_another(box, then_release=True), "nobody holds"),
+    (lambda box: (_post(box.dir, {"event": "damaged"}), _proved(box)), "damaged line"),
+], ids=["first", "first-any-from", "used", "role", "to", "no-proof", "held", "released", "damaged"])
+@pytest.mark.skipif(importlib.util.find_spec("agent_messages") is None, reason="agent_messages (MSG-1) is absent")
+def test_the_first_rotation_of_a_role_that_never_had_a_line(box, monkeypatch, arrange, why):
+    monkeypatch.delitem(sys.modules, "agent_messages")
+    import agent_messages
+    box.be("new", pid=2)
+    arrange(box)
+    if why is None:
+        listener, lost = box.listen(RUN)
+        assert (listener.action, listener.run_id, lost) == ("registered", RUN, ())
+        assert RUN in agent_messages.read_fold(box.dir).run_ids
+        box.be("new", pid=4)  # another process of the successor, so the holder line does not answer for it
+        with pytest.raises(agent_messages.Refused, match="used before"):
+            box.listen(RUN)
+        return
+    with pytest.raises(agent_messages.Refused, match=why) as caught:
+        box.listen(RUN)
+    assert caught.value.code == "run_id_refused"

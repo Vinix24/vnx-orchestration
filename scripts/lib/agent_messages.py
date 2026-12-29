@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 LEDGER, LOCK, SCHEMA = "messages.ndjson", "messages.ndjson.lock", "agent_message/1"
 REFUSALS, REFUSAL_SCHEMA = "sendmessage-refusals.ndjson", "sendmessage_refusal/1"
 LOCK_WAIT_S, LINE_MAX, BODY_MAX = 10.0, 32768, 4096
+REF_MAX, NOTE_MAX, KEY_MAX, RUNNER_MAX = 512, 1024, 128, 64  # bytes
 REFUSAL_WAIT_S = 1.0  # a hook in front of a tool call waits no longer
 STATES = ("new", "taken", "waiting", "done", "declined", "unknown")
 OUTCOMES = frozenset({"waiting", "done", "declined", "unknown"})
@@ -80,9 +81,14 @@ class LedgerUnreadable(MessageError):
     """The ledger could not be read; nothing may be assumed about its messages."""
 
 
-def _rx(pattern: str) -> Callable[[Any], bool]:
+def _rx(pattern: str, limit: Optional[int] = None) -> Callable[[Any], bool]:
+    """``limit`` is the length the pattern itself allows; it only names a value that is too long."""
     compiled = re.compile(pattern)
-    return lambda v: isinstance(v, str) and compiled.fullmatch(v) is not None
+
+    def ok(value: Any) -> bool:
+        return isinstance(value, str) and compiled.fullmatch(value) is not None
+    ok.limit = limit
+    return ok
 
 
 def _one(*allowed: str) -> Callable[[Any], bool]:
@@ -95,11 +101,24 @@ def _text(limit: int, low: int = 1) -> Callable[[Any], bool]:
             return isinstance(value, str) and low <= len(value.encode("utf-8")) <= limit
         except UnicodeEncodeError:  # vnx-silent-except: a lone surrogate is no UTF-8 text, so the field is invalid
             return False
+    ok.limit = limit
     return ok
 
 
 def _opt(check: Callable[[Any], bool]) -> Callable[[Any], bool]:
-    return lambda v: v is None or check(v)
+    def ok(value: Any) -> bool:
+        return value is None or check(value)
+    ok.limit = getattr(check, "limit", None)
+    return ok
+
+
+def _invalid(name: str, check: Optional[Callable[[Any], bool]], value: Any) -> str:
+    """Why a field is refused; it never holds the value."""
+    limit = getattr(check, "limit", None)
+    size = len(value.encode("utf-8", "surrogatepass")) if isinstance(value, str) else 0
+    if limit is not None and size > limit:
+        return f"{name} is too long: {size} bytes, the limit is {limit}"
+    return f"{name} is invalid"
 
 
 def _int(low: int, high: Optional[int] = None) -> Callable[[Any], bool]:
@@ -126,11 +145,11 @@ _null, _session = (lambda v: v is None), _text(200)
 FIELDS: Dict[str, Dict[str, Callable[[Any], bool]]] = {
     "sent": {"project_id": _is_project, "from_role": _is_role, "to_role": _is_role, "from_session": _session,
              "from_account": _is_account, "from_harness": _is_harness, "generation": _int(1),
-             "idempotency_key": _rx(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"), "kind": _one("request", "blocker", "info"),
+             "idempotency_key": _rx(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,%d}" % (KEY_MAX - 1), KEY_MAX), "kind": _one("request", "blocker", "info"),
              "data_class": _one("public", "own", "client", "private"), "body": _text(BODY_MAX, 0),
-             "ref": _opt(_text(512)), "reply_to": _opt(_is_mid)},
+             "ref": _opt(_text(REF_MAX)), "reply_to": _opt(_is_mid)},
     "transition": {"project_id": _is_project, "from": _one(*STATES), "to": _one(*STATES), "by_role": _is_role,
-                   "session": _session, "generation": _int(1), "note": _opt(_text(1024)),
+                   "session": _session, "generation": _int(1), "note": _opt(_text(NOTE_MAX)),
                    "cause": _one("ack", "update", "takeover", "release", "decision"), "decision": _opt(_is_decision)},
     "outcome_seen": {"project_id": _is_project, "about": _is_about, "by_role": _is_role, "session": _session,
                      "generation": _int(1)},
@@ -146,7 +165,7 @@ FIELDS: Dict[str, Dict[str, Callable[[Any], bool]]] = {
     "refused": {"project_id": _opt(_is_project), "command": _one("send", "ack", "update", "listen", "release"),
                 "reason": _one(*(CORE_CODES | ROLE_CODES | SEND_CODES | READ_CODES)),
                 "from_role": _opt(_is_role), "to_role": _opt(_is_role)},
-    "sweep": {"project_id": _null, "runner": _opt(_text(64)), "rung": _int(0), "reported": _int(0)},
+    "sweep": {"project_id": _null, "runner": _opt(_text(RUNNER_MAX)), "rung": _int(0), "reported": _int(0)},
     "switch": {"project_id": _null, "state": _one("on", "off")},
 }
 _HEADER = {"schema": _one(SCHEMA), "event_id": _rx(_EID), "ts": _is_ts}
@@ -243,7 +262,7 @@ def _check_shape(line: Any) -> None:
     if not bad and event == "report" and line["point_ref"] != f"msg:{mid}:{line['reason']}":
         bad.append("point_ref")
     if bad:
-        raise Refused("field_invalid", f"{event}: {bad[0]} is invalid")
+        raise Refused("field_invalid", f"{event}: {_invalid(bad[0], checks.get(bad[0]), line.get(bad[0]))}")
 
 
 def _check_transition(message: Optional[Message], line: Mapping[str, Any]) -> None:
@@ -746,7 +765,7 @@ def _refusals(directory: Path, command: str, cwd: Path, now: datetime, to_role: 
 def _check_fields(event: str, **values: Any) -> None:
     for name, value in values.items():
         if not FIELDS[event][name](value):
-            raise Refused("field_invalid", f"{name} is invalid")
+            raise Refused("field_invalid", _invalid(name, FIELDS[event][name], value))
 
 
 def send(directory: Path, *, cwd: Path, to_role: str, kind: str, data_class: str, body: str, ref: Optional[str],
