@@ -8,7 +8,7 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 
 # A new upload-artifact step must be added to this mapping, so one without a retention period cannot slip in elsewhere.
 EXPECTED_UPLOADS_PER_FILE = {
-    "vnx-ci.yml": 6,
+    "vnx-ci.yml": 10,
     "vnx-ci-serial-truth.yml": 5,
     "impact-shadow.yml": 1,
     "early-round.yml": 1,
