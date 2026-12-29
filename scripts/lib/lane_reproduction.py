@@ -40,9 +40,9 @@ def _dropped_paths(wt_path, base_sha) -> str:
     return str(len(set(n for n in names.split("\0") if not n.startswith(LANE_OWNED)) - {"", TEST_FILE}))
 
 
-def take_reproduction(*, result, dispatch_id: str, wt_path, repo_root, receipts_file, attempt_started_at, **_publish):
+def take_reproduction(lane_exit, *, result, dispatch_id: str, wt_path, repo_root, receipts_file, attempt_started_at, **_publish):
     """Store the test file beside the ledger, in the place of ``_enforce_push_pr`` (what only a publication
-    needs is ignored); the result says so, or is a failure with its own reason."""
+    needs is ignored); the result says so, or is a failure with its own reason. A file that could not be stored keeps the tree."""
     data, why = _read_regular(Path(wt_path), tuple(TEST_FILE.split("/")), attempt_started_at)
     error = "" if data else f"reproduction_missing: no {TEST_FILE}" if why == "absent" else (
         f"reproduction_refused: {TEST_FILE}: {why if data is None else 'empty'}")
@@ -54,6 +54,7 @@ def take_reproduction(*, result, dispatch_id: str, wt_path, repo_root, receipts_
             atomic_write_text(stored, data.decode("latin-1"), encoding="latin-1")  # latin-1 maps every byte to itself
         except (OSError, ValueError) as exc:
             error = f"reproduction_store_failed: {TEST_FILE}: {exc}"
+    lane_exit.disposable = not error.startswith("reproduction_store_failed: ")
     dropped = _dropped_paths(wt_path, isolation.read_worktree_base_sha(dispatch_id, project_root=repo_root)[0])
     note = f"[lane-reproduction] {error or 'stored ' + TEST_FILE}; other paths dropped: {dropped}"
     logger.warning("%s dispatch=%s", note, dispatch_id)

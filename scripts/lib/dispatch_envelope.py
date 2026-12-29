@@ -44,6 +44,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -812,7 +813,7 @@ class _LaneExit:
         # what governance decided.
         self.exit_status: "Optional[str]" = None
         self.returncode, self.error = 1, None
-        self.disposable = False  # ADR-126: a finding-verifier's tree goes as a review seat's does
+        self.disposable = False  # ADR-126: take_reproduction says when a finding-verifier's tree may go
         self._receipted = False  # SV-4b: the TMPDIR goes only after a report and a receipt
 
     def guard_args(self, deadline_seconds: float) -> Dict[str, Any]:
@@ -1340,7 +1341,6 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
     _prior_result: "Optional[_AdapterResult]" = None  # worker output before any close-out stumble
     result: "Optional[_AdapterResult]" = None  # bound for the exit's end line, even if the block raises
     start = end = datetime.now(timezone.utc)
-    _exit.disposable = is_verifier(enriched_spec.role)
     remote_url = _capture_remote_url(project_root)  # must run before the worker: it shares this config
     try:
         commit_inputs = _capture_commit_inputs(plan, project_root, wt_path, state_dir)
@@ -1361,7 +1361,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         # handle to the local branch). Only when the worker itself reported success.
         # A finding-verifier publishes nothing: the lane takes its test file (ADR-126).
         if result.status == "success":
-            result = (take_reproduction if _exit.disposable else _enforce_push_pr)(
+            result = (partial(take_reproduction, _exit) if is_verifier(enriched_spec.role) else _enforce_push_pr)(
                 dispatch_id=plan.dispatch_id,
                 branch=target_branch,
                 wt_path=wt_path,

@@ -65,7 +65,7 @@ def lane(tmp_path, monkeypatch):
         assert git(repo, "branch", "--list", "dispatch/*") == ""
         assert (tmp_path / "data" / "unified_reports" / f"{DID}.md").exists()
 
-    yield NS(run=run, nothing_left=nothing_left, origin=origin, pr=pr, stored=state / "reproductions" / DID, state=state)
+    yield NS(run=run, wt=wt, nothing_left=nothing_left, origin=origin, pr=pr, stored=state / "reproductions" / DID, state=state)
     dwi._release_occupancy(wt)
 
 
@@ -102,16 +102,17 @@ def test_without_a_usable_test_file_the_run_fails(lane, work, reason):
 
 
 @pytest.mark.parametrize("status,error", [("success", "reproduction_store_failed: "), ("failure", "")])
-def test_a_failed_store_or_worker_leaves_nothing_either(lane, status, error):
+def test_a_failed_store_or_worker_keeps_the_tree_and_publishes_nothing(lane, status, error):
     (lane.state / "reproductions").write_text("a file")
-    result = lane.run(lambda wt: (write_test(wt), change_code(wt)), status=status)
+    result = lane.run(lambda wt: (change_code(wt), write_test(wt)), status=status)
     assert result.status == "failure" and (result.error or "").startswith(error)
-    lane.nothing_left()
+    assert (lane.wt / "tests" / NAME).read_bytes() == BYTES and not lane.pr.called
+    assert git(lane.origin, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
 
 
 def test_an_id_outside_the_store_writes_nothing(lane):
     real = lane_reproduction.take_reproduction
-    with patch.object(de, "take_reproduction", lambda **kw: real(**{**kw, "dispatch_id": "../out"})):
+    with patch.object(de, "take_reproduction", lambda *a, **kw: real(*a, **{**kw, "dispatch_id": "../out"})):
         result = lane.run(write_test)
     assert "invalid dispatch id" in (result.error or "") and not list(lane.state.rglob(NAME))
 
