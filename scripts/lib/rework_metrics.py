@@ -140,7 +140,9 @@ def _identities(receipts: List[Dict[str, Any]], project_id: str) -> Tuple[dict, 
             if pr and pr.isdigit() and int(pr) not in info["prs"]:
                 info["prs"].append(int(pr))
         provider, model = str(rec.get("provider") or "").strip(), str(rec.get("model") or "").strip()
-        if provider and model and not is_review_gate_line(rec):
+        # A lifecycle line can name the planned model, or ``unknown``: the governance record names the builder.
+        if (provider and model and not is_review_gate_line(rec)
+                and rec.get("event_type") not in ("dispatch_started", "dispatch_finished")):
             pair = f"{provider}/{model}"
             if info["builder"] is None:
                 info["builder"] = pair

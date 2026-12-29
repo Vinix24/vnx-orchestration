@@ -97,6 +97,7 @@ class PublishOutcome:
     detail: str = ""  # what the lane fell back on (e.g. auto title), for the receipt
     pre_push: str = ""  # green, no_command, red, dirty, stale or not_run (the builder's pre-push record)
     pre_push_lines: "tuple[str, ...]" = ()  # the red lines, masked and capped
+    pushed: Optional[bool] = False  # True once the push landed, also without a PR; None: git broke off, unknown where
 
 
 def _git(*args: str, cwd: "Path | str", timeout: int = 30,
@@ -621,9 +622,10 @@ def publish(**kwargs) -> PublishOutcome:
     except subprocess.TimeoutExpired as exc:
         # Shared by every step: mask each argument before repr (an escaped newline would hide a match).
         argv = [secret_patterns.mask(str(arg)) for arg in exc.cmd]
-        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s")
+        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s", pushed=None)
     except OSError as exc:
-        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"))
+        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"),
+                              pushed=None)
 
 
 def _publish(
@@ -661,14 +663,14 @@ def _publish(
     if err:
         return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre))
     if skip_pr:
-        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre))
+        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre, pushed=True))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
         why = str(pr["reason"])  # the push stands; a limit says nothing about whether a PR exists
         return record.end(PublishOutcome(False, RATE_LIMITED if why.startswith(RATE_LIMITED) else "lane_pr_failed", sha=sha,
-                                         detail=f"commit {sha} is pushed to {ref}; {why}", pre_push=pre))
+                                         detail=f"commit {sha} is pushed to {ref}; {why}", pre_push=pre, pushed=True))
     return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=_joined(fallback, *notes),
-                                     pre_push=pre))
+                                     pre_push=pre, pushed=True))
 
 
 class _PublicationRecord:

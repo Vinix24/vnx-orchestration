@@ -68,6 +68,7 @@ if str(_HERE) not in sys.path:
 import main_window  # noqa: E402
 from project_root import resolve_project_root  # noqa: E402
 from event_outcome_semantics import COMPLETION_EVENT_TYPES  # noqa: E402
+from identity_block import UNKNOWN  # noqa: E402
 from ledger_end_line import DISPATCH_FINISHED_EVENT_TYPE, end_status  # noqa: E402
 from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E402
 # Load-bearing, unlike the advisory FAILURE_CLASSES cross-check below: this is
@@ -558,7 +559,7 @@ def _provider_attempts(
         if event_type not in _ATTEMPT_EVENT_TYPES:
             continue
         provider = d.get("provider")
-        if not provider:
+        if not provider or (provider == UNKNOWN and event_type == DISPATCH_FINISHED_EVENT_TYPE):  # names no lane
             continue
         if providers is not None and provider not in providers:
             continue

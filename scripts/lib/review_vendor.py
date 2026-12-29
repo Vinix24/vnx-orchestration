@@ -423,6 +423,8 @@ def _receipt_model(dispatch_id: str, data_dir: Path) -> str:
         return ""
     if latest is None:
         return ""
+    if latest.get("event_type") == "dispatch_started" or latest.get("model_source") == "planned":
+        return ""  # a planned model is not the model that ran (ADR-119 decision 2)
     return _text(latest.get("model_resolved")) or _text(latest.get("model"))
 
 

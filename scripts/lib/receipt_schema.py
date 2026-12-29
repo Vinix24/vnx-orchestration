@@ -447,6 +447,16 @@ LIFECYCLE_REQUIRED_FIELDS: Dict[str, Tuple[str, ...]] = {
 }
 
 
+# ADR-119 decisions 1 to 5 (V-7): what the writers add on top. Optional for a reader: a line from before
+# the block has none of them, and a start line has the identity fields only when the door passed them.
+_IDENTITY_FIELDS = ("track_id", "parent_dispatch", "role", "provider", "model", "model_raw",
+                    "model_unresolved", "task_class", "tier_from", "tier_to")
+LIFECYCLE_OPTIONAL_FIELDS: Dict[str, Tuple[str, ...]] = {
+    DISPATCH_STARTED_EVENT_TYPE: _IDENTITY_FIELDS + ("requested_by_account", "requested_target"),
+    DISPATCH_FINISHED_EVENT_TYPE: _IDENTITY_FIELDS + ("model_source", "pushed"),
+}
+
+
 class LifecycleReceiptError(ValueError):
     """A lifecycle line that the write side must refuse, with a named reason.
 
@@ -555,6 +565,6 @@ __all__ = [
     "ReceiptV2", "SynthesizedLaneReceipt",
     "DISPATCH_STARTED_EVENT_TYPE", "DISPATCH_FINISHED_EVENT_TYPE", "REPORT_INGESTED_EVENT_TYPE",
     "LIFECYCLE_EVENT_TYPES", "LIFECYCLE_END_STATES", "LIFECYCLE_MODES",
-    "LIFECYCLE_REQUIRED_FIELDS", "NO_PUSH_PREFIX", "LifecycleReceiptError",
+    "LIFECYCLE_REQUIRED_FIELDS", "LIFECYCLE_OPTIONAL_FIELDS", "NO_PUSH_PREFIX", "LifecycleReceiptError",
     "is_lifecycle_event_type", "validate_lifecycle_receipt", "lifecycle_end_key",
 ]

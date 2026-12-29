@@ -246,7 +246,14 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 
 ## Identity, stream and epoch fields (ADR-119): partly written
 
-**Written since V-9:** the identity block (`scripts/lib/gate_identity.py`) and the top-level `commit_sha` on gate request and result lines, and `writer_sha` on those and on `pr_merged`. On a gate line `track_id`, `parent_dispatch` and `role` describe the dispatch under review, `provider` and `model` the reviewer; `dispatch_id` can be the reviewer's own run, so the request and result records keep the reviewed id as `reviewed_dispatch`. Until V-7 lands a start line has no track, so these lines say `no-track:not-recorded`.
+**Written since V-9:** the identity block (`scripts/lib/gate_identity.py`) and the top-level `commit_sha` on gate request and result lines, and `writer_sha` on those and on `pr_merged`. On a gate line `track_id`, `parent_dispatch` and `role` describe the dispatch under review, `provider` and `model` the reviewer; `dispatch_id` can be the reviewer's own run, so the request and result records keep the reviewed id as `reviewed_dispatch`. A start line without a track gives `no-track:not-recorded` there.
+
+**Written since V-7, part 1**, all optional for a reader:
+
+- **Start line:** `requested_by` is the session id and `requested_by_account` its ADR-090 slot, both `unknown` without a Claude session. `requested_target` holds what `requested_by` held before (`terminal:<id>` or `door:<pid>`). The identity fields, `task_class`, `tier_from` and `tier_to` are there when the caller of `dispatch_start.begin` passes `identity`. The door does so from part 2 on; until then the line has no field of the block, and the last three and `parent_dispatch` still come from the environment.
+- **End line**, also from the sweep and from a cancel: the same fields, copied from the start line of its own attempt, plus `model_source` and `pushed`. A start line without the block gives `no-track:not-recorded` and `unknown`.
+- **`pushed`** comes from the lane's own publication. A refused, failed or skipped push is `false`; `unknown` means that no publication step reported: a run that was abandoned or ended before its worker, or a git command that broke off.
+- **`parent_dispatch`, `task_class`, `tier_from` and `tier_to`** never come from the environment on `dispatch_finished` and `report_ingested`. The end intent freezes them. A `report_ingested` without a value of its own takes it from its start line.
 
 **No writer stamps the other fields yet.** V-3 to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
 
@@ -259,7 +266,7 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 | `model_source` | end | `reported` or `planned` | - |
 | `pushed` | end | `true` or `false` | the text `unknown` |
 | `requested_by`, `requested_by_account` | start | session id of the T0; slot `vnx` or `sm` | `unknown` |
-| `requested_target` | start | what `requested_by` holds today | - |
+| `requested_target` | start | the target: `terminal:<id>` or `door:<pid>` | - |
 | `writer_sha` | also on gate and merge lines | commit of the writing code | `unknown` there |
 | `commit_sha` | also top-level on `review_gate_request` | the head to review | omitted |
 | `events_count`, `events_sha256` | end | N lines, and the SHA-256 of the first N lines as raw bytes | `events_unavailable: <reason>` instead of both |

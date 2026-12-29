@@ -424,7 +424,6 @@ DERIVED_STAMP_FIELDS = frozenset({
     # payload.py, the one append entry point:
     "operator_id", "orchestrator_id", "agent_id",   # _stamp_identity
     "observability_tier",                           # _stamp_observability_tier
-    "parent_dispatch", "task_class", "tier_from", "tier_to",  # _CHAIN_LINK_ENV_FIELDS
     "open_items_created",                           # _prepare_receipt setdefault
     "ingested_at",                                  # _stamp_ingested_at
     # idempotency.py, the ADR-038 outcome identity and the chained append:

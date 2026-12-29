@@ -9,7 +9,7 @@ spelling of its field.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Mapping
 
 from dispatch_identity import normalize_role
 from dispatch_spec import _ID_RE  # the door's own id pattern; the module is stdlib-only at import
@@ -92,6 +92,12 @@ def model_fields(model: Any, model_raw: Any = None) -> Dict[str, Any]:
     if registry_name:
         return {"model": registry_name, "model_raw": raw}
     return {"model": resolved, "model_raw": raw, "model_unresolved": True}
+
+
+def routing_fields(source: Any) -> Dict[str, str]:
+    """``task_class``, ``tier_from`` and ``tier_to`` of a mapping; one without a value is left out."""
+    get = source.get if isinstance(source, Mapping) else lambda _name: None
+    return {name: _known(get(name)) for name in ("task_class", "tier_from", "tier_to") if _known(get(name))}
 
 
 def _block(project_id: Any, dispatch_id: Any, rest: Dict[str, Any]) -> Dict[str, Any]:

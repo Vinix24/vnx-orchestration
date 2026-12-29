@@ -2291,7 +2291,7 @@
     },
     {
       "file": "tests/test_lane_inputs.py",
-      "line": 323,
+      "line": 371,
       "mechanism": "patch-string",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter.run"
@@ -2477,6 +2477,20 @@
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 38,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 181,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_enforce_push_pr"
     },
     {
       "file": "tests/test_login_ended_reason.py",
@@ -3642,6 +3656,7 @@
     "dispatch_envelope::_envelope_outcome",
     "dispatch_envelope::_isolated_worktree",
     "dispatch_envelope::_lane_publish",
+    "dispatch_envelope::_note_later_push",
     "dispatch_envelope::_only_untracked",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",

@@ -6,6 +6,15 @@ from pathlib import Path
 import config_registry
 
 
+def current_account_slot():
+    """The slot of this process's config folder, ``unknown`` when the mapping has none or cannot be read. Never raises."""
+    try:
+        mine = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser().resolve()
+        return next((slot for slot, folder in account_dirs().items() if folder == mine), "unknown")
+    except Exception:  # vnx-silent-except: an unreadable mapping names no account, and the caller sees "unknown"
+        return "unknown"
+
+
 def account_dirs(home=None):
     """Load the global mapping once; return slot -> resolved folder, including an unmapped config dir."""
     home = Path(home) if home is not None else Path.home()
