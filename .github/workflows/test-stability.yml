@@ -1,8 +1,10 @@
 name: Test stability
 
-# Advice, not a check to require: the changed test files run in other company,
-# order and load (scripts/ci/test_stability.py). A workflow of its own, never a
-# job of vnx-ci.yml, because the merge door reads that workflow's conclusion.
+# The changed test files run in other company, order and load
+# (scripts/ci/test_stability.py); an unstable or broken test makes the job red.
+# A workflow of its own, never a job of vnx-ci.yml, because the merge door reads
+# that workflow's conclusion. The job name "Test stability" is fixed: the merge
+# door asks for it.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -16,7 +18,7 @@ concurrency:
 
 jobs:
   test-stability:
-    name: Test stability (advice)
+    name: Test stability
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -45,6 +47,7 @@ jobs:
             --output "$RUNNER_TEMP/test_stability.json" || code=$?
           case "$code" in
             0) ;;
+            4) exit "$code" ;;  # the script printed the error
             3) echo "::error title=Not measured::a run did not finish, see the summary"; exit "$code" ;;
             *) echo "::error title=Test stability did not run::exit $code"; exit "$code" ;;
           esac
@@ -64,6 +67,7 @@ jobs:
             --output "$RUNNER_TEMP/test_stability.json" || code=$?
           case "$code" in
             0) ;;
+            4) exit "$code" ;;  # the script printed the error
             3) echo "::error title=Not measured::a run did not finish, see the summary"; exit "$code" ;;
             *) echo "::error title=Test stability did not run::exit $code"; exit "$code" ;;
           esac

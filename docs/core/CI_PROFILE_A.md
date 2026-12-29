@@ -242,13 +242,13 @@ new commit that no PR has as its head — so it can never become merge evidence.
 The header states the reason and says the D4 tests pin both the workflow name
 and the readers' selection.
 
-## Test stability (advice)
+## Test stability
 
 `scripts/ci/test_stability.py` runs the changed test files (at most 12) and the
 files a PR takes off an exclusion, serial or quarantine list, with the flags of
-Profile A. It blocks nothing. It runs on each PR as advice
-(`.github/workflows/test-stability.yml`), and by hand, on the checked-out head, with
-the same command:
+Profile A. An unstable or broken test makes the job `Test stability` red. It runs on
+each PR (`.github/workflows/test-stability.yml`), and by hand, on the checked-out
+head, with the same command:
 
 ```sh
 base=$(git merge-base origin/main HEAD)
@@ -266,16 +266,25 @@ python3 scripts/ci/test_stability.py --base "$base" --head "$(git rev-parse HEAD
 Run C only runs when neither `.vnx-data` nor `build` is there at the start, so
 run the script in a clean worktree of its own, which no other process may use.
 
-Exit 0: every run finished, whatever the verdict.
-Exit 2: the script could not do its work.
-Exit 3: a run did not finish or did not start, and the summary says which and why.
+The verdict is one word, the first that fits, and it gives the exit code:
 
-The PR check shows: exit 0 passes (read the verdict), exit 3 fails as "Not measured", exit 2 or any other code fails as "Test stability did not run".
+| Verdict | When | Exit |
+|---|---|---|
+| `unstable` | a test failed in one run and passed in another, not in D alone | 4 |
+| `broken` | a test failed wherever it ran | 4 |
+| `not_measured` | a run left no whole record, had no empty folders, or its state is unknown or missing | 3 |
+| `cut_off` | a run was cut off or never started | 3 |
+| `unstable_under_load` | the only failures are tests that failed in D alone and passed elsewhere | 0 |
+| `partial` | all runs done, but a file was left out or gave no passing or failing test | 0 |
+| `stable` | the rest | 0 |
+| `nothing_to_run` | no file selected and none left out (written by `--select-only`) | 0 |
 
-The verdict is one word: `stable` (all runs done, nothing failed), `unstable`
-(failed in one run, passed in another), `broken` (failed wherever it ran),
-`partial` (nothing failed, but a file or a run is missing) or `not_measured`
-(cut off, unreadable or no empty folders). `load only` marks a failure in D alone.
+`unstable_under_load` only warns, because nobody has counted yet how often a failure
+under load alone is a false alarm. Exit 2: the script could not do its work.
+
+The PR check shows: exit 0 passes (read the verdict), exit 4 fails as "Test stability:
+<verdict>", exit 3 fails as "Not measured", exit 2 or any other code fails as "Test
+stability did not run".
 
 **Repeat a failure:** paste the printed command in the repository root, with a
 `python3` that has the tools of `scripts/ci/profile_a_constraints.txt`. The

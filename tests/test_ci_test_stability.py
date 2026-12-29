@@ -55,12 +55,14 @@ def tree(tmp_path, changed, before=None, excluded=()):
     return root, base, head
 
 
-def run(tmp_path, root, base, head, *extra, code=0, seed=None):
+def run(tmp_path, root, base, head, *extra, code=0, seed=None, setup=""):
     output = tmp_path / "out.json"
     script = [str(CI / "test_stability.py")]
     if seed is not None:  # every shuffled run takes this seed
-        script = ["-c", f"import sys; sys.path.insert(0, {str(CI)!r}); import test_stability as s; "
-                        f"s.seed_of = lambda *_: {seed}; sys.exit(s.main(sys.argv[1:]))"]
+        setup += f"s.seed_of = lambda *_: {seed}\n"
+    if setup:
+        script = ["-c", f"import sys; sys.path.insert(0, {str(CI)!r}); import test_stability as s\n"
+                        f"{setup}sys.exit(s.main(sys.argv[1:]))"]
     done = subprocess.run(
         [sys.executable, *script, "--root", str(root), "--base", base, "--head", head,
          "--paths-file", str(tmp_path / "paths.txt"), "--output", str(output),
@@ -76,10 +78,10 @@ def test_needs_its_neighbour_is_unstable_and_the_command_repeats_it(tmp_path, se
     needers = "".join(f"def test_needs_{i}():\n    assert STATE\n\n" for i in range(7))
     text = f"STATE = []\n\n{needers}def test_provides():\n    STATE.append(1)\n"
     root, base, head = tree(tmp_path, {"tests/test_order.py": text})
-    report, done = run(tmp_path, root, base, head, seed=seed)
+    report, done = run(tmp_path, root, base, head, code=4, seed=seed)
     assert report["verdict"] == "unstable"
     row = next(r for r in report["rows"] if "A" in r["runs"] and r["verdict"] == "unstable")
-    assert "::warning::test stability: unstable" in done.stdout
+    assert "::error title=Test stability: unstable::" in done.stdout
     shim = tmp_path / "bin" / "python3"
     shim.parent.mkdir()
     shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
@@ -93,7 +95,7 @@ def test_leftover_folder_is_found_in_c_only(tmp_path):
     text = ("import os\n\ndef test_cache():\n    assert not os.path.isdir('.vnx-data') or os.listdir('.vnx-data')\n"
             "    os.makedirs('.vnx-data/cache', exist_ok=True)\n")
     root, base, head = tree(tmp_path, {"tests/test_cache.py": text})
-    report, _ = run(tmp_path, root, base, head)
+    report, _ = run(tmp_path, root, base, head, code=4)
     assert [(r["verdict"], r["runs"]) for r in report["rows"]] == [("unstable", ["C"])]
     command = report["rows"][0]["command"]
     assert command.startswith("mkdir .vnx-data build && ")  # it stops on a folder that is there
@@ -102,7 +104,7 @@ def test_leftover_folder_is_found_in_c_only(tmp_path):
 
 def test_always_failing_is_broken(tmp_path):
     root, base, head = tree(tmp_path, {"tests/test_bad.py": "def test_bad():\n    assert False, 'SECRETOUTPUT'\n"})
-    report, _ = run(tmp_path, root, base, head)
+    report, _ = run(tmp_path, root, base, head, code=4)
     assert report["verdict"] == "broken"
     assert report["rows"][0]["runs"] == list(stability.RUNS)
     assert "SECRETOUTPUT" not in json.dumps(report) + stability.summary_of(report)
@@ -138,23 +140,86 @@ VANISH = ("import os\n\ndef pytest_sessionfinish(session):\n"
           "    if not hasattr(session.config, 'workerinput'):\n        os._exit(0)\n")
 
 
-@pytest.mark.parametrize("changed,extra", [
-    ({"tests/test_gone.py": "import time\n\ndef test_slow():\n    time.sleep(30)\n"}, ["--budget-seconds", "2"]),
-    ({"tests/test_gone.py": PASSES, "tests/conftest.py": VANISH}, []),
-    ({"tests/test_gone.py": PASSES}, ["--budget-seconds", "0"]),
+def test_a_failure_under_load_alone_warns_and_passes(tmp_path):
+    marker = tmp_path / "load-started"  # run D is the last run: only it can see this
+    text = f"import os\n\ndef test_under_load():\n    assert not os.path.exists({str(marker)!r})\n"
+    root, base, head = tree(tmp_path, {"tests/test_load.py": text})
+    setup = ("import subprocess\nlaunch = subprocess.Popen\n"
+             "def load(args, *rest, **kwargs):\n"
+             "    if 'while time.monotonic()' in str(args[-1]):\n"
+             f"        open({str(marker)!r}, 'w').close()\n"
+             "    return launch(args, *rest, **kwargs)\n"
+             "subprocess.Popen = load\n")
+    report, done = run(tmp_path, root, base, head, setup=setup)
+    assert report["verdict"] == "unstable_under_load"
+    assert [r["runs"] for r in report["rows"]] == [["D"]]
+    summary = done.stdout[done.stdout.index("### Test stability"):]
+    assert "tests/test_load.py::test_under_load" in summary and "advice" not in summary
+    assert "::warning::test stability: unstable_under_load" in done.stdout and "::error" not in done.stdout
+
+
+@pytest.mark.parametrize("excluded,verdict", [((), "nothing_to_run"), (("tests/test_out.py",), "partial")])
+def test_select_only_without_a_file_to_run_leaves_a_verdict(tmp_path, excluded, verdict):
+    changed = {name: PASSES for name in excluded} or {"notes.txt": "x\n"}
+    root, base, head = tree(tmp_path, changed, excluded=excluded)
+    report, done = run(tmp_path, root, base, head, "--select-only")
+    assert report["verdict"] == verdict and report["head"] == head and report["runs"] == {}
+    assert "run=false" in done.stdout.splitlines()
+    assert ("### Test stability" in done.stdout) == (verdict == "partial")
+
+
+@pytest.mark.parametrize("changed,extra,verdict", [
+    ({"tests/test_gone.py": "import time\n\ndef test_slow():\n    time.sleep(30)\n"}, ["--budget-seconds", "2"], "cut_off"),
+    ({"tests/test_gone.py": PASSES, "tests/conftest.py": VANISH}, [], "not_measured"),
+    ({"tests/test_gone.py": PASSES}, ["--budget-seconds", "0"], "cut_off"),
 ], ids=["cut off", "no record", "not started"])
-def test_a_cut_off_or_unreadable_run_is_never_stable(tmp_path, changed, extra):
+def test_a_cut_off_or_unreadable_run_is_never_stable(tmp_path, changed, extra, verdict):
     root, base, head = tree(tmp_path, changed)
     report, done = run(tmp_path, root, base, head, *extra, code=3)
-    assert report["verdict"] == "not_measured" and "**Run A did not test anything: " in done.stdout
+    assert report["verdict"] == verdict and "**Run A did not test anything: " in done.stdout
 
 
 def test_an_unknown_or_missing_run_state_is_not_stable():
     assert stability.verdict_of([], ["done"], False) == "stable"
-    for states in ([], [None], [""], ["weird"], ["done", "cut off"], ["not started"]):
+    for states in ([], [None], [""], ["weird"], ["weird", "cut off"]):
         assert stability.verdict_of([], states, False) == "not_measured", states
     for bad in ({}, {"state": None}, {"state": ""}, {"state": "weird"}):
-        assert stability.exit_code({"runs": {"A": {"state": "done"}, "B1": bad}}) == 3, bad
+        assert stability.exit_code({"verdict": "stable", "runs": {"A": {"state": "done"}, "B1": bad}}) == 3, bad
+
+
+def row(verdict="unstable", load_only=False):
+    return {"verdict": verdict, "load_only": load_only}
+
+
+@pytest.mark.parametrize("rows,states,incomplete,verdict,code", [
+    ([row(), row("broken")], ["done"], False, "unstable", 4),
+    ([row("broken"), row(load_only=True)], ["done"], False, "broken", 4),
+    ([], ["done", "unreadable", "cut off"], False, "not_measured", 3),
+    ([], ["done", "no empty folders"], False, "not_measured", 3),
+    ([row(load_only=True)], ["done", "weird"], False, "not_measured", 3),
+    ([], ["done", "cut off"], True, "cut_off", 3),
+    ([], ["not started"], False, "cut_off", 3),
+    ([row(load_only=True)], ["done"], True, "unstable_under_load", 0),
+    ([], ["done"], True, "partial", 0),
+    ([], ["done"], False, "stable", 0),
+    ([row(load_only=True)], ["done", "cut off"], False, "cut_off", 3),
+    ([row()], ["done", "cut off"], False, "unstable", 4),
+    ([{"verdict": "unstable"}], ["done"], False, "unstable", 4),
+    ([row(load_only=None)], ["done"], False, "unstable", 4),
+    ([row(load_only="yes")], ["done"], False, "unstable", 4),
+    ([row("weird", True)], ["done"], False, "not_measured", 3),
+    ([row(None, True)], ["done"], False, "not_measured", 3),
+    ([{"load_only": True}], ["done"], False, "not_measured", 3),
+])
+def test_the_verdict_and_its_exit_code(rows, states, incomplete, verdict, code):
+    assert stability.verdict_of(rows, states, incomplete) == verdict
+    runs = {str(i): {"state": state} for i, state in enumerate(states)}
+    assert stability.exit_code({"verdict": verdict, "runs": runs}) == code
+
+
+@pytest.mark.parametrize("report", [{}, {"verdict": None}, {"verdict": ""}, {"verdict": "weird"}])
+def test_an_unknown_verdict_word_exits_3(report):
+    assert stability.exit_code({**report, "runs": {"A": {"state": "done"}}}) == 3
 
 
 @pytest.mark.parametrize("record", [None, "{", "{}", '{"exitstatus": null, "collected": [], "outcomes": {}}',
@@ -330,13 +395,14 @@ def test_only_a_group_that_is_gone_is_passed_over(monkeypatch, error):
         stability.end_group(process)
 
 
-def test_the_workflow_is_advice_of_its_own():
+def test_the_workflow_is_a_check_of_its_own():
     text = (REPO / ".github" / "workflows" / "test-stability.yml").read_text()
     doc = yaml.safe_load(text)
     assert doc[True] == {"pull_request": {"types": ["opened", "synchronize", "reopened"]}}
     assert doc["permissions"] == {"contents": "read"}
     assert doc["concurrency"]["cancel-in-progress"] is True
     job = doc["jobs"]["test-stability"]
+    assert job["name"] == "Test stability"  # the merge door asks for this name
     assert job["timeout-minutes"] == 20 and "continue-on-error" not in text
     assert all("continue-on-error" not in step for step in job["steps"])
     assert all("${{" not in step.get("run", "") for step in job["steps"])
@@ -347,7 +413,7 @@ def test_the_workflow_is_advice_of_its_own():
 
 
 @pytest.mark.parametrize("code,title", [(0, None), (3, "Not measured"), (2, "Test stability did not run"),
-                                        (1, "Test stability did not run")])
+                                        (1, "Test stability did not run"), (4, None)])
 @pytest.mark.parametrize("step", ["Select the changed test files", "Run the changed tests in other company, order and load"])
 def test_a_step_passes_only_on_exit_0_and_names_every_other_code(tmp_path, step, code, title):
     workflow = yaml.safe_load((REPO / ".github" / "workflows" / "test-stability.yml").read_text())
