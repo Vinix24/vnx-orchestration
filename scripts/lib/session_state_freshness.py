@@ -87,7 +87,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -252,6 +252,28 @@ def assess_artifact_freshness(
         "any_unknown": any_unknown,
         "any_parked": any_parked,
     }
+
+
+def read_live_work(project: str, now: datetime) -> Tuple[Optional[int], Optional[str]]:
+    """``(live and starting dispatches, None)`` of the T0 index, or ``(None, why it cannot be read)``."""
+    from project_root import resolve_central_data_dir
+    try:
+        index = json.loads((resolve_central_data_dir(project) / "state" / "t0_index.json").read_bytes())
+        if not str(index["schema"]).startswith("t0_index/1."):
+            return None, "live_work_unreadable"
+        if now - datetime.fromisoformat(index["timestamp"]) > timedelta(hours=T0_STATE_STALE_AFTER_HOURS):
+            return None, "live_work_stale"
+        if "live_work" not in index:
+            return None, "live_work_absent"
+        work = index["live_work"]
+        counts = [work["counts"][n] for n in ("live", "starting", "unmeasured")]
+        if work["available"] is not True or any(type(c) is not int or c < 0 for c in counts) or counts[2] != 0:
+            return None, "live_work_unreadable"
+        return counts[0] + counts[1], None
+    except FileNotFoundError:
+        return None, "live_work_absent"
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):  # vnx-silent-except: the code says it
+        return None, "live_work_unreadable"
 
 
 def expired_exclusions(project_root: Optional[Path], today: date) -> Optional[list]:

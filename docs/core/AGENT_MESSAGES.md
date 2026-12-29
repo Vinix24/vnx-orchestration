@@ -56,7 +56,7 @@ unreadable, `--json` gives `counts` and `messages` `null` and exits 5.
 | Code | Meaning |
 |---|---|
 | 0 | done; also an `inbox` that withheld text |
-| 1 | unexpected error, a sweep that reported errors, or a round over the agent sessions that failed; nothing may be assumed |
+| 1 | unexpected error, a sweep that reported errors, or a later step that failed; nothing may be assumed |
 | 2 | wrong arguments |
 | 3 | refused; the reason code is the first word on stderr |
 | 4 | the ledger could not be written or locked: no success, no ring |
@@ -78,6 +78,15 @@ the project the command runs in, so run the timer in a project checkout.
 A script that types in a terminal leaves the marks of a person. Name its fixed opening in `automatic_openings.json` in
 the same folder: a JSON list of at most 50 strings of 4 to 80 characters. With a list that is not valid, no question
 counts as typed.
+
+## The alarm for a role that stands still
+
+The last step of `vnx msg sweep`; off while `VNX_STANDSTILL_AFTER_MIN` is 0. It reads the last line in the transcript of
+each Claude session that holds a role. `login_expired`: that line is an expired login. `standstill`: it is older than the
+set minutes and the project's T0 index names no live or starting dispatch; an index that cannot be read or is over four
+hours old counts as none, and the alarm says so. Not seen: a review that runs (no dispatch), a Codex session, a role
+nobody holds. `VNX_ALARM_COMMAND`, the absolute path of an executable, gets three arguments: kind, role and minutes. It
+has 20 seconds, and three rounds when it fails. The alarm is also on stderr and in `standstill_alarm.json` by the ledger.
 
 ## The doorbell
 

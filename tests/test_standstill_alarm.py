@@ -1,0 +1,99 @@
+"""The standstill step of ``vnx msg sweep``, run through ``msg_cli._sweep`` on a home in tmp_path (OI-3795)."""
+import json
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from test_agent_messages import A, NOW, am, listener, put
+from test_msg_cli import msg_cli
+import dispatch_start
+
+LOGIN = {"type": "assistant", "isApiErrorMessage": True, "error": "authentication_failed"}
+STILL, EXPIRED = f"standstill {A} 31", f"login_expired {A} 0"  # the limit is 30; "older than" leaves 30 itself out
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch, caplog):
+    home, setenv = tmp_path.resolve(), monkeypatch.setenv
+    directory, log, calls = home / ".vnx-data/_messages", home / ".claude/projects/p/s-1.jsonl", home / "calls"
+    state, index, script = directory / "standstill_alarm.json", home / ".vnx-data/alpha/state/t0_index.json", home / "bel"
+
+    def say(ago, **line):
+        with log.open("a") as handle:
+            handle.write(json.dumps({"type": "user", "timestamp": str(NOW - timedelta(minutes=ago)), **line}) + "\n")
+    def live(count):
+        work = {"available": True, "counts": {"live": count, "starting": 0, "unmeasured": 0}}
+        index.write_text(json.dumps({"schema": "t0_index/1.6", "timestamp": NOW.isoformat(), "live_work": work}))
+    def command(end):
+        script.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n{end}\n')
+        script.chmod(0o755)
+        setenv("VNX_ALARM_COMMAND", str(script))
+    def hold(**over):
+        put(directory, {**listener(A, "s-1", am.read_fold(directory).line_count + 1), **over})
+    def probe(answer):
+        monkeypatch.setattr(dispatch_start, "probe_process_started_at", lambda pid: (answer, "x"))
+    def sweep(later=0):
+        caplog.clear()
+        code = msg_cli._sweep(msg_cli._parser().parse_args(["sweep"]), NOW + timedelta(minutes=later))
+        return code, calls.read_text().splitlines() if calls.exists() else [], caplog.text
+    log.parent.mkdir(parents=True), index.parent.mkdir(parents=True)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    setenv("HOME", str(home)), setenv("VNX_STANDSTILL_AFTER_MIN", "30")
+    probe("alive"), command("exit 0"), live(0), hold()
+    return SimpleNamespace(**locals())
+
+
+@pytest.mark.parametrize("change, calls, said", [
+    (lambda b: (b.live(1), b.say(0, **LOGIN)), [EXPIRED], "alarm"),  # the work that runs needs the same login
+    (lambda b: (b.say(0, **LOGIN), b.say(0, type="assistant")), [], ""), (lambda b: b.say(30), [], ""),
+    (lambda b: b.say(0, message="API Error: authentication_failed, please run /login"), [], ""),
+    (lambda b: b.say(99, isSidechain=True), [STILL], "alarm"), (lambda b: b.live(1), [], ""),
+    (lambda b: b.index.write_text("{"), [STILL], "live_work_not_read=live_work_unreadable"),
+    (lambda b: b.log.write_text("x" * 500_000 + "\n" + b.log.read_text() + '{"type": "us'), [STILL], "alarm"),
+    (lambda b: b.probe("dead"), [], ""), (lambda b: b.hold(harness="codex", pid=None, pid_started=None), [], ""),
+    (lambda b: b.hold(action="released"), [], ""), (lambda b: b.probe("unknown"), [], "presence_unknown"),
+    (lambda b: b.hold(session="../p/s-1"), [], "no_transcript"), (lambda b: b.log.unlink(), [], "no_transcript"),
+    (lambda b: b.log.write_text("{\n"), [], "no_line"), (lambda b: b.say(0, timestamp=None), [], "no_time"),
+    (lambda b: b.say(-60), [], "no_time"), (lambda b: b.log.chmod(0), [], "unreadable")])
+def test_one_round_after_a_line_of_31_minutes_old(box, change, calls, said):
+    box.say(31), change(box)
+    code, got, text = box.sweep()
+    assert (code, got, box.state.exists()) == (int(bool(said) and not calls), calls, bool(calls))
+    assert said in text and bool(text) == bool(said)
+
+
+def test_one_alarm_per_standstill_without_a_session_or_a_path(box):
+    box.say(31)
+    assert box.sweep()[1:] == ([STILL], box.caplog.text) and box.sweep() == (0, [STILL], "")
+    assert not any(word in box.state.read_text() for word in ("s-1", str(box.home)))
+    box.say(-10)
+    assert box.sweep(later=10)[1] == [STILL] and box.sweep(later=50)[1] == [STILL, f"standstill {A} 40"]
+
+
+@pytest.mark.parametrize("end, limit", [("exit 1", 20), ("exec sleep 600", 0.5)])
+def test_a_command_that_fails_or_hangs_is_tried_three_times(box, end, limit):
+    import standstill_alarm
+    box.command(end), box.say(31)
+    assert [standstill_alarm.run(box.directory, now=NOW, timeout_s=limit) for _ in range(4)] == [1, 1, 1, 0]
+    assert '"attempts": 3' in box.state.read_text()
+
+
+def test_without_a_usable_command_the_alarm_is_in_the_state_and_the_output(box):
+    box.say(31), box.setenv("VNX_ALARM_COMMAND", "")
+    assert box.sweep()[0] == 0 and '"no_command"' in box.state.read_text() and box.sweep()[2] == ""
+    for name, bad in (("ALARM_COMMAND", "bel"), ("ALARM_COMMAND", box.log), ("STANDSTILL_AFTER_MIN", "soon")):
+        box.setenv(f"VNX_{name}", str(bad))  # relative; not executable; no number
+        assert box.sweep()[:2] == (1, []) and f"VNX_{name}" in box.caplog.text
+    box.setenv("VNX_STANDSTILL_AFTER_MIN", "30"), box.command("exit 0"), box.state.write_text('{"roles": {"a": {}}}')
+    assert box.sweep()[:2] == (1, [STILL]) and "damaged" in box.caplog.text
+
+
+def test_off_by_default_and_a_step_that_raises_leaves_the_messages_alone(box, monkeypatch, capsys):
+    import standstill_alarm
+    box.say(31), monkeypatch.delenv("VNX_STANDSTILL_AFTER_MIN")
+    monkeypatch.setattr(standstill_alarm, "account_dirs", lambda: 1 / 0)
+    assert box.sweep() == (0, [], "") and not box.state.exists()
+    plain = capsys.readouterr()
+    box.setenv("VNX_STANDSTILL_AFTER_MIN", "30")
+    assert box.sweep()[0] == 1 and "standstill not read: ZeroDivisionError" in box.caplog.text
+    assert capsys.readouterr() == plain
