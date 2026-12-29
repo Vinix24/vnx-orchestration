@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Doorbell hook (ADR-115): $1 = start | end | changed. Never blocks a session: a failure is exit 1.
 # $2 = user: runs in every session of an account, so only a line of the module (after its role check) may show.
-[ -z "${VNX_DISPATCH_ID:-}" ] || exit 0
+[ -z "${VNX_DISPATCH_ID:-}${VNX_CURRENT_DISPATCH_ID:-}" ] || exit 0
 SCOPE="${2:-}"
 fail() { [[ "$SCOPE" != user || "${2:-}" == '[vnx msg]'* ]] || exit 0; printf '%s\n' "${2:-[vnx msg] doorbell hook could not run (exit $1)}" >&2; exit 1; }
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" 2>/dev/null && pwd)" || fail "$?"

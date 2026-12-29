@@ -102,3 +102,23 @@ def test_head_colon_main_refspec_blocked():
         env_extra={"VNX_DISPATCH_ID": "20260622-test"},
     )
     assert r.returncode == 1
+
+
+def test_current_dispatch_marker_alone_blocks_main(tmp_path):
+    r = _run(_PUSH_MAIN, env_extra={"VNX_CURRENT_DISPATCH_ID": "d-invented"}, cwd=tmp_path)
+    assert r.returncode == 1
+    assert "BLOCKED" in r.stderr
+
+
+@pytest.mark.parametrize("folder, code", [
+    ("worktrees/proj/dispatch-x", 1),
+    ("checkout", 0),
+    ("dispatch-x/checkout", 0),
+    ("worktrees/dispatch-x", 0),
+    ("worktrees/proj/nested/dispatch-x", 0),
+])
+def test_worktree_folder_without_a_marker(tmp_path, folder, code):
+    repo = tmp_path / folder
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
+    assert _run(_PUSH_MAIN, cwd=repo).returncode == code

@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from actor_class import DISPATCH_MARKERS
 from atomic_io import atomic_write_text
 
 TEXT = 'Post for {role}: run "vnx msg inbox"'
@@ -220,7 +221,7 @@ def hook(event: str, stream, user: bool = False) -> int:
     if user and (stream := _user_level(stream)) is None:
         return 0
     # The switches come before stdin: with messages off, nothing about the input can fail.
-    if os.environ.get("VNX_DISPATCH_ID") or not _switch("VNX_MSG_ENABLED") \
+    if any(os.environ.get(k) for k in DISPATCH_MARKERS) or not _switch("VNX_MSG_ENABLED") \
             or (event == "changed" and not _switch("VNX_MSG_DOORBELL")):
         return 0
     payload = json.load(stream)

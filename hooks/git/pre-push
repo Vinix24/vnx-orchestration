@@ -8,9 +8,10 @@
 # --no-verify, so this hook catches the accidental/cowboy case it actually
 # produces.
 #
-# Worker context = either VNX_DISPATCH_ID is set, OR the repository toplevel is
-# an isolated dispatch worktree (.vnx-data/worktrees/dispatch-*). Vincent's
-# normal checkout (no dispatch id, not a worktree) is never affected.
+# Worker context = VNX_DISPATCH_ID or VNX_CURRENT_DISPATCH_ID is set, OR the
+# repository toplevel is an isolated dispatch worktree
+# (.vnx-data/worktrees/dispatch-* or */worktrees/<project>/dispatch-*).
+# Vincent's normal checkout (no marker, not a worktree) is never affected.
 #
 # Operator escape hatch: VNX_OVERRIDE_WORKER_PUSH_MAIN=1 allows the push.
 #
@@ -26,13 +27,18 @@ fi
 
 # 2. Worker-context detection. Not a worker → allow (Vincent's checkout).
 is_worker=0
-if [ -n "${VNX_DISPATCH_ID:-}" ]; then
+if [ -n "${VNX_DISPATCH_ID:-}${VNX_CURRENT_DISPATCH_ID:-}" ]; then
     is_worker=1
 else
     toplevel="$(git rev-parse --show-toplevel 2>/dev/null || echo "")"
     case "$toplevel" in
         */.vnx-data/worktrees/dispatch-*) is_worker=1 ;;
     esac
+    # A worktree on another volume: dispatch-* directly under worktrees/<project>/.
+    project_dir="${toplevel%/*}"
+    if [[ "${toplevel##*/}" == dispatch-* && "${project_dir%/*}" == */worktrees ]]; then
+        is_worker=1
+    fi
 fi
 
 if [ "$is_worker" -ne 1 ]; then
