@@ -144,6 +144,7 @@ def test_no_test_file_gives_a_fake_process_a_pid_that_can_exist():
         ("class T:\n    def make(self, code, pid):\n        self.p.pid = pid\n    x = self.make(0, 500)\n", 4),
         ("def make(*, number):\n    return AsyncMock(pid=number)\nmake(number=500)\n", 3),
         ("class P:\n    def __init__(self, pid):\n        self.pid = pid\nP(500)\n", 4),
+        ("async def make(*, pid=500):\n    proc.pid = pid\n", 1),
     ],
 )
 def test_the_check_refuses_a_pid_that_can_exist(source, line):
