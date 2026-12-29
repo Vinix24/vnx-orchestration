@@ -94,7 +94,7 @@ The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_COD
 
 ### After the accept (`vnx pr-carry`, `scripts/pr_carry_cli.py`, ADR-127)
 
-`start`: `0` `started` or `already_running`; `3` refused (`no_accept`, `other_dispatch`, `pr_closed`, `pr_unreadable`, `state_unreadable`, `start_failed`).
+`start` needs `--head <sha>`, the commit T0 read (12 or more hex characters). `start`: `0` `started` or `already_running`; `3` refused (`no_accept`, `other_dispatch`, `head_moved`, `pr_closed`, `pr_unreadable`, `state_unreadable`, `start_failed`).
 
 `wait` prints the end of the chain as its last line:
 

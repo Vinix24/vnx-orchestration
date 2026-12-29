@@ -148,7 +148,7 @@ def step_ci(ctx: Context) -> Outcome:
 STEPS: Tuple[Callable[[Context], Outcome], ...] = (step_ci,)
 
 
-def record_step(ctx: Context, step: str, code: str) -> bool:
+def record_step(ctx: Context, step: str, code: str, mark: str = "") -> bool:
     """One ``pr_carry_step`` line (ADR-005); False when it is not confirmed on disk."""
     from governance_receipts import append_receipt_payload  # noqa: PLC0415
     from append_receipt_internals.common import AppendReceiptError  # noqa: PLC0415
@@ -156,7 +156,8 @@ def record_step(ctx: Context, step: str, code: str) -> bool:
     receipt = {"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "event_type": "pr_carry_step",
                "project_id": state["project_id"], "dispatch_id": state["dispatch_id"], "pr_number": state["pr"],
                "commit_sha": state["head"], "step": step, "code": code, "source": "pr_carry",  # no "status": not an outcome
-               "trigger": f"{ctx.run_token}:{step}"}  # per run and step, so none is dropped as a duplicate
+               # the ledger tells two lines of one dispatch and head apart by ``gate`` alone, so it is per run and line
+               "gate": ":".join(filter(None, ("pr_carry", ctx.run_token, step, mark)))}
     try:
         result = append_receipt_payload(receipt, receipts_file=str(ctx.state_dir / LEDGER_FILENAME))
     except (AppendReceiptError, OSError) as exc:
@@ -200,7 +201,18 @@ def chain_main(root: Path, state_dir: Path, project_id: str, pr: int, dispatch_i
         run_chain(ctx)
     except Exception as exc:  # the chain has no caller: the end line is how a fault stays visible
         say("internal_error", f"{type(exc).__name__}: {exc}")
+        _record_fault(ctx)
         _finish(ctx, "internal_error")
+
+
+def _record_fault(ctx: Context) -> None:
+    """The ledger line of an unexpected fault; the end stays ``internal_error`` when it cannot be written."""
+    step = STEPS[max(ctx.state["step"], 1) - 1].__name__.removeprefix("step_")
+    try:
+        if not record_step(ctx, step, "internal_error", mark="fault"):
+            say("ledger_unwritable", "the line of the internal error is not confirmed")
+    except Exception as exc:  # vnx-silent-except: the first fault is the one T0 needs; this one is logged
+        say("ledger_unwritable", f"{type(exc).__name__}: {exc}")
 
 
 def lock(state_dir: Path, pr: int) -> Optional[int]:
