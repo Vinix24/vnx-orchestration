@@ -189,14 +189,14 @@ def test_j8_the_text_of_a_finding_stays_out_of_the_state_and_the_ledger(world):
 
 def test_j9_waiting_does_not_load_github(chain, monkeypatch):
     """J9: twenty looks, one read of the head and one fetch until the verdict is there."""
-    trace, before = chain.world.tmp / "git-trace", []
-    monkeypatch.setenv("GIT_TRACE", str(trace))
-    fetches = lambda: trace.read_text().count("built-in: git fetch")  # noqa: E731
+    import review_risk_class
+    fetches, before = [], []
+    monkeypatch.setattr(review_risk_class, "fetch_merge_refs", lambda *a, **k: fetches.append(1) or "off")
     for name, seconds in (("FILES_EVERY_S", 0.05), ("HEAD_EVERY_S", 60.0)):
         monkeypatch.setattr(chain.seats, name, seconds)
 
     def arrives():
-        before.extend((head_reads(chain.world), fetches()))
+        before.extend((head_reads(chain.world), len(fetches)))
         chain.world.verdict()
 
     assert chain.carry({20: arrives}) == (0, "ready", 3)
