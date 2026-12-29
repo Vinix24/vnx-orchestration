@@ -1,0 +1,1 @@
+- `vnx msg`: a `class_unknown` refusal names the words that caused it, on the sender's terminal only.

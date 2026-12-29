@@ -751,3 +751,55 @@ def test_a_line_with_a_long_text_is_refused_by_name_and_size_without_the_text(bo
     with pytest.raises(am.Refused) as caught:
         put(box, sent(body="z" * 4097))
     assert str(caught.value) == "field_invalid sent: body is too long: 4097 bytes, the limit is 4096"
+
+
+def real_policy(world):
+    """The real ``effective_class`` with a boundary that has one client folder."""
+    boundary = world.root / "boundary.json"
+    boundary.write_text(json.dumps({"version": 1, "client_roots": [str(world.root / "clients")]}))
+    (world.fakes / "agent_message_policy.py").write_text((LIB / "agent_message_policy.py").read_text())
+    world.forget("agent_message_policy")
+    world.patch.setattr(importlib.import_module("content_class"), "default_boundary_path", lambda: boundary)
+    world.patch.setenv("HOME", str(world.root))  # the role folders are the operator's own
+
+
+def test_class_unknown_names_the_unknown_words_to_the_sender_only(world):
+    real_policy(world)
+    own = str(world.root / "alpha" / "a.py")
+    message = str(refused("class_unknown", lambda: world.send(body=f"see /nowhere/x and {own} or /nowhere/y")))
+    assert "'/nowhere/x', '/nowhere/y'." in message and own not in message and "--ref" in message
+    line = json.loads(ledger(world.box).splitlines()[-1])
+    assert line["reason"] == "class_unknown" and b"nowhere" not in ledger(world.box)
+
+
+def test_class_unknown_names_five_words_each_cut_at_sixty(world):
+    real_policy(world)
+    long = "/nowhere/" + "a" * 191
+    body = " ".join([long, *(f"/nowhere/{n}" for n in range(2, 7))])
+    message = str(refused("class_unknown", lambda: world.send(body=body)))
+    assert repr(long[:60]) in message and long[:61] not in message
+    assert "/nowhere/5'" in message and "/nowhere/6" not in message
+
+
+@pytest.mark.parametrize("data_class, body", [("own", "{client}/x.md /nowhere/x"), ("client", "/nowhere/x"),
+                                              ("own", "/nowhere/a\0b")])
+def test_no_word_is_named_beside_a_client_word_class_or_nul(world, data_class, body):
+    real_policy(world)
+    body = body.format(client=world.root / "clients")
+    message = str(refused("class_unknown", lambda: world.send(data_class=data_class, body=body)))
+    assert "no single word" in message and "nowhere" not in message and "clients" not in message
+
+
+def test_a_word_search_that_fails_keeps_the_refusal(world):
+    world.fake("agent_message_policy", "def effective_class(declared, sender_dir, texts):\n"
+               "    if len(texts) == 1: raise OSError('x')\n    return 'class_unknown' if texts else 'own'\n")
+    message = str(refused("class_unknown", lambda: world.send(body="/nowhere/x", ref="r")))
+    assert "no single word" in message and "nowhere" not in message
+
+
+def test_a_refused_note_names_its_unknown_word(world):
+    mid = world.send().message_id
+    world.ack(mid)
+    real_policy(world)
+    assert "'/nowhere/x'." in str(refused("class_unknown", lambda: world.update(mid, "done", note="see /nowhere/x")))
+    assert b"nowhere" not in ledger(world.box)
