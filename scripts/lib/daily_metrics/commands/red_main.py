@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 import secret_patterns
+from config_registry import resolve_with_source
+from config_store_db import make_db_resolver
 from daily_metrics import red_main
 from daily_metrics.collect import CollectContext
 from daily_metrics.github_fetch import RunReader, RunReadFailure
@@ -31,6 +33,8 @@ DAYS_DEFAULT, DAYS_MAX = 3, 30
 # A rerun is the whole CI matrix again, on the runners the open PRs wait for: a backlog of
 # red runs is worked off a few per call instead of all at once.
 MAX_RERUNS = 5
+DAILY_STEP = 40
+SINCE_KEY, WORKFLOWS_KEY = "VNX_RED_MAIN_FOLLOW_SINCE", "VNX_RED_MAIN_RERUN_WORKFLOWS"
 _SCRIPTS = Path(__file__).resolve().parents[3]
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _TEXT_FIELDS = ("node_id", "sha", "shard", "url", "message")
@@ -42,6 +46,8 @@ def register(subparsers: Any) -> None:
         parser.add_argument(option, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--rerun", action="store_true", help="repeat old red runs once")
+    parser.add_argument("--workflow", action="append", metavar="NAME",
+                        help=f"with --rerun: a workflow that may run again; wins over {WORKFLOWS_KEY}")
     parser.add_argument("--json", action="store_true")
 
 
@@ -260,7 +266,8 @@ def _rerun(state: Path, project: str, reader: RunReader, repo: str, runs: list[d
     return started, left, refused
 
 
-def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any) -> list[str]:
+def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any,
+            held: set[tuple]) -> list[str]:
     """Claim, act and close each finding under one lock; returns what was refused."""
     refused: list[str] = []
     with _locked_ledger(state) as fd:
@@ -273,7 +280,7 @@ def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any)
                 claims[_key(claim)] = claim
                 _append(fd, claim)
         for key, claim in claims.items():
-            if key in done or key[0] != project:
+            if key in done or key[0] != project or key in held:
                 continue
             try:
                 item_id, dispatch_id = _follow_one(oim, state, claim)
@@ -282,6 +289,35 @@ def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any)
             except Exception as exc:  # noqa: BLE001 - reported, exit 1; the open claim is retried
                 refused.append(f"{claim['node_id'].split('[')[0]}: {type(exc).__name__}: {exc}")
     return refused
+
+
+def _hold_back(state: Path, project: str, reading: Any) -> tuple[list[dict[str, Any]], set[tuple]]:
+    """``(findings that stand, keys held back)``; nothing is asked for a ``done`` one."""
+    if not reading.findings:
+        return [], set()
+    with _locked_ledger(state, write=False) as fd:
+        done = set() if fd is None else {_key(r) for r in _ledger(fd) if r["status"] == "done"}
+    stand, held = [], set()
+    for finding in reading.findings.values():
+        key = _key({"project_id": project, **finding})
+        if key not in done and reading.held_back(finding):
+            held.add(key)
+        else:
+            stand.append(finding)
+    return stand, held
+
+
+def _setting(key: str, project: str, state: Path) -> str:
+    """The value of a project setting; an unreadable configuration is never an empty one."""
+    resolver = make_db_resolver(lambda _pid: state, raise_on_error=True)
+    value, source = resolve_with_source(key, project, resolver, strict_resolver=True)
+    if value is None:
+        raise ValueError(f"{key}: {source}")
+    return value
+
+
+def _workflows(names: list[str]) -> set[str]:
+    return {name.strip() for name in names if name.strip()}
 
 
 def _since(value: str | None, today: date) -> date:
@@ -293,7 +329,7 @@ def _since(value: str | None, today: date) -> date:
     return since
 
 
-def _report(args: Any, project: str, state: Path) -> dict[str, Any]:
+def _report(args: Any, project: str, state: Path, workflows: set[str]) -> dict[str, Any]:
     today = getattr(args, "today", None) or datetime.now(timezone.utc).date()
     since = _since(args.since, today)
     oim = None if args.dry_run else _items_store(state)
@@ -304,16 +340,17 @@ def _report(args: Any, project: str, state: Path) -> dict[str, Any]:
         reading = red_main.read(reader, since, today)
     except RunReadFailure as exc:
         empty = {"reruns": [], "reruns_left": []} if args.rerun else {}
-        return {"findings": [], "counts": {}, "unknown": [], "refused": [],
+        return {"findings": [], "counts": {}, "unknown": [], "refused": [], "changed_since": [],
                 "incomplete": [f"the repository: {exc}"], **empty}
     findings = list(reading.findings.values())
-    runs = reading.to_repeat() if args.rerun else []
+    runs = reading.to_repeat(workflows) if args.rerun else []
     refused: list[str] = []
     started: list[dict[str, Any]] = []
     left: list[dict[str, Any]] = []
     try:
+        findings, held = _hold_back(state, project, reading)
         if oim is not None:
-            refused = _follow(state, project, findings, oim)
+            refused = _follow(state, project, findings, oim, held)
         if args.rerun:
             started, left, more = _rerun(state, project, reader, reading.repo, runs,
                                           args.dry_run)
@@ -323,13 +360,16 @@ def _report(args: Any, project: str, state: Path) -> dict[str, Any]:
     shown = [{k: f[k] for k in ("node_id", "sha", "shard", "url")} for f in findings]
     repeated = {"reruns": started, "reruns_left": left} if args.rerun else {}
     return {"findings": shown, "counts": dict(reading.counts), "unknown": reading.unknown,
-            "incomplete": reading.incomplete, "refused": refused, **repeated}
+            "incomplete": reading.incomplete, "refused": refused,
+            "changed_since": reading.changed_since, **repeated}
 
 
 def _render(report: dict[str, Any]) -> list[str]:
     out = [f"findings: {len(report['findings'])}"]
     out += [f"  {f['node_id']} {f['sha']} {f['shard']} {f['url']}" for f in report["findings"]]
     out += [f"{word}: {count}" for word, count in report["counts"].items()]
+    out += [f"  changed_since: {c['node_id']} red {c['sha']} newer {c['newer']}"
+            for c in report["changed_since"]]
     for word in ("reruns", "reruns_left"):
         if word in report:
             out.append(f"{word}: {len(report[word])}")
@@ -339,13 +379,47 @@ def _render(report: dict[str, Any]) -> list[str]:
     return out
 
 
+def _daily(args: Any) -> int:
+    """The step of ``daily``: silent for a project without ``VNX_RED_MAIN_FOLLOW_SINCE``."""
+    project, state = args.project_id, Path(args.state_dir)
+    today = args.now.astimezone(timezone.utc).date()
+    try:
+        text = _setting(SINCE_KEY, project, state).strip()
+        if not text:
+            return 0
+        try:
+            first = date.fromisoformat(text) if re.fullmatch(r"\d{4}-\d\d-\d\d", text) else None
+        except ValueError:
+            first = None
+        if first is None or first > today:
+            raise ValueError(f"{SINCE_KEY} must be a day YYYY-MM-DD, not after {today}: "
+                             "nothing was read")
+        names = sorted(_workflows(_setting(WORKFLOWS_KEY, project, state).split(",")))
+    except (ValueError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    since = max(first, today - timedelta(days=DAYS_DEFAULT))
+    return run(Namespace(project_id=project, state_dir=str(state), since=since.isoformat(),
+                         today=today, dry_run=False, rerun=bool(names), workflow=names,
+                         json=False))
+
+
 def run(args: Any) -> int:
+    if not hasattr(args, "since"):  # the context of ``daily`` carries no options
+        return _daily(args)
     project = (args.project_id or os.environ.get("VNX_PROJECT_ID") or "").strip()
     try:
         if not _PROJECT.fullmatch(project):
             raise ValueError("--project-id or VNX_PROJECT_ID must name a project")
         state = Path(args.state_dir or resolve_central_data_dir(project) / "state")
-        report = _report(args, project, state)
+        workflows: set[str] = set()
+        if args.rerun:
+            workflows = _workflows(getattr(args, "workflow", None)
+                                   or _setting(WORKFLOWS_KEY, project, state).split(","))
+            if not workflows:
+                raise ValueError(f"--rerun starts only named workflows: give --workflow NAME "
+                                 f"or set {WORKFLOWS_KEY}")
+        report = _report(args, project, state, workflows)
     except (ValueError, RuntimeError, ProjectRootRefused) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

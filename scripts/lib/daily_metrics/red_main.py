@@ -6,6 +6,7 @@ names the failing tests from the job logs of the failed attempts. It writes noth
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter
 from datetime import date, timedelta
@@ -84,6 +85,46 @@ class Reading:
         self.unknown: list[str] = []
         self.incomplete: list[str] = []
         self.rows: list[dict[str, Any]] = []
+        self.branch = ""
+        self.changed_since: list[dict[str, str]] = []
+        self.newest: dict[str, str | None] = {}
+
+    def newest_commit(self, ref: str, path: str) -> str | None:
+        """The newest commit on ``ref`` that touched ``path``; ``None`` when none did."""
+        endpoint = (f"repos/{self.repo}/commits?sha={quote(ref, safe='')}"
+                    f"&path={quote(path)}&per_page=1")
+        if endpoint not in self.newest:
+            data = self.reader.download(endpoint)  # a JSON list, which ``read`` refuses
+            try:
+                rows = json.loads(data)
+            except ValueError as exc:
+                raise RunReadFailure("source_invalid") from exc
+            sha = None
+            if rows != []:
+                first = rows[0] if isinstance(rows, list) else None
+                sha = first.get("sha") if isinstance(first, dict) else None
+                if not isinstance(sha, str) or not sha:
+                    raise RunReadFailure("source_invalid")
+            self.newest[endpoint] = sha
+        return self.newest[endpoint]
+
+    def held_back(self, finding: dict[str, Any]) -> bool:
+        """True unless the test file is proven untouched since the red commit."""
+        path, sha = finding["node_id"].split("::")[0], finding["sha"]
+        try:
+            red = self.newest_commit(sha, path)
+            if red is None:
+                raise RunReadFailure("source_invalid")
+            now = self.newest_commit(self.branch, path)
+        except RunReadFailure as exc:
+            self.fail(f"commits of {path} for {sha}", str(exc))
+            return True
+        if now == red:
+            return False
+        self.counts["changed_since"] += 1
+        self.changed_since.append({"node_id": finding["node_id"], "sha": sha,
+                                   "newer": now[:12] if now else "gone"})
+        return True
 
     def fail(self, what: str, reason: str) -> None:
         self.incomplete.append(f"{what}: {reason}")
@@ -162,8 +203,8 @@ class Reading:
             self.counts["unknown"] += len(problems)
 
 
-    def to_repeat(self) -> list[dict[str, Any]]:
-        """Red first attempts with a newer green run of their workflow, oldest first."""
+    def to_repeat(self, workflows: set[str]) -> list[dict[str, Any]]:
+        """Red first attempts of ``workflows`` with a newer green run, oldest first."""
         green: dict[int, Any] = {}
         red = {}  # keyed (time, id): the order, and one entry per run
         for row in self.rows:
@@ -177,10 +218,17 @@ class Reading:
                 green[workflow] = max(made, green.get(workflow, made))
             elif row["run_attempt"] == 1:
                 red[made, row["id"]] = (workflow, row)
-        return [{"run_id": run_id, "sha": str(row.get("head_sha") or "unknown")[:12],
-                 "url": f"https://github.com/{self.repo}/actions/runs/{run_id}"}
-                for (made, run_id), (workflow, row) in sorted(red.items())
-                if workflow in green and green[workflow] > made]
+        runs = []
+        for (made, run_id), (workflow, row) in sorted(red.items()):
+            if workflow not in green or green[workflow] <= made:
+                continue
+            name = row.get("name")
+            if not isinstance(name, str) or not name.strip():
+                self.fail(f"run {run_id}", "no workflow name, not started")
+            elif name.strip() in workflows:
+                runs.append({"run_id": run_id, "sha": str(row.get("head_sha") or "unknown")[:12],
+                             "url": f"https://github.com/{self.repo}/actions/runs/{run_id}"})
+        return runs
 
 
 def read(reader: RunReader, since: date, today: date) -> Reading:
@@ -191,6 +239,7 @@ def read(reader: RunReader, since: date, today: date) -> Reading:
             and isinstance(branch, str) and branch):
         raise RunReadFailure("source_invalid")
     reading = Reading(reader, repo)
+    reading.branch = branch
     for offset in range((today - since).days + 1):
         if reader.stopped:
             reading.fail("the later days", reader.stopped)
