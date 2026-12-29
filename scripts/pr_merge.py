@@ -106,7 +106,7 @@ Receipt written to t0_receipts.ndjson:
     merge_result: <dict — the last look of that preflight (ADR-109): run_id, head_sha,
                                  base_sha, result_tree, mode, state; absent when it did not look.
                                  After a pass also landed, parent, tree, blocker, test_command_changed>
-    preflight_gates: <list of 10 dicts, 9 with ``merge_result`` off — every preflight's own verdict; see
+    preflight_gates: <list of 11 dicts, one less for ``merge_result`` and for ``test_stability`` when off; see
                                  "Preflight ledger" below>
     pr_size     : <dict — ADR-088, on both receipts and on the pr_size record:
                                  verdict, lines, limit, limit_kind,
@@ -167,7 +167,7 @@ preflight's strictness for the project (``enforce``, ``warn`` or ``off``) and
 The door SHORT-CIRCUITS on the first NO-GO (each preflight returns
 EXIT_ERROR on its own, before the next one runs) and that stays exactly as
 it was — it is the fail-closed property golf A and B built. So a refusal can
-never carry all ten real verdicts: the gates after the deciding one never ran.
+never carry all eleven real verdicts: the gates after the deciding one never ran.
 They are recorded as ``verdict: "not_evaluated"`` naming the gate that
 stopped the door, which is the point of the field — without it a gate that
 never ran is simply absent from the record, and absence reads as silent
@@ -287,6 +287,7 @@ from forge_gate_publisher import CONCLUSION_FAILURE, DOOR_CHECK_NAME, REVOKE_FAI
 from merge_preflight_ci_check import check_ci_run_for_head, _resolve_override_reason
 from merge_preflight_adr_check import check_adr_numbers_for_pr
 from merge_preflight_merge_result import Unread, check_merge_result, read_landed, read_own_test, read_mode as read_merge_result_mode
+from merge_preflight_stability import STABILITY_MODE, check_stability
 from review_vendor import dispatch_spec_paths
 from contract_invalid_ledger import (
     CODE_CONTRACT_INVALID,
@@ -337,7 +338,7 @@ _PR_LABEL_RE = re.compile(r"\bPR-([A-Z0-9]+(?:-[A-Z0-9]+)*)\b", re.IGNORECASE)
 # that is not recognized. Both must make the CLI exit non-zero.
 _RECEIPT_OK_STATUSES = frozenset({"appended", "duplicate"})
 
-#: The ten preflights, in the exact order ``main()`` runs them. This order is
+#: The eleven preflights, in the exact order ``main()`` runs them. This order is
 #: what makes a refusal record readable: the door short-circuits on the first
 #: NO-GO, so everything at a later position never ran. ``door`` is last (deur D4,
 #: ADR-061 §3): its permit is evidenced by the six before it and lies closest to
@@ -347,6 +348,7 @@ PREFLIGHT_ORDER: tuple[str, ...] = (
     "pr_size",
     "review",
     "merge_result",
+    "test_stability",
     "adr",
     "contract_invalid",
     "branch_protection",
@@ -358,6 +360,8 @@ DOOR_GATE = "door"
 MAIN_GATE = "main"
 PAUSE_GATE = "morning_pause"
 MERGE_RESULT_GATE = "merge_result"  # ADR-109: in mode off it has no record, also not ``not_evaluated``
+STABILITY_GATE = "test_stability"  # ADR-129: the same in mode off
+SWITCHED_GATES = (MERGE_RESULT_GATE, STABILITY_GATE)
 #: ADR-088: after ``ci`` and before ``review``, so an oversized PR costs no review round.
 PR_SIZE_GATE = "pr_size"
 PR_SIZE_FIELDS = ("lines", "limit", "limit_kind", "security_paths_hit", "mode", "source")
@@ -456,7 +460,7 @@ def _preflight_record(name: str, gate: Dict[str, Any], head_sha: str = "") -> Di
         "mode": str(gate.get("mode") or ""),
         "pr_size": _pr_size_block(gate.get("pr_size")) if name == PR_SIZE_GATE else None,
         **{key: gate[key] for key in ("status", "optional_features", "waived_guarantees") if key in gate},
-        **{key: gate[key] for key in ("evidence", "mode_note") if name == MERGE_RESULT_GATE and key in gate},
+        **{key: gate[key] for key in ("evidence", "mode_note", "override_reason") if name in SWITCHED_GATES and key in gate},
     }
 
 
@@ -511,7 +515,7 @@ def _preflight_ledger(
     ledger: list[Dict[str, Any]] = []
     for name in PREFLIGHT_ORDER:
         record = by_name.get(name)
-        if name == MERGE_RESULT_GATE and (record is None or record["verdict"] == VERDICT_NOT_EVALUATED):
+        if name in SWITCHED_GATES and (record is None or record["verdict"] == VERDICT_NOT_EVALUATED):
             ledger.extend([dict(record, message=unevaluated_message or default_message)] if record else [])
             continue
         if record is not None:
@@ -1658,6 +1662,7 @@ _DOOR_INTEGRITY_PATHS = (
     "scripts/lib/merge_preflight_adr_check.py",
     "scripts/lib/merge_preflight_ci_check.py",
     "scripts/lib/merge_preflight_merge_result.py",
+    "scripts/lib/merge_preflight_stability.py",
     "scripts/lib/merge_result_gate.py",
     "scripts/lib/merge_result_store.py",
     "scripts/lib/contract_invalid_ledger.py",
@@ -2970,9 +2975,9 @@ def merge_pr(
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Merge a PR and emit pr_merged receipt + register event",
-    )
+    parser = argparse.ArgumentParser(description="Merge a PR and emit pr_merged receipt + register event")
+    parser.add_argument("--override-stability", default=None, help="Escape hatch (ADR-129): merge past a NO-GO of test_stability, "
+                        "with this required reason (empty is refused). Covers ONLY that preflight; no other flag opens it.")
     parser.add_argument("--pr", type=int, required=True, help="GitHub PR number")
     parser.add_argument(
         "--dispatch-id", default="",
@@ -3216,7 +3221,7 @@ def _door_permit(
         # The records of the gates before the door, out of the ledger the receipt is built from (R7).
         "preflight_gates": [record for record in _preflight_ledger(evaluated) if record["gate"] != DOOR_GATE],
         # What the door read at its start, never the absence of a record: a lost record is refused as missing.
-        **({"merge_result_mode": "off"} if getattr(args, "merge_result_mode", None) == "off" else {}),
+        **{f"{name}_mode": "off" for name in SWITCHED_GATES if getattr(args, f"{name}_mode", None) == "off"},
         "door_version": identity["door_version"],
         "integrity": {"paths": len(_DOOR_INTEGRITY_PATHS), "sha256": identity["integrity_sha256"]},
     }
@@ -3559,11 +3564,27 @@ def _merge_result_record(evaluated: list[Dict[str, Any]]) -> Optional[Dict[str, 
 
 
 def _start_ledger(args: argparse.Namespace) -> list[Dict[str, Any]]:
-    """Empty in mode off; else the ``merge_result`` record of a gate that did not look yet, with the mode of this run."""
-    mode, note = read_merge_result_mode(active_store)
-    args.merge_result_mode = mode
-    gate = {"verdict": VERDICT_NOT_EVALUATED, "mode": mode, "mode_note": note}
-    return [] if mode == "off" else [_preflight_record(MERGE_RESULT_GATE, gate)]
+    """Per switched gate nothing in mode off; else the record of a gate that did not look yet, with the mode of this run."""
+    ledger = []
+    for name, *setting in ((MERGE_RESULT_GATE,), (STABILITY_GATE, *STABILITY_MODE)):
+        mode, note = read_merge_result_mode(active_store, *setting)
+        setattr(args, f"{name}_mode", mode)
+        ledger += [] if mode == "off" else [_preflight_record(name, {"verdict": VERDICT_NOT_EVALUATED, "mode": mode, "mode_note": note})]
+    return ledger
+
+
+def _run_test_preflights(args, evaluated, head_sha, refuse, pr_data) -> Optional[int]:
+    """``merge_result``, then ``test_stability`` (ADR-129), which looks once: its evidence is bound to the pinned head."""
+    refused = _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data)
+    before = next((r for r in evaluated if r["gate"] == STABILITY_GATE), None)
+    if refused is not None or before is None:
+        return refused
+    gate = dict(check_stability(_target_root(), head_sha, before["mode"], getattr(args, "override_stability", None)), mode_note=before["mode_note"])
+    evaluated[:] = [r for r in evaluated if r is not before] + [_preflight_record(STABILITY_GATE, gate, head_sha)]
+    if gate["verdict"] != "GO":
+        return refuse(STABILITY_GATE, gate, "test_stability_gate")
+    print(("OVERRIDE: " if gate["overridden"] else "Test-stability gate: ") + gate["message"], file=sys.stderr if gate["reason_code"] else sys.stdout)
+    return None
 
 
 def _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data) -> Optional[int]:
@@ -3723,7 +3744,7 @@ def _locked_door_merge(
 
 
 def _run_door(args: argparse.Namespace) -> int:
-    """The ten preflights, then the merge, against the active target."""
+    """The eleven preflights, then the merge, against the active target."""
     method = args.merge_method or "squash"
 
     # Golf Bx, D3: every preflight's own verdict, appended as it is decided.
@@ -3762,7 +3783,7 @@ def _run_door(args: argparse.Namespace) -> int:
         return refuse("review", review_gate, "review_gate")
     print(("OVERRIDE: " if review_gate.get("overridden") else "Review gate: ") + review_gate["message"])
 
-    untested = _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data)
+    untested = _run_test_preflights(args, evaluated, head_sha, refuse, pr_data)
     if untested is not None:
         return untested
 
@@ -3847,14 +3868,14 @@ def _door_permit_and_merge(
     untested = _run_merge_result_preflight(args, evaluated, head_sha, refuse, pr_data)  # main can move during the wait
     if untested is not None:
         return untested
-    # ── Door preflight (deur D4, ADR-061 §3-§5): the seventh and last ──────
+    # ── Door preflight (deur D4, ADR-061 §3-§5): the last one ──────────────
     # Published right before the merge, and only when main requires it. From
     # here on only a confirmed merge leaves the permit standing.
     door_gate, door_check = _run_door_permit(args, evaluated, head_sha)
     if door_gate["verdict"] != "GO":
         return refuse("door", door_gate, "door_gate", door_check)
 
-    # All seven ran and approved: the ledger pads nothing here.
+    # All of them ran and approved: the ledger pads nothing here.
     result = _merge_under_permit(args, door_gate, door_check, evaluated, head_sha, main_admission=main_admission, merge=lambda on_merged: merge_pr(
         pr_number=args.pr, dispatch_id=args.dispatch_id or "", merge_method=method,
         dry_run=args.dry_run, head_sha=head_sha, pr_data=pr_data,

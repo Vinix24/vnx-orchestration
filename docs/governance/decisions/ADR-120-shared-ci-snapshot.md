@@ -44,7 +44,7 @@ Reason: a stale or changed file can then make someone wait too long or try too e
 
 The merge path today is `scripts/pr_merge.py`, the local modules it imports (in its header or inside a function), and the files of its `_DOOR_INTEGRITY_PATHS`:
 
-- From `scripts/lib/`: `ci_contexts`, `config_store_db`, `contract_invalid_ledger`, `dispatch_register`, `file_scope_overlap`, `forge_check_run`, `forge_gate_publisher`, `forge_protection_drift`, `gate_obligations`, `gate_profile`, `governance_receipts`, `main_window`, `merge_preflight_adr_check`, `merge_preflight_ci_check`, `merge_preflight_merge_result`, `merge_result_gate`, `merge_result_store`, `merge_target`, `morning_pause_gate`, `optional_features`, `pr_size_policy`, `review_risk_class`, `review_seat_evaluation`, `review_vendor`, `vnx_paths`.
+- From `scripts/lib/`: `ci_contexts`, `config_store_db`, `contract_invalid_ledger`, `dispatch_register`, `file_scope_overlap`, `forge_check_run`, `forge_gate_publisher`, `forge_protection_drift`, `gate_obligations`, `gate_profile`, `governance_receipts`, `main_window`, `merge_preflight_adr_check`, `merge_preflight_ci_check`, `merge_preflight_merge_result`, `merge_preflight_stability`, `merge_result_gate`, `merge_result_store`, `merge_target`, `morning_pause_gate`, `optional_features`, `pr_size_policy`, `review_risk_class`, `review_seat_evaluation`, `review_vendor`, `vnx_paths`.
 - From `scripts/`: `closure_verifier`, `open_items_manager`.
 
 A test pins that no module of this list imports the snapshot module. It reads direct imports of the listed files only: the transitive closure of `pr_merge.py` also reaches the gate runner, which may wait on the snapshot.

@@ -97,7 +97,7 @@ def vnx_env(tmp_path, monkeypatch):
 # helpers
 # ---------------------------------------------------------------------------
 
-RECORDED = [name for name in pr_merge.PREFLIGHT_ORDER if name != "merge_result"]  # off by default: no record
+RECORDED = [name for name in pr_merge.PREFLIGHT_ORDER if name not in pr_merge.SWITCHED_GATES]  # off by default: no record
 
 
 def _write_receipts(path: Path, records: List[Dict[str, Any]]) -> None:

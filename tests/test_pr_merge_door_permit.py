@@ -172,7 +172,7 @@ def test_merge_through_the_door_carries_a_permit(door: FakeGitHub) -> None:
 def test_door_is_the_seventh_and_last_preflight() -> None:
     assert pr_merge.PREFLIGHT_ORDER[-1] == "door"
     assert list(pr_merge.PREFLIGHT_ORDER[:-1]) == fgp.door_evidence_gates()
-    assert [n for n in fgp.door_evidence_gates() if n != "merge_result"] == BEFORE_DOOR  # off by default
+    assert [n for n in fgp.door_evidence_gates() if n not in pr_merge.SWITCHED_GATES] == BEFORE_DOOR  # off by default
 
 
 def test_evidence_is_the_gates_before_the_door_from_the_receipts_own_list(
