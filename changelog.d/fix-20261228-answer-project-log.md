@@ -1,0 +1,1 @@
+- `vnx inbox answer` writes the decision to `daily-log/` of the project that asked, never to the folder of the code, and only when git ignores the register file (OI-3482).

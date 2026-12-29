@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,7 +32,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--all", action="store_true", help="every project: one coverage line, then its points")
     parser.add_argument("--now", default="", help=argparse.SUPPRESS)
-    parser.add_argument("--logdir", default="", help="besluiten register dir (tests); default <project root>/daily-log")
+    parser.add_argument("--logdir", default="", help="besluiten register dir; default <checkout of the project>/daily-log")
     parser.add_argument("--home", default="", help=argparse.SUPPRESS)
     parser.add_argument("--registry", default="", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="cmd")
@@ -144,16 +146,50 @@ def _show(args, project_id: str, sdir, root) -> int:
     return 0
 
 
+def _decision_logdir(project_id: str):
+    """<checkout of the project>/daily-log, or None when no checkout is known. Never the folder of the code."""
+    from forge_project_target import PROJECT_MARKER, checkout_project_id, project_checkout_path
+    checkout = project_checkout_path(project_id)
+    if checkout is None:
+        cwd = Path.cwd()
+        marked = next((d for d in (cwd, *cwd.parents) if (d / PROJECT_MARKER).exists()), None)
+        if marked is not None and checkout_project_id(marked) == project_id:
+            checkout = marked
+    return checkout / "daily-log" if checkout else None
+
+
+def _register_exposed(logdir: Path) -> bool:
+    """True when the register file sits in a git work tree and git does not say that it is ignored."""
+    target = (logdir / "besluiten.ndjson").resolve()
+    tree = next((d for d in target.parents if (d / ".git").exists()), None)
+    if tree is None:
+        return False
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    cmd = ["git", "-C", str(tree), "check-ignore", "-q", "--", str(target)]
+    return subprocess.run(cmd, env=env, capture_output=True, timeout=30).returncode != 0
+
+
+def _not_recorded(why: str) -> None:
+    print(f"vnx inbox: decision not recorded: {why}", file=sys.stderr)
+
+
 def _sync_decision(args, project_id: str, sdir, point_id: str) -> None:
     """Decision for the answer just recorded; a failure is named on stderr and never undoes the answer."""
     try:
         import besluiten_adapter
-        from project_root import resolve_project_root
-        logdir = Path(args.logdir) if args.logdir else resolve_project_root(__file__) / "daily-log"
+        logdir = Path(args.logdir) if args.logdir else _decision_logdir(project_id)
+        if logdir is None:
+            return _not_recorded(f"no checkout of project '{project_id}' is known (not in ~/.vnx/projects.json, no "
+                                 ".vnx-project-id with this id here); run `vnx init` in its checkout, the next "
+                                 "answer then writes it")
+        if _register_exposed(logdir):
+            return _not_recorded(f"git does not ignore {logdir}/besluiten.ndjson; this file must be ignored first "
+                                 "(add it to .gitignore), the next answer then writes it")
         res = besluiten_adapter.sync_answers(project_id, logdir, state_dir=sdir)
     except Exception as exc:  # vnx-silent-except: the answer is recorded; the failure is named on stderr and in the index
-        print(f"vnx inbox: decision not recorded: {type(exc).__name__}", file=sys.stderr)
-        return
+        return _not_recorded(f"{type(exc).__name__}: {exc}")
+    if res["written"] > 1:
+        print(f"{res['written']} decisions written to {logdir}/besluiten.ndjson")
     if point_id in res["ids"]:
         print(f"decision {res['ids'][point_id]} in {logdir}/besluiten.ndjson")
     for pid, reason in res["refused"]:
