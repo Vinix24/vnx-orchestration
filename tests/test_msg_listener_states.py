@@ -156,7 +156,7 @@ def test_an_old_sweep_and_an_unreadable_ledger(box):
     (box.box / am.LEDGER).mkdir()
     code, data = box.status()
     assert code == 5 and [e["reason"] for e in data.pop("errors")] == ["ledger_unreadable"]
-    assert data == {"counts": None, "messages": None, "listeners": {}, "enabled": True,
+    assert data == {"counts": None, "messages": None, "listeners": {}, "open_by_role": None, "enabled": True,
                     "sendmessage_refused_24h": 0}
 
 
