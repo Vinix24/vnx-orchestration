@@ -1,5 +1,6 @@
 """A client domain in a review text refuses an outside reviewer (ADR-117 decision 3, OI-3794 part 1). Every name is invented."""
-import hashlib, json, sys
+import hashlib, json, os, sys
+from unittest import mock
 
 import pytest
 
@@ -99,10 +100,9 @@ def test_every_route_refuses_before_a_start(world, starts, listed, monkeypatch, 
 def test_the_review_after_a_build_passes_the_check(world, starts, listed, monkeypatch):
     """The obligation runner builds this manager, and its ``request_and_execute`` runs every requested seat in ``execute_gate``."""
     import gate_obligation_runner
-    for key in ("VNX_DATA_DIR_EXPLICIT", "PROJECT_ROOT"):
-        monkeypatch.setenv(key, "1" if key.endswith("EXPLICIT") else str(world / "out"))
-    manager = gate_obligation_runner._build_manager(world / "data/state")
     payload = {"gate": "codex_gate", "status": "requested", "branch": "feat/x", "pr_number": 7, "commit_sha": "e" * 40, "prompt": CLIENT}
-    monkeypatch.setattr(manager, "_load_request_payload", lambda *a: payload)
-    result = manager.execute_gate(gate="codex_gate", pr_number=7)
+    with mock.patch.dict(os.environ):  # the manager fills in every path variable that is not set
+        manager = gate_obligation_runner._build_manager(world / "data/state")
+        monkeypatch.setattr(manager, "_load_request_payload", lambda *a: payload)
+        result = manager.execute_gate(gate="codex_gate", pr_number=7)
     assert result["reason"] == "content_class_provider" and FOUND in json.dumps(result) and starts == []
