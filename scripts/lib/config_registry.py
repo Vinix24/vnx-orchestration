@@ -651,6 +651,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "line to content_class_observed.ndjson on a fire and goes on; refuse, and any unreadable or unknown value, "
         "refuses it. It never opens personal or client content.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("observe", "refuse")),
+    "VNX_PUBLICATION_NAME_CHECK": _e(
+        "VNX_PUBLICATION_NAME_CHECK", "string", "public", "gate",
+        "ADR-100 A2: what the lane reads for private names and client domains before a push. public (default): a push to a "
+        "public repository, when this machine has a list; without one it publishes with a notice. refuse, and any unreadable "
+        "or unknown value: every push, and no list refuses. off: nothing.", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("public", "refuse", "off")),
     "VNX_STANDING_GRANTS_ENABLED": _e("VNX_STANDING_GRANTS_ENABLED", "bool", "0", "gate",
         "ADR-116: 1 allows grants (row).", approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     "VNX_STANDING_GRANTS_DEFAULT_DAYS": _e("VNX_STANDING_GRANTS_DEFAULT_DAYS", "integer", "14", "gate",
