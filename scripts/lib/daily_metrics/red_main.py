@@ -20,6 +20,7 @@ from daily_metrics.github_fetch import RunReader, RunReadFailure
 MAX_CALLS = 200
 SEARCH_CAP = 1000  # GitHub lists at most this many runs of one search.
 MESSAGE_LIMIT, LINE_LIMIT = 300, 10
+WITHHELD = "(message withheld: it matched a secret pattern)"
 
 _STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 _HEADING = re.compile(r"=+ short test summary info =+")
@@ -47,7 +48,8 @@ def parse_log(text: str) -> tuple[dict[str, str], str | None]:
             break
         found = _NAMED.fullmatch(line)
         if found:
-            names[found[1]] = one_line(found[2] or "")
+            message = found[2] or ""  # searched whole: a cut token matches no pattern
+            names[found[1]] = WITHHELD if secret_patterns.find(message) else one_line(message)
     else:
         return {}, "the pytest summary has no last line"
     total = sum(int(n) for n in re.findall(r"(?:^|, )(\d+) (?:failed|errors?)(?=,|$)", last[1]))

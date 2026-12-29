@@ -82,7 +82,7 @@ def _append(fd: int, record: dict[str, Any]) -> None:
 
 def _screened(compose: Any, message: str, withheld: bool) -> str:
     """``compose(message)``; the message is left out when the text holds a secret."""
-    note = "(message withheld: it matched a secret pattern)"
+    note = red_main.WITHHELD
     text = compose(note if withheld else message)
     return compose(note) if secret_patterns.find(text) else text
 

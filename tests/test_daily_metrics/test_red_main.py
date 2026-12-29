@@ -210,13 +210,14 @@ def test_a_spent_budget_names_the_days_it_did_not_read(state, capsys, monkeypatc
     assert incomplete[-1] == "the later days: call_budget_exhausted"
 
 
-def test_a_secret_in_the_message_reaches_neither_text(state):
+@pytest.mark.parametrize("before", ["got ", "x " * 142], ids=["at-the-start", "across-the-cut"])
+def test_a_secret_in_the_message_reaches_neither_text(state, capsys, before):
     planted = "ghp_" + "a1B2" * 9
-    assert call(state, gh({1: log(NODE, message=f"got {planted}")})) == 0
+    texts = every_text(state, capsys, gh({1: log(NODE, message=before + planted)}))
+    assert not [i for i in range(len(planted) - 7) if planted[i:i + 8] in texts]
     brief = (briefs(state)[0].parent / "instruction.md").read_text()
     for text in (items(state)[0]["details"], brief):
-        assert planted not in text and "message withheld" in text and "/runs/1/attempts/1" in text
-    assert planted not in (state / red_main.LEDGER_NAME).read_text()
+        assert "message withheld" in text and "/runs/1/attempts/1" in text
 
 
 def every_text(state, capsys, runner):
