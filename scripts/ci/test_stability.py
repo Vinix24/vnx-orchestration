@@ -289,10 +289,14 @@ def verdict_of(rows: list, states: list, incomplete: bool) -> str:
     return "partial" if incomplete else "stable"
 
 
-def measure(root: Path, selection: dict, head: str, options) -> dict:
-    # Looked at once, before run A. A listing holds a dangling symlink too, and one that fails raises.
+def taken_names(root: Path) -> list[str]:
+    """The names of run C that stand in *root* already. A listing holds a dangling symlink too; one that fails raises."""
     there = {name.casefold() for name in os.listdir(root)}  # casefold: macOS takes Build for build
-    taken = [name for name in EMPTY_DIRS if name in there]
+    return [name for name in EMPTY_DIRS if name in there]
+
+
+def measure(root: Path, selection: dict, head: str, options) -> dict:
+    taken = taken_names(root)  # looked at once, before run A
     results = {run: one_run(root, selection, run, head, options, taken) for run in RUNS} if selection["files"] else {}
     seen = {node.split("::")[0] for r in results.values() for node, o in r["tests"].items()
             if o in ("passed", "failed")}
@@ -318,10 +322,12 @@ def exit_code(report: dict) -> int:
     return code
 
 
-def summary_of(report: dict) -> str:
-    def cell(text: str) -> str:
-        return re.sub(r"[|`\r\n]", " ", text)
+def cell(text: str) -> str:
+    """*text* as it may stand in the job summary."""
+    return re.sub(r"[|`\r\n]", " ", text)
 
+
+def summary_of(report: dict) -> str:
     out = [f"### Test stability: {report['verdict']}", ""]
     out += [line for note in report["not_tested"] for line in (f"**{cell(note)}**", "")]
     out += [LOOKS_FOR, "",

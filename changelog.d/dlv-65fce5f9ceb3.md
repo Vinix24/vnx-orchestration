@@ -1,0 +1,1 @@
+- The stability job has a program that remembers an unstable test and repeats it thirty times (`scripts/ci/test_stability_memory.py`); the workflow does not call it yet.
