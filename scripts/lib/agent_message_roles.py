@@ -221,15 +221,18 @@ def _run_refusal(fold: "Fold", book: RoleBook, role: Role, prior: Any, session: 
     """Why this run id does not prove a planned rotation; empty when it does."""
     if run_id in fold.run_ids:
         return "it was used before"
-    if prior is None:
+    if prior is None and role.role in fold.last_line:
         return "nobody holds the role, so there is nothing to take over"
+    if prior is None and fold.damaged:
+        return "nobody holds the role, and a damaged line makes it uncertain that nobody ever did"
     try:
         proof = _read_proof(role, run_id)
         if role_for(Path(proof["role_dir"]), book).role != role.role:
             return "it belongs to another role"
     except Exception as exc:  # any failure to read the proof refuses, with its cause in the message
         return f"its takeover.json is not usable ({type(exc).__name__})"
-    right = (proof["from_session"], proof["to_session"]) == (prior.session, session.session)
+    # A role that never had a line has no predecessor to compare ``from_session`` with.
+    right = proof["to_session"] == session.session and (prior is None or proof["from_session"] == prior.session)
     return "" if right else "it belongs to another holder or successor"
 
 
@@ -306,7 +309,7 @@ def _decide(fold: "Fold", book: RoleBook, role: Role, session: Session, run_id: 
         if why:
             raise _refused("run_id_refused", f"run id refused for {role.role}: {why}. Repair the rotation; do "
                            "not release the role, a release moves its taken messages to unknown")
-        return "taken_over", False
+        return "registered" if prior is None else "taken_over", False
     if prior is None:
         return "registered", True  # only a damaged ledger still has taken messages here
     if _is_session(prior, session) or _same_process(prior, session):

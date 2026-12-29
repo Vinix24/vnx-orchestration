@@ -199,3 +199,18 @@ def test_help_and_an_unknown_flag_do_nothing(machine):
         done = machine(machine.root / "alpha", *argv, VNX_MSG_ENABLED="1")
         assert done.returncode == 2 and "unrecognized arguments" in done.stderr and done.stdout == ""
     assert ledger(machine.box) == before
+
+
+def test_a_note_that_is_too_long_names_its_limit_and_the_size(cli):
+    note = "é" * 750  # 1500 bytes in 750 letters
+    code, _, err = cli("beta", "update", "M-1", "--state", "done", "--note", note)
+    assert (code, err) == (3, "field_invalid note is too long: 1500 bytes, the limit is 1024\n")
+
+
+@pytest.mark.parametrize("command,option,limit", [
+    ("send", "--body", 4096), ("send", "--body-file", 4096), ("send", "--ref", 512), ("send", "--key", 128),
+    ("update", "--note", 1024), ("sweep", "--runner", 64)])
+def test_the_help_of_a_text_option_names_its_limit(capsys, command, option, limit):
+    actions = msg_cli._parser()._subparsers._group_actions[0].choices[command]._actions
+    text = next(a.help for a in actions if option in a.option_strings)
+    assert f"at most {limit} bytes" in text
