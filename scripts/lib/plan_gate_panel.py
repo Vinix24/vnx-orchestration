@@ -1700,6 +1700,20 @@ def _content_checked_checkout(dispatch_id: str, model: str, instruction: str, ba
     return checkout
 
 
+def _close_seat_tmp(dispatch_id: str, base: Path, checkout: Path) -> None:
+    """Remove the seat's dispatch TMPDIR once govern wrote the report and the receipt (SV-4b).
+
+    Under the pins of the run, so the key and the project resolve as they did for the spawn that made
+    the directory. ``close_dispatch_tmp`` logs a refusal or a failure and never raises: it cannot
+    change the outcome of the seat. A *checkout* that is itself a worktree has its process record in
+    the main checkout, where the spawn wrote it.
+    """
+    import worktree_location  # noqa: PLC0415
+    root = worktree_location.repo_root_of_worktree(checkout) or checkout
+    with _seat_env_pins(base):
+        worktree_location.close_dispatch_tmp(dispatch_id, base / "state", repo_root=root)
+
+
 def _run_claude_headless_seat(
     *,
     dispatch_id: str,
@@ -1800,7 +1814,7 @@ def _run_claude_headless_seat(
         ),
         lane=_HEADLESS_LANE,
     )
-
+    _close_seat_tmp(dispatch_id, base, checkout)  # not reached when govern raises: the directory then stays
     report = _read_report(base, dispatch_id, "")
     if report is None:
         raise RuntimeError(

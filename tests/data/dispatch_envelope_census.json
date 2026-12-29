@@ -2291,7 +2291,7 @@
     },
     {
       "file": "tests/test_lane_inputs.py",
-      "line": 323,
+      "line": 371,
       "mechanism": "patch-string",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter.run"
@@ -3527,6 +3527,20 @@
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_LaneExit"
+    },
+    {
+      "file": "tests/test_sv4b_dispatch_tmp_cleanup.py",
+      "line": 244,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_sv4b_dispatch_tmp_cleanup.py",
+      "line": 262,
+      "mechanism": "monkeypatch",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter.run"
     },
     {
       "file": "tests/test_sv4d_claude_code_tmpdir.py",
