@@ -2981,11 +2981,12 @@ def build_t0_state(
     # R6.1: probe quality_intelligence.db; classify locked/malformed (not premigration)
     db_health, db_reason = _probe_db_health_reason(state_dir / "quality_intelligence.db")
 
-    # Fabric-freshness: resolve the tracks store ONCE (the central per-project SSOT, with local
-    # fallback) for BOTH the reconcile AND the canonical projection, so the freshness marker and
-    # canonical_tracks never reflect different stores. (Migration 0028 / derived_status is applied by
-    # migrate_future_system.py, NOT by _init_and_check_db; a store without it degrades to a
-    # precondition_unmet marker.)
+    # Fabric-freshness: resolve the tracks store ONCE (the central per-project
+    # SSOT, with local fallback) and use it for BOTH the reconcile AND the
+    # canonical projection, so the freshness marker and canonical_tracks never
+    # reflect different stores. (Migration 0028 / derived_status is applied by
+    # migrate_future_system.py, NOT by _init_and_check_db; a store without it
+    # degrades to a precondition_unmet marker.)
     tracks_store = _resolve_tracks_store(state_dir, project_id)
     track_freshness = _reconcile_tracks_fresh(state_dir, project_id, store=tracks_store)
 
@@ -3001,7 +3002,6 @@ def build_t0_state(
     git_context = _build_git_context()
     pr_queue = _build_pr_queue_section(state_dir)  # R7.1: extracted helper
     live_work = _build_live_work(state_dir, project_id, pr_queue)  # D5: DB + occupancy flock
-    pr_chains = _build_pr_chains(state_dir, project_id, pr_queue)  # RA-1d: stopped or died
     strategic_state = _build_strategic_state(state_dir)
     strategic_state_heavy = _build_strategic_state_heavy(state_dir)
     lifecycle_sweep = _lifecycle_sweep_section(state_dir)
@@ -3023,6 +3023,7 @@ def build_t0_state(
     return {
         "schema_version": "2.2",
         "generated_at": _now_iso(),
+        # staleness_seconds removed (R6.4): call compute_staleness_seconds() at read time
             "queues": queues,
         "stale_staged": stale_staged,
         "tracks": tracks,
@@ -3037,8 +3038,7 @@ def build_t0_state(
         "permission_proposals": permission_proposals,
         "git_context": git_context,
         "system_health": system_health,
-        "pr_queue": pr_queue,
-        "pr_chains": pr_chains,
+        "pr_queue": pr_queue, "pr_chains": _build_pr_chains(state_dir, project_id, pr_queue),  # RA-1d
         "strategic_state": strategic_state,
         "lifecycle_sweep": lifecycle_sweep,
         "lifecycle_count": lifecycle_count,
