@@ -1,0 +1,1 @@
+- `vnx daily-metrics red-main --rerun` starts an old red run of main once more, at most 5 per call (FQ-6b).

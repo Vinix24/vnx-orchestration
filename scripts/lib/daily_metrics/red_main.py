@@ -13,7 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 import secret_patterns
-from daily_metrics.github_fetch import RunReader, RunReadFailure
+from daily_metrics.github_fetch import RunReader, RunReadFailure, parse_timestamp
 
 # One call per day, one per earlier attempt, two or more per red one: 200 covers the 17
 # reruns measured in two weeks, and stops a runaway read long before GitHub's hourly limit.
@@ -83,6 +83,7 @@ class Reading:
         self.counts: Counter = Counter()
         self.unknown: list[str] = []
         self.incomplete: list[str] = []
+        self.rows: list[dict[str, Any]] = []
 
     def fail(self, what: str, reason: str) -> None:
         self.incomplete.append(f"{what}: {reason}")
@@ -109,6 +110,7 @@ class Reading:
         attempts, run_id = row.get("run_attempt"), row.get("id")
         if type(attempts) is not int or type(run_id) is not int or attempts < 1:
             return self.fail("a run", "source_invalid")
+        self.rows.append(row)
         if attempts == 1:
             return
         last = row.get("conclusion")
@@ -158,6 +160,27 @@ class Reading:
         self.unknown += problems
         if problems:
             self.counts["unknown"] += len(problems)
+
+
+    def to_repeat(self) -> list[dict[str, Any]]:
+        """Red first attempts with a newer green run of their workflow, oldest first."""
+        green: dict[int, Any] = {}
+        red = {}  # keyed (time, id): the order, and one entry per run
+        for row in self.rows:
+            conclusion = row.get("conclusion")
+            if conclusion not in ("success", "failure"):
+                continue
+            workflow, made = row.get("workflow_id"), parse_timestamp(row.get("created_at"))
+            if type(workflow) is not int or made is None:
+                self.fail(f"run {row['id']}", "no workflow or time, not weighed for a rerun")
+            elif conclusion == "success":
+                green[workflow] = max(made, green.get(workflow, made))
+            elif row["run_attempt"] == 1:
+                red[made, row["id"]] = (workflow, row)
+        return [{"run_id": run_id, "sha": str(row.get("head_sha") or "unknown")[:12],
+                 "url": f"https://github.com/{self.repo}/actions/runs/{run_id}"}
+                for (made, run_id), (workflow, row) in sorted(red.items())
+                if workflow in green and green[workflow] > made]
 
 
 def read(reader: RunReader, since: date, today: date) -> Reading:

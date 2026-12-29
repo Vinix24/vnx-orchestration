@@ -74,6 +74,8 @@ It does not measure why a gap happened, or whether the work waited for an inbox 
 
 `vnx daily-metrics red-main [--project-id ID] [--since YYYY-MM-DD] [--state-dir DIR] [--dry-run] [--json]` runs by hand and is not part of `daily`. A finding is a test that a failed attempt of a push run on the default branch names in its pytest summary, while the last attempt of that run succeeded. Each gets an open item (one per test function; an open item that already names it gets the run as evidence) and a brief that is staged, never fired. The ledger is `<state>/red_main_followups.ndjson` (`claimed`, then `done`). Run it from the checkout of the project. Exit 0 after a complete read, 1 when incomplete or refused, 2 for a wrong call. A secret pattern in a test parameter, job name, place or message is withheld from the ledger, item, brief and output; one in the test name itself makes the job `unknown`.
 
+`red-main --rerun` also starts a red first attempt again (the whole run, `gh run rerun`) when a newer run of the same workflow in the read days was green, at most 5 per call, oldest first; the rest is named as left over for the next call. An accepted rerun is one `rerun` line in the ledger and is not started twice; with `--dry-run` the runs are only named. The next read gives a finding when the rerun ended green and counts it as `still_red` when it ended red.
+
 ## What `report --check` checks
 
 Exit 0 only when every condition holds. Otherwise exit 1, and `unmet` names each failed condition. The window is the last seven settled UTC days, ending at the newest settled day (`now >= day + 1 day + 2 h`).

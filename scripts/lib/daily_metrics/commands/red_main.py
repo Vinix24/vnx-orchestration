@@ -28,6 +28,9 @@ from project_root import resolve_central_data_dir
 
 LEDGER_NAME = "red_main_followups.ndjson"
 DAYS_DEFAULT, DAYS_MAX = 3, 30
+# A rerun is the whole CI matrix again, on the runners the open PRs wait for: a backlog of
+# red runs is worked off a few per call instead of all at once.
+MAX_RERUNS = 5
 _SCRIPTS = Path(__file__).resolve().parents[3]
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _TEXT_FIELDS = ("node_id", "sha", "shard", "url", "message")
@@ -38,6 +41,7 @@ def register(subparsers: Any) -> None:
     for option in ("--project-id", "--since", "--state-dir"):
         parser.add_argument(option, default=None)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--rerun", action="store_true", help="repeat old red runs once")
     parser.add_argument("--json", action="store_true")
 
 
@@ -65,8 +69,13 @@ def _ledger(fd: int) -> list[dict[str, Any]]:
         raise ValueError("partial last line")
     records = [json.loads(line) for line in text.splitlines()]
     for record in records:
-        if not isinstance(record, dict) or record.get("status") not in ("claimed", "done"):
+        if not isinstance(record, dict) or record.get("status") not in ("claimed", "done", "rerun"):
             raise ValueError("a line without a known status")
+        if record["status"] == "rerun":
+            if (not all(isinstance(record.get(n), str) for n in ("project_id", "sha", "url", "ts"))
+                    or type(record.get("run_id")) is not int):
+                raise ValueError("a line with a missing or wrong field")
+            continue
         texts = ["project_id", "node_id"]
         texts += [*_TEXT_FIELDS] if record["status"] == "claimed" else ["item_id"]
         if (not all(isinstance(record.get(name), str) for name in texts)
@@ -167,13 +176,68 @@ def _claim(project: str, finding: dict[str, Any]) -> dict[str, Any]:
             "message": "" if hit else finding["message"], "withheld": hit}
 
 
+@contextlib.contextmanager
+def _locked_ledger(state: Path, *, write: bool = True) -> Any:
+    """The ledger's descriptor under its lock; ``None`` for a read of an absent ledger."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND if write else os.O_RDONLY
+    if write:
+        state.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(state / LEDGER_NAME, flags | os.O_NOFOLLOW, 0o600)
+    except FileNotFoundError:
+        if write:
+            raise
+        yield None
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _refusal(exc: RunReadFailure) -> str:
+    text = exc.detail.strip() or str(exc)  # searched whole, before one_line cuts it
+    return red_main.WITHHELD if secret_patterns.find(text) else red_main.one_line(text)
+
+
+def _rerun(state: Path, project: str, reader: RunReader, runs: list[dict[str, Any]],
+           dry_run: bool) -> tuple[list, list, list[str]]:
+    """``(started, left over, refused)``; one lock from the ledger read to the last line."""
+    started: list[dict[str, Any]] = []
+    left: list[dict[str, Any]] = []
+    refused: list[str] = []
+    with _locked_ledger(state, write=not dry_run) as fd:
+        records = [] if fd is None else _ledger(fd)
+        seen = {r["run_id"] for r in records
+                if r["status"] == "rerun" and r["project_id"] == project}
+        unrecorded = False
+        for run_ in (r for r in runs if r["run_id"] not in seen):
+            planned = len(started) if dry_run else 0  # a dry run spends no calls
+            if (unrecorded or len(started) >= MAX_RERUNS or reader.stopped
+                    or reader.calls + planned >= reader.maximum):
+                left.append(run_)
+                continue
+            if not dry_run:
+                try:
+                    reader.rerun(run_["run_id"])
+                except RunReadFailure as exc:
+                    refused.append(f"run {run_['run_id']}: {_refusal(exc)}")
+                    continue
+                try:
+                    _append(fd, {"status": "rerun", "project_id": project, **run_,
+                                 "ts": datetime.now(timezone.utc).isoformat()})
+                except OSError as exc:  # start no more runs that cannot be recorded
+                    unrecorded = True
+                    refused.append(f"run {run_['run_id']}: started but not recorded: {exc}")
+            started.append(run_)
+    return started, left, refused
+
+
 def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any) -> list[str]:
     """Claim, act and close each finding under one lock; returns what was refused."""
-    state.mkdir(parents=True, exist_ok=True)
-    fd = os.open(state / LEDGER_NAME, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     refused: list[str] = []
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with _locked_ledger(state) as fd:
         records = _ledger(fd)
         done = {_key(r) for r in records if r["status"] == "done"}
         claims = {_key(r): r for r in records if r["status"] == "claimed"}
@@ -191,8 +255,6 @@ def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any)
                              "status": "done", "item_id": item_id, "dispatch_id": dispatch_id})
             except Exception as exc:  # noqa: BLE001 - reported, exit 1; the open claim is retried
                 refused.append(f"{claim['node_id'].split('[')[0]}: {type(exc).__name__}: {exc}")
-    finally:
-        os.close(fd)
     return refused
 
 
@@ -215,24 +277,36 @@ def _report(args: Any, project: str, state: Path) -> dict[str, Any]:
     try:
         reading = red_main.read(reader, since, today)
     except RunReadFailure as exc:
+        empty = {"reruns": [], "reruns_left": []} if args.rerun else {}
         return {"findings": [], "counts": {}, "unknown": [], "refused": [],
-                "incomplete": [f"the repository: {exc}"]}
+                "incomplete": [f"the repository: {exc}"], **empty}
     findings = list(reading.findings.values())
+    runs = reading.to_repeat() if args.rerun else []
     refused: list[str] = []
-    if oim is not None:
-        try:
+    started: list[dict[str, Any]] = []
+    left: list[dict[str, Any]] = []
+    try:
+        if oim is not None:
             refused = _follow(state, project, findings, oim)
-        except (OSError, ValueError) as exc:
-            refused = [f"the ledger {LEDGER_NAME} cannot be used: {exc}"]
+        if args.rerun:
+            started, left, more = _rerun(state, project, reader, runs, args.dry_run)
+            refused += more
+    except (OSError, ValueError) as exc:
+        refused.append(f"the ledger {LEDGER_NAME} cannot be used: {exc}")
     shown = [{k: f[k] for k in ("node_id", "sha", "shard", "url")} for f in findings]
+    repeated = {"reruns": started, "reruns_left": left} if args.rerun else {}
     return {"findings": shown, "counts": dict(reading.counts), "unknown": reading.unknown,
-            "incomplete": reading.incomplete, "refused": refused}
+            "incomplete": reading.incomplete, "refused": refused, **repeated}
 
 
 def _render(report: dict[str, Any]) -> list[str]:
     out = [f"findings: {len(report['findings'])}"]
     out += [f"  {f['node_id']} {f['sha']} {f['shard']} {f['url']}" for f in report["findings"]]
     out += [f"{word}: {count}" for word, count in report["counts"].items()]
+    for word in ("reruns", "reruns_left"):
+        if word in report:
+            out.append(f"{word}: {len(report[word])}")
+            out += [f"  {r['run_id']} {r['sha']} {r['url']}" for r in report[word]]
     for word in ("unknown", "incomplete", "refused"):
         out += [f"  {word}: {entry}" for entry in report[word]]
     return out
