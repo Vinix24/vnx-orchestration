@@ -4412,7 +4412,10 @@ def _owner_hand_over(
         handover = dispatch_start.begin(
             project_id=project_id, dispatch_id=spec.dispatch_id, role=spec.role,
             base_sha=base_sha, spec_file=spec_file, target_slot=plan.target_id,
-            state_dir=state_dir)
+            state_dir=state_dir,
+            identity={"track_id": spec.track_id, "parent_dispatch": plan.parent_dispatch,
+                      "provider": getattr(plan.provider, "value", plan.provider), "model": plan.model,
+                      "task_class": plan.task_class, "tier_from": plan.tier_from, "tier_to": plan.tier_to})
     except dispatch_start.StartRefused as exc:
         print(f"[dispatch_cli] REJECT [{dispatch_start.REFUSAL_CODE}]: {exc.code}: {exc.detail}",
               file=sys.stderr)

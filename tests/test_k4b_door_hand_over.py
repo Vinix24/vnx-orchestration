@@ -30,6 +30,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,6 +42,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import coordination_db  # noqa: E402
 import dispatch_cli  # noqa: E402
+import dispatch_exit  # noqa: E402
 import dispatch_start  # noqa: E402
 import project_id_migration  # noqa: E402
 import runtime_coordination as rc  # noqa: E402
@@ -50,7 +52,7 @@ from dispatch_worktree_isolation import (  # noqa: E402
     create_dispatch_worktree,
     resolve_consumer_project_root,
 )
-from receipt_schema import DISPATCH_STARTED_EVENT_TYPE  # noqa: E402
+from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE  # noqa: E402
 
 PROJECT = "vnx-dev"
 STAGED = "k4b"
@@ -727,3 +729,63 @@ def test_a_merge_during_the_run_keeps_the_line_on_the_expected_base(tmp_path, mo
         f"before the run and upstream had moved to {moved_sha!r}")
     assert headless.call_args.kwargs["base_sha"] == expected_sha
     assert [line["dispatch_id"] for line in seen["start_lines_at_slot"]] == [dispatch_id]
+
+
+# ---------------------------------------------------------------------------
+# 7. ADR-119 V-7: the door passes the identity of its own plan to the start line
+# ---------------------------------------------------------------------------
+
+_CHAIN = {"parent_dispatch": "dlv-parent-a", "task_class": "01_code_generation",
+          "tier_from": "tier-low", "tier_to": "tier-high"}
+_IDENTITY_FIELDS = ("track_id", "provider", "model", "model_raw", *_CHAIN)
+
+
+def _fire(tmp_path: Path, dispatch_id: str, *, chain: dict, **spec_fields) -> "tuple[dict, dict]":
+    """One fire through the real door; returns the identity on its start line and on its end line.
+
+    The lane is a spy that ends the way both lanes do: the real finalizer on the door's own hand-over.
+    """
+    data_dir, spec_file = _make_bundle(tmp_path, dispatch_id=dispatch_id)
+    state_dir = data_dir / "state"
+    spec = json.loads(spec_file.read_text(encoding="utf-8"))
+    spec_file.write_text(json.dumps({**spec, "model": "claude-opus-5-6", **chain, **spec_fields}), encoding="utf-8")
+
+    def _lane(*_args, handover, **_kwargs):
+        dispatch_exit.finalize_lane_exit(handover, state_dir=state_dir, status="success", result=None)
+        return 0
+
+    with _patched_fetch(), \
+         patch("dispatch_cli.build_runtime_snapshot", return_value=replace(_clean_snapshot(), **chain)), \
+         patch("dispatch_cli._execute_claude_headless", side_effect=_lane):
+        assert dispatch_cli.run_dispatch(spec_file) == 0
+
+    own = [line for line in map(json.loads, (state_dir / "t0_receipts.ndjson").read_text().splitlines())
+           if line.get("dispatch_id") == dispatch_id]
+    found = []
+    for kind in (DISPATCH_STARTED_EVENT_TYPE, DISPATCH_FINISHED_EVENT_TYPE):
+        (line,) = [line for line in own if line.get("event_type") == kind]
+        found.append({name: line[name] for name in _IDENTITY_FIELDS if name in line})
+    return found[0], found[1]
+
+
+def test_the_start_and_end_line_carry_the_identity_of_the_plan(tmp_path, monkeypatch):
+    _door_env(monkeypatch, tmp_path / "vnx-data", lifecycle=True)
+    start, end = _fire(tmp_path, "20261230-k4b-identity", chain=_CHAIN, track_id="audit-spoor")
+    # ``provider`` is the text of the enum: "claude", not "Provider.CLAUDE".
+    assert start == {**_CHAIN, "track_id": "audit-spoor", "provider": "claude",
+                     "model": "opus-5-6", "model_raw": "claude-opus-5-6"}
+    assert end == start
+
+
+def test_a_fire_without_a_chain_never_takes_the_one_of_an_earlier_fire(tmp_path, monkeypatch):
+    """The door exports the chain of the first fire and clears nothing, so the second finds it in the environment."""
+    _door_env(monkeypatch, tmp_path / "vnx-data", lifecycle=True)
+    _fire(tmp_path, "20261230-k4b-first", chain=_CHAIN, track_id="audit-spoor")
+    assert os.environ["VNX_PARENT_DISPATCH"] == _CHAIN["parent_dispatch"], "fixture: the first fire left its parent"
+
+    start, end = _fire(tmp_path, "20261230-k4b-second", chain={})
+    assert start["parent_dispatch"] == "none"
+    # Every field is compared, so a ``task_class`` or tier on the line fails here too.
+    assert start == {"track_id": "no-track:none-given", "parent_dispatch": "none", "provider": "claude",
+                     "model": "opus-5-6", "model_raw": "claude-opus-5-6"}
+    assert end == start
