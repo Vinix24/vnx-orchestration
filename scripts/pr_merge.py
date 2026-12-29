@@ -280,7 +280,8 @@ ENGINE_ROOT = SCRIPT_DIR.parent
 
 from vnx_paths import ensure_env, project_id_from_state_dir
 from main_window import active_store, read_admission_config, read_window, admit as admit_main
-from governance_receipts import dispatch_identity_fields, emit_governance_receipt, utc_now_iso
+from gate_identity import merge_identity
+from governance_receipts import emit_governance_receipt, utc_now_iso
 import forge_gate_publisher
 import optional_features
 from forge_gate_publisher import CONCLUSION_FAILURE, DOOR_CHECK_NAME, REVOKE_FAILED, REVOKED, ForgeCheckRunError
@@ -2507,7 +2508,7 @@ def _emit_receipt(
         kwargs["pr_id"] = pr_id
     elif pr_id_resolution:
         kwargs["pr_id_resolution"] = pr_id_resolution
-    kwargs.update(dispatch_identity_fields(dispatch_id, receipts_file))
+    kwargs.update(merge_identity(dispatch_id, receipts_file))
     if contract_invalid_override:
         kwargs["contract_invalid_override"] = contract_invalid_override
     kwargs["preflight_gates"] = preflight_gates or _preflight_ledger(

@@ -248,7 +248,9 @@ The field gives the receipt's idempotency key its commit dimension (`append_rece
 
 **Written since V-9:** the identity block (`scripts/lib/gate_identity.py`) and the top-level `commit_sha` on gate request and result lines, and `writer_sha` on those and on `pr_merged`. On a gate line `track_id`, `parent_dispatch` and `role` describe the dispatch under review, `provider` and `model` the reviewer; `dispatch_id` can be the reviewer's own run, so the request and result records keep the reviewed id as `reviewed_dispatch`. Until V-7 lands a start line has no track, so these lines say `no-track:not-recorded`.
 
-**No writer stamps the other fields yet.** V-3 to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
+**Written since V-10:** `track_id`, `parent_dispatch` and `role` on `pr_merged` (`merge_identity` in the same module), from the start line of the merged dispatch with the highest attempt. A merge line has no `provider`, `model` or `model_raw`. The lookup runs after the merge and cannot stop it: a ledger that cannot be read gives `no-track:lookup-failed`, and the line still lands. `backfill_pr_merged_receipts.py` does not write the three fields.
+
+**No writer stamps the other fields yet.** The remaining steps up to V-14 of track `audit-spoor-volledig` build them. A reader treats an absent field as unknown, never as an empty answer.
 
 | Field | On | Value | When not known |
 |---|---|---|---|
