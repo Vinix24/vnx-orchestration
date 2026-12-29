@@ -14,6 +14,12 @@ FOUND, UNUSABLE = "source=client_domain_in_text", "source=client_name_list_unusa
 LIST = {"clients": [{"name": "Acme Shop", "domains": [CLIENT, OWN]}, {"name": "Loose", "domains": []}],
         "domain_fingerprints": [PRINT], "other": 1}
 
+def path_shown(world, caplog, *shown):
+    """Another module's log line may name the temporary directory; what was said or printed and our own log lines may not."""
+    ours = ("client_name_check", "content_class", "review_content_check")
+    logged = [caplog.handler.format(record) for record in caplog.records if record.module in ours]
+    return str(world).lower() in " ".join([*shown, *logged]).lower()
+
 @pytest.fixture
 def listed(world):
     def write(text=None, **changes):
@@ -33,8 +39,9 @@ def test_the_places_of_a_client_domain(world, listed, capsys, caplog, text, plac
         said = ask(world, text=text, kind=kind)
         assert said is None if not places else said.endswith(f"class=client provider=codex project=tool {FOUND}: places={places}"), said
         assert ask(world, "claude", text=text, kind=kind) is None and ask(world, "litellm:ollama/x", text=text, kind=kind) is None
-    shown = f"{said} {caplog.text} {''.join(capsys.readouterr())}".lower()
-    assert not any(leak in shown for leak in ("example", "acme", "quiet", PRINT, "yaml", str(world).lower()))
+    printed = "".join(capsys.readouterr())
+    shown = f"{said} {caplog.text} {printed}".lower()
+    assert not any(leak in shown for leak in ("example", "acme", "quiet", PRINT, "yaml")) and not path_shown(world, caplog, str(said), printed)
 
 def test_without_the_key_nothing_is_checked_and_one_notice_says_so(world, monkeypatch, capsys):
     if module := sys.modules.get("client_name_check"):
@@ -59,7 +66,8 @@ def test_a_list_that_cannot_be_used_refuses(world, listed, caplog, capsys, text)
     listed(text)
     said = ask(world, text="clean", kind="diff")
     assert f"{UNUSABLE}: a list of client_name_lists cannot be used (file 1: " in said and "the operator repairs it" in said
-    assert not any(leak in said + caplog.text + capsys.readouterr().err for leak in ("acme", "1234", "0a1b", str(world)))
+    printed = capsys.readouterr().err
+    assert not any(leak in said + caplog.text + printed for leak in ("acme", "1234", "0a1b")) and not path_shown(world, caplog, said, printed)
 
 def test_bytes_that_are_no_text_refuse_and_the_error_keeps_no_context(world, listed):
     (world / "names.yaml").write_bytes(b"\xff\xfe")
