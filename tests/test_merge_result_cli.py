@@ -1,5 +1,6 @@
 """ADR-109 MR-2c: ``vnx merge-result`` with a stand-in runner and a real store in tmp_path."""
-import json, os, runpy, signal, socket, subprocess, sys, time
+import json, os, runpy, signal, socket, sqlite3, subprocess, sys, time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
@@ -82,15 +83,63 @@ def test_status_without_a_store_with_runs_and_damaged(box, tmp_path):
     code, out, err = box("status", "1")
     assert (code, out, err.split()[0]) == (1, "", "unreadable")
 
+def _rows(tmp_path):
+    with closing(sqlite3.connect(tmp_path / "state" / "runtime_coordination.db")) as conn:
+        return conn.execute("SELECT * FROM merge_result_runs").fetchall()
+
+def test_cancel_ends_an_open_run_once_and_masks_the_reason(box, tmp_path):
+    store, invented = box.store(), "ghp_" + "a1B2" * 9
+    store.claim(run_id := store.create(1, HEAD, BASE))
+    code, out, err = box("cancel", run_id, "--reason", f"hangs {invented}")
+    assert (code, out.splitlines()[0]) == (0, f"{run_id} cancelled") and f"process {os.getpid()}," in out
+    assert store.find(run_id)["state"] == "cancelled" and store.find(run_id)["reason"].startswith("hangs ")
+    stored = b"".join(path.read_bytes() for path in (tmp_path / "state").rglob("*") if path.is_file())
+    assert invented.encode() not in stored and invented not in out + err
+    assert box("cancel", run_id, "--reason", "again")[:2] == (1, "nothing to cancel: cancelled\n")
+
+@pytest.mark.parametrize("state", ["pass", "fail", "timeout", "cancelled", "runner_error", "merge_conflict", "superseded"])
+def test_cancel_leaves_an_ended_run_as_it_is(box, tmp_path, state):
+    run_id = _ended(box.store(), state, None if state == "pass" else "why")
+    before = _rows(tmp_path)
+    assert box("cancel", run_id, "--reason", "no")[:2] == (1, f"nothing to cancel: {state}\n")
+    assert _rows(tmp_path) == before
+
+def test_cancel_finds_nothing_without_a_store_or_in_another_project(box, tmp_path, monkeypatch):
+    assert box("cancel", "f" * 32, "--reason", "why")[:2] == (1, "no run found\n") and not (tmp_path / "state").exists()
+    run_id = box.store().create(1, HEAD, BASE)
+    monkeypatch.setattr(cli, "resolve_project_id", lambda: "beta")
+    assert box("cancel", run_id, "--reason", "why")[:2] == (1, "no run found\n")
+    assert box.store().find(run_id)["state"] == "pending"
+    (tmp_path / "state" / "runtime_coordination.db").write_bytes(b"not a database" * 100)
+    code, out, err = box("cancel", run_id, "--reason", "why")
+    assert (code, out, err.split()[0]) == (1, "", "unreadable")
+
+@pytest.mark.parametrize("reason", ["", "  "])
+def test_cancel_refuses_an_empty_reason(box, reason):
+    run_id = box.store().create(1, HEAD, BASE)
+    code, _, err = box("cancel", run_id, "--reason", reason)
+    assert code == 2 and "--reason must say why" in err and box.store().find(run_id)["state"] == "pending"
+
+def test_cancel_names_the_end_that_a_run_got_between_look_and_write(box, monkeypatch):
+    store = box.store()
+    claim = store.claim(run_id := store.create(1, HEAD, BASE))
+    cancel = MergeResultStore.cancel
+    monkeypatch.setattr(MergeResultStore, "cancel", lambda self, *args:
+                        store.finish(run_id, claim, "fail", reason="red") and cancel(self, *args))
+    assert box("cancel", run_id, "--reason", "why")[:2] == (1, "nothing to cancel: fail\n")
+    assert store.find(run_id)["state"] == "fail"
+
 @pytest.mark.parametrize("lines, reason", [
     (["", "boom", mrg.RED_TAIL, " "], "boom"), ([mrg.RED_TAIL], mrg.RED_TAIL), (["boom"], "boom"), ([], "no output")])
 def test_the_reason_of_a_red_run_is_the_line_before_the_fixed_text(lines, reason):
     assert mrg._red_line(lines) == reason
     assert runpy.run_path(str(mrg._CHECK))["RED_TAIL"] == mrg.RED_TAIL
 
-def test_status_through_bin_vnx(machine):  # noqa: F811
+@pytest.mark.parametrize("argv, said", [(("status", "1"), "no runs for PR #1\n"),
+                                        (("cancel", "f" * 32, "--reason", "why"), "no run found\n")])
+def test_status_and_cancel_through_bin_vnx(machine, argv, said):  # noqa: F811
     (store := machine.home / ".vnx-data/alpha").mkdir(parents=True)
     (store / "mode.json").write_text(json.dumps({"mode": "operator"}))
-    done = subprocess.run([str(machine.root / "system/bin/vnx"), "merge-result", "status", "1"], cwd=machine.root / "alpha",
+    done = subprocess.run([str(machine.root / "system/bin/vnx"), "merge-result", *argv], cwd=machine.root / "alpha",
                           capture_output=True, text=True, timeout=60, env={"PATH": os.environ["PATH"], "HOME": str(machine.home)})
-    assert (done.returncode, done.stdout) == (1, "no runs for PR #1\n"), done.stdout + done.stderr
+    assert (done.returncode, done.stdout) == (1, said), done.stdout + done.stderr
