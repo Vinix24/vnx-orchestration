@@ -14,7 +14,8 @@ Creation bounds end on the last settled day. Searches over GitHub's 1,000-result
 ceiling split by time, newest half first. Repository lookup and discovery use at most
 one third of the call budget (rounded down, minimum two calls, never exceeding the
 budget); the rest is reserved for attempt/job/PR reads. Each attempt's jobs are read
-before the next attempt. Unread ranges still make coverage incomplete, even when
+before the next attempt. The PR of a commit is asked once per night; a failed lookup is
+not kept, so the next attempt of that commit asks again. Unread ranges still make coverage incomplete, even when
 all identified window attempts were collected. `VNX_CI_WORKFLOWS` is a
 comma-separated exact-name filter; empty selects all PR workflows. Each earlier
 attempt is read separately. A stopped read cannot establish an earlier attempt's
