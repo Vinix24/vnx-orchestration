@@ -6,6 +6,7 @@ scripts/lib/adapters/__init__.py:resolve_adapter composed name: f'VNX_PROVIDER_{
 scripts/lib/adapters/_litellm_agentic_runner.py:_validate_provider_key name handed in by the caller: key_env
 scripts/lib/adapters/_litellm_agentic_runner.py:main name handed in by the caller: _PROVIDER_KEY_REQS.get(_provider_prefix(model...
 scripts/lib/adapters/_litellm_runner.py:_validate_provider_key name handed in by the caller: key_env
+scripts/lib/agent_message_bell.py:_watch name taken from actor_class.DISPATCH_MARKERS
 scripts/lib/agent_message_bell.py:hook name taken from actor_class.DISPATCH_MARKERS
 scripts/lib/append_receipt_internals/payload.py:_stamp_model_identity name handed in by the caller: env_name
 scripts/lib/append_receipt_internals/session_resolver.py:_rsi_check_env_session name handed in by the caller: env_var
