@@ -196,3 +196,36 @@ def test_a_claim_that_may_not_be_followed_keeps_tree_and_claim(env, monkeypatch,
         assert caplog.text.count("tree and claim of dispatch") == 1
     assert (outside / "keep.txt").exists()
     assert claim.exists()
+
+
+@pytest.mark.parametrize("away", ["unmounted", "unreadable"])
+def test_an_old_root_that_cannot_be_read_keeps_the_claim(env, monkeypatch, caplog, away):
+    wt = _made_under_root_a(env, monkeypatch)
+    real_lstat = dwi.os.lstat
+
+    def denied(path, *args, **kwargs):
+        if str(path) == str(wt):
+            raise PermissionError(13, "denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if away == "unmounted":
+            (env["tmp"] / "a").rename(env["tmp"] / "a-away")
+        else:
+            patch.setattr(dwi.os, "lstat", denied)
+        assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) == dwi.LOCATION_UNRESOLVED
+    assert dwi._read_claim(DISPATCH, env["repo"]) is not None
+    assert caplog.text.count("tree and claim of dispatch") == 1
+    assert str(wt) in caplog.text
+    if away == "unmounted":
+        (env["tmp"] / "a-away").rename(env["tmp"] / "a")
+    assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) == "clean"
+    assert not wt.exists()
+    assert dwi._read_claim(DISPATCH, env["repo"]) is None
+
+
+def test_a_tree_gone_from_a_readable_old_root_clears_the_claim(env, monkeypatch):
+    wt = _made_under_root_a(env, monkeypatch)
+    _git(env["repo"], "worktree", "remove", "--force", str(wt))
+    assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) is None
+    assert dwi._read_claim(DISPATCH, env["repo"]) is None

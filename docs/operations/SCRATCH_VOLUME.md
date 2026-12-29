@@ -159,7 +159,8 @@ protected (SV-3d). Once a root holds no worktree and no claim it drops out; `vnx
 
 Dispatch teardown follows the `worktree_path` in the dispatch claim when the root of now gives
 another path (OI-3738). Outside that root, `delete_refusal` must allow the delete and the folder
-must be named `dispatch-<id>`; otherwise the tree and the claim stay, with one warning.
+must be named `dispatch-<id>`; otherwise the tree and the claim stay, with one warning. The same
+holds when the folder that held the tree cannot be read (volume not mounted).
 
 **Never use `mv` or `git worktree move` across the volume boundary.** Existing worktrees drain in
 place.

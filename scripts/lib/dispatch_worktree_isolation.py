@@ -1111,13 +1111,27 @@ def _claimed_path_refusal(path: Path, root: Path, dispatch_id: str) -> str:
     return delete_refusal(path, root)
 
 
+def _absence_unproven(path: Path) -> str:
+    """Why a claimed *path* that does not show is no proof that its tree is gone; ``""`` when it is."""
+    try:
+        os.stat(str(path.parent))
+        os.lstat(str(path))
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError) and exc.filename == str(path):
+            return ""
+        return f"{path} cannot be looked up, its volume may not be mounted ({exc})"
+    return f"{path} appeared during the look"
+
+
 def _resolve_teardown_target(
     root: Path, dispatch_id: str, data_dir: Optional[Path]
 ) -> "tuple[Optional[Path], Optional[str]]":
     """``(tree, None)`` to tear down, else ``(None, outcome)`` for the caller to return.
 
-    The claim is cleared only when the path it names is gone.  A refused path keeps the claim
-    and answers ``LOCATION_UNRESOLVED``: the tree is kept.  A claim of another dispatch raises.
+    The claim is cleared only when the path it names is gone; outside the root of now that takes
+    a readable parent folder.  A refused or unproven path keeps the claim and answers
+    ``LOCATION_UNRESOLVED``.  A claim of another dispatch raises.  An old root that was removed for
+    good therefore keeps its claim, and the warning returns at every teardown.
     """
     if (wt_now := _release_and_resolve_worktree_dir(root, dispatch_id)) is None:
         return None, LOCATION_UNRESOLVED
@@ -1127,6 +1141,9 @@ def _resolve_teardown_target(
         _claim_belongs_to_or_raise(dispatch_id, claim, wt_path)
         _release_occupancy(wt_path)
     if wt_path.is_absolute() and not os.path.lexists(wt_path):
+        if wt_path != wt_now and (unproven := _absence_unproven(wt_path)):
+            log.warning("remove_dispatch_worktree: tree and claim of dispatch %s kept: %s", dispatch_id, unproven)
+            return None, LOCATION_UNRESOLVED
         _clear_claim(dispatch_id, root, data_dir)
         log.debug("remove_dispatch_worktree: already absent: %s", wt_path)
         return None, None
