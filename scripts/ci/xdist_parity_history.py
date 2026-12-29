@@ -140,6 +140,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from check_xdist_parity import (RECORDED_STEPS, VERDICT_FILE, VERDICT_SCHEMA, fingerprint_of_args_dir,
                                 stale_evidence_reason, stamp_attempt, step_failures, whole_number)
+from daily_metrics.github_fetch import ESCAPE_FLAG, UNKNOWN_FLAG
 
 VERDICT_ARTIFACT = "xdist-parity-verdict"
 WORKFLOW_NAME = "VNX CI"
@@ -742,7 +743,9 @@ def _run(cmd: list, cwd: Path | None = None) -> subprocess.CompletedProcess:
 
 def _gh_text(args: list) -> str:
     """gh's plain-text output of *args*; ToolError when gh fails (an expired job log is such a failure)."""
-    proc = _run(["gh", *args])
+    proc = _run(["gh", *args, ESCAPE_FLAG])
+    if proc.returncode != 0 and UNKNOWN_FLAG in proc.stderr:
+        proc = _run(["gh", *args])
     if proc.returncode != 0:
         raise ToolError(f"gh {' '.join(args)}: {_last_line(proc.stderr)}")
     return proc.stdout
