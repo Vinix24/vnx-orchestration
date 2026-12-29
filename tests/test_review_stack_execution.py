@@ -33,7 +33,10 @@ from gate_recorder import GATE_PROVIDERS
 
 _PROVIDER_BINARIES = frozenset({"kimi", "codex", "claude", "gemini", "glm", "deepseek"})
 
-_FRESH_RECORDED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 _DIFF = (
     "diff --git a/scripts/lib/example.py b/scripts/lib/example.py\n"
@@ -72,7 +75,6 @@ _CODEX_LIMIT_RECORD = {
     "required_reruns": ["codex_gate"],
     "residual_risk": "Gate exit_nonzero. Re-run required.",
     "commit_sha": HEAD_SHA,
-    "recorded_at": _FRESH_RECORDED_AT,
 }
 
 _GLM_LIMIT_RECORD = {
@@ -91,13 +93,18 @@ _GLM_LIMIT_RECORD = {
     "blocking_findings": [],
     "advisory_findings": [],
     "commit_sha": HEAD_SHA,
-    "recorded_at": _FRESH_RECORDED_AT,
 }
 
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _records_are_fresh(monkeypatch):
+    for record in (_CODEX_LIMIT_RECORD, _GLM_LIMIT_RECORD):
+        monkeypatch.setitem(record, "recorded_at", _fresh_recorded_at())
+
 
 @pytest.fixture(autouse=True)
 def _clean_config_registry(monkeypatch):

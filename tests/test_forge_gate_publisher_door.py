@@ -25,7 +25,7 @@ import pr_merge  # noqa: E402
 
 SHA = "a" * 40
 APP_ID = 4869217
-GATES = ["ci", "pr_size", "review", "adr", "contract_invalid", "branch_protection", "main", "morning_pause"]
+GATES = ["ci", "pr_size", "review", "merge_result", "adr", "contract_invalid", "branch_protection", "main", "morning_pause"]
 
 
 class FakeGitHub:
@@ -158,6 +158,15 @@ def test_of8_summary_distinguishes_empty_from_unavailable(gh, rows):
     assert ("nothing waived" in summary) is (rows == [])
 
 
+def test_a_missing_merge_result_record_passes_only_with_the_word_off() -> None:
+    rest = [gate for gate in _evidence()["preflight_gates"] if gate["gate"] != "merge_result"]
+    fgp.validate_door_evidence(_evidence(preflight_gates=rest, merge_result_mode="off"), sha=SHA, pr=7, expected_gates=GATES)
+    assert "mist de poort" in _refusal(_evidence(preflight_gates=rest))
+    for word in (None, "", "OFF", "enforce", False, ["off"]):
+        assert "mist de poort" in _refusal(_evidence(preflight_gates=rest, merge_result_mode=word))
+    assert "extra of dubbele" in _refusal(_evidence(merge_result_mode="off"))
+
+
 def test_default_expected_gates_are_preflight_order_without_door() -> None:
     assert fgp.door_evidence_gates() == [n for n in pr_merge.PREFLIGHT_ORDER if n != "door"]
 
@@ -188,7 +197,7 @@ def test_each_evidence_refusal_has_its_own_text() -> None:
 @pytest.mark.parametrize("verdict", [None, "NO-GO", "not_evaluated", "go", "GO ", True, 1])
 def test_a_verdict_that_is_not_exactly_go_refuses(verdict: Any) -> None:
     gates = _evidence()["preflight_gates"]
-    gates[3] = {"gate": "adr", "verdict": verdict}
+    gates[GATES.index("adr")] = {"gate": "adr", "verdict": verdict}
     assert "geen GO" in _refusal(_evidence(preflight_gates=gates))
 
 

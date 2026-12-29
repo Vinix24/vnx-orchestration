@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_stack_support  # noqa: F401  (puts scripts/ and scripts/lib on sys.path)
 
+import gate_calibration
 import gate_runner
 import review_calibration_report as report_mod
 import review_rounds
@@ -132,3 +133,60 @@ def test_the_daily_command_shows_the_same_numbers(seat):
     line.unlink()
     line.mkdir()
     assert daily().returncode == 1
+
+
+def _cut_diff(seat):
+    """The next run's payload says the prompt carried only part of the diff."""
+    import gate_artifacts
+
+    real = gate_artifacts.materialize_artifacts
+    cut = {"diff_truncated": True, "diff_chars": 9, "diff_limit": 4, "truncated_files": [f"b{n}.py" for n in range(99)]}
+    seat.request.monkeypatch.setattr(gate_artifacts, "materialize_artifacts", lambda **kw: real(
+        **{**kw, "request_payload": {**kw["request_payload"], "diff_coverage": cut}}))
+
+
+def _degenerate(seat):
+    import gate_depth
+
+    seat.request.monkeypatch.setattr(gate_depth, "is_degenerate", lambda _depth: True)
+
+
+@pytest.mark.parametrize("refuse,status,reason", [
+    (_cut_diff, "partial_review", "diff_truncated"), (_degenerate, "unavailable", "gate_execution_degenerate"),
+])
+def test_an_answered_reask_of_a_refused_run_is_counted_once(seat, refuse, status, reason):
+    refuse(seat)
+    rec = seat.run([verdict([F1]), verdict([F1])])
+    assert (rec["status"], rec["calibration"]["reask_result"]) == (status, "confirmed_advisory")
+    [row] = _report(seat)["rows"]
+    assert (row["rounds"], row["contradictions"], row["confirmed_advisory"]) == (0, 1, 1)
+    line = json.loads((_gates(seat) / NAME).read_text())
+    assert (line["no_verdict_reason"], line["calibration"]) == (reason, rec["calibration"])
+
+
+@pytest.mark.parametrize("seat", ["glm"], indirect=True)
+def test_the_same_execution_is_written_once(seat):
+    seat.run([verdict([F1]), BOOM])
+    gates = _gates(seat)
+    line = json.loads((gates / NAME).read_text())
+    payload = {"commit_sha": line["head_sha"], "execution_id": line["execution_id"]}
+    assert gate_calibration.book_unavailable_line(
+        gates, gate=line["gate"], pr=7, request_payload=payload, record=line["calibration"])
+    assert len((gates / NAME).read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("seat", ["glm"], indirect=True)
+def test_a_line_that_did_not_land_is_named_as_missing(seat):
+    def refuse(*_a, **_kw):
+        raise PermissionError("denied")
+
+    _degenerate(seat)
+    seat.request.monkeypatch.setattr(state_writer, "append_locked", refuse)
+    rec = seat.run([verdict([F1]), verdict([F1])])
+    assert rec["calibration_line"] == "failed"
+    (_gates(seat) / "rounds.ndjson").write_text("")
+    report = _report(seat)
+    assert [(m["seat"], m["count"]) for m in report["missing_reasks"]] == [("glm_gate", 1)] and report["rows"] == []
+    assert "MISSING from the count (calibration line not written): glm_gate " in report_mod.render_table(report)
+    (_gates(seat) / "results" / "torn.json").write_text('{"calibration_line"')
+    assert [b["file"] for b in _report(seat)["unreadable_results"]] == ["torn.json"]

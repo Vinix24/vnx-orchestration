@@ -94,6 +94,7 @@ from paid_lane_budget import (  # noqa: E402
     PaidLaneBudgetExceededError,
     enforce_daily_budget,
 )
+from builder_guard import BuilderGuard  # noqa: E402
 from dispatch_cancel import read_request, settle  # noqa: E402
 # ADR-045 K-5: the one end line per lane exit, published BEFORE the occupancy
 # flock is released (remove_dispatch_worktree below).
@@ -101,6 +102,7 @@ from dispatch_exit import (  # noqa: E402
     REASON_CANCELLED,
     REASON_GOVERN_ERROR,
     REASON_PRE_SPAWN_ERROR,
+    REASON_STALLED,
     finalize_exit,
     finalize_lane_exit,
     now_utc,
@@ -800,6 +802,7 @@ class _LaneExit:
         self.cancel_key = (state_dir, handover.project_id, handover.dispatch_id, handover.attempt) if (
             cancel and getattr(handover, "is_v3", False)) else None  # ADR-112: the builder's call, and a nameable attempt
         self.cancel_args = {"cancel_request": lambda: read_request(*self.cancel_key)} if self.cancel_key else {}
+        self.guard: Optional[BuilderGuard] = None
         self.result: "Optional[_AdapterResult]" = None
         self.status, self.reason, self._closed = None, None, False
         # OI-2519: the status the END LINE carries. Equal to ``status`` except
@@ -810,11 +813,22 @@ class _LaneExit:
         self.returncode, self.error = 1, None
         self._receipted = False  # SV-4b: the TMPDIR goes only after a report and a receipt
 
+    def guard_args(self, deadline_seconds: float) -> Dict[str, Any]:
+        """The guard that takes the place of both clocks: only for an attempt that can be cancelled (ADR-112)."""
+        if not self.cancel_key:
+            return {}
+        self.guard = BuilderGuard(self.cancel_key, self.wt_path, deadline_seconds)
+        return {"guard": self.guard}
+
     def govern(self, spec, result, start, end, *, phantom_diff=None, integrity=None,
                base_ref=None) -> "EnvelopeResult":
         self.result = result
         if getattr(result, "cancelled", None):
             self.reason = REASON_CANCELLED
+        elif getattr(result, "stalled", None):
+            self.reason = REASON_STALLED
+        if self.guard is not None:
+            result.guard_summary = self.guard.summary()
         try:
             report_path, receipt_path = _govern(
                 spec, result, start, end, phantom_diff=phantom_diff,
@@ -1248,7 +1262,7 @@ def run_envelope_headless_plan(
     return _work_then_govern(
         _exit, plan, enriched_spec,
         lambda: ClaudeSubprocessAdapter().run(
-            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True, **_exit.cancel_args),
+            enriched_spec, cwd=wt_path, on_spawn=_spawn_marker(handover, on_spawn, _spawn_marks), report_in_worktree=True, **_exit.cancel_args, **_exit.guard_args(plan.deadline_seconds)),
         lane_word="headless", state_dir=state_dir, wt_path=wt_path,
         project_root=_consumer_project_root, base_ref=_base_ref, target_branch=_target_branch,
         target_remote_head=_target_remote_head, skip_pr=_skip_pr, integrity=integrity)

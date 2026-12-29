@@ -47,6 +47,7 @@ REASON_DOOR_ERROR = "door_error"
 #: A ``_govern`` that raised: no report, no receipt — never the worker's outcome.
 REASON_GOVERN_ERROR = "govern_error"
 REASON_CANCELLED = "cancelled"  # ADR-112 decision 6: the lane stopped on a cancel request
+REASON_STALLED = "stalled"  # ADR-112 decision 6: the lane stopped a builder that proved to hang
 REASON_LOGIN_ENDED = "login_ended"  # OI-3664: the claude login ended while the builder ran
 
 #: ``no_push:<reason>`` (ADR-045 §8): an end line without a ``head_sha`` names
@@ -204,8 +205,8 @@ def finalize_lane_exit(
         timed_out=bool(getattr(result, "timed_out", False)), reason=reason,
         wt_path=wt_path, spawned_at=spawned_at,
         session_id=getattr(result, "session_id", None),
-        # ADR-112: a cancel puts its text on the end line, with who asked for it and why;
+        # ADR-112: a cancel puts its text on the end line, with who asked for it and why, and a stall its evidence;
         # an ended login puts the governed receipt's reason there. Nothing else does.
-        failure_reason=(result.error if getattr(result, "cancelled", None)
+        failure_reason=(result.error if getattr(result, "cancelled", None) or getattr(result, "stalled", None)
                         else login_ended if reason == REASON_LOGIN_ENDED else None),
     )

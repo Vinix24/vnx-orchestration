@@ -1,4 +1,4 @@
-"""The thresholds of a guarded builder, in seconds (ADR-112, decisions 3 and 9). Called by nothing yet."""
+"""The thresholds of a guarded builder, in seconds (ADR-112, decisions 3 and 9), read by ``builder_guard``."""
 
 import logging
 import math

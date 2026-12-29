@@ -57,6 +57,13 @@
       "symbol": "_materialize_shadow_skills"
     },
     {
+      "file": "tests/test_builder_lane_guard.py",
+      "line": 80,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "run_envelope_headless_plan"
+    },
+    {
       "file": "tests/test_builder_round2_probe.py",
       "line": 19,
       "mechanism": "direct-call",
@@ -972,6 +979,20 @@
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_stamp_headless_start"
+    },
+    {
+      "file": "tests/test_dispatch_tmp_env_file.py",
+      "line": 68,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_dispatch_tmp_env_file.py",
+      "line": 149,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_LaneExit"
     },
     {
       "file": "tests/test_envelope_claude_adapter_report_env.py",
@@ -2242,14 +2263,14 @@
     },
     {
       "file": "tests/test_lane_commit.py",
-      "line": 209,
+      "line": 216,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_lane_commit.py",
-      "line": 214,
+      "line": 222,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_work_then_govern"
@@ -3026,35 +3047,35 @@
     },
     {
       "file": "tests/test_provider_switch_dispatch_path.py",
-      "line": 315,
+      "line": 316,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_provider",
       "symbol": "ProviderAdapter"
     },
     {
       "file": "tests/test_provider_switch_dispatch_path.py",
-      "line": 343,
+      "line": 344,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_provider",
       "symbol": "ProviderAdapter"
     },
     {
       "file": "tests/test_provider_switch_dispatch_path.py",
-      "line": 622,
+      "line": 631,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_provider_switch_dispatch_path.py",
-      "line": 622,
+      "line": 631,
       "mechanism": "direct-call",
       "module_target": "envelope_adapters_claude",
       "symbol": "CodexAdapter"
     },
     {
       "file": "tests/test_provider_switch_dispatch_path.py",
-      "line": 623,
+      "line": 632,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "EnvelopeSpec"
@@ -3589,6 +3610,7 @@
     "dispatch_envelope._LaneExit::__init__",
     "dispatch_envelope._LaneExit::close",
     "dispatch_envelope._LaneExit::govern",
+    "dispatch_envelope._LaneExit::guard_args",
     "dispatch_envelope::_append_pre_push_report",
     "dispatch_envelope::_capture_commit_inputs",
     "dispatch_envelope::_capture_remote_url",
@@ -3603,6 +3625,7 @@
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
     "dispatch_envelope::_prompt_receiver",
+    "dispatch_envelope::_publication_error",
     "dispatch_envelope::_publication_state",
     "dispatch_envelope::_raw_paths",
     "dispatch_envelope::_receipts_file_for",
@@ -3628,6 +3651,7 @@
     "envelope_adapters_claude::_report_block",
     "envelope_adapters_claude::_setting_sources",
     "envelope_adapters_claude::_skill_listing_args",
+    "envelope_adapters_claude::_stopped_by_lane",
     "envelope_adapters_claude::_switch_stamps",
     "envelope_adapters_claude::_worker_extra_env",
     "envelope_adapters_provider.ProviderAdapter::_run_codex",

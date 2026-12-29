@@ -60,6 +60,7 @@ paid_lane_budget_exceeded — a paid lane (deepseek/glm harness) was refused by 
                     OI-2783.
 content_class_provider — content refused for an outside provider before any call (AO-P, AO-1a).
 cancelled        — the lane stopped the builder on a cancel request (ADR-112).
+stalled          — the lane stopped a builder that proved to hang (ADR-112).
 login_ended      — the claude login ended: the builder stopped on it, or the door
                     started none (OI-3664). Says nothing about the work. Only for
                     provider ``claude``.
@@ -116,10 +117,12 @@ FAILURE_CLASSES = frozenset({
     "paid_lane_budget_exceeded",
     "content_class_provider",
     "cancelled",
+    "stalled",
     "login_ended",
     "unknown",
 })
 CANCELLED_PREFIX = "cancelled_by_request:"  # how the lane's own error of a cancelled run starts
+STALLED_PREFIX = "stalled_builder:"  # and that of a run it stopped on a proven stall
 
 LOGIN_ENDED = "login_ended"
 LOGIN_ENDED_PREFIX = f"{LOGIN_ENDED}:"  # how the door's refusal and the receipt's reason start
@@ -441,12 +444,14 @@ def _classify_credit_exhausted(
 def _classify_named_ends(
     signal_text: str, error: Optional[str], completion: str, provider: str,
 ) -> Optional[Dict[str, Optional[str]]]:
-    """A cancel, a switched-off provider and an ended login: matched before every keyword bag.
+    """A cancel, a stall, a switched-off provider and an ended login: matched before every keyword bag.
 
     Only the caller-supplied error carries a cancel or a switch refusal; a model's own
     completion text never makes one. Matched first so a reason like "auth rotation" in the
     decision detail can never turn it into auth_rejected.
     """
+    if error and error.startswith(STALLED_PREFIX):
+        return {"failure_class": "stalled", "failure_reason": error}
     if error and (error.startswith(CANCELLED_PREFIX) or PROVIDER_SWITCHED_OFF in signal_text):
         return {"failure_class": "cancelled" if error.startswith(CANCELLED_PREFIX) else "provider_switched_off", "failure_reason": error}
     # A failed pull request step is no failure of the model, and a commit id in it can hold "403".

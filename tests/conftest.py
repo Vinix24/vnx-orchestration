@@ -386,7 +386,7 @@ def _repo_python_census_fixture() -> RepoPythonCensus:
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register custom markers used by integration / canary suites."""
-    env_left_behind.register(config)  # names the test file that leaves an env var behind
+    env_left_behind.register(config)  # names leftover env vars; product writes go back after monkeypatch
     config.addinivalue_line(
         "markers",
         "integration: end-to-end integration tests (slower; opt-in via -m integration)",

@@ -165,7 +165,7 @@ Code counts the rounds. At the cap a tiebreaker model chooses; code validates an
 `scripts/pr_merge.py` is the only merge path. It runs the preflights in order and stops at the first refusal.
 
 - **Who decides**: mechanical; human for an override with a reason.
-- **What is checked**: in `PREFLIGHT_ORDER`: `ci`, `pr_size`, `review`, `adr`, `contract_invalid`, `branch_protection`, `main`, `morning_pause`, `door`. Then `gh pr merge --match-head-commit <sha>`; only when GitHub reports `MERGED` is the binding receipt written.
+- **What is checked**: in `PREFLIGHT_ORDER`: `ci`, `pr_size`, `review`, `merge_result` (ADR-109, off by default), `adr`, `contract_invalid`, `branch_protection`, `main`, `morning_pause`, `door`. Then `gh pr merge --match-head-commit <sha>`; only when GitHub reports `MERGED` is the binding receipt written.
 - **When it fails**: the preflight returns `NO-GO` with a reason code (`pr_size_config_unreadable`, `pr_size_config_loosened`, `base_ref_mismatch`, `base_ref_unverifiable`; `morning_pause: <reason>`). The door writes a `pr_merge_refused` receipt naming the gate that stopped it (`refused_by`). A refusal-record write that fails is reported, never raised silently.
 - **Where**: `scripts/pr_merge.py::merge_pr`, `scripts/pr_merge.py::_run_door`, `scripts/pr_merge.py::PREFLIGHT_ORDER`, `scripts/pr_merge.py::_do_merge`, `scripts/pr_merge.py::_emit_receipt`, `scripts/closure_verifier.py::check_review_gate_for_merge`, `scripts/lib/merge_preflight_ci_check.py::check_ci_run_for_head`, `scripts/lib/merge_preflight_adr_check.py::check_adr_numbers_for_pr`, `scripts/lib/pr_size_policy.py::verdict`. Branch protection and the GitHub check chain: `docs/core/ENFORCEMENT_CHAIN.md`. Locks and how each opens: `docs/core/LOCKS_AND_RELEASES.md`.
 

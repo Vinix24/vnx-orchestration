@@ -39,6 +39,12 @@ from smart_router import RouteDecision  # noqa: E402
 _EXPECTED_WARNING = "auto-route failed"
 
 
+@pytest.fixture(autouse=True)
+def _no_env_file(monkeypatch):
+    """main() loads the machine's vnx.env into os.environ; these tests read none."""
+    monkeypatch.setattr("env_loader.load_env", lambda: [])
+
+
 @pytest.fixture
 def recs_kimi_wins(tmp_path):
     """kimi-k3 ranked first with an explicit low cost, claude second."""

@@ -36,9 +36,11 @@ import review_stack_support  # noqa: F401  (puts scripts/ and scripts/lib on sys
 from review_stack_support import BRANCH, HEAD_SHA, PR, build_project_store, isolate_config_registry, pin_codex_glm_review_config
 from review_seat_support import open_pr_in_ledger
 
-_FRESH = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 # Two hours back: past the one-hour lane-exhaustion TTL (OI-1569), so the record no longer holds.
-_EXPIRED = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _expired_recorded_at() -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 _CODEX_LIMIT_RECORD = {
     "gate": "codex_gate", "pr_id": str(PR), "pr_number": PR, "status": "unavailable",
@@ -46,7 +48,7 @@ _CODEX_LIMIT_RECORD = {
     "reason_detail": "Subprocess exited with code 1: You've hit your usage limit. Upgrade to Pro.",
     "contract_hash": "", "report_path": "", "blocking_findings": [],
     "residual_risk": "Gate exit_nonzero. Re-run required.",
-    "commit_sha": HEAD_SHA, "recorded_at": _FRESH,
+    "commit_sha": HEAD_SHA,
 }
 
 # The weekly-limit record shape measured on 2026-10-16 01:37Z (#2072, a second-seat reviewer), with this
@@ -62,8 +64,14 @@ _GLM_WEEKLY_LIMIT_RECORD = {
     ),
     "residual_risk": "Gate lane_exhausted. Re-run required.",
     "contract_hash": "", "report_path": "", "blocking_findings": [],
-    "commit_sha": HEAD_SHA, "recorded_at": _FRESH,
+    "commit_sha": HEAD_SHA,
 }
+
+
+@pytest.fixture(autouse=True)
+def _records_are_fresh(monkeypatch):
+    for record in (_CODEX_LIMIT_RECORD, _GLM_WEEKLY_LIMIT_RECORD):
+        monkeypatch.setitem(record, "recorded_at", _fresh_recorded_at())
 
 
 @pytest.fixture(autouse=True)
@@ -447,7 +455,7 @@ def _pass_record(env, gate: str) -> Dict[str, Any]:
     return {
         "gate": gate, "pr_id": str(PR), "pr_number": PR, "status": "pass", "commit_sha": HEAD_SHA,
         "contract_hash": "0123456789abcdef", "report_path": str(report), "blocking_findings": [],
-        "recorded_at": _FRESH,
+        "recorded_at": _fresh_recorded_at(),
     }
 
 
@@ -559,7 +567,7 @@ def _codex_limit_expires_while(env, runs, reviewer: str) -> None:
     seat, the hour passes and codex's exhaustion record expires."""
     _write_result(env, "codex_gate", _CODEX_LIMIT_RECORD)
     runs["during"][reviewer] = lambda: _write_result(
-        env, "codex_gate", {**_CODEX_LIMIT_RECORD, "recorded_at": _EXPIRED},
+        env, "codex_gate", {**_CODEX_LIMIT_RECORD, "recorded_at": _expired_recorded_at()},
     )
 
 

@@ -560,6 +560,9 @@ def test_set_tag_reaches_real_plan_gate_text(tmp_path, monkeypatch, capsys):
 
     captured: list = []
     _stub_panel(monkeypatch, tmp_path, captured)
+    # the round record goes to .vnx-attest of the repo around the working directory
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)
 
     args = argparse.Namespace(
         track_id="feat-tagged", project_id="p1", state_dir=str(state_dir),

@@ -1,8 +1,8 @@
 """ADR-112 decision 7 (BS-1, part 3b): the warnings about a waiting builder, shown in live work.
 
 One small file per (project, dispatch, attempt, kind), beside the cancel request. No ``.json``
-suffix: the sweep reads every ``*.json`` there as an end intent. Nothing writes a warning yet:
-the claude build lane does that in the next part. No clock is read; ``warned_at`` is an argument.
+suffix: the sweep reads every ``*.json`` there as an end intent. ``builder_guard``
+writes them for the claude build lane. No clock is read; ``warned_at`` is an argument.
 """
 import json
 import math

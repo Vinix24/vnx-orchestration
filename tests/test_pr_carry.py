@@ -37,7 +37,14 @@ if ctl.get("fail_on") and ctl["fail_on"] in args:
 if "config get user" in args or "api --hostname github.com user" in args:
     print("tester")
 elif args.startswith("pr view"):
-    print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"],
+    head, ledger = ctl["head"], Path(os.environ["VNX_STATE_DIR"]) / "t0_receipts.ndjson"
+    if ctl.get("moves_to") and ledger.is_file() and any(
+            (row.get("step"), row.get("code")) == ("seats", "passed")
+            for row in map(json.loads, ledger.read_text().splitlines())):
+        reads = Path(os.environ["FAKE_GH_CTL"]).with_name("reads_after_seats")
+        reads.open("a").write("x")
+        head = ctl["moves_to"] if len(reads.read_text()) > 1 else head
+    print(json.dumps({"headRefOid": head, "headRefName": ctl["branch"], "state": ctl["state"],
                       "baseRefName": "main"}))
 elif "/contents/" in args:
     if ctl.get("protection") is None:
@@ -338,3 +345,56 @@ def test_each_workflow_has_its_own_snapshot_file_and_the_default_keeps_its_name(
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     assert cs.CiSnapshot(world.root).path.name == "acme-widget.json"
     assert cs.CiSnapshot(world.root, workflow="other.yml").path.name == "acme-widget--other.yml.json"
+
+
+def test_a_second_chain_on_the_same_head_writes_its_own_line(world):
+    world.set(conclusion="failure")
+    assert ended(world)[1]["result"] == "ci_red"
+    world.set(conclusion="success")  # the red run was run again
+    for cached in (world.home / ".vnx-data").rglob("*.json"):
+        cached.unlink()
+    code, end = ended(world)
+    assert (code, end["result"]) == (0, "ready")
+    assert [e["code"] for e in world.events() if e["step"] == "ci"] == ["ci_red", "passed"]
+
+
+def chain_with_a_fault(world, monkeypatch):
+    """The real chain body in this process, with a CI step that raises."""
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lib"))
+    import pr_carry
+
+    def step_ci(ctx):
+        raise RuntimeError("boom")
+
+    for name, value in world.env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(pr_carry, "STEPS", (step_ci,))
+    return pr_carry, lambda: pr_carry.chain_main(world.root, world.state, PROJECT, 5, DISPATCH, HEAD, 1.0, lambda: None,
+                                                1.0, world.manager)
+
+
+def test_an_unexpected_fault_leaves_a_ledger_line(world, monkeypatch):
+    chain_with_a_fault(world, monkeypatch)[1]()
+    assert json.loads(world.file().read_text())["end"]["code"] == "internal_error"
+    assert [(e["step"], e["code"]) for e in world.events()][-1:] == [("ci", "internal_error")]
+
+
+def test_a_fault_stays_the_end_when_its_ledger_line_cannot_be_written(world, monkeypatch, capsys):
+    pr_carry, run = chain_with_a_fault(world, monkeypatch)
+    monkeypatch.setattr(pr_carry, "record_step", lambda *args, **kwargs: False)
+    run()
+    assert json.loads(world.file().read_text())["end"]["code"] == "internal_error"
+    said = capsys.readouterr().err
+    assert "internal_error: RuntimeError: boom" in said and "ledger_unwritable" in said
+
+
+def test_start_refuses_a_head_that_t0_did_not_read(world):
+    refused = world.run("start", "5", "--dispatch-id", DISPATCH, "--head", OTHER_HEAD[:12])
+    assert (refused.returncode, refused.stdout.strip()) == (3, "head_moved pr=5")
+    assert not world.file().exists()
+
+
+def test_start_refuses_a_commit_named_with_too_few_characters(world):
+    refused = world.run("start", "5", "--dispatch-id", DISPATCH, "--head", HEAD[:11])
+    assert refused.returncode == 2 and "12 to 40" in refused.stderr
+    assert not world.file().exists()

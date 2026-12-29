@@ -20,7 +20,13 @@ import secret_patterns  # noqa: E402
 
 PLANTED, SLUG = "the lighthouse keeps a purple ledger", "purple-ledger-planted"
 SECRET = "ghp_" + "a1B2" * 9  # put together here: no line of this file has the shape of a secret
-NOW = datetime.now(timezone.utc).replace(microsecond=0)
+NOW: datetime  # set for each test
+
+
+@pytest.fixture(autouse=True)
+def _clock():
+    global NOW
+    NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
 def stamp(minutes):

@@ -101,6 +101,21 @@ def test_what_the_reviewer_says_decides_the_end_and_one_seat_is_asked_once(world
         assert end["reason"] == "lane_exhausted"
 
 
+def test_two_seats_without_a_counted_verdict_are_asked_once_per_head(world):
+    world.env[STACK] = TWO
+    world.review(record={"commit_sha": OTHER_HEAD})
+    for _start in ("first", "again on the same head"):
+        code, end = ended(world)
+        assert (code, end["result"]) == (3, "seat_unavailable")
+        assert [line for line in world.asked() if line.startswith("ask")] == [f"ask {TWO}"]
+
+
+def test_a_head_that_moves_during_the_warnings_step_is_not_ready(world):
+    world.set(moves_to=OTHER_HEAD)  # the second head read after the seats passed
+    code, end = ended(world)
+    assert (code, end["result"], end["step"]) == (3, "head_moved", 3)
+
+
 def test_a_stack_nobody_can_read_is_seats_unknown(world):
     world.env[STACK] = "no_such_gate"
     code, end = ended(world)
@@ -119,12 +134,6 @@ def test_the_head_is_read_again_between_the_ask_and_ready(world, changes, word, 
     release.write_text("")
     done = world.wait()
     assert (done.returncode, json.loads(done.stdout)["result"]) == (code, word)
-
-
-def test_start_refuses_a_head_that_t0_did_not_read(world):
-    refused = world.run("start", "5", "--dispatch-id", DISPATCH, "--head", OTHER_HEAD[:12])
-    assert (refused.returncode, refused.stdout.strip()) == (3, "head_moved pr=5")
-    assert not world.file().exists()
 
 
 @pytest.mark.parametrize("child_lives,word,code", [(True, "ready", 0), (False, "review_outcome_unknown", 7)])
@@ -244,21 +253,6 @@ def test_an_unexpected_fault_leaves_a_ledger_line(world):
     code, end = ended(world)
     assert (code, end["result"]) == (3, "internal_error")
     assert [(e["step"], e["code"]) for e in world.events()][-1] == ("seats", "internal_error")
-
-
-def test_a_fault_stays_the_end_when_its_ledger_line_cannot_be_written(world, monkeypatch, capsys):
-    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lib"))
-    import pr_carry
-
-    def step_boom(ctx):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(pr_carry, "STEPS", (step_boom,))
-    monkeypatch.setattr(pr_carry, "record_step", lambda *args, **kwargs: False)
-    pr_carry.chain_main(world.root, world.state, "carry-proj", 5, DISPATCH, HEAD, 1.0, lambda: None, 1.0, world.manager)
-    assert json.loads(world.file().read_text())["end"]["code"] == "internal_error"
-    said = capsys.readouterr().err
-    assert "internal_error: RuntimeError: boom" in said and "ledger_unwritable" in said
 
 
 def test_the_sources_hold_no_override_and_no_merge_import():

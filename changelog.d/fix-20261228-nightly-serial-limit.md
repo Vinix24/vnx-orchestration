@@ -1,0 +1,1 @@
+- The nightly serial truth has room for its measured time (300 and 70 minutes), warns above 75% of a limit, and a red night opens its issue even when the `xdist-parity` label is missing (OI-3534).

@@ -112,7 +112,7 @@ The round ledger counts verdicts per PR, head and seat, and caps how long a PR m
 
 ## The merge door
 
-`vnx pr-merge` runs the preflights in `PREFLIGHT_ORDER`: `ci`, `pr_size`, `review`, `adr`, `contract_invalid`, `branch_protection`, `main`, `morning_pause`, `door`. These rows guard against merging a head nobody judged, an oversized PR with no grant, a PR with no review obligation or a PR sent back to plan, a duplicate ADR number, a PR that weakens its own protection, an unlocked window, a merge during the morning round, and a head that moved after the gates ran. Where the operator can lift a refusal, the flag needs a non-empty reason that is stamped on the receipt. The branch protection and the check chain behind `vnx-gate/door` are in `docs/core/ENFORCEMENT_CHAIN.md`. The last rows are the trace token on every commit and the morning pause that the `morning_pause` preflight reads.
+`vnx pr-merge` runs the preflights in `PREFLIGHT_ORDER`: `ci`, `pr_size`, `review`, `merge_result` (ADR-109, off by default), `adr`, `contract_invalid`, `branch_protection`, `main`, `morning_pause`, `door`. These rows guard against merging a head nobody judged, an oversized PR with no grant, a PR with no review obligation or a PR sent back to plan, a duplicate ADR number, a PR that weakens its own protection, an unlocked window, a merge during the morning round, and a head that moved after the gates ran. Where the operator can lift a refusal, the flag needs a non-empty reason that is stamped on the receipt. The branch protection and the check chain behind `vnx-gate/door` are in `docs/core/ENFORCEMENT_CHAIN.md`. The last rows are the trace token on every commit and the morning pause that the `morning_pause` preflight reads.
 
 | id | failure prevented | mechanism | kind | fail mode | where | proof | ADR |
 |---|---|---|---|---|---|---|---|
@@ -221,7 +221,7 @@ Docstrings and messages that claim more than the code does:
 - `.github/workflows/vnx-ci.yml::trace-token-check` (R-57): the comment says "ENFORCED since 2026-09-03"; `docs/core/LOCKS_AND_RELEASES.md` records that a missing base ref skips with exit 0 and that `git commit --no-verify` skips the local hook. The skip path has no test.
 - `scripts/lib/required_contexts_gate.py::check_required_contexts`: its docstring frames it as the guard for #1691 (missing required contexts). It is called from `scripts/pre_merge_gate.py`, not from `scripts/pr_merge.py`; the door's `ci` preflight checks one workflow run, so "every required context exists" at the door rests on branch protection and `vnx-gate/door`.
 - `scripts/ci/check_test_exclusions.py` (R-117): a missing `test_exclusions.txt` skips the check, so deleting the file silences it.
-- `scripts/pr_merge.py` (module docstring): it calls the door preflight "the seventh and last gate", evidenced by "the six gates before it"; `PREFLIGHT_ORDER` has nine entries with `door` last, so eight precede it. The tuple wins.
+- `scripts/pr_merge.py` (module docstring): it calls the door preflight "the seventh and last gate", evidenced by "the six gates before it"; `PREFLIGHT_ORDER` has ten entries with `door` last, so nine precede it. The tuple wins.
 
 ## Not covered by this chapter
 
