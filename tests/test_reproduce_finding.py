@@ -26,10 +26,10 @@ def load(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
     monkeypatch.setenv("INVENTED_PASS", "x")
 
-    def run(body="assert pkg.VALUE == 2, 'SAID'", old=OLD, new=NEW, head="def test_it():", timeout="60"):
-        source = tmp_path / "finding.py"
+    def run(body="assert pkg.VALUE == 2, 'SAID'", old=OLD, new=NEW, head="def test_it():", timeout="60", stored=None, did="rp2b-1"):
+        source = stored or tmp_path / "finding.py"  # stored: the file of the request *did*, in the store
         source.write_text(f"import os, pathlib, time\nimport pkg, pytest\n\n{head}\n    {body}\n")
-        code = run.program.main(["--test-file", str(source), "--old", old, *(["--new", new] if new else []),
+        code = run.program.main([*(["--dispatch-id", did] if stored else ["--test-file", str(source), "--old", old]), *(["--new", new] if new else []),
                                  "--timeout", timeout, "--json"])
         out = capsys.readouterr().out
         assert "SAID" not in out and not [*tmp_path.glob("tmp/*/old"), *tmp_path.glob("tmp/*/new")]
@@ -57,6 +57,7 @@ def load(tmp_path, monkeypatch, capsys):
     ("collection_error", {"head": "import not_there\ndef test_it():"}), ("skip", {"body": "pytest.skip('SAID')"}),
     ("other_exception", {"body": "raise ValueError('SAID')"}), ("missing_side", {"body": "os._exit(3)"}),
     ("timeout", {"body": "time.sleep(600)", "timeout": "1"}),
+    ("test_file_changed", {"body": "p = pathlib.Path(__file__); p.write_text(p.read_text() + '#'); assert pkg.VALUE == 2"}),
     ("runs_differ", {"body": "p = pathlib.Path('ran'); seen = p.exists(); p.touch(); assert not seen"})])
 def test_the_verdict_or_its_reason(load, expected, options):
     code, result = load()(**options)
@@ -83,6 +84,15 @@ def test_a_refusal_runs_nothing(load, monkeypatch, tmp_path, code, options):
     if code == "test_file_unusable":
         (tmp_path / "finding.py").symlink_to(tmp_path / "real.py")
     assert run(**options) == (2, {"refused": code}) and not list((tmp_path / "tmp").iterdir())
+
+
+@pytest.mark.parametrize("position", ["old-1", "old-2", "new-1", "new-2"])
+def test_each_of_the_four_runs_has_its_sandbox_proven(load, monkeypatch, position):
+    run, real = load("prove"), subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+        argv, 0, f"{position not in argv[-2]} True\n", "") if str(argv[-1]).endswith("/outside") else real(argv, **kw))
+    monkeypatch.setattr(run.program.rob, "run_side", lambda *_: pytest.fail("a test ran"))
+    assert run() == (2, {"refused": "sandbox_not_proven"})
 
 
 def test_an_exception_leaves_no_tree(load, monkeypatch, tmp_path):
