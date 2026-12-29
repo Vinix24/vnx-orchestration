@@ -317,6 +317,9 @@ def test_a_report_line_takes_the_chain_link_of_its_start_line(store):
 
 def test_the_schema_names_every_field_the_writers_add(store):
     end(store, begin(store, identity={**IDENTITY, "model": "new-model-9"}))
+    report = {"timestamp": START, "event_type": "task_complete", "status": "success", "model": "new-model-9", **KEY}
+    payload.append_receipt_payload(report_lifecycle_mode.report_line(report, state_dir=store),
+                                   receipts_file=str(store / "t0_receipts.ndjson"), skip_enrichment=True)
     for kind, names in receipt_schema.LIFECYCLE_OPTIONAL_FIELDS.items():
         assert set(names) <= set(lines(store, kind)[0])
 

@@ -653,6 +653,8 @@ class TestApplyBooksTheRoutedLine:
         assert ingested[0]["end_pending"] is True
         assert "end_outcome_id" not in ingested[0]
         assert ingested[0]["identity_restored"] is True
+        assert (ingested[0]["model"], ingested[0]["model_raw"]) == ("sonnet", "sonnet")
+        assert "model_unresolved" not in ingested[0]
         assert _of_type(state_dir, "task_complete", dispatch_id) == []
         assert _RESTORED_MARKER in report.read_text(encoding="utf-8")
 
