@@ -42,7 +42,7 @@ _REPO_MAP_MAX_CHARS = 8_000
 # reviewer needs, same reasoning as "reviewer"/"code-reviewer" above.
 _REVIEW_ROLES = frozenset({
     "reviewer", "architect", "code-reviewer",
-    "security-engineer", "quality-engineer", "review-gate",
+    "security-engineer", "quality-engineer", "review-gate", "finding-verifier",
 })
 
 # Regex patterns for extracting .py file paths from dispatch text

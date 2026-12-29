@@ -80,6 +80,7 @@ _LOG = logging.getLogger(__name__)
 REVIEW_ROLES = frozenset({
     "plan-reviewer", "code-reviewer", "security-reviewer", "reviewer",
     "deliberation-panelist", "review-gate", "research-analyst",
+    "finding-verifier",  # ADR-126: the lane takes a test file, never a diff
 })
 
 # SSOT for review/analysis task_class values — a second key onto the same exemption for callers

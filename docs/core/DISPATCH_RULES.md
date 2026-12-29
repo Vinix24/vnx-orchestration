@@ -409,6 +409,8 @@ The operator can turn any of the non-claude, non-codex providers above on and of
 
 **What the teardown keeps.** Before `remove_dispatch_worktree` removes a worktree, it archives each file in `.vnx/report` and `.vnx/pr` that is not in `unified_reports` under `<data root>/salvage/lane-files/<worktree name>/`. When that fails, or one of those directories holds a symlink or a folder with files, the worktree stays, locked like a `dirty` one, with the reason in a WARN.
 
+**What the lane takes from a `finding-verifier` (ADR-126).** Only the report and `tests/test_independent_reproduction.py`, copied to `reproductions/<dispatch-id>/` in the state directory (`scripts/lib/lane_reproduction.py`). Nothing is pushed, no PR opens, and the worktree is removed with every other change; the log and the completion text name how many paths were dropped. A run without a usable test file fails with `reproduction_missing`, `reproduction_refused` or `reproduction_store_failed`.
+
 **Report contract (applies to every lane in this table).** A dispatch is invisible to governance without a receipt, and there is no receipt without a report. Every lane worker must write a unified report carrying the four mandatory headings: `## Summary` (≥50 chars), `## Changes`, `## Verification`, `## Open Items`, plus its `Dispatch-ID` and a real `Model`/`Provider` identity pair. Full contract in §9 and `scripts/lib/report_body_contract.py`.
 
 The fail-closed model check makes this stricter than the four headings: a dispatch-lane report without a real `Model` value is REFUSED at receipt-write time (`scripts/lib/append_receipt_internals/validation.py::_validate_model_present`), even when the report otherwise passes the contract. A report that "looks complete" can still never land a receipt.

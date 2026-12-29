@@ -1,0 +1,1 @@
+- New role `finding-verifier`: the lane takes one test file and the report from it, and publishes nothing (ADR-126, RP-1).
