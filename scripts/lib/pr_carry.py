@@ -33,12 +33,13 @@ READY, NO_CHAIN, UNREADABLE = "ready", "no_chain", "state_unreadable"
 CI_ONLY = "ready_for_review"  # the end of a chain from before ADR-128: CI green, no review read
 END_CODES = frozenset({READY, CI_ONLY, "no_ci", "ci_unknown", "ci_red", "head_moved", "pr_closed", "timed_out",
                        "ledger_unwritable", "internal_error", UNREADABLE,
-                       "rejected", "needs_reading", "seat_unavailable", "seats_unknown", "head_unknown"})
+                       "rejected", "needs_reading", "seat_unavailable", "seats_unknown", "head_unknown",
+                       "review_outcome_unknown", "ledger_unreadable"})
 FAILED_RUNS = frozenset({"failure", "timed_out", "startup_failure"})
 DISPATCH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _FIELDS = ("schema", "project_id", "pr", "dispatch_id", "head", "step", "done", "pid", "started_at", "progress_at", "end",
-           "detail")
+           "ask", "detail")
 
 
 class Outcome(NamedTuple):
@@ -70,8 +71,16 @@ def _well_formed(data: Any, project_id: str, pr: int) -> bool:
             and all(type(data[k]) is int and data[k] >= 0 for k in ("step", "done"))
             and type(data["pid"]) is int and data["pid"] > 0 and type(data["progress_at"]) in (int, float)
             and isinstance(data["started_at"], (str, type(None))) and isinstance(data["detail"], (dict, type(None)))
+            and _ask_formed(data["ask"])
             and (end is None or isinstance(end, dict) and set(end) == {"code", "run_id"}
                  and end["code"] in END_CODES and (end["run_id"] is None or type(end["run_id"]) is int)))
+
+
+def _ask_formed(ask: Any) -> bool:
+    return ask is None or (
+        isinstance(ask, dict) and set(ask) == {"head", "seats", "at"} and isinstance(ask["head"], str)
+        and bool(_SHA.fullmatch(ask["head"])) and type(ask["at"]) in (int, float)
+        and isinstance(ask["seats"], list) and all(isinstance(seat, str) for seat in ask["seats"]))
 
 
 def load_state(state_dir: Path, project_id: str, pr: int) -> Optional[Dict[str, Any]]:
@@ -84,6 +93,7 @@ def load_state(state_dir: Path, project_id: str, pr: int) -> Optional[Dict[str, 
         raise StateUnreadable(type(exc).__name__) from exc
     if isinstance(data, dict):
         data.setdefault("detail", None)  # a file from before ADR-128 has no such field
+        data.setdefault("ask", None)  # nor has one from before the chain asked the seats itself
     if not _well_formed(data, project_id, pr):
         raise StateUnreadable("shape")
     return data
@@ -91,9 +101,10 @@ def load_state(state_dir: Path, project_id: str, pr: int) -> Optional[Dict[str, 
 
 class Context:
     """One run of the chain; every change of the state goes to disk at once."""
-    def __init__(self, root: Path, state_dir: Path, state: Dict[str, Any], limit_s: float, seat_limit_s: float):
+    def __init__(self, root: Path, state_dir: Path, state: Dict[str, Any], limit_s: float, seat_limit_s: float,
+                 manager: Optional[Path] = None, wait_only: bool = False):
         self.root, self.state_dir, self.state, self.limit_s = root, state_dir, state, limit_s
-        self.seat_limit_s = seat_limit_s
+        self.seat_limit_s, self.manager, self.wait_only = seat_limit_s, manager, wait_only
         self.run_token = uuid.uuid4().hex[:12]
 
     def update(self, **changes: Any) -> None:
@@ -208,16 +219,18 @@ def run_chain(ctx: Context) -> str:
 
 
 def chain_main(root: Path, state_dir: Path, project_id: str, pr: int, dispatch_id: str, head: str,
-               limit_s: float, publish: Callable[[], None], seat_limit_s: float) -> None:
+               limit_s: float, publish: Callable[[], None], seat_limit_s: float,
+               manager: Optional[Path] = None, wait_only: bool = False) -> None:
     """The body of the chain process. ``publish`` tells ``start`` that the state of this run is on disk."""
     old = load_state(state_dir, project_id, pr)
     same = old is not None and old["head"] == head and old["dispatch_id"] == dispatch_id
     done = min(old["done"], 1) if same else 0
     pid = os.getpid()
-    ctx = Context(root, state_dir, {}, limit_s, seat_limit_s)
+    ctx = Context(root, state_dir, {}, limit_s, seat_limit_s, manager, wait_only)
+    ask = old["ask"] if old is not None and old["ask"] and old["ask"]["head"] == head else None
     ctx.update(schema=SCHEMA, project_id=project_id, pr=pr, dispatch_id=dispatch_id, head=head, step=done,
                done=done, pid=pid, started_at=probe_process_started_at(pid)[1], progress_at=time.time(), end=None,
-               detail=None)
+               ask=ask, detail=None)
     publish()
     try:
         run_chain(ctx)

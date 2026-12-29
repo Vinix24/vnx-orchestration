@@ -82,7 +82,8 @@ def _spawn(args: argparse.Namespace, root: Path, state_dir: Path, head: str, loc
     log = pr_carry.state_path(state_dir, args.pr).with_suffix(".log")
     command = [sys.executable, str(Path(__file__).resolve()), "--project-root", str(root), "_run", str(args.pr),
                "--dispatch-id", args.dispatch_id, "--head", head, "--ready-fd", str(tell), "--lock-fd", str(lock_fd),
-               "--ci-limit-minutes", str(args.ci_limit_minutes), "--seat-limit-minutes", str(args.seat_limit_minutes)]
+               "--ci-limit-minutes", str(args.ci_limit_minutes), "--seat-limit-minutes", str(args.seat_limit_minutes),
+               "--review-manager", str(args.review_manager), *(["--wait-only"] if args.wait_only else [])]
     try:
         with open(log, "ab") as out:
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -141,7 +142,8 @@ def _run(args: argparse.Namespace, root: Path, state_dir: Path, project_id: str)
         os.close(args.ready_fd)
 
     pr_carry.chain_main(root, state_dir, project_id, args.pr, args.dispatch_id, args.head,
-                        args.ci_limit_minutes * 60, publish, args.seat_limit_minutes * 60)
+                        args.ci_limit_minutes * 60, publish, args.seat_limit_minutes * 60,
+                        args.review_manager, args.wait_only)
     return 0
 
 
@@ -182,7 +184,7 @@ def _exit_of(word: str) -> int:
     if word == "died":
         return 8
     if word in ("running", "unknown", "wait_timeout", "ci_unknown", pr_carry.NO_CHAIN, "timed_out",
-                "seats_unknown", "head_unknown"):
+                "seats_unknown", "head_unknown", "review_outcome_unknown"):
         return 7
     return 3
 
@@ -225,6 +227,8 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--ci-limit-minutes", type=float, default=pr_carry.LIMITS["ci_minutes"])
         command.add_argument("--seat-limit-minutes", type=float, default=pr_carry.LIMITS["seat_minutes"])
         command.add_argument("--head", required=True, type=_read_commit, help="the commit that was read")
+        command.add_argument("--wait-only", action="store_true", help="ask no seat for a review, only wait")
+        command.add_argument("--review-manager", type=Path, default=pr_carry_seats.MANAGER, help=argparse.SUPPRESS)
     wait.add_argument("--timeout", type=float, default=pr_carry.LIMITS["wait_minutes"], metavar="MINUTES")
     run.add_argument("--ready-fd", type=int, required=True)
     run.add_argument("--lock-fd", type=int, required=True)
