@@ -13,9 +13,7 @@ The gate `test_stability` looks once, directly after `merge_result`. A verdict n
 - `warn`: merges, prints the message with `WARN` and keeps the code on the record.
 - `require`: refuses. An unknown value, or one that cannot be read, counts as this.
 
-The codes: `stability_red` (completed with anything but `success`, also `skipped` and `neutral`), `stability_running` (not completed, or its run is still alive), `stability_missing` (no such check, and nothing that can still make it) and `stability_unreadable` (the checks cannot be read, or an unknown state).
-
-**The way out** is `--override-stability "<reason>"`: this gate only, never with an empty reason, and the reason and the code stand on the merge receipt. No other flag opens it. **The way back** is the value `warn`.
+The codes: `stability_red` (completed with anything but `success`, also `skipped` and `neutral`), `stability_running` (not completed, or its run is still alive), `stability_missing` (no such check, and nothing that can still make it) and `stability_unreadable` (the checks cannot be read, or an unknown state). **The way out** is `--override-stability "<reason>"`: this gate only, never with an empty reason, and the reason and the code stand on the merge receipt. No other flag opens it. **The way back** is the value `warn`.
 
 ## Evidence and limits
 

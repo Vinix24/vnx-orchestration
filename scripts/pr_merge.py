@@ -287,7 +287,7 @@ from forge_gate_publisher import CONCLUSION_FAILURE, DOOR_CHECK_NAME, REVOKE_FAI
 from merge_preflight_ci_check import check_ci_run_for_head, _resolve_override_reason
 from merge_preflight_adr_check import check_adr_numbers_for_pr
 from merge_preflight_merge_result import Unread, check_merge_result, read_landed, read_own_test, read_mode as read_merge_result_mode
-from merge_preflight_stability import check_stability, read_mode as read_stability_mode
+from merge_preflight_stability import STABILITY_MODE, check_stability
 from review_vendor import dispatch_spec_paths
 from contract_invalid_ledger import (
     CODE_CONTRACT_INVALID,
@@ -2990,7 +2990,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Skip merge and receipt write")
     parser.add_argument(
         "--override-reason", default=None,
-        help="Escape hatch: skip the CI gate with this required reason (empty is refused). Never opens merge_result or test_stability.",
+        help="Escape hatch: skip the CI gate with this required reason (empty is refused). Never opens merge_result.",
     )
     parser.add_argument(
         "--override-contract-invalid", default=None,
@@ -3566,11 +3566,10 @@ def _merge_result_record(evaluated: list[Dict[str, Any]]) -> Optional[Dict[str, 
 def _start_ledger(args: argparse.Namespace) -> list[Dict[str, Any]]:
     """Per switched gate nothing in mode off; else the record of a gate that did not look yet, with the mode of this run."""
     ledger = []
-    for name, read in ((MERGE_RESULT_GATE, read_merge_result_mode), (STABILITY_GATE, read_stability_mode)):
-        mode, note = read(active_store)
+    for name, *setting in ((MERGE_RESULT_GATE,), (STABILITY_GATE, *STABILITY_MODE)):
+        mode, note = read_merge_result_mode(active_store, *setting)
         setattr(args, f"{name}_mode", mode)
-        gate = {"verdict": VERDICT_NOT_EVALUATED, "mode": mode, "mode_note": note}
-        ledger += [] if mode == "off" else [_preflight_record(name, gate)]
+        ledger += [] if mode == "off" else [_preflight_record(name, {"verdict": VERDICT_NOT_EVALUATED, "mode": mode, "mode_note": note})]
     return ledger
 
 
@@ -3580,8 +3579,7 @@ def _run_test_preflights(args, evaluated, head_sha, refuse, pr_data) -> Optional
     before = next((r for r in evaluated if r["gate"] == STABILITY_GATE), None)
     if refused is not None or before is None:
         return refused
-    gate = check_stability(_target_root(), head_sha, before["mode"], getattr(args, "override_stability", None))
-    gate["mode_note"] = before["mode_note"]
+    gate = dict(check_stability(_target_root(), head_sha, before["mode"], getattr(args, "override_stability", None)), mode_note=before["mode_note"])
     evaluated[:] = [r for r in evaluated if r is not before] + [_preflight_record(STABILITY_GATE, gate, head_sha)]
     if gate["verdict"] != "GO":
         return refuse(STABILITY_GATE, gate, "test_stability_gate")
