@@ -1,5 +1,5 @@
 """Private names and client domains are refused before the push (ADR-100 A2). Every name is invented."""
-import json, subprocess, sys
+import json, subprocess, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,7 +20,7 @@ def lane(env, tmp_path, monkeypatch):
     home = tmp_path / "home"
     names, clients, boundary = home / ".config/vnx/private-names.txt", home / "clients.yaml", home / ".vnx/content_boundary.json"
     said = SimpleNamespace(answer="public", asked=0, opened=[], names=names, clients=clients, boundary=boundary)
-    for path, text in ((names, f"# list\n\n{NAME}\nAcme Example\n"), (clients, json.dumps({"clients": [{"domains": [DOMAIN]}]})),
+    for path, text in ((names, f"# list\n\n{NAME}\nAcme Example\nBora Bora\n"), (clients, json.dumps({"clients": [{"domains": [DOMAIN]}]})),
                        (boundary, json.dumps({"version": 1, "client_name_lists": [str(clients)]}))):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
@@ -59,21 +59,24 @@ def test_each_place_refuses_and_the_name_is_shown_nowhere(env, lane, caplog, cap
     assert git(env["origin"], "for-each-ref", "--format=%(refname)") == "refs/heads/main"
     assert value.lower() not in f"{out!r}{caplog.text}{capsys.readouterr()}".lower()
 
-def test_what_is_on_the_remote_main_and_an_author_are_no_finding(env, lane):
-    (env["repo"] / "a.txt").write_text(f"{NAME} {DOMAIN}\nAcme\n")
-    git(env["repo"], "commit", "-qam", f"from {NAME}"), git(env["repo"], "push", "-q", "origin", "HEAD:main")
-    git(env["wt"], "reset", "-q", "--hard", git(env["repo"], "rev-parse", "HEAD"))
+@pytest.mark.parametrize("old, new, row", [
+    (f"{NAME} {DOMAIN}\nAcme Example\n", f"{NAME} {DOMAIN}\nxBora Bora\nAcme Example\n", None), ("Acme\n", "Acme\nExample\n", 4),
+    ("Acme Example and Acme\n", "Acme Example and Acme\nExample\n", 4), ("Bora Bora\n", "Bora Bora\nBora\n", 5)])
+def test_only_a_match_that_touches_a_new_line_counts_and_an_author_is_no_finding(env, lane, old, new, row):
     git(env["wt"], "config", "user.name", NAME)
-    commit_files(env, {"a.txt": f"{NAME} {DOMAIN}\nAcme\nnew\n"})
+    commit_files(env, {"a.txt": old}, f"from {NAME}"), git(env["wt"], "push", "-q", "origin", "HEAD:main")
+    commit_files(env, {"a.txt": new})
     out = lane.go()
-    assert out.ok and remote_sha(env) == out.sha and lane.asked == 1, out  # the check ran
-    commit_files(env, {"a.txt": f"{NAME} {DOMAIN}\nAcme\nExample\n"})  # a phrase from an old line into a new one
-    assert lane.go().detail == "a.txt: private name #4"
+    assert lane.asked == 1 and (out.detail == f"a.txt: private name #{row}" if row else out.ok and remote_sha(env) == out.sha), out
+
+def test_a_long_file_of_old_names_is_judged_in_time(lane):
+    names, started = lp.publication_names._guard().load_names(lane.names), time.process_time()
+    assert lp.publication_names._new_names(f"{NAME}\n" * 20_000, {20_000}, names) == [] and time.process_time() - started < 2
 
 @pytest.mark.parametrize("mode, answer, lists, reason", [
     (None, "public", "good", FOUND), (None, "private", "good", None), (None, "fails", "good", FOUND), (None, "odd", "good", FOUND),
     (None, "empty", "good", FOUND), (None, "public", "absent", None), (None, "private", "named", None),
-    *((None, "public", lists, UNUSABLE) for lists in ("named", "no name", "boundary", "key", "clients")),
+    *((None, "public", lists, UNUSABLE) for lists in ("named", "no name", "boundary", "key", "clients", "only boundary", "only key")),
     ("refuse", "private", "good", FOUND), ("refuse", "private", "absent", UNUSABLE), ("refuse", "private", "named", UNUSABLE),
     ("off", "public", "good", None), ("off", "public", "named", None), ("other", "private", "good", FOUND),
     ("unreadable", "private", "good", FOUND)])
@@ -91,8 +94,10 @@ def test_the_setting_the_visibility_and_the_list_decide(env, lane, monkeypatch, 
         monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(lane.names.with_name("gone.txt")))
     elif lists != "good":
         path, text = {"no name": (lane.names, "# x\n"), "boundary": (lane.boundary, "{"), "clients": (lane.clients, "clients: [x]"),
-                      "key": (lane.boundary, '{"version": 1, "client_name_lists": "x"}')}[lists]
+                      "key": (lane.boundary, '{"version": 1, "client_name_lists": "x"}')}[lists.removeprefix("only ")]
         path.write_text(text)
+        if lists.startswith("only"):
+            lane.names.unlink()
     outs = [lane.go(), lane.go()]
     assert [out.reason for out in outs] == [reason] * 2 and bool(remote_sha(env)) == (reason is None), outs
     assert lane.asked == (2 if mode is None and lists != "absent" else 0)

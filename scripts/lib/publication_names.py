@@ -89,14 +89,15 @@ def _load_client(boundary):
     raise _Unusable(problem)
 
 def _new_names(text: str, added: Optional[Set[int]], names: list) -> List[str]:
-    """``private name #k`` per hit that touches a new line: a phrase may start on an old line and end on a new one."""
-    scan = _guard().scan_text
-    hits = scan("", text, names)
-    if hits and added is not None:
-        old = "\n".join("\0" if n in added else line for n, line in enumerate(text.split("\n")))
-        known = set(scan("", old, names))
-        hits = [hit for hit in hits if hit not in known]
-    return [hit.split(": ", 1)[1] for hit in hits]
+    """``private name #k`` per match that touches a new line, each judged by its own span; an overlapping match counts too."""
+    hits = set()
+    for k, pattern in names:
+        line = pos = 0
+        while match := pattern.search(text, pos):  # a lookbehind still sees the character before pos
+            line, pos = line + text.count("\n", pos, match.start()), match.start() + 1
+            if added is None or not added.isdisjoint(range(line, line + match[0].count("\n") + 1)):
+                hits.add((line, k))
+    return [f"private name #{k}" for _, k in sorted(hits)]
 
 def _found(texts: Iterable[Text], names: list, domains) -> List[str]:
     from client_name_check import client_places
