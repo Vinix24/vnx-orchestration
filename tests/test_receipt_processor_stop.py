@@ -14,6 +14,8 @@ import signal
 import subprocess
 import sys
 import time
+import warnings
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -189,15 +191,19 @@ def _stop(store: Store, proc: subprocess.Popen, sig: int, code: int, limit: floa
         print(f"bash lost {signal.Signals(sig).name} in a trap parse error (OI-3608); sending it once more")
         proc.send_signal(sig)
         got = _exit_code(proc, limit)
+    elif got is None and sig == signal.SIGINT and store.log.exists() and "Shutting down" not in store.log_text():
+        warnings.warn("bash dropped SIGINT without a trace (OI-3461); sending it once more")
+        proc.send_signal(sig)
+        got = _exit_code(proc, limit)
     assert got == code, _stop_evidence(store, proc, sig, code, got)
     assert store.log_text().count("Shutting down") == 1
 
 
 LOST_LINE = "scripts/receipt_processor.sh: {}: line 2: unexpected EOF while looking for matching `)'"
-# Ignores the first SIGTERM and writes argv[3]; argv[4] says whether the second one stops it.
+# Ignores the first signal argv[5] and writes argv[3]; argv[4] says whether the second one stops it.
 DEAF_ONCE = r"""
 import signal, sys, time
-log, ready, line, second = sys.argv[1:]
+log, ready, line, second, sig = sys.argv[1:]
 seen = []
 def handle(*_):
     seen.append(1)
@@ -206,18 +212,20 @@ def handle(*_):
     elif second == "stops":
         with open(log, "a") as fh:
             fh.write("Shutting down\n")
-        sys.exit(143)
-signal.signal(signal.SIGTERM, handle)
+        sys.exit(128 + int(sig))
+signal.signal(int(sig), handle)
 open(ready, "w").close()
 while True:
     time.sleep(0.05)
 """
 
 
-def _deaf_once(store: Store, line: str, second: str) -> tuple[subprocess.Popen, list[int]]:
+def _deaf_once(
+    store: Store, line: str, second: str, sig: int = signal.SIGTERM
+) -> tuple[subprocess.Popen, list[int]]:
     ready, out = store.root / "ready", store.root / "deaf.out"
     with out.open("w") as fh:
-        proc = subprocess.Popen([sys.executable, "-c", DEAF_ONCE, str(store.log), str(ready), line, second],
+        proc = subprocess.Popen([sys.executable, "-c", DEAF_ONCE, str(store.log), str(ready), line, second, str(int(sig))],
                                 stdout=fh, start_new_session=True)
     proc.out = out
     store.procs.append(proc)
@@ -252,6 +260,32 @@ def test_a_stop_without_that_proof_or_after_two_signals_is_red(
     assert sent == [signal.SIGTERM] * signals
 
 
+def test_a_sigint_dropped_without_a_trace_is_sent_once_more(store: Store) -> None:
+    store.log.write_text("polling\n")
+    proc, sent = _deaf_once(store, "", "stops", signal.SIGINT)
+    with pytest.warns(UserWarning, match="OI-3461"):
+        _stop(store, proc, signal.SIGINT, 130, limit=2)
+    assert sent == [signal.SIGINT] * 2
+
+
+def test_a_second_dropped_sigint_is_red(store: Store) -> None:
+    store.log.write_text("polling\n")
+    proc, sent = _deaf_once(store, "", "ignores", signal.SIGINT)
+    with pytest.warns(UserWarning, match="OI-3461"), pytest.raises(AssertionError, match="got: still running"):
+        _stop(store, proc, signal.SIGINT, 130, limit=2)
+    assert sent == [signal.SIGINT] * 2
+
+
+@pytest.mark.parametrize("log", ["Shutting down\n", None], ids=["cleanup-started", "no-log"])
+def test_a_sigint_without_proof_of_a_drop_is_not_sent_again(store: Store, log: str | None) -> None:
+    if log is not None:
+        store.log.write_text(log)
+    proc, sent = _deaf_once(store, "", "ignores", signal.SIGINT)
+    with pytest.raises(AssertionError, match="got: still running"):
+        _stop(store, proc, signal.SIGINT, 130, limit=2)
+    assert sent == [signal.SIGINT]
+
+
 def test_an_output_file_that_cannot_be_read_is_no_proof(tmp_path: Path) -> None:
     assert not _lost_signal(tmp_path / "absent")
     assert not _lost_signal(tmp_path)
@@ -278,7 +312,8 @@ def _stand_in(store: Store, trap: str) -> subprocess.Popen:
 ], ids=["ignored", "wrong-code"])
 def test_a_failed_stop_shows_its_evidence(store: Store, trap: str, sig: int, code: int, got: str) -> None:
     proc = _stand_in(store, trap)
-    with pytest.raises(AssertionError) as failure:
+    dropped = pytest.warns(UserWarning, match="OI-3461") if sig == signal.SIGINT else nullcontext()
+    with dropped, pytest.raises(AssertionError) as failure:
         _stop(store, proc, sig, code, limit=2)
     message = str(failure.value).replace("\n  ", "\n")  # pytest indents an assert message
     assert f"signal: {signal.Signals(sig).name}\nexpected code: {code}\ngot: {got}\n" in message
