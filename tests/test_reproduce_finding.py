@@ -19,8 +19,8 @@ ENV = "not os.listdir(os.environ['HOME']) and 'INVENTED_PASS' not in os.environ 
 @pytest.fixture
 def load(tmp_path, monkeypatch, capsys):
     """``load(*real)`` gives ``run``: the main function, with a fake for each sandbox function not in *real*."""
-    repo = _commit_all(tmp_path / "repo", {"pkg.py": "VALUE = 1\n"}, {"pkg.py": "VALUE = 2\n"},
-                       {"conftest.py": ALL_GREEN, "tests/conftest.py": ALL_GREEN})
+    repo = _commit_all(tmp_path / "repo", {"pkg.py": "VALUE = 1\n", "tests/want": "0"}, {"pkg.py": "VALUE = 2\n"},
+                       {"conftest.py": ALL_GREEN, "tests/conftest.py": ALL_GREEN, "tests/want": "1", "tests/extra": ""})
     (tmp_path / "tmp").mkdir()
     monkeypatch.chdir(repo)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
@@ -51,6 +51,7 @@ def load(tmp_path, monkeypatch, capsys):
     ("confirmed", {"body": f"assert pkg.VALUE == 2 and {ENV}"}), ("not_reproduced", {"body": "assert pkg.VALUE"}),
     ("not_repaired", {"body": "assert pkg.VALUE == 3"}), ("wrong_way_round", {"body": "assert pkg.VALUE == 1"}),
     ("not_repaired", {"body": "assert pkg.VALUE == 3", "new": NEW_WITH_CONFTESTS}), ("red", {"new": None}),
+    ("not_repaired", {"body": "assert open('tests/want').read() == '1' or os.path.exists('tests/extra')", "new": NEW_WITH_CONFTESTS}),
     ("test_count", {"head": "def test_a(): pass\ndef test_b():"}), ("test_count", {"head": "def helper():"}),
     ("parameter", {"head": "@pytest.mark.parametrize('a', [1])\ndef test_it(a):"}),
     ("collection_error", {"head": "import not_there\ndef test_it():"}), ("skip", {"body": "pytest.skip('SAID')"}),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one independent reproduction on the old and the new commit (ADR-126, decisions 4 to 6).
 
-The old tree gives the test file, its conftests and its helpers to the new tree, so no test code of the repair
+The new tree gets ``tests/`` and the root conftest of the old side, data files too, so no test file of the repair
 decides the result. Each side runs twice in a macOS sandbox that is proven first. Prints one JSON object without
 any text of pytest. Exit 0 for every verdict, 2 for a refusal (``refused`` holds the reason code; no test ran).
 """
@@ -130,10 +130,9 @@ def make_trees(repo: Path, work: Path, commits: dict) -> bool:
         rob._git(repo, "worktree", "add", "--detach", str(work / side), commit, strict=True)
     refused = rob.copy_head_tests(work / "kit", work / "old", [TEST], [])
     if "new" in commits and not refused:
-        helpers = {"conftest.py"}  # pytest reads this one too, and it is not below tests/
-        for pair in (("old", "new"), ("new", "old")):
-            helpers.update(rob.changed_helpers(repo, *map(commits.get, pair), [TEST]))
-        refused = rob.copy_head_tests(work / "old", work / "new", [TEST], sorted(helpers))
+        shutil.rmtree(work / "new" / "tests", ignore_errors=True)  # what is left, a link too, stops the copy
+        shutil.copytree(work / "old" / "tests", work / "new" / "tests", symlinks=True)
+        refused = rob.copy_head_tests(work / "old", work / "new", [TEST], ["conftest.py"])
     print(*refused.values(), file=sys.stderr)
     return bool(refused)
 
