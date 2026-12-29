@@ -962,6 +962,18 @@ def door_refusal_reason(text: object) -> Optional[str]:
     return refused.group(1) if refused else None
 
 
+def _attempt_segments(run: AttemptRun, tokens: Mapping[str, Optional[int]]) -> Dict[str, Any]:
+    """``segments`` for an attempt whose model has a peak/off-peak price, else nothing.
+
+    An attempt has one total and no usage per message, so it is one segment: off
+    peak only when its whole window is, else peak, the upper bound. No split is guessed.
+    """
+    if not _has_peak_split(run.provider, run.model):
+        return {}
+    peak = not provider_costs.window_is_off_peak(run.started, run.ended)
+    return {"segments": [{"tokens": dict(tokens), "peak": peak, "ts": _iso(run.started)}]}
+
+
 def _attempt_fields(run: AttemptRun) -> Tuple[Dict[str, Any], Optional[str]]:
     """The usage part of an attempt's :class:`cost_ledger.RunCost`, and its split reason when there is one.
 
@@ -983,7 +995,7 @@ def _attempt_fields(run: AttemptRun) -> Tuple[Dict[str, Any], Optional[str]]:
             run.started, run.ended, attempt_reason(run.reason, NO_USAGE_FIELDS_REASON),
         ), None
     return {"tokens": tokens, "usage_completeness": usage_completeness(tokens),
-            **_window_fields(run.started, run.ended)}, split_reason
+            **_attempt_segments(run, tokens), **_window_fields(run.started, run.ended)}, split_reason
 
 
 def record_attempt_run(
