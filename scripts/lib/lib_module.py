@@ -6,7 +6,8 @@ module in ``scripts/lib/`` (``capture_audit``, ``cost_tracker``, ``crash_recover
 ``regression_attribution``, ``scout_effectiveness``). A plain ``import <name>`` returns
 whichever one comes first on ``sys.path``, or whatever an earlier import left in
 ``sys.modules``. A lib module that needs a sibling of one of those names calls
-:func:`load_lib_module` instead.
+:func:`load_lib_module` instead. A wrapper with the name of its lib module takes it through
+this function too: imported under that name, a plain import would find the wrapper itself.
 
 There is one instance per name: ``sys.modules[name]`` holds the lib module afterwards, so a
 test that patches ``<name>.attr`` steers the same object the caller uses.

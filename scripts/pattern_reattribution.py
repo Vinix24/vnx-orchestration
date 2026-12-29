@@ -19,7 +19,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 LIB_DIR = SCRIPT_DIR / "lib"
 sys.path.insert(0, str(LIB_DIR))
 
-from pattern_reattribution import main  # noqa: E402
+# Not a plain import: imported under its own name, this wrapper would find itself (OI-3097).
+from lib_module import load_lib_module  # noqa: E402
+
+_lib = load_lib_module("pattern_reattribution")
+main = _lib.main
 
 if __name__ == "__main__":
     raise SystemExit(main())
