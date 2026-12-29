@@ -3024,7 +3024,7 @@ def build_t0_state(
         "schema_version": "2.2",
         "generated_at": _now_iso(),
         # staleness_seconds removed (R6.4): call compute_staleness_seconds() at read time
-            "queues": queues,
+        "queues": queues,
         "stale_staged": stale_staged,
         "tracks": tracks,
         "track_freshness": track_freshness,
