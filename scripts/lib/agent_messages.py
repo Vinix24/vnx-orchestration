@@ -641,13 +641,46 @@ def _scan(fields: Mapping[str, Optional[str]]) -> None:
     _verdict(frozenset({"secret_detected"}), "agent_message_read_policy", "scan_secret", fields)
 
 
+def _unknown_words(declared: str, cwd: Path, texts: Sequence[str]) -> List[str]:
+    """For the sender's terminal only: at most 5 words that ``effective_class`` calls ``class_unknown`` alone.
+    None when the directory or the declared class is the cause, or a word holds client or private content."""
+    def policy(name: str, *args: Any) -> Any:
+        return _call("policy_unavailable", SEND_CODES, "agent_message_policy", name, *args)
+
+    def ask(words: List[str]) -> Any:
+        return policy("effective_class", declared, Path(cwd), words)
+
+    def clear(words: Sequence[str]) -> bool:
+        return policy("names_restricted", Path(cwd), list(words)) is False
+    try:
+        if ask([]) not in ("public", "own") or any("\0" in text for text in texts) or not clear(texts):
+            return []
+        found = []
+        for word in dict.fromkeys(word for text in texts for word in text.split()):
+            answer = ask([word])
+            if answer == "class_unknown":
+                found.append(word)
+            elif answer not in ("public", "own"):
+                return []
+        return [word[:60] for word in found[:5]] if all(clear([word]) for word in found[:5]) else []
+    except Exception:  # vnx-silent-except: the refusal stands, it only names no word
+        return []
+
+
+def _unknown_detail(words: List[str]) -> str:
+    if not words:
+        return "no single word of the text can be named as the cause"
+    return (f"unknown to the content boundary: {', '.join(map(repr, words))}. Write the word without the slash, "
+            "or put the text in a file of your own project and pass it with --ref")
+
+
 def _settle_class(declared: str, cwd: Path, texts: Sequence[Optional[str]]) -> str:
     answer = _call("policy_unavailable", SEND_CODES, "agent_message_policy", "effective_class", declared, Path(cwd),
                    [t for t in texts if t])
     if answer == "boundary_unreadable":
         raise Refused(answer, "the content boundary file is missing, unreadable or has a malformed key")
     if answer == "class_unknown":
-        raise Refused(answer)
+        raise Refused(answer, _unknown_detail(_unknown_words(declared, cwd, [t for t in texts if t])))
     if not FIELDS["sent"]["data_class"](answer):
         raise Refused("policy_unavailable", "effective_class gave no data class")
     return answer

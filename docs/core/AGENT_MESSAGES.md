@@ -26,6 +26,13 @@ any directory; the mode of a project (`vnx init`) does not limit `vnx msg`. Ever
 | `vnx msg listen [--run-id <id>]`, `release [--role <role> --decision <id>]` | Hold the role of this directory, or give it back |
 | `vnx msg sweep [--runner <name>]` | Ring again and report what was left lying; run by a fixed runner |
 
+A `send` or `update --note` refused with `class_unknown` names on the sender's terminal the words that cause it (at most
+5, each cut at 60 characters). Write such a word without the slash, or put the text in a file of your own project and
+pass it with `--ref`. No word is named for another reason, or when the text holds a client or private path, also inside
+a word that holds more than one path (`/a,/b`). The check sees only what the content boundary knows: a client name
+inside a path that the boundary does not know is given back to the sender who typed it. The ledger keeps only the reason
+code and the roles.
+
 ## States
 
 `new` becomes `taken` with `ack`. A `request` or `blocker` then goes to `waiting`, `done` or `declined`; an `info` ends
