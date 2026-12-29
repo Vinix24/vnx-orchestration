@@ -30,29 +30,29 @@ def test_a_killed_chain_reads_as_died_and_a_new_start_goes_on(world):
     assert world.start().stdout.strip() == "started pr=5"
     done = world.wait()
     assert (done.returncode, json.loads(done.stdout)["head"]) == (0, HEAD)
-    assert [e["code"] for e in world.events()] == ["passed"]
+    assert [e["code"] for e in world.events() if e["step"] == "ci"] == ["passed"]
 
 
 def test_a_step_done_for_this_head_is_not_done_again_and_another_head_starts_over(world):
     for _ in range(2):
         assert world.start().returncode == 0 and world.wait().returncode == 0
-    assert len(world.events()) == 1
+    assert [e["step"] for e in world.events()].count("ci") == 1
     world.set(head=OTHER_HEAD, list_head=OTHER_HEAD, run_head=OTHER_HEAD)
     for cached in (world.home / ".vnx-data").rglob("*.json"):
         cached.unlink()
     assert world.start().returncode == 0 and world.wait().returncode == 0
-    assert [e["commit_sha"] for e in world.events()] == [HEAD, OTHER_HEAD]
+    assert [e["commit_sha"] for e in world.events() if e["step"] == "ci"] == [HEAD, OTHER_HEAD]
 
 
 def test_two_starts_at_the_same_moment_give_one_chain(world):
     release = held(world)
-    command = world.command("start", "5", "--dispatch-id", DISPATCH)
+    command = world.command("start", "5", "--dispatch-id", DISPATCH, "--head", HEAD)
     both = [subprocess.Popen(command, env=world.env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
     said = sorted(p.communicate(timeout=60)[0].strip() for p in both)
     assert said == ["already_running pr=5", "started pr=5"] and [p.returncode for p in both] == [0, 0]
     release()
     assert world.wait().returncode == 0
-    assert len(world.events()) == 1
+    assert [e["step"] for e in world.events()].count("ci") == 1
 
 
 def test_the_head_moves_while_the_chain_is_in_the_ci_step(world):
@@ -73,7 +73,7 @@ def test_wait_ends_on_its_own_limit_while_the_chain_runs(world):
 
 
 def test_the_chain_waits_and_reports_it_never_merges_and_writes_nothing_to_github(world):
-    assert world.start().returncode == 0 and json.loads(world.wait().stdout)["result"] == "ready_for_review"
+    assert world.start().returncode == 0 and json.loads(world.wait().stdout)["result"] == "ready"
     calls = [json.loads(line) for line in (world.tmp / "calls").read_text().splitlines()]
     assert calls and all(c[:2] in (["pr", "view"], ["pr", "list"], ["config", "get"]) or c[0] == "api" for c in calls), calls
     assert not [a for c in calls for a in c if "merge" in a or a.startswith(("-X", "--method", "-f", "-F", "--input"))]
@@ -82,7 +82,7 @@ def test_the_chain_waits_and_reports_it_never_merges_and_writes_nothing_to_githu
 def state_of(world, **changes):
     state = {"schema": "pr_carry/1", "project_id": PROJECT, "pr": 5, "dispatch_id": DISPATCH, "head": HEAD,
              "step": 1, "done": 0, "pid": os.getpid(), "started_at": "Mon Jan  1 00:00:00 2001",
-             "progress_at": 1.0, "end": None, **changes}
+             "progress_at": 1.0, "end": None, "ask": None, "detail": None, **changes}
     world.file().parent.mkdir(exist_ok=True)
     world.file().write_text(json.dumps(state))
 

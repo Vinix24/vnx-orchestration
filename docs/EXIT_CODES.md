@@ -94,15 +94,15 @@ The codes: the exit table in decision 12 of ADR-118 and `action_classes.EXIT_COD
 
 ### After the accept (`vnx pr-carry`, `scripts/pr_carry_cli.py`, ADR-127)
 
-`start`: `0` `started` or `already_running`; `3` refused (`no_accept`, `other_dispatch`, `pr_closed`, `pr_unreadable`, `state_unreadable`, `start_failed`).
+`start` needs `--head <sha>`, the commit T0 read (12 or more hex characters). `start`: `0` `started` or `already_running`; `3` refused (`no_accept`, `other_dispatch`, `head_moved`, `pr_closed`, `pr_unreadable`, `state_unreadable`, `start_failed`).
 
 `wait` prints the end of the chain as its last line:
 
 | Code | Meaning |
 |------|---------|
-| `0` | `ready_for_review` |
-| `3` | A stop that needs T0: `ci_red`, `head_moved`, `pr_closed`, `no_ci`, `timed_out in step <n>`, `ledger_unwritable`, `state_unreadable`, `internal_error` |
-| `7` | `ci_unknown`, `no_chain`, `unknown` (the process cannot be measured) or `wait_timeout` (its own `--timeout`) |
+| `0` | `ready` |
+| `3` | A stop that needs T0: `ci_red`, `head_moved`, `pr_closed`, `no_ci`, `rejected`, `needs_reading`, `seat_unavailable`, `ledger_unwritable`, `state_unreadable`, `internal_error` |
+| `7` | `ci_unknown`, `seats_unknown`, `review_outcome_unknown`, `head_unknown`, a limit (`timed_out in step <n>`), `no_chain`, `unknown` (the process cannot be measured) or `wait_timeout` (its own `--timeout`) |
 | `8` | `died at step <n>` |
 
 `status` gives `0`, or `7` when the chain is `no_chain` or `state_unreadable`.

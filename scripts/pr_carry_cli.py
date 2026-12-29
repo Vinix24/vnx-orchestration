@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -16,6 +17,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent / "lib")]
 
 import open_outcomes  # noqa: E402
 import pr_carry  # noqa: E402
+import pr_carry_seats  # noqa: E402
 from project_root import resolve_project_root  # noqa: E402
 from vnx_paths import ensure_env, project_id_from_state_dir  # noqa: E402
 
@@ -35,7 +37,13 @@ def _accepted(state_dir: Path, project_id: str, dispatch_id: str) -> None:
         raise Refused("no_accept", "the last outcome decision of this dispatch is not accept")
 
 
-def _pinned_head(root: Path, pr: int, dispatch_id: str) -> str:
+def _read_commit(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F]{12,40}", value):
+        raise argparse.ArgumentTypeError("name the commit that was read: 12 to 40 hexadecimal characters")
+    return value.lower()
+
+
+def _pinned_head(root: Path, pr: int, dispatch_id: str, read: str) -> str:
     command = ["gh", "pr", "view", str(pr), "--json", "headRefOid,headRefName,state"]
     try:
         done = subprocess.run(command, cwd=str(root), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
@@ -51,6 +59,8 @@ def _pinned_head(root: Path, pr: int, dispatch_id: str) -> str:
         raise Refused("pr_closed")
     if branch != f"dispatch/{dispatch_id}":
         raise Refused("other_dispatch", "the branch of the PR is not the branch of this dispatch")
+    if not head.startswith(read):
+        raise Refused("head_moved", "the head of the PR is not the commit that was read")
     return head
 
 
@@ -72,7 +82,8 @@ def _spawn(args: argparse.Namespace, root: Path, state_dir: Path, head: str, loc
     log = pr_carry.state_path(state_dir, args.pr).with_suffix(".log")
     command = [sys.executable, str(Path(__file__).resolve()), "--project-root", str(root), "_run", str(args.pr),
                "--dispatch-id", args.dispatch_id, "--head", head, "--ready-fd", str(tell), "--lock-fd", str(lock_fd),
-               "--ci-limit-minutes", str(args.ci_limit_minutes)]
+               "--ci-limit-minutes", str(args.ci_limit_minutes), "--seat-limit-minutes", str(args.seat_limit_minutes),
+               "--review-manager", str(args.review_manager)]
     try:
         with open(log, "ab") as out:
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
@@ -102,7 +113,7 @@ def _start(args: argparse.Namespace, root: Path, state_dir: Path, project_id: st
         else:
             pr_carry.load_state(state_dir, project_id, args.pr)
             _accepted(state_dir, project_id, args.dispatch_id)
-            _spawn(args, root, state_dir, _pinned_head(root, args.pr, args.dispatch_id), lock_fd)
+            _spawn(args, root, state_dir, _pinned_head(root, args.pr, args.dispatch_id, args.head), lock_fd)
             word = "started"
     except pr_carry.StateUnreadable as exc:
         return _refuse(args, Refused(pr_carry.UNREADABLE, str(exc)))
@@ -131,22 +142,40 @@ def _run(args: argparse.Namespace, root: Path, state_dir: Path, project_id: str)
         os.close(args.ready_fd)
 
     pr_carry.chain_main(root, state_dir, project_id, args.pr, args.dispatch_id, args.head,
-                        args.ci_limit_minutes * 60, publish)
+                        args.ci_limit_minutes * 60, publish,
+                        args.seat_limit_minutes * 60, args.review_manager)
     return 0
 
 
-def _shown(pr: int, word: str, state: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _end_facts(state_dir: Path, pr: int, word: str, state: Dict[str, Any]) -> Dict[str, Any]:
+    """What the end line adds: the gates and the reason, the findings read from the records, the merge command."""
+    detail = state.get("detail") or {}
+    facts: Dict[str, Any] = {k: detail[k] for k in ("gates", "reason") if detail.get(k)}
+    if word == pr_carry.READY:
+        facts["merge"] = f"python3 scripts/pr_merge.py --pr {pr} --dispatch-id {state['dispatch_id']}"
+    if word in ("rejected", "needs_reading"):
+        try:
+            facts["findings"] = pr_carry_seats.findings_on_head(state_dir, state, tuple(detail.get("gates") or ()))
+        except Exception as exc:  # the end word still stands; the line says the findings are missing
+            pr_carry.say("findings_unreadable", f"{type(exc).__name__}: {exc}")
+            facts["findings"] = "unreadable"
+    return facts
+
+
+def _shown(state_dir: Path, pr: int, word: str, state: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     state = state or {}
     end = state.get("end") or {}
     age = round(time.time() - state["progress_at"]) if state else None
     return {"result": word, "pr": pr, "head": state.get("head"), "step": state.get("step"),
-            "run_id": end.get("run_id"), "progress_age_s": age}
+            "run_id": end.get("run_id"), "progress_age_s": age,
+            **(_end_facts(state_dir, pr, word, state) if end else {})}
 
 
 def _line(shown: Dict[str, Any]) -> str:
     word = {"died": f"died at step {shown['step']}", "timed_out": f"timed_out in step {shown['step']}"}.get(
         shown["result"], shown["result"])
-    return " ".join([word, *(f"{k}={v}" for k, v in shown.items() if k != "result" and v is not None)])
+    said = {k: v if isinstance(v, (str, int)) else json.dumps(v) for k, v in shown.items() if v is not None}
+    return " ".join([word, *(f"{k}={v}" for k, v in said.items() if k != "result")])
 
 
 def _exit_of(word: str) -> int:
@@ -154,7 +183,8 @@ def _exit_of(word: str) -> int:
         return 0
     if word == "died":
         return 8
-    if word in ("running", "unknown", "wait_timeout", "ci_unknown", pr_carry.NO_CHAIN):
+    if word in ("running", "unknown", "wait_timeout", "ci_unknown", pr_carry.NO_CHAIN, "timed_out",
+                "seats_unknown", "review_outcome_unknown", "head_unknown"):
         return 7
     return 3
 
@@ -169,13 +199,13 @@ def _wait(args: argparse.Namespace, root: Path, state_dir: Path, project_id: str
             word = "wait_timeout" if word == "running" else word
             break
         time.sleep(max(min(0.5, deadline - time.monotonic()), 0))
-    shown = _shown(args.pr, word, state)
+    shown = _shown(state_dir, args.pr, word, state)
     print(json.dumps(shown) if args.json else _line(shown))
     return _exit_of(word)
 
 
 def _status(args: argparse.Namespace, root: Path, state_dir: Path, project_id: str) -> int:
-    shown = _shown(args.pr, *pr_carry.view(state_dir, project_id, args.pr))
+    shown = _shown(state_dir, args.pr, *pr_carry.view(state_dir, project_id, args.pr))
     print(json.dumps(shown) if args.json else _line(shown))
     return 7 if shown["result"] in (pr_carry.NO_CHAIN, pr_carry.UNREADABLE) else 0
 
@@ -195,8 +225,10 @@ def _parser() -> argparse.ArgumentParser:
     for command in (start, run):
         command.add_argument("--dispatch-id", required=True)
         command.add_argument("--ci-limit-minutes", type=float, default=pr_carry.LIMITS["ci_minutes"])
+        command.add_argument("--seat-limit-minutes", type=float, default=pr_carry.LIMITS["seat_minutes"])
+        command.add_argument("--review-manager", type=Path, default=pr_carry_seats.MANAGER, help=argparse.SUPPRESS)
+        command.add_argument("--head", required=True, type=_read_commit, help="the commit that was read")
     wait.add_argument("--timeout", type=float, default=pr_carry.LIMITS["wait_minutes"], metavar="MINUTES")
-    run.add_argument("--head", required=True)
     run.add_argument("--ready-fd", type=int, required=True)
     run.add_argument("--lock-fd", type=int, required=True)
     return parser

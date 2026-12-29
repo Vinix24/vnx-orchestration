@@ -1,0 +1,1 @@
+- pr-carry (ADR-127): the chain asks the required review seats, stops on warnings and ends in `ready`; `start` requires `--head`, and an internal error leaves a ledger line.

@@ -37,7 +37,8 @@ if ctl.get("fail_on") and ctl["fail_on"] in args:
 if "config get user" in args or "api --hostname github.com user" in args:
     print("tester")
 elif args.startswith("pr view"):
-    print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"]}))
+    print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"],
+                      "baseRefName": "main"}))
 elif "/contents/" in args:
     if ctl.get("protection") is None:
         fail("HTTP 404: Not Found")
@@ -56,11 +57,85 @@ elif "/runs?" in args:
              "event": "pull_request", "head_sha": ctl["run_head"]}]
     answer({"workflow_runs": rows if "workflows/" + ctl["workflows"][0][1] + "/" in args else []})
 elif "pulls?state=open" in args:
-    answer([{"number": 5, "head": {"sha": ctl["list_head"]}}] if ctl["list_head"] else [])
+    answer([{"number": n, "head": {"sha": ctl["list_head"]}} for n in (5, 6)] if ctl["list_head"] else [])
 elif "/pulls/5" in args:
     answer({"state": "closed", "merged": False})
 else:
     fail("unexpected call: " + args)
+'''
+
+
+FAKE_MANAGER = r'''
+import json, os, subprocess, sys, time
+from pathlib import Path
+REPO = Path({repo!r})
+sys.path[:0] = [str(REPO / "scripts"), str(REPO / "scripts" / "lib")]
+import atomic_io, gate_run_guard, review_rounds
+here = Path(__file__).parent
+ctl = json.loads((here / "review.json").read_text())
+argv = sys.argv[1:]
+opt = lambda name: argv[argv.index(name) + 1]
+pr, stack = int(opt("--pr")), opt("--review-stack").split(",")
+state = Path(os.environ["VNX_STATE_DIR"])
+gates = state / "review_gates"
+head = json.loads(Path(os.environ["FAKE_GH_CTL"]).read_text())["head"]
+def note(name, line):
+    (here / name).open("a").write(line + "\n")
+def until(path):
+    end = time.monotonic() + 30
+    while not Path(path).exists() and time.monotonic() < end:
+        time.sleep(0.05)
+def verdict(seat, gate, request):
+    old = gates / "results" / f"pr-{{pr}}-{{gate}}.json"
+    if old.exists() and json.loads(old.read_text())["commit_sha"] == head:
+        return
+    lock = gate_run_guard.acquire(state, pr_ref=pr, gate=gate, head_sha=head)
+    note("asks", f"start {{pr}} {{gate}}")
+    if ctl.get("hold"):
+        until(ctl["hold"])
+    report = state.parent / f"pr-{{pr}}-{{gate}}.md"
+    report.write_text("# review\n\nThe reviewer read the whole diff.\n")
+    record = {{"gate": gate, "pr_id": str(pr), "pr_number": pr, "status": "pass", "commit_sha": head,
+              "branch": opt("--branch"), "contract_hash": "sha256:" + gate, "report_path": str(report),
+              "blocking_findings": [], "advisory_findings": [], "recorded_at": "2026-12-28T10:00:00Z",
+              **request, **ctl.get("record", {{}})}}
+    path = gates / "results" / f"pr-{{pr}}-{{gate}}.json"
+    review_rounds.open_pr(review_rounds.ledger_path(gates), review_rounds.store_project_id(gates), pr,
+                          basis=review_rounds.BASIS_NEW, evidence=0)
+    review_rounds.book_result_verdict(path, record, gate=gate, on_disk=None)
+    atomic_io.atomic_write_json(path, record)
+    note("ran", gate)
+    lock.release()
+note("asks", "ask " + ",".join(stack))
+if ctl.get("real"):  # the real request handler; only the reviewer run itself is replaced
+    import gate_recorder, review_gate_manager
+    def run(self, *, gate, pr_number=None, pr_id=""):
+        note("executed", gate)  # every run the handler starts, also one this fake would not write twice
+        verdict(gate, gate, {{"seat": gate}})
+        request = gates / "requests" / f"pr-{{pr}}-{{gate}}.json"
+        stamped = json.loads(request.read_text())
+        stamped["review_risk"]["caller"] = "high"  # the second seat is required only from here on
+        atomic_io.atomic_write_json(request, stamped)
+        return json.loads((gates / "results" / f"pr-{{pr}}-{{gate}}.json").read_text())
+    gate_recorder.get_pr_head_sha = lambda number: head
+    review_gate_manager.ReviewGateManager.execute_gate = run
+    sys.exit(review_gate_manager.main(argv))
+if ctl.get("say"):
+    print(ctl["say"], file=sys.stderr)
+if ctl.get("hang"):
+    below = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    note("pids", f"{{os.getpid()}} {{below.pid}}")
+    time.sleep(60)
+(gates / "results").mkdir(parents=True, exist_ok=True)
+(gates / "requests").mkdir(parents=True, exist_ok=True)
+note("pids", str(os.getpid()))
+for seat in stack:
+    gate = ctl.get("readers", {{}}).get(seat, seat)
+    request = {{"gate": gate, "seat": seat, "pr_id": str(pr), "pr_number": pr, "commit_sha": head}}
+    if gate != seat:
+        request.update(takeover=True, takeover_from=seat, takeover_path=[{{"gate": seat, "reason": "builder_vendor"}}])
+    atomic_io.atomic_write_json(gates / "requests" / f"pr-{{pr}}-{{gate}}.json", request)
+    verdict(seat, gate, {{k: v for k, v in request.items() if k.startswith("takeover") or k == "seat"}})
 '''
 
 
@@ -81,11 +156,15 @@ class World:
                     "run_head": HEAD, "status": "completed", "conclusion": "success",
                     "workflows": [["VNX CI", "vnx-ci.yml"]]}
         self.set()
+        self.manager = tmp / "bin" / "manager.py"
+        self.manager.write_text(FAKE_MANAGER.format(repo=str(REPO)))
+        self.review()
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("VNX_") and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PROJECT_ROOT")}
         self.env.update(HOME=str(self.home), PATH=f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
                         FAKE_GH_CTL=str(self.ctl_path), PROJECT_ROOT=str(self.root), VNX_PROJECT_ID=PROJECT,
-                        VNX_DATA_DIR=str(tmp / "data"), VNX_DATA_DIR_EXPLICIT="1", VNX_STATE_DIR=str(self.state))
+                        VNX_DATA_DIR=str(tmp / "data"), VNX_DATA_DIR_EXPLICIT="1", VNX_STATE_DIR=str(self.state),
+                        VNX_OVERRIDE_DEFAULT_REVIEW_STACK="codex_gate", GIT_ALLOW_PROTOCOL="file")
 
     def set(self, **changes):
         self.ctl.update(changes)
@@ -93,22 +172,31 @@ class World:
         part.write_text(json.dumps(self.ctl))
         os.replace(part, self.ctl_path)
 
+    def review(self, **control):
+        (self.tmp / "bin" / "review.json").write_text(json.dumps(control))
+
+    def asked(self):
+        log = self.tmp / "bin" / "asks"
+        return log.read_text().splitlines() if log.is_file() else []
+
     def decide(self, *decisions, project=PROJECT, tail=""):
         lines = [json.dumps({"decision_type": "outcome_decision", "decision": d, "project_id": project,
                              "dispatch_id": DISPATCH}) + "\n" for d in decisions]
         (self.state / "t0_decision_log.jsonl").write_text("".join(lines) + tail)
 
     def command(self, *args):
-        return [sys.executable, str(CLI), "--project-root", str(self.root), *args]
+        extra = ["--review-manager", str(self.manager)] if args[0] == "start" else []
+        return [sys.executable, str(CLI), "--project-root", str(self.root), *args, *extra]
 
     def run(self, *args):
         return subprocess.run(self.command(*args), env=self.env, capture_output=True, text=True, timeout=90)
 
-    def start(self, *extra):
-        return self.run("start", "5", "--dispatch-id", DISPATCH, *extra)
+    def start(self, *extra, pr="5"):
+        head = self.ctl["head"] if len(self.ctl["head"]) >= 12 else HEAD
+        return self.run("start", pr, "--dispatch-id", DISPATCH, "--head", head, *extra)
 
-    def wait(self, minutes="1"):
-        return self.run("wait", "5", "--timeout", minutes, "--json")
+    def wait(self, minutes="1", pr="5"):
+        return self.run("wait", pr, "--timeout", minutes, "--json")
 
     def file(self, suffix="json") -> Path:
         return self.state / "pr_carry" / f"5.{suffix}"
@@ -148,12 +236,12 @@ def ended(world, *start_args):
 
 
 CASES = [
-    ({}, 0, "ready_for_review", "passed"),
+    ({}, 0, "ready", "passed"),
     ({"conclusion": "failure"}, 3, "ci_red", "ci_red"),
     ({"conclusion": "neutral"}, 7, "ci_unknown", "ci_unknown"),
     ({"list_head": OTHER_HEAD}, 3, "head_moved", "head_moved"),
     ({"list_head": None}, 3, "pr_closed", "pr_closed"),
-    ({"workflows": [["VNX CI", "checks.yml"]]}, 0, "ready_for_review", "passed"),
+    ({"workflows": [["VNX CI", "checks.yml"]]}, 0, "ready", "passed"),
     ({"workflows": [["VNX CI", "a.yml"], ["VNX CI", "b.yml"]]}, 7, "ci_unknown", "ci_unknown"),
     ({"workflows": [["Build", "vnx-ci.yml"]]}, 7, "ci_unknown", "ci_unknown"),
 ]
@@ -164,7 +252,7 @@ def test_each_outcome_of_the_ci_step(world, changes, code, word, event):
     world.set(**changes)
     exit_code, end = ended(world)
     assert (exit_code, end["result"], end["head"]) == (code, word, HEAD)
-    assert [(e["step"], e["code"], e["project_id"], e["pr_number"], e["commit_sha"]) for e in world.events()] == [
+    assert [(e["step"], e["code"], e["project_id"], e["pr_number"], e["commit_sha"]) for e in world.events()][:1] == [
         ("ci", event, PROJECT, 5, HEAD)]
     if word == "ci_red":
         assert end["run_id"] == 77
@@ -173,7 +261,7 @@ def test_each_outcome_of_the_ci_step(world, changes, code, word, event):
 def test_a_run_still_going_at_the_limit_is_timed_out(world):
     world.set(status="in_progress", conclusion=None)
     exit_code, end = ended(world, "--ci-limit-minutes", "0.1")
-    assert (exit_code, end["result"], end["step"]) == (3, "timed_out", 1)
+    assert (exit_code, end["result"], end["step"]) == (7, "timed_out", 1)
 
 
 @pytest.mark.parametrize("setting,code,word", [("0", 3, "no_ci"), ("maybe", 7, "ci_unknown")])
