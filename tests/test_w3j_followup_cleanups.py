@@ -268,7 +268,7 @@ class TestOI1308EventStorePublicProperty:
 class TestOI1309SessionIdPopOnDeliver:
     """OI-1309: stale session_id is cleared before a new subprocess starts."""
 
-    def _make_alive_process(self, pid: int = 99999) -> MagicMock:
+    def _make_alive_process(self, pid: int = 4299999) -> MagicMock:
         proc = MagicMock(spec=subprocess.Popen)
         proc.pid = pid
         proc.poll.return_value = None

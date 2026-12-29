@@ -42,7 +42,7 @@ _KIMI_NDJSON_NO_USAGE = (
 )
 
 
-def _make_popen_result(stdout="", returncode=0, pid=12345):
+def _make_popen_result(stdout="", returncode=0, pid=4212345):
     mock_proc = MagicMock()
     mock_proc.communicate.return_value = (stdout, "")
     mock_proc.returncode = returncode

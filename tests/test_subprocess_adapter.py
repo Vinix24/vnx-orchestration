@@ -44,7 +44,7 @@ from subprocess_adapter import SubprocessAdapter
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_alive_process(pid: int = 12345) -> MagicMock:
+def _make_alive_process(pid: int = 4212345) -> MagicMock:
     proc = MagicMock(spec=subprocess.Popen)
     proc.pid = pid
     proc.poll.return_value = None       # alive
@@ -52,7 +52,7 @@ def _make_alive_process(pid: int = 12345) -> MagicMock:
     return proc
 
 
-def _make_dead_process(pid: int = 12345, returncode: int = 0) -> MagicMock:
+def _make_dead_process(pid: int = 4212345, returncode: int = 0) -> MagicMock:
     proc = MagicMock(spec=subprocess.Popen)
     proc.pid = pid
     proc.poll.return_value = returncode
@@ -148,16 +148,16 @@ class TestDeliver:
 
     def test_deliver_replaces_existing_running_process(self):
         adapter = SubprocessAdapter()
-        old_proc = _make_alive_process(pid=1111)
+        old_proc = _make_alive_process(pid=4201111)
         adapter._processes["T1"] = old_proc
 
-        new_proc = _make_alive_process(pid=2222)
+        new_proc = _make_alive_process(pid=4202222)
         with patch("subprocess.Popen", return_value=new_proc):
             with patch("os.killpg") as mock_kill:
-                with patch("os.getpgid", return_value=1111):
+                with patch("os.getpgid", return_value=4201111):
                     adapter.deliver("T1", "dispatch-006")
 
-        mock_kill.assert_called_once_with(1111, signal.SIGTERM)
+        mock_kill.assert_called_once_with(4201111, signal.SIGTERM)
         assert adapter._processes["T1"] is new_proc
 
     def test_deliver_returns_failure_when_claude_not_found(self):
@@ -192,36 +192,36 @@ class TestStop:
 
     def test_stop_alive_process_sends_sigterm(self):
         adapter = SubprocessAdapter()
-        proc = _make_alive_process(pid=9999)
+        proc = _make_alive_process(pid=4209999)
         adapter._processes["T1"] = proc
 
-        with patch("os.getpgid", return_value=9999):
+        with patch("os.getpgid", return_value=4209999):
             with patch("os.killpg") as mock_kill:
                 result = adapter.stop("T1")
 
-        mock_kill.assert_called_once_with(9999, signal.SIGTERM)
+        mock_kill.assert_called_once_with(4209999, signal.SIGTERM)
         assert result.success is True
         assert result.was_running is True
 
     def test_stop_escalates_to_sigkill_on_timeout(self):
         adapter = SubprocessAdapter()
-        proc = _make_alive_process(pid=7777)
+        proc = _make_alive_process(pid=4207777)
         proc.wait.side_effect = [subprocess.TimeoutExpired(cmd="claude", timeout=10), None]
         adapter._processes["T1"] = proc
 
-        with patch("os.getpgid", return_value=7777):
+        with patch("os.getpgid", return_value=4207777):
             with patch("os.killpg") as mock_kill:
                 result = adapter.stop("T1")
 
         assert mock_kill.call_args_list == [
-            call(7777, signal.SIGTERM),
-            call(7777, signal.SIGKILL),
+            call(4207777, signal.SIGTERM),
+            call(4207777, signal.SIGKILL),
         ]
         assert result.success is True
 
     def test_stop_handles_missing_process_group(self):
         adapter = SubprocessAdapter()
-        proc = _make_alive_process(pid=8888)
+        proc = _make_alive_process(pid=4208888)
         adapter._processes["T1"] = proc
 
         with patch("os.getpgid", side_effect=OSError("no such process")):
@@ -273,18 +273,18 @@ class TestHealth:
 
     def test_health_alive_process_is_healthy(self):
         adapter = SubprocessAdapter()
-        proc = _make_alive_process(pid=1234)
+        proc = _make_alive_process(pid=4201234)
         adapter._processes["T1"] = proc
 
         result = adapter.health("T1")
         assert result.healthy is True
         assert result.surface_exists is True
         assert result.process_alive is True
-        assert result.details["pid"] == 1234
+        assert result.details["pid"] == 4201234
 
     def test_health_dead_process_unhealthy(self):
         adapter = SubprocessAdapter()
-        proc = _make_dead_process(pid=1234, returncode=1)
+        proc = _make_dead_process(pid=4201234, returncode=1)
         adapter._processes["T1"] = proc
 
         result = adapter.health("T1")
@@ -306,18 +306,18 @@ class TestObserve:
 
     def test_observe_alive_process(self):
         adapter = SubprocessAdapter()
-        proc = _make_alive_process(pid=5555)
+        proc = _make_alive_process(pid=4205555)
         adapter._processes["T1"] = proc
 
         result = adapter.observe("T1")
         assert result.exists is True
         assert result.responsive is True
-        assert result.transport_state["pid"] == 5555
+        assert result.transport_state["pid"] == 4205555
         assert result.transport_state["process_alive"] is True
 
     def test_observe_dead_process(self):
         adapter = SubprocessAdapter()
-        proc = _make_dead_process(pid=5555, returncode=0)
+        proc = _make_dead_process(pid=4205555, returncode=0)
         adapter._processes["T1"] = proc
 
         result = adapter.observe("T1")
@@ -346,7 +346,7 @@ class TestSessionHealth:
 
     def test_session_health_one_alive(self):
         adapter = SubprocessAdapter()
-        adapter._processes["T1"] = _make_alive_process(pid=100)
+        adapter._processes["T1"] = _make_alive_process(pid=4200100)
         result = adapter.session_health(["T1", "T2"])
         assert result.session_exists is True
         assert "T1" not in result.degraded_terminals
@@ -354,7 +354,7 @@ class TestSessionHealth:
 
     def test_session_health_returns_per_terminal_results(self):
         adapter = SubprocessAdapter()
-        adapter._processes["T1"] = _make_alive_process(pid=101)
+        adapter._processes["T1"] = _make_alive_process(pid=4200101)
         result = adapter.session_health(["T1", "T2"])
         assert result.terminals["T1"].healthy is True
         assert result.terminals["T2"].healthy is False
@@ -368,8 +368,8 @@ class TestShutdown:
     def test_shutdown_stops_all_tracked_processes(self):
         adapter = SubprocessAdapter()
         procs = {
-            "T1": _make_alive_process(pid=1001),
-            "T2": _make_alive_process(pid=1002),
+            "T1": _make_alive_process(pid=4201001),
+            "T2": _make_alive_process(pid=4201002),
         }
         adapter._processes.update(procs)
 
@@ -381,9 +381,9 @@ class TestShutdown:
 
     def test_shutdown_graceful_false_still_stops(self):
         adapter = SubprocessAdapter()
-        adapter._processes["T1"] = _make_alive_process(pid=9001)
+        adapter._processes["T1"] = _make_alive_process(pid=4209001)
 
-        with patch("os.getpgid", return_value=9001):
+        with patch("os.getpgid", return_value=4209001):
             with patch("os.killpg"):
                 adapter.shutdown(graceful=False)
 
@@ -493,7 +493,7 @@ class TestReadEventsReturncode:
         import io
 
         adapter = SubprocessAdapter()
-        mock_proc = _make_dead_process(pid=1234, returncode=0)
+        mock_proc = _make_dead_process(pid=4201234, returncode=0)
         # Give it a minimal NDJSON stdout
         line = b'{"type":"result","subtype":"success","result":"done"}\n'
         mock_proc.stdout = io.BytesIO(line)
@@ -509,7 +509,7 @@ class TestReadEventsReturncode:
         import io
 
         adapter = SubprocessAdapter()
-        mock_proc = _make_dead_process(pid=5678, returncode=1)
+        mock_proc = _make_dead_process(pid=4205678, returncode=1)
         mock_proc.stdout = io.BytesIO(b"")
         adapter._processes["T1"] = mock_proc
         adapter._dispatch_ids["T1"] = "dispatch-rc-002"

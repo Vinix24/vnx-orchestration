@@ -53,7 +53,7 @@ def _setup_db(tmp_path: Path, min_workers: int = 0, max_workers: int = 4) -> Pat
     )
 
 
-def _make_mock_popen(pid: int = 12345, raise_on_init: bool = False):
+def _make_mock_popen(pid: int = 4212345, raise_on_init: bool = False):
     if raise_on_init:
         def _raiser(*args, **kwargs):
             raise OSError("mock Popen failure: command not found")
