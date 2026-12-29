@@ -9,7 +9,8 @@ project, in order. `<project>` is the project id.
 
 - The lane's close removes the dir it created and marked as its own, after report and receipt
   (SV-4b, `7e5e689f9`, #3401; `close_dispatch_tmp` in `scripts/lib/worktree_location.py`, called
-  from `scripts/lib/dispatch_envelope.py` and `scripts/lib/claude_gate_lane.py`).
+  from `scripts/lib/dispatch_envelope.py`, `scripts/lib/provider_dispatch.py`,
+  `scripts/lib/claude_gate_lane.py` and, for a claude panel seat, `scripts/lib/plan_gate_panel.py`).
 - A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
   The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
   `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.

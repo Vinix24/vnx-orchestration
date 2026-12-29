@@ -1,4 +1,5 @@
 """WL-1 part 2: a tree without a dispatch id goes only on proof that it is old and unused.
+The nightly run no longer hands such a tree over (it is not owned), so ``sweep`` does.
 Real git repos, a real lsof and a real child process; only GitHub and failure modes are patched."""
 from __future__ import annotations
 
@@ -13,13 +14,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import worktree_removal_guard as guard  # noqa: E402
-from test_cleanup_reviewed_worktrees import crw, fx, git, run_main, stub_prs  # noqa: E402, F401
+from test_cleanup_reviewed_worktrees import crw, fx, git, stub_prs  # noqa: E402, F401
+from worktree_inventory import inventory  # noqa: E402
 
 
 def tree(fx, monkeypatch, name="localtest-x", branch="localtest-x", days=10, root=None):
     monkeypatch.delenv("VNX_WORKTREE_UNOWNED_MIN_AGE_DAYS", raising=False)
     stub_prs(monkeypatch, [])
-    monkeypatch.setattr(crw, "get_repo_slug", lambda _root: "o/r")
     path = (root or fx.repo / ".vnx-data" / "worktrees") / name
     git(fx.repo, "worktree", "add", "-q", "-b", branch, str(path), "main")
     then = time.time() - days * 86400 - 60
@@ -27,8 +28,16 @@ def tree(fx, monkeypatch, name="localtest-x", branch="localtest-x", days=10, roo
     return path
 
 
+def sweep(fx, path):
+    """One round of the sweep over the tree at *path*, as measured by the inventory."""
+    [e] = [e for e in inventory(fx.repo) if e.path == path.resolve()]
+    wt = crw.Candidate(path=e.path, dispatch_dir_id=None, branch=e.branch, head_sha=e.head,
+                       lock_reason=e.lock_reason, kind=e.kind)
+    return crw._sweep_candidate(fx.repo, wt, "o/r", {}, apply=True)
+
+
 def kept(fx, path, reason, detail=""):
-    entry = run_main(fx)["candidates"][0]
+    entry = sweep(fx, path)
     assert entry["safe_to_release"] and not entry["released"] and path.exists(), entry
     assert entry["guard_reason"] == reason and detail in entry["guard_detail"], entry
 
@@ -39,7 +48,7 @@ def child_in(path):
 
 def test_an_old_unused_tree_is_released(fx, monkeypatch):
     path = tree(fx, monkeypatch)
-    entry = run_main(fx)["candidates"][0]
+    entry = sweep(fx, path)
     assert entry["kind"] == "other" and entry["released"] and not path.exists(), entry
 
 

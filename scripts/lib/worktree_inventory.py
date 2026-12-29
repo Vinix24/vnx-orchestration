@@ -224,10 +224,12 @@ def _is_within(path: Path, root: Path) -> bool:
 
 
 def _classify(path: Path, roots: tuple[Path, ...], bench_root: Path | None) -> tuple[str, bool]:
-    """``(kind, owned)`` by location, then by the name the owner gave it.
+    """``(kind, owned)`` by location and by the name the owner gave it.
 
     *roots* are the discovery roots (create root plus every old root that still holds
-    worktrees): a tree in any of them is VNX-owned."""
+    worktrees). A tree in one of them is owned only when its name starts with a prefix of
+    ``_NAME_KINDS``: the create root also holds the ``wt-<name>`` feature worktrees of
+    ``vnx_worktree_setup.sh``, which no cleanup may release. Any other name is listed, not owned."""
     if bench_root is not None and _is_within(path, bench_root):
         return KIND_BENCH, True
     if not any(_is_within(path, root) for root in roots):
@@ -235,7 +237,7 @@ def _classify(path: Path, roots: tuple[Path, ...], bench_root: Path | None) -> t
     for prefix, kind in _NAME_KINDS:
         if path.name.startswith(prefix):
             return kind, True
-    return KIND_OTHER, True
+    return KIND_OTHER, False
 
 
 @dataclass(frozen=True)
