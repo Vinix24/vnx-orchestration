@@ -186,6 +186,12 @@ def test_only_a_proposed_row_of_this_project_is_refused(sd, state, project):
     assert dispatch_cli._check_promoted_verdict(dispatch_id=C, project_id=PID, state_dir=sd) is None
 
 
+def test_an_old_proposed_row_of_other_work_is_not_a_deliverable(sd):
+    with sqlite3.connect(sd / "runtime_coordination.db") as conn:
+        conn.execute("INSERT INTO dispatches VALUES (?, ?, ?, ?)", (PID, "20260904-old-row", "proposed", None))
+    assert dispatch_cli._check_promoted_verdict(dispatch_id="20260904-old-row", project_id=PID, state_dir=sd) is None
+
+
 def test_a_store_that_is_absent_or_unreadable_leaves_the_refusal_to_the_start(sd):
     db = sd / "runtime_coordination.db"
     db.write_bytes(b"not a database, and longer than one header of a database file" * 4)

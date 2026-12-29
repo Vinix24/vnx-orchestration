@@ -2935,6 +2935,8 @@ def _check_promoted_verdict(*, dispatch_id: str, project_id: str, state_dir: Pat
     import sqlite3
     import deliverable_predecessor_gate as dpg
 
+    if not dispatch_id.startswith("dlv-"):  # an old door row of other work can stand at proposed; it may still fire
+        return None
     try:
         state = dpg.read_state(state_dir / "runtime_coordination.db", project_id, dispatch_id)
     except sqlite3.Error:  # vnx-silent-except: the start reads this row itself and refuses what it cannot read
