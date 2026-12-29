@@ -558,6 +558,9 @@ class ActionsExpression:
 
     def _parse_primary(self):
         kind, text = self._take()
+        if (kind, text) == ("name", "cancelled"):
+            assert [self._take(), self._take()] == [("operator", "("), ("operator", ")")]
+            return bool(self.variables.get("cancelled()"))
         if (kind, text) == ("operator", "!"):
             return not self._truthy(self._parse_primary())
         if (kind, text) == ("operator", "("):
@@ -719,10 +722,11 @@ def test_the_completeness_check_is_a_required_step_over_the_four_shards():
         assert arg in run, arg
 
 
-def test_no_shard_has_needs_and_only_the_uploads_of_shards_and_guards_are_non_blocking():
+def test_shards_need_only_the_source_and_only_the_uploads_of_shards_and_guards_are_non_blocking():
     a = _profile_a()
     for job in a.jobs_with_role(shape.ROLE_SHARD) + a.jobs_with_role(shape.ROLE_GUARDS):
-        assert job.needs == [] and not job.body.get("continue-on-error"), job.name
+        needs = ["profile-a-source"] if job.role == shape.ROLE_SHARD else []
+        assert job.needs == needs and not job.body.get("continue-on-error"), job.name
         soft = [s.get("name") for s in job.steps if s.get("continue-on-error") is not None]
         assert all("actions/upload-artifact@" in (s.get("uses") or "") for s in job.steps if s.get("continue-on-error") is not None), soft
     assert a.jobs_with_role(shape.ROLE_GUARDS)[0].timeout == 15 and "if" not in a.jobs_with_role(shape.ROLE_GUARDS)[0].body
@@ -1023,8 +1027,12 @@ def test_the_nightly_runs_the_four_profile_a_shards_through_the_pr_shard_scripts
     shard = _jobs(NIGHTLY)["shard-shape"]
     assert shard["name"] == "Shard shape (the four Profile A shards)" and "needs" not in shard
     assert shard["strategy"] == {"fail-fast": False, "matrix": {"k": [1, 2, 3, 4]}}
-    nightly, pr = ("\n".join(s.get("run") or "" for s in job["steps"]) for job in (shard, _jobs(WORKFLOW)["profile-a-shard-1"]))
-    for call in ("test_shard_plan.py\" select-source", "--before \"$created\" --artifact profile-a-evidence",
+    jobs = _jobs(WORKFLOW)  # the PR chooses in one job and downloads in the shard; the nightly does both at once
+    nightly, pr = ("\n".join(s.get("run") or "" for job in group for s in job["steps"])
+                   for group in ([shard], [jobs["profile-a-source"], jobs["profile-a-shard-1"]]))
+    assert "test_shard_plan.py\" select-source" in nightly
+    assert "test_shard_plan.py\" choose-source" in pr and "test_shard_plan.py\" fetch-source" in pr
+    for call in ("--before \"$created\" --artifact profile-a-evidence",
                  "VNX_CI_SHARD_SOURCE=", "profile_a_pytest_args.sh", "pytest_collection_manifest.py\" inactive",
                  "profile_a_run_phase.sh\" serial", "profile_a_run_phase.sh\" shard"):
         assert call in nightly and call in pr, call
