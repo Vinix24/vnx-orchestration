@@ -211,9 +211,9 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
 
 
 def _note_later_push(result, pr_result) -> None:
-    """A push by ``enforce_pr_exists`` (a salvage) counts too; one that stumbled with a warning did not land."""
-    if pr_result.pushed is True and not pr_result.warning:
-        result.pushed = True
+    """The own push of ``enforce_pr_exists`` (a salvage) counts too; one that broke off hides no push that landed."""
+    if pr_result.landed is True or (pr_result.landed is None and result.pushed is not True):
+        result.pushed = pr_result.landed
 
 
 def _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,

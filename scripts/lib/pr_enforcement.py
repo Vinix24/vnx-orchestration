@@ -105,6 +105,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from lane_publication import failed_push_state
+
 logger = logging.getLogger(__name__)
 
 # append_receipt.py lives in scripts/, not scripts/lib — mirrors
@@ -127,6 +129,9 @@ class PrEnforcementResult:
         PR, but a cleanup step (the salvage push) stumbled. The outcome follows
         the work; ``warning`` says what stumbled and a ``pr_enforcement_warning``
         receipt has already been appended (OI-1846).
+    landed: what the push of THIS call did to the remote (ADR-119 decision 5): True it
+        landed, False it did not or none ran, None it broke off. ``pushed`` is also True
+        for work the worker had pushed itself.
     """
     applicable: bool
     ok: bool
@@ -135,6 +140,7 @@ class PrEnforcementResult:
     pushed: bool = False
     reason: Optional[str] = None
     warning: Optional[str] = None
+    landed: Optional[bool] = False
 
 
 def is_dispatch_branch_ref(base_ref: "Optional[str]") -> bool:
@@ -603,7 +609,7 @@ def _enforce_pr_exists_committed_or_pushed(
 ) -> PrEnforcementResult:
     """``enforce_pr_exists`` for a committed/pushed tree: push, containment, PR."""
     # committed or pushed are the two states with work that must reach a PR.
-    pushed = worktree_state == "pushed"
+    pushed, landed = worktree_state == "pushed", False
     if worktree_state == "committed":
         push_outcome = _push_branch(branch=branch, cwd=run_dir)
         if not push_outcome.ok:
@@ -617,8 +623,8 @@ def _enforce_pr_exists_committed_or_pushed(
                 receipts_file=receipts_file, kind="push_failed",
                 provider=provider, terminal=terminal,
             )
-            return PrEnforcementResult(applicable=True, ok=False, pushed=False, reason=reason)
-        pushed = True
+            return PrEnforcementResult(applicable=True, ok=False, reason=reason, landed=push_outcome.landed)
+        pushed = landed = True
 
     # ── OI-1113: containment check ──────────────────────────────────────────
     # After the branch is on origin (our push or the worker's own), verify the
@@ -640,7 +646,7 @@ def _enforce_pr_exists_committed_or_pushed(
                 provider=provider, terminal=terminal,
             )
             return PrEnforcementResult(
-                applicable=True, ok=False, pushed=pushed, reason=containment_reason,
+                applicable=True, ok=False, pushed=pushed, reason=containment_reason, landed=landed,
             )
 
     # ── OI-1115: skip auto-PR when the dispatch works on an existing branch ──
@@ -651,12 +657,12 @@ def _enforce_pr_exists_committed_or_pushed(
             dispatch_id, branch,
         )
         return PrEnforcementResult(
-            applicable=True, ok=True, pushed=pushed, pr_number=None, created=False,
+            applicable=True, ok=True, pushed=pushed, pr_number=None, created=False, landed=landed,
             reason="skip_pr=True — branch pushed, auto-PR suppressed (existing dispatch branch)",
         )
     return _enforce_pr_exists_open_pr(
         dispatch_id=dispatch_id, branch=branch, run_dir=run_dir, receipts_file=receipts_file,
-        pr_title=pr_title, pr_body=pr_body, pushed=pushed, provider=provider, terminal=terminal,
+        pr_title=pr_title, pr_body=pr_body, pushed=pushed, landed=landed, provider=provider, terminal=terminal,
     )
 
 
@@ -669,6 +675,7 @@ def _enforce_pr_exists_open_pr(
     pr_title: str,
     pr_body: str,
     pushed: bool,
+    landed: "Optional[bool]",
     provider: "Optional[str]",
     terminal: "Optional[str]",
 ) -> PrEnforcementResult:
@@ -683,7 +690,7 @@ def _enforce_pr_exists_open_pr(
     pr_number = result.get("pr_number")
     if pr_number is not None:
         return PrEnforcementResult(
-            applicable=True, ok=True, pushed=pushed,
+            applicable=True, ok=True, pushed=pushed, landed=landed,
             pr_number=pr_number, created=bool(result.get("created")),
         )
 
@@ -698,7 +705,7 @@ def _enforce_pr_exists_open_pr(
         kind="pr_failed",
         provider=provider, terminal=terminal,
     )
-    return PrEnforcementResult(applicable=True, ok=False, pushed=pushed, reason=reason)
+    return PrEnforcementResult(applicable=True, ok=False, pushed=pushed, reason=reason, landed=landed)
 
 
 def _enforce_pr_exists_for_work_ref(
@@ -821,7 +828,7 @@ def _handle_dirty_substantive(
     """
     reason = evidence
     committed = False
-    pushed = False
+    pushed = landed = False
     # The worker's own HEAD, taken BEFORE the salvage commit changes it: the
     # yardstick for "the worker's commits are already on origin".
     pre_salvage_head = _head_sha(wt_path)
@@ -861,7 +868,7 @@ def _handle_dirty_substantive(
 
     if committed:
         push_outcome = _push_branch(branch=branch, cwd=wt_path)
-        pushed = push_outcome.ok
+        pushed, landed = push_outcome.ok, push_outcome.landed
         if not pushed:
             reason = f"{evidence}; salvage committed locally but push failed: {push_outcome.reason}"
             delivery = _verify_delivered_work(
@@ -872,7 +879,7 @@ def _handle_dirty_substantive(
             if delivery.ok:
                 return _delivered_despite_failed_salvage(
                     dispatch_id=dispatch_id, branch=branch, receipts_file=receipts_file,
-                    salvage_reason=reason, delivery=delivery,
+                    salvage_reason=reason, delivery=delivery, landed=landed,
                     tracked_paths=tracked_paths, untracked_paths=untracked_paths,
                     provider=provider, terminal=terminal, wt_path=wt_path,
                 )
@@ -881,7 +888,7 @@ def _handle_dirty_substantive(
         dispatch_id=dispatch_id, branch=branch, wt_path=wt_path, receipts_file=receipts_file,
         tracked_paths=tracked_paths, untracked_paths=untracked_paths, evidence=evidence,
         pr_title=pr_title, pr_body=pr_body, skip_pr=skip_pr, pushed=pushed, reason=reason,
-        provider=provider, terminal=terminal,
+        provider=provider, terminal=terminal, landed=landed,
     )
 
 
@@ -898,6 +905,7 @@ def _handle_dirty_substantive_outcome(
     pr_body: str,
     skip_pr: bool,
     pushed: bool,
+    landed: "Optional[bool]",
     reason: str,
     provider: "Optional[str]",
     terminal: "Optional[str]",
@@ -950,7 +958,7 @@ def _handle_dirty_substantive_outcome(
         },
     )
     return PrEnforcementResult(
-        applicable=True, ok=False, pushed=pushed, pr_number=pr_number, reason=reason,
+        applicable=True, ok=False, pushed=pushed, pr_number=pr_number, reason=reason, landed=landed,
     )
 
 
@@ -1058,6 +1066,7 @@ def _delivered_despite_failed_salvage(
     receipts_file: "str | Path",
     salvage_reason: str,
     delivery: _Delivery,
+    landed: "Optional[bool]",
     tracked_paths: "tuple[str, ...]",
     untracked_paths: "tuple[str, ...]",
     provider: "Optional[str]" = None,
@@ -1094,7 +1103,7 @@ def _delivered_despite_failed_salvage(
         },
     )
     return PrEnforcementResult(
-        applicable=True, ok=True, pushed=True,
+        applicable=True, ok=True, pushed=True, landed=landed,
         pr_number=delivery.pr_number, created=delivery.created,
         reason="worker's work already on origin with a PR; salvage push failed (warning)",
         warning=warning,
@@ -1119,6 +1128,7 @@ def _worktree_kept_fields(wt_path: "Path | str", pushed: bool) -> dict:
 class _PushOutcome:
     ok: bool
     reason: "Optional[str]" = None
+    landed: "Optional[bool]" = None  # True landed, False proven that it did not, None unknown
 
 
 SALVAGE_PUSH_TIMEOUT_KEY = "VNX_SALVAGE_PUSH_TIMEOUT_S"
@@ -1231,16 +1241,20 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
                 f"git push origin {branch} timed out after {push_timeout}s "
                 f"({SALVAGE_PUSH_TIMEOUT_KEY}; a slow pre-push hook needs a higher value)"
             ),
+            landed=failed_push_state("", started=True),
         )
     except Exception as exc:  # noqa: BLE001 — a push error must never crash the lane
-        return _PushOutcome(ok=False, reason=f"git push raised: {exc}")
+        # Only an exec that was refused proves that git never ran; e.g. a decode error comes after the push.
+        started = not isinstance(exc, (FileNotFoundError, PermissionError))
+        return _PushOutcome(ok=False, reason=f"git push raised: {exc}", landed=failed_push_state("", started=started))
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         return _PushOutcome(
             ok=False,
             reason=f"git push origin {branch} failed (rc={proc.returncode}): {stderr}",
+            landed=failed_push_state(stderr, started=True),
         )
-    return _PushOutcome(ok=True)
+    return _PushOutcome(ok=True, landed=True)
 
 
 def _record_corrective_receipt(

@@ -27,6 +27,7 @@ import lane_publication  # noqa: E402
 import learning_loop  # noqa: E402
 import link_sessions_dispatches  # noqa: E402
 import permission_account_dirs  # noqa: E402
+import pr_enforcement  # noqa: E402
 import receipt_schema  # noqa: E402
 import report_lifecycle_mode  # noqa: E402
 import review_vendor  # noqa: E402
@@ -167,13 +168,13 @@ def test_the_model_the_harness_named_wins_over_the_planned_one(store, named, exp
     ("committed", {"ok": False, "reason": "lane_pr_failed", "pushed": True}, False, True),
     ("committed", {"ok": False, "reason": "lane_push_failed"}, False, False),
     ("committed", {"ok": False, "reason": "lane_git_timeout", "pushed": None}, False, "unknown"),
+    ("committed", {"ok": True, "pushed": True}, None, True),  # a later push that broke off takes nothing back
     ("clean", None, False, False),
-    ("dirty", None, "salvage stumbled", False),  # landed, but with a warning
-    ("dirty", None, True, True)])  # the salvage of enforce_pr_exists
+    ("dirty", None, None, "unknown"), ("dirty", None, True, True)])  # the salvage of enforce_pr_exists
 def test_pushed_is_the_publication_result_of_the_lane(store, state, outcome, later_push, expected):
     result = _AdapterResult(returncode=0, completion_text="", status="success", model_resolved="claude-opus-5-6")
-    enforced = SimpleNamespace(applicable=bool(later_push), ok=False, pushed=bool(later_push), reason="salvaged",
-                               warning=later_push if isinstance(later_push, str) else None)
+    enforced = pr_enforcement.PrEnforcementResult(
+        applicable=later_push is not False, ok=False, pushed=True, reason="salvaged", landed=later_push)
     with patch("dispatch_worktree_isolation.read_worktree_base_sha", return_value=("b1", None)), \
             patch("tmux_worktree.resolve_effective_branch", return_value="b"), \
             patch.object(dispatch_envelope, "_publication_state", return_value=state), \
@@ -186,12 +187,13 @@ def test_pushed_is_the_publication_result_of_the_lane(store, state, outcome, lat
     assert (line["pushed"], line["model_source"]) == (expected, "reported")
 
 
-@pytest.mark.parametrize("before", [None, False])
-@pytest.mark.parametrize("warning, landed", [(None, True), ("stumbled", False)])
-def test_a_later_push_that_landed_counts_also_after_an_unknown_one(before, warning, landed):
+@pytest.mark.parametrize("before, landed, after", [
+    (False, True, True), (None, True, True), (True, True, True), (False, None, None), (None, None, None),
+    (True, None, True), (False, False, False), (None, False, None), (True, False, True)])
+def test_a_later_push_changes_only_what_it_proves(before, landed, after):
     result = SimpleNamespace(pushed=before)
-    dispatch_envelope._note_later_push(result, SimpleNamespace(pushed=True, warning=warning))
-    assert result.pushed is (True if landed else before)
+    dispatch_envelope._note_later_push(result, SimpleNamespace(landed=landed))
+    assert result.pushed is after
 
 
 def _git_push(rc, stderr=""):
@@ -226,6 +228,54 @@ def test_the_publication_says_whether_the_push_landed(store, step, expected):
     if "push" in step or "remote_url" in step:
         assert out.reason == "lane_push_failed"
     assert end(store, begin(store), pushed=out.pushed)["pushed"] == ("unknown" if out.pushed is None else out.pushed)
+
+
+@pytest.mark.parametrize("road", ["committed", "salvage", "salvage after a delivery"])
+@pytest.mark.parametrize("push, landed", [
+    (None, True),  # the real push
+    (subprocess.TimeoutExpired(["git", "push"], 900), None),
+    (_git_push(128, "fatal: the remote end hung up unexpectedly"), None),
+    (UnicodeDecodeError("utf-8", b"x", 0, 1, "output of a push that ran"), None),
+    (_git_push(1, " ! [remote rejected] a -> b (pre-receive hook declined)"), False),
+    (FileNotFoundError("git"), False)])  # git never ran
+def test_every_push_of_enforce_pr_exists_says_what_it_did_to_the_remote(store, road, push, landed):
+    repo, real_run = store.parent / "repo", subprocess.run
+
+    def git(*args):
+        return real_run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def run(argv, **kwargs):
+        if push is None or "push" not in argv:
+            return real_run(argv, **kwargs)
+        if isinstance(push, Exception):
+            raise push
+        return push
+
+    real_run(["git", "init", "-q", "--bare", str(store.parent / "origin.git")], check=True)
+    real_run(["git", "init", "-q", "-b", "work", str(repo)], check=True)
+    git("config", "user.email", "t@example.com"), git("config", "user.name", "t")
+    git("remote", "add", "origin", str(store.parent / "origin.git"))
+    (repo / "a.py").write_text("base\n"), git("add", "a.py"), git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    if road != "salvage":
+        (repo / "a.py").write_text("worker\n"), git("commit", "-qam", "worker")
+    if road == "salvage after a delivery":
+        git("push", "-q", "origin", "work")
+    if road != "committed":
+        (repo / "a.py").write_text("left behind\n")
+    with patch.object(subprocess, "run", side_effect=run), \
+            patch.object(pr_enforcement, "_append_enforcement_receipt", return_value=None):
+        out = pr_enforcement.enforce_pr_exists(
+            dispatch_id=DISPATCH, branch="work", worktree_state="committed" if road == "committed" else "dirty",
+            repo_root=repo, wt_path=repo, receipts_file=store / "r", pr_title="t", pr_body="b", skip_pr=True, base_sha=base)
+    assert out.landed is landed
+    delivered = road == "salvage after a delivery"
+    assert out.pushed is (delivered or landed is True)  # the meaning it had
+    assert bool(out.warning) is (delivered and landed is not True)
+    assert (git("rev-parse", "HEAD") in git("ls-remote", "origin", "refs/heads/work")) is (landed is True)
+    result = SimpleNamespace(pushed=False)
+    dispatch_envelope._note_later_push(result, out)
+    assert end(store, begin(store), pushed=result.pushed)["pushed"] == ("unknown" if landed is None else landed)
 
 
 @pytest.mark.parametrize("session, folder, mapping, expected", [

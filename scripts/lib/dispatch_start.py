@@ -31,7 +31,7 @@ from append_receipt_internals.common import AppendReceiptError
 from append_receipt_internals.lifecycle import end_intent_path, lifecycle_enabled
 from atomic_io import atomic_write_json
 from coordination_db import STORE_ABSENT, STORE_UNREADABLE, db_path_from_state_dir, get_connection, store_state
-from identity_block import UNKNOWN, door_block, routing_fields
+from identity_block import UNKNOWN, current_account_slot, door_block, routing_fields
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 
@@ -384,13 +384,7 @@ def _requester() -> Dict[str, str]:
     session = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "").strip()
     if not _SESSION_ID_RE.fullmatch(session):
         return {"requested_by": UNKNOWN, "requested_by_account": UNKNOWN}
-    try:
-        from permission_account_dirs import current_account_slot  # noqa: PLC0415
-        slot = current_account_slot()
-    except Exception as exc:  # vnx-broad-except: the start line lands and says unknown
-        logger.warning("[dispatch_start] the account of the requester is unknown: %r", exc)
-        slot = UNKNOWN
-    return {"requested_by": session, "requested_by_account": slot}
+    return {"requested_by": session, "requested_by_account": current_account_slot()}
 
 
 def _start_identity(handover: Handover, identity: Optional[Mapping[str, Any]]) -> Dict[str, Any]:

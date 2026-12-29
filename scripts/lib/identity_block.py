@@ -1,7 +1,8 @@
 """identity_block.py: the identity fields of an audit line (ADR-119 decisions 1, 2, 3 and 7).
 
 Pure: no file access of its own, no environment, clock, log or database. The one outside
-thing it reads is the model registry, through ``providers.model_normalizer``. No function
+thing it reads is the model registry, through ``providers.model_normalizer``. The exception is
+``current_account_slot``, which reads the config folder of this process. No function
 raises on any input value, and none guesses: a value that is not known gets the one fixed
 spelling of its field.
 
@@ -9,10 +10,13 @@ spelling of its field.
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any, Dict, Mapping
 
 from dispatch_identity import normalize_role
 from dispatch_spec import _ID_RE  # the door's own id pattern; the module is stdlib-only at import
+from permission_account_dirs import account_dirs
 from providers import model_normalizer
 
 UNKNOWN = "unknown"
@@ -92,6 +96,15 @@ def model_fields(model: Any, model_raw: Any = None) -> Dict[str, Any]:
     if registry_name:
         return {"model": registry_name, "model_raw": raw}
     return {"model": resolved, "model_raw": raw, "model_unresolved": True}
+
+
+def current_account_slot():
+    """The slot of this process's config folder, ``unknown`` when the mapping has none or cannot be read. Never raises."""
+    try:
+        mine = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser().resolve()
+        return next((slot for slot, folder in account_dirs().items() if folder == mine), "unknown")
+    except Exception:  # vnx-silent-except: an unreadable mapping names no account, and the caller sees "unknown"
+        return "unknown"
 
 
 def routing_fields(source: Any) -> Dict[str, str]:

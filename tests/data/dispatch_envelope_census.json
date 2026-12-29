@@ -2480,21 +2480,28 @@
     },
     {
       "file": "tests/test_lifecycle_identity_block.py",
-      "line": 38,
+      "line": 39,
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_lifecycle_identity_block.py",
-      "line": 183,
+      "line": 184,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_enforce_push_pr"
     },
     {
       "file": "tests/test_lifecycle_identity_block.py",
-      "line": 193,
+      "line": 195,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_note_later_push"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 277,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_note_later_push"
