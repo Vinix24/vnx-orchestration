@@ -5,7 +5,7 @@ import json
 import multiprocessing
 import sys
 from argparse import Namespace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,7 +25,7 @@ def log(*failed, count=None, message="assert 1 == 0"):
     return "".join(f"2026-12-28T10:00:00.1234567Z {line}\n" for line in ["tests/test_a.py:7: Err", *body])
 
 
-def gh(logs, *, last="success", first="failure", fail=""):
+def gh(logs, *, last="success", first="failure", fail="", total=None):
     """``logs``: run id -> job log of its first attempt. The listing shows the LAST conclusion."""
     def runner(args, cwd):
         if args[1] == "repo":
@@ -44,7 +44,7 @@ def gh(logs, *, last="success", first="failure", fail=""):
             assert "event=push&branch=trunk" in url
             rows = [{"id": i, "run_attempt": 2, "conclusion": last, "head_sha": "abc123" * 3}
                     for i in logs] if f"created={TODAY}" in url else []
-            data = {"total_count": len(rows), "workflow_runs": rows}
+            data = {"total_count": total or len(rows), "workflow_runs": rows}
         return 0, json.dumps(data), ""
     return runner
 
@@ -54,6 +54,10 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
     state = tmp_path / "data" / "state"
+    # The import of open_items_manager writes these; set here, monkeypatch takes them back.
+    monkeypatch.setenv("VNX_HOME", str(red_main._SCRIPTS.parent))
+    for name in ("PROJECT_ROOT", "VNX_CANONICAL_ROOT", "VNX_INTELLIGENCE_DIR", "VNX_SKILLS_DIR"):
+        monkeypatch.setenv(name, str(tmp_path))
     if str(red_main._SCRIPTS) not in sys.path:
         sys.path.append(str(red_main._SCRIPTS))
     import open_items_manager
@@ -110,6 +114,11 @@ def test_the_nested_summary_gives_the_outer_test_only():
     assert list(names) == ["tests/test_env.py::test_x[set-at-the-start]"] and problem is None
 
 
+def test_of_two_summaries_at_the_first_column_only_the_last_counts():
+    names, problem = reader_mod.parse_log(log(NODE) + log("tests/test_c.py::test_d"))
+    assert list(names) == ["tests/test_c.py::test_d"] and problem is None
+
+
 @pytest.mark.parametrize("runner,word", [
     (gh({1: log(NODE, count=2)}), "unknown"),
     (gh({1: "Error: the runner lost its connection\n"}), "unknown"),
@@ -149,6 +158,26 @@ def test_death_between_item_and_brief_is_taken_up_again(state, monkeypatch):
     assert len(items(state)) == 1 and len(briefs(state)) == 1 and ledger(state) == ["claimed", "done"]
 
 
+def test_a_staged_brief_that_moved_on_is_not_staged_again(state, monkeypatch):
+    real = dispatch_bridge.stage_spec_bundle
+
+    def stage_then_die(**kwargs):
+        real(**kwargs)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dispatch_bridge, "stage_spec_bundle", stage_then_die)
+        with pytest.raises(KeyboardInterrupt):
+            call(state, gh({1: log(NODE)}))
+    bundle = briefs(state)[0].parent
+    completed = state.parent / "dispatches" / "completed"
+    completed.mkdir()
+    bundle.rename(completed / bundle.name)
+    assert ledger(state) == ["claimed"]
+    assert call(state, gh({})) == 0
+    assert not briefs(state) and ledger(state) == ["claimed", "done"]
+
+
 def test_two_processes_make_one_item_and_one_brief(state):
     fork = multiprocessing.get_context("fork")
     both = [fork.Process(target=lambda: call(state, gh({1: log(NODE)}))) for _ in range(2)]
@@ -168,6 +197,19 @@ def test_a_partial_read_is_incomplete_and_keeps_what_it_read(state, capsys, monk
     assert len(items(state)) == 1 and len(briefs(state)) == 1
 
 
+def test_a_day_above_the_search_cap_is_incomplete_and_keeps_its_rows(state, capsys):
+    assert call(state, gh({1: log(NODE)}, total=reader_mod.SEARCH_CAP + 1)) == 1
+    assert "more than 1000 runs" in json.loads(capsys.readouterr().out)["incomplete"][0]
+    assert len(items(state)) == 1 and len(briefs(state)) == 1
+
+
+def test_a_spent_budget_names_the_days_it_did_not_read(state, capsys, monkeypatch):
+    monkeypatch.setattr(reader_mod, "MAX_CALLS", 1)  # the repository call spends it
+    assert call(state, gh({}), since=str(TODAY - timedelta(days=2))) == 1
+    incomplete = json.loads(capsys.readouterr().out)["incomplete"]
+    assert incomplete[-1] == "the later days: call_budget_exhausted"
+
+
 def test_a_secret_in_the_message_reaches_neither_text(state):
     planted = "ghp_" + "a1B2" * 9
     assert call(state, gh({1: log(NODE, message=f"got {planted}")})) == 0
@@ -177,9 +219,14 @@ def test_a_secret_in_the_message_reaches_neither_text(state):
     assert planted not in (state / red_main.LEDGER_NAME).read_text()
 
 
-def test_a_damaged_ledger_stops_the_writing(state, capsys):
+CUT_OFF = json.dumps({"status": "done", "project_id": "vnx-test", "node_id": NODE,
+                      "item_id": "OI-1", "run_id": 9, "attempt": 1})  # valid, but no newline
+
+
+@pytest.mark.parametrize("content", ["{broken\n", CUT_OFF])
+def test_a_damaged_ledger_stops_the_writing(state, capsys, content):
     state.mkdir(parents=True)
-    (state / red_main.LEDGER_NAME).write_text("{broken\n")
+    (state / red_main.LEDGER_NAME).write_text(content)
     assert call(state, gh({1: log(NODE)})) == 1
     assert "cannot be used" in json.loads(capsys.readouterr().out)["refused"][0]
     assert not items(state) and not briefs(state)
