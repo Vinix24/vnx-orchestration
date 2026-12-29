@@ -242,6 +242,7 @@ class ExecutionDepth:
     describe the diff the gate was handed, on every mode (OI-1851, see
     :func:`with_diff_coverage`). ``diff_source`` names where that diff came
     from; with ``local_irreversible_delete`` deleted files are header only.
+    ``diff_measured`` separates a measured ``diff_chars`` of 0 from the default.
 
     ``cache_read_tokens`` is the cached part of ``input_tokens`` when the
     stream reported it (codex's ``turn.completed`` ``cached_input_tokens``,
@@ -271,12 +272,14 @@ class ExecutionDepth:
     test_runs: Optional[tuple] = None
     test_runs_omitted: int = 0
     test_runs_omitted_red: int = 0
+    diff_measured: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """JSON-shaped dict: ``unrecognised_item_types`` normalizes to a list.
 
         ``diff_source`` is left out when it is ``gh_pr_diff``, the reading of
         an absent field. Any other value, ``unknown`` included, is kept.
+        ``diff_measured`` is left out when it is not set.
 
         ``asdict()`` alone preserves the field's tuple type. JSON has no tuple
         type, so a round trip through disk (write, then ``json.loads`` it back)
@@ -288,6 +291,8 @@ class ExecutionDepth:
         data = asdict(self)
         if data["diff_source"] == DIFF_SOURCE_GH:
             del data["diff_source"]
+        if not data["diff_measured"]:
+            del data["diff_measured"]
         if data["test_runs"] is None:
             del data["test_runs"], data["test_runs_omitted"], data["test_runs_omitted_red"]
         else:
@@ -464,6 +469,7 @@ def with_diff_coverage(depth: ExecutionDepth, coverage: Any) -> ExecutionDepth:
         diff_limit=int(coverage.get("diff_limit") or 0),
         truncated_files=tuple(coverage.get("truncated_files") or ()),
         diff_source=_diff_source(coverage),
+        diff_measured=coverage.get("diff_chars") is not None,
     )
 
 
@@ -565,9 +571,10 @@ def from_dict(data: Any) -> ExecutionDepth:
 
 
 def is_degenerate(depth: ExecutionDepth) -> bool:
-    """True when the run reached a verdict without taking a single action.
+    """True when the run had nothing to review, or took no single action.
 
-    False whenever the depth was not measured. A gate whose lane emits no
+    A diff that was measured and is empty is degenerate in every mode (OI-3801).
+    Otherwise False whenever the depth was not measured. A gate whose lane emits no
     event stream must keep working exactly as before: this check exists to
     stop a measured emptiness from being accepted, not to demand that every
     lane become measurable first.
@@ -578,6 +585,8 @@ def is_degenerate(depth: ExecutionDepth) -> bool:
     about content, and is never degenerate on its own — a diff capped at the
     gate's own configured limit still handed the model real material to review.
     """
+    if depth.diff_measured and depth.diff_chars == 0:
+        return True
     if not depth.parsed:
         return False
     if depth.mode == "single_shot":
@@ -593,6 +602,8 @@ def is_degenerate(depth: ExecutionDepth) -> bool:
 
 def degenerate_detail(depth: ExecutionDepth) -> str:
     """The human-readable why, carried into the result record's reason_detail."""
+    if depth.mode != "single_shot" and depth.diff_measured and depth.diff_chars == 0:
+        return "the diff was empty (0 characters after strip); a verdict on it is not gate evidence"
     if depth.mode == "single_shot":
         return (
             f"single-shot gate reviewed a diff of {depth.diff_chars} character(s) "
