@@ -446,6 +446,8 @@ _NEVER_STARTED_REASONS = frozenset({
     "harness_lane_no_model_response",
     # GitHub's rate limit refused the diff: no reviewer was started
     gate_recorder.GITHUB_RATE_LIMITED_REASON,
+    # the codex model was full; the run's own cost line (K2b) is booked where it ended
+    gate_recorder.MODEL_AT_CAPACITY_REASON,
     # not a run at all: ``cleanup_orphan_gates`` ends a stale request it found
     # in a scan (GE-8), so nothing was spawned and nothing was spent
     "abandoned_orphan_request",
