@@ -516,3 +516,93 @@ def test_a_base_schema_is_schema():
 ])
 def test_the_measured_modules_left_out_stay_outside_the_table(path):
     assert smart_router.plan_scope_path_category(path) is None
+
+
+# ---------------------------------------------------------------------------
+# VNX_REVIEW_HIGH_RISK_PATHS: a project adds its own high-risk paths
+# ---------------------------------------------------------------------------
+
+LIST_SETTING = "VNX_REVIEW_HIGH_RISK_PATHS"
+
+
+@pytest.fixture
+def listed(tmp_path, monkeypatch):
+    """A clean registry on an empty state dir; the returned setter names the list."""
+    cleanup = isolate_config_registry(monkeypatch)
+    next(cleanup)
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj-a")
+    yield lambda value: monkeypatch.setenv(LIST_SETTING, value)
+    next(cleanup, None)
+
+
+@pytest.mark.parametrize("path", [
+    "src/billing/charge.py", "src/billing/deep/er.py", "migrations/0001_init.sql",
+    "app/settings/money.py", "lib/views/Customer_INVOICE.py",
+])
+def test_a_listed_path_is_high_and_named(listed, path):
+    listed(" SRC/Billing/ , migrations ,app/settings/money.py,  *invoice* ")
+    risk = rrc.derive_risk_class(_reading("docs/x.md", path))
+    assert (risk.risk_class, risk.deciding) == ("high", ((path, "project-high-risk"),))
+    assert path in risk.reason
+
+
+@pytest.mark.parametrize("path", ["src/billing_report.py", "old/migrations/1.sql", "app/settings/money.pyi"])
+def test_a_path_beside_the_list_stays_medium(listed, path):
+    listed("src/billing/,migrations,app/settings/money.py,*invoice*")
+    assert rrc.derive_risk_class(_reading(path)).risk_class == "medium"
+
+
+@pytest.mark.parametrize("path, category", [
+    ("schemas/migrations/0042_x.sql", "schema"), ("scripts/pr_merge.py", "security"),
+])
+def test_the_table_goes_first(listed, path, category):
+    listed("*.sql,*.py")
+    assert rrc.derive_risk_class(_reading(path)).deciding == ((path, category),)
+
+
+@pytest.mark.parametrize("entry", ["/etc/billing", "C:\\billing", "src/../billing", "*", "**/*", "/", "."])
+def test_an_entry_that_can_never_be_right_is_high_and_named(listed, entry):
+    listed(f"src/billing/,{entry}")
+    risk = rrc.derive_risk_class(_reading("docs/x.md"))
+    assert (risk.risk_class, risk.deciding) == ("high", ())
+    assert repr(entry) in risk.reason
+
+
+def test_a_list_that_cannot_be_read_is_high(listed, tmp_path):
+    (tmp_path / "runtime_coordination.db").write_text("not a database " * 100, encoding="utf-8")
+    risk = rrc.derive_risk_class(_reading("docs/x.md"))
+    assert risk.risk_class == "high"
+    assert f"{LIST_SETTING} cannot be read" in risk.reason
+
+
+def test_the_rule_version_covers_the_list(listed):
+    old = smart_router.plan_scope_rule_version()
+    listed("")
+    assert rrc.rule_version() == old
+    listed("src/billing/")
+    first = rrc.rule_version()
+    assert first != old and rrc.rule_version() == first
+    listed("migrations/")
+    assert rrc.rule_version() not in (old, first)
+
+
+def test_a_class_recorded_under_another_list_is_computed_again(listed, tmp_path):
+    reading = rrc.DiffReading(("src/billing/charge.py",), merge_base="a" * 40, base_ref=MAIN)
+    head = "b" * 40
+    _record(tmp_path, "codex_gate", rrc.derive_risk_class(reading, head_sha=head), head=head)
+    listed("src/billing/")
+    risk = rrc.head_risk_class(tmp_path, str(PR), head, reading)
+    assert (risk.risk_class, risk.source) == ("high", "recomputed")
+
+
+def test_the_size_limit_and_plan_gate_tables_ignore_the_list(listed):
+    import pr_size_policy
+
+    def answers():
+        return [(pr_size_policy.is_security_path(p), smart_router.plan_scope_path_category(p))
+                for p in ("src/billing/charge.py", "scripts/pr_merge.py", "migrations/1.sql")]
+
+    before = answers()
+    listed("src/billing/,migrations/,*.py")
+    assert answers() == before

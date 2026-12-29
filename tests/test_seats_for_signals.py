@@ -536,3 +536,18 @@ def test_the_pr_merged_receipt_carries_the_shadow_record(store, monkeypatch):
     # The merge record still owns the decision, unchanged.
     assert receipt["review_seats"]["rule"] == "first_seat_or_every_seat_by_risk"
     assert receipt["review_seats"]["seats"] == ["codex_gate"]
+
+
+@pytest.mark.parametrize("off", [(), ("sample", "real_warning")])
+def test_a_path_the_project_lists_asks_the_second_seat(tmp_path, monkeypatch, off):
+    import review_risk_class as rrc
+
+    monkeypatch.setenv("VNX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("VNX_PROJECT_ID", "proj-a")
+    monkeypatch.setenv("VNX_REVIEW_HIGH_RISK_PATHS", "src/billing/")
+    risk = rrc.derive_risk_class(rrc.DiffReading(("src/billing/charge.py",), merge_base="a" * 40))
+    decision = rse.seats_for_signals(
+        _input(risk_class=risk.risk_class, risk_paths=risk.deciding, head_sha=SAMPLE_HEAD), off,
+    )
+    assert "security_path" in decision.signals
+    assert decision.seats == STACK
