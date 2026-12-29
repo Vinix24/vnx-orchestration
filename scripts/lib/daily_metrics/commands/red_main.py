@@ -69,9 +69,9 @@ def _ledger(fd: int) -> list[dict[str, Any]]:
         raise ValueError("partial last line")
     records = [json.loads(line) for line in text.splitlines()]
     for record in records:
-        if not isinstance(record, dict) or record.get("status") not in ("claimed", "done", "rerun"):
+        if not isinstance(record, dict) or record.get("status") not in ("claimed", "done", "rerun_claimed", "rerun"):
             raise ValueError("a line without a known status")
-        if record["status"] == "rerun":
+        if record["status"] in ("rerun_claimed", "rerun"):
             if (not all(isinstance(record.get(n), str) for n in ("project_id", "sha", "url", "ts"))
                     or type(record.get("run_id")) is not int):
                 raise ValueError("a line with a missing or wrong field")
@@ -201,7 +201,37 @@ def _refusal(exc: RunReadFailure) -> str:
     return red_main.WITHHELD if secret_patterns.find(text) else red_main.one_line(text)
 
 
-def _rerun(state: Path, project: str, reader: RunReader, runs: list[dict[str, Any]],
+def _start(fd: int, project: str, reader: RunReader, repo: str, run_: dict[str, Any],
+           claimed: bool) -> tuple[bool, str | None, bool]:
+    """``(started now, refusal, start no more)``; a claim stands before GitHub is asked."""
+    def record(status: str) -> None:
+        _append(fd, {"status": status, "project_id": project, **run_,
+                     "ts": datetime.now(timezone.utc).isoformat()})
+
+    what, accepted = f"run {run_['run_id']}", False
+    try:
+        if not claimed:
+            record("rerun_claimed")
+        else:  # the outcome of an earlier call is not known: the run itself tells
+            attempt = reader.read(["api", f"repos/{repo}/actions/runs/{run_['run_id']}"]).get(
+                "run_attempt")
+            if type(attempt) is not int or attempt < 1:
+                return False, f"{what}: its attempt cannot be read, not started", False
+            if attempt > 1:
+                record("rerun")
+                return False, None, False
+        reader.rerun(run_["run_id"])
+        accepted = True
+        record("rerun")
+    except RunReadFailure as exc:  # the claim stays open: GitHub may have accepted it
+        return False, f"{what}: {_refusal(exc)}", False
+    except OSError as exc:  # start no more runs that cannot be recorded
+        word = "started but not recorded" if accepted else "not recorded, nothing started"
+        return accepted, f"{what}: {word}: {exc}", True
+    return True, None, False
+
+
+def _rerun(state: Path, project: str, reader: RunReader, repo: str, runs: list[dict[str, Any]],
            dry_run: bool) -> tuple[list, list, list[str]]:
     """``(started, left over, refused)``; one lock from the ledger read to the last line."""
     started: list[dict[str, Any]] = []
@@ -209,28 +239,24 @@ def _rerun(state: Path, project: str, reader: RunReader, runs: list[dict[str, An
     refused: list[str] = []
     with _locked_ledger(state, write=not dry_run) as fd:
         records = [] if fd is None else _ledger(fd)
-        seen = {r["run_id"] for r in records
-                if r["status"] == "rerun" and r["project_id"] == project}
-        unrecorded = False
-        for run_ in (r for r in runs if r["run_id"] not in seen):
+        done, claimed = ({r["run_id"] for r in records
+                          if r["status"] == status and r["project_id"] == project}
+                         for status in ("rerun", "rerun_claimed"))
+        halted = False
+        for run_ in (r for r in runs if r["run_id"] not in done):
             planned = len(started) if dry_run else 0  # a dry run spends no calls
-            if (unrecorded or len(started) >= MAX_RERUNS or reader.stopped
+            if (halted or len(started) >= MAX_RERUNS or reader.stopped
                     or reader.calls + planned >= reader.maximum):
                 left.append(run_)
                 continue
+            now, refusal = True, None
             if not dry_run:
-                try:
-                    reader.rerun(run_["run_id"])
-                except RunReadFailure as exc:
-                    refused.append(f"run {run_['run_id']}: {_refusal(exc)}")
-                    continue
-                try:
-                    _append(fd, {"status": "rerun", "project_id": project, **run_,
-                                 "ts": datetime.now(timezone.utc).isoformat()})
-                except OSError as exc:  # start no more runs that cannot be recorded
-                    unrecorded = True
-                    refused.append(f"run {run_['run_id']}: started but not recorded: {exc}")
-            started.append(run_)
+                now, refusal, halted = _start(fd, project, reader, repo, run_,
+                                              run_["run_id"] in claimed)
+            if refusal:
+                refused.append(refusal)
+            if now:
+                started.append(run_)
     return started, left, refused
 
 
@@ -289,7 +315,8 @@ def _report(args: Any, project: str, state: Path) -> dict[str, Any]:
         if oim is not None:
             refused = _follow(state, project, findings, oim)
         if args.rerun:
-            started, left, more = _rerun(state, project, reader, runs, args.dry_run)
+            started, left, more = _rerun(state, project, reader, reading.repo, runs,
+                                          args.dry_run)
             refused += more
     except (OSError, ValueError) as exc:
         refused.append(f"the ledger {LEDGER_NAME} cannot be used: {exc}")

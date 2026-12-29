@@ -285,20 +285,34 @@ def listed(run_id, conclusion="failure", *, day=None, workflow=7, attempt=1):
             "head_sha": "abc123" * 3, "created_at": f"2026-12-28T{day or run_id:02d}:00:00Z"}
 
 
+class Died(BaseException):
+    """The process ends here; no handler of the command catches it."""
+
+
 class Listing:
     """``gh`` over a fixed listing; ``started`` holds every accepted rerun."""
 
-    def __init__(self, *rows, refuse=None, logs=None):
+    def __init__(self, *rows, refuse=None, logs=None, now=None, die=False):
         self.rows, self.refuse, self.started = rows, dict(refuse or {}), []
+        self.now, self.asked, self.die = dict(now or {}), [], die  # now: run id -> attempt
         self.reads = gh(logs or {})
 
     def __call__(self, args, cwd):
         if args[1:3] == ["run", "rerun"]:
+            if self.die:
+                raise Died
             run_id = int(args[3])
             if run_id in self.refuse:
                 return 1, "", self.refuse[run_id]
             self.started.append(run_id)
             return 0, "", ""
+        tail = args[-1].partition("/actions/runs/")[2]
+        if tail.isdigit():
+            self.asked.append(int(tail))
+            answer = self.now.get(int(tail), 1)
+            if answer == "boom":
+                return 1, "", "boom"
+            return 0, json.dumps({} if answer == "absent" else {"run_attempt": answer}), ""
         if "event=push" in " ".join(args):
             rows = list(self.rows) if f"created={TODAY}" in args[2] else []
             return 0, json.dumps({"total_count": len(rows), "workflow_runs": rows}), ""
@@ -324,7 +338,7 @@ def test_an_old_red_run_is_started_once_and_then_read(state, capsys):
     later = Listing(listed(1, "success", attempt=2), listed(2, "success"), logs={1: log(NODE)})
     assert rerun(state, capsys, later)[0] == 0 and later.started == []
     assert len(items(state)) == 1 and len(briefs(state)) == 1
-    assert ledger(state) == ["rerun", "claimed", "done"]
+    assert ledger(state) == ["rerun_claimed", "rerun", "claimed", "done"]
 
 
 @pytest.mark.parametrize("rows", [
@@ -365,15 +379,15 @@ def test_a_spent_budget_leaves_the_runs_over(state, capsys, monkeypatch):
         assert (ids(report["reruns"]), ids(report["reruns_left"])) == ([1], [2])
 
 
-def test_a_refusal_writes_no_line_and_stops_nothing(state, capsys):
+def test_a_refusal_leaves_an_open_claim_that_is_tried_again(state, capsys):
     rows = [listed(1), listed(2), listed(3), listed(4, "success")]
     runner = Listing(*rows, refuse={2: "run 2 is too old to be rerun"})
     code, report = rerun(state, capsys, runner)
     assert (code, runner.started, ids(report["reruns"])) == (1, [1, 3], [1, 3])
     assert report["refused"] == ["run 2: run 2 is too old to be rerun"]
-    assert ledger(state) == ["rerun", "rerun"]
+    assert ledger(state) == ["rerun_claimed", "rerun", "rerun_claimed", "rerun_claimed", "rerun"]
     again = Listing(*rows)
-    assert rerun(state, capsys, again)[0] == 0 and again.started == [2]
+    assert rerun(state, capsys, again)[0] == 0 and (again.asked, again.started) == ([2], [2])
 
 
 @pytest.mark.parametrize("before", ["got ", "x " * 142], ids=["at-the-start", "across-the-cut"])
@@ -399,9 +413,10 @@ def test_without_the_option_nothing_is_started_or_added(state, capsys):
     assert not {"reruns", "reruns_left"} & set(json.loads(capsys.readouterr().out))
 
 
-def test_a_rerun_line_without_a_run_id_stops_the_writing(state, capsys):
+@pytest.mark.parametrize("status", ["rerun", "rerun_claimed"])
+def test_a_rerun_line_without_a_run_id_stops_the_writing(state, capsys, status):
     state.mkdir(parents=True)
-    line = json.dumps({"status": "rerun", "project_id": "vnx-test", "sha": "a", "url": "u",
+    line = json.dumps({"status": status, "project_id": "vnx-test", "sha": "a", "url": "u",
                        "ts": "t"}) + "\n"
     (state / red_main.LEDGER_NAME).write_text(line)
     runner = Listing(listed(1), listed(2, "success"))
@@ -430,4 +445,77 @@ def test_two_processes_start_each_run_once(state, tmp_path):
     for process in both:
         process.join(60)
     assert [p.exitcode for p in both] == [0, 0]
-    assert sorted(marks.read_text().split()) == ["1", "2"] and ledger(state) == ["rerun", "rerun"]
+    assert sorted(marks.read_text().split()) == ["1", "2"] and ledger(state) == ["rerun_claimed", "rerun"] * 2
+
+
+def unwritable(monkeypatch, status):
+    """Writing a ledger line of ``status`` fails, as on a full disk."""
+    real = red_main._append
+
+    def append(fd, record):
+        if record["status"] == status:
+            raise OSError("disk full")
+        real(fd, record)
+    monkeypatch.setattr(red_main, "_append", append)
+
+
+THREE = (listed(1), listed(2), listed(3), listed(4, "success"))
+
+
+def test_an_accepted_rerun_that_was_not_recorded_is_not_started_again(state, capsys, monkeypatch):
+    first = Listing(*THREE)
+    with monkeypatch.context() as patch:
+        unwritable(patch, "rerun")
+        code, report = rerun(state, capsys, first)
+    assert (code, first.started, ids(report["reruns_left"])) == (1, [1], [2, 3])
+    assert "started but not recorded" in report["refused"][0]
+    assert ledger(state) == ["rerun_claimed"]
+    again = Listing(*THREE, now={1: 2})  # the old list; the run itself shows attempt 2
+    code, report = rerun(state, capsys, again)
+    assert (code, again.asked, again.started, ids(report["reruns"])) == (0, [1], [2, 3], [2, 3])
+    assert ledger(state)[:2] == ["rerun_claimed", "rerun"]
+
+
+def test_a_process_that_died_before_the_call_is_started_once(state, capsys):
+    rows = (listed(1), listed(2, "success"))
+    with pytest.raises(Died):
+        call(state, Listing(*rows, die=True), rerun=True)
+    assert ledger(state) == ["rerun_claimed"]
+    again = Listing(*rows)
+    assert rerun(state, capsys, again)[0] == 0 and (again.asked, again.started) == ([1], [1])
+    assert rerun(state, capsys, again)[0] == 0 and again.started == [1]
+    assert ledger(state) == ["rerun_claimed", "rerun"]
+
+
+def test_a_claim_that_cannot_be_written_starts_nothing(state, capsys, monkeypatch):
+    unwritable(monkeypatch, "rerun_claimed")
+    runner = Listing(*THREE)
+    code, report = rerun(state, capsys, runner)
+    assert (code, runner.started, report["reruns"], ids(report["reruns_left"])) == (1, [], [], [2, 3])
+    assert "nothing started" in report["refused"][0]
+
+
+@pytest.mark.parametrize("answer", ["boom", "absent", None, "2", 0, True])
+def test_an_unreadable_attempt_of_a_claimed_run_starts_nothing(state, capsys, answer):
+    rows = (listed(1), listed(2, "success"))
+    with pytest.raises(Died):
+        call(state, Listing(*rows, die=True), rerun=True)
+    runner = Listing(*rows, now={1: answer})
+    code, report = rerun(state, capsys, runner)
+    assert (code, runner.asked, runner.started, report["reruns"]) == (1, [1], [], [])
+    assert report["refused"][0].startswith("run 1: ") and ledger(state) == ["rerun_claimed"]
+
+
+def test_a_rate_limit_during_a_rerun_leaves_the_others_over(state, capsys):
+    runner = Listing(*THREE, refuse={1: "HTTP 429: rate limit"})
+    report = rerun(state, capsys, runner)[1]
+    assert (runner.started, ids(report["reruns_left"]), len(report["refused"])) == ([], [2, 3], 1)
+
+
+def test_a_rerun_line_of_another_project_does_not_count(state, capsys):
+    state.mkdir(parents=True)
+    (state / red_main.LEDGER_NAME).write_text(json.dumps(
+        {"status": "rerun", "project_id": "vnx-test-2", "run_id": 1, "sha": "a", "url": "u",
+         "ts": "t"}) + "\n")
+    runner = Listing(listed(1), listed(2, "success"))
+    assert rerun(state, capsys, runner)[0] == 0 and runner.started == [1]
