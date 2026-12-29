@@ -1,4 +1,5 @@
 """V-10: a merge line names the track, the parent and the role of its dispatch (ADR-119 decision 2)."""
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -6,12 +7,16 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-sys.path[:0] = [str(SCRIPTS), str(SCRIPTS / "lib")]
+sys.path[:0] = [str(SCRIPTS / "lib"), str(SCRIPTS)]
 
 import gate_identity
-import intelligence_backfill
 import pr_merge
 from append_receipt_internals import payload as append_payload
+
+# scripts/ has a module of the same name, so this one is loaded by its file under a name of its own.
+_SPEC = importlib.util.spec_from_file_location("v10_lib_intelligence_backfill", SCRIPTS / "lib" / "intelligence_backfill.py")
+lib_backfill = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(lib_backfill)
 
 DID = "dlv-merged"
 MERGED = {"track_id": "track-x", "parent_dispatch": "dlv-parent", "role": "backend-developer"}
@@ -113,4 +118,4 @@ def test_an_unknown_role_on_a_merge_line_does_not_replace_the_real_one(tmp_path)
     ledger = tmp_path / "t0_receipts.ndjson"
     lines = [START, {"event_type": "pr_merged", "dispatch_id": DID, "role": "unknown"}]
     ledger.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    assert intelligence_backfill._load_receipt_roles(ledger) == {DID: "backend-developer"}
+    assert lib_backfill._load_receipt_roles(ledger) == {DID: "backend-developer"}
