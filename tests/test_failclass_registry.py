@@ -1237,7 +1237,7 @@ class TestLiteLLMStatusPropagation:
         )
 
         proc = mock.MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 1
         proc.wait = mock.MagicMock(return_value=1)
         proc.poll = mock.MagicMock(return_value=1)

@@ -78,12 +78,12 @@ class TestOI1120ReturncodeCaching:
         """After stop(), _returncode_cache contains the process exit code."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 11111
+        proc.pid = 4211111
         proc.poll.side_effect = [None, 1]  # first: running; second: after kill
         adapter._processes["T1"] = proc
 
         with patch("subprocess_adapter.os.killpg"), \
-             patch("subprocess_adapter.os.getpgid", return_value=11111):
+             patch("subprocess_adapter.os.getpgid", return_value=4211111):
             adapter.stop("T1")
 
         assert adapter._returncode_cache.get("T1") == 1
@@ -92,12 +92,12 @@ class TestOI1120ReturncodeCaching:
         """stop() caches returncode 0 (clean exit killed by stop)."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 22222
+        proc.pid = 4222222
         proc.poll.side_effect = [None, 0]
         adapter._processes["T1"] = proc
 
         with patch("subprocess_adapter.os.killpg"), \
-             patch("subprocess_adapter.os.getpgid", return_value=22222):
+             patch("subprocess_adapter.os.getpgid", return_value=4222222):
             adapter.stop("T1")
 
         assert adapter._returncode_cache.get("T1") == 0
@@ -106,7 +106,7 @@ class TestOI1120ReturncodeCaching:
         """If process already exited, stop() still caches returncode."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 33333
+        proc.pid = 4233333
         proc.poll.return_value = 2  # already dead
         adapter._processes["T1"] = proc
 
@@ -152,7 +152,7 @@ class TestOI1122SIGKILLFallback:
         """stop() escalates to SIGKILL after SIGTERM + 10s wait times out."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 44444
+        proc.pid = 4244444
         proc.poll.side_effect = [None, None]  # alive on first poll, then after kill
 
         # SIGTERM wait times out; SIGKILL wait succeeds
@@ -161,18 +161,18 @@ class TestOI1122SIGKILLFallback:
         adapter._processes["T1"] = proc  # register process
 
         with patch("subprocess_adapter.os.killpg") as mock_killpg, \
-             patch("subprocess_adapter.os.getpgid", return_value=44444):
+             patch("subprocess_adapter.os.getpgid", return_value=4244444):
             result = adapter.stop("T1")
 
         assert result.success is True
-        mock_killpg.assert_any_call(44444, signal.SIGTERM)
-        mock_killpg.assert_any_call(44444, signal.SIGKILL)
+        mock_killpg.assert_any_call(4244444, signal.SIGTERM)
+        mock_killpg.assert_any_call(4244444, signal.SIGKILL)
 
     def test_stop_does_not_raise_when_sigkill_wait_also_times_out(self):
         """OI-1122: stop() must not raise even when SIGKILL wait also times out."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 55555
+        proc.pid = 4255555
         proc.poll.side_effect = [None, None]  # alive
 
         # Both wait() calls time out — process in D-state
@@ -184,7 +184,7 @@ class TestOI1122SIGKILLFallback:
         adapter._processes["T1"] = proc  # register process
 
         with patch("subprocess_adapter.os.killpg"), \
-             patch("subprocess_adapter.os.getpgid", return_value=55555):
+             patch("subprocess_adapter.os.getpgid", return_value=4255555):
             result = adapter.stop("T1")  # must not raise
 
         assert result.success is True
@@ -193,13 +193,13 @@ class TestOI1122SIGKILLFallback:
         """stop() on an already-dead process skips signal sending."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 66666
+        proc.pid = 4266666
         proc.poll.return_value = 0  # already dead
 
         adapter._processes["T1"] = proc  # register process
 
         with patch("subprocess_adapter.os.killpg") as mock_killpg, \
-             patch("subprocess_adapter.os.getpgid", return_value=66666):
+             patch("subprocess_adapter.os.getpgid", return_value=4266666):
             result = adapter.stop("T1")
 
         assert result.success is True
@@ -210,13 +210,13 @@ class TestOI1122SIGKILLFallback:
         """stop() handles OSError (process vanished between poll and killpg)."""
         adapter = SubprocessAdapter()
         proc = MagicMock()
-        proc.pid = 77777
+        proc.pid = 4277777
         proc.poll.return_value = None  # alive at poll time
 
         adapter._processes["T1"] = proc  # register process
 
         with patch("subprocess_adapter.os.killpg", side_effect=ProcessLookupError), \
-             patch("subprocess_adapter.os.getpgid", return_value=77777):
+             patch("subprocess_adapter.os.getpgid", return_value=4277777):
             result = adapter.stop("T1")  # must not raise
 
         assert result.success is True
@@ -239,7 +239,7 @@ class TestOI1123NonBlockingRead:
         r_fd, w_fd = os.pipe()
 
         proc = MagicMock()
-        proc.pid = 88888
+        proc.pid = 4288888
         proc.poll.return_value = None
         proc.returncode = None
         proc.stdout = os.fdopen(r_fd, "rb")
@@ -268,7 +268,7 @@ class TestOI1123NonBlockingRead:
         r_fd, w_fd = os.pipe()
 
         proc = MagicMock()
-        proc.pid = 99990
+        proc.pid = 4299990
         proc.poll.return_value = None
         proc.returncode = None
         proc.stdout = os.fdopen(r_fd, "rb")
@@ -330,7 +330,7 @@ class TestOI1123NonBlockingRead:
         os.close(w_fd)
 
         proc = MagicMock()
-        proc.pid = 11110
+        proc.pid = 4211110
         proc.poll.return_value = 0
         proc.returncode = 0
         proc.stdout = os.fdopen(r_fd, "rb")
@@ -354,7 +354,7 @@ class TestOI1123NonBlockingRead:
         os.close(w_fd)
 
         proc = MagicMock()
-        proc.pid = 11120
+        proc.pid = 4211120
         proc.poll.return_value = 0
         proc.returncode = 0
         proc.stdout = os.fdopen(r_fd, "rb")
@@ -375,7 +375,7 @@ class TestOI1123NonBlockingRead:
         r_fd, w_fd = os.pipe()
 
         proc = MagicMock()
-        proc.pid = 11130
+        proc.pid = 4211130
         proc.poll.return_value = None
         proc.returncode = None
         proc.stdout = os.fdopen(r_fd, "rb")

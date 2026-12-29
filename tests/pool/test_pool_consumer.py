@@ -68,7 +68,7 @@ class TestConsumerFlagOnSpawn:
         """The door default → cmd invokes pool_worker_runner, not subprocess_dispatch."""
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 11111
+        mock_proc.pid = 4211111
         mock_popen.return_value = mock_proc
 
         result = _spawn_via_provider_dispatch(
@@ -76,7 +76,7 @@ class TestConsumerFlagOnSpawn:
         )
 
         assert result.success is True
-        assert result.pid == 11111
+        assert result.pid == 4211111
         cmd = mock_popen.call_args[0][0]
         cmd_str = " ".join(cmd)
         assert "pool_worker_runner" in cmd_str
@@ -95,7 +95,7 @@ class TestConsumerFlagOnSpawn:
         """pool_id forwarded to pool_worker_runner via --pool-id."""
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 22222
+        mock_proc.pid = 4222222
         mock_popen.return_value = mock_proc
 
         result = _spawn_via_provider_dispatch(
@@ -115,7 +115,7 @@ class TestConsumerFlagOnSpawn:
         """Door default → the door route (pool_worker_runner), not the legacy worker (T-D0)."""
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 33333
+        mock_proc.pid = 4233333
         mock_popen.return_value = mock_proc
 
         env = {k: v for k, v in os.environ.items()
@@ -155,7 +155,7 @@ class TestConsumerFlagOnSpawn:
         """Consumer mode still spawns detached (start_new_session=True)."""
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 55555
+        mock_proc.pid = 4255555
         mock_popen.return_value = mock_proc
 
         _spawn_via_provider_dispatch("vnx-dev", "default", "T5", "claude", "backend-developer")
@@ -172,7 +172,7 @@ class TestConsumerFlagOnSpawn:
         wt.mkdir(parents=True)
         mock_wt.return_value = wt
         mock_proc = MagicMock()
-        mock_proc.pid = 66666
+        mock_proc.pid = 4266666
         mock_popen.return_value = mock_proc
 
         result = _spawn_via_provider_dispatch(
@@ -208,7 +208,7 @@ class TestConsumerFlagNegativePaths:
         """Immediate exit in consumer mode surfaces as SpawnResult(success=False)."""
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 77777
+        mock_proc.pid = 4277777
         mock_popen.return_value = mock_proc
         mock_kill.side_effect = ProcessLookupError("No such process")
 
@@ -239,7 +239,7 @@ class TestPoolManagerConsumerIntegration:
         wt.mkdir(parents=True)
         mock_wt.return_value = wt
         mock_proc = MagicMock()
-        mock_proc.pid = 88888
+        mock_proc.pid = 4288888
         mock_popen.return_value = mock_proc
 
         db_path = _setup_db(tmp_path, min_workers=0, max_workers=6)
@@ -293,7 +293,7 @@ class TestPoolManagerConsumerIntegration:
         wt = tmp_path / "worktrees" / "worker"
         wt.mkdir(parents=True)
         mock_wt.return_value = wt
-        pids = iter(range(10000, 10010))
+        pids = iter(range(4210000, 4210010))
         def make_proc(*a, **kw):
             proc = MagicMock()
             proc.pid = next(pids)

@@ -117,7 +117,7 @@ class TestCodexSpawnBrokenPipe:
     def test_broken_pipe_returns_failed_result(self):
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -164,7 +164,7 @@ class TestCodexSpawnTimeout:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = -15
             proc.wait = MagicMock(return_value=-15)
             proc.poll = MagicMock(return_value=-15)
@@ -221,7 +221,7 @@ class TestCodexSpawnQuotaExhaustion:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -304,7 +304,7 @@ class TestCodexSpawnErrorRanking:
     def _run_with_events(self, dispatch_id: str, events: List[CanonicalEvent]):
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 1
             proc.wait = MagicMock(return_value=1)
             proc.poll = MagicMock(return_value=1)
@@ -407,7 +407,7 @@ class TestCodexSpawnOnEventStop:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -432,7 +432,7 @@ class TestCodexSpawnOnEventStop:
         assert call_count == 1
         assert result.events_written == 1
         getpgid, killpg = fake_group
-        getpgid.assert_called_with(99)
+        getpgid.assert_called_with(4200099)
         killpg.assert_any_call(424242, signal.SIGTERM)
 
 
@@ -473,7 +473,7 @@ class TestCodexSpawnNormalCompletion:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -511,7 +511,7 @@ class TestEventWriterFailureLogged:
 
     def _make_proc(self, MockPopen: MagicMock) -> MagicMock:
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 0
         proc.wait = MagicMock(return_value=0)
         proc.poll = MagicMock(return_value=0)
@@ -587,7 +587,7 @@ class TestEventWriterFailureLogged:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -626,7 +626,7 @@ class TestEventWriterFailureLogged:
 
         with patch("provider_spawns.codex_spawn.subprocess.Popen") as MockPopen:
             proc = MagicMock()
-            proc.pid = 99
+            proc.pid = 4200099
             proc.returncode = 0
             proc.wait = MagicMock(return_value=0)
             proc.poll = MagicMock(return_value=0)
@@ -753,7 +753,7 @@ class TestCodexSpawnDrainThreadLeak:
             monkeypatch.setattr(cs, "_STDERR_DRAIN_MAX_LINES", 5)
 
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 0
         proc.wait = MagicMock(return_value=0)
         proc.poll = MagicMock(return_value=0)
@@ -840,7 +840,7 @@ class TestCodexSpawnRefusalEvidence:
 
     def test_a_stream_failure_after_the_process_started_is_not_a_launch_refusal(self, fake_group):
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = -9
         proc.wait = MagicMock(return_value=-9)
         proc.poll = MagicMock(return_value=-9)
@@ -866,7 +866,7 @@ class TestCodexSpawnRefusalEvidence:
 
     def test_a_broken_stdin_pipe_is_not_a_launch_refusal(self):
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 1
         proc.wait = MagicMock(return_value=1)
         proc.poll = MagicMock(return_value=1)

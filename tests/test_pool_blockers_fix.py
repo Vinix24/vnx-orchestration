@@ -40,7 +40,7 @@ class TestSpawnIsReal:
 
         fake_worktree = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 99999
+        mock_proc.pid = 4299999
 
         with (
             patch("pool_worktree_manager.create_worker_worktree", return_value=fake_worktree),
@@ -53,7 +53,7 @@ class TestSpawnIsReal:
 
         assert isinstance(result, SpawnResult)
         assert result.success is True
-        assert result.pid == 99999
+        assert result.pid == 4299999
         mock_popen.assert_called_once()
         call_kwargs = mock_popen.call_args
         assert call_kwargs.kwargs["cwd"] == str(fake_worktree)

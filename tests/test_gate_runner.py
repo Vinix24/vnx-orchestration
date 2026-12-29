@@ -171,7 +171,7 @@ class TestGateTransitionsToExecuting:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 99999
+        mock_proc.pid = 4299999
 
         review_output = b'{"summary": "LGTM", "findings": []}\nReview complete: no issues found.\nAll deliverables verified.\n'
 
@@ -195,7 +195,7 @@ class TestGateTransitionsToExecuting:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", side_effect=mock_select), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=99999):
+             patch("gate_runner.os.getpgid", return_value=4299999):
             result = runner.run(
                 gate="gemini_review",
                 request_payload=payload,
@@ -230,7 +230,7 @@ class TestGateTransitionsToExecuting:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 42
+        mock_proc.pid = 4200042
 
         def mock_os_read(fd, size):
             return b""
@@ -238,7 +238,7 @@ class TestGateTransitionsToExecuting:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=42):
+             patch("gate_runner.os.getpgid", return_value=4200042):
             runner.run(gate="gemini_review", request_payload=payload, pr_number=1)
 
         saved = json.loads(req_file.read_text(encoding="utf-8"))
@@ -328,7 +328,7 @@ class TestTimeoutKill:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None  # Never finishes
-        mock_proc.pid = 12345
+        mock_proc.pid = 4212345
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 
@@ -347,7 +347,7 @@ class TestTimeoutKill:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.time.monotonic", side_effect=fake_monotonic), \
-             patch("gate_runner.os.getpgid", return_value=12345), \
+             patch("gate_runner.os.getpgid", return_value=4212345), \
              patch("gate_runner.os.killpg", mock_killpg):
             result = runner.run(
                 gate="codex_gate",
@@ -387,7 +387,7 @@ class TestStallDetection:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None
-        mock_proc.pid = 54321
+        mock_proc.pid = 4254321
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 
@@ -405,7 +405,7 @@ class TestStallDetection:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.time.monotonic", side_effect=fake_monotonic), \
-             patch("gate_runner.os.getpgid", return_value=54321), \
+             patch("gate_runner.os.getpgid", return_value=4254321), \
              patch("gate_runner.os.killpg", mock_killpg):
             result = runner.run(
                 gate="codex_gate",
@@ -660,7 +660,7 @@ class TestArtifactAtomicity:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 11111
+        mock_proc.pid = 4211111
 
         read_call_count = [0]
         def mock_os_read(fd, size):
@@ -672,7 +672,7 @@ class TestArtifactAtomicity:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=11111):
+             patch("gate_runner.os.getpgid", return_value=4211111):
             result = runner.run(
                 gate="gemini_review",
                 request_payload=payload,
@@ -702,7 +702,7 @@ class TestArtifactAtomicity:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 22222
+        mock_proc.pid = 4222222
 
         read_call_count = [0]
         def mock_os_read(fd, size):
@@ -714,7 +714,7 @@ class TestArtifactAtomicity:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=22222):
+             patch("gate_runner.os.getpgid", return_value=4222222):
             result = runner.run(
                 gate="gemini_review",
                 request_payload=payload,
@@ -882,7 +882,7 @@ class TestCodexGateExecution:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 77777
+        mock_proc.pid = 4277777
 
         read_call_count = [0]
         def mock_os_read(fd, size):
@@ -894,7 +894,7 @@ class TestCodexGateExecution:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc) as mock_popen, \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=77777):
+             patch("gate_runner.os.getpgid", return_value=4277777):
             result = runner.run(
                 gate="codex_gate",
                 request_payload=payload,
@@ -939,7 +939,7 @@ class TestCodexGateExecution:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None  # Never finishes
-        mock_proc.pid = 88888
+        mock_proc.pid = 4288888
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 
@@ -956,7 +956,7 @@ class TestCodexGateExecution:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.time.monotonic", side_effect=fake_monotonic), \
-             patch("gate_runner.os.getpgid", return_value=88888), \
+             patch("gate_runner.os.getpgid", return_value=4288888), \
              patch("gate_runner.os.killpg", mock_killpg):
             result = runner.run(
                 gate="codex_gate",
@@ -996,7 +996,7 @@ class TestCodexGateExecution:
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = 0
         mock_proc.returncode = 0
-        mock_proc.pid = 99999
+        mock_proc.pid = 4299999
 
         read_call_count = [0]
         def mock_os_read(fd, size):
@@ -1008,7 +1008,7 @@ class TestCodexGateExecution:
         with patch("gate_runner.subprocess.Popen", return_value=mock_proc) as mock_popen, \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=99999):
+             patch("gate_runner.os.getpgid", return_value=4299999):
             runner.run(
                 gate="codex_gate",
                 request_payload=payload,
@@ -1158,7 +1158,7 @@ class TestGateWorktreeCheckout:
         mock_proc.stdout.fileno.return_value = 10
         mock_proc.stderr.fileno.return_value = 11
         mock_proc.poll.return_value = None  # never finishes
-        mock_proc.pid = 66666
+        mock_proc.pid = 4266666
         mock_proc.kill = MagicMock()
         mock_proc.wait = MagicMock()
 
@@ -1872,7 +1872,7 @@ class TestReviewInterpreterResolvedOncePerRun:
         proc = MagicMock()
         out_fd, err_fd = 10_000, 10_001  # no real pipe of this process can get these (10/11 can, on Linux)
         proc.stdout.fileno.return_value, proc.stderr.fileno.return_value = out_fd, err_fd
-        proc.poll.return_value, proc.returncode, proc.pid = 0, 0, 77777
+        proc.poll.return_value, proc.returncode, proc.pid = 0, 0, 4277777
         reads = [0]
 
         def mock_os_read(fd, size):
@@ -1889,7 +1889,7 @@ class TestReviewInterpreterResolvedOncePerRun:
              patch("gate_runner.subprocess.Popen", return_value=proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=77777):
+             patch("gate_runner.os.getpgid", return_value=4277777):
             result = runner.run(gate="codex_gate", request_payload=payload, pr_number=1)
         return result, payload, proc.stdin.write.call_args.args[0].decode(), probed, venv_python
 

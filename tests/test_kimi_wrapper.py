@@ -123,11 +123,11 @@ class TestKimiExec:
         monkeypatch.setenv("VNX_PROJECT_ID", "test-proj")
         mock_proc = MagicMock()
         mock_proc.communicate.side_effect = subprocess.TimeoutExpired(cmd="kimi", timeout=1)
-        mock_proc.pid = 12345
+        mock_proc.pid = 4212345
 
         with patch("kimi_wrapper.subprocess.Popen", return_value=mock_proc), \
              patch("kimi_wrapper.os.killpg"), \
-             patch("kimi_wrapper.os.getpgid", return_value=12345):
+             patch("kimi_wrapper.os.getpgid", return_value=4212345):
             with pytest.raises(subprocess.TimeoutExpired):
                 kimi_wrapper.kimi_exec("prompt", timeout=1)
 
@@ -140,7 +140,7 @@ class TestKimiExec:
         monkeypatch.setenv("VNX_PROJECT_ID", "test-proj")
         mock_proc = MagicMock()
         mock_proc.communicate.side_effect = subprocess.TimeoutExpired(cmd="kimi", timeout=1)
-        mock_proc.pid = 42
+        mock_proc.pid = 4200042
         mock_proc.wait.return_value = None
 
         with patch("kimi_wrapper.subprocess.Popen", return_value=mock_proc), \
@@ -149,7 +149,7 @@ class TestKimiExec:
             with pytest.raises(subprocess.TimeoutExpired):
                 kimi_wrapper.kimi_exec("prompt", timeout=1)
 
-        mock_getpgid.assert_called_once_with(42)
+        mock_getpgid.assert_called_once_with(4200042)
         mock_killpg.assert_called_once_with(99, signal.SIGKILL)
         mock_proc.wait.assert_called_once()
 
@@ -158,7 +158,7 @@ class TestKimiExec:
         monkeypatch.setenv("VNX_PROJECT_ID", "test-proj")
         mock_proc = MagicMock()
         mock_proc.communicate.side_effect = subprocess.TimeoutExpired(cmd="kimi", timeout=1)
-        mock_proc.pid = 42
+        mock_proc.pid = 4200042
         mock_proc.wait.return_value = None
 
         with patch("kimi_wrapper.subprocess.Popen", return_value=mock_proc), \

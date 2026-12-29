@@ -235,7 +235,7 @@ def _mock_process(events):
     mock = MagicMock()
     mock.stdout = io.BytesIO(_make_ndjson_bytes(events))
     mock.poll.return_value = 0
-    mock.pid = 99
+    mock.pid = 4200099
     mock.returncode = 0
     return mock
 

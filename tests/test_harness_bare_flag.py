@@ -56,7 +56,7 @@ def worktree(tmp_path):
 
 
 class _FakeProc:
-    pid = 9999
+    pid = 4209999
     returncode = 0
 
     def poll(self):

@@ -157,7 +157,7 @@ class TestSpawnGeminiStreamingEventWriter:
             stdout = io.BytesIO(b"")
             stderr = io.BytesIO(b"")
             returncode = 0
-            pid = 12345
+            pid = 4212345
 
             def wait(self, timeout=None):
                 return 0
@@ -217,7 +217,7 @@ class TestSpawnGeminiStreamingEventWriter:
             stdout = io.BytesIO(b"")
             stderr = io.BytesIO(b"")
             returncode = 0
-            pid = 12345
+            pid = 4212345
 
             def wait(self, timeout=None):
                 return 0
@@ -261,7 +261,7 @@ class TestLegacyPathSyntheticEvent:
             stdout = io.BytesIO(b'{"response": "Legacy review findings."}')
             stderr = io.BytesIO(b"")
             returncode = 0
-            pid = 12345
+            pid = 4212345
 
             def wait(self, timeout=None):
                 return 0

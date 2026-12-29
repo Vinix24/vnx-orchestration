@@ -78,7 +78,7 @@ def _live_events(dispatch_id: str, terminal: str = TERMINAL):
 
 def _alive_process():
     proc = MagicMock(spec=subprocess.Popen)
-    proc.pid = 4242
+    proc.pid = 4204242
     proc.poll.return_value = None
     proc.returncode = None
     return proc

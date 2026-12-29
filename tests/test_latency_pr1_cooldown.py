@@ -32,7 +32,7 @@ def _make_blocking_pipe() -> tuple[MagicMock, int]:
     import os as _os
     r_fd, w_fd = _os.pipe()
     proc = MagicMock()
-    proc.pid = 99001
+    proc.pid = 4299001
     proc.poll.return_value = None
     proc.returncode = None
     proc.stdout = _os.fdopen(r_fd, "rb")
@@ -126,7 +126,7 @@ class TestTotalDeadlineEnvOverride:
         import os as _os
         r_fd, w_fd = _os.pipe()
         proc = MagicMock()
-        proc.pid = 99003
+        proc.pid = 4299003
         proc.poll.return_value = None
         proc.returncode = None
         proc.stdout = _os.fdopen(r_fd, "rb")
