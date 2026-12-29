@@ -44,6 +44,7 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -95,6 +96,7 @@ from paid_lane_budget import (  # noqa: E402
     enforce_daily_budget,
 )
 from builder_guard import BuilderGuard  # noqa: E402
+from lane_reproduction import is_verifier, release_commits, take_reproduction  # noqa: E402
 from dispatch_cancel import read_request, settle  # noqa: E402
 # ADR-045 K-5: the one end line per lane exit, published BEFORE the occupancy
 # flock is released (remove_dispatch_worktree below).
@@ -266,7 +268,7 @@ def _capture_remote_url(repo_root):
 def _capture_commit_inputs(plan, project_root, wt_path, state_dir):
     """``(inputs, write rule)`` for the commit by the lane, read before the worker; None unless codex builds."""
     from dispatch_spec import Provider  # noqa: PLC0415
-    if plan.provider != Provider.CODEX:
+    if plan.provider != Provider.CODEX or is_verifier(plan.role):
         return None
     from lane_commit import read_inputs, write_rule  # noqa: PLC0415
     text = Path(plan.instruction_file).read_text(encoding="utf-8")
@@ -811,6 +813,7 @@ class _LaneExit:
         # what governance decided.
         self.exit_status: "Optional[str]" = None
         self.returncode, self.error = 1, None
+        self.disposable = False  # ADR-126: take_reproduction says when a finding-verifier's tree may go
         self._receipted = False  # SV-4b: the TMPDIR goes only after a report and a receipt
 
     def guard_args(self, deadline_seconds: float) -> Dict[str, Any]:
@@ -875,8 +878,10 @@ class _LaneExit:
                 settle(self.cancel_key, stopped=bool(getattr(self.result, "cancelled", None)))
             from dispatch_worktree_isolation import remove_dispatch_worktree  # noqa: PLC0415
             try:
+                if self.disposable:
+                    release_commits(self.dispatch_id, self.wt_path, self.project_root)
                 remove_dispatch_worktree(self.dispatch_id, project_root=self.project_root,
-                                         terminal_id=self.terminal_id)
+                                         terminal_id=self.terminal_id, **({"review_only": True} if self.disposable else {}))
             finally:
                 # K-5 r3: the teardown event is written AFTER _govern archived
                 # the stream (the teardown releases the occupancy flock, so it
@@ -1354,10 +1359,9 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
             _phantom_diff = None
         # Rij-7: enforce push+PR BEFORE the teardown removes the worktree (the only
         # handle to the local branch). Only when the worker itself reported success.
-        # Reuses pr_enforcement.enforce_pr_exists and the shared
-        # tmux_worktree.classify_path — never a second copy of the per-state decision.
+        # A finding-verifier publishes nothing: the lane takes its test file (ADR-126).
         if result.status == "success":
-            result = _enforce_push_pr(
+            result = (partial(take_reproduction, _exit) if is_verifier(enriched_spec.role) else _enforce_push_pr)(
                 dispatch_id=plan.dispatch_id,
                 branch=target_branch,
                 wt_path=wt_path,

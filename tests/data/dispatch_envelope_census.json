@@ -2444,6 +2444,27 @@
       "symbol": "_lane_publish"
     },
     {
+      "file": "tests/test_lane_reproduction.py",
+      "line": 50,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lane_reproduction.py",
+      "line": 54,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_LaneExit"
+    },
+    {
+      "file": "tests/test_lane_reproduction.py",
+      "line": 57,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_work_then_govern"
+    },
+    {
       "file": "tests/test_lane_trusted_publication.py",
       "line": 253,
       "mechanism": "direct-call",

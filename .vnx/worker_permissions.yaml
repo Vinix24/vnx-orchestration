@@ -303,6 +303,14 @@ profiles:
     file_write_scope:
       - ".vnx-data/unified_reports/**"
 
+  finding-verifier:
+    # ADR-126: writes one test and a report; the lane takes only those (scripts/lib/lane_reproduction.py).
+    allowed_tools: [Read, Write, Grep, Glob, Bash]
+    denied_tools: [Edit, MultiEdit, WebSearch, WebFetch]
+    bash_allow_patterns: ["git log*", "git show*", "python3*", "pytest*", "grep*"]
+    bash_deny_patterns: ["git add*", "git commit*", "git push*", "rm*"]
+    file_write_scope: ["tests/test_independent_reproduction.py", ".vnx/report/**"]
+
 terminal_assignments:
   T1: backend-developer
   T2: quality-engineer

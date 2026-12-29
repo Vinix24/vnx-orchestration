@@ -216,6 +216,14 @@ profiles:
     file_write_scope:
       - ".vnx-data/unified_reports/**"
 
+  finding-verifier:
+    allowed_tools: [Read, Write, Grep, Glob, Bash]
+    denied_tools: [Edit, MultiEdit, WebSearch, WebFetch]
+    bash_allow_patterns: ["git log*", "git show*", "python3*", "pytest*", "grep*"]
+    bash_deny_patterns: ["git add*", "git commit*", "git push*", "rm*", "*vnx providers off*", "*vnx providers on*",
+                         "*vnx providers reset*", "*vnx providers repair*", "*scripts/providers_cli.py*"]
+    file_write_scope: ["tests/test_independent_reproduction.py", ".vnx/report/**"]
+
 terminal_assignments:
   T1: backend-developer
   T2: quality-engineer

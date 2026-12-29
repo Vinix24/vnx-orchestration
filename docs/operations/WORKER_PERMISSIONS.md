@@ -116,7 +116,7 @@ Project SSOT for scoped-mode profiles. Each role under `profiles:` declares:
 
 Current profiles (`.vnx/worker_permissions.yaml`): `backend-developer`,
 `quality-engineer`, `frontend-developer`, `system-architect`,
-`security-engineer`, `code-reviewer`, `research-analyst` (OI-1100 renamed
+`security-engineer`, `code-reviewer`, `research-analyst`, `finding-verifier` (OI-1100 renamed
 `test-engineer`→`quality-engineer` and `architect`→`system-architect`, and
 dropped the never-dispatched `database-engineer`/`intelligence-engineer`
 entries). `terminal_assignments` maps `T1: backend-developer`,
