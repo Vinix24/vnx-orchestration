@@ -684,6 +684,8 @@ def test_guard_not_registered_in_init_templates(variant):
     ("/p", {"VNX_TERMINAL_ID": "T2"}, False),
     ("/p", {"VNX_TERMINAL": "T1", "VNX_TERMINAL_ID": "T0"}, False),
     ("/p", {"VNX_DISPATCH_ID": "d-1"}, False),
+    ("/p", {"VNX_CURRENT_DISPATCH_ID": "d-1"}, False),
+    ("/p", {"VNX_TERMINAL": "T0", "VNX_CURRENT_DISPATCH_ID": "d-1"}, True),
     ("/p", {"VNX_TMUX_SIGNAL_DIR": "/x"}, False),
     ("/p", {"VNX_TERMINAL": "T0", "VNX_DISPATCH_ID": "d-1"}, True),
     ("/p/.claude/terminals/T3", {}, False),
