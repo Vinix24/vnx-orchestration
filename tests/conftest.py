@@ -78,6 +78,27 @@ align_temp_root()
 _CONFTEST_ISOLATION_TMP = tempfile.mkdtemp(prefix="vnx_conftest_")
 os.environ["VNX_DATA_DIR_EXPLICIT"] = "1"
 os.environ["VNX_DATA_DIR"] = _CONFTEST_ISOLATION_TMP
+
+
+def leave_a_closed_home(empty: Path) -> bool:
+    """Give the tests ``empty`` as HOME when ``~/.config/vnx`` exists and may not be read.
+
+    A review seat runs the tests in a sandbox that denies that folder. A claude spawn rightly refuses to start when
+    it cannot list what it has to deny, so more than sixty tests were red there and green in CI, and a real failure
+    among them looked the same (OI-3784). Everywhere else HOME stays what it is.
+    """
+    try:
+        os.listdir(Path.home() / ".config" / "vnx")
+    except PermissionError:
+        (empty / ".config" / "vnx").mkdir(parents=True)
+        os.environ["HOME"] = str(empty)
+        return True
+    except OSError:  # absent or unusable, not denied: HOME stays, so the lane still says what is wrong
+        pass
+    return False
+
+
+leave_a_closed_home(Path(_CONFTEST_ISOLATION_TMP) / "open-home")
 for _env_key, _subdir in _VNX_SUBSYSTEM_DIRS.items():
     os.environ[_env_key] = str(Path(_CONFTEST_ISOLATION_TMP) / _subdir)
 del _env_key, _subdir
