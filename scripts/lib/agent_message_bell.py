@@ -135,7 +135,8 @@ def _tell(directory: Path, listener) -> None:
         import agent_message_roles as roles
 
         said["additionalContext"] = agent_message_hint.start_text(
-            listener, roles.load_roles(), _switch("VNX_MSG_CROSS_ACCOUNT"))
+            listener, roles.load_roles(), _switch("VNX_MSG_CROSS_ACCOUNT"),
+            directory=directory, now=datetime.now(timezone.utc))
     except Exception:  # vnx-silent-except: the bell must survive; the text says that the list could not be read
         said["additionalContext"] = HINT_UNREADABLE
     print(json.dumps({"hookSpecificOutput": said}))
