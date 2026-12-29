@@ -206,7 +206,7 @@ def _seat(lane_name: str, worktree: Path):
         if Path(str(cmd[0])).name != "claude":
             return real_popen(cmd, **kwargs)
         argv.extend(cmd)
-        proc = MagicMock(pid=4242, returncode=0, stdout=io.BytesIO(b""))
+        proc = MagicMock(pid=4204242, returncode=0, stdout=io.BytesIO(b""))
         proc.poll.return_value = 0
         return proc
 

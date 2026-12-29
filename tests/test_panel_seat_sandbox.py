@@ -57,7 +57,7 @@ def _seat_argv(tmp_path):
         if cmd[0] != "claude":
             return real_popen(cmd, **kwargs)
         seen.update(cmd=list(cmd), env=kwargs.get("env") or {})
-        return MagicMock(pid=4242, stdout=io.BytesIO(b""))
+        return MagicMock(pid=4204242, stdout=io.BytesIO(b""))
 
     with patch("subprocess_adapter.subprocess.Popen", side_effect=fake_popen), \
             patch.object(SubprocessAdapter, "_get_event_store", lambda self: None), \

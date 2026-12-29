@@ -37,7 +37,7 @@ from subprocess_adapter import StreamEvent, SubprocessAdapter
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_pipe_proc(lines: list[bytes], returncode: int = 0, pid: int = 99999) -> MagicMock:
+def _make_pipe_proc(lines: list[bytes], returncode: int = 0, pid: int = 4299999) -> MagicMock:
     """Pipe-backed mock process with real fd for select() compatibility."""
     r_fd, w_fd = os.pipe()
     with os.fdopen(w_fd, "wb") as w:
@@ -52,7 +52,7 @@ def _make_pipe_proc(lines: list[bytes], returncode: int = 0, pid: int = 99999) -
     return proc
 
 
-def _blocking_pipe_proc(pid: int = 99999) -> tuple[MagicMock, int]:
+def _blocking_pipe_proc(pid: int = 4299999) -> tuple[MagicMock, int]:
     """Pipe where write end stays open — read blocks until we close w_fd."""
     r_fd, w_fd = os.pipe()
     proc = MagicMock()

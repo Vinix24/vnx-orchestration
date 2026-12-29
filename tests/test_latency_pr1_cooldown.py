@@ -39,7 +39,7 @@ def _make_blocking_pipe() -> tuple[MagicMock, int]:
     return proc, w_fd
 
 
-def _make_pipe_process(lines: list[bytes], pid: int = 99002) -> MagicMock:
+def _make_pipe_process(lines: list[bytes], pid: int = 4299002) -> MagicMock:
     """Create a mock process whose stdout yields lines then EOF."""
     import os as _os
     r_fd, w_fd = _os.pipe()

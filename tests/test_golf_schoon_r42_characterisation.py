@@ -167,7 +167,7 @@ def test_deliver_side_effect_order(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     adapter = _adapter(tmp_path)
     adapter._event_store.append("T1", {"type": "text", "dispatch_id": "prev-d"}, dispatch_id="prev-d")
-    old, new = _proc(111), _proc(222)
+    old, new = _proc(4200111), _proc(4200222)
     old.wait.side_effect = [subprocess.TimeoutExpired("c", 5), subprocess.TimeoutExpired("c", 5)]
     adapter._processes["T1"] = old
     wt = tmp_path / "repo" / ".vnx-data" / "worktrees" / "dispatch-x"
@@ -182,8 +182,8 @@ def test_deliver_side_effect_order(tmp_path, monkeypatch):
                   side_effect=lambda d, g, repo_root: order.append(("rec", d, g, repo_root))) as rec:
         res = adapter.deliver("T1", "new-d", cwd=wt, on_spawn=lambda pid: order.append(("spawn", pid)))
     assert rec.called
-    assert order == ["popen", ("spawn", 222), ("kill", 112, signal.SIGTERM),
-                     ("kill", 112, signal.SIGKILL), ("rec", "new-d", [223], (tmp_path / "repo").resolve())]
+    assert order == ["popen", ("spawn", 4200222), ("kill", 4200112, signal.SIGTERM),
+                     ("kill", 4200112, signal.SIGKILL), ("rec", "new-d", [4200223], (tmp_path / "repo").resolve())]
     assert (res.success, res.terminal_id, res.dispatch_id, res.pane_id, res.path_used) == \
         (True, "T1", "new-d", None, "subprocess")
     assert adapter._processes["T1"] is new and adapter._dispatch_ids["T1"] == "new-d"
@@ -194,8 +194,8 @@ def test_deliver_side_effect_order(tmp_path, monkeypatch):
 def test_deliver_skips_dead_prior_and_non_worktree_cwd(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     adapter = _adapter(tmp_path)
-    adapter._processes["T1"] = _proc(5, alive=False)
-    with patch("subprocess.Popen", return_value=_proc(6)), \
+    adapter._processes["T1"] = _proc(4200005, alive=False)
+    with patch("subprocess.Popen", return_value=_proc(4200006)), \
             patch.object(sa.os, "killpg") as kill, \
             patch("dispatch_process_registry.record_dispatch_pgids") as rec:
         assert adapter.deliver("T1", "d2", cwd=tmp_path).success
@@ -207,7 +207,7 @@ def test_deliver_stderr_open_failure_falls_back_to_devnull(tmp_path, monkeypatch
     blocker.write_text("file, not dir")
     monkeypatch.setenv("VNX_DATA_DIR", str(blocker))
     adapter = _adapter(tmp_path)
-    with patch("subprocess.Popen", return_value=_proc(7)) as popen:
+    with patch("subprocess.Popen", return_value=_proc(4200007)) as popen:
         assert adapter.deliver("T1", "d3").success
     assert popen.call_args[1]["stderr"] is subprocess.DEVNULL
     assert adapter.get_stderr_log_path("T1") == adapter._resolve_stderr_log_path("T1", "d3")

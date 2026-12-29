@@ -435,7 +435,7 @@ class TestExitNonzeroReasonDetail:
     """
 
     @staticmethod
-    def _run_codex_exit_nonzero(gate_env, payload, stdout_bytes=b"", stderr_bytes=b"", pid=24680):
+    def _run_codex_exit_nonzero(gate_env, payload, stdout_bytes=b"", stderr_bytes=b"", pid=4224680):
         """Drive one codex_gate subprocess run that exits 1, feeding fixed
         stdout/stderr bytes through the select/os.read mocks the same way the
         rest of this file simulates subprocess I/O."""
@@ -535,7 +535,7 @@ class TestExitNonzeroReasonDetail:
         )
 
         result = self._run_codex_exit_nonzero(
-            gate_env, payload, stdout_bytes=b"", stderr_bytes=stderr_bytes, pid=13579,
+            gate_env, payload, stdout_bytes=b"", stderr_bytes=stderr_bytes, pid=4213579,
         )
 
         before_fix_detail = "Subprocess exited with code 1"
@@ -574,7 +574,7 @@ class TestExitNonzeroReasonDetail:
         )
 
         result = self._run_codex_exit_nonzero(
-            gate_env, payload, stdout_bytes=stdout_bytes, pid=97531,
+            gate_env, payload, stdout_bytes=stdout_bytes, pid=4297531,
         )
 
         assert result["reason"] in EXECUTION_FAILURE_REASONS
@@ -1074,7 +1074,7 @@ class TestGateWorktreeCheckout:
     """
 
     @staticmethod
-    def _mock_completed_proc(output: bytes, pid=55555):
+    def _mock_completed_proc(output: bytes, pid=4255555):
         mock_proc = MagicMock()
         mock_proc.stdin = MagicMock()
         mock_proc.stdout = MagicMock()
@@ -1239,14 +1239,14 @@ class TestGateWorktreeCheckout:
         payload = _make_request_payload(gate="gemini_review", report_path=report_path)
         fake_worktree = tmp_path / "isolated-worktree-xyz"
         review_output = b"LGTM\nAll clear.\nNo issues.\n"
-        mock_proc, mock_os_read = self._mock_completed_proc(review_output, pid=44444)
+        mock_proc, mock_os_read = self._mock_completed_proc(review_output, pid=4244444)
 
         with patch("gate_runner.create_gate_worktree", return_value=fake_worktree) as mock_create, \
              patch("gate_runner.remove_gate_worktree") as mock_remove, \
              patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
              patch("gate_runner.select.select", return_value=([], [], [])), \
              patch("gate_runner.os.read", side_effect=mock_os_read), \
-             patch("gate_runner.os.getpgid", return_value=44444):
+             patch("gate_runner.os.getpgid", return_value=4244444):
             runner.run(gate="gemini_review", request_payload=payload, pr_number=1)
 
         mock_create.assert_called_once_with(
