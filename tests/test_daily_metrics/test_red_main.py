@@ -5,12 +5,14 @@ import json
 import multiprocessing
 import sys
 from argparse import Namespace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+import config_global
 import dispatch_bridge
+from daily_metrics import collect, github_fetch
 from daily_metrics import red_main as reader_mod
 from daily_metrics.commands import red_main
 
@@ -25,7 +27,15 @@ def log(*failed, count=None, message="assert 1 == 0"):
     return "".join(f"2026-12-28T10:00:00.1234567Z {line}\n" for line in ["tests/test_a.py:7: Err", *body])
 
 
-def gh(logs, *, last="success", first="failure", fail="", total=None, job="shard 1"):
+def commit(url, newer=None):
+    """The commits answer: one commit for both sides, unless ``newer`` says otherwise."""
+    answer = [{"sha": "c0ffee"}] if newer is None or "sha=trunk" not in url else newer
+    answer = [] if newer == "none" else answer
+    return 0, (answer if isinstance(answer, str) else json.dumps(answer)).encode(), b""
+
+
+def gh(logs, *, last="success", first="failure", fail="", total=None, job="shard 1",
+       newer=None, on=TODAY):
     """``logs``: run id -> job log of its first attempt. The listing shows the LAST conclusion."""
     def runner(args, cwd):
         if args[1] == "repo":
@@ -37,6 +47,8 @@ def gh(logs, *, last="success", first="failure", fail="", total=None, job="shard
             return 1, "", "boom"
         if "/logs" in url:
             return 0, logs[int(url.split("/")[-2])].encode(), b""
+        if "/commits?" in url:
+            return commit(url, newer)
         if "/jobs?" in url:
             run_id = int(url.split("/runs/")[1].split("/")[0])
             data = {"total_count": 1, "jobs": [{"id": run_id, "name": job, "conclusion": "failure"}]}
@@ -45,7 +57,7 @@ def gh(logs, *, last="success", first="failure", fail="", total=None, job="shard
         else:
             assert "event=push&branch=trunk" in url
             rows = [{"id": i, "run_attempt": 2, "conclusion": last, "head_sha": "abc123" * 3}
-                    for i in logs] if f"created={TODAY}" in url else []
+                    for i in logs] if f"created={on}" in url else []
             data = {"total_count": total or len(rows), "workflow_runs": rows}
         return 0, json.dumps(data), ""
     return runner
@@ -55,6 +67,9 @@ def gh(logs, *, last="success", first="failure", fail="", total=None, job="shard
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
+    monkeypatch.setattr(config_global, "config_file_path", lambda: tmp_path / "global.json")
+    for key in (red_main.SINCE_KEY, red_main.WORKFLOWS_KEY):
+        monkeypatch.delenv(key.replace("VNX_", "VNX_OVERRIDE_"), raising=False)
     state = tmp_path / "data" / "state"
     # The import of open_items_manager writes these; set here, monkeypatch takes them back.
     monkeypatch.setenv("VNX_HOME", str(red_main._SCRIPTS.parent))
@@ -72,7 +87,7 @@ def state(tmp_path, monkeypatch):
 
 def call(state, runner, **extra):
     args = dict(project_id="vnx-test", since=str(TODAY), state_dir=str(state), dry_run=False, rerun=False,
-                json=True, runner=runner, today=TODAY, project_root=state.parent)
+                json=True, runner=runner, today=TODAY, workflow=["CI"], project_root=state.parent)
     return red_main.run(Namespace(**{**args, **extra}))
 
 
@@ -156,6 +171,7 @@ def test_death_between_item_and_brief_is_taken_up_again(state, monkeypatch):
         with pytest.raises(Died):
             call(state, gh({1: log(NODE)}))
     assert len(items(state)) == 1 and not briefs(state) and ledger(state) == ["claimed"]
+    assert call(state, gh({}, newer=[{"sha": "beef" * 3}])) == 0 and not briefs(state)  # changed since
     assert call(state, gh({})) == 0  # the run has left the window: the claim alone is enough
     assert len(items(state)) == 1 and len(briefs(state)) == 1 and ledger(state) == ["claimed", "done"]
 
@@ -191,12 +207,12 @@ def test_two_processes_make_one_item_and_one_brief(state):
     assert len(items(state)) == 1 and len(briefs(state)) == 1 and ledger(state) == ["claimed", "done"]
 
 
-@pytest.mark.parametrize("fail,budget", [("runs/2/attempts", 200), ("", 5)])
-def test_a_partial_read_is_incomplete_and_keeps_what_it_read(state, capsys, monkeypatch, fail, budget):
+@pytest.mark.parametrize("fail,budget,kept", [("runs/2/attempts", 200, 1), ("", 5, 0)])
+def test_a_partial_read_is_incomplete_and_keeps_what_it_read(state, capsys, monkeypatch, fail, budget, kept):
     monkeypatch.setattr(reader_mod, "MAX_CALLS", budget)  # 5: repo, day, attempt, jobs, log
     assert call(state, gh({1: log(NODE), 2: log("tests/test_c.py::test_d")}, fail=fail)) == 1
     assert json.loads(capsys.readouterr().out)["incomplete"]
-    assert len(items(state)) == 1 and len(briefs(state)) == 1
+    assert len(items(state)) == kept and len(briefs(state)) == kept  # 5: none left to look at the file
 
 
 def test_a_day_above_the_search_cap_is_incomplete_and_keeps_its_rows(state, capsys):
@@ -282,6 +298,7 @@ def test_dry_run_and_wrong_calls_write_nothing(state, tmp_path, extra, code):
 def listed(run_id, conclusion="failure", *, day=None, workflow=7, attempt=1):
     """One run of the listing; a higher ``run_id`` is a newer one unless ``day`` says so."""
     return {"id": run_id, "run_attempt": attempt, "conclusion": conclusion, "workflow_id": workflow,
+            "name": "CI" if workflow == 7 else "Deploy",
             "head_sha": "abc123" * 3, "created_at": f"2026-12-28T{day or run_id:02d}:00:00Z"}
 
 
@@ -519,3 +536,101 @@ def test_a_rerun_line_of_another_project_does_not_count(state, capsys):
          "ts": "t"}) + "\n")
     runner = Listing(listed(1), listed(2, "success"))
     assert rerun(state, capsys, runner)[0] == 0 and runner.started == [1]
+
+
+def daily(state, monkeypatch, runner, since=None, workflows=None):
+    """The step as ``daily`` runs it; returns ``(failures, calls made)``."""
+    cli = collect.load_module("daily_metrics_cli_red_main", red_main._SCRIPTS / "daily_metrics.py")
+    calls = []
+
+    def counting(args, cwd, **_):
+        calls.append(args)
+        return runner(args, cwd)
+
+    monkeypatch.setattr(github_fetch, "_default_runner", counting)
+    monkeypatch.setattr(github_fetch, "_binary_runner", counting)
+    monkeypatch.setattr(collect.CollectContext, "project_root", lambda self: state.parent)
+    for key, value in ((red_main.SINCE_KEY, since), (red_main.WORKFLOWS_KEY, workflows)):
+        if value is not None:
+            monkeypatch.setenv(key.replace("VNX_", "VNX_OVERRIDE_"), str(value))
+    monkeypatch.setattr(cli, "discover_commands", lambda _: ([red_main], []))
+    args = Namespace(state_dir=str(state))
+    now = datetime(TODAY.year, TODAY.month, TODAY.day, 6, tzinfo=timezone.utc)
+    return cli._run_daily_commands(args, "vnx-test", now, None), calls
+
+
+YESTERDAY = TODAY - timedelta(days=1)
+
+
+def test_daily_follows_from_the_set_day_and_adds_nothing_twice(state, capsys, monkeypatch):
+    runner = gh({1: log(NODE)}, on=YESTERDAY)
+    failures, calls = daily(state, monkeypatch, runner, since=YESTERDAY)
+    assert failures == [] and len(items(state)) == 1 and len(briefs(state)) == 1
+    assert not [c for c in calls if f"created={YESTERDAY - timedelta(days=1)}" in c[-1]]
+    failures, calls = daily(state, monkeypatch, runner, since=YESTERDAY)
+    assert failures == [] and len(items(state)) == 1 and len(briefs(state)) == 1
+    assert not [c for c in calls if "/commits?" in c[-1]]  # a done finding asks nothing
+
+
+def test_daily_without_the_setting_makes_no_call_and_says_nothing(state, capsys, monkeypatch):
+    assert daily(state, monkeypatch, gh({1: log(NODE)}), workflows="CI") == ([], [])
+    assert capsys.readouterr() == ("", "") and not items(state)
+
+
+@pytest.mark.parametrize("since", ["tomorrow", "20261228", "2026-02-30", TODAY + timedelta(days=1)])
+def test_daily_refuses_a_wrong_day_and_names_the_key(state, capsys, monkeypatch, since):
+    assert daily(state, monkeypatch, gh({}), since=since) == (
+        [{"command_failed": "red_main", "exit_code": 2}], [])
+    assert red_main.SINCE_KEY in capsys.readouterr().err
+
+
+def test_daily_refuses_a_setting_that_cannot_be_read(state, monkeypatch):
+    monkeypatch.setattr(red_main, "resolve_with_source", lambda *a, **k: (None, "unreadable"))
+    assert daily(state, monkeypatch, gh({}))[0] == [{"command_failed": "red_main", "exit_code": 2}]
+
+
+@pytest.mark.parametrize("workflows,started", [("Deploy", [2]), (" CI , Nightly", [1]), (None, [])])
+def test_daily_starts_only_the_named_workflows(state, capsys, monkeypatch, workflows, started):
+    runner = Listing(listed(1), listed(2, workflow=8), listed(3, "success"),
+                     listed(4, "success", workflow=8))
+    assert daily(state, monkeypatch, runner, since=TODAY, workflows=workflows)[0] == []
+    assert runner.started == started
+
+
+def test_rerun_by_hand_without_a_name_is_refused_before_any_call(state, capsys):
+    calls = []
+    assert call(state, lambda *a, **k: calls.append(a), rerun=True, workflow=None) == 2
+    assert calls == [] and "--workflow" in capsys.readouterr().err
+
+
+def test_the_option_wins_over_the_setting(state, capsys, monkeypatch):
+    monkeypatch.setenv("VNX_OVERRIDE_RED_MAIN_RERUN_WORKFLOWS", "Deploy")
+    for option, started in ((None, [2]), (["CI"], [1])):
+        runner = Listing(listed(1), listed(2, workflow=8), listed(3, "success"),
+                         listed(4, "success", workflow=8))
+        assert rerun(state, capsys, runner, workflow=option)[0] == 0 and runner.started == started
+
+
+@pytest.mark.parametrize("name", [None, "", 7])
+def test_a_run_without_a_name_is_not_started_and_is_named(state, capsys, name):
+    runner = Listing({**listed(1), "name": name}, listed(2, "success"))
+    code, report = rerun(state, capsys, runner)
+    assert (code, runner.started) == (1, []) and "run 1: no workflow name" in report["incomplete"][0]
+
+
+@pytest.mark.parametrize("newer,word", [([{"sha": "beef" * 3}], "beefbeefbeef"), ([], "gone")])
+def test_a_test_file_that_changed_since_gives_no_item(state, capsys, newer, word):
+    assert call(state, gh({1: log(NODE)}, newer=newer)) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["changed_since"] == [{"node_id": NODE, "sha": "abc123abc123", "newer": word}]
+    assert report["counts"] == {"changed_since": 1} and report["findings"] == []
+    assert not items(state) and not briefs(state) and not ledger(state)
+
+
+@pytest.mark.parametrize("newer", ["<html>", {"sha": "c0ffee"}, [{}], [{"sha": None}], [7], "none"])
+def test_an_unreadable_commits_answer_is_incomplete_and_is_looked_at_again(state, capsys, newer):
+    assert call(state, gh({1: log(NODE)}, newer=newer)) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert "commits of tests/test_a.py" in report["incomplete"][0] and report["findings"] == []
+    assert not items(state) and not briefs(state)
+    assert call(state, gh({1: log(NODE)})) == 0 and len(briefs(state)) == 1
