@@ -1,6 +1,7 @@
 """Tests for tests/env_left_behind.py, each with an inner pytest in a process of its own."""
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import env_left_behind
 import pytest
+import vnx_paths
 from checkout_guard import child_pytest_env
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -307,3 +309,47 @@ def test_the_repaired_files_leave_nothing_behind(tmp_path, preset):
     output = proc.stdout + proc.stderr
     assert SECTION not in output, output[-6000:]
     assert proc.returncode == 0, output[-6000:]
+
+
+@pytest.mark.parametrize("name", env_left_behind.PATH_DEFAULTS)
+def test_an_added_path_default_is_no_finding_and_is_put_back(tmp_path, monkeypatch, name):
+    monkeypatch.delenv(name, raising=False)
+    files = {"test_a.py": f"import os\ndef test_adds(): os.environ[{name!r}] = 'x'\n",
+             "test_b.py": f"import os\ndef test_looks(): assert {name!r} not in os.environ\n"}
+    code, output, lines = _run(tmp_path, files, head="")
+    assert (code, lines) == (0, []) and "2 passed" in output, output
+
+
+@pytest.mark.parametrize("kind, statement", [("changed", "os.environ[n] = 'new'"), ("removed", "del os.environ[n]")])
+def test_a_path_default_that_was_set_stays_a_finding(tmp_path, monkeypatch, kind, statement):
+    names = env_left_behind.PATH_DEFAULTS
+    for name in names:
+        monkeypatch.setenv(name, "old")
+    body = f"import os\ndef test_leaks():\n    for n in {names!r}:\n        {statement}\n"
+    code, output, lines = _run(tmp_path, {"test_a.py": body}, head="")
+    assert code == 1 and lines == [_line("test_a.py", n, kind, "test_leaks") for n in sorted(names)], output
+
+
+def test_the_path_defaults_are_what_ensure_env_adds_beyond_the_conftest_pins():
+    # Read from the source: os.environ depends on which files ran before.
+    tree = ast.parse((TESTS_DIR / "conftest.py").read_text(encoding="utf-8"))
+    pinned = set()
+    for node in (n for n in tree.body if isinstance(n, ast.Assign)):
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == "_VNX_SUBSYSTEM_DIRS":
+                pinned.update(ast.literal_eval(node.value))
+            elif isinstance(target, ast.Subscript) and ast.unparse(target.value) == "os.environ":
+                if isinstance(target.slice, ast.Constant):
+                    pinned.add(target.slice.value)
+    assert sorted(env_left_behind.PATH_DEFAULTS) == sorted(set(vnx_paths.resolve_paths()) - pinned)
+
+
+def test_a_file_that_imports_an_ensure_env_script_in_a_test_is_green_alone():
+    repo = TESTS_DIR.parent
+    env = {k: v for k, v in child_pytest_env(os.environ).items() if k not in env_left_behind.PATH_DEFAULTS}
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+         str(TESTS_DIR / "test_daily_metrics" / "test_ci_runs.py")],
+        capture_output=True, text=True, cwd=str(repo), env=env, timeout=600)
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0 and SECTION not in output, output[-6000:]

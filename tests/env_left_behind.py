@@ -9,6 +9,7 @@ worker gets counts on its own.
 What a session or package fixture sets is expected for as long as that fixture is open.
 
 Not covered: a write while pytest collects, and a file whose last test never ran (``-x``).
+Nor a test that itself adds one of the five ``PATH_DEFAULTS``.
 """
 from __future__ import annotations
 
@@ -31,6 +32,9 @@ PRODUCT_WRITES = (
     ("scripts/lib/gate_executor.py", ("VNX_CODEX_HEADLESS_ENABLED",)),
 )
 PRODUCT_NAMES = tuple(name for _, names in PRODUCT_WRITES for name in names)
+# ``vnx_paths.ensure_env`` adds these, when missing, as a script is imported: ``added`` is no finding.
+PATH_DEFAULTS = (
+    "PROJECT_ROOT", "VNX_CANONICAL_ROOT", "VNX_HOME", "VNX_INTELLIGENCE_DIR", "VNX_SKILLS_DIR")
 KNOWN: frozenset[tuple[str, str]] = frozenset()  # (file, variable) pairs that do not fail
 IGNORED = (  # pytest and xdist write these themselves
     "PYTEST_CURRENT_TEST", "PYTEST_VERSION",
@@ -199,6 +203,8 @@ class EnvLeftBehind:
         before, self.before = self.before, None
         failing = []
         for name, kind in sorted(found.items()):
+            if kind == "added" and name in PATH_DEFAULTS:
+                continue  # still put back below, so the next file does not see it
             first = self.left.get(name, self.first[name])
             where = _file(first) if name in self.left else file
             line = f"{where}: {name} {kind}, first changed in {first}"
