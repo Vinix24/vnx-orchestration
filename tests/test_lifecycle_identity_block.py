@@ -167,7 +167,6 @@ def test_the_model_the_harness_named_wins_over_the_planned_one(store, named, exp
     ("committed", {"ok": False, "reason": "lane_pr_failed", "pushed": True}, False, True),
     ("committed", {"ok": False, "reason": "lane_push_failed"}, False, False),
     ("committed", {"ok": False, "reason": "lane_git_timeout", "pushed": None}, False, "unknown"),
-    ("committed", {"ok": False, "reason": "lane_push_failed", "pushed": None}, True, True),
     ("clean", None, False, False),
     ("dirty", None, "salvage stumbled", False),  # landed, but with a warning
     ("dirty", None, True, True)])  # the salvage of enforce_pr_exists
@@ -185,6 +184,14 @@ def test_pushed_is_the_publication_result_of_the_lane(store, state, outcome, lat
             dispatch_id=DISPATCH, branch="b", wt_path=store, repo_root=store, receipts_file=store / "r", result=result)
     line = end(store, begin(store), **vars(result))
     assert (line["pushed"], line["model_source"]) == (expected, "reported")
+
+
+@pytest.mark.parametrize("before", [None, False])
+@pytest.mark.parametrize("warning, landed", [(None, True), ("stumbled", False)])
+def test_a_later_push_that_landed_counts_also_after_an_unknown_one(before, warning, landed):
+    result = SimpleNamespace(pushed=before)
+    dispatch_envelope._note_later_push(result, SimpleNamespace(pushed=True, warning=warning))
+    assert result.pushed is (True if landed else before)
 
 
 def _git_push(rc, stderr=""):
