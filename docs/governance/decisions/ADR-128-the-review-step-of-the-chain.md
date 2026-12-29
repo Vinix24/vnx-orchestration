@@ -23,7 +23,7 @@ After CI the chain waits for the verdicts that somebody else asked for, reads th
 4. **Waiting is cheap.** The chain looks at the record files every 5 seconds and asks GitHub for the head at most once per 30 seconds, plus once right before a pass. An evaluation fetches the PR for its risk class, so it runs when a record changed and after a read of the head, not at every look.
 5. **What is kept.** The state file and the ledger hold codes, gate names and counts. The text of a finding goes, masked, to the terminal and the log only.
 6. **`ready_for_review`** in an older state file means "CI green, no review read". It stays readable, asks for T0 (exit 3), and never becomes `ready` by itself: a new `start` goes on to the seats.
-7. **A stop is visible.** A chain that stopped or died shows in the start state of T0. Built in RA-1d.
+7. **A stop is visible.** A chain that stopped or died shows in the start state of T0. A chain that no longer runs is listed in `pr_chains` of `t0_state.json`, and in short in `t0_index.json`.
 
 ## Asking the seats: a later piece (RA-1c)
 

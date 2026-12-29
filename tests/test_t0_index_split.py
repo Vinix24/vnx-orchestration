@@ -132,7 +132,7 @@ class TestIndexRequiredFields:
 
     def test_schema_value(self):
         index = _build_t0_index(_make_full_state())
-        assert index["schema"] == "t0_index/1.7"
+        assert index["schema"] == "t0_index/1.8"
 
     def test_timestamp_from_generated_at(self):
         state = _make_full_state()
@@ -204,7 +204,7 @@ class TestIndexRequiredFields:
 
     def test_empty_state_no_crash(self):
         index = _build_t0_index({})
-        assert index["schema"] == "t0_index/1.7"
+        assert index["schema"] == "t0_index/1.8"
         assert "terminals" not in index
         assert index["live_work"]["available"] is False
         assert index["recent_receipts"] == []
@@ -336,7 +336,7 @@ class TestIndexDetailSeparation:
         state = _make_full_state()
         index = _build_t0_index(state)
         # Index builds without needing t0_detail/ to exist
-        assert index["schema"] == "t0_index/1.7"
+        assert index["schema"] == "t0_index/1.8"
         assert not (tmp_path / "t0_detail").exists()
 
 
@@ -358,7 +358,7 @@ class TestIntegrationWithBuildT0State:
         state = build_t0_state(state_dir=state_dir, dispatch_dir=dispatch_dir)
         index = _build_t0_index(state)
 
-        assert index["schema"] == "t0_index/1.7"
+        assert index["schema"] == "t0_index/1.8"
         assert len(index) <= 50
         serialized = json.dumps(index, indent=2, default=str).encode("utf-8")
         assert index["besluiten"]["geldig"] == 60 and len(json.dumps(index["besluiten"])) <= 400
@@ -410,3 +410,34 @@ class TestOpenPrsWhenTheReadFailed:
         state = self._state({"available": False, "reason": self._REASON, "open_prs": []})
         serialized = json.dumps(_build_t0_index(state), indent=2, default=str).encode("utf-8")
         assert len(serialized) < 5120
+
+
+# ---------------------------------------------------------------------------
+# pr_chains (RA-1d)
+# ---------------------------------------------------------------------------
+
+class TestPrChains:
+    def test_the_section_is_in_the_state_and_the_short_form_in_the_index(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
+        (tmp_path / "state" / "pr_carry").mkdir(parents=True)
+        for number in range(1, 8):
+            (tmp_path / "state" / "pr_carry" / f"{number}.json").write_text("{half")
+        monkeypatch.setattr("build_t0_state._central_state_dir_for", lambda _dir: None)
+        monkeypatch.setattr("build_t0_state._build_pr_queue_section", lambda _dir: {"available": False})
+        state = build_t0_state(tmp_path / "state", tmp_path / "dispatches")
+        assert state["pr_chains"]["counts"] == {"state_unreadable": 7}
+        short = _build_t0_index(state)["pr_chains"]
+        assert len(short["items"]) == 5 and short["more"] == 2
+        assert short["items"][0] == {"pr": 1, "code": "state_unreadable"}
+
+    def test_a_fault_in_the_reader_is_named_and_the_build_is_complete(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
+
+        def boom(*_args):
+            raise PermissionError("no access")
+
+        monkeypatch.setattr("pr_carry.waiting_chains", boom)
+        state = build_t0_state(tmp_path / "state", tmp_path / "dispatches")
+        assert state["pr_chains"] == {"available": False, "reason": "PermissionError: no access"}
+        assert "pr_queue" in state and "system_health" in state
+        assert _build_t0_index(state)["pr_chains"] == state["pr_chains"]
