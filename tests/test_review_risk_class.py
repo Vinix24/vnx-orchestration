@@ -553,6 +553,16 @@ def test_a_path_beside_the_list_stays_medium(listed, path):
     assert rrc.derive_risk_class(_reading(path)).risk_class == "medium"
 
 
+@pytest.mark.parametrize("entry, covered, other", [
+    ("src/routes/[id]/*", "src/routes/[id]/page.js", "src/routes/i/page.js"),
+    ("docs/why?/*", "docs/why?/a.md", "docs/whyx/a.md"),
+])
+def test_only_a_star_is_a_wildcard(listed, entry, covered, other):
+    listed(entry)
+    paths = rrc.project_high_risk_paths()
+    assert (paths.matches(covered), paths.matches(other)) == (True, False)
+
+
 @pytest.mark.parametrize("path, category", [
     ("schemas/migrations/0042_x.sql", "schema"), ("scripts/pr_merge.py", "security"),
 ])
@@ -600,7 +610,10 @@ def test_the_size_limit_and_plan_gate_tables_ignore_the_list(listed):
     import pr_size_policy
 
     def answers():
-        return [(pr_size_policy.is_security_path(p), smart_router.plan_scope_path_category(p))
+        policy, refused = pr_size_policy.read_policy("proj-a")
+        assert refused is None
+        return [(pr_size_policy.is_security_path(p, policy["security_prefixes"]),
+                 smart_router.plan_scope_path_category(p))
                 for p in ("src/billing/charge.py", "scripts/pr_merge.py", "migrations/1.sql")]
 
     before = answers()

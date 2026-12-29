@@ -107,10 +107,14 @@ class ProjectPaths:
     error: str = ""
 
     def matches(self, path: str) -> bool:
-        """An entry with ``*`` matches the whole path; any other covers itself and everything under it."""
+        """An entry with ``*`` matches the whole path; any other covers itself and everything under it.
+
+        Only ``*`` is a wildcard: ``[``, ``]`` and ``?`` stand for themselves.
+        """
         low = path.lower()
         return any(
-            fnmatchcase(low, entry) if "*" in entry else low == entry or low.startswith(f"{entry}/")
+            fnmatchcase(low, entry.replace("[", "[[]").replace("?", "[?]")) if "*" in entry
+            else low == entry or low.startswith(f"{entry}/")
             for entry in self.entries
         )
 
