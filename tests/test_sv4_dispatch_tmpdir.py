@@ -62,6 +62,7 @@ def test_hook_allows_only_own_tmpdir_and_is_unchanged_when_unset(tmp_path, monke
     own, other = tmp_path / "proj" / DID, tmp_path / "proj" / "dlv-other"
     own.mkdir(parents=True), other.mkdir()
     (own / "escape").symlink_to(other)
+    monkeypatch.delenv(wl.TMPDIR_ENV, raising=False)  # inside a dispatch, tmp_path lies in the runner's own
     assert _decide(own / "a" / "x.txt", own) == "allow"
     for path in (other / "x.txt", own / "escape" / "x.txt", own / ".." / "dlv-other" / "x.txt", own):
         assert _decide(path, own) == "block", path

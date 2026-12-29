@@ -1951,6 +1951,8 @@ def _finish_governance(
         )
 
     _emit_marked_report(_write_report, frontmatter, report_path)
+    # Both steps raise on failure, so this line means receipt and report are written.
+    args._receipt_and_report_written = True
 
 
 def _classify_emit_failure(
@@ -4343,7 +4345,32 @@ def _gate_budget_then_dispatch(args: argparse.Namespace, provider: str, parser: 
             )
         return 1
 
-    return _route_to_provider_handler(args, provider, parser)
+    return _route_then_close_tmp(args, provider, parser)
+
+
+def _route_then_close_tmp(args: argparse.Namespace, provider: str, parser: argparse.ArgumentParser) -> int:
+    """Run the lane, then remove its dispatch TMPDIR: the one close for every direct lane."""
+    exit_code = _route_to_provider_handler(args, provider, parser)
+    _close_direct_lane_tmp(args)
+    return exit_code
+
+
+def _close_direct_lane_tmp(args: argparse.Namespace) -> None:
+    """``close_dispatch_tmp`` once this process wrote the receipt and the report; never raises.
+
+    Without both the dir stays: it is then the only evidence. A lane through the envelope
+    closes itself and never sets the mark.
+    """
+    if vars(args).get("_receipt_and_report_written") is not True:
+        return
+    try:
+        import worktree_location  # noqa: PLC0415
+        from dispatch_worktree_isolation import resolve_consumer_project_root  # noqa: PLC0415
+
+        worktree_location.close_dispatch_tmp(
+            args.dispatch_id, _resolve_state_dir(), repo_root=resolve_consumer_project_root())
+    except Exception as exc:  # vnx-silent-except: the lane's outcome is decided; the dir stays, reason logged
+        logger.warning("dispatch tmp dir of %s kept: close failed: %s", args.dispatch_id, exc)
 
 
 def _route_to_provider_handler(args: argparse.Namespace, provider: str, parser: argparse.ArgumentParser) -> int:
