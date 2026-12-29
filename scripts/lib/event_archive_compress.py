@@ -11,6 +11,7 @@ them. ``bytes_read`` counts the bytes those reads actually took from disk.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import gzip
 import io
@@ -36,13 +37,15 @@ SKIPPED = "skipped"
 PAIR_REMOVED_PLAIN = "pair_removed_plain"
 PAIR_RECOMPRESSED = "pair_recompressed"
 DIVERGENT = "divergent"
+FAILED = "failed"
+_DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
 
 
 @dataclass
 class FileResult:
     path: str
     outcome: str
-    reason: Optional[str] = None  # skipped: locked|changed|too_large|no_space|mismatch
+    reason: Optional[str] = None  # skipped: locked|changed|too_large|no_space|mismatch; failed: the error
     plain_size: int = 0
     gz_path: Optional[str] = None
     gz_size: Optional[int] = None
@@ -53,6 +56,10 @@ class RoundResult:
     files: List[FileResult] = field(default_factory=list)
     stopped: str = "done"
     bytes_read: int = 0
+
+    @property
+    def has_failed(self) -> bool:
+        return any(f.outcome == FAILED for f in self.files)
 
     @property
     def has_divergent(self) -> bool:
@@ -93,7 +100,7 @@ def _snap(path: Path) -> Optional[Tuple[int, int, int]]:
 
 
 def _compare(gz: Path, plain: Path) -> str:
-    """``equal``, ``prefix`` (the gz decompresses to a prefix of the plain) or ``different``; an unreadable gz raises."""
+    """``equal``, ``prefix`` (the gz decompresses to a prefix of the plain) or ``different``; an unreadable or invalid gz raises."""
     with _open_counted(gz) as raw, gzip.GzipFile(fileobj=raw, mode="rb") as g, _open_counted(plain) as p:
         while True:
             chunk = g.read(CHUNK)
@@ -107,7 +114,11 @@ def _compare(gz: Path, plain: Path) -> str:
 def _kind(gz: Path, plain: Path) -> str:
     try:
         return _compare(gz, plain)
-    except (OSError, EOFError, zlib.error):
+    except OSError as exc:
+        if exc.errno is not None:  # the file system failed or a file is gone: nothing is known about the pair
+            raise
+        return "different"  # no errno: gzip.BadGzipFile, the gz itself is wrong
+    except (EOFError, zlib.error):
         return "different"
 
 
@@ -214,6 +225,21 @@ def _replace_under_lock(res, plain, gz, snap, gz_snap, kind, scratch) -> FileRes
     return res
 
 
+def _turn(plain: Path, manual: bool, max_file_bytes: int, free_space: Callable[[Path], int]) -> FileResult:
+    """The turn of one file: its ``OSError`` is its own result and the round goes on; a full disk raises."""
+    try:
+        size = (_snap(plain) or (0, 0, 0))[1]
+        if not manual and size > max_file_bytes:
+            return FileResult(str(plain), SKIPPED, "too_large", plain_size=size)
+        return _settle(plain, free_space)
+    except OSError as exc:
+        if exc.errno in _DISK_FULL:
+            raise
+        if isinstance(exc, FileNotFoundError) and not os.path.lexists(plain):
+            return FileResult(str(plain), SKIPPED, "changed")  # done by somebody else
+        return FileResult(str(plain), FAILED, f"{type(exc).__name__}: {exc.strerror or exc}")
+
+
 def symlinked_root(store_root: Path, archive: Path) -> Optional[Path]:
     """The first symlink on the way from *archive* up to *store_root* (the archive itself first).
 
@@ -270,7 +296,8 @@ def compress_archive_round(
     An automatic round stops at the first budget that runs out (checked before
     each file) and skips a file over *max_file_bytes* as ``too_large``; a manual
     round takes it. ``free_space`` under twice the size is ``no_space``. An
-    ``OSError`` (a failed read or write) propagates: it is never a success.
+    ``OSError`` on one file is ``failed`` for that file, never a success, and it
+    does not count against *max_files*; a full disk propagates.
     """
     if isinstance(directories, (str, Path)):
         directories = [directories]
@@ -288,13 +315,9 @@ def compress_archive_round(
                 result.stopped = "max_seconds"
             if result.stopped != "done":
                 break
-            size = (_snap(plain) or (0, 0, 0))[1]
-            if not manual and size > max_file_bytes:
-                result.files.append(FileResult(str(plain), SKIPPED, "too_large", plain_size=size))
-                continue
-            outcome = _settle(plain, free_space)
+            outcome = _turn(plain, manual, max_file_bytes, free_space)
             result.files.append(outcome)
-            if outcome.reason != "no_space":
+            if outcome.reason not in ("no_space", "too_large") and outcome.outcome != FAILED:
                 handled += 1
     finally:
         _READS.reset(token)

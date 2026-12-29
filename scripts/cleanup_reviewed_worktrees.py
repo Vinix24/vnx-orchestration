@@ -1097,7 +1097,7 @@ def compress_event_archive(repo_root: Path) -> None:
     changes the sweep's exit code. Every outcome is one or more stderr lines."""
     try:
         import vnx_paths
-        from event_archive_compress import DIVERGENT, compress_archive_round, symlinked_root
+        from event_archive_compress import DIVERGENT, FAILED, compress_archive_round, symlinked_root
         from vnx_data_footprint_probe import compress_days
 
         store_root = vnx_paths.resolve_data_root(repo_root)
@@ -1120,6 +1120,8 @@ def compress_event_archive(repo_root: Path) -> None:
     for entry in result.files:
         if entry.outcome == DIVERGENT:
             print(f"cleanup_reviewed_worktrees: divergent paar blijft staan: {entry.path} {entry.gz_path}", file=sys.stderr)
+        elif entry.outcome == FAILED:
+            print(f"cleanup_reviewed_worktrees: archiefbestand mislukt: {entry.path}: {entry.reason}", file=sys.stderr)
 
 
 def _links_note(links: dict[str, str]) -> str:

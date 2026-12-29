@@ -10,7 +10,7 @@ With ``--apply`` it runs ``compress_archive_round(..., manual=True)``.
 
 Exit codes:
   0  clean (a skipped outside_store entry is not divergent)
-  1  any other failure (a failed read or write)
+  1  a failed read or write: a ``failed`` file (the others are done) or the round itself
   2  usage or resolution error (unknown project, no archive directory)
   3  at least one pair is divergent (never removed, only reported)
 """
@@ -139,6 +139,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         for r in rows:
             print(f"{r['path']}\t{r['outcome']}\t{r['reason'] or '-'}\t{r['bytes_before']}\t{r['bytes_after']}")
         print("totals: " + " ".join(f"{k}={v}" for k, v in report["totals"].items()) + f" stopped={stopped}")
+    if any(r["outcome"] == eac.FAILED for r in rows):
+        return 1
     return 3 if report["totals"]["divergent"] else 0
 
 
