@@ -1,9 +1,11 @@
 """OI-3664 part 2: the state, doctor and one inbox point say when a claude login ends. The CLI is a stand-in script."""
 from __future__ import annotations
 
+import fcntl
 import json
 import sqlite3
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -364,3 +366,49 @@ def test_a_store_that_cannot_be_read_stands_in_the_line(cli, folders, inbox, nam
     got = inbox.build()
     assert got["status"] == "ending" and "the inbox is not up to date" in got["line"]
     assert not (inbox.where("one") / oq.STATE_FILENAME).exists()
+
+
+@pytest.mark.parametrize("closing", [False, True])
+def test_a_held_inbox_lock_stops_nothing_and_the_next_build_writes(cli, folders, inbox, monkeypatch, closing):
+    _install(cli, folders, _PAIR["ending"], _PAIR["ended"])
+    if closing:  # two open points, each due to close
+        for revision, folder in enumerate((_FIRST, _SECOND), 1):
+            oq.open_point("one", bron=login_notice.BRON, ref=login_notice.REF, revisie=revision, vraag="q",
+                          sluit_bij="x", opened_by=login_notice.OPENED_BY, state_dir=inbox.where("one"),
+                          extra={"login_folder": folder, "login_last_date": None})
+        _install(cli, folders, _PAIR["good"], _PAIR["good"])
+    measured = _measure()  # measured up front: only the inbox is inside the 5 seconds
+    monkeypatch.setattr(login_notice, "measure", lambda **kw: dict(measured))
+    ledger = inbox.where("one") / oq.LEDGER_FILENAME
+    before = ledger.read_bytes() if closing else b""
+    got = []
+    # a daemon thread: without the deadline the call never comes back, and the test still ends
+    call = threading.Thread(target=lambda: got.append(inbox.build()), daemon=True)
+    with (inbox.where("one") / oq.LOCK_FILENAME).open("a") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        call.start()
+        call.join(5)
+        returned, after = list(got), ledger.read_bytes() if ledger.exists() else b""
+    call.join(5)
+    assert returned, "refresh still waits for the lock"
+    assert returned[0]["line"] == measured["line"] + "; the inbox is not up to date (TimeoutError)"
+    assert after == before
+    inbox.build()
+    assert inbox.points() == ([("beantwoord", 1, _FIRST), ("beantwoord", 2, _SECOND)] if closing
+                              else [("open", 1, _SECOND)])
+
+
+def test_a_good_login_does_not_wait_for_a_held_inbox_lock(cli, folders, inbox, monkeypatch):
+    monkeypatch.setenv("VNX_ACCOUNT_DIRS", "[]")
+    cli.install(_PAIR["good"])
+    measured = _measure()
+    assert len(measured["logins"]) == 1
+    monkeypatch.setattr(login_notice, "measure", lambda **kw: dict(measured))
+    got = []
+    call = threading.Thread(target=lambda: got.append(inbox.build()), daemon=True)
+    with (inbox.where("one") / oq.LOCK_FILENAME).open("a") as held:
+        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        call.start()
+        call.join(5)
+        returned = list(got)
+    assert returned and returned[0]["line"] == "logins: every claude login is good"
