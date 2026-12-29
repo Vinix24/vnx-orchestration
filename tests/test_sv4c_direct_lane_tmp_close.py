@@ -39,7 +39,7 @@ def lane(tmp_path, monkeypatch):
     def spawn(**kwargs):
         state["seen"].append(kwargs["extra_env"].get("TMPDIR"))
         return codex_spawn.CodexSpawnResult(**{
-            "returncode": 0, "completion_text": "done", "events": [], "session_id": None,
+            "returncode": 0, "completion_text": "done", "events_written": 0, "session_id": None,
             "timed_out": False, **state["outcome"]})
 
     monkeypatch.setattr(env_loader, "load_env", lambda: None)
@@ -73,16 +73,22 @@ def test_a_receipted_run_leaves_no_tmpdir(lane, outcome, code):
 
 @pytest.mark.parametrize("writer", ["emit_dispatch_receipt", "emit_unified_report"])
 def test_without_receipt_or_report_the_tmpdir_stays(lane, monkeypatch, writer):
+    reached = []
+
     def refuse(**kwargs):
+        reached.append(writer)
         raise RuntimeError("refused")
 
     monkeypatch.setattr(governance_emit, writer, refuse)
     monkeypatch.setattr(pd, "_EMIT_RETRY_DELAY", 0)
     assert lane["run"]()[0] == 1
+    assert reached, f"the run never reached {writer}"
     assert lane["tmp"].is_dir()
 
 
-def test_a_live_process_group_keeps_the_tmpdir(lane, caplog):
+def test_a_live_process_group_keeps_the_tmpdir(lane, monkeypatch, caplog):
+    # A sandbox may refuse `ps`; the child leads its own group, so its pid is the whole snapshot.
+    monkeypatch.setattr(dispatch_process_registry, "_snapshot_group_members", lambda pgid: [pgid])
     proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
     try:
         dispatch_process_registry.record_dispatch_pgids(DID, [proc.pid], repo_root=lane["repo"])
