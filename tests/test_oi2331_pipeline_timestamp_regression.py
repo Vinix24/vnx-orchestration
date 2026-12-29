@@ -27,10 +27,16 @@ os.environ.setdefault("VNX_HOME", str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("VNX_DATA_DIR", str(Path(__file__).resolve().parent.parent / ".vnx-data"))
 os.environ.setdefault("VNX_STATE_DIR", str(Path(__file__).resolve().parent.parent / ".vnx-data/state"))
 
-_NOW_TS = datetime.now(timezone.utc).timestamp()
-_INT_SECONDS = int(_NOW_TS)
-_INT_MILLIS = int(_NOW_TS * 1000)
-_FLOAT_SECONDS = _NOW_TS
+def _int_seconds() -> int:
+    return int(datetime.now(timezone.utc).timestamp())
+
+
+def _int_millis() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
+
+
+def _float_seconds() -> float:
+    return datetime.now(timezone.utc).timestamp()
 
 
 def _write_receipts(path: Path, timestamps) -> None:
@@ -54,7 +60,7 @@ def test_quality_digest_load_receipts_int_seconds(tmp_path):
     from build_t0_quality_digest import _load_recent_receipts
 
     receipts_path = tmp_path / "t0_receipts.ndjson"
-    _write_receipts(receipts_path, [_INT_SECONDS])
+    _write_receipts(receipts_path, [_int_seconds()])
     result = _load_recent_receipts(tmp_path, hours=1)
     assert len(result) == 1, f"Expected 1 receipt, got {len(result)}"
 
@@ -64,7 +70,7 @@ def test_quality_digest_load_receipts_int_millis(tmp_path):
     from build_t0_quality_digest import _load_recent_receipts
 
     receipts_path = tmp_path / "t0_receipts.ndjson"
-    _write_receipts(receipts_path, [_INT_MILLIS])
+    _write_receipts(receipts_path, [_int_millis()])
     result = _load_recent_receipts(tmp_path, hours=1)
     assert len(result) == 1, f"Expected 1 receipt, got {len(result)}"
 
@@ -74,7 +80,7 @@ def test_quality_digest_load_receipts_float_epoch(tmp_path):
     from build_t0_quality_digest import _load_recent_receipts
 
     receipts_path = tmp_path / "t0_receipts.ndjson"
-    _write_receipts(receipts_path, [_FLOAT_SECONDS])
+    _write_receipts(receipts_path, [_float_seconds()])
     result = _load_recent_receipts(tmp_path, hours=1)
     assert len(result) == 1, f"Expected 1 receipt, got {len(result)}"
 
@@ -85,9 +91,9 @@ def test_quality_digest_load_receipts_mixed_types(tmp_path):
 
     receipts_path = tmp_path / "t0_receipts.ndjson"
     _write_receipts(receipts_path, [
-        _INT_SECONDS,
-        _INT_MILLIS,
-        _FLOAT_SECONDS,
+        _int_seconds(),
+        _int_millis(),
+        _float_seconds(),
         datetime.now(timezone.utc).isoformat(),
     ])
     result = _load_recent_receipts(tmp_path, hours=1)
@@ -163,7 +169,7 @@ def test_weekly_digest_int_timestamp_no_typeerror(tmp_path):
     import weekly_digest as wd
 
     receipts_path = tmp_path / "t0_receipts.ndjson"
-    _write_receipts(receipts_path, [_INT_SECONDS, _INT_MILLIS])
+    _write_receipts(receipts_path, [_int_seconds(), _int_millis()])
 
     orig = wd.RECEIPTS_PATH
     wd.RECEIPTS_PATH = receipts_path

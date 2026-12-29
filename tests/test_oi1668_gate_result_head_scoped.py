@@ -60,7 +60,8 @@ SHA_B = "1f8c985f73d3e5900034b9eb93ff36479a3bfc82"
 # OI-1569 recency gate: a lane_exhausted fixture must carry a FRESH
 # recorded_at, or the handler tests below would exercise the TTL branch
 # instead of the head-scoping branch they are about.
-_FRESH_RECORDED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _decided_pass(commit_sha: str, **overrides: Any) -> Dict[str, Any]:
@@ -281,7 +282,7 @@ def _lane_exhausted(commit_sha: str) -> Dict[str, Any]:
         "summary": "codex_gate not executable",
         "contract_hash": "",
         "report_path": "",
-        "recorded_at": _FRESH_RECORDED_AT,
+        "recorded_at": _fresh_recorded_at(),
         "branch": "dispatch/20260907-golfb-b2a-forge-client",
         "commit_sha": commit_sha,
     }

@@ -36,7 +36,8 @@ import review_stack_support  # puts scripts/ and scripts/lib on sys.path
 from review_stack_support import BRANCH, HEAD_SHA, PR, build_project_store, isolate_config_registry, pin_legacy_review_config
 
 CLEAN_REPORT = "## Findings\n\nBlocking count: 0\nAdvisory count: 0\n"
-_FRESH_RECORDED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @pytest.fixture(autouse=True)
@@ -236,7 +237,7 @@ def test_live_takeover_request_still_stamps_failure_reason_and_takeover_from(env
             "contact us via api-feedback@moonshot.cn', "
             "'type': 'access_terminated_error'}}"
         ),
-        "recorded_at": _FRESH_RECORDED_AT, "branch": BRANCH, "commit_sha": HEAD_SHA,
+        "recorded_at": _fresh_recorded_at(), "branch": BRANCH, "commit_sha": HEAD_SHA,
     }
     (env["results_dir"] / f"pr-{PR}-kimi_gate.json").write_text(
         json.dumps(exhausted, indent=2), encoding="utf-8",

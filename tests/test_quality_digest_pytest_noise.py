@@ -18,8 +18,6 @@ os.environ.setdefault("VNX_STATE_DIR", str(SCRIPTS.parent / ".vnx-data/state"))
 
 from build_t0_quality_digest import _load_recent_receipts  # noqa: E402
 
-NOW = datetime.now(timezone.utc).timestamp()
-
 
 def _write(state_dir: Path, *records) -> None:
     (state_dir / "t0_receipts.ndjson").write_text(
@@ -28,7 +26,7 @@ def _write(state_dir: Path, *records) -> None:
 
 def _receipt(dispatch_id: str, **extra) -> dict:
     rec = {"event_type": "task_complete", "dispatch_id": dispatch_id,
-           "status": "success", "timestamp": NOW}
+           "status": "success", "timestamp": datetime.now(timezone.utc).timestamp()}
     rec.update(extra)
     return rec
 

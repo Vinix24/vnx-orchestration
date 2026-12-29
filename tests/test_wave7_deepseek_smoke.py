@@ -18,6 +18,7 @@ Verifies DeepSeek V4 lane via LiteLLM bridge (no real API calls):
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -36,7 +37,16 @@ from provider_spawns.litellm_spawn import LiteLLMSpawnResult
 class TestProviderDispatchRoutesDeepSeek:
     """provider_dispatch.main routes --provider litellm:deepseek to spawn_litellm."""
 
-    def test_provider_dispatch_routes_deepseek(self):
+    def test_provider_dispatch_routes_deepseek(self, tmp_path, monkeypatch):
+        # the lane makes a real worktree: give it a project of its own, with an origin/main
+        repo = tmp_path / "project"
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@vnx.local"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        for step in (["commit", "-q", "--allow-empty", "-m", "base"], ["remote", "add", "origin", str(repo)],
+                     ["fetch", "-q", "origin"]):
+            subprocess.run([*git, *step], check=True)
+        monkeypatch.setenv("VNX_PROJECT_ROOT", str(repo))
+
         mock_result = LiteLLMSpawnResult(
             returncode=0,
             completion_text="ok",
@@ -63,6 +73,7 @@ class TestProviderDispatchRoutesDeepSeek:
                 ])
 
         assert rc == 0, f"expected exit 0, got {rc}"
+        assert (repo / ".vnx-data" / "worktrees").is_dir(), "the worktree was not made in the own project"
         assert mock_spawn.called, "spawn_litellm was not called"
         call_kwargs = mock_spawn.call_args
         model = (call_kwargs[1] if call_kwargs[1] else {}).get("model") or (
