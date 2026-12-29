@@ -1,0 +1,1 @@
+- Fourteen tests no longer write in `.vnx-attest` of the checkout, and the checkout guard names a test that changes or adds a file there (OI-3534).

@@ -43,6 +43,13 @@ import plan_gate_panel as pgp  # noqa: E402
 from fixtures.dispatches_schema_fixture import ensure_dispatches_columns  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _seat_ledger_in_tmp(monkeypatch, tmp_path):
+    """No test here writes the seat ledger of the checkout; a test's own patch comes later and wins."""
+    ledger = tmp_path / ".vnx-attest" / "plan-gate-seats.ndjson"
+    monkeypatch.setattr(pgp, "_resolve_seat_ledger_path", lambda data_dir: ledger)
+
+
 def _bootstrap(tmp_path: Path) -> Path:
     """A pre-migrated store (tracks + plan-gate schema), same as
     test_plan_gate_panel.py::_bootstrap."""

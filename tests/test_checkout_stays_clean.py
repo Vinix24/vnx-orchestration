@@ -79,6 +79,37 @@ def test_b_deeper():
     assert (tmp_path / ".vnx-data" / "locks").is_dir() and (tmp_path / "build" / "bdist").is_dir()
 
 
+@pytest.mark.parametrize("write, entry", [
+    ("(ATTEST / 'seats.ndjson').open('a').write('two')", ".vnx-attest/seats.ndjson (changed)"),
+    ("(ATTEST / 'gates.ndjson').write_text('x')", ".vnx-attest/gates.ndjson"),
+])
+def test_a_write_in_an_existing_attest_directory_is_named(tmp_path, write, entry):
+    (tmp_path / ".vnx-attest").mkdir()
+    (tmp_path / ".vnx-attest" / "seats.ndjson").write_text("one")
+    result = _run(tmp_path, _HEAD + f"""
+ATTEST = ROOT / ".vnx-attest"
+
+def test_writes():
+    {write}
+""")
+    assert result.returncode == 1, result.stdout
+    assert "test_writes left new entries" in result.stdout
+    assert f": {entry}. Write under tmp_path instead." in result.stdout
+
+
+def test_reading_attest_and_resizing_a_root_file_are_no_finding(tmp_path):
+    (tmp_path / ".vnx-attest").mkdir()
+    (tmp_path / ".vnx-attest" / "seats.ndjson").write_text("one")
+    (tmp_path / "notes.txt").write_text("one")
+    result = _run(tmp_path, _HEAD + """
+def test_reads():
+    assert (ROOT / ".vnx-attest" / "seats.ndjson").read_text() == "one"
+    (ROOT / "notes.txt").write_text("longer than before")
+""")
+    assert result.returncode == 0, result.stdout
+    assert "new entries" not in result.stdout
+
+
 @pytest.mark.parametrize("name", [".git", "__pycache__", ".pytest_cache", ".coverage",
                                   ".coverage.host.1", "junit.xml"])
 def test_left_out_name_gives_nothing(tmp_path, name):
