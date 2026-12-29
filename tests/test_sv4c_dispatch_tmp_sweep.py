@@ -315,3 +315,14 @@ def test_a_dirty_worktree_keeps_the_dir_of_a_crashed_dispatch(tmp_on, tmp_path):
     res = _sweep(tmp_path)
     assert wt.exists() and d.exists()
     assert res.tmp_kept[0]["reason"] == "no end receipt and its dirty worktree is kept"
+
+
+def test_an_unread_process_record_is_no_proof_of_death(tmp_path, monkeypatch, caplog):
+    import dispatch_process_registry
+
+    def unread(*a, **k):
+        raise OSError("record unread")
+
+    monkeypatch.setattr(dispatch_process_registry, "live_process_groups", unread)
+    assert osweep._proven_dead(DID, tmp_path) is False
+    assert "record unread" in caplog.text
