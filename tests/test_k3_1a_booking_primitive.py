@@ -39,6 +39,7 @@ for _path in (str(REPO_ROOT), str(REPO_ROOT / "scripts"), str(REPO_ROOT / "scrip
 
 import cost_ledger  # noqa: E402
 import harness_run_cost  # noqa: E402
+import paid_lane_budget  # noqa: E402
 import provider_costs  # noqa: E402
 
 PROJECT = "vnx-dev"
@@ -309,3 +310,93 @@ def test_door_refusal_reason_reads_only_a_provable_refusal(text, expected):
 )
 def test_attempt_reason_is_a_bounded_token_or_the_fallback(reason, expected):
     assert harness_run_cost.attempt_reason(reason, "spawn_refused") == expected
+
+
+# ---------------------------------------------------------------------------
+# OI-3802: an attempt that runs off peak is booked at the off-peak price
+# ---------------------------------------------------------------------------
+
+# 1M uncached input plus 1M output on deepseek-v4-pro: 1.32 + 3.96 at peak, half that off peak.
+_PEAK_USD = 5.28
+_OFF_PEAK_USD = 2.64
+_MILLION_EACH = {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "cache_read_tokens": 0,
+                 "cache_creation_5m_tokens": 0, "cache_creation_1h_tokens": 0}
+
+
+def _utc(day: int, hour: int, minute: int = 0) -> datetime:
+    """A moment in October 2026: the 27th is a Tuesday, the 31st a Saturday."""
+    return datetime(2026, 10, day, hour, minute, tzinfo=timezone.utc)
+
+
+def _priced_attempt(started, ended, **overrides) -> "harness_run_cost.AttemptRun":
+    values = {"provider": "deepseek-harness", "model": "deepseek-v4-pro", "started": started,
+              "ended": ended, "execution_id": EXEC_A, "outcome": harness_run_cost.ATTEMPT_RAN,
+              "token_usage": _MILLION_EACH}
+    values.update(overrides)
+    return harness_run_cost.AttemptRun(**values)
+
+
+def _book_attempt(run, ledger_path) -> dict:
+    record, reason = harness_run_cost.record_attempt_run(
+        run, project_id=PROJECT, producer=PRODUCER, ref="pr-1", role="review", ledger_path=ledger_path,
+    )
+    assert reason is None
+    return record
+
+
+@pytest.mark.parametrize("started, ended, peak", [
+    (_utc(27, 12), _utc(27, 12, 5), False),        # weekday, off peak
+    (_utc(31, 7), _utc(31, 7, 5), False),          # Saturday, at a weekday peak hour
+    (_utc(27, 7), _utc(27, 7, 5), True),           # inside a peak window
+    (_utc(27, 0, 58), _utc(27, 1, 3), True),       # into the first window
+    (_utc(27, 3, 58), _utc(27, 4, 3), True),       # out of the first window
+    (_utc(27, 5, 58), _utc(27, 6, 3), True),       # into the second window
+    (_utc(27, 9, 58), _utc(27, 10, 3), True),      # out of the second window
+    (_utc(27, 0, 58), _utc(27, 1), True),          # ends on the first peak instant
+    (_utc(27, 4), _utc(27, 5, 59), False),         # from the first off-peak instant
+    (_utc(27, 5), _utc(27, 11), True),             # a whole window in between
+    (_utc(30, 23), _utc(31, 7), False),            # Friday night into Saturday
+    (_utc(27, 12).replace(tzinfo=None), _utc(27, 12, 5), True),
+    (_utc(27, 12), _utc(27, 12, 5).replace(tzinfo=None), True),
+])
+def test_an_attempt_is_priced_by_its_whole_window(ledger, started, ended, peak):
+    record = _book_attempt(_priced_attempt(started, ended), ledger)
+
+    assert [segment["peak"] for segment in record["segments"]] == [peak]
+    assert record["cost_usd"] == pytest.approx(_PEAK_USD if peak else _OFF_PEAK_USD)
+
+
+@pytest.mark.parametrize("start, end", [
+    (None, _utc(27, 12)), (_utc(27, 12), None), ("2026-10-27T12:00:00Z", _utc(27, 12)),
+    (_utc(27, 12, 5), _utc(27, 12)),
+])
+def test_a_window_that_proves_nothing_is_not_off_peak(start, end):
+    assert provider_costs.window_is_off_peak(start, end) is False
+
+
+@pytest.mark.parametrize("overrides", [
+    {"provider": "glm-harness", "model": "glm-5.2"},
+    {"outcome": harness_run_cost.ATTEMPT_REFUSED},
+    {"token_usage": None},
+])
+def test_an_attempt_without_a_split_or_without_usage_gets_no_segments(ledger, overrides):
+    record = _book_attempt(_priced_attempt(_utc(27, 12), _utc(27, 12, 5), **overrides), ledger)
+
+    assert "segments" not in record
+
+
+def test_an_off_peak_attempt_booked_twice_is_one_line(ledger):
+    run = _priced_attempt(_utc(27, 12), _utc(27, 12, 5))
+
+    first = _book_attempt(run, ledger)
+    _book_attempt(run, ledger)
+
+    assert _lines(ledger) == [first]
+
+
+def test_the_daily_total_of_an_off_peak_attempt_is_the_off_peak_amount(ledger):
+    _book_attempt(_priced_attempt(_utc(27, 12), _utc(27, 12, 5)), ledger)
+
+    spend = paid_lane_budget._spent_from_ledger(cost_ledger.aggregate_runs(ledger), _utc(27, 12).date())
+
+    assert (spend.total_usd, spend.unknown_cost_count) == (pytest.approx(_OFF_PEAK_USD), 0)

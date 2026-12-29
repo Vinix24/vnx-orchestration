@@ -20,7 +20,7 @@ import logging
 import os
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -136,6 +136,32 @@ def _segment_cost(version, segment: dict) -> float:
     return cost
 
 
+# DeepSeek's peak windows on a weekday, as ``[from, until)`` UTC hours (ADR-040).
+_PEAK_WINDOWS_UTC = ((1, 4), (6, 10))
+
+
+def window_is_off_peak(start: object, end: object) -> bool:
+    """True only when no instant from ``start`` through ``end`` lies in a peak window.
+
+    A start or end that is missing or has no zone, and an end before the start,
+    prove nothing: the answer is False, so the run is priced at the peak rate.
+    """
+    if not all(isinstance(moment, datetime) and moment.utcoffset() is not None for moment in (start, end)):
+        return False
+    first, last = _as_utc(start), _as_utc(end)
+    if last < first:
+        return False
+    day = first.date()
+    while day <= last.date():
+        if day.weekday() < 5:
+            for opens, closes in _PEAK_WINDOWS_UTC:
+                if (first < datetime.combine(day, time(closes), timezone.utc)
+                        and last >= datetime.combine(day, time(opens), timezone.utc)):
+                    return False
+        day += timedelta(days=1)
+    return True
+
+
 def _is_peak(ts: object) -> bool:
     """Classify a timestamp against the DeepSeek peak window (ADR-040).
 
@@ -147,7 +173,7 @@ def _is_peak(ts: object) -> bool:
     if dt.weekday() >= 5:  # Saturday / Sunday
         return False
     hour = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
-    return (1.0 <= hour < 4.0) or (6.0 <= hour < 10.0)
+    return any(opens <= hour < closes for opens, closes in _PEAK_WINDOWS_UTC)
 
 
 def _segment_is_peak(segment: dict, has_split: bool) -> bool:
