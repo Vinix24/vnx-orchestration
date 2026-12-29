@@ -113,7 +113,7 @@ def test_a_failed_store_or_worker_keeps_the_tree_and_publishes_nothing(lane, sta
 
 def test_a_failed_store_with_the_file_committed_leaves_the_local_branch(lane):  # OI-3779
     (lane.state / "reproductions").write_text("a file")
-    lane.run(lambda wt: (write_test(wt), git(wt, "add", "tests"), git(wt, "commit", "-qm", "the test")))
+    lane.run(lambda wt: (write_test(wt), (wt / ".gitignore").write_text(".vnx/\n"), git(wt, "add", "."), git(wt, "commit", "-qm", "the test")))
     assert not lane.wt.exists() and "assert 1 == 2" in subprocess.run(
         ["git", "show", f"dispatch/{DID}:tests/{NAME}"], cwd=lane.state.parent / "repo", capture_output=True).stdout.decode("latin-1")
 
