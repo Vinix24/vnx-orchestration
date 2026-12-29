@@ -61,7 +61,7 @@ def state_path(state_dir: Path, pr: int) -> Path:
 
 
 def _well_formed(data: Any, project_id: str, pr: int) -> bool:
-    if not isinstance(data, dict) or set(data) != set(_FIELDS):
+    if not isinstance(data, dict) or set(data) - {"branch"} != set(_FIELDS) or not isinstance(data.get("branch", ""), str):
         return False
     end = data["end"]
     return (data["schema"] == SCHEMA and data["project_id"] == project_id and data["pr"] == pr
