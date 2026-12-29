@@ -1,8 +1,8 @@
 """Read Profile A of ``vnx-ci.yml`` in either shape, finding jobs by display name, never by id.
 
 ``single``: one job carries every step and the required check name (today).
-``aggregator`` (C3): four ``Profile A shard (k/4)`` jobs, ``Profile A guards``, and the required
-job, which needs all five and runs ``if: always()``. Anything else raises ``WorkflowShapeError``;
+``aggregator`` (C3): N ``Profile A shard (k/N)`` jobs, ``Profile A guards``, and the required
+job, which needs them all and runs ``if: always()``. Anything else raises ``WorkflowShapeError``;
 a missing job is never answered with an empty list.
 """
 

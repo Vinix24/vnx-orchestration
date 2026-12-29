@@ -22,7 +22,7 @@ def _doc(path: Path = AGGREGATOR) -> dict:
 def _single() -> dict:
     """The real workflow without shards and guards: the single shape the required job had before C3."""
     doc = copy.deepcopy(_doc(REAL))
-    for job_id in [*(f"profile-a-shard-{k}" for k in range(1, 5)), "profile-a-guards"]:
+    for job_id in [*(f"profile-a-shard-{k}" for k in range(1, 9)), "profile-a-guards"]:
         doc["jobs"].pop(job_id)
     return doc
 
@@ -30,12 +30,12 @@ def _single() -> dict:
 def test_the_real_workflow_is_the_aggregator_shape():
     a = shape.profile_a(REAL)
     assert a.shape == shape.AGGREGATOR
-    assert [j.role for j in a.jobs] == [shape.ROLE_SHARD] * 4 + [shape.ROLE_GUARDS, shape.ROLE_AGGREGATOR]
+    assert [j.role for j in a.jobs] == [shape.ROLE_SHARD] * 8 + [shape.ROLE_GUARDS, shape.ROLE_AGGREGATOR]
     assert a.required_job.name == shape.REQUIRED_CHECK_NAME and a.required_job.job_id == "profile-a"
     assert a.job_running("Side-door exhaustiveness audit").name == "Profile A guards"
     assert a.job_running("Legacy path gate").name == "Profile A guards"
     timeouts = a.timeouts()
-    assert [timeouts.pop(f"profile-a-shard-{k}") for k in range(1, 5)] == [26] * 4
+    assert [timeouts.pop(f"profile-a-shard-{k}") for k in range(1, 9)] == [26] * 8
     assert timeouts.pop("profile-a-guards") == 15 and "80" in timeouts.pop("profile-a") and timeouts == {}
     assert shape.profile_a(_single()).shape == shape.SINGLE
 

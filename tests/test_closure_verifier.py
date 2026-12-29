@@ -1296,7 +1296,7 @@ class TestTrackClosureFromTracksDb:
 # --- skipped Profile A shards next to a green aggregator (OI-2993)
 
 _AGG = "Profile A (doctor + core tests)"
-_SHARDS = [f"Profile A shard ({k}/4)" for k in range(1, 5)]
+_SHARDS = [f"Profile A shard ({k}/8)" for k in range(1, 9)]
 
 
 def _cr(name, conclusion="SUCCESS", status="COMPLETED"):
@@ -1323,7 +1323,7 @@ def test_skipped_shard_without_a_green_aggregator_is_not_green():
 
 
 def test_a_skipped_check_with_another_name_is_not_green():
-    for name in ("VNX CI", "Profile A shard (5/4)", "Profile A", None):
+    for name in ("VNX CI", "Profile A shard (9/8)", "Profile A shard (1/4)", "Profile A", None):
         rollup = _serial() + [_cr(name, "SKIPPED")]
         assert cv._rollup_all_green(rollup) is False, name
 

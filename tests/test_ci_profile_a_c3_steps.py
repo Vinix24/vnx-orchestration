@@ -18,7 +18,8 @@ import ci_workflow_shape as shape
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "vnx-ci.yml"
-SHARDS = [f"profile-a-shard-{k}" for k in range(1, 5)]
+SHARDS = [f"profile-a-shard-{k}" for k in range(1, 9)]
+EVERY = tuple(range(1, 9))
 sys.path.insert(0, str(REPO / "scripts" / "ci"))
 import profile_a_shard  # noqa: E402  (a sibling script, not a package)
 import test_shard_plan as tsp  # noqa: E402
@@ -56,7 +57,7 @@ def _needs(result="success", profile="heavy", guards="success", **overrides):
 
 
 @pytest.mark.parametrize("needs, xdist_off, profile, evidence, mode", [
-    (_needs(), "false", "heavy", (1, 2, 3, 4), "sharded"),
+    (_needs(), "false", "heavy", EVERY, "sharded"),
     (_needs(profile="light"), "false", "light", (), "light"),
     (_needs(result="skipped", profile=""), "true", "heavy", (), "serial"),
 ], ids=["sharded", "light", "serial"])
@@ -65,17 +66,17 @@ def test_a_green_decision_writes_exactly_its_mode(tmp_path, needs, xdist_off, pr
 
 
 @pytest.mark.parametrize("needs, xdist_off, profile, evidence, rc", [
-    (_needs(), "false", "heavy", (1, 2, 4), 1),
-    (_needs(**{"profile-a-shard-3": {"result": "failure", "outputs": {"profile": "heavy"}}}), "false", "heavy", (1, 2, 3, 4), 1),
-    (_needs(result="skipped"), "false", "heavy", (1, 2, 3, 4), 1),
-    (_needs(result="cancelled"), "false", "heavy", (1, 2, 3, 4), 1),
-    (_needs(guards="failure"), "false", "heavy", (1, 2, 3, 4), 1),
-    (_needs(), "true", "heavy", (1, 2, 3, 4), 1),
-    (_needs(), "", "heavy", (1, 2, 3, 4), 2),
-    (_needs(), "yes", "heavy", (1, 2, 3, 4), 2),
-    (_needs(), "false", "", (1, 2, 3, 4), 2),
-    ("", "false", "heavy", (1, 2, 3, 4), 2),
-    ("{not json", "false", "heavy", (1, 2, 3, 4), 2),
+    (_needs(), "false", "heavy", (1, 2, 3, 4, 5, 6, 7), 1),
+    (_needs(**{"profile-a-shard-3": {"result": "failure", "outputs": {"profile": "heavy"}}}), "false", "heavy", EVERY, 1),
+    (_needs(result="skipped"), "false", "heavy", EVERY, 1),
+    (_needs(result="cancelled"), "false", "heavy", EVERY, 1),
+    (_needs(guards="failure"), "false", "heavy", EVERY, 1),
+    (_needs(), "true", "heavy", EVERY, 1),
+    (_needs(), "", "heavy", EVERY, 2),
+    (_needs(), "yes", "heavy", EVERY, 2),
+    (_needs(), "false", "", EVERY, 2),
+    ("", "false", "heavy", EVERY, 2),
+    ("{not json", "false", "heavy", EVERY, 2),
 ], ids=["shard-without-evidence", "shard-failure", "shards-skipped-while-xdist-on", "shards-cancelled", "guards-failure",
         "shards-ran-while-xdist-off", "flag-empty", "flag-unknown", "profile-missing", "needs-empty", "needs-malformed"])
 def test_a_red_or_unreadable_decision_writes_no_mode_and_fails_the_step(tmp_path, needs, xdist_off, profile, evidence, rc):
