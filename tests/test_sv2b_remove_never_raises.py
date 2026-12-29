@@ -3,6 +3,7 @@
 ``VNX_WORKTREE_ROOT`` points at a directory whose storage parent does not exist (an unmounted
 scratch volume). Absence is not proven, so the claim stays; this process's occupancy lock goes.
 """
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -132,3 +133,99 @@ def test_if_present_reports_a_real_classification_as_reaped(env, monkeypatch):
     dwi._release_occupancy(wt)
     monkeypatch.setattr(dwi, "remove_dispatch_worktree", lambda *a, **k: "clean")
     assert dwi.remove_dispatch_worktree_if_present(DISPATCH, project_root=repo) is True
+
+
+def _made_under_root_a(env, monkeypatch) -> Path:
+    for name in ("a", "b"):
+        (env["tmp"] / name).mkdir()
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", str(env["tmp"] / "a"))
+    wt = dwi.create_dispatch_worktree(DISPATCH, project_root=env["repo"], base_ref="main")
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", str(env["tmp"] / "b"))
+    return wt
+
+
+@pytest.mark.parametrize("setting", ["moved", "gone"])
+def test_teardown_removes_the_tree_the_claim_names(env, monkeypatch, setting):
+    wt = _made_under_root_a(env, monkeypatch)
+    if setting == "gone":
+        monkeypatch.delenv("VNX_WORKTREE_ROOT")
+    data = env["tmp"] / "data"
+    assert dwi.remove_dispatch_worktree(
+        DISPATCH, project_root=env["repo"], terminal_id="T1", data_dir=data) == "clean"
+    assert not wt.exists()
+    assert dwi._read_claim(DISPATCH, env["repo"]) is None
+    assert str(wt) in (data / "events" / "T1.ndjson").read_text(encoding="utf-8")
+
+
+def test_dirty_tree_under_the_old_root_is_kept_with_its_claim(env, monkeypatch):
+    wt = _made_under_root_a(env, monkeypatch)
+    (wt / "f.txt").write_text("work\n", encoding="utf-8")
+    assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) == "dirty"
+    assert (wt / "f.txt").read_text(encoding="utf-8") == "work\n"
+    assert dwi._read_claim(DISPATCH, env["repo"]) is not None
+
+
+def test_parent_side_reap_finds_the_tree_under_the_old_root(env, monkeypatch):
+    wt = _made_under_root_a(env, monkeypatch)
+    dwi._release_occupancy(wt)
+    assert dwi.remove_dispatch_worktree_if_present(
+        DISPATCH, project_root=env["repo"], data_dir=env["tmp"] / "data") is True
+    assert not wt.exists()
+
+
+@pytest.mark.parametrize("kind", ["outside", "symlink", "relative", "foreign"])
+def test_a_claim_that_may_not_be_followed_keeps_tree_and_claim(env, monkeypatch, caplog, kind):
+    outside = env["tmp"] / "elsewhere" / f"dispatch-{DISPATCH}"
+    outside.mkdir(parents=True)
+    (outside / "keep.txt").write_text("keep\n", encoding="utf-8")
+    named = outside
+    if kind == "symlink":
+        named = env["tmp"] / f"dispatch-{DISPATCH}"
+        named.symlink_to(outside, target_is_directory=True)
+    claim = dwi._claim_path(DISPATCH, env["repo"])
+    claim.parent.mkdir(parents=True)
+    claim.write_text(json.dumps({
+        "dispatch_id": "another" if kind == "foreign" else DISPATCH,
+        "worktree_path": "relative/tree/dispatch-" + DISPATCH if kind == "relative" else str(named),
+    }), encoding="utf-8")
+    if kind == "foreign":
+        with pytest.raises(dwi.WorktreeIdentityConflict):
+            dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"])
+    else:
+        assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) == dwi.LOCATION_UNRESOLVED
+        assert caplog.text.count("tree and claim of dispatch") == 1
+    assert (outside / "keep.txt").exists()
+    assert claim.exists()
+
+
+@pytest.mark.parametrize("away", ["unmounted", "unreadable"])
+def test_an_old_root_that_cannot_be_read_keeps_the_claim(env, monkeypatch, caplog, away):
+    wt = _made_under_root_a(env, monkeypatch)
+    real_lstat = dwi.os.lstat
+
+    def denied(path, *args, **kwargs):
+        if str(path) == str(wt):
+            raise PermissionError(13, "denied", str(path))
+        return real_lstat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        if away == "unmounted":
+            (env["tmp"] / "a").rename(env["tmp"] / "a-away")
+        else:
+            patch.setattr(dwi.os, "lstat", denied)
+        assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) == dwi.LOCATION_UNRESOLVED
+    assert dwi._read_claim(DISPATCH, env["repo"]) is not None
+    assert caplog.text.count("tree and claim of dispatch") == 1
+    assert str(wt) in caplog.text
+    if away == "unmounted":
+        (env["tmp"] / "a-away").rename(env["tmp"] / "a")
+    assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) == "clean"
+    assert not wt.exists()
+    assert dwi._read_claim(DISPATCH, env["repo"]) is None
+
+
+def test_a_tree_gone_from_a_readable_old_root_clears_the_claim(env, monkeypatch):
+    wt = _made_under_root_a(env, monkeypatch)
+    _git(env["repo"], "worktree", "remove", "--force", str(wt))
+    assert dwi.remove_dispatch_worktree(DISPATCH, project_root=env["repo"]) is None
+    assert dwi._read_claim(DISPATCH, env["repo"]) is None
