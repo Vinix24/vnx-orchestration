@@ -208,13 +208,13 @@ A value other than `0` or `1` is refused with exit 2
 the switch. It runs on a schedule (`cron: "23 3 * * *"`) and on manual
 dispatch, always the full sweep with no light/heavy classifier.
 
-It has **six jobs** (`shard-shape` is a matrix of four):
+It has **six jobs** (`shard-shape` is a matrix of eight):
 
 1. `serial-truth` — the full serial sweep with `VNX_CI_XDIST: "0"`, limit 300
    minutes: one process over the whole tree, about 140 minutes on 28-12.
 2. `xdist-shape` — the same two-phase shape as Profile A, with
    `VNX_CI_XDIST: "1"`, limit 70 minutes (longest measured round 33 min 39 s).
-3. `shard-shape` — the four Profile A shards, limit 26 minutes each.
+3. `shard-shape` — the eight Profile A shards, limit 26 minutes each.
 4. `excluded-tests` — the tests on the exclusion list, limit 30 minutes.
 5. `parity` — compares `serial-truth` with `xdist-shape` through
    `check_xdist_parity.py compare`, records the verdict, and on a difference

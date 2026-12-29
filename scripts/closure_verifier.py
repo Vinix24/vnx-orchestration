@@ -221,11 +221,11 @@ def _remote_branch_exists(branch: str, project_root: Path) -> bool:
 
 
 # Profile A of .github/workflows/vnx-ci.yml: the aggregator and the jobs it ``needs``. In the serial mode
-# (VNX_CI_XDIST=0 / xdist_off) the four shard jobs conclude SKIPPED while the aggregator is green.
+# (VNX_CI_XDIST=0 / xdist_off) the eight shard jobs conclude SKIPPED while the aggregator is green.
 # tests/test_closure_verifier.py pins these names to the workflow.
 _PROFILE_A_AGGREGATOR = "Profile A (doctor + core tests)"
 _PROFILE_A_NEEDED_JOBS = frozenset(
-    {f"Profile A shard ({k}/4)" for k in range(1, 5)} | {"Profile A guards"}
+    {f"Profile A shard ({k}/8)" for k in range(1, 9)} | {"Profile A guards"}
 )
 # Skipped in the serial mode too, but not needed by the aggregator: the job the shards need.
 _PROFILE_A_SKIPPABLE_JOBS = _PROFILE_A_NEEDED_JOBS | {"Profile A source"}

@@ -21,7 +21,7 @@ name: VNX CI serial truth
 # (OI-2521, OI-2543). Dispatch it on main.
 #
 # It always runs the full sweep: no light/heavy classifier here. C4b: shard-shape
-# and shard-parity compare the four Profile A shards too; shared steps are anchors.
+# and shard-parity compare the eight Profile A shards too; shared steps are anchors.
 
 on:
   schedule:
@@ -252,13 +252,14 @@ jobs:
           overwrite: true
 
   # The shard jobs of vnx-ci.yml (&profile-a-shard-steps), same scripts; no light gate.
+  # Eight shards since decision 409; the check name keeps its first wording.
   shard-shape:
     name: Shard shape (the four Profile A shards)
     runs-on: ubuntu-24.04
     if: ${{ github.ref == 'refs/heads/main' }}
     timeout-minutes: 26
     permissions: {contents: read, actions: read}
-    strategy: {fail-fast: false, matrix: {k: [1, 2, 3, 4]}}
+    strategy: {fail-fast: false, matrix: {k: [1, 2, 3, 4, 5, 6, 7, 8]}}
     env:
       XDIST_PHASE: shard
 
@@ -296,7 +297,7 @@ jobs:
           XDIST_TRUTH_EVIDENCE: ${{ runner.temp }}/xdist-truth-evidence
         run: |
           set -euo pipefail
-          VNX_CI_SHARD="$SHARD_K/4" VNX_CI_SHARD_SOURCE="$RUNNER_TEMP/shard-source.json" \
+          VNX_CI_SHARD="$SHARD_K/8" VNX_CI_SHARD_SOURCE="$RUNNER_TEMP/shard-source.json" \
             bash "$GITHUB_WORKSPACE/scripts/ci/profile_a_pytest_args.sh" "$XDIST_TRUTH_EVIDENCE/args"
           if [ -f "$XDIST_TRUTH_EVIDENCE/args/serial.args" ]; then
             echo "serial_active=true" >> "$GITHUB_OUTPUT"
@@ -427,7 +428,8 @@ jobs:
           case "${PARITY_SHAPE-two_phase}" in  # the job's shape; unset is the two-phase shape
             two_phase) candidate=(--candidate "$PARITY_WORK/candidate" --args-dir "$PARITY_WORK/args"
                                   --workspace-root "$GITHUB_WORKSPACE") ;;
-            shards) candidate=(--shard-dir "$S-1" --shard-dir "$S-2" --shard-dir "$S-3" --shard-dir "$S-4") ;;
+            shards) candidate=(--shard-dir "$S-1" --shard-dir "$S-2" --shard-dir "$S-3" --shard-dir "$S-4"
+                               --shard-dir "$S-5" --shard-dir "$S-6" --shard-dir "$S-7" --shard-dir "$S-8") ;;
             *) echo "PARITY_SHAPE=$PARITY_SHAPE is not two_phase or shards" >&2; exit 2 ;;
           esac
           python3 "$GITHUB_WORKSPACE/scripts/ci/check_xdist_parity.py" compare \
@@ -646,7 +648,7 @@ jobs:
       - *parity-selection
       - *parity-download-reference
 
-      - name: Download the four shards (candidate)  # a missing shard is invalid evidence
+      - name: Download the eight shards (candidate)  # a missing shard is invalid evidence
         id: download_candidate
         continue-on-error: true
         uses: actions/download-artifact@v4

@@ -674,7 +674,7 @@ def _xdist_off_places() -> dict:
 def test_xdist_off_is_one_expression_in_the_shard_if_the_timeout_and_the_flag():
     """Criterion 7 without the repository variable: the workflow_dispatch input is in each place the variable is."""
     places = _xdist_off_places()
-    assert len(places) == 6, places
+    assert len(places) == 10, places
     for where, text in places.items():
         assert isinstance(text, str) and XDIST_OFF in text, f"{where}: {text!r}"
         assert set(re.findall(r"\b(vars|inputs)\.([A-Za-z_]+)", text)) == {("vars", "VNX_CI_XDIST"), ("inputs", "xdist_off")}, where
@@ -690,13 +690,13 @@ def test_a_shard_runs_only_when_xdist_is_on():
         assert [ActionsExpression(job.body["if"], v).value() for v in ON] == [True] * 4, job.name
 
 
-def test_the_aggregator_needs_all_five_and_always_runs():
+def test_the_aggregator_needs_every_shard_and_the_guards_and_always_runs():
     a = _profile_a().required_job
     assert a.job_id == "profile-a" and a.body["if"] == "${{ always() }}"
-    assert a.needs == [f"profile-a-shard-{k}" for k in range(1, 5)] + ["profile-a-guards"]
+    assert a.needs == [f"profile-a-shard-{k}" for k in range(1, 9)] + ["profile-a-guards"]
     assert not a.body.get("continue-on-error")
     decide = _step(a.body, "aggregate")
-    assert "--shard-jobs " + ",".join(a.needs[:4]) in decide["run"] and "--guards-job profile-a-guards" in decide["run"]
+    assert "--shard-jobs " + ",".join(a.needs[:8]) + " " in decide["run"] and "--guards-job profile-a-guards" in decide["run"]
     assert decide["env"]["NEEDS_JSON"] == "${{ toJSON(needs) }}" and "continue-on-error" not in decide
 
 
@@ -711,12 +711,12 @@ def test_the_decision_comes_before_every_mode_step_and_each_mode_step_reads_its_
     assert _step(a.body, "completeness")["if"] == "${{ steps.aggregate.outputs.mode == 'sharded' }}"
 
 
-def test_the_completeness_check_is_a_required_step_over_the_four_shards():
+def test_the_completeness_check_is_a_required_step_over_the_eight_shards():
     step = _step(_profile_a().required_job.body, "completeness")
     assert not step.get("continue-on-error"), "a failing completeness check must fail the job"
     run = step["run"]
     assert "check_xdist_parity.py\" completeness" in run and "--candidate" not in run
-    assert re.findall(r'--shard-dir "\$PROFILE_A_EVIDENCE/(shard-\d)"', run) == [f"shard-{k}" for k in range(1, 5)]
+    assert re.findall(r'--shard-dir "\$PROFILE_A_EVIDENCE/(shard-\d)"', run) == [f"shard-{k}" for k in range(1, 9)]
     for arg in ("--constraints", "xdist_expected_skips.txt", "xdist-completeness-verdict.json", "--summary",
                 "--head-sha", "--tested-sha", "--run-id", "--run-attempt", "--event", "--ref"):
         assert arg in run, arg
@@ -734,7 +734,7 @@ def test_shards_need_only_the_source_and_only_the_uploads_of_shards_and_guards_a
 
 def test_every_shard_exports_its_profile_and_uploads_under_its_own_job_id():
     shards = _profile_a().jobs_with_role(shape.ROLE_SHARD)
-    assert [j.job_id for j in shards] == [f"profile-a-shard-{k}" for k in range(1, 5)]
+    assert [j.job_id for j in shards] == [f"profile-a-shard-{k}" for k in range(1, 9)]
     for job in shards:
         assert job.body["outputs"] == {"profile": "${{ steps.prelude.outputs.profile }}"}, job.name
         assert job.body["permissions"] == {"contents": "read", "actions": "read"} and job.body["runs-on"] == "ubuntu-24.04"
@@ -819,7 +819,7 @@ def test_the_merge_readers_see_every_check_run_not_only_the_vnx_ci_workflow():
 
 
 def test_the_serial_mode_s_skipped_shard_checks_pass_the_closure_verifier_and_the_ci_gate():
-    """Xdist off: the four shard check runs conclude `skipped` on the PR head (C3).
+    """Xdist off: the eight shard check runs conclude `skipped` on the PR head (C3).
 
     ``closure_verifier._rollup_all_green`` reads a skipped Profile A shard or guards check as green next to a green
     aggregator, so the serial mode no longer blocks a closure that the run itself passes (OI-2993).
@@ -832,7 +832,7 @@ def test_the_serial_mode_s_skipped_shard_checks_pass_the_closure_verifier_and_th
     finally:
         sys.path.pop(0)
     closure = _load("closure_verifier", REPO_ROOT / "scripts" / "closure_verifier.py")
-    names = [shape.REQUIRED_CHECK_NAME, "Profile A guards"] + [f"Profile A shard ({k}/4)" for k in range(1, 5)]
+    names = [shape.REQUIRED_CHECK_NAME, "Profile A guards"] + [f"Profile A shard ({k}/8)" for k in range(1, 9)]
     serial = {n: "SKIPPED" if "shard" in n else "SUCCESS" for n in names}
     rollup = [{"__typename": "CheckRun", "name": n, "status": "COMPLETED", "conclusion": c} for n, c in serial.items()]
     assert closure._rollup_all_green(rollup) is True
@@ -1020,13 +1020,13 @@ def test_a_night_on_which_parity_holds_calls_gh_not_at_all(tmp_path):
     assert proc.returncode == 0 and calls == [], proc.stderr
 
 
-# --- C4b: the nightly also compares the serial truth with the four Profile A shards ----------------
+# --- C4b: the nightly also compares the serial truth with the eight Profile A shards ----------------
 
 
-def test_the_nightly_runs_the_four_profile_a_shards_through_the_pr_shard_scripts():
+def test_the_nightly_runs_the_eight_profile_a_shards_through_the_pr_shard_scripts():
     shard = _jobs(NIGHTLY)["shard-shape"]
     assert shard["name"] == "Shard shape (the four Profile A shards)" and "needs" not in shard
-    assert shard["strategy"] == {"fail-fast": False, "matrix": {"k": [1, 2, 3, 4]}}
+    assert shard["strategy"] == {"fail-fast": False, "matrix": {"k": [1, 2, 3, 4, 5, 6, 7, 8]}}
     jobs = _jobs(WORKFLOW)  # the PR chooses in one job and downloads in the shard; the nightly does both at once
     nightly, pr = ("\n".join(s.get("run") or "" for job in group for s in job["steps"])
                    for group in ([shard], [jobs["profile-a-source"], jobs["profile-a-shard-1"]]))
@@ -1037,12 +1037,51 @@ def test_the_nightly_runs_the_four_profile_a_shards_through_the_pr_shard_scripts
                  "profile_a_run_phase.sh\" serial", "profile_a_run_phase.sh\" shard"):
         assert call in nightly and call in pr, call
     plan = _step(shard, "plan")
-    assert 'VNX_CI_SHARD="$SHARD_K/4"' in plan["run"] and 'elif [ "$SHARD_K" = 1 ]' in plan["run"]
+    assert 'VNX_CI_SHARD="$SHARD_K/8"' in plan["run"] and 'elif [ "$SHARD_K" = 1 ]' in plan["run"]
     assert plan["env"]["SHARD_K"] == "${{ matrix.k }}" and plan["env"]["VNX_CI_XDIST"] == "1"
     assert _step(shard, "parallel")["run"].endswith('profile_a_run_phase.sh" shard "$XDIST_TRUTH_EVIDENCE"')
     assert shard["steps"][-1]["with"]["name"] == "vnx-shard-truth-evidence-${{ matrix.k }}"
     assert shard["env"] == {"XDIST_PHASE": "shard"} and all(
         _step(shard, s) == _step(_jobs(NIGHTLY)["xdist-shape"], s) for s in ("serial", "record"))
+
+
+def _one(pattern: str, text: str) -> str:
+    [found] = re.findall(pattern, text)
+    return found
+
+
+def _numbers(pattern: str, text: str) -> list[int]:
+    return [int(k) for k in re.findall(pattern, text)]
+
+
+def _upto(total: str) -> list[int]:
+    return list(range(1, int(total) + 1))
+
+
+def test_every_place_that_counts_the_profile_a_shards_holds_the_same_eight():
+    """The next change of the number cannot miss a place: each one is read as the shard numbers it stands for."""
+    a, nightly, ledger = _profile_a(), _jobs(NIGHTLY), _load("impact_ledger", REPO_ROOT / "scripts" / "lib" / "impact_ledger.py")
+    closure = _load("closure_verifier", REPO_ROOT / "scripts" / "closure_verifier.py")
+    decide, complete = (_step(a.required_job.body, s)["run"] for s in ("aggregate", "completeness"))
+    [place] = [s["run"] for s in a.required_job.steps if s.get("name") == "Place the shard evidence under shard-k"]
+    pr_plan = _step(a.jobs_with_role(shape.ROLE_SHARD)[0].body, "args")["run"]
+    names = "\n".join(j.name for j in a.jobs_with_role(shape.ROLE_SHARD))
+    places = {
+        "job ids": _numbers(r"shard-(\d+)", " ".join(j.job_id for j in a.jobs_with_role(shape.ROLE_SHARD))),
+        "job names k": _numbers(r"\((\d+)/", names),
+        "job names N": _upto(_one(r"/(\d+)\)", "".join(sorted(set(re.findall(r"/\d+\)", names)))))),
+        "aggregator needs": _numbers(r"shard-(\d+)", " ".join(a.required_job.needs)),
+        "--shard-jobs": _numbers(r"shard-(\d+)", _one(r"--shard-jobs (\S+)", decide)),
+        "evidence loop": _numbers(r"\d+", _one(r"for k in ([\d ]+);", place)),
+        "--shard-dir": _numbers(r'--shard-dir "\S+/shard-(\d+)"', complete),
+        "VNX_CI_SHARD": _upto(_one(r'VNX_CI_SHARD="\$k/(\d+)"', pr_plan)),
+        "nightly matrix": nightly["shard-shape"]["strategy"]["matrix"]["k"],
+        "nightly VNX_CI_SHARD": _upto(_one(r'VNX_CI_SHARD="\$SHARD_K/(\d+)"', _step(nightly["shard-shape"], "plan")["run"])),
+        "nightly --shard-dir": _numbers(r'--shard-dir "\$S-(\d+)"', _step(nightly["shard-parity"], "compare")["run"]),
+        "impact ledger": _numbers(r"\((\d+)/8\)", " ".join(ledger.PROFILE_A_PART_JOBS)),
+        "closure verifier": sorted(_numbers(r"\((\d+)/8\)", " ".join(closure._PROFILE_A_NEEDED_JOBS))),
+    }
+    assert places == dict.fromkeys(places, [1, 2, 3, 4, 5, 6, 7, 8])
 
 
 def test_the_shard_parity_job_shares_every_step_but_the_download_with_the_two_phase_parity_job():
@@ -1079,10 +1118,10 @@ def _compare(tmp_path: Path, shape_env: dict) -> tuple:
     return _bash_step("shard-parity", "compare", env, tmp_path / "verdict" / "xdist-parity-verdict.json")
 
 
-def test_the_shards_shape_compares_four_shard_dirs_and_missing_shards_stay_invalid(tmp_path):
+def test_the_shards_shape_compares_eight_shard_dirs_and_missing_shards_stay_invalid(tmp_path):
     proc, verdict = _compare(tmp_path, {"PARITY_SHAPE": "shards"})
     assert proc.returncode == 2 and (verdict["exit"], verdict["verdict"]) == (2, "invalid_evidence")
-    assert (verdict["candidate_shape"], verdict["shards"]) == ("shards", 4) and "shadow.record=missing" in verdict["step_failures"]
+    assert (verdict["candidate_shape"], verdict["shards"]) == ("shards", 8) and "shadow.record=missing" in verdict["step_failures"]
 
 
 @pytest.mark.parametrize("value", ["", "shard", "two-phase", "SHARDS"])
