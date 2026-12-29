@@ -253,3 +253,10 @@ Het activeert `light` niet (dat is P5), het zet `VNX_REVIEW_SEAT_RULE` niet (de 
 - **What it gives up.** Seat 2 runs on API credit. A `deepseek-flash` build is reviewed by the same vendor on a different model (R7b, `deepseek-v4-pro`). A `deepseek-v4-pro` build passes `deepseek_gate` over, and seat 2 goes to `claude_gate`, which failed its calibration run and is therefore the last link of the chain.
 - **What stays.** `kimi_gate` is a registered gate and the kimi lane stays: an explicit stack, chain or build choice can still name them. A `project_config` row beats the new default, so a project that pinned `kimi_gate` keeps it until an operator changes the row. The `contract_hash` binding, the three evidence surfaces per gate and the signal rule of 2026-10-30 are unchanged.
 - **Reading older amendments.** The defaults in the 2026-10-23 and 2026-10-30 amendments and in the profile table of amendment 4 (2026-11-08) are the defaults of their date. Read them with this amendment.
+
+## Amendment (2026-12-29): a project can switch the signals `sample` and `real_warning` off
+
+**Decided by:** Operator (Vincent van Deth), 2026-12-29: the paid second review is wanted only where the risk is high.
+
+- **What the key does.** `VNX_REVIEW_SIGNALS_OFF` (project scope, approval required, empty by default) names signals of the 2026-10-30 rule that no longer ask the second seat. Only `sample` and `real_warning` can be named; `security_path`, `schema`, `irreversible` and `caller_escalation` cannot. The fail-closed cases are unchanged and a FAIL of the second seat still blocks. A switched-off signal that fired is recorded as `signals_switched_off`.
+- **What it costs.** In 30 days the second seat rejected 13 heads that seat 1 had passed, and five of those PRs had no other signal at the merge. Of those five, one (#3540) was a real error, two were partly right, one was wrong and one was not read.
