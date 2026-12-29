@@ -1,0 +1,1 @@
+- The mailbox bell is watched again after a `cd` (new `CwdChanged` hook) and rings from any directory (OI-3707).
