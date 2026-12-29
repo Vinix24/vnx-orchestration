@@ -825,6 +825,11 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "ADR-109: enforce: the merge door refuses a PR without a green test on the merge with the base of now. "
         "off: it does not look. An unknown value reads as enforce.", scope="project", approval=True,
         allowed_values=("off", "enforce"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    "VNX_TEST_STABILITY_MODE": _e(
+        "VNX_TEST_STABILITY_MODE", "enum", "off", "gate",
+        "ADR-129: require: the merge door refuses a PR without a green Test stability on its exact head. warn: it "
+        "says so and merges. off: it does not look. An unknown value reads as require.", scope="project", approval=True,
+        allowed_values=("off", "warn", "require"), subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # A wired flag, not PR-2 metadata. Kept as the LAST governance-enforcement-stack entry: the
     # ledger generator takes the last-inserted key, canonical_flags() the marked one, so both agree.
     "VNX_CI_GATE_REQUIRED": _e(

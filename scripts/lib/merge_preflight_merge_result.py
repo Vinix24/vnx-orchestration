@@ -30,17 +30,17 @@ def _setting(key: str, state_dir: Path, project_id: str) -> Tuple[Optional[str],
     return config_registry.resolve_with_source(key, project_id, resolver, use_default_resolver=False, strict_resolver=True)
 
 
-def read_mode(active_store: Callable[[], tuple]) -> Tuple[str, str]:
-    """``(mode, note)``: all but exactly ``off`` is ``enforce``; the note names an unknown or unreadable value."""
+def read_mode(active_store: Callable[[], tuple], key: str = MODE_KEY, words: Tuple[str, ...] = ("off", "enforce")) -> Tuple[str, str]:
+    """``(mode, note)``: what is none of ``words`` is the last, strictest one; the note names an unknown or unreadable value."""
     try:
         state_dir, project_id = active_store()
-        value, source = _setting(MODE_KEY, state_dir, project_id)
+        value, source = _setting(key, state_dir, project_id)
     except Exception as exc:  # vnx-silent-except: it closes the door, and the note names the type
         value, source = None, type(exc).__name__
-    if value in ("off", "enforce"):
+    if value in words:
         return value, ""
     what = f"cannot be read ({source})" if value is None else f"has the unknown value {value[:40]!r}"
-    return "enforce", f"{MODE_KEY} {what}: read as enforce"
+    return words[-1], f"{key} {what}: read as {words[-1]}"
 
 
 def _without_row(store: MergeResultStore, pr: int, head: str, branch: str, seen: Dict[str, Any]) -> Tuple[str, str]:

@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set
 
@@ -162,6 +162,9 @@ class ContextState:
     job_key: Optional[str] = None
     #: What lifts the block; set only by the door states, ``{pr}`` is the PR number.
     recovery: Optional[str] = None
+    #: Of a context that exists: the conclusion of every accepted run, and whether a run of its workflow is still alive.
+    conclusions: Sequence[str] = ()
+    run_alive: bool = False
 
     @property
     def blocking(self) -> bool:
@@ -599,7 +602,9 @@ def classify_contexts(
             )
             continue
         if present:
-            states.append(_classify_present(context, present, node))
+            alive = any(r.get("status") != COMPLETED_STATUS for r in runs if node and r.get("name") == node.workflow_name)
+            states.append(replace(_classify_present(context, present, node), run_alive=alive,
+                                  conclusions=tuple(r.get("conclusion") or "" for r in present)))
             continue
         if node is None:
             hint = (

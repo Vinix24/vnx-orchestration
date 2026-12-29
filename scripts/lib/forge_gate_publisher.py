@@ -1701,8 +1701,9 @@ def validate_door_evidence(
     if not isinstance(evidence, dict):
         raise ForgeDoorRefused("evidence is geen object")
     gates = door_evidence_gates() if expected_gates is None else list(expected_gates)
-    if evidence.get("merge_result_mode") == "off":  # ADR-109: said by the door, never read from an absent record
-        gates = [name for name in gates if name != "merge_result"]
+    for switched in ("merge_result", "test_stability"):  # ADR-109, ADR-129: said by the door, never read from an absent record
+        if evidence.get(f"{switched}_mode") == "off":
+            gates = [name for name in gates if name != switched]
     reason = _door_header_reason(evidence, sha, pr) or _door_gates_reason(
         evidence.get("preflight_gates"), gates
     )

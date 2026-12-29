@@ -25,7 +25,7 @@ import pr_merge  # noqa: E402
 
 SHA = "a" * 40
 APP_ID = 4869217
-GATES = ["ci", "pr_size", "review", "merge_result", "adr", "contract_invalid", "branch_protection", "main", "morning_pause"]
+GATES = ["ci", "pr_size", "review", "merge_result", "test_stability", "adr", "contract_invalid", "branch_protection", "main", "morning_pause"]
 
 
 class FakeGitHub:
@@ -165,6 +165,10 @@ def test_a_missing_merge_result_record_passes_only_with_the_word_off() -> None:
     for word in (None, "", "OFF", "enforce", False, ["off"]):
         assert "mist de poort" in _refusal(_evidence(preflight_gates=rest, merge_result_mode=word))
     assert "extra of dubbele" in _refusal(_evidence(merge_result_mode="off"))
+    rest = [gate for gate in _evidence()["preflight_gates"] if gate["gate"] != "test_stability"]
+    fgp.validate_door_evidence(_evidence(preflight_gates=rest, test_stability_mode="off"), sha=SHA, pr=7, expected_gates=GATES)
+    for word in (None, "OFF", "warn"):
+        assert "mist de poort" in _refusal(_evidence(preflight_gates=rest, test_stability_mode=word))
 
 
 def test_default_expected_gates_are_preflight_order_without_door() -> None:
