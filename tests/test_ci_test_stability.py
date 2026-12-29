@@ -499,7 +499,8 @@ def run_step(root, name, shims, **extra):
 @pytest.mark.parametrize("body,served,code", [("assert False", True, 4), ("pass", True, 0), ("pass", False, 3)],
                          ids=["still red", "repaired", "read fails"])
 def test_the_memory_steps_read_repeat_and_record(tmp_path, body, served, code):
-    program = {f"scripts/ci/{path.name}": path.read_text() for path in CI.glob("*.py")}
+    program = {str(path.relative_to(REPO)): path.read_text()  # classify_ci_profile needs release/
+               for folder in (CI, CI.parent / "release") for path in folder.glob("*.py")}
     root, _, head = tree(tmp_path, {"tests/test_open.py": f"def test_open():\n    {body}\n"}, before=program)
     finding = {"test": "tests/test_open.py::test_open", "shape": "A", "files": ["tests/test_open.py"], "since": "s"}
     line = "test-stability-record: " + json.dumps({"pr": 7, "head": "s", "unread": False, "open": [finding]})
