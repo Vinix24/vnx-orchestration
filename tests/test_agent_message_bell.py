@@ -1,4 +1,4 @@
-import json, os, shutil, subprocess, sys  # noqa: E401
+import fcntl, json, os, shutil, subprocess, sys, time  # noqa: E401
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -658,6 +658,66 @@ def test_the_hourly_limit_of_the_route_lets_the_message_through(pair, sent, deni
         agent_messages.transact(messages_dir(pair), lambda fold: [line], now=stamp)
     out = send(pair, sock(), VNX_MSG_RATE_PER_HOUR="2", **on)[1]
     assert ('"deny"' in out) is denied
+
+
+def refusals(box):
+    return messages_dir(box) / "sendmessage-refusals.ndjson"
+
+
+def test_a_denied_call_leaves_one_line_without_the_text(pair):
+    on = certain(pair)
+    before = ledger(pair)
+    assert '"deny"' in send(pair, sock(), **on)[1]
+    assert ledger(pair) == before and refusals(pair).stat().st_mode & 0o777 == 0o600
+    (line,) = [json.loads(row) for row in refusals(pair).read_text().splitlines()]
+    assert set(line) == {"schema", "event_id", "ts", "project_id", "from_role", "to_role"}
+    assert (line["schema"], line["project_id"]) == ("sendmessage_refusal/1", "demo")
+    assert (line["from_role"], line["to_role"]) == (ROLE, PEER)
+    for path in messages_dir(pair).rglob("*"):
+        assert path.is_dir() or BODY.encode() not in path.read_bytes(), path
+
+
+def test_a_refusal_that_cannot_be_written_lets_the_message_through(pair):
+    on = certain(pair)
+    elsewhere = pair / "elsewhere"
+    elsewhere.write_text("")
+    refusals(pair).symlink_to(elsewhere)
+    code, out, err = send(pair, sock(), **on)
+    assert (code, err) == (0, "") and "permissionDecision" not in out and elsewhere.read_text() == ""
+    assert f"holds the role {PEER}." in out and "could not be decided: ledger_not_written." in out
+
+
+def test_a_torn_line_does_not_swallow_the_next_refusal(pair, monkeypatch):
+    on, write = certain(pair), os.write
+
+    def breaks(fd, data):
+        write(fd, data[:7])
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "write", breaks)
+        assert bell._recorded(messages_dir(pair), (ROLE, PEER)) == "ledger_not_written"
+    assert '"deny"' in send(pair, sock(), **on)[1]
+    piece, line = refusals(pair).read_bytes().splitlines()
+    assert len(piece) == 7 and json.loads(line)["to_role"] == PEER
+
+
+def test_a_lock_that_stays_taken_lets_the_message_through(pair):
+    on = certain(pair)
+    with open(messages_dir(pair) / "messages.ndjson.lock", "rb") as held:
+        fcntl.flock(held, fcntl.LOCK_SH)  # the reads of the hook pass, its write does not
+        began = time.monotonic()
+        code, out, err = send(pair, sock(), **on)
+    assert time.monotonic() - began < 3  # one second of waiting and the start of the hook
+    assert (code, err) == (0, "") and "permissionDecision" not in out and not refusals(pair).exists()
+    assert f"holds the role {PEER}." in out and "could not be decided: ledger_not_written." in out
+
+
+@pytest.mark.parametrize("switch, env", [("0", {}), ("1", {"VNX_MSG_RATE_PER_HOUR": "0"})],
+                         ids=["off", "not-certain"])
+def test_no_refusal_makes_no_file(pair, switch, env):
+    assert send(pair, sock(), **{**certain(pair, switch=switch), **env})[0] == 0
+    assert not refusals(pair).exists()
 
 
 RINGS = (2, "", 'Post for demo/t0: run "vnx msg inbox"\n')

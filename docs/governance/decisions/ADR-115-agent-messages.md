@@ -384,6 +384,10 @@ the hint unless all of these are certain:
 A key, a ledger, a roles file or a session record that cannot be read lets the message through. When that stops the check of a call that gets the
 hint, the hint also names the reason. Exit 2 is never used.
 
+*Added 28 December 2026.* Every refusal is first written to `sendmessage-refusals.ndjson` beside the message ledger, not in it, because releases in use would count the line as damaged.
+Its fields are `schema`, `event_id`, `ts`, `project_id`, `from_role` and `to_role`; `vnx msg status` counts the last 24 hours as `sendmessage_refused_24h`.
+A refusal without a line does not happen: when the write fails, the message goes through with the hint and `ledger_not_written`.
+
 ## Amendment of 27 December 2026: the bell and `cd`
 
 Measured with Claude Code 2.1.357: a `cd` (also `cd` back) clears the watched files; "awake after 2 s" was measured without a `cd`.
