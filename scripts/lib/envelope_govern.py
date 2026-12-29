@@ -835,6 +835,7 @@ def _emit_govern_receipt(
         **skill_receipt_fields(skill_app),
         session_id=adapter_result.session_id,
         model_resolved=getattr(adapter_result, "model_resolved", None),
+        **(getattr(adapter_result, "guard_summary", None) or {}),  # ADR-112: no measurement, no field
         deadline_seconds=spec.deadline_seconds,
         failure_reason=classification.get("failure_reason"),
         failure_class=classification.get("failure_class"),

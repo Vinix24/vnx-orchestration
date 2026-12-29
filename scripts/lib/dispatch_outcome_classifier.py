@@ -84,7 +84,7 @@ from track_reconciler import (  # noqa: E402
     _load_merged_pr_numbers,
     _parse_pr_number,
 )
-from failure_classification import CANCELLED_PREFIX, LOGIN_ENDED_PREFIX, is_login_refusal  # noqa: E402
+from failure_classification import CANCELLED_PREFIX, LOGIN_ENDED_PREFIX, STALLED_PREFIX, is_login_refusal  # noqa: E402
 from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,7 @@ FAILURE_REASONS: FrozenSet[str] = frozenset({
     "deadline-kill",
     "provider-error",
     "cancelled",  # ADR-112: stopped on a cancel request
+    "stalled",  # ADR-112: stopped on a proven stall
     "login-ended",  # OI-3664: the claude login, not the work
 })
 
@@ -190,6 +191,8 @@ def _map_captured_reason(raw: Optional[str]) -> Optional[str]:
         return None
     if raw.startswith(CANCELLED_PREFIX):  # before every keyword: the rest is the free text of who asked
         return "cancelled"
+    if raw.startswith(STALLED_PREFIX):
+        return "stalled"
     if raw.startswith(LOGIN_ENDED_PREFIX):  # before every keyword: the rest names a folder
         return "login-ended"
     low = raw.lower()

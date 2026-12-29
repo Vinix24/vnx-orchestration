@@ -295,7 +295,7 @@ def emit_dispatch_receipt(
     tier_from: Optional[str] = None,
     tier_to: Optional[str] = None, permission_posture: Optional[str] = None, token_usage_normalized: Optional[Dict[str, Any]] = None,
     permission_profile: Optional[str] = None,
-    permission_allow_pattern_count: Optional[int] = None, lifecycle_v3: bool = False,
+    permission_allow_pattern_count: Optional[int] = None, lifecycle_v3: bool = False, longest_silence_seconds: Optional[float] = None, builder_warnings: Optional[Dict[str, int]] = None,
     model_resolved: Optional[str] = None, cost_ledger_run_ids: Optional[List[str]] = None, start_context_tokens: Optional[int] = None,
 ) -> Path:
     """Atomic-append to t0_receipts.ndjson via the shared append primitive
@@ -417,6 +417,10 @@ def emit_dispatch_receipt(
     (``receipt_token_fields``), beside the raw ``token_usage``. Stamped only
     when not ``None``.
 
+    ``longest_silence_seconds`` / ``builder_warnings``: ADR-112 — the longest gap in the
+    stream of a guarded builder and the number of warnings written per kind. Stamped only
+    when measured, so an absent field is "not measured" and never 0.
+
     ``lifecycle_v3``: ADR-054 — True when the lane holds a v3 ``Handover``, so the
     same 17-field record is written as ``dispatch_governed`` instead of
     ``task_complete``; a v3 dispatch then has no second end line.
@@ -482,7 +486,7 @@ def emit_dispatch_receipt(
         parent_dispatch=parent_dispatch,
         task_class=task_class,
         tier_from=tier_from,
-        tier_to=tier_to,
+        tier_to=tier_to, longest_silence_seconds=longest_silence_seconds, builder_warnings=builder_warnings,
         permission_posture=permission_posture,
         permission_profile=permission_profile,
         permission_allow_pattern_count=permission_allow_pattern_count,

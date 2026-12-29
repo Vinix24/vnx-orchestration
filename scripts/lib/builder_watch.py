@@ -1,6 +1,6 @@
 """What the lane does with a builder: go on, warn or stop (ADR-112, decisions 1, 3, 4, 7, 9).
 
-BS-1 part 3a, called by nothing yet. No clock, environment or registry is read and nothing is
+BS-1 part 3a, used by ``builder_guard``. No clock, environment or registry is read and nothing is
 written or stopped: every value is an argument, and the only I/O is what the sampler does.
 
 - An ``unmeasured`` warning needs five intervals: every silence is unmeasured for about one.
