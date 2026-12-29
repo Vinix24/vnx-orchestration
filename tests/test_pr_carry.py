@@ -57,7 +57,7 @@ elif "/runs?" in args:
              "event": "pull_request", "head_sha": ctl["run_head"]}]
     answer({"workflow_runs": rows if "workflows/" + ctl["workflows"][0][1] + "/" in args else []})
 elif "pulls?state=open" in args:
-    answer([{"number": 5, "head": {"sha": ctl["list_head"]}}] if ctl["list_head"] else [])
+    answer([{"number": n, "head": {"sha": ctl["list_head"]}} for n in (5, 6)] if ctl["list_head"] else [])
 elif "/pulls/5" in args:
     answer({"state": "closed", "merged": False})
 else:
@@ -82,6 +82,33 @@ review_rounds.book_result_verdict(path, record, gate=gate, on_disk=None)
 atomic_io.atomic_write_json(path, record)
 '''
 
+FAKE_MANAGER = r'''
+import json, os, subprocess, sys, time; from pathlib import Path
+sys.path.insert(0, LIB); import gate_run_guard
+here, opt = Path(__file__).parent, lambda name: sys.argv[sys.argv.index(name) + 1]
+ctl = json.loads((here / "review.json").read_text())
+head = json.loads(Path(os.environ["FAKE_GH_CTL"]).read_text())["head"]
+note = lambda *words: (here / "asks").open("a").write(" ".join(map(str, words)) + "\n")
+def held(name):
+    end = time.monotonic() + 60
+    while ctl.get(name) and not Path(ctl[name]).exists() and time.monotonic() < end:
+        time.sleep(0.05)
+note("ask", os.getpid(), opt("--pr"), opt("--review-stack"), opt("--branch"), sys.argv[1])
+print(ctl.get("out", ""), flush=True); print(ctl.get("say", ""), file=sys.stderr)
+if ctl.get("hang"):
+    note("below", subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True).pid)
+    time.sleep(60)
+held("before")
+for gate in [] if "out" in ctl else opt("--review-stack").split(","):
+    lock = gate_run_guard.acquire(os.environ["VNX_STATE_DIR"], pr_ref=int(opt("--pr")), gate=gate, head_sha=head)
+    note("run", gate)
+    held("hold")
+    said = json.dumps(ctl.get("record", {}))
+    subprocess.run([sys.executable, "-c", VERDICT, LIB, gate, head, opt("--branch"), said], check=True)
+    lock.release()
+sys.exit(ctl.get("exit", 0))
+'''
+
 
 class World:
     def __init__(self, tmp: Path):
@@ -100,6 +127,9 @@ class World:
                     "run_head": HEAD, "status": "completed", "conclusion": "success",
                     "workflows": [["VNX CI", "vnx-ci.yml"]]}
         self.set()
+        self.manager = tmp / "bin" / "manager.py"  # every start names it: no test may reach the real one
+        self.manager.write_text(f"LIB, VERDICT = {str(REPO / 'scripts' / 'lib')!r}, {WRITE_VERDICT!r}\n{FAKE_MANAGER}")
+        self.review()
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("VNX_") and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PROJECT_ROOT")}
         self.env.update(HOME=str(self.home), PATH=f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -113,6 +143,14 @@ class World:
         part.write_text(json.dumps(self.ctl))
         os.replace(part, self.ctl_path)
 
+    def review(self, **control):
+        (self.tmp / "bin" / "review.json").write_text(json.dumps(control))
+
+    def asked(self, word="ask"):
+        log = self.tmp / "bin" / "asks"
+        rows = [line.split() for line in log.read_text().splitlines()] if log.is_file() else []
+        return [row[1:] for row in rows if row[0] == word]
+
     def verdict(self, gate="codex_gate", **changes):
         """The record of a review that somebody else asked for, through the repository's own writers."""
         subprocess.run([sys.executable, "-c", WRITE_VERDICT, str(REPO / "scripts" / "lib"), gate, self.ctl["head"],
@@ -124,7 +162,8 @@ class World:
         (self.state / "t0_decision_log.jsonl").write_text("".join(lines) + tail)
 
     def command(self, *args):
-        return [sys.executable, str(CLI), "--project-root", str(self.root), *args]
+        return [sys.executable, str(CLI), "--project-root", str(self.root), *args,
+                *(["--review-manager", str(self.manager)] if args[0] == "start" else [])]
 
     def run(self, *args):
         return subprocess.run(self.command(*args), env=self.env, capture_output=True, text=True, timeout=90)
@@ -248,10 +287,10 @@ def test_a_second_round_is_carried_on_the_branch_of_its_base_with_its_own_accept
     assert (refused.returncode, refused.stdout.strip()) == (3, "no_accept pr=5")
     world.decide(tail=json.dumps({"decision_type": "outcome_decision", "decision": "accept", "project_id": PROJECT,
                                   "dispatch_id": second}) + "\n")
-    world.verdict()
     code, facts = ended(world, "--dispatch-id", second)
     assert code == 0 and facts["merge"].endswith(f"--dispatch-id {second}")
     assert {event["dispatch_id"] for event in world.events()} == {second}
+    assert [row[3] for row in world.asked()] == [f"dispatch/{DISPATCH}"]  # asked on the branch of the PR
 
 
 @pytest.mark.parametrize("content", ['{"schema": "pr_carry/1", "pr"', '{"schema": "pr_carry/1", "pr": 5}'],

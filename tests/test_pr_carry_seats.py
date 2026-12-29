@@ -1,16 +1,21 @@
 """Steps 2 and 3 of pr-carry (ADR-128): the chain waits for the verdicts and reads their warnings.
 
+A1 to A12 are the promises of the ask (A8 is in test_gate_run_guard.py).
 J1 to J9 are the promises of ADR-128. A test that waits runs the chain in this process on a clock that only a
 sleep moves, so it depends on no load; the others run the real command. No reviewer is started."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import signal
+import subprocess
+import sys
 import types
 
 import pytest
 
-from test_pr_carry import DISPATCH, HEAD, INVENTED, OTHER_HEAD, PROJECT, ended, in_process, world  # noqa: F401
+from test_pr_carry import DISPATCH, HEAD, INVENTED, OTHER_HEAD, PROJECT, ended, in_process, until, world  # noqa: F401
 
 STACK, TWO = "VNX_OVERRIDE_DEFAULT_REVIEW_STACK", "codex_gate,deepseek_gate"
 WARNING = {"severity": "warning", "message": f"leaks {INVENTED}"}
@@ -23,12 +28,14 @@ def chain(world, monkeypatch):
     assert importlib.util.find_spec("pr_carry_seats"), "the chain has no review step"
     import pr_carry_seats as seats
 
-    made = types.SimpleNamespace(world=world, pr_carry=pr_carry, seats=seats, looks=0, clock=0.0)
+    made = types.SimpleNamespace(world=world, pr_carry=pr_carry, seats=seats, looks=0, clock=0.0, slept=lambda: None)
 
     def sleep(seconds):
         made.clock += seconds
+        made.slept()
 
-    def carry(at=None, limit=600.0):
+    def carry(at=None, limit=600.0, ask=False):
+        assert hasattr(seats, "MANAGER"), "the chain asks nobody"
         look = seats._records_seen
 
         def looked(ctx):
@@ -36,9 +43,10 @@ def chain(world, monkeypatch):
             (at or {}).get(made.looks, lambda: None)()
             return look(ctx)
 
-        monkeypatch.setattr(seats, "time", types.SimpleNamespace(monotonic=lambda: made.clock, sleep=sleep))
+        monkeypatch.setattr(seats, "time", types.SimpleNamespace(monotonic=lambda: made.clock, sleep=sleep, time=lambda: 1.0))
         monkeypatch.setattr(seats, "_records_seen", looked)
-        pr_carry.chain_main(world.root, world.state, PROJECT, 5, DISPATCH, HEAD, 60.0, lambda: None, limit)
+        pr_carry.chain_main(world.root, world.state, PROJECT, 5, DISPATCH, HEAD, 60.0, lambda: None, limit,
+                            world.manager, not ask)
         done = world.wait()
         end = json.loads(done.stdout)
         return done.returncode, end["result"], end["step"]
@@ -139,7 +147,7 @@ def test_j4_the_head_is_read_once_more_right_before_ready(chain, monkeypatch):
 def test_j5_what_the_record_says_decides_the_end(world, record, word, code, step):
     """J5, and J6 for ``unavailable``: a limit of one second, so only a silent seat meets it."""
     world.verdict(**record)
-    exit_code, end = ended(world, "--seat-limit-minutes", "0.02")
+    exit_code, end = ended(world, "--seat-limit-minutes", "0.02", "--wait-only")
     assert (exit_code, end["result"], end["step"]) == (code, word, step)
     assert steps(world)[:-1] == [("ci", "passed"), ("seats", "passed")][:step - 1]
     if word in ("rejected", "needs_reading"):
@@ -164,6 +172,7 @@ def test_j6_a_silent_seat_is_waited_for_until_the_limit(chain, status):
     note = lambda: seen.append(json.loads(chain.world.file().read_text())["progress_at"])  # noqa: E731
     assert chain.carry({2: note, 12: note}, limit=100.0) == (7, "timed_out", 2)
     assert seen[0] < seen[1]
+    assert chain.world.asked() == []  # A11: the chain of ``--wait-only`` asks nobody; the last line shows no claim
     assert (chain.looks, head_reads(chain.world)) == (21, 4)
     assert steps(chain.world) == [("ci", "passed"), ("seats", "timed_out")]
 
@@ -212,3 +221,163 @@ def test_the_second_of_two_required_seats_arrives_while_the_chain_waits(chain, m
     assert chain.carry({3: lambda: chain.world.verdict("deepseek_gate")}) == (0, "ready", 3)
     assert chain.looks == 3
     assert steps(chain.world) == [("ci", "passed"), ("seats", "passed"), ("warnings", "passed")]
+
+
+def state_of(world, pr=5):
+    return json.loads(world.file().with_name(f"{pr}.json").read_text())
+
+
+def waits(world, pr=5):
+    """The chain is in the seat step and makes progress there: it waits."""
+    until(lambda: state_of(world, pr)["step"] == 2)
+    seen = state_of(world, pr)["progress_at"]
+    until(lambda: state_of(world, pr)["progress_at"] > seen)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_a1_one_review_at_a_time_also_when_the_chain_that_asked_dies(world):
+    """A1"""
+    world.review(hold=str(world.tmp / "go"))
+    assert world.start().returncode == 0
+    until(lambda: world.asked("run"))
+    os.kill(state_of(world)["pid"], signal.SIGKILL)
+    assert world.start("--seat-limit-minutes", "1", pr="6").returncode == 0  # no test leaves it for long
+    waits(world, 6)
+    assert len(world.asked()) == 1 and state_of(world, 6)["ask"] is None
+    (world.tmp / "go").write_text("")
+    until(lambda: [row[1] for row in world.asked()] == ["5", "6"])
+
+
+def test_a2_without_a_confirmed_line_nothing_starts(chain, monkeypatch):
+    """A2"""
+    record = chain.pr_carry.record_step
+    monkeypatch.setattr(chain.pr_carry, "record_step", lambda ctx, step, code, **more: (
+        code != "asking" and record(ctx, step, code, **more)))
+    assert chain.carry(ask=True) == (3, "ledger_unwritable", 2)
+    assert chain.world.asked() == [] and state_of(chain.world)["ask"] is None
+
+
+def test_a3_two_seats_are_asked_in_one_call_and_never_again_on_this_head(chain, monkeypatch):
+    """A3"""
+    monkeypatch.setenv(STACK, TWO)
+    chain.world.review(record={"commit_sha": OTHER_HEAD})
+    for _start in range(2):
+        assert chain.carry(ask=True) == (7, "review_outcome_unknown", 2)
+    assert [row[1:] for row in chain.world.asked()] == [["5", TWO, f"dispatch/{DISPATCH}", "request-and-execute"]]
+    assert steps(chain.world)[:2] == [("ci", "passed"), ("seats", "asking")]
+
+
+@pytest.mark.parametrize("record", [None, {"status": "unavailable", "reason": "lane_exhausted"}])
+def test_a4_a_run_of_somebody_else_is_waited_for(chain, record):
+    """A4: also next to an ``unavailable`` record, because a rerun writes its new one at the end (OI-3786)."""
+    if record:
+        chain.world.verdict(**record)
+    lock = chain.seats.gate_run_guard.acquire(chain.world.state, pr_ref=5, gate="codex_gate", head_sha=HEAD)
+
+    def lands():
+        chain.world.verdict()
+        lock.release()
+
+    assert chain.carry({4: lands}, ask=True) == (0, "ready", 3)
+    assert (chain.looks, chain.world.asked()) == (4, [])
+
+
+@pytest.mark.parametrize("held,lives,word,code", [
+    ("hold", True, "ready", 0), ("before", True, "ready", 0), ("hold", False, "review_outcome_unknown", 7)])
+def test_a5_an_ask_that_lost_its_chain_is_waited_for_and_never_repeated(world, held, lives, word, code):
+    """A5: ``before`` is a run that lives and holds no lock of a gate, as between two reviewers."""
+    world.review(**{held: str(world.tmp / "go")})
+    assert world.start().returncode == 0
+    until(lambda: world.asked("run" if held == "hold" else "ask"))
+    os.kill(state_of(world)["pid"], signal.SIGKILL)
+    if not lives:
+        os.kill(int(world.asked()[0][0]), signal.SIGKILL)
+        until(lambda: not alive(int(world.asked()[0][0])))
+    assert world.wait().returncode == 8 and world.start().returncode == 0
+    if lives:
+        waits(world)
+        (world.tmp / "go").write_text("")
+    done = world.wait()
+    assert (done.returncode, json.loads(done.stdout)["result"], len(world.asked())) == (code, word, 1)
+
+
+LIBPROC_PS = """import ctypes, sys
+lib, pids = ctypes.CDLL("/usr/lib/libproc.dylib"), (ctypes.c_int * 8192)()
+one = [int(sys.argv[sys.argv.index("-p") + 1])] if "-p" in sys.argv else []
+for pid in one or pids[:lib.proc_listallpids(pids, ctypes.sizeof(pids))]:
+    raw = (ctypes.c_uint32 * 34)()
+    if lib.proc_pidinfo(pid, 3, ctypes.c_uint64(0), raw, 136) == 136:
+        print(*([raw[30]] if one else [pid, raw[4], pid, 0.0, 0, "x"]))
+    elif one:
+        sys.exit(1)
+"""
+
+
+def test_a6_a_run_over_the_limit_ends_with_everything_below_it_and_nothing_else(world):
+    """A6"""
+    if sys.platform == "darwin":  # a builder sandbox refuses its setuid ``ps``; CI runs the real one
+        shim = world.tmp / "bin" / "ps"
+        shim.write_text(f"#!{sys.executable}\n{LIBPROC_PS}")
+        shim.chmod(0o755)
+    stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        world.review(hang=True)
+        code, end = ended(world, "--seat-limit-minutes", "0.05")
+        assert (code, end["result"], end["step"]) == (7, "timed_out", 2)
+        child, below = int(world.asked()[0][0]), int(world.asked("below")[0][0])
+        until(lambda: not alive(child) and not alive(below))
+        assert stranger.poll() is None
+    finally:
+        stranger.kill()
+        stranger.wait()
+
+
+def test_a7_the_exit_code_and_the_output_of_the_run_are_no_pass(chain):
+    """A7"""
+    chain.world.review(out=json.dumps({"gates": [{"gate": "codex_gate", "passed": True, "status": "pass"}]}))
+    assert chain.carry(ask=True) == (7, "review_outcome_unknown", 2)
+    assert len(chain.world.asked()) == 1
+
+
+CLAIM = {"event_type": "pr_carry_step", "project_id": PROJECT, "pr_number": 5, "commit_sha": HEAD, "step": "seats",
+         "code": "asking", "seats": ["codex_gate"]}
+
+
+@pytest.mark.parametrize("line,end", [
+    (CLAIM, (7, "review_outcome_unknown", 2)), ({**CLAIM, "commit_sha": OTHER_HEAD}, (0, "ready", 3)),
+    ({**CLAIM, "pr_number": 55}, (0, "ready", 3)), ({**CLAIM, "project_id": "carry-proj-2"}, (0, "ready", 3)),
+    ({**CLAIM, "pr_number": None}, (3, "ledger_unreadable", 2)), ({**CLAIM, "seats": []}, (3, "ledger_unreadable", 2)),
+    ("{half pr_carry_step", (3, "ledger_unreadable", 2)),
+    ("{half pr_carry_step\t#vnx-torn-tail-closed", (0, "ready", 3)),  # never confirmed, so it started nothing
+], ids=["claim", "head", "pr", "project", "no-pr", "no-seats", "broken", "torn"])
+def test_a9_the_ledger_line_is_the_claim(chain, line, end):
+    """A9: the state knows of no ask."""
+    text = line if isinstance(line, str) else json.dumps(line)
+    (chain.world.state / "t0_receipts.ndjson").write_text(text + "\n")
+    assert chain.carry(ask=True) == end
+    assert len(chain.world.asked()) == (1 if end[1] == "ready" else 0)
+
+
+def test_a10_a_refusal_of_the_manager_is_a_stop_with_its_code_and_masked_text(world):
+    """A10"""
+    world.review(out=json.dumps({"gates": [{"reason": "lane_exhausted"}]}), say=f"ERROR: {INVENTED}", exit=2)
+    code, end = ended(world)
+    assert (code, end["result"], end["reason"]) == (7, "review_outcome_unknown", "lane_exhausted")
+    kept = "".join(p.read_text() for p in world.state.rglob("*") if p.is_file())
+    assert world.asked("run") == [] and "ERROR: <secret>" in world.file("log").read_text() and INVENTED not in kept
+
+
+@pytest.mark.parametrize("failures,end", [(1, (0, "ready", 3)), (3, (7, "head_unknown", 2))])
+def test_a12_a_failed_read_of_the_head_is_repeated_twice(chain, failures, end):
+    """A12: the read at 30 seconds fails so many times."""
+    chain.slept = lambda: head_reads(chain.world) > failures and chain.world.set(fail_on=None)
+    breaks = lambda: chain.world.set(fail_on="pr view", error="down")  # noqa: E731
+    assert chain.carry({2: breaks, 8: chain.world.verdict}) == end
+    assert chain.looks == (8 if failures == 1 else 6)

@@ -61,12 +61,12 @@ def _read_pr(ctx: pr_carry.Context) -> Tuple[Optional[pr_carry.Outcome], Optiona
     """``(stop, base branch)``: a stop unless the open PR is still on the pinned head.
 
     Only ``head_unknown`` is read again; a moved head and a closed PR are answers."""
+    stop, base = _read_pr_once(ctx)
     for _again in range(HEAD_READS - 1):
-        stop, base = _read_pr_once(ctx)
-        if not stop or stop.code != "head_unknown":
-            return stop, base
-        time.sleep(HEAD_AGAIN_S)
-    return _read_pr_once(ctx)
+        if stop and stop.code == "head_unknown":
+            time.sleep(HEAD_AGAIN_S)
+            stop, base = _read_pr_once(ctx)
+    return stop, base
 
 
 def _read_pr_once(ctx: pr_carry.Context) -> Tuple[Optional[pr_carry.Outcome], Optional[str]]:
@@ -106,18 +106,12 @@ def _evaluate(ctx: pr_carry.Context, base: Optional[str]) -> Any:
         head_sha=ctx.state["head"], checkout=ctx.root, base_branch=base, **kwargs)
 
 
-def _scope(state_dir: Path, state: Dict[str, Any]) -> Any:
-    from review_seat_evaluation import SeatScope
-
-    return SeatScope(str(state["pr"]), _results_dir(state_dir), _scope_branch(state), None, state["head"])
-
-
 def findings_on_head(state_dir: Path, state: Dict[str, Any], seats: Tuple[str, ...] = ()) -> List[Dict[str, str]]:
     """What every review record on the pinned head says beyond "fine", masked, for the terminal and the log."""
-    from review_seat_evaluation import records_on_head, reviewer_gates
+    from review_seat_evaluation import SeatScope, records_on_head, reviewer_gates
 
     results, pr = _results_dir(state_dir), str(state["pr"])
-    scope = _scope(state_dir, state)
+    scope = SeatScope(pr, results, _scope_branch(state), None, state["head"])
     gates = reviewer_gates(seats)
     found: List[Dict[str, str]] = []
     for gate in gates:  # the repository's reader skips a corrupt file; here it is a finding
@@ -185,7 +179,7 @@ def _seat_answer(ctx: pr_carry.Context, evaluation: Any) -> Optional[pr_carry.Ou
     return pr_carry.Outcome(True, "passed") if evaluation.go else None
 
 
-def _unavailable(fills: List[Any], said: Optional[str] = None) -> pr_carry.Outcome:
+def _unavailable(ctx: pr_carry.Context, fills: List[Any], said: Optional[str] = None) -> pr_carry.Outcome:
     record = (fills[0].record if fills else None) or {}
     reason = _code_of(record.get("reason"), said or "no_counted_verdict")
     pr_carry.say("seat_unavailable", f"{', '.join(f.seat for f in fills)}: {reason}")
@@ -232,69 +226,55 @@ def _claimed_seats(row: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
     if row.get("event_type") != "pr_carry_step" or (row["step"], row["code"]) != ("seats", "asking"):
         return []
     about, seats = (row["project_id"], row["pr_number"], row["commit_sha"]), row["seats"]
-    if [type(part) for part in about] != [str, int, str]:
-        raise ValueError("a claim without a project, PR or head")
-    if about != (state["project_id"], state["pr"], state["head"]):
-        return []
-    if not isinstance(seats, list) or not seats or not all(isinstance(seat, str) for seat in seats):
-        raise ValueError("a claim without seats")
-    return seats
+    if [type(part) for part in (*about, seats)] != [str, int, str, list] or not seats or {*map(type, seats)} != {str}:
+        raise ValueError("a claim without a project, PR, head or seats")
+    return seats if about == (state["project_id"], state["pr"], state["head"]) else []
 
 
 def _idle(ctx: pr_carry.Context, evaluation: Any, asked: Collection[str]) -> List[Any]:
     """The unfilled seats without a living run. A holder that cannot be read counts as living."""
-    from review_seat_evaluation import reviewer_gates, stated_seats_on_head
+    from review_seat_evaluation import reviewer_gates, stated_seat
 
-    gates = reviewer_gates(evaluation.seats)
-    stated = stated_seats_on_head(_scope(ctx.state_dir, ctx.state), gates)  # another reader may fill the seat
-    living = {stated.get(gate, gate) for gate in gates if gate_run_guard.holder_alive(
-        ctx.state_dir, pr_ref=ctx.state["pr"], gate=gate, head_sha=ctx.state["head"]) is not False}
+    pr, head, gates = ctx.state["pr"], ctx.state["head"], reviewer_gates(evaluation.seats)
+    requests = _results_dir(ctx.state_dir).with_name("requests")
+    living = {stated_seat(requests, str(pr), gate, head) or gate for gate in gates  # a reader may sit for another seat
+              if gate_run_guard.holder_alive(ctx.state_dir, pr_ref=pr, gate=gate, head_sha=head) is not False}
     if _own_ask_runs(ctx):  # it holds no run lock before its first reviewer and between two of them
         living.update(asked)
     return [fill for fill in evaluation.unfilled if fill.seat not in living]
 
 
-def _review_lock_path(ctx: pr_carry.Context) -> Path:
-    return ctx.state_dir / "pr_carry" / "review.lock"
-
-
-def _stamp(ctx: pr_carry.Context) -> bytes:
-    return f"{ctx.state['pr']} {ctx.state['head']}".encode()
+def _review_place(ctx: pr_carry.Context) -> Tuple[Path, bytes]:
+    return ctx.state_dir / "pr_carry" / "review.lock", f"{ctx.state['pr']} {ctx.state['head']}".encode()
 
 
 def _own_ask_runs(ctx: pr_carry.Context) -> bool:
     """Is the review lock held for this PR and head? Another chain that finds it busy meanwhile looks again later."""
+    path, own = _review_place(ctx)
     try:
-        fd = os.open(_review_lock_path(ctx), os.O_RDONLY)
+        with open(path, "rb") as place:
+            fcntl.flock(place, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except FileNotFoundError:
         return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        return False
     except BlockingIOError:
-        return os.pread(fd, 100, 0) in (b"", _stamp(ctx))  # empty: taken and not signed yet, so unknown
-    finally:
-        os.close(fd)
+        return path.read_bytes() in (b"", own)  # empty: taken and not signed yet, so unknown
+    return False
 
 
 @contextlib.contextmanager
 def _review_lock(ctx: pr_carry.Context) -> Iterator[Optional[int]]:
     """The one review place of the project, or None while another run holds it. The run that is started inherits
     the descriptor, so the place stays taken when the chain dies and is free when both are gone."""
-    fd: Optional[int] = os.open(_review_lock_path(ctx), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
+    path, own = _review_place(ctx)
+    with open(path, "a+b", buffering=0) as place:
+        held: Optional[int] = place.fileno()
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(place, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            place.truncate(0)
+            place.write(own)
         except BlockingIOError:
-            os.close(fd)
-            fd = None
-        else:
-            os.ftruncate(fd, 0)
-            os.pwrite(fd, _stamp(ctx), 0)
-        yield fd
-    finally:
-        if fd is not None:
-            os.close(fd)
+            held = None
+        yield held
 
 
 def _ask(ctx: pr_carry.Context, asked: Set[str]) -> Tuple[Optional[pr_carry.Outcome], List[str], Optional[str]]:
@@ -307,10 +287,8 @@ def _ask(ctx: pr_carry.Context, asked: Set[str]) -> Tuple[Optional[pr_carry.Outc
         if stop:
             return stop, [], None
         evaluation = _evaluate(ctx, base)
-        if evaluation.required.error or evaluation.blocking:
-            return None, [], None
         seats = [f.seat for f in _idle(ctx, evaluation, asked) if f.seat not in asked and not _ended(f)]
-        if not seats:
+        if evaluation.required.error or evaluation.blocking or not seats:
             return None, [], None
         if not pr_carry.record_step(ctx, "seats", "asking", mark="ask-" + "-".join(seats), detail={"seats": seats}):
             return _stop("ledger_unwritable"), [], None
@@ -335,12 +313,8 @@ def _run_child(ctx: pr_carry.Context, command: List[str], held: int) -> Tuple[bo
         ended = child.poll() is not None
         if not ended:
             _end_tree(child)
-        texts = []
-        for stream in (out, err):
-            stream.seek(0)
-            texts.append(stream.read().decode("utf-8", errors="replace"))
-    for text in texts:
-        print(mask(text)[-4000:], file=sys.stderr, flush=True)
+        texts = [stream.seek(0) or stream.read().decode("utf-8", errors="replace") for stream in (out, err)]
+    print(*(mask(text)[-4000:] for text in texts), sep="\n", file=sys.stderr, flush=True)
     try:
         named = [_code_of(gate.get("reason"), "") for gate in json.loads(texts[0])["gates"]]
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -352,10 +326,8 @@ def _descendants(root_pid: int) -> Dict[int, str]:
     """``{pid: start time}`` of everything below ``root_pid``; empty, and said, when it cannot be listed."""
     try:
         done = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,pcpu=,rss=,command="], capture_output=True,
-                              text=True, errors="replace", timeout=10)
-        if done.returncode != 0:
-            raise OSError("ps failed")
-    except (OSError, subprocess.TimeoutExpired) as exc:
+                              text=True, errors="replace", timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as exc:
         pr_carry.say("tree_unreadable", f"only the child itself can be ended: {exc}")
         return {}
     pids = [proc["pid"] for proc in build_tree(parse_ps(done.stdout), root_pid)]
@@ -380,13 +352,6 @@ def _end_tree(child: subprocess.Popen) -> None:
     child.wait()
 
 
-def _without_a_verdict(fills: List[Any], reason: Optional[str]) -> pr_carry.Outcome:
-    ended = [fill for fill in fills if _ended(fill)]
-    if ended:
-        return _unavailable(ended, reason)
-    return _stop("review_outcome_unknown", gates=[f.seat for f in fills], **({"reason": reason} if reason else {}))
-
-
 def step_seats(ctx: pr_carry.Context) -> pr_carry.Outcome:
     """Wait for the verdicts, and ask the silent seats that nobody asked. An evaluation fetches the PR from GitHub
     (its risk class), so between two reads of the head it runs only when a record changed or a run is gone."""
@@ -400,14 +365,16 @@ def step_seats(ctx: pr_carry.Context) -> pr_carry.Outcome:
             answer = _seat_answer(ctx, evaluation)
             if answer:
                 return (_read_pr(ctx)[0] or answer) if answer.go_on else answer
+        asked = asked if asked is not None else set() if ctx.wait_only else _claims(ctx)
         if asked is None:
-            asked = set() if ctx.wait_only else _claims(ctx)
-            if asked is None:
-                return _stop("ledger_unreadable")
+            return _stop("ledger_unreadable")
         idle = _idle(ctx, evaluation, asked)
         over = [fill for fill in idle if fill.seat in asked or _ended(fill)]
-        if any(fill.seat in gone for fill in over):
-            return _without_a_verdict([fill for fill in over if fill.seat in gone], reason)
+        settled = [fill for fill in over if fill.seat in gone]
+        if any(_ended(fill) for fill in settled):
+            return _unavailable(ctx, [fill for fill in settled if _ended(fill)], reason)
+        if settled:
+            return _stop("review_outcome_unknown", gates=[f.seat for f in settled], reason=reason or "no_verdict")
         gone = {fill.seat for fill in over}
         if gone:  # the run may have written its verdict just after the evaluation: once more
             seen = None
@@ -437,7 +404,7 @@ def step_warnings(ctx: pr_carry.Context) -> pr_carry.Outcome:
     if stop:
         return stop
     evaluation = _evaluate(ctx, base)  # again: a verdict of the step before may be gone
-    answer = _seat_answer(ctx, evaluation) or _unavailable(list(evaluation.unfilled))
+    answer = _seat_answer(ctx, evaluation) or _unavailable(ctx, list(evaluation.unfilled))
     if not answer.go_on:
         return answer
     found = findings_on_head(ctx.state_dir, ctx.state, evaluation.seats)

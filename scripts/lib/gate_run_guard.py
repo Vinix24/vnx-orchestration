@@ -271,30 +271,15 @@ def _holder_pid(fd: int) -> Optional[int]:
 def holder_alive(state_dir: Path, *, pr_ref: Any, gate: str, head_sha: str) -> Optional[bool]:
     """Is a run of this key going on? Read only: the lock is never taken, so no launch is refused by it.
 
-    False: no lock file, or the pid its holder wrote is gone. True: that pid
-    exists. None: the file or the pid cannot be read, so nobody knows.
-    """
+    False: no lock file, or the pid its holder wrote is gone. None: the file or the pid cannot be read."""
     try:
-        fd = os.open(str(run_lock_path(state_dir, pr_ref=pr_ref, gate=gate, head_sha=head_sha)), os.O_RDONLY)
-    except FileNotFoundError:
+        with open(run_lock_path(state_dir, pr_ref=pr_ref, gate=gate, head_sha=head_sha), "rb") as lock_file:
+            pid = _holder_pid(lock_file.fileno())
+        return None if pid is None or pid <= 0 else os.kill(pid, 0) is None
+    except (FileNotFoundError, ProcessLookupError):
         return False
-    except OSError:
-        return None
-    try:
-        pid = _holder_pid(fd)
-    finally:
-        os.close(fd)
-    if pid is None or pid <= 0:
-        return None
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except (OSError, OverflowError):
-        return None
-    return True
+    except (OSError, OverflowError) as exc:
+        return True if isinstance(exc, PermissionError) and exc.filename is None else None  # another user's process
 
 
 def _release(token: Tuple[str, int]) -> None:
