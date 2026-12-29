@@ -57,7 +57,7 @@ def _pinned_head(root: Path, pr: int, dispatch_id: str, read: str) -> str:
         raise Refused("pr_unreadable", type(exc).__name__) from exc
     if state != "OPEN":
         raise Refused("pr_closed")
-    if branch != f"dispatch/{dispatch_id}":
+    if branch not in pr_carry_seats.branches_of(dispatch_id):  # a round pushes to the branch of its base
         raise Refused("other_dispatch", "the branch of the PR is not the branch of this dispatch")
     if not head.startswith(read):
         raise Refused("head_moved", "the head of the PR is not the commit that was read")

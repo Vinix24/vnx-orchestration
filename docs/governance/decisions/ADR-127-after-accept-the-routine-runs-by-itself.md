@@ -9,7 +9,7 @@ After T0 accepted a piece of work the rest needs no judgment: wait for CI, ask t
 
 ## Decision
 
-One chain per accepted PR waits for CI on the pinned head; it never retries, overrides or books an accept. `vnx pr-carry start <pr> --dispatch-id <id>` starts one chain per PR in its own process session, so it outlives the session. It starts only when the last outcome decision of the dispatch in this project is `accept` and the open PR is on the branch `dispatch/<id>`. That head is pinned. `--head <sha>` is required because an accept belongs to the commit T0 read, not to whatever stands on GitHub later.
+One chain per accepted PR waits for CI on the pinned head; it never retries, overrides or books an accept. `vnx pr-carry start <pr> --dispatch-id <id>` starts one chain per PR in its own process session, so it outlives the session. It starts only when the last outcome decision of the dispatch in this project is `accept` and the open PR is on the branch `dispatch/<id>`, or, for a later round such as `<id>-r2`, on the branch of its first round. The accept is that of the round named. That head is pinned. `--head <sha>` is required because an accept belongs to the commit T0 read, not to whatever stands on GitHub later.
 
 The steps, in order:
 

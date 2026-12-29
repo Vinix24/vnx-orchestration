@@ -242,6 +242,18 @@ def test_a_pr_that_is_not_the_one_of_the_dispatch_is_refused(world, changes, wor
     assert not world.file().exists()
 
 
+def test_a_second_round_is_carried_on_the_branch_of_its_base_with_its_own_accept(world):
+    second = f"{DISPATCH}-r2"
+    refused = world.start("--dispatch-id", second)  # only the first round has an accept
+    assert (refused.returncode, refused.stdout.strip()) == (3, "no_accept pr=5")
+    world.decide(tail=json.dumps({"decision_type": "outcome_decision", "decision": "accept", "project_id": PROJECT,
+                                  "dispatch_id": second}) + "\n")
+    world.verdict()
+    code, facts = ended(world, "--dispatch-id", second)
+    assert code == 0 and facts["merge"].endswith(f"--dispatch-id {second}")
+    assert {event["dispatch_id"] for event in world.events()} == {second}
+
+
 @pytest.mark.parametrize("content", ['{"schema": "pr_carry/1", "pr"', '{"schema": "pr_carry/1", "pr": 5}'],
                          ids=["half-line", "other-shape"])
 def test_an_unreadable_state_file_is_a_stop_and_is_not_overwritten(world, content):
