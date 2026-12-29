@@ -8,6 +8,7 @@ from pathlib import Path
 
 import env_left_behind
 import pytest
+from checkout_guard import child_pytest_env
 
 TESTS_DIR = Path(__file__).resolve().parent
 SECTION = "environment left behind"
@@ -296,7 +297,7 @@ def test_the_repaired_files_leave_nothing_behind(tmp_path, preset):
               "VNX_INTELLIGENCE_DIR": tmp_path / "intelligence", "VNX_STATE_DIR": tmp_path / "state",
               "VNX_DATA_HOME": tmp_path / "home", "DEEPSEEK_API_KEY": "not-real",
               "VNX_HAIKU_CLASSIFY": "0"}
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k not in values}
+    env = {k: v for k, v in child_pytest_env(os.environ).items() if k not in values}
     if preset:
         env |= {name: str(value) for name, value in values.items()}
     proc = subprocess.run(
