@@ -104,7 +104,8 @@ Receipt written to t0_receipts.ndjson:
     pr_title    : <from gh api>
     branch      : <from gh api>
     merge_result: <dict — the last look of that preflight (ADR-109): run_id, head_sha,
-                                 base_sha, result_tree, mode, state; absent when it did not look>
+                                 base_sha, result_tree, mode, state; absent when it did not look.
+                                 After a pass also landed, parent, tree, blocker, test_command_changed>
     preflight_gates: <list of 10 dicts, 9 with ``merge_result`` off — every preflight's own verdict; see
                                  "Preflight ledger" below>
     pr_size     : <dict — ADR-088, on both receipts and on the pr_size record:
@@ -285,7 +286,7 @@ import optional_features
 from forge_gate_publisher import CONCLUSION_FAILURE, DOOR_CHECK_NAME, REVOKE_FAILED, REVOKED, ForgeCheckRunError
 from merge_preflight_ci_check import check_ci_run_for_head, _resolve_override_reason
 from merge_preflight_adr_check import check_adr_numbers_for_pr
-from merge_preflight_merge_result import check_merge_result, read_mode as read_merge_result_mode
+from merge_preflight_merge_result import Unread, check_merge_result, read_landed, read_own_test, read_mode as read_merge_result_mode
 from review_vendor import dispatch_spec_paths
 from contract_invalid_ledger import (
     CODE_CONTRACT_INVALID,
@@ -2329,6 +2330,7 @@ def _merge_tree_record(
     *,
     gh: Optional[Callable[..., subprocess.CompletedProcess[str]]] = None,
     git: Optional[Callable[..., subprocess.CompletedProcess[str]]] = None,
+    budget: Optional[_MergeTreeBudget] = None,
 ) -> Dict[str, Any]:
     """What landed on main versus what the gates tested (DR-7, requirement 9).
 
@@ -2354,7 +2356,7 @@ def _merge_tree_record(
         return {MERGE_TREE_UNAVAILABLE: "no_tested_head"}
     record: Dict[str, Any] = {"tested_head": tested_head}
     reasons: List[str] = []
-    budget = _MergeTreeBudget()
+    budget = budget or _MergeTreeBudget()  # the caller's, when it reads more after this record
     fetched = [False]  # shared by both lookups: at most one fetch per record
     try:
         merge_sha, error = _read_merge_commit(pr_number, gh_runner, budget)
@@ -2379,6 +2381,46 @@ def _merge_tree_record(
     if reasons:
         record[MERGE_TREE_UNAVAILABLE] = "; ".join(reasons)
     return record
+
+
+def _merge_result_after_merge(
+    pr_number: int, merge_method: str, gates: Optional[list[Dict[str, Any]]], merged: Dict[str, Any], budget: _MergeTreeBudget,
+) -> Dict[str, Any]:
+    """The ``merge_result`` receipt field with what landed (ADR-109 decision 4); empty without a real pass. Refuses nothing."""
+    record = _merge_result_record(gates or []) or {}
+    seen = record.get("evidence")
+    if not isinstance(seen, dict) or (record.get("verdict"), seen.get("state")) != ("GO", "pass") or record.get("reason_code"):
+        return {}
+
+    def git(*args: str) -> str:
+        done, error = budget.run(_git_in_target, list(args), f"git {args[0]}")
+        if error or done is None or done.returncode != 0:
+            raise Unread(error or f"git {args[0]} failed")
+        return done.stdout
+
+    field = {**seen, **read_landed(seen, merged, merge_method, git), **read_own_test(seen, pr_number, active_store, git)}
+    if field.get("tree") == "other":
+        field["blocker"] = _file_untested_tree_blocker(pr_number, merged["merge_sha"])
+    if field["test_command_changed"] is True:
+        with contextlib.suppress(OSError, ValueError):
+            print(f"NOTE: PR #{pr_number} changes what decides its own test (merge_result)")
+    return field
+
+
+def _file_untested_tree_blocker(pr: int, merge_sha: str) -> str:
+    """One blocker per merge commit for a tree that nobody tested; its id, or why it was not written."""
+    details = (f"Merge commit {merge_sha} of PR #{pr} has another tree than the tested merge result. Test it: "
+               f"git worktree add --detach <dir> {merge_sha}, then in <dir>: vnx pre-push-check --base {merge_sha}^1")
+    try:
+        from open_items_manager import add_item_programmatic
+        item_id, _created = add_item_programmatic(
+            title=f"PR #{pr}: main holds a tree that nobody tested", severity="blocker", dispatch_id="merge-result",
+            details=details, source="pr_merge_door", **{"dedup_key": f"merge-result-tree:{pr}:{merge_sha}"})
+    except Exception as exc:  # vnx-silent-except: the merge is done; the line below and the receipt name it
+        item_id = f"not_written: {type(exc).__name__}"
+    with contextlib.suppress(OSError, ValueError):
+        print(f"BLOCKER ({item_id}): {details}", file=sys.stderr)
+    return item_id
 
 
 def _emit_receipt(
@@ -2766,7 +2808,9 @@ def _book_confirmed_merge(
     # DR-7 (requirement 9): which commit and which tree landed on main, next to
     # the head the gates tested. Evidence only — it can never refuse a merge
     # that already happened, and every unreadable part is named on the record.
-    result["merge_tree"] = _merge_tree_record(pr_number, head_sha)
+    budget = _MergeTreeBudget()  # one for all reads: the main lock is held
+    result["merge_tree"] = _merge_tree_record(pr_number, head_sha, budget=budget)
+    landed = _merge_result_after_merge(pr_number, merge_method, preflight_gates, result["merge_tree"], budget)
 
     # Derive internal PR-N label from title for dual-scheme receipt
     pr_id = _extract_pr_id(result["pr_title"] or result["branch"])
@@ -2785,7 +2829,7 @@ def _book_confirmed_merge(
         preflight_gates=preflight_gates,
         review_seats=review_seats or _unjudged_seats_record(pr_number, head_sha, "not_evaluated"),
         shadow_seat_rule=shadow_seat_rule, door_check=door_check,
-        merge_tree=result["merge_tree"], main_admission=main_admission,
+        merge_tree=dict(result["merge_tree"], **({"merge_result": landed} if landed else {})), main_admission=main_admission,
     )
 
     # Emit event to dispatch_register.ndjson (best-effort)

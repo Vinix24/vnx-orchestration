@@ -63,6 +63,7 @@ import secret_patterns  # noqa: E402
 RECORD_MAX_LINES = 60
 RECORD_MAX_BYTES = 8 * 1024
 FABRIC_MARKER = "scripts/ci/pre_push_check.py"
+CONFIG_FILE = ".vnx/config.yml"  # holds pre_push_command
 RECORD_IGNORED = (".vnx/report", ".vnx/pr")
 
 RED_TAIL = "pre-push check: RED, do not push. Fix, commit, run it again."
@@ -106,7 +107,7 @@ def touched_files(repo: Path, base: str) -> list[str]:
 
 
 def read_config_command(repo: Path) -> str | None:
-    cfg = repo / ".vnx" / "config.yml"
+    cfg = repo / CONFIG_FILE
     if not cfg.is_file():
         return None
     try:

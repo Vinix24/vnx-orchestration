@@ -1,0 +1,1 @@
+- After a merge with a green merge-result test the door writes on the receipt whether the tested tree landed (`merge_result.landed`), opens a blocker when another tree landed, and says when a PR changes its own test (ADR-109, MR-3b).
