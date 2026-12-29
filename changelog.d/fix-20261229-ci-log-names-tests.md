@@ -1,0 +1,1 @@
+- A repair round's `ci-failure.txt` now holds every red run of the newest commit and puts the names of the red tests first (OI-3775).
