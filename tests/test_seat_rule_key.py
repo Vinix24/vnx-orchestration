@@ -668,11 +668,11 @@ def test_signals_off_the_merge_record_closes_on_seat_1(tmp_path, monkeypatch):
     rc = pr_merge.main(["--pr", PR_ID, "--dispatch-id", DISPATCH])
 
     assert rc == pr_merge.EXIT_OK, gate["message"]
-    assert "switched off: sample, real_warning" in gate["message"]
+    assert "switched off: real_warning, sample" in gate["message"]
     rows = [json.loads(line) for line in store["receipts"].read_text(encoding="utf-8").splitlines()]
     record = [row for row in rows if row.get("event_type") == "pr_merged"][-1]["review_seats"]
     assert (record["seats"], record["signals"]) == (["codex_gate"], [])
-    assert record["signals_switched_off"] == ["sample", "real_warning"]
+    assert record["signals_switched_off"] == ["real_warning", "sample"]
     assert gate_enforcement_verify._recorded_seats(record) == ["codex_gate"]
     checks = _closure(store, record)
     assert checks["review_seats_not_required"] == "PASS"
