@@ -70,7 +70,7 @@ def test_exactly_the_six_v21_keys_plus_account_dirs_are_global():
                 "VNX_CODEX_INSTRUCTION_SOURCES", "VNX_MSG_ENABLED", "VNX_MSG_DOORBELL",
                 "VNX_MSG_CROSS_ACCOUNT", "VNX_MSG_DIR", "VNX_MSG_ROLES_FILE", "VNX_MSG_RING_AFTER_S",
                 "VNX_MSG_RING_RETRIES", "VNX_MSG_STALE_H", "VNX_MSG_SWEEP_FRESH_S",
-                "VNX_MSG_RATE_PER_HOUR",
+                "VNX_MSG_RATE_PER_HOUR", "VNX_MSG_REFUSE_SENDMESSAGE",
                 "VNX_SLOT_REPORT_TURNS_PER_WEEK", "VNX_SLOT_REPORT_WAIT_MINUTES",
                 "VNX_SLOT_REPORT_RED_THEN_GREEN", "VNX_SLOT_REPORT_MIN_DAYS",
                 "VNX_SLOT_REPORT_MIN_GATES"}

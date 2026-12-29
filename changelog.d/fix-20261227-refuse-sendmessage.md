@@ -1,0 +1,1 @@
+- agent-messages: `VNX_MSG_REFUSE_SENDMESSAGE` (off by default) refuses a `SendMessage` to a role that the mailbox takes now, and names the `vnx msg send` command (ADR-115).

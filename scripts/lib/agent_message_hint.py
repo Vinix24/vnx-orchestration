@@ -1,10 +1,10 @@
-"""What a session with a role is told at its start and at a SendMessage (ADR-115, amendment of 24 December 2026).
+"""What a session with a role is told at its start and at a SendMessage (ADR-115, "The hint on SendMessage").
 No writes."""
 from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Mapping, Optional, Sequence, Tuple
 
 import agent_message_policy as policy
 import agent_message_roles as roles
@@ -90,9 +90,10 @@ def _receivers(to: str, listeners: Sequence["Listener"]) -> list:
     return [line for line in listeners if session and line.session == session]
 
 
-def send_text(to: str, session: str, listeners: Mapping[str, "Listener"], book: "RoleBook",
-              cross_account: bool) -> Optional[str]:
-    """The hint for a ``SendMessage`` of ``session`` to ``to``; ``None`` unless the mailbox takes that route."""
+def send_route(to: str, session: str, listeners: Mapping[str, "Listener"], book: "RoleBook",
+               cross_account: bool) -> Optional[Tuple[str, str]]:
+    """(sender role, receiver role) of a ``SendMessage`` of ``session`` to ``to``; ``None`` unless the mailbox
+    takes that route."""
     mine = [line for _, line in sorted(listeners.items()) if line.session == session and line.role in book.roles]
     if not mine:
         return None
@@ -101,7 +102,21 @@ def send_text(to: str, session: str, listeners: Mapping[str, "Listener"], book: 
         data_class = _sender_class(book, sender.role)
         for role in theirs:
             if _verdict(sender, role, data_class, book, cross_account) == "allow":
-                return (f"[vnx msg] That session holds the role {role}. Next time use: vnx msg send --to {role} "
-                        "--kind request|blocker|info --class public|own --key <key> --body-file <file or ->\n"
-                        "A message to a role survives a rotation and gets an acknowledgement.")
+                return sender.role, role
     return None
+
+
+def _command(role: str) -> str:
+    return (f"vnx msg send --to {role} --kind request|blocker|info --class public|own --key <key> "
+            "--body-file <file or ->")
+
+
+def send_text(role: str) -> str:
+    """The hint when the message goes out."""
+    return (f"[vnx msg] That session holds the role {role}. Next time use: {_command(role)}\n"
+            "A message to a role survives a rotation and gets an acknowledgement.")
+
+
+def refusal_text(role: str) -> str:
+    """The reason of a refusal. It holds only the role: never the message, a path or a session name."""
+    return f"[vnx msg] The message was not sent. That session holds the role {role}. Send it with: {_command(role)}"

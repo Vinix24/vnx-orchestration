@@ -317,6 +317,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_MSG_CROSS_ACCOUNT", "bool", "0", "dispatch",
         "Messages between roles on different accounts; off until the operator decides.",
         scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_MSG_REFUSE_SENDMESSAGE": _e(
+        "VNX_MSG_REFUSE_SENDMESSAGE", "bool", "0", "dispatch",
+        "Refuse a SendMessage to a session whose role the mailbox takes. It goes through when the key is off, "
+        "the receiver is not listening, the mailbox or its sweep is not ready, the hourly limit is reached, "
+        "there is no message text, or anything cannot be read.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_MSG_DIR": _e(
         "VNX_MSG_DIR", "string", "", "dispatch",
         "Directory of the message ledger; empty means ~/.vnx-data/_messages.",
