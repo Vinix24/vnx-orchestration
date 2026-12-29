@@ -85,7 +85,7 @@ def test_an_exception_leaves_no_tree(load, monkeypatch, tmp_path):
 @pytest.mark.host_sandbox
 def test_host_real_profile_stops_write_network_and_secret(load, tmp_path):
     run = load("sandbox_command", "prove")
-    if sys.platform != "darwin" or subprocess.run(["sandbox-exec", "-n", "no-network", "true"]).returncode:
+    if sys.platform != "darwin" or subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]).returncode:
         pytest.skip("host_sandbox: needs a macOS host outside any sandbox")
     assert run()[1]["verdict"] == "confirmed"
     (tmp_path / "work" / "kit").mkdir(parents=True)
