@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from coordination_db import STORE_ABSENT, STORE_PRESENT, STORE_UNREADABLE, db_path_from_state_dir, store_state
 from dispatch_start import MODE_LEGACY, MODE_V3
+from identity_block import later_block, routing_fields
 from ndjson_io import NdjsonCorruptionError, read_ndjson_strict
 from project_root import resolve_project_id
 from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE, REPORT_INGESTED_EVENT_TYPE
@@ -326,9 +327,12 @@ def report_line(receipt: Dict[str, Any], *, state_dir: object,
     if "event" in line:
         line["event"] = REPORT_INGESTED_EVENT_TYPE
     line["project_id"], line["attempt"] = path.project_id, path.attempt
-    for name in ("parent_dispatch", "task_class", "tier_from", "tier_to"):  # ADR-119 decision 3: not the environment
-        if not line.get(name) and path.start_line.get(name):
-            line[name] = path.start_line[name]
+    line.update(later_block(  # ADR-119 decision 2: provider and model are what the report says, the rest is the start line's
+        project_id=path.project_id, dispatch_id=dispatch_id, start_line=path.start_line or None,
+        provider=receipt.get("provider"), model=receipt.get("model"), model_raw=receipt.get("model_raw")))
+    for name, value in routing_fields(path.start_line).items():  # decision 3: not the environment
+        if not line.get(name):
+            line[name] = value
     if path.end_pending:
         line["end_pending"] = True
     else:
