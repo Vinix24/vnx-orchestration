@@ -176,9 +176,21 @@ def _refuses(message, directory: Path, fold, book, route: tuple) -> tuple[bool, 
         return False, code if isinstance(code, str) and _CODE.fullmatch(code) else type(exc).__name__
 
 
+def _recorded(directory: Path, route: tuple) -> str | None:
+    """Put the refusal on disk before it is said. ``None`` when it is there, else why the message must go through."""
+    try:
+        import agent_messages
+
+        agent_messages.record_refusal(directory, *route, now=datetime.now(timezone.utc))
+    except Exception:  # vnx-silent-except: no line, no refusal; the hint names it
+        return "ledger_not_written"
+    return None
+
+
 def _sent(session: str, payload: dict) -> None:
     """``PreToolUse`` of ``SendMessage``: one hint when the mailbox takes this route. With
-    ``VNX_MSG_REFUSE_SENDMESSAGE`` on and the mailbox certain to take it now, the call is denied."""
+    ``VNX_MSG_REFUSE_SENDMESSAGE`` on and the mailbox certain to take it now, the refusal is recorded and the call
+    is denied."""
     tool_input = payload.get("tool_input")
     to = tool_input.get("to") if isinstance(tool_input, dict) else None
     if "agent_id" in payload or not isinstance(to, str):  # ``agent_id``: a subagent holds no role of its own
@@ -196,6 +208,9 @@ def _sent(session: str, payload: dict) -> None:
     if not route:
         return
     refuse, undecided = _refuses(tool_input.get("message"), directory, fold, book, route)
+    if refuse:
+        undecided = _recorded(directory, route)
+        refuse = undecided is None
     if refuse:
         said = {"permissionDecision": "deny", "permissionDecisionReason": agent_message_hint.refusal_text(route[1])}
     else:

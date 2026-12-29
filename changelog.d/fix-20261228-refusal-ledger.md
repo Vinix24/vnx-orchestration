@@ -1,0 +1,1 @@
+- With `VNX_MSG_REFUSE_SENDMESSAGE` on, every refused `SendMessage` leaves a line in `sendmessage-refusals.ndjson`, and `vnx msg status` counts those of the last 24 hours (OI-3723).

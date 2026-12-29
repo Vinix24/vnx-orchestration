@@ -99,6 +99,10 @@ messages are on, the ledger was read, the runner is fresh, the ledger folder can
 `VNX_MSG_RATE_PER_HOUR` and the call holds a `message` with text. Whatever cannot be read lets it through; when that
 stops the check of a call that gets the hint, the hint also names the reason.
 
+Every refusal is first written to `sendmessage-refusals.ndjson` beside the message ledger, with the fields `schema`,
+`event_id`, `ts`, `project_id`, `from_role` and `to_role`; `vnx msg status` counts the last 24 hours as
+`sendmessage_refused_24h`. A refusal without a line does not happen: the message goes through with `ledger_not_written`.
+
 The class of the sender's folder counts in this hint and in the start text: a role in a client folder without a row in
 `own_message_senders` can write to nobody, and an unreadable boundary file is named with its reason code.
 

@@ -142,13 +142,16 @@ def _status(args, now) -> int:
     except am.LedgerUnreadable:
         if args.json:  # ``null``, so nobody takes an unreadable ledger for an empty box
             error = {"line": None, "message_id": None, "reason": "ledger_unreadable"}
-            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, enabled=am.enabled_setting()), "")
+            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, enabled=am.enabled_setting(),
+                            sendmessage_refused_24h=am.refused_last_24h(directory, now)), "")
         raise  # exit 5 with the cause on stderr
     lines = [" ".join(f"{state}={n}" for state, n in data["counts"].items())]
     lines += [f"{m['message_id']} {m['state']} {m['kind']} {m['from_role']} -> {m['to_role']} age={m['age_s']}s"
               for m in data["messages"]]
     lines.append("messages are " + {True: "on", False: "off", None: "unknown"}[data["enabled"]])
     lines += [f"{role} {value}" for role, value in data["listeners"].items()]
+    refused = data["sendmessage_refused_24h"]
+    lines.append(f"sendmessage_refused_24h={'unknown' if refused is None else refused}")
     _out(args, data, "\n".join(lines))
     for error in data["errors"]:
         where = f"line {error['line']}: " if error["line"] else ""
