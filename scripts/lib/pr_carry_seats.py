@@ -244,6 +244,13 @@ def _idle(ctx: pr_carry.Context, evaluation: Any, asked: Collection[str]) -> Lis
     return [fill for fill in evaluation.unfilled if fill.seat not in living]
 
 
+def _next_seat(evaluation: Any, idle: List[Any], asked: Collection[str]) -> List[str]:
+    """The one seat that may be asked now: the first unfilled seat of the stack, if it is silent, idle and unasked.
+
+    A later seat waits for the evaluation after that verdict, because it can turn out not to be needed."""
+    return [f.seat for f in evaluation.unfilled[:1] if f in idle and f.seat not in asked and not _ended(f)]
+
+
 def _review_place(ctx: pr_carry.Context) -> Tuple[Path, bytes]:
     return ctx.state_dir / "pr_carry" / "review.lock", f"{ctx.state['pr']} {ctx.state['head']}".encode()
 
@@ -278,8 +285,8 @@ def _review_lock(ctx: pr_carry.Context) -> Iterator[Optional[int]]:
 
 
 def _ask(ctx: pr_carry.Context, asked: Set[str]) -> Tuple[Optional[pr_carry.Outcome], List[str], Optional[str]]:
-    """``(stop, seats asked, reason the run named)``: one run for every silent seat that nobody asked. No seats:
-    the review place is taken, or somebody else was first."""
+    """``(stop, seats asked, reason the run named)``: one run for the seat of ``_next_seat``. No seats: the review
+    place is taken, or somebody else was first."""
     with _review_lock(ctx) as held:
         if held is None:
             return None, [], None
@@ -287,7 +294,7 @@ def _ask(ctx: pr_carry.Context, asked: Set[str]) -> Tuple[Optional[pr_carry.Outc
         if stop:
             return stop, [], None
         evaluation = _evaluate(ctx, base)
-        seats = [f.seat for f in _idle(ctx, evaluation, asked) if f.seat not in asked and not _ended(f)]
+        seats = _next_seat(evaluation, _idle(ctx, evaluation, asked), asked)
         if evaluation.required.error or evaluation.blocking or not seats:
             return None, [], None
         if not pr_carry.record_step(ctx, "seats", "asking", mark="ask-" + "-".join(seats), detail={"seats": seats}):
@@ -353,8 +360,8 @@ def _end_tree(child: subprocess.Popen) -> None:
 
 
 def step_seats(ctx: pr_carry.Context) -> pr_carry.Outcome:
-    """Wait for the verdicts, and ask the silent seats that nobody asked. An evaluation fetches the PR from GitHub
-    (its risk class), so between two reads of the head it runs only when a record changed or a run is gone."""
+    """Wait for the verdicts, and ask the silent seats one at a time. An evaluation fetches the PR from GitHub (its
+    risk class), so between two reads of the head it runs only when a record changed or a run is gone."""
     deadline, asked, gone, reason = time.monotonic() + ctx.seat_limit_s, None, set(), None
     stop, base = _read_pr(ctx)
     read_at, seen = time.monotonic(), None
@@ -379,7 +386,7 @@ def step_seats(ctx: pr_carry.Context) -> pr_carry.Outcome:
         if gone:  # the run may have written its verdict just after the evaluation: once more
             seen = None
             continue
-        if idle and not ctx.wait_only:
+        if not ctx.wait_only and _next_seat(evaluation, idle, asked):
             stop, seats, named = _ask(ctx, asked)
             if stop:
                 return stop

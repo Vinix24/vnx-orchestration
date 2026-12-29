@@ -264,14 +264,66 @@ def test_a2_without_a_confirmed_line_nothing_starts(chain, monkeypatch):
     assert chain.world.asked() == [] and state_of(chain.world)["ask"] is None
 
 
-def test_a3_two_seats_are_asked_in_one_call_and_never_again_on_this_head(chain, monkeypatch):
-    """A3"""
+def named(world):
+    """The seats of every call, and the seats of every claim, in order."""
+    return ([row[2] for row in world.asked()],
+            [",".join(e["seats"]) for e in world.events() if e["code"] == "asking"])
+
+
+def test_a3_two_seats_are_asked_one_by_one_and_never_again_on_this_head(chain, monkeypatch):
+    """A3: before the second start the verdicts go, so only the claims keep it from asking."""
     monkeypatch.setenv(STACK, TWO)
-    chain.world.review(record={"commit_sha": OTHER_HEAD})
-    for _start in range(2):
-        assert chain.carry(ask=True) == (7, "review_outcome_unknown", 2)
-    assert [row[1:] for row in chain.world.asked()] == [["5", TWO, f"dispatch/{DISPATCH}", "request-and-execute"]]
-    assert steps(chain.world)[:2] == [("ci", "passed"), ("seats", "asking")]
+    assert chain.carry(ask=True) == (0, "ready", 3)
+    for result in (chain.world.state / "review_gates" / "results").iterdir():
+        result.unlink()
+    assert chain.carry(ask=True) == (7, "review_outcome_unknown", 2)
+    assert [row[1:] for row in chain.world.asked()] == [
+        ["5", seat, f"dispatch/{DISPATCH}", "request-and-execute"] for seat in TWO.split(",")]
+    assert named(chain.world)[1] == TWO.split(",")
+
+
+@pytest.mark.parametrize("record,paths,seats,end", [
+    ({}, (), ["codex_gate"], (0, "ready", 3)),
+    ({"advisory_findings": [WARNING]}, (), TWO.split(","), (3, "needs_reading", 3)),
+    ({}, (("scripts/lib/login.py", "security"),), TWO.split(","), (0, "ready", 3)),
+], ids=["clean", "warning", "security-path"])
+def test_seat_2_is_asked_only_when_a_signal_fires_after_the_verdict_of_seat_1(
+        chain, monkeypatch, record, paths, seats, end):
+    """Until seat 1 has a verdict the signal rule requires both seats. HEAD is not in its sample of heads."""
+    import review_risk_class
+    risk = review_risk_class.RiskClass(
+        risk_class="medium", derived="medium", reason="fixture", deciding=paths, irreversible=False, head_sha=HEAD,
+        merge_base=OTHER_HEAD, base_ref="main", rule_version="fixture", files=1)
+    monkeypatch.setattr(review_risk_class, "merge_head_risk_class", lambda *a, **k: risk)
+    monkeypatch.setenv(STACK, TWO)
+    monkeypatch.setenv("VNX_REVIEW_SEAT_RULE", "first_seat_or_every_seat_on_signal")
+    chain.world.review(record=record)
+    assert chain.carry(ask=True) == end
+    assert named(chain.world) == (seats, seats)
+
+
+@pytest.mark.parametrize("record,word", [
+    ({"status": "fail", "blocking_findings": [{"severity": "blocking", "message": "no"}]}, "rejected"),
+    ({"status": "unavailable", "reason": "lane_exhausted"}, "seat_unavailable")])
+def test_seat_1_without_a_pass_ends_the_chain_before_seat_2_is_asked(chain, monkeypatch, record, word):
+    monkeypatch.setenv(STACK, TWO)
+    chain.world.review(record=record)
+    assert chain.carry(ask=True) == (3, word, 2)
+    assert named(chain.world) == (["codex_gate"], ["codex_gate"])
+
+
+def test_seat_2_is_not_asked_while_somebody_elses_run_for_seat_1_lives(chain, monkeypatch):
+    monkeypatch.setenv(STACK, TWO)
+    lock = chain.seats.gate_run_guard.acquire(chain.world.state, pr_ref=5, gate="codex_gate", head_sha=HEAD)
+    before = []
+
+    def lands():
+        before.append(named(chain.world))
+        chain.world.verdict()
+        lock.release()
+
+    assert chain.carry({4: lands}, ask=True) == (0, "ready", 3)
+    assert (before, named(chain.world)) == ([([], [])], (["deepseek_gate"], ["deepseek_gate"]))
 
 
 @pytest.mark.parametrize("record", [None, {"status": "unavailable", "reason": "lane_exhausted"}])
