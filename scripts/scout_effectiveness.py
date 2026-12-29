@@ -24,15 +24,17 @@ LIB_DIR = SCRIPT_DIR / "lib"
 sys.path[:] = [p for p in sys.path if os.path.realpath(p or '.') != os.path.realpath(LIB_DIR)]
 sys.path.insert(0, str(LIB_DIR))
 
-from scout_effectiveness import (  # noqa: E402
-    compute_effectiveness,
-    correlate_records,
-    format_report,
-    list_scout_sidecar_dispatch_ids,
-    load_receipts,
-    load_scout_receipts,
-    write_artifact,
-)
+# Not a plain import: imported under its own name, this wrapper would find itself (OI-3097).
+from lib_module import load_lib_module  # noqa: E402
+
+_lib = load_lib_module("scout_effectiveness")
+compute_effectiveness = _lib.compute_effectiveness
+correlate_records = _lib.correlate_records
+format_report = _lib.format_report
+list_scout_sidecar_dispatch_ids = _lib.list_scout_sidecar_dispatch_ids
+load_receipts = _lib.load_receipts
+load_scout_receipts = _lib.load_scout_receipts
+write_artifact = _lib.write_artifact
 
 try:
     from vnx_paths import ensure_env  # noqa: E402
