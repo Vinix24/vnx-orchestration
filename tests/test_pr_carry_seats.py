@@ -282,13 +282,13 @@ def test_a3_two_seats_are_asked_one_by_one_and_never_again_on_this_head(chain, m
     assert named(chain.world)[1] == TWO.split(",")
 
 
-@pytest.mark.parametrize("record,paths,seats,end", [
-    ({}, (), ["codex_gate"], (0, "ready", 3)),
-    ({"advisory_findings": [WARNING]}, (), TWO.split(","), (3, "needs_reading", 3)),
-    ({}, (("scripts/lib/login.py", "security"),), TWO.split(","), (0, "ready", 3)),
+@pytest.mark.parametrize("record,paths,fired,seats,end", [
+    ({}, (), (), ["codex_gate"], (0, "ready", 3)),
+    ({"advisory_findings": [WARNING]}, (), ("real_warning",), TWO.split(","), (3, "needs_reading", 3)),
+    ({}, (("scripts/lib/login.py", "security"),), ("security_path",), TWO.split(","), (0, "ready", 3)),
 ], ids=["clean", "warning", "security-path"])
 def test_seat_2_is_asked_only_when_a_signal_fires_after_the_verdict_of_seat_1(
-        chain, monkeypatch, record, paths, seats, end):
+        chain, monkeypatch, record, paths, fired, seats, end):
     """Until seat 1 has a verdict the signal rule requires both seats. HEAD is not in its sample of heads."""
     import review_risk_class
     risk = review_risk_class.RiskClass(
@@ -298,8 +298,11 @@ def test_seat_2_is_asked_only_when_a_signal_fires_after_the_verdict_of_seat_1(
     monkeypatch.setenv(STACK, TWO)
     monkeypatch.setenv("VNX_REVIEW_SEAT_RULE", "first_seat_or_every_seat_on_signal")
     chain.world.review(record=record)
+    evaluate, made = chain.seats._evaluate, []
+    monkeypatch.setattr(chain.seats, "_evaluate", lambda *args: made.append(evaluate(*args)) or made[-1])
     assert chain.carry(ask=True) == end
     assert named(chain.world) == (seats, seats)
+    assert (made[-1].signal.signals, made[-1].signal.unknown) == (fired, ())  # not asked for want of a field
 
 
 @pytest.mark.parametrize("record,word", [

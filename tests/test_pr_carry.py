@@ -67,14 +67,15 @@ else:
 WRITE_VERDICT = r'''
 import json, os, sys; from pathlib import Path
 lib, gate, head, branch, changes = sys.argv[1:]
-sys.path[:0] = [str(Path(lib).parent), lib]; import atomic_io, review_rounds
+sys.path[:0] = [str(Path(lib).parent), lib]; import atomic_io, gate_artifacts, review_rounds
 state = Path(os.environ["VNX_STATE_DIR"])
 gates, report = state / "review_gates", state.parent / f"pr-5-{gate}.md"
 (gates / "results").mkdir(parents=True, exist_ok=True)
-report.write_text("# review\n\nThe reviewer read the whole diff.\n")
 record = {"gate": gate, "seat": gate, "pr_id": "5", "pr_number": 5, "status": "pass", "commit_sha": head,
           "branch": branch, "contract_hash": "sha256:" + gate, "report_path": str(report), "blocking_findings": [],
           "advisory_findings": [], "recorded_at": "2026-12-29T10:00:00Z", **json.loads(changes)}
+found = gate_artifacts._format_findings_section(record["blocking_findings"], record["advisory_findings"] or [])
+report.write_text(f"# review\n\nThe reviewer read the whole diff.\n\n{found}\n")  # the ledger counts the warnings here
 review_rounds.open_pr(review_rounds.ledger_path(gates), review_rounds.store_project_id(gates), 5,
                       basis=review_rounds.BASIS_NEW, evidence=0)
 path = gates / "results" / f"pr-5-{gate}.json"
