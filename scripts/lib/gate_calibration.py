@@ -35,7 +35,7 @@ QUESTION = (
 
 REASON_INSTRUCTIONS_CHANGED = "instructions_changed"
 
-#: Re-asks that booked ``unavailable``: no verdict, so no round, but the weekly report counts them.
+#: Re-asks whose run booked no round (no verdict); the weekly report counts them from here.
 UNAVAILABLE_LEDGER = "calibration_unavailable.ndjson"
 UNAVAILABLE_SCHEMA = 1
 
@@ -46,11 +46,12 @@ class InstructionsChanged(RuntimeError):
 
 def book_unavailable_line(
     review_gates_dir: Path, *, gate: str, pr: Any, request_payload: Dict[str, Any], record: Dict[str, Any],
+    reason: str = "",
 ) -> bool:
-    """Append the report's line for a re-ask that booked ``unavailable``; False when it did not land."""
+    """Append the report's line for a re-ask without a round, once per execution; False when it did not land."""
     path = Path(review_gates_dir) / UNAVAILABLE_LEDGER
     try:
-        state_writer.append_locked(path, {
+        line = {
             "schema": UNAVAILABLE_SCHEMA,
             "project_id": review_rounds.store_project_id(review_gates_dir),
             "gate": gate,
@@ -60,11 +61,26 @@ def book_unavailable_line(
             "execution_id": str(request_payload.get(gate_status.EXECUTION_ID_FIELD) or ""),
             "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "calibration": record,
-        })
+            "no_verdict_reason": reason,
+        }
+        state_writer.append_locked(path, line, skip_if=lambda content: _holds_execution(content, line))
     except (OSError, TypeError, ValueError) as exc:
         logger.warning("calibration line not written to %s: %s", path, exc)
         return False
     return True
+
+
+def _holds_execution(content: bytes, line: Dict[str, Any]) -> bool:
+    """Is this execution's line in the ledger already? A line without an execution id matches none."""
+    key = ("project_id", "seat", "execution_id")
+    for raw in content.splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue  # a torn line proves nothing about this execution; the report names it
+        if line["execution_id"] and isinstance(row, dict) and all(row.get(k) == line[k] for k in key):
+            return True
+    return False
 
 
 def is_calibration_case(canonical_verdict: str, findings: List[Dict[str, Any]], parsed: bool,
