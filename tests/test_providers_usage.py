@@ -128,6 +128,59 @@ def test_codex_primary_without_a_number_is_not_zero(home):
     assert row["available"] is False and "used_percent" not in row
 
 
+def _reading(used: float, resets_at=NOW + 3600) -> str:
+    line = json.loads(_limits_line(used, _iso(NOW - 300)))
+    line["payload"]["rate_limits"]["primary"]["resets_at"] = resets_at
+    return json.dumps(line)
+
+
+NO_LIMITS = json.dumps({"payload": {"type": "x"}})
+NO_NUMBER = json.dumps({"payload": {"rate_limits": {"primary": None}}})
+
+
+@pytest.mark.parametrize("newest", [NO_LIMITS, NO_NUMBER, None], ids=["no-line", "no-number", "unopenable"])
+def test_codex_walks_back_to_the_first_usable_reading(home, newest):
+    _rollout(home, "rollout-old.jsonl", [_reading(61.0)], NOW - 1000)
+    path = _rollout(home, "rollout-new.jsonl", [newest or ""], NOW - 10)
+    if newest is None:  # a directory with a rollout name cannot be opened, also not by root
+        path.unlink()
+        path.mkdir()
+        os.utime(path, (NOW - 10, NOW - 10))
+    report = {"providers": {"codex": pu._guarded("codex", lambda: pu.probe_codex({}, home, NOW))}}
+    row = report["providers"]["codex"]
+    assert row["available"] is True
+    assert (row["used_percent"], row["source"]) == (61.0, "rollout-old.jsonl")
+    assert (row["skipped_rollouts"], row["age_seconds"]) == (1, 300)
+    assert pu.render_usage_text(report).endswith("300s oud, 1 nieuwere sessie(s) zonder meting")
+
+
+@pytest.mark.parametrize("resets_at", [NOW - 1, NOW, None, "later", float("nan"), float("inf")])
+def test_codex_older_reading_needs_a_reset_ahead(home, resets_at):
+    _rollout(home, "rollout-old.jsonl", [_reading(61.0, resets_at)], NOW - 1000)
+    _rollout(home, "rollout-new.jsonl", [NO_LIMITS], NOW - 10)
+    row = pu.probe_codex({}, home, NOW)
+    assert row == {"available": False, "reason": "geen rate_limits-regel in rollout-new.jsonl"}
+
+
+@pytest.mark.parametrize("empty, found", [(9, True), (10, False), (11, False)])
+def test_codex_walk_back_stops_after_ten_files(home, empty, found):
+    for index in range(empty):
+        _rollout(home, f"rollout-{index}.jsonl", [NO_LIMITS], NOW - index)
+    _rollout(home, "rollout-good.jsonl", [_reading(61.0)], NOW - 1000)
+    assert pu.probe_codex({}, home, NOW)["available"] is found
+
+
+def test_codex_good_newest_rollout_opens_no_older_one(home, monkeypatch):
+    _rollout(home, "rollout-old.jsonl", [_reading(61.0)], NOW - 1000)
+    _rollout(home, "rollout-new.jsonl", [_reading(7.0, NOW - 1)], NOW - 10)
+    opened, real = [], pu._lines_from_end
+    monkeypatch.setattr(pu, "_lines_from_end", lambda path: opened.append(path.name) or real(path))
+    row = pu.probe_codex({}, home, NOW)
+    assert row["used_percent"] == 7.0 and "skipped_rollouts" not in row
+    assert opened == ["rollout-new.jsonl"]
+    assert pu.render_usage_text({"providers": {"codex": row}}).endswith("300s oud")
+
+
 # ---------------------------------------------------------------------------
 # kimi
 # ---------------------------------------------------------------------------

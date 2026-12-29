@@ -1,0 +1,1 @@
+- `vnx providers usage` takes the codex week from the newest session that has a reading (at most ten files, an older one only while its week runs), so one session without `rate_limits` no longer hides it (OI-3770).
