@@ -200,6 +200,7 @@ class Message:
     state_about: str = ""  # event_id of the line that made the state, or line:<number> of a damaged one
     occurrences: Mapping[str, int] = field(default_factory=dict)  # state -> how often the message got there
     outcomes_unseen: Tuple[str, ...] = ()  # the abouts the sender did not confirm yet
+    state_since: Optional[str] = None  # ts of the line that made the state; a damaged one has none
 
 
 @dataclass(frozen=True)
@@ -314,16 +315,17 @@ class _Folder:
         for one in hit:
             message = self.messages.setdefault(one, Message(one, state=""))
             if message.state != "unknown":
-                self._arrive(message, "unknown", about)
+                self._arrive(message, "unknown", about, None)
         if event is None or event not in FIELDS or event == "listener":
             self.listeners.clear()
 
-    def _arrive(self, message: Message, state: str, about: str) -> None:
+    def _arrive(self, message: Message, state: str, about: str, since: Optional[str]) -> None:
         unseen = message.outcomes_unseen
         if message.kind in RINGING and state in OUTCOMES:
             unseen += (about,)
         seen = {**message.occurrences, state: message.occurrences.get(state, 0) + 1}
         self.messages[message.message_id] = replace(message, state=state, state_about=about, outcomes_unseen=unseen,
+                                                    state_since=since,
                                                     occurrences=MappingProxyType(seen))
 
     def apply(self, line: Any) -> None:
@@ -333,12 +335,12 @@ class _Folder:
         if event == "sent":
             if message is not None:
                 raise Refused("transition_refused", "the message exists")
-            self._arrive(Message(**line), "new", line["event_id"])
+            self._arrive(Message(**line), "new", line["event_id"], line["ts"])
         elif event == "transition":
             _check_transition(message, line)
             if line["cause"] == "ack":
                 self.confirmed.add((mid, message.state_about))
-            self._arrive(message, line["to"], line["event_id"])
+            self._arrive(message, line["to"], line["event_id"], line["ts"])
             self.history.setdefault(mid, []).append(line)
         elif event == "outcome_seen":
             if message is None or message.from_role not in (None, line["by_role"]):
@@ -1003,6 +1005,28 @@ def _listeners(fold: Fold) -> Tuple[Dict[str, str], Optional[str]]:
     return states, None
 
 
+def open_requests(fold: Fold) -> List[Message]:
+    """The requests and blockers that a session took or lost and nobody closed, the oldest state first. One
+    without a time of its state comes first: it can be the oldest."""
+    found = [m for m in fold.messages.values() if m.kind in RINGING and m.state in ("taken", "waiting", "unknown")]
+    ordered = sorted((m.state_since or "", m.message_id, m) for m in found)  # the id is unique
+    return [m for *_, m in ordered]
+
+
+def age_s(stamp: Optional[str], now: datetime) -> Optional[int]:
+    """Seconds since ``stamp``; None without one."""
+    return int((now - _parse_ts(stamp)).total_seconds()) if stamp else None
+
+
+def _open_by_role(fold: Fold, now: datetime) -> Dict[str, dict]:
+    """Per receiving role the count per state and the age of the oldest; None when one age is not known."""
+    out: Dict[str, dict] = {}
+    for m in open_requests(fold):  # the oldest first, so the first of a role gives its age
+        entry = out.setdefault(m.to_role, {"counts": {}, "oldest_age_s": age_s(m.state_since, now)})
+        entry["counts"][m.state] = entry["counts"].get(m.state, 0) + 1
+    return out
+
+
 def status(directory: Path, *, now: datetime) -> dict:
     """Counts, errors, unfinished messages, listeners and the switch; never text, a session or a process."""
     fold = read_fold(directory)
@@ -1020,6 +1044,6 @@ def status(directory: Path, *, now: datetime) -> dict:
         counts[m.state] += 1
         if m.state not in ("done", "declined") and not (m.kind == "info" and m.state == "taken"):
             rows.append({"message_id": m.message_id, "from_role": m.from_role, "to_role": m.to_role, "kind": m.kind,
-                         "state": m.state, "age_s": int((now - _parse_ts(m.ts)).total_seconds()) if m.ts else None})
+                         "state": m.state, "age_s": age_s(m.ts, now)})
     return {"errors": errors, "counts": counts, "messages": rows, "listeners": listeners,
-            "enabled": enabled_setting(), "sendmessage_refused_24h": refused_last_24h(directory, now)}
+            "open_by_role": _open_by_role(fold, now), "enabled": enabled_setting(), "sendmessage_refused_24h": refused_last_24h(directory, now)}

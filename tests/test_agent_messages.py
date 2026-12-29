@@ -834,3 +834,26 @@ def test_a_refused_note_names_its_unknown_word(world):
     real_policy(world)
     assert "'/nowhere/x'." in str(refused("class_unknown", lambda: world.update(mid, "done", note="see /nowhere/x")))
     assert b"nowhere" not in ledger(world.box)
+
+
+def test_status_gives_the_open_work_per_role_from_the_last_change_of_state(world):
+    box = world.box
+
+    def at(hours, line):
+        am.transact(box, lambda _: [line], now=NOW - timedelta(hours=hours))
+
+    for ident, state in (("k1", "taken"), ("k2", "waiting"), ("k3", "new"), ("k4", "done")):
+        first = sent(ident)
+        at(9, first)
+        previous = "new"
+        for hours, to in zip((3, 2), OPEN_STATES[state]):
+            at(hours, moved(first["message_id"], previous, to))
+            previous = to
+    told = am.status(box, now=NOW)
+    assert told["open_by_role"] == {B: {"counts": {"taken": 1, "waiting": 1}, "oldest_age_s": 3 * 3600}}
+    assert told["counts"]["new"] == 1 and {m["age_s"] for m in told["messages"]} == {9 * 3600}
+    path = box / am.LEDGER
+    damaged = '{"message_id":"%s","event":"transition"}\n' % sent("k1")["message_id"]
+    path.write_bytes(path.read_bytes() + damaged.encode())
+    assert am.status(box, now=NOW)["open_by_role"] == {
+        B: {"counts": {"unknown": 1, "waiting": 1}, "oldest_age_s": None}}

@@ -146,7 +146,7 @@ def _status(args, now) -> int:
     except am.LedgerUnreadable:
         if args.json:  # ``null``, so nobody takes an unreadable ledger for an empty box
             error = {"line": None, "message_id": None, "reason": "ledger_unreadable"}
-            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, enabled=am.enabled_setting(),
+            _out(args, dict(errors=[error], counts=None, messages=None, listeners={}, open_by_role=None, enabled=am.enabled_setting(),
                             sendmessage_refused_24h=am.refused_last_24h(directory, now)), "")
         raise  # exit 5 with the cause on stderr
     lines = [" ".join(f"{state}={n}" for state, n in data["counts"].items())]
