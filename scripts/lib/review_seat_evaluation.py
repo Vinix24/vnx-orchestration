@@ -690,8 +690,10 @@ def _fired_signals(signal_input: SeatSignalInput) -> Tuple[str, ...]:
 
 
 def _is_security_path(path: Any, category: Any) -> bool:
-    """A security path by the risk category or by ``smart_router.security_path_kind``."""
-    if _is_category(category, "security"):
+    """A security path by the risk category, the project's own list or ``smart_router.security_path_kind``."""
+    from review_risk_class import CATEGORY_PROJECT_HIGH_RISK
+
+    if _is_category(category, "security") or _is_category(category, CATEGORY_PROJECT_HIGH_RISK):
         return True
     text = str(path or "").strip()
     if not text:

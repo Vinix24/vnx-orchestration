@@ -576,6 +576,14 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "first_seat_or_every_seat_on_signal. Only sample and real_warning can be switched off; "
         "any other name switches nothing off and is logged. Unset switches nothing off.",
         approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
+    # Read by review_risk_class.project_high_risk_paths.
+    "VNX_REVIEW_HIGH_RISK_PATHS": _e(
+        "VNX_REVIEW_HIGH_RISK_PATHS", "string", "", "gate",
+        "Comma-separated repository paths that make a review high risk, next to the fabric's "
+        "own path tables. An entry without * is a file or a folder with everything under it; "
+        "an entry with * is matched on the whole path; case is ignored. An unreadable value, an "
+        "absolute path, .. or an entry of only * and / makes every head high. Unset adds nothing.",
+        approval=True, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Track reviews-zonder-uitkomst D1. Both keys change what the codex review seat runs the
     # PR's tests with, so what a review sees: approval=True like VNX_REVIEW_SEAT_RULE, written
     # to project_config with an approval id. Read by gate_runner.resolve_review_interpreter and

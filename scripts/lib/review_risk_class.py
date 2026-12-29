@@ -20,6 +20,11 @@ path list: two lists drift. A dispatch spec with ``irreversible: true`` is
 ``high`` too, because data loss is not a path property. Anything else is ``medium``: "no high-risk
 path". The diff never derives ``low`` or ``critical``.
 
+**A project adds its own paths.** ``VNX_REVIEW_HIGH_RISK_PATHS``
+(:func:`project_high_risk_paths`) names the paths only the project knows. A
+path the table gives no category and the list matches is ``project-high-risk``.
+A list that cannot be read, or holds an entry that can never be right, is ``high``.
+
 **The caller only raises it (B1, B7).** A caller's class (``--risk-class``) is
 read only when it is a known value (:data:`RISK_CLASSES`) and counts only when
 it is above the derived class. No value lowers ``high``.
@@ -54,11 +59,14 @@ read-only ``git fetch`` of the PR head and the base branch.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import ntpath
 import os
 import re
 import subprocess
 from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -77,6 +85,8 @@ SOURCE_RECORD = "record"
 SOURCE_RECOMPUTED = "recomputed"
 
 CATEGORY_UNNORMALISABLE = "unnormalisable"
+CATEGORY_PROJECT_HIGH_RISK = "project-high-risk"
+HIGH_RISK_PATHS_SETTING = "VNX_REVIEW_HIGH_RISK_PATHS"
 
 _GIT_TIMEOUT_SECONDS = 30
 _FETCH_TIMEOUT_SECONDS = 90
@@ -89,11 +99,71 @@ _SHA_RE = re.compile(r"[0-9a-f]{7,64}")
 _BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 
 
-def rule_version() -> str:
-    """The version of the path rules the class is derived under (a hash of the category tables)."""
+@dataclass(frozen=True)
+class ProjectPaths:
+    """The project's own high-risk paths, lower case; ``error`` says why the list cannot be trusted."""
+
+    entries: Tuple[str, ...] = ()
+    error: str = ""
+
+    def matches(self, path: str) -> bool:
+        """An entry with ``*`` matches the whole path; any other covers itself and everything under it.
+
+        Only ``*`` is a wildcard: ``[``, ``]`` and ``?`` stand for themselves.
+        """
+        low = path.lower()
+        return any(
+            fnmatchcase(low, entry.replace("[", "[[]").replace("?", "[?]")) if "*" in entry
+            else low == entry or low.startswith(f"{entry}/")
+            for entry in self.entries
+        )
+
+
+def project_high_risk_paths() -> ProjectPaths:
+    """The one reader of :data:`HIGH_RISK_PATHS_SETTING`.
+
+    Strict, through the store ``config_runtime`` wired: ``config_runtime.get``
+    reads a broken project_config as "no row", which here would be an empty list.
+    """
+    import config_registry
+    import config_runtime
     import smart_router
 
-    return smart_router.plan_scope_rule_version()
+    config_runtime.autowire()
+    status = config_runtime.wire_status()
+    if status is not None and status.cause == "resolver_failed":
+        return ProjectPaths(error=f"{HIGH_RISK_PATHS_SETTING} cannot be read: {status.cause}")
+    resolver, project_id = config_runtime.strict_resolver() or (None, None)
+    raw, source = config_registry.resolve_with_source(
+        HIGH_RISK_PATHS_SETTING, project_id, resolver, strict_resolver=True,
+    )
+    if source in config_registry.ERROR_SOURCES or not isinstance(raw, str):
+        return ProjectPaths(error=f"{HIGH_RISK_PATHS_SETTING} cannot be read: {source}")
+    entries: List[str] = []
+    wrong: List[str] = []
+    for item in (part.strip() for part in raw.split(",")):
+        if not item:
+            continue
+        norm = smart_router.normalize_dispatch_path(item)
+        never_right = (
+            not norm.strip("*/") or norm.startswith("/") or bool(ntpath.splitdrive(norm)[0])
+            or ".." in item.replace("\\", "/").split("/") or any(ch in item for ch in "\0\n\r")
+        )
+        (wrong if never_right else entries).append(item if never_right else norm.lower())
+    error = f"{HIGH_RISK_PATHS_SETTING} holds an entry that can never be right: {', '.join(map(repr, wrong))}"
+    return ProjectPaths(tuple(sorted(set(entries))), error if wrong else "")
+
+
+def rule_version(listed: Optional[ProjectPaths] = None) -> str:
+    """The version of the path rules: the category tables, plus the project's list when it has one."""
+    import smart_router
+
+    version = smart_router.plan_scope_rule_version()
+    listed = listed if listed is not None else project_high_risk_paths()
+    if not listed.entries and not listed.error:
+        return version
+    blob = json.dumps([listed.entries, listed.error])
+    return f"{version}+{hashlib.sha256(blob.encode('utf-8')).hexdigest()[:16]}"
 
 
 def known_class(value: Any) -> Optional[str]:
@@ -309,7 +379,7 @@ def _deciding_text(deciding: Sequence[Tuple[str, str]]) -> str:
     return ", ".join(shown) + (f" and {more} more" if more else "")
 
 
-def _diff_class(reading: DiffReading) -> Tuple[str, str, Tuple[Tuple[str, str], ...]]:
+def _diff_class(reading: DiffReading, listed: ProjectPaths) -> Tuple[str, str, Tuple[Tuple[str, str], ...]]:
     """``(class, reason, deciding)`` of the diff alone."""
     import smart_router
 
@@ -317,14 +387,20 @@ def _diff_class(reading: DiffReading) -> Tuple[str, str, Tuple[Tuple[str, str], 
         return HIGH, f"fail-closed: {reading.error or 'the diff cannot be read'}", ()
     if not reading.files:
         return HIGH, "fail-closed: the diff names no file", ()
+    if listed.error:
+        # No deciding path: the signal rule reads that as unknown and keeps every seat.
+        return HIGH, f"fail-closed: {listed.error}", ()
     deciding: List[Tuple[str, str]] = []
     for path in reading.files:
         if _unnormalisable(path):
             deciding.append((str(path), CATEGORY_UNNORMALISABLE))
             continue
-        category = smart_router.plan_scope_path_category(path)
+        name = smart_router.normalize_dispatch_path(path)
+        category = smart_router.plan_scope_path_category(path) or (
+            CATEGORY_PROJECT_HIGH_RISK if listed.matches(name) else None
+        )
         if category:
-            deciding.append((smart_router.normalize_dispatch_path(path), category))
+            deciding.append((name, category))
     if deciding:
         return HIGH, _deciding_text(deciding), tuple(deciding)
     return MEDIUM, f"no high-risk path in {len(reading.files)} file(s)", ()
@@ -356,7 +432,8 @@ def derive_risk_class(
 ) -> RiskClass:
     """The risk class of a review of ``head_sha`` whose diff is ``reading`` (see the module docstring)."""
     spec = spec if spec is not None else SpecFlag()
-    derived, diff_reason, deciding = _diff_class(reading)
+    listed = project_high_risk_paths()
+    derived, diff_reason, deciding = _diff_class(reading, listed)
     steps = [(derived, diff_reason)] + _raises(spec, caller_class, derived)
     final = max((cls for cls, _why in steps), key=_rank)
     reasons = [why for cls, why in steps if cls == final]
@@ -368,7 +445,7 @@ def derive_risk_class(
     return RiskClass(
         risk_class=final, derived=derived, reason="; ".join(dict.fromkeys(reasons)), deciding=deciding,
         caller=caller_class, irreversible=spec.irreversible, head_sha=(head_sha or "").strip(),
-        merge_base=reading.merge_base, base_ref=reading.base_ref, rule_version=rule_version(),
+        merge_base=reading.merge_base, base_ref=reading.base_ref, rule_version=rule_version(listed),
         files=len(reading.files or ()),
     )
 
