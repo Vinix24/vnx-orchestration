@@ -167,11 +167,14 @@ def test_the_model_the_harness_named_wins_over_the_planned_one(store, named, exp
     ("committed", {"ok": False, "reason": "lane_pr_failed", "pushed": True}, False, True),
     ("committed", {"ok": False, "reason": "lane_push_failed"}, False, False),
     ("committed", {"ok": False, "reason": "lane_git_timeout", "pushed": None}, False, "unknown"),
+    ("committed", {"ok": False, "reason": "lane_push_failed", "pushed": None}, True, True),
     ("clean", None, False, False),
+    ("dirty", None, "salvage stumbled", False),  # landed, but with a warning
     ("dirty", None, True, True)])  # the salvage of enforce_pr_exists
 def test_pushed_is_the_publication_result_of_the_lane(store, state, outcome, later_push, expected):
     result = _AdapterResult(returncode=0, completion_text="", status="success", model_resolved="claude-opus-5-6")
-    enforced = SimpleNamespace(applicable=later_push, ok=False, pushed=later_push, warning=None, reason="salvaged")
+    enforced = SimpleNamespace(applicable=bool(later_push), ok=False, pushed=bool(later_push), reason="salvaged",
+                               warning=later_push if isinstance(later_push, str) else None)
     with patch("dispatch_worktree_isolation.read_worktree_base_sha", return_value=("b1", None)), \
             patch("tmux_worktree.resolve_effective_branch", return_value="b"), \
             patch.object(dispatch_envelope, "_publication_state", return_value=state), \
@@ -184,8 +187,17 @@ def test_pushed_is_the_publication_result_of_the_lane(store, state, outcome, lat
     assert (line["pushed"], line["model_source"]) == (expected, "reported")
 
 
+def _git_push(rc, stderr=""):
+    return SimpleNamespace(returncode=rc, stdout="", stderr=stderr)
+
+
 @pytest.mark.parametrize("step, expected", [
-    ({}, (True, True)), ({"trusted_push": "refused"}, (False, False)), ({"no_pr": True}, (False, True)),
+    ({}, (True, True)), ({"no_pr": True}, (False, True)),
+    ({"push": subprocess.TimeoutExpired(["git", "push"], 120)}, (False, None)),
+    ({"push": _git_push(128, "fatal: the remote end hung up unexpectedly")}, (False, None)),
+    ({"push": _git_push(1, " ! [remote rejected] a -> b (pre-receive hook declined)")}, (False, False)),
+    ({"push": _git_push(1, " ! [rejected] a -> b (non-fast-forward)")}, (False, False)),
+    ({"remote_url": None}, (False, False)),
     ({"same_head": True}, (True, False)), ({"error": subprocess.TimeoutExpired(["git"], 1)}, (False, None))])
 def test_the_publication_says_whether_the_push_landed(store, step, expected):
     head = SimpleNamespace(returncode=0, stdout="a" * 40)
@@ -195,13 +207,18 @@ def test_the_publication_says_whether_the_push_landed(store, step, expected):
             lane_publication, check_pinned_tree=lambda *_a: None,
             check_pushed_range=lambda *_a: (None, ""), pre_push_state=lambda *_a: ("not_run", (), ""),
             _pr_text=lambda *_a: ("t", "b", ""),
-            _PublicationRecord=lambda *_a: record, trusted_push=lambda **_k: step.get("trusted_push"),
-            ensure_pr=lambda *_a, **_k: pr):
+            _PublicationRecord=lambda *_a: record, ensure_pr=lambda *_a, **_k: pr):
         with patch.object(lane_publication, "find_published_secrets", return_value=(None, "")), \
-                patch.object(lane_publication, "_git", side_effect=step.get("error"), return_value=head):
+                patch.object(lane_publication, "_git", side_effect=step.get("error"), return_value=head), \
+                patch.object(subprocess, "run", side_effect=[step.get("push", _git_push(0))]) as push:
             out = lane_publication.publish(dispatch_id=DISPATCH, wt_path=store, repo_root=store, ref="b",
+                                           remote_url=step.get("remote_url", "https://example.invalid/r.git"),
                                            base_sha=head.stdout if step.get("same_head") else "b1")
     assert (out.ok, out.pushed) == expected
+    assert push.called == (not {"remote_url", "same_head", "error"} & set(step))  # did git push start
+    if "push" in step or "remote_url" in step:
+        assert out.reason == "lane_push_failed"
+    assert end(store, begin(store), pushed=out.pushed)["pushed"] == ("unknown" if out.pushed is None else out.pushed)
 
 
 @pytest.mark.parametrize("session, folder, mapping, expected", [

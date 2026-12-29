@@ -301,6 +301,16 @@ def trusted_push(*, wt_path: Path, sha: str, ref: str, remote_url: Optional[str]
     return None
 
 
+def failed_push_state(error: str) -> Optional[bool]:
+    """``pushed`` for an *error* of ``trusted_push``: ``False`` when nothing reached the remote, else ``None``.
+
+    Git's own ``[rejected]`` or ``[remote rejected]`` proves a refusal, and an error from before the push
+    started proves that nothing was sent. After a timeout or a lost connection the remote may hold the commit.
+    """
+    started = error.startswith(("push_timeout", "push_failed"))
+    return None if started and "rejected]" not in error else False
+
+
 def commit_message(wt_path: Path, sha: str) -> "tuple[str, str]":
     """``(subject, body)`` of *sha*, read through the trusted bare repo; ``("", "")`` when unreadable.
 
@@ -661,7 +671,8 @@ def _publish(
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
-        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre))
+        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre,
+                                         pushed=failed_push_state(err)))
     if skip_pr:
         return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre, pushed=True))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)

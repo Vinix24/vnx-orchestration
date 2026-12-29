@@ -68,7 +68,7 @@ The trail must answer for every dispatch: who, for which track, with which model
 
 *Built by V-7. Proof: with and without a session in the environment; an unreadable account mapping gives `unknown`.*
 
-**5. `head_sha` stays the local head; `pushed` says whether it arrived.** `pushed` is `true` or `false` from the lane's own push result, else the text `unknown`. A failed or skipped push is `false`; an abandoned run is `unknown`. No network call at the exit: it could hang while the lane holds its lock.
+**5. `head_sha` stays the local head; `pushed` says whether it arrived.** `pushed` is `true` or `false` from the lane's own push result, else the text `unknown`. A failed or skipped push is `false`; an abandoned run is `unknown`. A push that git reports as refused is `false`, a push that broke off (a timeout, a lost connection) is `unknown`. No network call at the exit: it could hang while the lane holds its lock.
 
 *Built by V-7. Proof: a successful, a refused and an unreported push.*
 
