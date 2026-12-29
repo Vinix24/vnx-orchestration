@@ -100,6 +100,19 @@ def read_edges(db_path: Path, project_id: str, deliverable: str) -> Tuple[Edge, 
         conn.close()
 
 
+def read_state(db_path: Path, project_id: str, dispatch_id: str) -> Optional[str]:
+    """The stored state of this exact row, None without one; raises ``sqlite3.Error`` on a DB it cannot read."""
+    if not db_path.exists():
+        return None
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10.0)
+    try:
+        row = conn.execute("SELECT state FROM dispatches WHERE project_id = ? AND dispatch_id = ?",
+                           (project_id, dispatch_id)).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
 def read_merged(receipts: Path, project_id: str, wanted: Set[str],
                 by_pr: Optional[Dict[int, List[object]]] = None) -> Optional[Set[str]]:
     """The ``wanted`` ids with a qualifying ``pr_merged`` receipt; None when the ledger or a pr_merged line is unreadable.

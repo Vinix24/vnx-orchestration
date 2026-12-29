@@ -2815,9 +2815,10 @@ def _project_state_verdicts(
     spec: DispatchSpec, *, state_dir: Path, predecessor_override_reason: Optional[str] = None, dry_run: bool = False, waived_guarantees=None,
     instruction_text: Optional[str] = None,
 ) -> "tuple[ConstraintVerdict, ...]":
-    """The door's checks against this project's own state: the track link (TL-D1), the B3 cap (R1) and the
-    hard predecessors of the fire's deliverable (ADR-096 B2, per candidate: not a stop condition)."""
+    """The door's checks against this project's own state: the promotion of the deliverable (OI-3783), the track
+    link (TL-D1), the B3 cap (R1) and the hard predecessors (ADR-096 B2, per candidate: not a stop condition)."""
     verdicts = (
+        _check_promoted_verdict(dispatch_id=spec.dispatch_id, project_id=spec.project_id, state_dir=state_dir),
         _check_track_link_verdict(spec, state_dir=state_dir, waived_guarantees=waived_guarantees,
                                   instruction_text=instruction_text),
         _check_b3_cap_verdict(spec, state_dir=state_dir),
@@ -2926,6 +2927,24 @@ def _check_predecessor_verdict(
                              override_applied=not refused and bool(reason), message=(
                                  f"hard predecessor(s) of {dispatch_id} not satisfied: {', '.join(hard)} "
                                  f"(mode {mode}, stored {raw!r}){tail}"))
+
+
+def _check_promoted_verdict(*, dispatch_id: str, project_id: str, state_dir: Path) -> Optional[ConstraintVerdict]:
+    """A deliverable that is still ``proposed`` is refused here, in a dry run too (OI-3783). The start would refuse it
+    later with ``start_attempt_unreadable``, and a queue that asked for a dry run first would call it started."""
+    import sqlite3
+    import deliverable_predecessor_gate as dpg
+
+    if not dispatch_id.startswith("dlv-"):  # an old door row of other work can stand at proposed; it may still fire
+        return None
+    try:
+        state = dpg.read_state(state_dir / "runtime_coordination.db", project_id, dispatch_id)
+    except sqlite3.Error:  # vnx-silent-except: the start reads this row itself and refuses what it cannot read
+        return None
+    if state != "proposed":
+        return None
+    return ConstraintVerdict(code="deliverable-not-promoted", severity="blocking", message=(
+        f"{dispatch_id} is still proposed, so it cannot start. Refusing to fire: `vnx deliverable promote {dispatch_id}`."))
 
 
 def _blast_radius_candidate(
