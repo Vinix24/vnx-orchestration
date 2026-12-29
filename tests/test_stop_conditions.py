@@ -655,10 +655,11 @@ class TestRepeatedGateFailureCause:
 
 
 @pytest.mark.parametrize("real_days,expected", [((), CheckStatus.UNMEASURABLE), ((1, 3, 5), CheckStatus.TRIGGERED)])
-def test_github_limit_does_not_count_toward_the_repeat_stop(tmp_path, real_days, expected):
+@pytest.mark.parametrize("limit", ["github_rate_limited", "model_at_capacity"])
+def test_outside_limit_does_not_count_toward_the_repeat_stop(tmp_path, real_days, expected, limit):
     # Three is the E6 threshold: three limits must not trip it, and three real failures around two still must.
     runs = [(day, "provider_not_installed") for day in real_days]
-    runs += [(day, "github_rate_limited") for day in ((2, 4) if real_days else (1, 2, 3))]
+    runs += [(day, limit) for day in ((2, 4) if real_days else (1, 2, 3))]
     for day, reason in runs:
         d = _gate_result(900 + day, "codex_gate", status="unavailable", reason=reason,
                          recorded_at=f"2026-09-0{day}T00:00:00Z")
@@ -667,7 +668,7 @@ def test_github_limit_does_not_count_toward_the_repeat_stop(tmp_path, real_days,
     result = check_repeated_gate_failure_cause(tmp_path, n=3)
 
     assert result.status == expected
-    assert "reason:github_rate_limited" in json.dumps(result.to_dict())
+    assert f"reason:{limit}" in json.dumps(result.to_dict())
     assert "GitHub rate limit" in json.dumps(result.to_dict())
 
 

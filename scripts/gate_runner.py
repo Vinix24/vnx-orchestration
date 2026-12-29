@@ -39,7 +39,7 @@ import gate_calibration
 import gate_status
 import gh_failure
 import main_checkout_lock
-from failure_classification import find_codex_model_refusal
+from failure_classification import CodexCapacityWatch, find_codex_model_refusal
 from providers import provider_registry
 import gate_artifacts as _art
 from codex_review_argv import (
@@ -150,6 +150,11 @@ _HIGH_EFFORT_RISK_CLASSES = frozenset({"high", "critical"})
 
 class CodexReviewEffortError(ValueError):
     """``VNX_CODEX_REVIEW_EFFORT`` holds a value codex has no effort for (OI-2288)."""
+
+
+# Codex retries a full model up to five times and may then say nothing more; this
+# much silence after such a report ends the run, well before the stall limit (OI-3736).
+CODEX_CAPACITY_QUIET_S = 60
 
 
 def resolve_codex_review_effort(risk_class: Optional[str]) -> str:
@@ -2099,17 +2104,20 @@ class GateRunner:
     def _poll_io(self, proc: subprocess.Popen, fd_map: Dict[int, str],
                  raw_fds: List[int], stdout_parts: List[bytes], stderr_parts: List[bytes],
                  timeout: int, stall_threshold: int, start: float,
-                 last_output_time: float, line_count: int) -> tuple:
+                 last_output_time: float, line_count: int, watch: CodexCapacityWatch) -> tuple:
         """One poll iteration: check deadlines, read readable FDs.
 
         Returns (status_or_None, elapsed, line_count, last_output_time).
-        status is 'timeout', 'stall', or None (continue).
+        status is 'timeout', 'stall', 'model_at_capacity', or None (continue).
         """
         elapsed = time.monotonic() - start
         if elapsed >= timeout:
             self._kill_process(proc)
             return "timeout", elapsed, line_count, last_output_time
         stall_elapsed = time.monotonic() - last_output_time
+        if watch.sentence and stall_elapsed >= CODEX_CAPACITY_QUIET_S:
+            self._kill_process(proc)
+            return _rec.MODEL_AT_CAPACITY_REASON, elapsed, line_count, last_output_time
         if stall_elapsed >= stall_threshold:
             self._kill_process(proc)
             return "stall", elapsed, line_count, last_output_time
@@ -2128,6 +2136,7 @@ class GateRunner:
                 chunk = b""
             if chunk:
                 last_output_time = time.monotonic()
+                watch.feed(fd_map.get(fd_num, "stderr"), chunk)
                 if fd_map.get(fd_num) == "stdout":
                     stdout_parts.append(chunk)
                     line_count += chunk.count(b"\n")
@@ -2137,7 +2146,7 @@ class GateRunner:
 
     def _subprocess_io_loop(self, proc: subprocess.Popen, fd_map: Dict[int, str],
                              raw_fds: List[int], timeout: int, stall_threshold: int,
-                             start: float) -> tuple:
+                             start: float, watch: CodexCapacityWatch) -> tuple:
         """Monitor subprocess I/O with timeout/stall detection (GATE-6/7/8).
 
         Returns (status, elapsed, stdout_parts, stderr_parts, line_count).
@@ -2149,14 +2158,17 @@ class GateRunner:
         while True:
             status, elapsed, line_count, last_output_time = self._poll_io(
                 proc, fd_map, raw_fds, stdout_parts, stderr_parts,
-                timeout, stall_threshold, start, last_output_time, line_count,
+                timeout, stall_threshold, start, last_output_time, line_count, watch,
             )
             if status:
                 return status, elapsed, stdout_parts, stderr_parts, line_count
             if proc.poll() is not None:
+                read_out, read_err = len(stdout_parts), len(stderr_parts)
                 line_count = self._drain_remaining(
                     fd_map, raw_fds, stdout_parts, stderr_parts, line_count
                 )
+                watch.feed("stderr", b"".join(stderr_parts[read_err:]))
+                watch.feed("stdout", b"".join(stdout_parts[read_out:]))
                 break
         return "ok", time.monotonic() - start, stdout_parts, stderr_parts, line_count
 
@@ -2226,7 +2238,7 @@ class GateRunner:
             from envelope_adapters_claude import PYTEST_TEMPROOT_ENV  # SV-7: pytest's tmp_path follows the scratch
             spawn_env = {**(spawn_env if spawn_env is not None else os.environ),
                          "TMPDIR": str(scratch), PYTEST_TEMPROOT_ENV: str(scratch), "PYTHONDONTWRITEBYTECODE": "1"}
-        start = time.monotonic()
+        watch, start = CodexCapacityWatch(gate == "codex_gate"), time.monotonic()
         try:
             if gate == "codex_gate":
                 cmd = closed_review_argv(cmd, cwd, spawn_env)
@@ -2256,7 +2268,7 @@ class GateRunner:
         fd_map = {fd: k for fd, k in [(stdout_fd, "stdout"), (stderr_fd, "stderr")] if fd >= 0}
         try:
             status, elapsed, stdout_parts, stderr_parts, lcount = self._subprocess_io_loop(
-                proc, fd_map, list(fd_map), timeout, stall_threshold, start
+                proc, fd_map, list(fd_map), timeout, stall_threshold, start, watch
             )
         except Exception as exc:
             self._kill_process(proc)
@@ -2272,13 +2284,13 @@ class GateRunner:
                  "partial_output_lines": lcount, "runner_pid": proc.pid}
         return self._classify_finished_run(
             gate=gate, cmd=cmd, status=status, timeout=timeout,
-            stall_threshold=stall_threshold, base=_base, returncode=proc.returncode,
+            stall_threshold=stall_threshold, base=_base, returncode=proc.returncode, watch=watch,
         )
 
     @staticmethod
     def _classify_finished_run(
         *, gate: str, cmd: List[str], status: str, timeout: int, stall_threshold: int,
-        base: Dict[str, Any], returncode: int,
+        base: Dict[str, Any], returncode: int, watch: CodexCapacityWatch,
     ) -> Dict[str, Any]:
         """Turn a finished gate subprocess into its result dict (timeout/stall/refusal/exit)."""
         _base = base
@@ -2289,6 +2301,11 @@ class GateRunner:
             )
             return {"status": "failed", "reason": "timeout",
                     "reason_detail": detail, **_base}
+        watch.close()
+        # A full model, whether the runner ended the run or codex ended it with an error.
+        if watch.sentence and (status != "ok" or returncode != 0):
+            detail = f"{watch.sentence} | run took {base['duration_seconds']:.0f}s"
+            return {"status": "failed", "reason": _rec.MODEL_AT_CAPACITY_REASON, "reason_detail": detail, **_base}
         if status == "stall":
             detail = _build_reason_detail(
                 f"No output for {stall_threshold}s (stall threshold exceeded)", stdout, stderr,

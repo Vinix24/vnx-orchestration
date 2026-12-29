@@ -78,7 +78,7 @@ from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E40
 # so importing it keeps this module's standalone-importable contract intact —
 # importing gate_recorder (which pulls the whole receipt stack) would not.
 from failure_classification import GATE_QUOTA_REFUSAL_REASON as QUOTA_REFUSAL_REASON  # noqa: E402
-from failure_classification import GATE_GITHUB_RATE_LIMITED_REASON  # noqa: E402
+from failure_classification import GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON  # noqa: E402
 # The prefix of the one synthetic blocking entry gate_artifacts adds to a
 # rejection with no blocking finding (OI-1938). Imported, never copied: the
 # literal lives in failure_classification, and gate_artifacts imports it from
@@ -726,7 +726,7 @@ _INFRA_FAIL_STATUSES = frozenset({"failed", "fail", "unavailable", "not_executab
 _UNBUILT_GATE_REASONS = frozenset({"gate_runner_missing"})
 
 # Reasons that mean "an EXTERNAL, time-boxed condition refused the run" — the
-# provider's quota or credit is spent, or GitHub's rate limit is hit. Excluded from the streak for the same
+# provider's quota or credit is spent, its model is full, or GitHub's rate limit is hit. Excluded from the streak for the same
 # reason _UNBUILT_GATE_REASONS is, and the reverse of it: a missing runner
 # cannot self-heal by retrying, and a quota refusal heals by ITSELF, at a date
 # the provider usually states out loud.
@@ -744,7 +744,9 @@ _UNBUILT_GATE_REASONS = frozenset({"gate_runner_missing"})
 # gate failing three times for any reason the fabric itself owns still
 # triggers. Only the cause the fabric cannot fix by stopping is excluded, and
 # it is still reported loudly (a non-triggering notice, never a silent skip).
-_EXTERNAL_TRANSIENT_GATE_REASONS = frozenset({QUOTA_REFUSAL_REASON, GATE_GITHUB_RATE_LIMITED_REASON})
+_EXTERNAL_TRANSIENT_GATE_REASONS = frozenset({
+    QUOTA_REFUSAL_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON,
+})
 
 # A rejection that carries no finding at all (ADR-080 besluit 4) is booked as
 # ``unavailable`` with this reason. It is no verdict, so it is no recurring
@@ -834,8 +836,8 @@ def _classify_gate_record(record: Dict[str, Any]) -> Tuple[str, Optional[FrozenS
     stay distinguishable in the output:
       - gate_runner_missing: the gate was never built, so it cannot recover
         on retry — a standing configuration gap (OI-1693).
-      - an outside limit (a reviewer's quota refusal, or GitHub's rate
-        limit): an external, time-boxed condition that recovers BY ITSELF,
+      - an outside limit (a reviewer's quota refusal, a full model, or
+        GitHub's rate limit): an external, time-boxed condition that recovers BY ITSELF,
         usually at a stated time (D-gate-quota-105245). Halting on it stays
         broken for exactly as long as that window lasts.
       - verdict_without_findings: a rejection with zero findings is no
@@ -926,7 +928,7 @@ def _excluded_gate_notices(
         notices.append(
             _unmeasurable(
                 f"{check_id}:quota:{gate}",
-                f"gate '{gate}' werd geweigerd door een externe limiet (quota van de reviewer of GitHub rate limit) "
+                f"gate '{gate}' werd geweigerd door een externe limiet (quota van de reviewer, vol model of GitHub rate limit) "
                 f"({', '.join(sorted({'reason:' + r for _, _, r in records}))}, {len(records)}x gezien, meest recente PR #{newest_pr}) "
                 f"— externe, tijdelijke oorzaak, telt niet mee als systemische herhaling",
                 gate=gate, reason=records[-1][2], count=len(records), newest_pr=newest_pr,

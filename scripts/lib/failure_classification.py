@@ -98,6 +98,7 @@ a bounded snippet of the completion itself instead of just its length.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, Iterable, Mapping, Optional
 
@@ -211,6 +212,8 @@ PROVIDER_SWITCHED_OFF = "provider_switched_off"
 GATE_QUOTA_REFUSAL_REASON = "lane_exhausted"
 # GitHub's rate limit refused a review's diff; here for the same reason as above.
 GATE_GITHUB_RATE_LIMITED_REASON = "github_rate_limited"
+# The provider had no room for the codex model (OI-3736).
+GATE_MODEL_AT_CAPACITY_REASON = "model_at_capacity"
 
 # Prefix of the one synthetic blocking entry gate_artifacts adds to a rejection
 # that has no blocking finding (OI-1938). Lives here, stdlib-only, so both the
@@ -346,6 +349,51 @@ def find_codex_model_refusal(*texts: Optional[str]) -> Optional[str]:
         if match:
             return match.group(0)[:CODEX_MODEL_REFUSAL_SENTENCE_CHARS]
     return None
+
+
+_CODEX_CAPACITY_RE = re.compile(r"Selected model is at capacity\.")
+
+
+class CodexCapacityWatch:
+    """What codex itself last reported about a full model, read line by line (OI-3736).
+
+    Only an ``error`` record on stdout and a stderr line that is no JSON can set
+    ``sentence``; an answer, a tool result or a diff that quotes it cannot. A
+    later record of another type clears it. ``turn.failed`` does not: it is how
+    codex ends the very turn that reported the error.
+    """
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self.sentence: Optional[str] = None
+        self._partial = {"stdout": b"", "stderr": b""}
+
+    def feed(self, stream: str, chunk: bytes) -> None:
+        if not self.enabled:
+            return
+        *lines, self._partial[stream] = (self._partial[stream] + chunk).split(b"\n")
+        for line in lines:
+            self._read(stream, line.decode("utf-8", errors="replace").strip())
+
+    def close(self) -> None:
+        """Read the last line of each stream, which may lack its newline."""
+        for stream in self._partial:
+            self.feed(stream, b"\n")
+
+    def _read(self, stream: str, line: str) -> None:
+        if not line:
+            return
+        try:
+            record = json.loads(line)
+        except ValueError:
+            if stream == "stderr" and _CODEX_CAPACITY_RE.search(line):
+                self.sentence = line[:CODEX_MODEL_REFUSAL_SENTENCE_CHARS]
+            return
+        if stream != "stdout" or not isinstance(record, dict) or record.get("type") == "turn.failed":
+            return
+        message = record.get("message")
+        full = record.get("type") == "error" and isinstance(message, str) and _CODEX_CAPACITY_RE.search(message)
+        self.sentence = message[:CODEX_MODEL_REFUSAL_SENTENCE_CHARS] if full else None
 
 
 def _extract_detail(text: Optional[str], max_len: int = _MAX_DETAIL_LEN) -> str:

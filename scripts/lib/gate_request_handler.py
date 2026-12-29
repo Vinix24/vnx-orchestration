@@ -24,6 +24,7 @@ from gate_recorder import (
     LANE_UNSANDBOXED_REASON,
     PROVIDER_SWITCHED_OFF_REASON,
     GITHUB_RATE_LIMITED_REASON,
+    MODEL_AT_CAPACITY_REASON,
     QUOTA_REFUSAL_REASON,
     annotate_result_guarded,
     gate_is_available,
@@ -992,7 +993,8 @@ class GateRequestHandlerMixin:
         reason = result.get("reason", "")
         if reason == "parse_error":
             return "unreadable_verdict"
-        if reason in ("no_verdict", GITHUB_RATE_LIMITED_REASON):  # GitHub's limit is no reviewer's: no takeover
+        # No takeover: GitHub's limit is no reviewer's, and a full model has room again within minutes.
+        if reason in ("no_verdict", GITHUB_RATE_LIMITED_REASON, MODEL_AT_CAPACITY_REASON):
             return "no_response"
         if reason == QUOTA_REFUSAL_REASON:
             # The record SAYS it is a quota refusal, because gate_recorder
