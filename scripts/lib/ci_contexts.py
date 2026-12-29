@@ -722,7 +722,7 @@ def fetch_required_checks(
     return [RequiredCheck(name, bound[name]) for name in sorted(bound)]
 
 
-def fetch_check_runs(project_root: Path, head_sha: str, timeout: int = 20) -> List[Dict[str, Any]]:
+def fetch_check_runs(project_root: Path, head_sha: str, timeout: int = 20, attempts: str = "latest") -> List[Dict[str, Any]]:
     """The check runs that DO exist on ``head_sha``."""
     # --slurp is required, not decorative: this endpoint returns an OBJECT, and
     # `gh api --paginate` emits one document per page. Measured on a 16-run
@@ -732,7 +732,7 @@ def fetch_check_runs(project_root: Path, head_sha: str, timeout: int = 20) -> Li
     payload = _gh_json(
         [
             "api",
-            f"repos/{{owner}}/{{repo}}/commits/{head_sha}/check-runs?per_page=100",
+            f"repos/{{owner}}/{{repo}}/commits/{head_sha}/check-runs?per_page=100&filter={attempts}",
             "--paginate",
             "--slurp",
         ],
@@ -838,6 +838,7 @@ def evaluate_commit(
     workflows_dir: Optional[Path] = None,
     timeout: int = 20,
     required_contexts: Optional[Sequence[Any]] = None,
+    attempts: str = "latest",  # "all": also the earlier attempts of a run that was started again
 ) -> List[ContextState]:
     """Classify the protected branch's required contexts against ``head_sha``.
 
@@ -860,7 +861,7 @@ def evaluate_commit(
         else fetch_required_checks(root, branch, timeout)
     )
     graph = parse_workflow_graph(workflows_dir or (root / ".github" / "workflows"))
-    check_runs = fetch_check_runs(root, head_sha, timeout) + fetch_commit_statuses(
+    check_runs = fetch_check_runs(root, head_sha, timeout, attempts) + fetch_commit_statuses(
         root, head_sha, timeout
     )
     workflow_runs = fetch_workflow_runs(root, head_sha, timeout)

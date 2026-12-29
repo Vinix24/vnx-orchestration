@@ -30,7 +30,7 @@ def github(door, tmp_path, monkeypatch):
             raise ci_contexts.CIContextsError("gh api failed")
         sha = next((sha for sha in (SHA, OLDER) if sha in args[1]), None)
         if "/check-runs" in args[1]:
-            return [{"check_runs": door.checks[sha]}]
+            return [{"check_runs": door.checks[sha] if "filter=all" in args[1] else door.checks[sha][-1:]}]  # as GitHub: else the last attempt only
         return {"statuses": [], "jobs": [], "workflow_runs": door.jobs.get(sha)}
 
     monkeypatch.setattr(ci_contexts, "_gh_json", answer)
@@ -66,7 +66,7 @@ def test_only_success_merges_and_a_cancelled_run_beside_it_does_not_count(github
 
 @pytest.mark.parametrize("answer, checks, runs", [
     *[(RED, [check(word)], [DONE]) for word in ("failure", "skipped", "neutral", "cancelled", None, "odd")],
-    (RED, [check(), check("failure")], [DONE]), (RED, [check(), check("skipped")], [DONE]),
+    (RED, [check("failure"), check()], [DONE]), (RED, [check(), check("skipped")], [DONE]),
     (RUNNING, [check(None, "in_progress")], [DONE]), (RUNNING, [check(None, None)], [DONE]), (RUNNING, [], [ALIVE]),
     (RUNNING, [check("cancelled")], [DONE, ALIVE]), (RUNNING, [check()], [ALIVE]),
     (MISSING, [], []), (MISSING, [], [DONE]), (MISSING, [check(app=999)], [DONE]), (MISSING, [check(name=f"{NAME} (advice)")], [DONE])])
