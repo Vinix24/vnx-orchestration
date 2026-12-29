@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,6 +23,7 @@ from vnx_ids import PROJECT_ID_RE
 DAYS, DEFAULT_DAYS = "VNX_LOGIN_NOTICE_DAYS", 7
 BRON, REF, OPENED_BY = 8, f"config:{DAYS}", "login-notice"
 _WAIT_S = 0.2  # seconds for a locked settings store
+_INBOX_WAIT_S = 2  # seconds for the lock of the inbox: one budget for all writes of a build
 _TIMEOUT_SECONDS = 3  # shorter than the door's: this runs in every state build
 _CONFIG_DIR_ENV = "CLAUDE_CONFIG_DIR"
 _STATUS_ORDER = ("ended", "ending", "unseen", "good")
@@ -144,9 +146,10 @@ def _outcome(opened: Dict[str, Any], state: Dict[str, Any], days: int) -> Option
 
 
 def sync_inbox(project_id: str, state_dir: Path, state: Dict[str, Any], days: int, now: datetime) -> None:
-    """At most one open point, about one folder. A build that closes it opens no other: the next build does."""
+    """At most one open point, about one folder. A build that closes it opens no other: the next build does.
+    A lock that is not free within the budget raises TimeoutError."""
     lines = oq.read_lines(project_id, state_dir=state_dir)
-    where = {"now": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "state_dir": state_dir}
+    where = {"now": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "state_dir": state_dir, "deadline": time.monotonic() + _INBOX_WAIT_S}
     own = {one["point_id"]: one for one in lines if one["kind"] == "opened" and one["opened_by"] == OPENED_BY}
     same = [one for one in oq._fold(lines).values() if (one["bron"], one["ref"]) == (BRON, REF)]
     held = [one["point_id"] for one in same if one["point_id"] in own and one["state"] == "open"]
