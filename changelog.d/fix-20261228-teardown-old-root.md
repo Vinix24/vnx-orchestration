@@ -1,0 +1,1 @@
+- Worktree teardown follows the path in the dispatch claim after `VNX_WORKTREE_ROOT` changed, and the pool reaper can clean up under a root outside the repository (OI-3738, OI-3739).

@@ -133,8 +133,13 @@ def reap_worker_worktree(
                 f"refusing cleanup: {wt_path} is a symlink or not a directory"
             )
         resolved = wt_path.resolve()
-        resolved.relative_to(root)
+        from worktree_discovery import delete_refusal
+        if not resolved.is_relative_to(root) and (refusal := delete_refusal(wt_path, root)):
+            log.error("refusing cleanup of %s: %s", wt_path, refusal)
+            raise RuntimeError(f"refusing cleanup: {refusal}")
         shutil.rmtree(str(resolved), ignore_errors=True)
+        if resolved.exists():
+            raise RuntimeError(f"cleanup failed: {resolved} is still there; branch kept")
         try:
             subprocess.run(
                 ["git", "worktree", "prune"],

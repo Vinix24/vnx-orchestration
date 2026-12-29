@@ -403,3 +403,23 @@ def test_reap_fallback_refuses_outside_root(tmp_path):
 
     with pytest.raises((ValueError, RuntimeError)):
         reap_worker_worktree("ESC1", project_root=local)
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_reap_locked_worktree_under_a_root_outside_the_repo(tmp_path, monkeypatch, listed):
+    local = _init_git_repo_with_origin(tmp_path)
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setenv("VNX_WORKTREE_ROOT", str(tmp_path / "scratch"))
+    if listed:
+        wt = create_worker_worktree("L1", project_root=local)
+        subprocess.run(["git", "-C", str(local), "worktree", "lock", str(wt)], check=True)
+        reap_worker_worktree("L1", project_root=local)
+        assert not wt.exists()
+        return
+    wt = tmp_path / "scratch" / "pool-L1"  # not a worktree git knows
+    wt.mkdir()
+    subprocess.run(["git", "-C", str(local), "branch", "pool/L1"], check=True)
+    with pytest.raises(RuntimeError, match="worktree_not_in_git_list"):
+        reap_worker_worktree("L1", project_root=local)
+    assert wt.is_dir()
+    assert "pool/L1" in subprocess.check_output(["git", "-C", str(local), "branch"], text=True)
