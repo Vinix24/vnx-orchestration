@@ -1,4 +1,5 @@
 """The lane takes one test file from a finding-verifier and publishes nothing (ADR-126, RP-1)."""
+import hashlib
 import os
 import subprocess
 import sys
@@ -103,11 +104,28 @@ def test_without_a_usable_test_file_the_run_fails(lane, work, reason):
 
 @pytest.mark.parametrize("status,error", [("success", "reproduction_store_failed: "), ("failure", "")])
 def test_a_failed_store_or_worker_keeps_the_tree_and_publishes_nothing(lane, status, error):
-    (lane.state / "reproductions").write_text("a file")
+    if error:  # the store of a failed worker works: only the worker is the reason to keep its tree
+        (lane.state / "reproductions").write_text("a file")
     result = lane.run(lambda wt: (change_code(wt), write_test(wt)), status=status)
     assert result.status == "failure" and (result.error or "").startswith(error)
     assert (lane.wt / "tests" / NAME).read_bytes() == BYTES and not lane.pr.called
     assert git(lane.origin, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
+def test_a_failed_store_with_the_file_committed_keeps_the_tree(lane):  # OI-3779: its head is on no remote branch
+    (lane.state / "reproductions").write_text("a file")
+    lane.run(lambda wt: (write_test(wt), (wt / ".gitignore").write_text(".vnx/\n"), git(wt, "add", "."), git(wt, "commit", "-qm", "the test")))
+    assert git(lane.wt, "status", "--porcelain") == "" and (lane.wt / "tests" / NAME).read_bytes() == BYTES
+
+
+@pytest.mark.parametrize("work,status,left", [
+    (lambda wt: write_test(wt, b""), "success", None), (lambda wt: None, "success", None), (write_test, "failure", None),
+    (write_test, "success", BYTES), (lambda wt: write_test(wt, b"earlier"), "success", b"earlier")])
+def test_a_second_attempt_leaves_no_old_file_in_place(lane, work, status, left):
+    lane.stored.mkdir(parents=True), (lane.stored / NAME).write_bytes(b"earlier")
+    lane.run(work, status=status)
+    aside = {} if left == b"earlier" else {f"superseded-{hashlib.sha256(b'earlier').hexdigest()[:12]}.py": b"earlier"}
+    assert {p.name: p.read_bytes() for p in lane.stored.iterdir()} == {**aside, **({NAME: left} if left else {})}
 
 
 def test_an_id_outside_the_store_writes_nothing(lane):
@@ -121,6 +139,11 @@ def test_an_unknown_base_is_never_counted_as_zero(lane):
     with patch.object(dwi, "read_worktree_base_sha", return_value=(None, "no claim")):
         result = lane.run(lambda wt: (write_test(wt), change_code(wt)))
     assert "other paths dropped: unknown" in result.completion_text and not lane.pr.called
+
+
+@pytest.mark.parametrize("status", ["success", "failure"])
+def test_a_verifier_is_recorded_as_not_pushed(lane, status):
+    assert lane.run(write_test, status=status).pushed is False
 
 
 def test_a_builder_with_the_same_tree_still_publishes(lane):

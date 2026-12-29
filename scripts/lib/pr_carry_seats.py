@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pr_carry
+from blast_radius import _round_base
 from secret_patterns import mask
 
 FILES_EVERY_S = 5.0  # a look at the record files, on this disk
@@ -33,9 +34,19 @@ def _code_of(value: Any, fallback: str) -> str:
     return value if isinstance(value, str) and _CODE.fullmatch(value) else fallback
 
 
+def branches_of(dispatch_id: str) -> Tuple[str, str]:
+    """The branches a PR of this dispatch may be on: its own, or the one of the first round it pushes to."""
+    return f"dispatch/{dispatch_id}", f"dispatch/{_round_base(dispatch_id)}"
+
+
+def _scope_branch(state: Dict[str, Any]) -> str:
+    """The branch the records name. A state without one is of a chain that accepted the exact branch only."""
+    return state.get("branch") or f"dispatch/{state['dispatch_id']}"
+
+
 def _read_pr(ctx: pr_carry.Context) -> Tuple[Optional[pr_carry.Outcome], Optional[str]]:
     """``(stop, base branch)``: a stop unless the open PR is still on the pinned head."""
-    command = ["gh", "pr", "view", str(ctx.state["pr"]), "--json", "headRefOid,state,baseRefName"]
+    command = ["gh", "pr", "view", str(ctx.state["pr"]), "--json", "headRefOid,headRefName,state,baseRefName"]
     try:
         done = subprocess.run(command, cwd=str(ctx.root), capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=20)
@@ -44,6 +55,7 @@ def _read_pr(ctx: pr_carry.Context) -> Tuple[Optional[pr_carry.Outcome], Optiona
             return _stop("head_unknown"), None
         body = json.loads(done.stdout)
         head, state, base = body["headRefOid"], body["state"], body.get("baseRefName")
+        branch = body["headRefName"]
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
         pr_carry.say("head_unknown", type(exc).__name__)
         return _stop("head_unknown"), None
@@ -53,6 +65,9 @@ def _read_pr(ctx: pr_carry.Context) -> Tuple[Optional[pr_carry.Outcome], Optiona
         return _stop("head_unknown"), None
     if head != ctx.state["head"]:
         return _stop("head_moved"), None
+    if branch not in branches_of(ctx.state["dispatch_id"]):
+        return _stop("head_unknown"), None
+    ctx.update(branch=branch)
     return None, base  # a base that is no branch name makes the evaluation's risk class high
 
 
@@ -63,7 +78,7 @@ def _evaluate(ctx: pr_carry.Context, base: Optional[str]) -> Any:
     rule = active_seat_rule()
     kwargs = {"rule": rule.rule, "rule_value": rule.value} if rule.rule != RISK_SEAT_RULE or rule.value else {}
     return evaluate_review_seats(
-        str(ctx.state["pr"]), _results_dir(ctx.state_dir), branch=f"dispatch/{ctx.state['dispatch_id']}",
+        str(ctx.state["pr"]), _results_dir(ctx.state_dir), branch=_scope_branch(ctx.state),
         head_sha=ctx.state["head"], checkout=ctx.root, base_branch=base, **kwargs)
 
 
@@ -72,7 +87,7 @@ def findings_on_head(state_dir: Path, state: Dict[str, Any], seats: Tuple[str, .
     from review_seat_evaluation import SeatScope, records_on_head, reviewer_gates
 
     results, pr = _results_dir(state_dir), str(state["pr"])
-    scope = SeatScope(pr, results, f"dispatch/{state['dispatch_id']}", None, state["head"])
+    scope = SeatScope(pr, results, _scope_branch(state), None, state["head"])
     gates = reviewer_gates(seats)
     found: List[Dict[str, str]] = []
     for gate in gates:  # the repository's reader skips a corrupt file; here it is a finding

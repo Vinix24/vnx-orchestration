@@ -97,7 +97,8 @@ def test_j3_a_pass_on_another_head_never_fills_the_seat(chain):
 @pytest.mark.parametrize("change,verdict,word,code", [
     ({"head": OTHER_HEAD}, False, "head_moved", 3), ({"state": "MERGED"}, False, "pr_closed", 3),
     ({"state": "?"}, False, "head_unknown", 7), ({"fail_on": "pr view", "error": "down"}, False, "head_unknown", 7),
-    ({"head": OTHER_HEAD}, True, "head_moved", 3)])
+    ({"head": OTHER_HEAD}, True, "head_moved", 3),
+    ({"branch": None}, True, "head_unknown", 7), ({"branch": "dispatch/dlv-carry-10"}, True, "head_unknown", 7)])
 def test_j4_the_head_is_read_again_while_the_chain_waits_and_before_a_pass(chain, change, verdict, word, code):
     """J4: with ``verdict`` the PASS arrives with the change, before the next read of the head is due."""
     def happens():

@@ -3,7 +3,8 @@
 
 The new tree gets ``tests/``, the root conftest and the pytest settings of the old side, data files too, so no test
 file of the repair decides the result. Each side runs twice, every run in its own proven macOS sandbox. Prints one
-JSON object without any text of pytest. Exit 0 for every verdict, 2 for a refusal (``refused`` holds the reason code; no test ran).
+JSON object without any text of pytest. Exit 0 for every verdict, 2 for a refusal (``refused`` holds the reason code).
+``--dispatch-id`` takes the file and the old commit from a request in ``reproduction_ledger``, and adds evidence and a line.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -22,14 +24,18 @@ sys.path[:0] = [str(HERE / "ci"), str(HERE / "lib")]
 
 import claude_sandbox
 import red_on_base as rob
+import reproduction_ledger as ledger
 from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, scrub_env
+from lane_publication import _read_regular
+from project_root import resolve_project_id
+from vnx_paths import resolve_state_dir
 
 TEST = "tests/test_independent_reproduction.py"
 # A repair that needs its own settings gives a false red, never a false `confirmed` (ADR-126, decision 5).
 PYTEST_SETTINGS = ("pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg", "pyproject.toml")
 VERDICTS = {("red", "green"): "confirmed", ("green", "green"): "not_reproduced",
             ("red", "red"): "not_repaired", ("green", "red"): "wrong_way_round"}
-REASONS = ("test_count", "parameter", "collection_error", "other_exception", "skip", "timeout", "missing_side")
+REASONS = ("test_file_changed", "evidence_refused", "test_count", "parameter", "collection_error", "other_exception", "skip", "timeout", "missing_side")
 # The import and the first write show that Python works in there. Without a sandbox port 9 never answers EPERM.
 PROBE = """
 import errno, socket, sys, pytest
@@ -126,6 +132,18 @@ def judge(outcomes: list) -> dict:
     return side if len(outcomes) == 2 else verdict
 
 
+def weigh(result: dict, independence: str) -> dict:
+    """Only ``clean`` lets a verdict or an old side count (ADR-126, decision 2); the outcome per run stays."""
+    word = independence if independence in ("clean", "tainted") else "unmeasured"
+    refused = {"old_side" if "old_side" in result else "verdict": "unusable", "reason": word}
+    return {**result, **({} if word == "clean" else refused), "independence": word}
+
+
+def independence_of(_asked: dict) -> str:
+    """No check of the transcript exists yet, and a check that did not run is ``unmeasured`` (ADR-126, decision 2)."""
+    return "unmeasured"
+
+
 def make_trees(repo: Path, work: Path, commits: dict) -> bool:
     """A tree per commit, with the test file and the old test surroundings; whether a side is missing."""
     for side, commit in commits.items():
@@ -139,8 +157,20 @@ def make_trees(repo: Path, work: Path, commits: dict) -> bool:
     return bool(refused)
 
 
-def reproduce(repo: Path, source: bytes, commits: dict, timeout: float) -> dict:
-    """Prove the sandbox of each run, make the trees, run each side twice; only the evidence in ``run`` stays."""
+def check_run(work: Path, side: str, folder: Path, source: bytes, keep: dict | None) -> str | None:
+    """Why the run cannot count, or ``None``; *keep* gets its files. The test can write there, so no symlink is followed."""
+    reason = None
+    for suffix in (".xml", ".json") if keep is not None else ():
+        data, why = _read_regular(work, ("run", folder.name, f"result{suffix}"))
+        if data is not None:
+            keep[folder.name + suffix] = data
+        elif why != "absent":
+            reason = "evidence_refused"
+    return reason if _read_regular(work, (side, *TEST.split("/")))[0] == source else "test_file_changed"
+
+
+def reproduce(repo: Path, source: bytes, commits: dict, timeout: float, keep: dict | None = None) -> dict:
+    """Prove the sandbox of each run, make the trees, run each side twice; the evidence stays in ``run`` or goes to *keep*."""
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="reproduce-finding-")))
     temporary = [work]
     try:
@@ -156,9 +186,11 @@ def reproduce(repo: Path, source: bytes, commits: dict, timeout: float) -> dict:
         for side, folder in planned:
             outcome = "missing_side" if missing else outcome_of(rob.run_side(
                 work / side, [TEST], folder / "result", timeout, run_env(folder, work), commands[folder]), work / side)
+            outcome = outcome if missing else check_run(work, side, folder, source, keep) or outcome
             junit = folder / "result.xml"
             runs.append({"run": folder.name, "outcome": outcome, "junit": str(junit) if junit.is_file() else None})
-        temporary = [work / "kit", *(folder / name for _, folder in planned for name in ("home", "tmp", "probe"))]
+        if keep is None:
+            temporary = [work / "kit", *(folder / name for _, folder in planned for name in ("home", "tmp", "probe"))]
         return {"runs": runs, **judge([run["outcome"] for run in runs])}
     finally:
         for path in (work / "old", work / "new", *temporary):
@@ -166,22 +198,55 @@ def reproduce(repo: Path, source: bytes, commits: dict, timeout: float) -> dict:
         rob._git(repo, "worktree", "prune")
 
 
+def run_asked(dispatch_id: str, new: str | None, timeout: float) -> dict:
+    """The run of a stored test file on the old commit of its request; the ``result`` line, which is then on disk."""
+    repo = Path(rob._git(Path.cwd(), "rev-parse", "--show-toplevel", strict=True))
+    state, project = resolve_state_dir(), resolve_project_id(repo)
+    asked = ledger.asked_for(state, project, dispatch_id) if ledger.valid_id(dispatch_id) else None
+    if asked is None:
+        raise rob.InputError("not_asked", f"no request of {dispatch_id!r} in project {project}")
+    source, why = _read_regular(state, (ledger.STORE, dispatch_id, Path(TEST).name))
+    if source is None:
+        raise rob.InputError("test_file_unusable", why)
+    digest = hashlib.sha256(source).hexdigest()
+    ledger.check_same_file(ledger.read_lines(state), asked, digest)
+    commits, files = resolve_commits(repo, asked["old"], new), {}
+    result = weigh(reproduce(repo, source, commits, timeout, files), independence_of(asked))
+    for run in result["runs"]:
+        run["junit"] = f"{run['run']}.xml" if f"{run['run']}.xml" in files else None
+    name = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S.%fZ}-{commits.get('new', 'old-side')[:12]}"
+    code = "evidence_not_stored"
+    try:
+        evidence = ledger.store_evidence(state, dispatch_id, name, files)
+        code = "ledger_write_failed"  # below, the full old commit: the request can hold a short id
+        return ledger.record_result(state, {**asked, "old": commits["old"]}, {
+            "new": commits.get("new"), "test_sha256": digest, "verdict": None, "old_side": None, "evidence": evidence, **result})
+    except (OSError, ledger.LedgerUnreadable) as exc:
+        raise rob.InputError(code, str(exc)) from exc
+
+
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for name, kind in (("--test-file", Path), ("--old", str)):
-        parser.add_argument(name, required=True, type=kind)
+        parser.add_argument(name, type=kind)
+    parser.add_argument("--dispatch-id", help="run the stored test file of this request, in place of the two above")
     parser.add_argument("--new", help="commit with the repair; without it only the old side runs")
     parser.add_argument("--timeout", type=float, default=600.0, help="seconds per run")
     parser.add_argument("--json", action="store_true", required=True)
     args = parser.parse_args(argv)
+    if [args.test_file, args.old].count(None) != (0 if args.dispatch_id is None else 2):
+        parser.error("give --test-file and --old, or --dispatch-id without them")
     try:
+        if args.dispatch_id is not None:
+            print(json.dumps(run_asked(args.dispatch_id, args.new, args.timeout)))
+            return 0
         if args.test_file.is_symlink() or not args.test_file.is_file():
             raise rob.InputError("test_file_unusable", f"{args.test_file} is no regular file")
         source = args.test_file.read_bytes()
         repo = Path(rob._git(Path.cwd(), "rev-parse", "--show-toplevel", strict=True))
         commits = resolve_commits(repo, args.old, args.new)
         result = reproduce(repo, source, commits, args.timeout)
-    except rob.InputError as exc:  # with two arguments from here, (reason code, detail); with one from red_on_base
+    except (rob.InputError, ledger.Refused) as exc:  # two arguments: (reason code, detail); one: from red_on_base
         print(f"reproduce_finding: {' '.join(exc.args)}", file=sys.stderr)
         print(json.dumps({"refused": exc.args[0] if len(exc.args) == 2 else "git_failed"}))
         return 2
