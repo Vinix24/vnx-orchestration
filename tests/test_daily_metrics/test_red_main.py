@@ -25,7 +25,7 @@ def log(*failed, count=None, message="assert 1 == 0"):
     return "".join(f"2026-12-28T10:00:00.1234567Z {line}\n" for line in ["tests/test_a.py:7: Err", *body])
 
 
-def gh(logs, *, last="success", first="failure", fail="", total=None):
+def gh(logs, *, last="success", first="failure", fail="", total=None, job="shard 1"):
     """``logs``: run id -> job log of its first attempt. The listing shows the LAST conclusion."""
     def runner(args, cwd):
         if args[1] == "repo":
@@ -37,7 +37,7 @@ def gh(logs, *, last="success", first="failure", fail="", total=None):
             return 0, logs[int(url.split("/")[-2])].encode(), b""
         if "/jobs?" in url:
             run_id = int(url.split("/runs/")[1].split("/")[0])
-            data = {"total_count": 1, "jobs": [{"id": run_id, "name": "shard 1", "conclusion": "failure"}]}
+            data = {"total_count": 1, "jobs": [{"id": run_id, "name": job, "conclusion": "failure"}]}
         elif "/attempts/" in url:
             data = {"conclusion": first}
         else:
@@ -217,6 +217,41 @@ def test_a_secret_in_the_message_reaches_neither_text(state):
     for text in (items(state)[0]["details"], brief):
         assert planted not in text and "message withheld" in text and "/runs/1/attempts/1" in text
     assert planted not in (state / red_main.LEDGER_NAME).read_text()
+
+
+def every_text(state, capsys, runner):
+    """JSON output, plain output, ledger, items and briefs after two good calls."""
+    assert call(state, runner) == 0
+    out = capsys.readouterr().out
+    assert call(state, runner, json=False) == 0
+    out += capsys.readouterr().out + (state / red_main.LEDGER_NAME).read_text()
+    return out + json.dumps(items(state)) + "".join(
+        (b.parent / "instruction.md").read_text() for b in briefs(state))
+
+
+def test_a_secret_in_a_parameter_keeps_one_key_per_case(state, capsys):
+    planted = "ghp_" + "a1B2" * 9
+    texts = every_text(state, capsys, gh({1: log(f"{NODE}[{planted}]")}))
+    assert planted not in texts and f"{NODE}[withheld-" in texts and f"Test: {NODE}\n" in texts
+    assert NODE in items(state)[0]["title"] and ledger(state) == ["claimed", "done"]
+    assert len(items(state)) == 1 and len(briefs(state)) == 1
+    assert call(state, gh({1: log(f"{NODE}[{planted}x]")})) == 0
+    lines = (state / red_main.LEDGER_NAME).read_text().splitlines()
+    assert len({json.loads(line)["node_id"] for line in lines}) == 2
+
+
+def test_a_secret_in_the_job_name_or_a_place_is_withheld(state, capsys):
+    planted = "ghp_" + "a1B2" * 9
+    text = f"2026-12-28T10:00:00Z tests/{planted}.py:7: Err\n" + log(NODE)
+    texts = every_text(state, capsys, gh({1: text}, job=f"shard {planted}"))
+    assert planted not in texts and "Shard: withheld" in texts and "tests/test_a.py:7" in texts
+
+
+def test_a_secret_in_the_test_name_makes_the_job_unknown(state, capsys):
+    planted = "ghp_" + "a1B2" * 9
+    texts = every_text(state, capsys, gh({1: log(f"tests/test_a.py::{planted}::test_b")}))
+    assert planted not in texts and "job 1: a test name matched a secret pattern" in texts
+    assert "unknown: 1" in texts and not items(state) and not briefs(state)
 
 
 CUT_OFF = json.dumps({"status": "done", "project_id": "vnx-test", "node_id": NODE,

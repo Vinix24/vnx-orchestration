@@ -5,12 +5,14 @@ names the failing tests from the job logs of the failed attempts. It writes noth
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from datetime import date, timedelta
 from typing import Any
 from urllib.parse import quote
 
+import secret_patterns
 from daily_metrics.github_fetch import RunReader, RunReadFailure
 
 # One call per day, one per earlier attempt, two or more per red one: 200 covers the 17
@@ -60,6 +62,16 @@ def places(text: str, node_id: str) -> list[str]:
     found = dict.fromkeys(p for p in _PLACE.findall(text) if ".." not in p)
     others = [p for p in found if not p.startswith(own)]
     return ([p for p in found if p.startswith(own)] + others)[:LINE_LIMIT]
+
+
+def screened_id(node_id: str) -> str | None:
+    """A secret in the parameter is replaced by a digest; one before it gives ``None``."""
+    if not secret_patterns.find(node_id):
+        return node_id
+    case = node_id.split("[", 1)[0]
+    if secret_patterns.find(case):
+        return None
+    return f"{case}[withheld-{hashlib.sha256(node_id.encode('utf-8')).hexdigest()[:12]}]"
 
 
 class Reading:
@@ -124,12 +136,18 @@ class Reading:
             log = data.decode("utf-8", "replace")
             names, problem = parse_log(log)
             text = "\n".join(_STAMP.sub("", line) for line in log.splitlines())
-            for node_id, message in names.items():
+            shard = str(job.get("name") or "unknown")  # screened before one_line cuts it
+            shard = "withheld" if secret_patterns.find(shard) else one_line(shard)
+            cases = {screened_id(name): message for name, message in names.items()}
+            if None in cases:
+                del cases[None]
+                problems.append(f"{url} job {job['id']}: a test name matched a secret pattern")
+            for node_id, message in cases.items():
                 self.findings.setdefault((node_id, row["id"], number), {
                     "node_id": node_id, "run_id": row["id"], "attempt": number, "url": url,
                     "sha": str(row.get("head_sha") or "unknown")[:12],
-                    "shard": one_line(str(job.get("name") or "unknown")),
-                    "message": message, "lines": places(text, node_id)})
+                    "shard": shard, "message": message,
+                    "lines": [p for p in places(text, node_id) if not secret_patterns.find(p)]})
             summaries += bool(names)
             if problem and problem != "no pytest summary":
                 problems.append(f"{url} job {job['id']}: {problem}")
