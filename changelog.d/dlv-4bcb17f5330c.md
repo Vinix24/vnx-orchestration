@@ -1,0 +1,1 @@
+- `vnx pr-carry` (ADR-128): after a green CI the chain waits for the verdicts of the required review seats, reads their warnings and ends in `ready` or in a stop with a code; it asks no reviewer itself.

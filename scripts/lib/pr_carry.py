@@ -1,4 +1,4 @@
-"""After the accept a chain carries one PR by itself (ADR-127): the steps, the state file and the events.
+"""After the accept a chain carries one PR by itself (ADR-127, ADR-128): the steps, the state file and the events.
 
 The chain process is the only writer of ``<state dir>/pr_carry/<pr>.json`` and holds ``<pr>.lock`` while it
 lives. Only codes, numbers and ids reach that file and the ledger; text of ``gh`` goes to the terminal or the
@@ -28,20 +28,24 @@ from merge_preflight_ci_check import _resolve_workflow_name  # noqa: E402
 from secret_patterns import mask  # noqa: E402
 
 SCHEMA = "pr_carry/1"
-LIMITS = {"ci_minutes": 60.0, "wait_minutes": 120.0, "publish_seconds": 30.0}
-READY, NO_CHAIN, UNREADABLE = "ready_for_review", "no_chain", "state_unreadable"
-END_CODES = frozenset({READY, "no_ci", "ci_unknown", "ci_red", "head_moved", "pr_closed", "timed_out",
-                       "ledger_unwritable", "internal_error", UNREADABLE})
+LIMITS = {"ci_minutes": 60.0, "seat_minutes": 45.0, "wait_minutes": 120.0, "publish_seconds": 30.0}
+READY, NO_CHAIN, UNREADABLE = "ready", "no_chain", "state_unreadable"
+CI_ONLY = "ready_for_review"  # the end of a chain from before ADR-128: CI green, no review read
+END_CODES = frozenset({READY, CI_ONLY, "no_ci", "ci_unknown", "ci_red", "head_moved", "pr_closed", "timed_out",
+                       "ledger_unwritable", "internal_error", UNREADABLE,
+                       "rejected", "needs_reading", "seat_unavailable", "seats_unknown", "head_unknown"})
 FAILED_RUNS = frozenset({"failure", "timed_out", "startup_failure"})
 DISPATCH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SHA = re.compile(r"[0-9a-f]{40}")
-_FIELDS = ("schema", "project_id", "pr", "dispatch_id", "head", "step", "done", "pid", "started_at", "progress_at", "end")
+_FIELDS = ("schema", "project_id", "pr", "dispatch_id", "head", "step", "done", "pid", "started_at", "progress_at", "end",
+           "detail")
 
 
 class Outcome(NamedTuple):
     go_on: bool
     code: str
     run_id: Optional[int] = None
+    detail: Optional[Dict[str, Any]] = None  # codes, gate names and counts only
 
 
 class StateUnreadable(Exception):
@@ -66,6 +70,7 @@ def _well_formed(data: Any, project_id: str, pr: int) -> bool:
             and all(type(data[k]) is int and data[k] >= 0 for k in ("step", "done"))
             and type(data["pid"]) is int and data["pid"] > 0 and type(data["progress_at"]) in (int, float)
             and isinstance(data["started_at"], (str, type(None)))
+            and isinstance(data["detail"], (dict, type(None)))
             and (end is None or isinstance(end, dict) and set(end) == {"code", "run_id"}
                  and end["code"] in END_CODES and (end["run_id"] is None or type(end["run_id"]) is int)))
 
@@ -78,6 +83,8 @@ def load_state(state_dir: Path, project_id: str, pr: int) -> Optional[Dict[str, 
         return None
     except (OSError, ValueError, RecursionError) as exc:
         raise StateUnreadable(type(exc).__name__) from exc
+    if isinstance(data, dict):
+        data.setdefault("detail", None)  # a file from before ADR-128 has no such field
     if not _well_formed(data, project_id, pr):
         raise StateUnreadable("shape")
     return data
@@ -85,8 +92,9 @@ def load_state(state_dir: Path, project_id: str, pr: int) -> Optional[Dict[str, 
 
 class Context:
     """One run of the chain; every change of the state goes to disk at once."""
-    def __init__(self, root: Path, state_dir: Path, state: Dict[str, Any], limit_s: float):
+    def __init__(self, root: Path, state_dir: Path, state: Dict[str, Any], limit_s: float, seat_limit_s: float):
         self.root, self.state_dir, self.state, self.limit_s = root, state_dir, state, limit_s
+        self.seat_limit_s = seat_limit_s
         self.run_token = uuid.uuid4().hex[:12]
 
     def update(self, **changes: Any) -> None:
@@ -145,10 +153,23 @@ def step_ci(ctx: Context) -> Outcome:
     return _outcome_of(result)
 
 
-STEPS: Tuple[Callable[[Context], Outcome], ...] = (step_ci,)
+def step_seats(ctx: Context) -> Outcome:
+    import pr_carry_seats  # noqa: PLC0415 -- it imports this module
+
+    return pr_carry_seats.step_seats(ctx)
 
 
-def record_step(ctx: Context, step: str, code: str, mark: str = "") -> bool:
+def step_warnings(ctx: Context) -> Outcome:
+    import pr_carry_seats  # noqa: PLC0415
+
+    return pr_carry_seats.step_warnings(ctx)
+
+
+STEPS: Tuple[Callable[[Context], Outcome], ...] = (step_ci, step_seats, step_warnings)
+
+
+def record_step(ctx: Context, step: str, code: str, mark: str = "",
+                detail: Optional[Dict[str, Any]] = None) -> bool:
     """One ``pr_carry_step`` line (ADR-005); False when it is not confirmed on disk."""
     from governance_receipts import append_receipt_payload  # noqa: PLC0415
     from append_receipt_internals.common import AppendReceiptError  # noqa: PLC0415
@@ -157,7 +178,7 @@ def record_step(ctx: Context, step: str, code: str, mark: str = "") -> bool:
                "project_id": state["project_id"], "dispatch_id": state["dispatch_id"], "pr_number": state["pr"],
                "commit_sha": state["head"], "step": step, "code": code, "source": "pr_carry",  # no "status": not an outcome
                # the ledger tells two lines of one dispatch and head apart by ``gate`` alone, so it is per run and line
-               "gate": ":".join(filter(None, ("pr_carry", ctx.run_token, step, mark)))}
+               "gate": ":".join(filter(None, ("pr_carry", ctx.run_token, step, mark))), **(detail or {})}
     try:
         result = append_receipt_payload(receipt, receipts_file=str(ctx.state_dir / LEDGER_FILENAME))
     except (AppendReceiptError, OSError) as exc:
@@ -166,8 +187,8 @@ def record_step(ctx: Context, step: str, code: str, mark: str = "") -> bool:
     return getattr(result, "status", None) == "appended"
 
 
-def _finish(ctx: Context, code: str, run_id: Optional[int] = None) -> str:
-    ctx.update(end={"code": code, "run_id": run_id})
+def _finish(ctx: Context, code: str, run_id: Optional[int] = None, detail: Optional[Dict[str, Any]] = None) -> str:
+    ctx.update(end={"code": code, "run_id": run_id}, detail=detail)
     return code
 
 
@@ -178,24 +199,26 @@ def run_chain(ctx: Context) -> str:
             continue
         ctx.update(step=number)
         outcome = step(ctx)
-        if not record_step(ctx, step.__name__.removeprefix("step_"), outcome.code):
+        if not record_step(ctx, step.__name__.removeprefix("step_"), outcome.code, detail=outcome.detail):
             return _finish(ctx, "ledger_unwritable")
         if not outcome.go_on:
-            return _finish(ctx, outcome.code, outcome.run_id)
-        ctx.update(done=number)
+            return _finish(ctx, outcome.code, outcome.run_id, outcome.detail)
+        if step is step_ci:  # seats and warnings are evidence: read again at every start
+            ctx.update(done=number)
     return _finish(ctx, READY)
 
 
 def chain_main(root: Path, state_dir: Path, project_id: str, pr: int, dispatch_id: str, head: str,
-               limit_s: float, publish: Callable[[], None]) -> None:
+               limit_s: float, publish: Callable[[], None], seat_limit_s: float) -> None:
     """The body of the chain process. ``publish`` tells ``start`` that the state of this run is on disk."""
     old = load_state(state_dir, project_id, pr)
     same = old is not None and old["head"] == head and old["dispatch_id"] == dispatch_id
-    done = old["done"] if same else 0
+    done = min(old["done"], 1) if same else 0
     pid = os.getpid()
-    ctx = Context(root, state_dir, {}, limit_s)
+    ctx = Context(root, state_dir, {}, limit_s, seat_limit_s)
     ctx.update(schema=SCHEMA, project_id=project_id, pr=pr, dispatch_id=dispatch_id, head=head, step=done,
-               done=done, pid=pid, started_at=probe_process_started_at(pid)[1], progress_at=time.time(), end=None)
+               done=done, pid=pid, started_at=probe_process_started_at(pid)[1], progress_at=time.time(), end=None,
+               detail=None)
     publish()
     try:
         run_chain(ctx)

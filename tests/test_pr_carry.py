@@ -37,7 +37,8 @@ if ctl.get("fail_on") and ctl["fail_on"] in args:
 if "config get user" in args or "api --hostname github.com user" in args:
     print("tester")
 elif args.startswith("pr view"):
-    print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"]}))
+    print(json.dumps({"headRefOid": ctl["head"], "headRefName": ctl["branch"], "state": ctl["state"],
+                      "baseRefName": "main"}))
 elif "/contents/" in args:
     if ctl.get("protection") is None:
         fail("HTTP 404: Not Found")
@@ -63,6 +64,24 @@ else:
     fail("unexpected call: " + args)
 '''
 
+WRITE_VERDICT = r'''
+import json, os, sys; from pathlib import Path
+lib, gate, head, branch, changes = sys.argv[1:]
+sys.path[:0] = [str(Path(lib).parent), lib]; import atomic_io, review_rounds
+state = Path(os.environ["VNX_STATE_DIR"])
+gates, report = state / "review_gates", state.parent / f"pr-5-{gate}.md"
+(gates / "results").mkdir(parents=True, exist_ok=True)
+report.write_text("# review\n\nThe reviewer read the whole diff.\n")
+record = {"gate": gate, "seat": gate, "pr_id": "5", "pr_number": 5, "status": "pass", "commit_sha": head,
+          "branch": branch, "contract_hash": "sha256:" + gate, "report_path": str(report), "blocking_findings": [],
+          "advisory_findings": [], "recorded_at": "2026-12-29T10:00:00Z", **json.loads(changes)}
+path = gates / "results" / f"pr-5-{gate}.json"
+review_rounds.open_pr(review_rounds.ledger_path(gates), review_rounds.store_project_id(gates), 5,
+                      basis=review_rounds.BASIS_NEW, evidence=0)
+review_rounds.book_result_verdict(path, record, gate=gate, on_disk=None)
+atomic_io.atomic_write_json(path, record)
+'''
+
 
 class World:
     def __init__(self, tmp: Path):
@@ -85,13 +104,19 @@ class World:
                     if not k.startswith("VNX_") and k not in ("GH_TOKEN", "GITHUB_TOKEN", "PROJECT_ROOT")}
         self.env.update(HOME=str(self.home), PATH=f"{tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
                         FAKE_GH_CTL=str(self.ctl_path), PROJECT_ROOT=str(self.root), VNX_PROJECT_ID=PROJECT,
-                        VNX_DATA_DIR=str(tmp / "data"), VNX_DATA_DIR_EXPLICIT="1", VNX_STATE_DIR=str(self.state))
+                        VNX_DATA_DIR=str(tmp / "data"), VNX_DATA_DIR_EXPLICIT="1", VNX_STATE_DIR=str(self.state),
+                        VNX_OVERRIDE_DEFAULT_REVIEW_STACK="codex_gate", GIT_ALLOW_PROTOCOL="file")
 
     def set(self, **changes):
         self.ctl.update(changes)
         part = self.ctl_path.with_suffix(".part")
         part.write_text(json.dumps(self.ctl))
         os.replace(part, self.ctl_path)
+
+    def verdict(self, gate="codex_gate", **changes):
+        """The record of a review that somebody else asked for, through the repository's own writers."""
+        subprocess.run([sys.executable, "-c", WRITE_VERDICT, str(REPO / "scripts" / "lib"), gate, self.ctl["head"],
+                        self.ctl["branch"], json.dumps(changes)], env=self.env, check=True, timeout=60)
 
     def decide(self, *decisions, project=PROJECT, tail=""):
         lines = [json.dumps({"decision_type": "outcome_decision", "decision": d, "project_id": project,
@@ -149,12 +174,12 @@ def ended(world, *start_args):
 
 
 CASES = [
-    ({}, 0, "ready_for_review", "passed"),
+    ({}, 0, "ready", "passed"),
     ({"conclusion": "failure"}, 3, "ci_red", "ci_red"),
     ({"conclusion": "neutral"}, 7, "ci_unknown", "ci_unknown"),
     ({"list_head": OTHER_HEAD}, 3, "head_moved", "head_moved"),
     ({"list_head": None}, 3, "pr_closed", "pr_closed"),
-    ({"workflows": [["VNX CI", "checks.yml"]]}, 0, "ready_for_review", "passed"),
+    ({"workflows": [["VNX CI", "checks.yml"]]}, 0, "ready", "passed"),
     ({"workflows": [["VNX CI", "a.yml"], ["VNX CI", "b.yml"]]}, 7, "ci_unknown", "ci_unknown"),
     ({"workflows": [["Build", "vnx-ci.yml"]]}, 7, "ci_unknown", "ci_unknown"),
 ]
@@ -163,9 +188,10 @@ CASES = [
 @pytest.mark.parametrize("changes,code,word,event", CASES)
 def test_each_outcome_of_the_ci_step(world, changes, code, word, event):
     world.set(**changes)
+    world.verdict()
     exit_code, end = ended(world)
     assert (exit_code, end["result"], end["head"]) == (code, word, HEAD)
-    assert [(e["step"], e["code"], e["project_id"], e["pr_number"], e["commit_sha"]) for e in world.events()] == [
+    assert [(e["step"], e["code"], e["project_id"], e["pr_number"], e["commit_sha"]) for e in world.events()][:1] == [
         ("ci", event, PROJECT, 5, HEAD)]
     if word == "ci_red":
         assert end["run_id"] == 77
@@ -174,7 +200,7 @@ def test_each_outcome_of_the_ci_step(world, changes, code, word, event):
 def test_a_run_still_going_at_the_limit_is_timed_out(world):
     world.set(status="in_progress", conclusion=None)
     exit_code, end = ended(world, "--ci-limit-minutes", "0.1")
-    assert (exit_code, end["result"], end["step"]) == (3, "timed_out", 1)
+    assert (exit_code, end["result"], end["step"]) == (7, "timed_out", 1)
 
 
 @pytest.mark.parametrize("setting,code,word", [("0", 3, "no_ci"), ("maybe", 7, "ci_unknown")])
@@ -259,23 +285,34 @@ def test_a_second_chain_on_the_same_head_writes_its_own_line(world):
     world.set(conclusion="success")  # the red run was run again
     for cached in (world.home / ".vnx-data").rglob("*.json"):
         cached.unlink()
+    world.verdict()
     code, end = ended(world)
-    assert (code, end["result"]) == (0, "ready_for_review")
-    assert [e["code"] for e in world.events()] == ["ci_red", "passed"]
+    assert (code, end["result"]) == (0, "ready")
+    assert [e["code"] for e in world.events() if e["step"] == "ci"] == ["ci_red", "passed"]
+
+
+def in_process(world, monkeypatch):
+    """``pr_carry`` in this process, with exactly the environment of the command."""
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lib"))
+    for name in set(os.environ) - set(world.env):
+        monkeypatch.delenv(name)
+    for name, value in world.env.items():
+        monkeypatch.setenv(name, value)
+    import pr_carry
+
+    return pr_carry
 
 
 def chain_with_a_fault(world, monkeypatch):
     """The real chain body in this process, with a CI step that raises."""
-    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lib"))
-    import pr_carry
+    pr_carry = in_process(world, monkeypatch)
 
     def step_ci(ctx):
         raise RuntimeError("boom")
 
-    for name, value in world.env.items():
-        monkeypatch.setenv(name, value)
     monkeypatch.setattr(pr_carry, "STEPS", (step_ci,))
-    return pr_carry, lambda: pr_carry.chain_main(world.root, world.state, PROJECT, 5, DISPATCH, HEAD, 1.0, lambda: None)
+    return pr_carry, lambda: pr_carry.chain_main(world.root, world.state, PROJECT, 5, DISPATCH, HEAD, 1.0, lambda: None,
+                                                1.0)
 
 
 def test_an_unexpected_fault_leaves_a_ledger_line(world, monkeypatch):
