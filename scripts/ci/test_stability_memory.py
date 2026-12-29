@@ -39,10 +39,15 @@ class ReadFailed(Exception):
 
 def gh(path: str) -> tuple[int, str, str]:
     """The one place that starts ``gh``: exit code, stdout, stderr."""
-    try:
-        done = subprocess.run(["gh", "api", path], capture_output=True, encoding="utf-8", errors="replace", timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return 1, "", str(exc)
+    # From 2.97 on gh refuses a job log with colours in it without this flag; an older gh does not know the flag.
+    for flags in (["--allow-escape-sequences"], []):
+        try:
+            done = subprocess.run(["gh", "api", *flags, path], capture_output=True, encoding="utf-8", errors="replace",
+                                  timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return 1, "", str(exc)
+        if done.returncode == 0 or "unknown flag" not in done.stderr:
+            break
     return done.returncode, done.stdout, done.stderr
 
 

@@ -1,5 +1,6 @@
 """scripts/ci/test_stability_memory.py on small trees; ``gh`` is replaced, no network."""
 import json
+import subprocess
 
 import pytest
 from test_ci_test_stability import PASSES, run, stability, tree
@@ -8,6 +9,7 @@ import test_stability_memory as memory
 
 TEST = "tests/test_count.py::test_counts"
 FINDING = {"test": TEST, "shape": "B", "files": ["tests/test_count.py"], "since": "head1"}
+REAL_GH = memory.gh  # Hub puts itself in its place
 
 
 class Hub:
@@ -259,3 +261,23 @@ def test_which_rows_of_the_report_are_remembered(tmp_path, capsys, row, unread, 
     (tmp_path / "report.json").write_text(json.dumps(report))
     got = record(tmp_path, capsys, head="head1", code=3 if unread else 0)[0]
     assert (got["unread"], got["open"]) == (unread, [FINDING] * kept)
+
+
+@pytest.mark.parametrize("knows_the_flag", [True, False])
+def test_a_job_log_with_colours_is_read_by_a_new_and_by_an_old_gh(tmp_path, monkeypatch, knows_the_flag):
+    """gh 2.97 and later refuse such a log without the flag; an older gh stops on the flag (OI-3791)."""
+    hub = Hub(monkeypatch)
+    hub.add("\x1b[36;1mset -e\x1b[0m\n" + record_line())
+
+    def start(command, **_):
+        flagged = "--allow-escape-sequences" in command
+        code, out, err = hub(command[-1])
+        if flagged and not knows_the_flag:
+            code, out, err = 1, "", "unknown flag: --allow-escape-sequences"
+        elif knows_the_flag and "\x1b" in out and not flagged:
+            code, out, err = 1, "", "the response contains terminal escape sequences"
+        return subprocess.CompletedProcess(command, code, out, err)
+
+    monkeypatch.setattr(memory, "gh", REAL_GH)
+    monkeypatch.setattr(subprocess, "run", start)
+    assert read(tmp_path) == {"state": "ok", "open": [FINDING], "without_record": []}
