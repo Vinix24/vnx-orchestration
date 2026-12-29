@@ -1,6 +1,6 @@
 """The state of a builder as a pure function of its observations (ADR-112, decisions 1, 2, 8).
 
-Part 1 of BS-1: the judgement alone, called by nothing yet (no thresholds, receipt or stop).
+Part 1 of BS-1: the judgement alone (no thresholds, receipt or stop), used by ``builder_watch``.
 No clock, process, file or environment: every input is an argument. Whatever is missing,
 malformed or contradictory is ``unmeasured``, never ``stalled``.
 """

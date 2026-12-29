@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+import builder_guard
 import dispatch_cancel
 from envelope_types import EnvelopeSpec, _AdapterResult
 
@@ -327,6 +328,15 @@ def _skill_listing_args() -> List[str]:
     return [_NO_SKILL_LISTING_FLAG]
 
 
+def _stopped_by_lane(result: Any, cancel_request: Optional[Callable], guard: Any) -> Dict[str, Any]:
+    """The result fields of a run the lane itself stopped, on a cancel or on a proven stall (ADR-112); else ``{}``."""
+    if cancel_request and result.cancelled:
+        return {"error": dispatch_cancel.error_text(result.cancelled), "cancelled": result.cancelled}
+    if guard is not None and result.stalled:
+        return {"error": builder_guard.stall_text(result.stalled), "stalled": result.stalled}
+    return {}
+
+
 class ClaudeSubprocessAdapter:
     """Wraps spawn_claude — reuses existing spawn without reimplementation.
 
@@ -342,7 +352,7 @@ class ClaudeSubprocessAdapter:
     def run(
         self,
         spec: EnvelopeSpec,
-        event_writer: Optional[Callable] = None, cancel_request: Optional[Callable] = None,  # ADR-112: builder only
+        event_writer: Optional[Callable] = None, cancel_request: Optional[Callable] = None, guard: Optional["builder_guard.BuilderGuard"] = None,  # ADR-112: both from the build lane only, never made here; without a guard both clocks stay
         cwd: Optional[Path] = None, on_spawn: Optional[Callable[[int], None]] = None,
         report_in_worktree: bool = False,  # only a dispatch worktree is collected; panel/review seats keep the store path
         sandbox_allow_write: Optional[Sequence[Path]] = None,  # a panel seat: the sandbox writes exactly these paths (its report scratch dir)
@@ -374,7 +384,7 @@ class ClaudeSubprocessAdapter:
                 # K-4c (ADR-045 §5): hands the caller the child's pid the moment
                 # claude actually spawned, so it can record start-time evidence.
                 extra_env=extra_env, on_spawn=on_spawn,
-                extra_cli_args=cli_args or None, **({"cancel_request": cancel_request} if cancel_request else {}),
+                extra_cli_args=cli_args or None, **({"cancel_request": cancel_request} if cancel_request else {}), **({"guard": guard} if guard is not None else {}),
                 sandbox=report_in_worktree or bool(sandbox_allow_write),  # a builder sandboxes with its worktree report path, a seat with an explicit write boundary
                 **({"sandbox_allow_write": list(sandbox_allow_write)} if sandbox_allow_write else {}),
             )
@@ -409,9 +419,8 @@ class ClaudeSubprocessAdapter:
             "spawn_refused": refused if isinstance(refused, str) else None,
         }
 
-        if cancel_request and result.cancelled:
-            return _AdapterResult(status="failure", error=dispatch_cancel.error_text(result.cancelled),
-                                  cancelled=result.cancelled, **common)
+        if stopped := _stopped_by_lane(result, cancel_request, guard):
+            return _AdapterResult(status="failure", **stopped, **common)
         if result.error:
             return _AdapterResult(status="failure", error=result.error, **common)
         if result.timed_out:

@@ -176,10 +176,19 @@ Part 1 (`builder_liveness.py`, the judgement alone) is built and called by nothi
 
 The operator's decision names the T0, and only the T0 can cancel. The operator queue is for questions to the operator. Live work is where the T0 looks at what runs. The T0 still has to look; nothing rings. This closes open point 6.
 
+**The claude build lane runs under the guard (BS-1 part 3d, `dlv-c2116888c25b`).** `_LaneExit.guard_args` in `dispatch_envelope.py` makes a `BuilderGuard` (`builder_guard.py`) for an attempt that can be cancelled, a v3 attempt. The adapter never makes one: a legacy attempt, plan-gate seat, review gate, benchmark or calibration keeps both clocks. Settled with it:
+
+- The wait limit has the range 600 to 86,400 s. `VNX_CHUNK_TIMEOUT` is bound to the range of the stall window.
+- An `unmeasured` warning needs five sample intervals, because every silence is unmeasured for about one.
+- A stop needs a new sample, never an answer from before that look.
+- A warning stands until it is written; the count on the receipt is of written warnings.
+- A builder that ended while a child holds its output ends the read.
+- The receipt carries `longest_silence_seconds` and `builder_warnings`; without a measurement both are absent (ADR-063). A stall is `stalled` in every table of decision 6, and a retry stays on the same tier, as after a timeout.
+
 ## Open points
 
 The plan does not fit the code here. The build named settles each one before it starts; none is decided by this ADR.
 
 1. **BS-2 has no lane.** It names codex, and deepseek and glm if they have a caller; the door refuses all three. What is left is the text in `DISPATCH_RULES.md`.
-7. **BS-1, the slot wait.** A waiter for a claude slot gives up after 14,400 s because no holder could last longer (`dispatch_serialization.py:101`). That reason no longer holds.
+7. **BS-1, the slot wait.** A waiter for a claude slot gives up after 14,400 s because no holder could last longer (`dispatch_serialization.py:101`). That reason no longer holds. It stays open: a waiter still gives up after 14,400 s, and its dispatch then fails visibly.
 8. **BS-1, gaps.** The claude lane sees no sequence number in the stream; the one in the archive is its own. A lost event cannot be seen, only a line that does not parse.
