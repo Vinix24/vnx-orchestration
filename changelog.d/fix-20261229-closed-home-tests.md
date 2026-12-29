@@ -1,0 +1,1 @@
+- Tests: a review seat whose sandbox denies `~/.config/vnx` now runs them in an empty HOME, so the claude lane tests no longer fail there (OI-3784).
