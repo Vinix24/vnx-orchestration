@@ -756,7 +756,8 @@ def test_a_line_with_a_long_text_is_refused_by_name_and_size_without_the_text(bo
 def real_policy(world):
     """The real ``effective_class`` with a boundary that has one client folder."""
     boundary = world.root / "boundary.json"
-    boundary.write_text(json.dumps({"version": 1, "client_roots": [str(world.root / "clients")]}))
+    boundary.write_text(json.dumps({"version": 1, "client_roots": [str(world.root / "clients")],
+                                    "personal_roots": [str(world.root / "personal")]}))
     (world.fakes / "agent_message_policy.py").write_text((LIB / "agent_message_policy.py").read_text())
     world.forget("agent_message_policy")
     world.patch.setattr(importlib.import_module("content_class"), "default_boundary_path", lambda: boundary)
@@ -791,10 +792,40 @@ def test_no_word_is_named_beside_a_client_word_class_or_nul(world, data_class, b
 
 
 def test_a_word_search_that_fails_keeps_the_refusal(world):
-    world.fake("agent_message_policy", "def effective_class(declared, sender_dir, texts):\n"
+    world.fake("agent_message_policy", "def names_restricted(sender_dir, texts):\n    return False\n"
+               "def effective_class(declared, sender_dir, texts):\n"
                "    if len(texts) == 1: raise OSError('x')\n    return 'class_unknown' if texts else 'own'\n")
     message = str(refused("class_unknown", lambda: world.send(body="/nowhere/x", ref="r")))
     assert "no single word" in message and "nowhere" not in message
+
+
+@pytest.mark.parametrize("joint", [",", ":", ";"])
+@pytest.mark.parametrize("folder", ["clients", "personal"])
+@pytest.mark.parametrize("unknown_first", [True, False])
+def test_a_word_that_also_holds_a_restricted_path_is_not_named(world, joint, folder, unknown_first):
+    real_policy(world)
+    paths = ["/nowhere/x", str(world.root / folder / "acme" / "x.md")]
+    body = joint.join(paths if unknown_first else paths[::-1])
+    message = str(refused("class_unknown", lambda: world.send(body=body)))
+    assert "no single word" in message
+    assert not any(part in message for part in ("nowhere", "acme", folder))
+    line = json.loads(ledger(world.box).splitlines()[-1])
+    assert line["reason"] == "class_unknown"
+    assert not any(part.encode() in ledger(world.box) for part in ("nowhere", "acme"))
+
+
+@pytest.mark.parametrize("broken", ["boundary", "classification"])
+def test_names_restricted_is_true_when_it_cannot_settle(world, broken):
+    real_policy(world)
+    policy = importlib.import_module("agent_message_policy")
+    sender = world.root / "alpha"
+    assert policy.names_restricted(sender, ["/nowhere/x"]) is False
+    if broken == "boundary":
+        (world.root / "boundary.json").write_text("{")
+    else:
+        world.patch.setattr(policy, "_classes", lambda *args: {}["gone"])
+    assert policy.names_restricted(sender, ["/nowhere/x"]) is True
+    assert am._unknown_words("own", sender, ["/nowhere/x"]) == []
 
 
 def test_a_refused_note_names_its_unknown_word(world):

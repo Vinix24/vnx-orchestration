@@ -643,20 +643,26 @@ def _scan(fields: Mapping[str, Optional[str]]) -> None:
 
 def _unknown_words(declared: str, cwd: Path, texts: Sequence[str]) -> List[str]:
     """For the sender's terminal only: at most 5 words that ``effective_class`` calls ``class_unknown`` alone.
-    None when the directory or the declared class is the cause, or a word is client or private."""
+    None when the directory or the declared class is the cause, or a word holds client or private content."""
+    def policy(name: str, *args: Any) -> Any:
+        return _call("policy_unavailable", SEND_CODES, "agent_message_policy", name, *args)
+
     def ask(words: List[str]) -> Any:
-        return _call("policy_unavailable", SEND_CODES, "agent_message_policy", "effective_class", declared, Path(cwd), words)
+        return policy("effective_class", declared, Path(cwd), words)
+
+    def clear(words: Sequence[str]) -> bool:
+        return policy("names_restricted", Path(cwd), list(words)) is False
     try:
-        if ask([]) not in ("public", "own") or any("\0" in text for text in texts):
+        if ask([]) not in ("public", "own") or any("\0" in text for text in texts) or not clear(texts):
             return []
         found = []
         for word in dict.fromkeys(word for text in texts for word in text.split()):
             answer = ask([word])
             if answer == "class_unknown":
-                found.append(word[:60])
+                found.append(word)
             elif answer not in ("public", "own"):
                 return []
-        return found[:5]
+        return [word[:60] for word in found[:5]] if all(clear([word]) for word in found[:5]) else []
     except Exception:  # vnx-silent-except: the refusal stands, it only names no word
         return []
 
