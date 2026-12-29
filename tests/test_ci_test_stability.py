@@ -508,7 +508,7 @@ def test_the_memory_steps_read_repeat_and_record(tmp_path, body, served, code):
     shims = tmp_path / "bin"
     shims.mkdir()
     (shims / "gh").write_text(
-        f"#!{sys.executable}\nimport sys\npath = sys.argv[2]\n"
+        f"#!{sys.executable}\nimport sys\npath = sys.argv[-1]\n"
         f"if not {served}:\n    sys.exit('HTTP 502')\n"
         f"if '/workflows/' in path:\n    print({json.dumps({'total_count': 1, 'workflow_runs': [{'id': 1, 'run_attempt': 1}]})!r})\n"
         f"elif '/jobs?' in path:\n    print({json.dumps({'total_count': 1, 'jobs': [job]})!r})\n"

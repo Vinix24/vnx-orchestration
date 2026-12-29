@@ -1,0 +1,1 @@
+- `Test stability` reads an earlier job log with colours again, with gh 2.97 and later as well as with an older gh (OI-3791).
