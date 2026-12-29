@@ -57,7 +57,7 @@ def make_mock_process(stdout_bytes: bytes, returncode: int = 0) -> MagicMock:
     mock = MagicMock()
     mock.stdout = io.BytesIO(stdout_bytes)
     mock.poll.return_value = returncode
-    mock.pid = 12345
+    mock.pid = 4212345
     mock.returncode = returncode
     return mock
 
@@ -239,7 +239,7 @@ class TestDeliverResumeFlag(unittest.TestCase):
             captured["cmd"] = cmd
             mock = MagicMock()
             mock.poll.return_value = None
-            mock.pid = 99
+            mock.pid = 4200099
             mock.returncode = None
             mock.stdout = io.BytesIO(b"")
             mock.stderr = io.BytesIO(b"")
@@ -289,7 +289,7 @@ class TestDeliverResumeFlag(unittest.TestCase):
         def mock_popen(cmd, **kwargs):
             mock = MagicMock()
             mock.poll.return_value = None
-            mock.pid = 99
+            mock.pid = 4200099
             mock.returncode = None
             mock.stdout = io.BytesIO(b"")
             mock.stderr = io.BytesIO(b"")

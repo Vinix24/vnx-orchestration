@@ -59,7 +59,7 @@ class TestTripwirePassesForeignGroups:
 class TestRunnerCondition:
     def test_kill_proc_with_pgid_zero_trips_instead_of_signalling(self):
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         with patch.object(codex_spawn.os, "getpgid", return_value=0):
             with pytest.raises(AssertionError):
                 codex_spawn._kill_proc(proc)

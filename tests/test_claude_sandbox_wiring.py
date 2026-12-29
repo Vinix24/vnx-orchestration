@@ -37,7 +37,7 @@ def _deliver(worktree: Path, extra_cli_args=None, sandbox: bool = True, extra_en
     def fake_popen(cmd, **kwargs):
         calls["cmd"] = list(cmd)
         proc = MagicMock()
-        proc.pid = 4242
+        proc.pid = 4204242
         proc.stdout = io.BytesIO(b"")
         return proc
 

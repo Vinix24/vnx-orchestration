@@ -56,7 +56,7 @@ class _FakeProc:
         self.stdout = io.BytesIO(b"")
         self.stderr = io.BytesIO(b"")
         self.returncode = returncode
-        self.pid = 99999
+        self.pid = 4299999
 
     def wait(self, timeout=None) -> int:
         return self.returncode

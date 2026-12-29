@@ -45,7 +45,7 @@ def data_dir(tmp_path, monkeypatch):
 
 
 class _FakeProc:
-    pid = 9999
+    pid = 4209999
     returncode = 0
 
     def poll(self):

@@ -247,7 +247,7 @@ def test_spawn_passes_worktree_cwd(tmp_path):
     class FakePopen:
         def __init__(self, cmd, **kw):
             captured_kwargs.update(kw)
-            self.pid = 99999
+            self.pid = 4299999
 
     with patch("pool_worktree_manager.create_worker_worktree", return_value=wt_path):
         with patch.object(pm_mod.subprocess, "Popen", FakePopen):

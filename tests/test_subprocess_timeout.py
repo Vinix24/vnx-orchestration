@@ -51,7 +51,7 @@ def _the_bounds_are_the_ones_the_test_names(monkeypatch):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_pipe_process(lines: list[bytes], pid: int = 99999) -> MagicMock:
+def _make_pipe_process(lines: list[bytes], pid: int = 4299999) -> MagicMock:
     """Create a mock process whose stdout is a real file descriptor (via os.pipe).
 
     Writes *lines* into the pipe's write end, then closes it so readline()
@@ -72,7 +72,7 @@ def _make_pipe_process(lines: list[bytes], pid: int = 99999) -> MagicMock:
     return proc
 
 
-def _make_blocking_pipe_process(pid: int = 99999) -> tuple[MagicMock, int]:
+def _make_blocking_pipe_process(pid: int = 4299999) -> tuple[MagicMock, int]:
     """Create a mock process whose stdout blocks forever (write end stays open).
 
     Returns (process_mock, write_fd) so the caller can close write_fd to unblock.
@@ -124,7 +124,7 @@ class TestTotalDeadline:
         # We'll use a pipe where we drip events from a background thread
         r_fd, w_fd = os.pipe()
         proc = MagicMock()
-        proc.pid = 88888
+        proc.pid = 4288888
         proc.poll.return_value = None
         proc.returncode = None
         proc.stdout = os.fdopen(r_fd, "rb")

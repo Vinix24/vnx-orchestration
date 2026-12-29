@@ -112,7 +112,7 @@ class TestSpawnViaProviderDispatch:
     def test_successful_spawn_captures_pid(self, mock_kill, mock_popen, mock_wt):
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 54321
+        mock_proc.pid = 4254321
         mock_popen.return_value = mock_proc
 
         result = _spawn_via_provider_dispatch(
@@ -120,7 +120,7 @@ class TestSpawnViaProviderDispatch:
         )
 
         assert result.success is True
-        assert result.pid == 54321
+        assert result.pid == 4254321
         assert result.terminal_id == "T1"
         mock_wt.assert_called_once_with("T1")
         mock_popen.assert_called_once()
@@ -142,7 +142,7 @@ class TestSpawnViaProviderDispatch:
     def test_spawn_uses_start_new_session(self, mock_kill, mock_popen, mock_wt):
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 100
+        mock_proc.pid = 4200100
         mock_popen.return_value = mock_proc
 
         _spawn_via_provider_dispatch(
@@ -172,7 +172,7 @@ class TestSpawnViaProviderDispatch:
     def test_spawn_failure_when_process_dies_immediately(self, mock_kill, mock_popen, mock_wt):
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 99999
+        mock_proc.pid = 4299999
         mock_popen.return_value = mock_proc
         mock_kill.side_effect = ProcessLookupError("No such process")
 
@@ -182,7 +182,7 @@ class TestSpawnViaProviderDispatch:
 
         assert result.success is False
         assert "died immediately" in result.error
-        assert result.pid == 99999
+        assert result.pid == 4299999
 
     @patch("pool_worktree_manager.create_worker_worktree")
     def test_spawn_failure_on_worktree_error(self, mock_wt):
@@ -329,7 +329,7 @@ class TestReaperPidValidation:
         insert_lease(conn, "T1")
         conn.close()
         repo = PoolStateRepository(db_path, "vnx-dev")
-        repo.add_member("default", "T1", "claude", "backend-developer", 500.0, pid=11111)
+        repo.add_member("default", "T1", "claude", "backend-developer", 500.0, pid=4211111)
 
         mgr = PoolManager("vnx-dev", "default", db_path, spawn_fn=lambda *a: SpawnResult("x", True))
         mgr.reap_config = ReapConfig(
@@ -342,7 +342,7 @@ class TestReaperPidValidation:
 
         if reaped:
             call_args = mock_kill.call_args_list[0]
-            assert call_args[0][1] == 11111
+            assert call_args[0][1] == 4211111
 
     @patch("pool_manager.os.kill")
     def test_kill_subprocess_probes_pid_liveness(self, mock_os_kill, tmp_path):
@@ -398,7 +398,7 @@ class TestSpawnNegativePaths:
     def test_spawn_with_empty_role(self, mock_kill, mock_popen, mock_wt):
         mock_wt.return_value = Path("/tmp/fake-worktree")
         mock_proc = MagicMock()
-        mock_proc.pid = 400
+        mock_proc.pid = 4200400
         mock_popen.return_value = mock_proc
 
         result = _spawn_via_provider_dispatch(
@@ -406,6 +406,6 @@ class TestSpawnNegativePaths:
         )
 
         assert result.success is True
-        assert result.pid == 400
+        assert result.pid == 4200400
         cmd = mock_popen.call_args[0][0]
         assert "scripts.lib.pool_worker_runner" in cmd

@@ -291,7 +291,7 @@ def _run_codex_to_a_verdict(runner, tmp_path, payload, stream=CODEX_VERDICT_STRE
     proc.stderr.fileno.return_value = 11
     proc.poll.return_value = 0
     proc.returncode = 0
-    proc.pid = 4242
+    proc.pid = 4204242
     reads = iter([stream])
 
     def fake_read(fd, _size):
@@ -303,7 +303,7 @@ def _run_codex_to_a_verdict(runner, tmp_path, payload, stream=CODEX_VERDICT_STRE
          patch("gate_runner.subprocess.Popen", return_value=proc) as popen, \
          patch("gate_runner.select.select", return_value=([], [], [])), \
          patch("gate_runner.os.read", side_effect=fake_read), \
-         patch("gate_runner.os.getpgid", return_value=4242):
+         patch("gate_runner.os.getpgid", return_value=4204242):
         result = runner.run(gate="codex_gate", request_payload=payload, pr_number=7)
     return result, _reviewer_call(popen).args[0]
 
@@ -372,7 +372,7 @@ def _run_codex_that_never_answers(runner, tmp_path, payload):
     proc.stdout.fileno.return_value = 10
     proc.stderr.fileno.return_value = 11
     proc.poll.return_value = None
-    proc.pid = 4242
+    proc.pid = 4204242
     ticks = itertools.count()
     start = time.monotonic()
     with patch("gate_runner.shutil.which", return_value="/usr/bin/codex"), \
@@ -381,7 +381,7 @@ def _run_codex_that_never_answers(runner, tmp_path, payload):
          patch("gate_runner.subprocess.Popen", return_value=proc), \
          patch("gate_runner.select.select", return_value=([], [], [])), \
          patch("gate_runner.time.monotonic", side_effect=lambda: start + next(ticks)), \
-         patch("gate_runner.os.getpgid", return_value=4242), \
+         patch("gate_runner.os.getpgid", return_value=4204242), \
          patch("gate_runner.os.killpg"):
         return runner.run(gate="codex_gate", request_payload=payload, pr_number=7)
 
@@ -610,7 +610,7 @@ def _run_refused_codex_gate(runner, stdout=b"", stderr=b"", binary_path="/opt/ol
     mock_proc.stderr.fileno.return_value = 11
     mock_proc.poll.return_value = 1
     mock_proc.returncode = 1
-    mock_proc.pid = 4242
+    mock_proc.pid = 4204242
     reads = {10: stdout, 11: stderr}
 
     def fake_read(fd, size):
@@ -620,7 +620,7 @@ def _run_refused_codex_gate(runner, stdout=b"", stderr=b"", binary_path="/opt/ol
     with patch("gate_runner.subprocess.Popen", return_value=mock_proc), \
          patch("gate_runner.select.select", return_value=([10, 11], [], [])), \
          patch("gate_runner.os.read", side_effect=fake_read), \
-         patch("gate_runner.os.getpgid", return_value=4242), \
+         patch("gate_runner.os.getpgid", return_value=4204242), \
          patch("gate_runner.shutil.which", return_value=binary_path):
         return runner._run_with_stall_detection(
             gate="codex_gate", binary="codex", prompt="review", timeout=5,
@@ -691,7 +691,7 @@ def _spawn_refused(sentence: str):
 
     with patch("threading.Thread", _InlineThread), patch("provider_spawns.codex_spawn.subprocess.Popen") as popen:
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 1
         proc.wait = MagicMock(return_value=1)
         proc.poll = MagicMock(return_value=1)
@@ -1096,7 +1096,7 @@ def test_a_refusal_is_formatted_from_the_launch_model_not_a_second_resolution(tm
     with patch("threading.Thread", _InlineThread), \
          patch("provider_spawns.codex_spawn.subprocess.Popen", side_effect=start_then_lose_the_registry):
         proc = MagicMock()
-        proc.pid = 99
+        proc.pid = 4200099
         proc.returncode = 1
         proc.wait = MagicMock(return_value=1)
         proc.poll = MagicMock(return_value=1)
