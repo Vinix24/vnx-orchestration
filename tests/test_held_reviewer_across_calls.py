@@ -105,8 +105,7 @@ def test_no_distinct_reviewer_left_is_booked_and_leaves_the_first_record_alone(e
     monkeypatch.setenv(CHAIN, chain)
     _ask("codex_gate")
     if seat == "claude_gate":
-        _path(env, seat).write_bytes(_path(env, "glm_gate").read_bytes())
-        _change(env, seat, gate=seat)
+        _path(env, seat).write_text(json.dumps({**_record(env, "glm_gate"), "gate": seat}), encoding="utf-8")
     before = _path(env, seat).read_bytes()
 
     booked = _call(seat)["requested"][0]
