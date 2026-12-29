@@ -114,7 +114,7 @@ Decision 4 of ADR-116 has the exit codes and the reason codes (first word on std
 `vnx grant report --since <date> [--json]` ends with `0` for `used <n> times` and `used 0 times`, and with `5` for `not readable: <reason>`. A time without an offset, or a date later than now, is `input_invalid`, exit `2`.
 
 ### Merge result (`vnx merge-result`, `scripts/merge_result_cli.py`, ADR-109)
-`0` a pass (`run`) or found (`status`). `1` every other outcome of a run, no run found, or a store that is `unreadable`. `2` a wrong call or a setting that is refused.
+`0` a pass (`run`), found (`status`) or cancelled (`cancel <run_id> --reason "<why>"`). `1` every other outcome of a run, no run found, `nothing to cancel: <state>`, or a store that is `unreadable`. `2` a wrong call (an empty reason is one) or a setting that is refused.
 
 ## Notes
 

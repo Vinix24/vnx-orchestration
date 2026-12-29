@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vnx merge-result run | status (ADR-109). Exit 0: a pass (run), found (status); 1: any other or no run; 2: bad call or setting."""
+"""vnx merge-result run | status | cancel (ADR-109). Exit 0: a pass (run), found, cancelled; 1: any other or no run; 2: bad call or setting."""
 from __future__ import annotations
 
 import argparse, json, os, re, runpy, signal, socket, sys
@@ -34,6 +34,10 @@ def _parser() -> argparse.ArgumentParser:
         cmd.set_defaults(handler=handler)
         cmd.add_argument("pr", type=_whole)
     cmd.add_argument("--json", action="store_true")  # of status, the last one
+    cmd = sub.add_parser("cancel", help="end an open run", allow_abbrev=False)
+    cmd.set_defaults(handler=_cancel)
+    cmd.add_argument("run_id")
+    cmd.add_argument("--reason", required=True)
     return parser
 
 def _say(text: str, file=None) -> None:  # no control character reaches the terminal
@@ -103,9 +107,36 @@ def _view(row: dict, state: Path) -> dict:
         view["log"] = str(log)
     return view
 
-def _status(args, project: str, root: Path, state: Path) -> int:
+def _store(project: str, state: Path) -> mrs.MergeResultStore:
     ttl = timedelta(seconds=_seconds(TTL, project, state))
-    store = mrs.MergeResultStore(state, project, lambda: datetime.now(timezone.utc), ttl, os.getpid(), socket.gethostname())
+    return mrs.MergeResultStore(state, project, lambda: datetime.now(timezone.utc), ttl, os.getpid(), socket.gethostname())
+
+def _cancel(args, project: str, root: Path, state: Path) -> int:
+    if not args.reason.strip():
+        raise _Refused("--reason must say why")
+    store = _store(project, state)
+    try:
+        if store.find(args.run_id) is None:  # asked first: a write would make the store
+            _say("no run found")
+            return 1
+        cancelled = store.cancel(args.run_id, args.reason)
+        if cancelled:
+            _say(f"{args.run_id} cancelled")
+        row = store.find(args.run_id)
+    except mrs.StoreUnreadable as exc:
+        _say(f"unreadable {exc}", sys.stderr)
+        return 1
+    if not cancelled:
+        _say(f"nothing to cancel: {row['state']}" if row else "no run found")
+        return 1
+    if row and row["started_at"]:  # the runner sees the cancel at its next heartbeat only
+        pid = row["runner_pid"]
+        _say(f"a running test goes on until the next heartbeat of its runner, process {pid}, stops it"
+             if type(pid) is int and pid > 0 else "a running test ends by itself")
+    return 0
+
+def _status(args, project: str, root: Path, state: Path) -> int:
+    store = _store(project, state)
     try:
         rows = store.runs(args.pr)
     except mrs.StoreUnreadable as exc:

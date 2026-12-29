@@ -480,7 +480,7 @@ Process commands (visibility and control):
   action repair --project <id> [--restored|--clock] [--probe]  Repair a damaged ledger of the box (operator terminal)
   action probe --project <id> --trigger timer|hand [--observed]  Test the approval box with made-up content, for a timer; with --observed the accounts on stdin; exit 0 passed, 3 partial, 4 failed
   grant propose|show|list|accept|revoke|run|sync|report [--json]  Standing grants: ask, read, record the answer, take back, run one plan task or measurement, settle a broken run, report the uses (ADR-116)
-  merge-result run|status  Test the merge result of a PR with its base, read the runs (ADR-109)
+  merge-result run|status|cancel  Test the merge result of a PR with its base, read or end runs (ADR-109)
   morning-round agenda --project-id <id> [--json]  Morning agenda: open decisions and proposals to discuss (read-only)
   morning-round tick [--project-id <id>] [--dry-run]  Start the morning round per project (idempotent per day)
   morning-round stop [--project-id <id>] --reason decided|deadline  End the round once per project and day

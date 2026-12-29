@@ -236,6 +236,13 @@ class MergeResultStore:
 
     def runs(self, pr_number: int, limit: int = 10) -> list:
         """Newest runs of one PR, read-only, no claim id. No store: []. Damaged store: StoreUnreadable; damaged row: unreadable."""
+        return self._rows("pr_number=?", pr_number, limit)
+
+    def find(self, run_id: str) -> Optional[dict]:
+        """One run of this project, read as ``runs`` reads; None when there is none."""
+        return next(iter(self._rows("run_id=?", run_id, 1)), None)
+
+    def _rows(self, where: str, value, limit: int) -> list:
         try:
             db = db_path_from_state_dir(self.state_dir)
             try:
@@ -247,9 +254,9 @@ class MergeResultStore:
                 if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='merge_result_runs'").fetchone():
                     return []
                 found = conn.execute(
-                    "SELECT * FROM merge_result_runs WHERE project_id=? AND pr_number=?"
+                    f"SELECT * FROM merge_result_runs WHERE project_id=? AND {where}"
                     " ORDER BY created_at DESC, attempt DESC LIMIT ?",
-                    (self.project_id, pr_number, limit)).fetchall()
+                    (self.project_id, value, limit)).fetchall()
             return [{**{k: row[k] for k in row.keys() if k != "claim_id"}, "state": judged.state,
                      "reason": judged.reason if judged.state == "unreadable" else row["reason"]}
                     for row in found for judged in (_judge([row]),)]
