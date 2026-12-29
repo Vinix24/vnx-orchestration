@@ -294,7 +294,12 @@ run it in a clean worktree of its own, and remove the new ones afterwards.
 ### Open findings
 
 `scripts/ci/test_stability_memory.py` remembers an unstable test and repeats it.
-**The workflow does not call it yet**; by hand it shows whether a repaired test holds.
+The job `Test stability` reads the open findings, repeats them (also on a push that
+changes no test) and records what stays open. A branch from before the program does
+not hold it: the job warns and runs without memory.
+
+A red job: repair the test and push; or put it on `scripts/ci/test_exclusions.txt`
+with an item; or, when the summary says that the read failed, press rerun.
 
 The record is the last line a run of `record` prints: `test-stability-record: ` and
 one line of JSON with `pr`, `head`, `unread` and `open`. A finding in `open` is

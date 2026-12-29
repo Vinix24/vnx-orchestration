@@ -399,25 +399,50 @@ def test_the_workflow_is_a_check_of_its_own():
     text = (REPO / ".github" / "workflows" / "test-stability.yml").read_text()
     doc = yaml.safe_load(text)
     assert doc[True] == {"pull_request": {"types": ["opened", "synchronize", "reopened"]}}
-    assert doc["permissions"] == {"contents": "read"}
+    assert doc["permissions"] == {"contents": "read", "actions": "read"}
     assert doc["concurrency"]["cancel-in-progress"] is True
     job = doc["jobs"]["test-stability"]
     assert job["name"] == "Test stability"  # the merge door asks for this name
-    assert job["timeout-minutes"] == 20 and "continue-on-error" not in text
+    assert job["timeout-minutes"] == 55 and "continue-on-error" not in text
     assert all("continue-on-error" not in step for step in job["steps"])
     assert all("${{" not in step.get("run", "") for step in job["steps"])
-    assert [s.get("if") for s in job["steps"] if "prelude" in s.get("uses", "")] == [
-        "steps.select.outputs.run == 'true'"]
+    conditions = {s.get("id") or s.get("name"): s["if"] for s in job["steps"] if "if" in s}
+    assert conditions == {
+        # a push that changes no test still repeats what is `open`
+        "prelude": "steps.select.outputs.run == 'true' || steps.memory.outputs.open == 'true'",
+        "Run the changed tests in other company, order and load": "steps.select.outputs.run == 'true'",
+        # also after a red measuring step, only with something `open` and the `prelude` done
+        "Repeat the open findings":
+            "!cancelled() && steps.prelude.outcome == 'success' && steps.memory.outputs.open == 'true'",
+        # `always()`, unless the branch is from before the program: `present` is then false
+        "Record what stays open": "always() && steps.memory.outputs.present != 'false'",
+        "Upload the verdict": "always()"}
+    assert [s.get("id") for s in job["steps"] if "GH_TOKEN" in s.get("env", {})] == ["memory"]
+    assert text.count("GH_TOKEN") == 1 and text.count("github.token") == 1
+    assert job["steps"][0]["with"]["persist-credentials"] is False
     ci = (REPO / ".github" / "workflows" / "vnx-ci.yml").read_text()
     assert "test-stability" not in ci and "test_stability.py" not in ci
 
 
-@pytest.mark.parametrize("code,title", [(0, None), (3, "Not measured"), (2, "Test stability did not run"),
-                                        (1, "Test stability did not run"), (4, None)])
-@pytest.mark.parametrize("step", ["Select the changed test files", "Run the changed tests in other company, order and load"])
-def test_a_step_passes_only_on_exit_0_and_names_every_other_code(tmp_path, step, code, title):
+def workflow_step(name):
     workflow = yaml.safe_load((REPO / ".github" / "workflows" / "test-stability.yml").read_text())
-    [text] = [s["run"] for s in workflow["jobs"]["test-stability"]["steps"] if s.get("name") == step]
+    [step] = [s for s in workflow["jobs"]["test-stability"]["steps"] if s.get("name") == name]
+    return step
+
+
+NOT_MEASURED = ("Not measured", "a run did not finish, see the summary")
+MEASURING = {3: NOT_MEASURED, 4: None}  # on 4 the script printed the error
+RECORDING = {3: ("Memory not complete", "see the summary; a rerun of the job repairs a failed read"),
+             4: ("Still unstable", "a repeat stayed red, see the summary")}
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("step,titles", [("Select the changed test files", MEASURING),
+                                         ("Run the changed tests in other company, order and load", MEASURING),
+                                         ("Record what stays open", RECORDING)],
+                         ids=["select", "measure", "record"])
+def test_a_step_passes_only_on_exit_0_and_names_every_other_code(tmp_path, step, titles, code):
+    text = workflow_step(step)["run"]
     git(tmp_path, "init", "-q")
     head = commit(tmp_path, {})
     shim = tmp_path / "bin" / "python3"
@@ -425,13 +450,13 @@ def test_a_step_passes_only_on_exit_0_and_names_every_other_code(tmp_path, step,
     shim.write_text(f"#!/bin/sh\nexit {code}\n")
     shim.chmod(0o755)
     env = {**os.environ, "PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}", "BASE_SHA": head,
-           "HEAD_SHA": head, "MERGE_BASE_SHA": head, "RUNNER_TEMP": str(tmp_path),
+           "HEAD_SHA": head, "MERGE_BASE_SHA": head, "RUNNER_TEMP": str(tmp_path), "PR": "7",
            "GITHUB_WORKSPACE": str(tmp_path), "GITHUB_ENV": str(tmp_path / "github_env")}
     done = subprocess.run(["bash", "-e", "-c", text], cwd=tmp_path, env=env, capture_output=True, text=True)
     errors = [line for line in done.stdout.splitlines() if line.startswith("::error ")]
-    detail = "a run did not finish, see the summary" if code == 3 else f"exit {code}"
+    named = titles.get(code, ("Test stability did not run", f"exit {code}")) if code else None
     assert done.returncode == code, done.stdout + done.stderr
-    assert errors == ([f"::error title={title}::{detail}"] if title else [])
+    assert errors == (["::error title={}::{}".format(*named)] if named else [])
 
 
 def test_a_load_process_that_cannot_start_leaves_none_behind(tmp_path, monkeypatch):
@@ -452,3 +477,83 @@ def test_a_load_process_that_cannot_start_leaves_none_behind(tmp_path, monkeypat
     finally:
         started[0].kill()
         started[0].wait()
+
+
+# What GitHub puts in for each expression; a step that asks for another one fails the test.
+EXPRESSIONS = {"github.token": "t", "github.repository": "o/r", "github.head_ref": "b",
+               "github.event.pull_request.number": "7", "github.run_id": "99", "github.run_attempt": "1"}
+
+
+def run_step(root, name, shims, **extra):
+    """The real text of the step *name* in *root*; its outputs beside the result."""
+    step, output = workflow_step(name), root.parent / "github_output"
+    output.write_text("")
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")},
+           **{k: EXPRESSIONS[v.strip("${} ")] for k, v in step.get("env", {}).items()},
+           "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(root.parent),
+           "GITHUB_WORKSPACE": str(root), "GITHUB_OUTPUT": str(output), **extra}
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, env=env, capture_output=True, text=True)
+    return done, dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+@pytest.mark.parametrize("body,served,code", [("assert False", True, 4), ("pass", True, 0), ("pass", False, 3)],
+                         ids=["still red", "repaired", "read fails"])
+def test_the_memory_steps_read_repeat_and_record(tmp_path, body, served, code):
+    program = {str(path.relative_to(REPO)): path.read_text()  # classify_ci_profile needs release/
+               for folder in (CI, CI.parent / "release") for path in folder.glob("*.py")}
+    root, _, head = tree(tmp_path, {"tests/test_open.py": f"def test_open():\n    {body}\n"}, before=program)
+    finding = {"test": "tests/test_open.py::test_open", "shape": "A", "files": ["tests/test_open.py"], "since": "s"}
+    line = "test-stability-record: " + json.dumps({"pr": 7, "head": "s", "unread": False, "open": [finding]})
+    job = {"id": 5, "name": "Test stability", "status": "completed", "started_at": "1", "steps": [{}]}
+    shims = tmp_path / "bin"
+    shims.mkdir()
+    (shims / "gh").write_text(
+        f"#!{sys.executable}\nimport sys\npath = sys.argv[2]\n"
+        f"if not {served}:\n    sys.exit('HTTP 502')\n"
+        f"if '/workflows/' in path:\n    print({json.dumps({'total_count': 1, 'workflow_runs': [{'id': 1, 'run_attempt': 1}]})!r})\n"
+        f"elif '/jobs?' in path:\n    print({json.dumps({'total_count': 1, 'jobs': [job]})!r})\n"
+        f"else:\n    print({'2026-01-01T00:00:00Z ' + line!r})\n")
+    # The program as it is, without its pause between two tries and with one repeat instead of thirty.
+    (shims / "python3").write_text(
+        f'#!/bin/sh\nshift\nexec "{sys.executable}" -c "import sys; sys.path.insert(0, \'scripts/ci\'); '
+        "import test_stability_memory as m; m.PAUSE_SECONDS = 0; a = sys.argv[1:]; "
+        'sys.exit(m.main(a + [\'--times\', \'1\'] if a[0] == \'again\' else a))" "$@"\n')
+    for shim in shims.iterdir():
+        shim.chmod(0o755)
+    done, outputs = run_step(root, "Read the open findings", shims, MERGE_BASE_SHA=head)
+    assert done.returncode == 0 and outputs == {"open": "true" if served else "false"}, done.stdout + done.stderr
+    if served:  # the condition of the step: only with something `open`
+        done, _ = run_step(root, "Repeat the open findings", shims, HEAD_SHA=head)
+        assert done.returncode == 0 and "::error" not in done.stdout, done.stdout + done.stderr
+    done, _ = run_step(root, "Record what stays open", shims, HEAD_SHA=head)
+    assert done.returncode == code, done.stdout + done.stderr
+    printed = [text for text in done.stdout.splitlines() if not text.startswith("::error ")]
+    assert printed[-1].startswith("test-stability-record: ")
+    record = json.loads(printed[-1].split(": ", 1)[1])
+    assert record["unread"] is (not served) and record["open"] == ([{**finding}] if code == 4 else [])
+
+
+@pytest.mark.parametrize("at_base,merge_base,code", [(False, None, 0), (True, None, 2), (False, "gone", 128)],
+                         ids=["from before the program", "removed here", "merge base unreadable"])
+def test_a_tree_without_the_program(tmp_path, at_base, merge_base, code):
+    program = "scripts/ci/test_stability_memory.py"
+    root, _, head = tree(tmp_path, {}, before={program: ""} if at_base else {})
+    if at_base:
+        (root / program).unlink()
+    done, outputs = run_step(root, "Read the open findings", tmp_path, MERGE_BASE_SHA=merge_base or head)
+    assert done.returncode == code, done.stdout + done.stderr
+    assert outputs == ({"present": "false"} if code == 0 else {})
+    assert ("::warning title=No memory::" in done.stdout) == (code == 0)
+    assert ("::error title=Memory removed::" in done.stdout) == (code == 2)
+
+
+@pytest.mark.parametrize("found", [None, "{", "{}", '{"open": null}', '{"open": "weird"}'])
+def test_a_failed_read_is_named_and_lets_the_job_go_on(tmp_path, found):
+    root, _, head = tree(tmp_path, {"scripts/ci/test_stability_memory.py": ""})
+    if found is not None:
+        (tmp_path / "open-findings.json").write_text(found)
+    (tmp_path / "python3").write_text("#!/bin/sh\nexit 2\n")
+    (tmp_path / "python3").chmod(0o755)
+    done, outputs = run_step(root, "Read the open findings", tmp_path, MERGE_BASE_SHA=head)
+    assert done.returncode == 0 and outputs == {"open": "false"}, done.stdout + done.stderr
+    assert "::error title=Memory not read::exit 2" in done.stdout
