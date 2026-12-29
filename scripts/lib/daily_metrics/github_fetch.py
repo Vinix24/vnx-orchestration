@@ -173,6 +173,8 @@ def fetch_merged(
 class RunReadFailure(ValueError):
     """A named, blocking Actions read failure; never an empty population."""
 
+    detail = ""  # the stderr of the ``gh`` call that failed, unscreened
+
 
 class RunReader:
     """One project/night budget, including discovery, pagination and any retries."""
@@ -200,8 +202,14 @@ class RunReader:
         if type(code) is not int or code != 0:
             if isinstance(stderr, str) and any(s in stderr.lower() for s in ("rate limit", "http 429")):
                 self.stopped = "rate_limited"
-            raise RunReadFailure(self.stopped or "source_missing")
+            failure = RunReadFailure(self.stopped or "source_missing")
+            failure.detail = stderr if isinstance(stderr, str) else ""
+            raise failure
         return stdout
+
+    def rerun(self, run_id):
+        """Start the whole run again on the same budget; a refusal raises ``RunReadFailure``."""
+        self._call(self.runner, ["run", "rerun", str(run_id)], 0)
 
     def download(self, endpoint):
         """The raw bytes of an artifact zip, on the same budget as every other call."""
