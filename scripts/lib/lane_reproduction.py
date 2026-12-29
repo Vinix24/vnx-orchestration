@@ -41,10 +41,8 @@ def _dropped_paths(wt_path, base_sha) -> str:
 
 
 def take_reproduction(*, result, dispatch_id: str, wt_path, repo_root, receipts_file, attempt_started_at, **_publish):
-    """Store the test file beside the ledger; the result says so, or is a failure with its own reason.
-
-    Called in the place of ``_enforce_push_pr``: what only a publication needs is ignored.
-    """
+    """Store the test file beside the ledger, in the place of ``_enforce_push_pr`` (what only a publication
+    needs is ignored); the result says so, or is a failure with its own reason."""
     data, why = _read_regular(Path(wt_path), tuple(TEST_FILE.split("/")), attempt_started_at)
     error = "" if data else f"reproduction_missing: no {TEST_FILE}" if why == "absent" else (
         f"reproduction_refused: {TEST_FILE}: {why if data is None else 'empty'}")

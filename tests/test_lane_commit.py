@@ -221,7 +221,7 @@ def lane(wt, monkeypatch, work, provider=Provider.CODEX, status="success"):
                            dispatch_paths=(DispatchPath("src/**", PathAccess.READ_WRITE),))
     return de._work_then_govern(
         SimpleNamespace(govern=lambda spec, result, *a, **kw: result, close=lambda result: None), plan,
-        SimpleNamespace(data_dir=None, provider=provider.value, terminal_id="T1"), worker, lane_word="provider",
+        SimpleNamespace(data_dir=None, provider=provider.value, role=None, terminal_id="T1"), worker, lane_word="provider",
         state_dir=wt.parent, wt_path=wt, project_root=repo, base_ref="main", target_branch=f"dispatch/{DID}", skip_pr=True,
         target_remote_head=None, integrity=None), seen
 

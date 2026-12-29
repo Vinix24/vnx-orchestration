@@ -74,7 +74,7 @@ def write_test(wt, data=BYTES):
 def change_code(wt, commit=True):
     (wt / "a.py").write_text("repaired\n"), (wt / "new.py").write_text("x\n")
     if commit:
-        git(wt, "add", "."), git(wt, "commit", "-qm", "repair")
+        git(wt, "add", ".", ":!.vnx"), git(wt, "commit", "-qm", "repair")
 
 
 @pytest.mark.parametrize("commit", [True, False])
