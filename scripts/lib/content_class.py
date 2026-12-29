@@ -43,6 +43,16 @@ The analyzer sends restricted content to Claude only, or to DeepSeek by an excep
 program owns that list; it is never copied here, and the nightly analysis reads it (``conversation_analyzer/client_refusals.py``)::
     "client_refusal_list": "~/.config/example/refusals.yaml"
 
+``client_name_lists`` (optional) are absolute paths (``~`` allowed) of YAML files with client domains. No review text that
+holds one goes to an outside reviewer (``client_name_check.py``), and a list that cannot be used refuses every one::
+    "client_name_lists": ["~/.config/example/clients.yaml"]
+Three keys of a file are read, each optional. A fingerprint is the start of the MD5 of a domain in small letters: a lookup
+key and no protection, so the file is as confidential as a list of names. Own domains never count, whichever file names them::
+    clients:
+      - domains: ["client-a.example"]          # a client without a domain: []
+    domain_fingerprints: ["0a1b2c3d4e5f"]      # always in quotes: YAML can read one as a number
+    own_domains: ["our-product.example"]
+
 A missing or unreadable boundary file is an explicit ``unconfigured`` state, never an
 exception: callers decide what unconfigured means (the analyzer treats every session as
 restricted; ``personal_refusal`` allows a missing file and refuses one it cannot use).
@@ -195,6 +205,8 @@ class Boundary:
     session_accounts_error: str = ""
     client_refusal_list: Optional[Path] = None
     client_refusal_list_error: str = ""
+    client_name_lists: Optional[Tuple[Path, ...]] = None  # None: the key is absent
+    client_name_lists_error: str = ""
 
 
 UNCONFIGURED = Boundary(configured=False, reason="not loaded")
@@ -371,6 +383,16 @@ def _refusal_list_fields(data: dict) -> Dict[str, object]:
     return {key: Path(path)}
 
 
+def _name_lists_fields(data: dict) -> Dict[str, object]:
+    key = "client_name_lists"
+    if key not in data:
+        return {}
+    paths = [os.path.expanduser(item) for item in data[key]] if _is_string_list(data[key]) else [""]
+    if not all(map(os.path.isabs, paths)):
+        return {f"{key}_error": f"{key} is not a list of absolute paths"}
+    return {key: tuple(map(Path, paths))}
+
+
 def _message_rule_fields(data: dict) -> Dict[str, object]:
     rules, rules_error = _rule_rows(data, "provider_class_rules", _provider_class_row)
     senders, senders_error = _rule_rows(data, "own_message_senders", _own_sender_row)
@@ -449,6 +471,7 @@ def load_boundary(path: Optional[os.PathLike] = None) -> Boundary:
         **_client_account_fields(data),
         **_session_account_fields(data),
         **_refusal_list_fields(data),
+        **_name_lists_fields(data),
     )
 
 

@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Optional
 
+import client_name_check as names
 import content_class as cc
 import provider_switch as ps
 from content_observed import record_content_observed
@@ -10,7 +11,7 @@ from review_read_deny import REASON as _READ_DENY, ReadDenyUnavailable, checked_
 from vnx_paths import project_id_from_state_dir, resolve_paths
 
 REASON = "content_class_provider"
-DIFF = "diff"  # the text holds a diff of the project: a path it names is not its content. Any other kind is strict.
+DIFF = "diff"  # the text holds a diff of the project: a path it names is not its content, a client domain is. Any other kind is strict.
 REJECT_CODE = f"REJECT [{REASON}]"  # in the refusal line of a ``provider_dispatch`` child, which its parent reads back
 _ADVICE = "use a Claude or local seat; for a client project the operator chooses the reviewer"
 
@@ -38,6 +39,20 @@ def _boundary() -> cc.Boundary:
         raise ReadDenyUnavailable(cc._rule_rows(data, "provider_work_rules", cc._provider_work_row)[1] or "it changed or is no file")
     return boundary
 
+def _client_domain_refusal(provider: str, text: str, project_id: Optional[str], boundary: cc.Boundary) -> Optional[str]:
+    """Why the full text, a diff too, may not leave: it holds a client domain, or a list cannot be used. Never names a domain."""
+    problem = boundary.client_name_lists_error
+    if not problem and boundary.client_name_lists is None:
+        return names.notice_absent()
+    try:
+        found = 0 if problem else names.client_places(text, names.load_names(boundary.client_name_lists))
+    except names.NameListUnusable as exc:
+        problem = str(exc)
+    if problem:
+        return cc._content_line(cc.UNKNOWN, provider, project_id, "client_name_list_unusable",
+                                f"a list of client_name_lists cannot be used ({problem}); the operator repairs it; until then use a Claude or local seat")
+    return cc._content_line(cc.CLIENT, provider, project_id, "client_domain_in_text", f"places={found}") if found else None
+
 def review_refusal(provider: str, *, text: str, project_id: Optional[str], project_root: Optional[Path], kind: Optional[str] = None,
                    boundary: Optional[cc.Boundary] = None, observed: Optional[Callable[[str, str], None]] = None) -> Optional[str]:
     """Why ``provider`` may not start on ``text`` (masked; never the text or a path), or None. Never raises: an exception refuses.
@@ -53,6 +68,7 @@ def review_refusal(provider: str, *, text: str, project_id: Optional[str], proje
         if boundary.file_state != "good": raise ReadDenyUnavailable("a malformed key")
         project_root = project_root or Path(resolve_paths()["PROJECT_ROOT"])
         if not isinstance(text, str): raise TypeError("no text")
+        if refusal := _client_domain_refusal(provider, text, project_id, boundary): return refusal
         if kind == DIFF and not (boundary.canary_token and boundary.canary_token in text): text = ""
         return cc.work_refusal(provider, text=text, project_id=project_id, project_root=project_root, boundary=boundary, observed=observed)
     except ReadDenyUnavailable as exc:
