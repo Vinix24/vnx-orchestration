@@ -23,6 +23,7 @@ def test_a_killed_chain_reads_as_died_and_a_new_start_goes_on(world):
     assert world.start().stdout.strip() == "started pr=5"  # the starting process has ended here
     first = json.loads(world.file().read_text())
     assert os.getsid(first["pid"]) == first["pid"] != os.getsid(0)
+    until(lambda: json.loads(world.file().read_text())["step"] == 1)  # start returns while it still says 0
     os.kill(first["pid"], signal.SIGKILL)
     died = world.wait()
     assert (died.returncode, json.loads(died.stdout)["result"], json.loads(died.stdout)["step"]) == (8, "died", 1)
