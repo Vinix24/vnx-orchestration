@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -22,7 +23,9 @@ import codex_review_argv  # noqa: E402
 import dispatch_outcome_classifier  # noqa: E402
 import dispatch_register  # noqa: E402
 import orphan_sweep as osweep  # noqa: E402
+import tmux_worktree  # noqa: E402
 import worktree_location as wl  # noqa: E402
+from test_orphan_sweep_worktree_pass import _git_repo  # noqa: E402
 
 DID = "dlv-ccc333"
 DAY = 24 * 3600
@@ -258,3 +261,75 @@ def test_the_register_accepts_the_event(tmp_path, monkeypatch):
     assert dispatch_register.append_event("dispatch_tmp_removed", dispatch_id=DID, extra={"path": "/x"},
                                           project_id="proj", state_dir=tmp_path)
 
+
+
+def _crashed(tmp_on, tmp_path) -> "tuple[Path, Path]":
+    """A worktree and an old tmp dir of one dispatch, without any receipt."""
+    _state(tmp_path, [])
+    (tmp_path / "repo").rmdir()
+    _git_repo(tmp_path).rename(tmp_path / "repo")
+    wt = tmux_worktree.allocate(DID, repo_root=(tmp_path / "repo").resolve()).path
+    return wt, _mkdir(tmp_on, age=DAY + 60)
+
+
+def _dead_record(tmp_path) -> None:
+    pgid = _dead_group()
+    _registry((tmp_path / "repo").resolve(), DID, {pgid: [pgid]})
+
+
+def test_one_run_removes_the_worktree_and_the_dir_of_a_crashed_dispatch(tmp_on, tmp_path):
+    wt, d = _crashed(tmp_on, tmp_path)
+    _dead_record(tmp_path)
+    dry = _sweep(tmp_path, dry_run=True)
+    assert wt.exists() and d.exists() and len(dry.tmp_removed) == 1
+    res = _sweep(tmp_path)
+    assert not wt.exists() and not d.exists(), res.tmp_kept
+    [event] = _tmp_events(tmp_path / "data" / "state")
+    assert event["extra"]["process_groups"] == "recorded_all_dead"
+    again = _sweep(tmp_path)
+    assert again.worktrees_removed == again.tmp_removed == again.errors == []
+    assert len(_tmp_events(tmp_path / "data" / "state")) == 1
+
+
+@pytest.mark.parametrize("in_flight", [True, False])
+def test_a_living_process_keeps_the_dir(tmp_on, tmp_path, in_flight):
+    """In flight on the register the worktree stays too; unknown to it, kind 2 kills and reaps."""
+    wt, d = _crashed(tmp_on, tmp_path)
+    if in_flight:
+        (tmp_path / "data" / "state" / "dispatch_register.ndjson").write_text(
+            json.dumps({"event": "dispatch_created", "dispatch_id": DID}) + "\n")
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    # Collect it as soon as the reap kills it: a zombie would keep its group alive.
+    threading.Thread(target=proc.wait, daemon=True).start()
+    try:
+        _registry((tmp_path / "repo").resolve(), DID, {proc.pid: [proc.pid]})
+        res = _sweep(tmp_path)
+    finally:
+        proc.kill()
+        proc.wait(timeout=10)
+    assert d.exists() and res.tmp_removed == [] and wt.exists() is in_flight
+
+
+def test_a_dirty_worktree_keeps_the_dir_of_a_crashed_dispatch(tmp_on, tmp_path):
+    """The preserved worktree keeps its tmp dir: it may hold what the uncommitted work needs."""
+    wt, d = _crashed(tmp_on, tmp_path)
+    (wt / "uncommitted.txt").write_text("work")
+    _dead_record(tmp_path)
+    res = _sweep(tmp_path)
+    assert wt.exists() and d.exists()
+    assert res.tmp_kept[0]["reason"] == "no end receipt and its dirty worktree is kept"
+
+
+def test_an_unread_process_record_is_no_proof_of_death(tmp_path, monkeypatch, caplog):
+    import dispatch_process_registry
+
+    def unread(*a, **k):
+        raise OSError("record unread")
+
+    monkeypatch.setattr(dispatch_process_registry, "live_process_groups", unread)
+    assert osweep._proven_dead(DID, tmp_path) is False
+    assert "record unread" in caplog.text
+
+
+def test_a_missing_process_record_is_no_proof_of_death(tmp_path):
+    assert osweep._proven_dead(DID, tmp_path) is False

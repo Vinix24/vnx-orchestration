@@ -13,6 +13,8 @@ project, in order. `<project>` is the project id.
 - A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
   The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
   `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.
+  One run removes the worktree and the dir of a crashed dispatch without a receipt (OI-3740); a
+  preserved dirty worktree keeps that dir, and so does a process record that is already gone.
 - The sandbox gives a claude spawn's tool commands `TMPDIR=/tmp/claude-<uid>`; neither of the two
   above removes that dir. The lane moves that `TMPDIR` to the dispatch TMPDIR with a small file,
   `<state dir>/claude_env/<dispatch-id>.sh`, passed as `CLAUDE_ENV_FILE` (OI-3506); the lane's close
