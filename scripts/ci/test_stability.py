@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run the test files a PR touches in other company, order and load. Advice only.
+"""Run the test files a PR touches in other company, order and load.
 
-Runs and verdicts: see docs/core/CI_PROFILE_A.md. It blocks nothing: exit 0 when every run finished,
-whatever the verdict; 3 when a run did not; 2 when the script could not do its work (unusable input, git failed).
+Runs and verdicts: see docs/core/CI_PROFILE_A.md. The verdict gives the exit code: 4 unstable or broken;
+3 not measured or cut off; 0 the rest; 2 when the script could not do its work (unusable input, git failed).
 """
 
 from __future__ import annotations
@@ -37,6 +37,8 @@ NOT_DONE = {"cut off": "the time budget ran out", "not started": "the time budge
             "unreadable": "pytest left no whole record"}
 LOOKS_FOR = ("A: needs a neighbour. B: order and company. C: leftover folders in the checkout. "
              "D: time limits on a busy runner.")
+EXIT_OF = {"unstable": 4, "broken": 4, "not_measured": 3, "cut_off": 3,
+           "unstable_under_load": 0, "partial": 0, "stable": 0, "nothing_to_run": 0}
 
 
 class Unusable(Exception):
@@ -271,12 +273,20 @@ def failing_rows(results: dict, head: str) -> list[dict]:
 
 
 def verdict_of(rows: list, states: list, incomplete: bool) -> str:
-    """``incomplete``: a file was left out or gave no passing or failing test."""
-    if rows:
-        return "unstable" if any(r["verdict"] == "unstable" for r in rows) else "broken"
-    if not states or any(s not in ("done", "not started") for s in states) or "done" not in states:
+    """The first word that fits. ``incomplete``: a file was left out or gave no passing or failing test."""
+    # Only load_only being True excuses an unstable row.
+    if any(r.get("verdict") == "unstable" and r.get("load_only") is not True for r in rows):
+        return "unstable"
+    if any(r.get("verdict") == "broken" for r in rows):
+        return "broken"
+    if (not states or any(s not in ("done", "cut off", "not started") for s in states)
+            or any(r.get("verdict") != "unstable" for r in rows)):
         return "not_measured"
-    return "partial" if incomplete or "not started" in states else "stable"
+    if any(s != "done" for s in states):
+        return "cut_off"
+    if rows:
+        return "unstable_under_load"
+    return "partial" if incomplete else "stable"
 
 
 def measure(root: Path, selection: dict, head: str, options) -> dict:
@@ -301,15 +311,18 @@ def measure(root: Path, selection: dict, head: str, options) -> dict:
 
 
 def exit_code(report: dict) -> int:
-    """0 only when every run says it finished; a skipped run never counts as green."""
-    return 0 if all(r.get("state") == "done" for r in report["runs"].values()) else 3
+    """The code of the verdict; never 0 unless every run says it finished, and 3 for an unknown word."""
+    code = EXIT_OF.get(report.get("verdict"), 3)
+    if code == 0 and any(r.get("state") != "done" for r in report["runs"].values()):
+        return 3
+    return code
 
 
 def summary_of(report: dict) -> str:
     def cell(text: str) -> str:
         return re.sub(r"[|`\r\n]", " ", text)
 
-    out = [f"### Test stability: {report['verdict']} (advice, blocks nothing)", ""]
+    out = [f"### Test stability: {report['verdict']}", ""]
     out += [line for note in report["not_tested"] for line in (f"**{cell(note)}**", "")]
     out += [LOOKS_FOR, "",
            f"Files run: {len(report['files_run'])}. Seeds: {report['seeds']}", ""]
@@ -339,9 +352,18 @@ def publish(report: dict, output: Path) -> None:
     text = summary_of(report)
     print(text)
     append_to(os.environ.get("GITHUB_STEP_SUMMARY"), text)
-    if report["verdict"] in ("unstable", "broken"):
-        print(f"::warning::test stability: {report['verdict']}, {len(report['rows'])} failing test(s), "
-              "see the job summary")
+    verdict, failing = report["verdict"], len(report["rows"])
+    if EXIT_OF.get(verdict) == 4:
+        print(f"::error title=Test stability: {verdict}::{failing} failing test(s), see the job summary")
+    elif verdict == "unstable_under_load":
+        print(f"::warning::test stability: {verdict}, {failing} failing test(s), see the job summary")
+
+
+def write_nothing_to_run(head: str, output: Path) -> None:
+    """The record that tells "nothing to run" from a run that was cancelled; no job summary."""
+    report = {"verdict": "nothing_to_run", "head": head, "files_run": [], "rows": [],
+              "files_left_out": {}, "files_without_result": [], "runs": {}}
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")  # vnx-atomic-write: CI artifact
 
 
 def parse(argv) -> argparse.Namespace:
@@ -367,7 +389,10 @@ def main(argv=None) -> int:
             line = f"run={'true' if selection['files'] else 'false'}"
             print(line)
             append_to(os.environ.get("GITHUB_OUTPUT"), line + "\n")
-            if selection["files"] or not selection["left_out"]:
+            if not selection["files"] and not selection["left_out"]:
+                write_nothing_to_run(options.head, Path(options.output))
+                return 0
+            if selection["files"]:
                 return 0
         report = measure(root, selection, options.head, options)
         publish(report, Path(options.output))
