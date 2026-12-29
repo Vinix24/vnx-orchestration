@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Remember an unstable test of a PR and repeat it: read, again, record.
 
-The memory is one line in the job log, see docs/core/CI_PROFILE_A.md. Exit of ``record``: 4 a finding of an
-earlier head stayed red; else 3 the memory was not read or a repeat was cut off; else 0. 2: could not work.
+The memory is one line in the job log, see docs/core/CI_PROFILE_A.md. Exit of ``record``: 4 a repeat stayed
+red, on whatever head; else 3 the memory was not read or a repeat was cut off; else 0. 2: could not work.
 """
 
 from __future__ import annotations
@@ -72,8 +72,8 @@ def listed(path: str, key: str) -> list:
     return items
 
 
-def earlier_jobs(repo: str, branch: str, run_id: int, attempt: int) -> list[tuple[str, int]]:
-    """(started_at, job id) of every completed job of an attempt other than this one, newest first."""
+def earlier_jobs(repo: str, branch: str, run_id: int, attempt: int) -> list[tuple[str, int, bool]]:
+    """(started_at, job id, has steps) of every completed job of the other attempts, newest first."""
     base = f"repos/{repo}/actions"
     found = []
     query = f"branch={quote(branch, safe='')}&event=pull_request&per_page=100"
@@ -90,7 +90,9 @@ def earlier_jobs(repo: str, branch: str, run_id: int, attempt: int) -> list[tupl
                         continue
                     if job["status"] != "completed" or type(job["id"]) is not int or not isinstance(job["started_at"], str):
                         raise ReadFailed("read_error")
-                    found.append((job["started_at"], job["id"]))
+                    if not isinstance(job["steps"], list):
+                        raise ReadFailed("read_error")
+                    found.append((job["started_at"], job["id"], bool(job["steps"])))
     except (KeyError, TypeError) as exc:
         raise ReadFailed("read_error") from exc
     return sorted(found, reverse=True)
@@ -112,8 +114,10 @@ def read_memory(options) -> dict:
     result = {"state": "ok", "open": [], "without_record": []}
     found = {}
     try:
-        for started, job in earlier_jobs(options.repo, options.branch, options.run_id, options.attempt):
-            lines = LOG_LINE.findall(fetch(f"repos/{options.repo}/actions/jobs/{job}/logs", gone="expired"))
+        for started, job, ran in earlier_jobs(options.repo, options.branch, options.run_id, options.attempt):
+            # No step: the job never got a runner, so it has no log and never will.
+            log = fetch(f"repos/{options.repo}/actions/jobs/{job}/logs", gone="expired") if ran else ""
+            lines = LOG_LINE.findall(log)
             if not lines:
                 result["without_record"].append({"job": job, "started_at": started})
                 continue
@@ -252,11 +256,13 @@ def new_findings(report: dict, head: str) -> tuple[list, bool]:
 
 def what_stays(options) -> tuple[dict, list]:
     """The record, and per finding (finding, what happened)."""
-    memory, again = load(options.open), load(options.again)
+    memory = load(options.open)
     items = memory.get("open") if memory else None
     unread = not (memory and memory.get("state") == "ok" and isinstance(items, list))
     items = items if isinstance(items, list) else []
     unread = unread or not all(is_finding(i) for i in items)
+    # With nothing open there was nothing to repeat: a missing file is then no news.
+    again = load(options.again) if items or os.path.lexists(options.again) else None
     results = again.get("findings") if again and again.get("head") == options.head else None
     results = [r for r in results if is_finding(r)] if isinstance(results, list) else []
     by_key = {(r["test"], r["shape"], tuple(r["files"]), r["since"]): r for r in results}
@@ -298,7 +304,7 @@ def table(record: dict, happened: list) -> str:
 
 
 def exit_of(record: dict, happened: list) -> int:
-    if any(r["status"] == "red" and i["since"] != record["head"] for i, r in happened):
+    if any(r["status"] == "red" for _, r in happened):  # a new finding says "new", so red is a repeat
         return 4
     return 3 if record["unread"] or any(r["status"] == "cut_off" for _, r in happened) else 0
 
@@ -350,7 +356,8 @@ def main(argv=None) -> int:
             record, happened = what_stays(options)
             write(options.output, record)
             text = table(record, happened)
-            stability.append_to(os.environ.get("GITHUB_STEP_SUMMARY"), text)
+            if happened or record["unread"]:
+                stability.append_to(os.environ.get("GITHUB_STEP_SUMMARY"), text)
             print(text)
             print(MARK + json.dumps(record, separators=(",", ":"), allow_nan=False), flush=True)  # the last line
             return exit_of(record, happened)

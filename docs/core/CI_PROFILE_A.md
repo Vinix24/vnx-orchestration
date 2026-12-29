@@ -305,7 +305,7 @@ one line of JSON with `pr`, `head`, `unread` and `open`. A finding in `open` is
 |---|---|
 | `read --repo --branch --pr --run-id --attempt --output` | the open findings of the job logs of earlier attempts |
 | `again --root --head --open --output [--times 30] [--budget-seconds 1800]` | repeats them, company and shape as they were |
-| `record --pr --head --report --open --again --output` | what stays open, a table in the job summary, the record |
+| `record --pr --head --report --open --again --output` | what stays open, a table in the job summary (none when nothing is open or new and the memory was read whole), the record |
 
 By hand, in a clean worktree, with a file you write yourself:
 
@@ -320,7 +320,8 @@ python3 scripts/ci/test_stability_memory.py again --head "$(git rev-parse HEAD)"
 the job repairs it). `again` gives each finding a word: `red` (one test of the
 company failed, whichever), `cleared` (all repeats green), `removed`, `excluded` (on
 `test_exclusions.txt`) or `cut_off` (not all repeats were done, or the named test was
-skipped). Only `cleared`, `removed` and `excluded` close a finding. `record` exits 4
-when a finding of an earlier head stayed red, else 3 when `unread` is true or a
+skipped). `read` names a completed job without steps (cancelled before it got a
+runner, so it has no log) under `without_record`. Only `cleared`, `removed` and `excluded` close a finding. `record` exits 4
+when a repeat stayed red, also on the head that found it, else 3 when `unread` is true or a
 finding is `cut_off`, else 0. Thirty repeats miss a test that fails 1 in 30 times in
 36% of the cases.
