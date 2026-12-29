@@ -1,0 +1,252 @@
+"""``red-main``: an open item and a staged brief per test that was red, then green.
+
+Exit 0 after a complete read, 1 when it was incomplete or something was refused,
+2 for a wrong call. It stages and never fires.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+from argparse import Namespace
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import secret_patterns
+from daily_metrics import red_main
+from daily_metrics.collect import CollectContext
+from daily_metrics.github_fetch import RunReader, RunReadFailure
+from daily_metrics.sources.ci_runs import append_line
+from launchd_project_root import ProjectRootRefused
+from project_root import resolve_central_data_dir
+
+LEDGER_NAME = "red_main_followups.ndjson"
+DAYS_DEFAULT, DAYS_MAX = 3, 30
+_SCRIPTS = Path(__file__).resolve().parents[3]
+_PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+_TEXT_FIELDS = ("node_id", "sha", "shard", "url", "message")
+
+
+def register(subparsers: Any) -> None:
+    parser = subparsers.add_parser("red-main", help="tests that failed and passed on one commit")
+    for option in ("--project-id", "--since", "--state-dir"):
+        parser.add_argument(option, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--json", action="store_true")
+
+
+def _items_store(state: Path) -> Any:
+    """``open_items_manager``, only when the store it picked at import is ``state``."""
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.append(str(_SCRIPTS))  # last, so scripts/daily_metrics.py never shadows the package
+    import open_items_manager
+
+    if open_items_manager.STATE_DIR.resolve() != state.resolve():
+        raise ValueError(f"open items live in {open_items_manager.STATE_DIR}, not in {state}: "
+                         "run from the checkout of this project")
+    return open_items_manager
+
+
+def _key(record: dict[str, Any]) -> tuple:
+    return (record["project_id"], record["node_id"], record["run_id"], record["attempt"])
+
+
+def _ledger(fd: int) -> list[dict[str, Any]]:
+    """Every line, or ``ValueError``: a damaged ledger is never an empty one."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    text = b"".join(iter(lambda: os.read(fd, 65536), b"")).decode("utf-8")
+    if text and not text.endswith("\n"):
+        raise ValueError("partial last line")
+    records = [json.loads(line) for line in text.splitlines()]
+    for record in records:
+        if not isinstance(record, dict) or record.get("status") not in ("claimed", "done"):
+            raise ValueError("a line without a known status")
+        texts = ["project_id", "node_id"]
+        texts += [*_TEXT_FIELDS] if record["status"] == "claimed" else ["item_id"]
+        if (not all(isinstance(record.get(name), str) for name in texts)
+                or not all(type(record.get(name)) is int for name in ("run_id", "attempt"))
+                or (record["status"] == "claimed" and not isinstance(record.get("lines"), list))):
+            raise ValueError("a line with a missing or wrong field")
+    return records
+
+
+def _append(fd: int, record: dict[str, Any]) -> None:
+    append_line(fd, (json.dumps(record, allow_nan=False) + "\n").encode("utf-8"))
+
+
+def _screened(compose: Any, message: str, withheld: bool) -> str:
+    """``compose(message)``; the message is left out when the text holds a secret."""
+    note = "(message withheld: it matched a secret pattern)"
+    text = compose(note if withheld else message)
+    return compose(note) if secret_patterns.find(text) else text
+
+
+def _facts(finding: dict[str, Any], function: str, message: str) -> str:
+    return "\n".join([
+        f"Test: {function}", f"Commit: {finding['sha']}", f"Shard: {finding['shard']}",
+        f"Run: {finding['url']}", f"Message: {message}",
+        f"Places: {', '.join(finding['lines']) or 'none in the log'}"])
+
+
+def _brief(finding: dict[str, Any], function: str, message: str) -> str:
+    return (f"# Repair a test that fails now and then\n\n{_facts(finding, function, message)}\n\n"
+            "This test failed and then passed on the same commit of the default branch. A test "
+            "that fails now and then can point at a real fault in the code, so find the cause "
+            "first. A longer time limit, a retry or an exclusion is not a repair.\n")
+
+
+def _names(item: dict[str, Any], function: str) -> bool:
+    text = f"{item.get('title') or ''}\n{item.get('details') or ''}"
+    path, *names = function.split("::")
+    return bool(re.search(rf"(?<![\w/]){re.escape(path)}(?!\w)", text)) and all(
+        re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) for name in names)
+
+
+def _attach(oim: Any, item: dict[str, Any], finding: dict[str, Any], dispatch_id: str) -> None:
+    if any(e.get("report_path") == finding["url"] for e in item.get("evidence", [])):
+        return
+    with contextlib.redirect_stdout(io.StringIO()):  # it prints, and --json owns stdout
+        code = oim.attach_evidence(Namespace(
+            pr=None, item_id=item["id"], report=finding["url"], dispatch=dispatch_id))
+    if code != 0:
+        raise ValueError(f"evidence was not attached to {item['id']}")
+
+
+def _stage(state: Path, project: str, dispatch_id: str, item_id: str, text: str) -> None:
+    """Stage once: a bundle that already moved on, or has a receipt, is not staged again."""
+    import dispatch_id_use
+    from dispatch_bridge import stage_spec_bundle
+
+    folders = (state.parent / "dispatches").glob("*")
+    if (any((f / dispatch_id).exists() for f in folders if f.name != "pending")
+            or (state.parent / "dispatches" / "pending" / dispatch_id / "dispatch-spec.json").exists()
+            or dispatch_id_use.use_of(state, project, dispatch_id)):
+        return
+    stage_spec_bundle(instruction_text=text, dispatch_id=dispatch_id, role="quality-engineer",
+                      target_slot="T1", project_id=project, provider="claude",
+                      task_class="05_debugging", origin_oi=item_id, data_dir=state.parent)
+
+
+def _follow_one(oim: Any, state: Path, claim: dict[str, Any]) -> tuple[str, str | None]:
+    """``(item id, dispatch id)``; no dispatch id when an open item already covers the test."""
+    project, function = claim["project_id"], claim["node_id"].split("[")[0]
+    dedup = "red_main:" + ":".join(map(str, _key(claim)))
+    dispatch_id = "red-main-" + hashlib.sha256(dedup.encode("utf-8")).hexdigest()[:12]
+    items = oim.load_items()["items"]
+    own = next((i for i in items if i.get("dedup_key") == dedup), None)
+    if own is None:
+        other = next((i for i in items if i["status"] == "open" and _names(i, function)), None)
+        if other is not None:
+            _attach(oim, other, claim, dispatch_id)
+            return other["id"], None
+    message, withheld = claim["message"], bool(claim.get("withheld"))
+    if own is None:
+        title = f"{function} failed and then passed on the same commit of the default branch"
+        details = _screened(lambda m: _facts(claim, function, m), message, withheld)
+        with contextlib.redirect_stdout(io.StringIO()):  # the digest prints
+            item_id, _ = oim.add_item_programmatic(
+                title=title, severity="warn", details=details, **dict([("dedup_key", dedup)]),
+                dispatch_id=f"red-main-run-{claim['run_id']}-{claim['attempt']}",
+                report_path=claim["url"], source="daily_metrics_red_main")
+    else:
+        item_id = own["id"]
+    _stage(state, project, dispatch_id, item_id,
+           _screened(lambda m: _brief(claim, function, m), message, withheld))
+    return item_id, dispatch_id
+
+
+def _claim(project: str, finding: dict[str, Any]) -> dict[str, Any]:
+    hit = bool(secret_patterns.find(finding["message"]))
+    return {"status": "claimed", "project_id": project, **finding,
+            "message": "" if hit else finding["message"], "withheld": hit}
+
+
+def _follow(state: Path, project: str, findings: list[dict[str, Any]], oim: Any) -> list[str]:
+    """Claim, act and close each finding under one lock; returns what was refused."""
+    state.mkdir(parents=True, exist_ok=True)
+    fd = os.open(state / LEDGER_NAME, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    refused: list[str] = []
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        records = _ledger(fd)
+        done = {_key(r) for r in records if r["status"] == "done"}
+        claims = {_key(r): r for r in records if r["status"] == "claimed"}
+        for finding in findings:
+            claim = _claim(project, finding)
+            if _key(claim) not in claims and _key(claim) not in done:
+                claims[_key(claim)] = claim
+                _append(fd, claim)
+        for key, claim in claims.items():
+            if key in done or key[0] != project:
+                continue
+            try:
+                item_id, dispatch_id = _follow_one(oim, state, claim)
+                _append(fd, {**{k: claim[k] for k in ("project_id", "node_id", "run_id", "attempt")},
+                             "status": "done", "item_id": item_id, "dispatch_id": dispatch_id})
+            except Exception as exc:  # noqa: BLE001 - reported, exit 1; the open claim is retried
+                refused.append(f"{claim['node_id'].split('[')[0]}: {type(exc).__name__}: {exc}")
+    finally:
+        os.close(fd)
+    return refused
+
+
+def _since(value: str | None, today: date) -> date:
+    if value is None:
+        return today - timedelta(days=DAYS_DEFAULT)
+    since = date.fromisoformat(value)
+    if not 0 <= (today - since).days <= DAYS_MAX:
+        raise ValueError(f"--since must lie in the last {DAYS_MAX} days")
+    return since
+
+
+def _report(args: Any, project: str, state: Path) -> dict[str, Any]:
+    today = getattr(args, "today", None) or datetime.now(timezone.utc).date()
+    since = _since(args.since, today)
+    oim = None if args.dry_run else _items_store(state)
+    root = getattr(args, "project_root", None) or CollectContext(
+        project, today, datetime.now(timezone.utc)).project_root()
+    reader = RunReader(root, red_main.MAX_CALLS, getattr(args, "runner", None))
+    try:
+        reading = red_main.read(reader, since, today)
+    except RunReadFailure as exc:
+        return {"findings": [], "counts": {}, "unknown": [], "refused": [],
+                "incomplete": [f"the repository: {exc}"]}
+    findings = list(reading.findings.values())
+    refused: list[str] = []
+    if oim is not None:
+        try:
+            refused = _follow(state, project, findings, oim)
+        except (OSError, ValueError) as exc:
+            refused = [f"the ledger {LEDGER_NAME} cannot be used: {exc}"]
+    shown = [{k: f[k] for k in ("node_id", "sha", "shard", "url")} for f in findings]
+    return {"findings": shown, "counts": dict(reading.counts), "unknown": reading.unknown,
+            "incomplete": reading.incomplete, "refused": refused}
+
+
+def _render(report: dict[str, Any]) -> list[str]:
+    out = [f"findings: {len(report['findings'])}"]
+    out += [f"  {f['node_id']} {f['sha']} {f['shard']} {f['url']}" for f in report["findings"]]
+    out += [f"{word}: {count}" for word, count in report["counts"].items()]
+    for word in ("unknown", "incomplete", "refused"):
+        out += [f"  {word}: {entry}" for entry in report[word]]
+    return out
+
+
+def run(args: Any) -> int:
+    project = (args.project_id or os.environ.get("VNX_PROJECT_ID") or "").strip()
+    try:
+        if not _PROJECT.fullmatch(project):
+            raise ValueError("--project-id or VNX_PROJECT_ID must name a project")
+        state = Path(args.state_dir or resolve_central_data_dir(project) / "state")
+        report = _report(args, project, state)
+    except (ValueError, RuntimeError, ProjectRootRefused) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, allow_nan=False) if args.json else "\n".join(_render(report)))
+    return 1 if report["incomplete"] or report["refused"] else 0

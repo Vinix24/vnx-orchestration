@@ -1,0 +1,194 @@
+"""``red-main`` (FQ-6a), driven through ``run`` with a fake ``gh`` runner."""
+from __future__ import annotations
+
+import json
+import multiprocessing
+import sys
+from argparse import Namespace
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+import dispatch_bridge
+from daily_metrics import red_main as reader_mod
+from daily_metrics.commands import red_main
+
+TODAY = date(2026, 12, 29)
+NODE = "tests/test_a.py::test_b"
+
+
+def log(*failed, count=None, message="assert 1 == 0"):
+    body = ["=========================== short test summary info ============================",
+            *[f"FAILED {node} - {message}" for node in failed],
+            f"{count or len(failed)} failed, 14342 passed, 12 subtests passed in 728.61s (0:12:08)"]
+    return "".join(f"2026-12-28T10:00:00.1234567Z {line}\n" for line in ["tests/test_a.py:7: Err", *body])
+
+
+def gh(logs, *, last="success", first="failure", fail=""):
+    """``logs``: run id -> job log of its first attempt. The listing shows the LAST conclusion."""
+    def runner(args, cwd):
+        if args[1] == "repo":
+            return 0, json.dumps({"nameWithOwner": "o/r", "defaultBranchRef": {"name": "trunk"}}), ""
+        url = args[2]
+        if fail and fail in url:
+            return 1, "", "boom"
+        if "/logs" in url:
+            return 0, logs[int(url.split("/")[-2])].encode(), b""
+        if "/jobs?" in url:
+            run_id = int(url.split("/runs/")[1].split("/")[0])
+            data = {"total_count": 1, "jobs": [{"id": run_id, "name": "shard 1", "conclusion": "failure"}]}
+        elif "/attempts/" in url:
+            data = {"conclusion": first}
+        else:
+            assert "event=push&branch=trunk" in url
+            rows = [{"id": i, "run_attempt": 2, "conclusion": last, "head_sha": "abc123" * 3}
+                    for i in logs] if f"created={TODAY}" in url else []
+            data = {"total_count": len(rows), "workflow_runs": rows}
+        return 0, json.dumps(data), ""
+    return runner
+
+
+@pytest.fixture()
+def state(tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("VNX_DATA_DIR_EXPLICIT", "1")
+    state = tmp_path / "data" / "state"
+    if str(red_main._SCRIPTS) not in sys.path:
+        sys.path.append(str(red_main._SCRIPTS))
+    import open_items_manager
+    for name, file in (("STATE_DIR", ""), ("OPEN_ITEMS_FILE", "open_items.json"),
+                       ("DIGEST_FILE", "open_items_digest.json"), ("MARKDOWN_FILE", "open_items.md"),
+                       ("AUDIT_LOG", "open_items_audit.jsonl")):
+        monkeypatch.setattr(open_items_manager, name, state / file if file else state)
+    return state
+
+
+def call(state, runner, **extra):
+    args = dict(project_id="vnx-test", since=str(TODAY), state_dir=str(state), dry_run=False,
+                json=True, runner=runner, today=TODAY, project_root=state.parent)
+    return red_main.run(Namespace(**{**args, **extra}))
+
+
+def items(state):
+    path = state / "open_items.json"
+    return json.loads(path.read_text())["items"] if path.exists() else []
+
+
+def briefs(state):
+    return sorted((state.parent / "dispatches" / "pending").glob("*/dispatch-spec.json"))
+
+
+def ledger(state):
+    return [json.loads(x)["status"] for x in (state / red_main.LEDGER_NAME).read_text().splitlines()]
+
+
+def test_red_then_green_gives_one_item_and_one_brief_once(state, capsys):
+    runner = gh({1: log(NODE)})
+    assert call(state, runner) == 0
+    assert call(state, runner) == 0
+    assert [i["severity"] for i in items(state)] == ["warn"]
+    spec = json.loads(briefs(state)[0].read_text())
+    assert len(briefs(state)) == 1
+    assert (spec["role"], spec["task_class"], spec["origin_oi"]) == (
+        "quality-engineer", "05_debugging", items(state)[0]["id"])
+    assert ledger(state) == ["claimed", "done"]
+    brief = (briefs(state)[0].parent / "instruction.md").read_text()
+    assert "Commit: abc123abc123\n" in brief and "tests/test_a.py:7" in brief
+
+
+def test_the_nested_summary_gives_the_outer_test_only():
+    text = "\n".join([
+        "=========================== short test summary info ============================",
+        "FAILED tests/test_env.py::test_x[set-at-the-start] - AssertionError: ..... [ 40%]",
+        "  =========================== short test summary info ============================",
+        r"  ERROR tests/test_plan.py::test_y[C:\\outside\\x.py] - Failed: left new entries",
+        "  176 passed, 2 warnings, 1 error in 20.75s",
+        "assert 1 == 0",
+        "1 failed, 14342 passed, 10 skipped, 50 warnings, 12 subtests passed in 728.61s (0:12:08)"])
+    names, problem = reader_mod.parse_log(text)
+    assert list(names) == ["tests/test_env.py::test_x[set-at-the-start]"] and problem is None
+
+
+@pytest.mark.parametrize("runner,word", [
+    (gh({1: log(NODE, count=2)}), "unknown"),
+    (gh({1: "Error: the runner lost its connection\n"}), "unknown"),
+    (gh({1: log(NODE)}, last="failure"), "still_red"),
+    (gh({1: log(NODE)}, first="cancelled"), "cancelled"),
+])
+def test_what_gives_no_finding_is_counted(state, capsys, runner, word):
+    assert call(state, runner) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["counts"] == {word: 1} and report["findings"] == [] and items(state) == []
+
+
+def test_parameters_share_one_item_and_a_closed_item_does_not_count(state):
+    assert call(state, gh({1: log(NODE + "[a]"), 2: log(NODE + "[b]")})) == 0
+    assert len(items(state)) == 1 and len(briefs(state)) == 1
+    assert [e["report_path"].split("/runs/")[1] for e in items(state)[0]["evidence"]] == ["2/attempts/1"]
+    data = json.loads((state / "open_items.json").read_text())
+    data["items"][0]["status"] = "done"
+    (state / "open_items.json").write_text(json.dumps(data))
+    assert call(state, gh({3: log(NODE)})) == 0
+    assert len(items(state)) == 2 and len(briefs(state)) == 2
+
+
+def test_death_between_item_and_brief_is_taken_up_again(state, monkeypatch):
+    class Died(BaseException):
+        pass
+
+    def die(**kwargs):
+        raise Died
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dispatch_bridge, "stage_spec_bundle", die)
+        with pytest.raises(Died):
+            call(state, gh({1: log(NODE)}))
+    assert len(items(state)) == 1 and not briefs(state) and ledger(state) == ["claimed"]
+    assert call(state, gh({})) == 0  # the run has left the window: the claim alone is enough
+    assert len(items(state)) == 1 and len(briefs(state)) == 1 and ledger(state) == ["claimed", "done"]
+
+
+def test_two_processes_make_one_item_and_one_brief(state):
+    fork = multiprocessing.get_context("fork")
+    both = [fork.Process(target=lambda: call(state, gh({1: log(NODE)}))) for _ in range(2)]
+    for process in both:
+        process.start()
+    for process in both:
+        process.join(60)
+    assert [p.exitcode for p in both] == [0, 0]
+    assert len(items(state)) == 1 and len(briefs(state)) == 1 and ledger(state) == ["claimed", "done"]
+
+
+@pytest.mark.parametrize("fail,budget", [("runs/2/attempts", 200), ("", 5)])
+def test_a_partial_read_is_incomplete_and_keeps_what_it_read(state, capsys, monkeypatch, fail, budget):
+    monkeypatch.setattr(reader_mod, "MAX_CALLS", budget)  # 5: repo, day, attempt, jobs, log
+    assert call(state, gh({1: log(NODE), 2: log("tests/test_c.py::test_d")}, fail=fail)) == 1
+    assert json.loads(capsys.readouterr().out)["incomplete"]
+    assert len(items(state)) == 1 and len(briefs(state)) == 1
+
+
+def test_a_secret_in_the_message_reaches_neither_text(state):
+    planted = "ghp_" + "a1B2" * 9
+    assert call(state, gh({1: log(NODE, message=f"got {planted}")})) == 0
+    brief = (briefs(state)[0].parent / "instruction.md").read_text()
+    for text in (items(state)[0]["details"], brief):
+        assert planted not in text and "message withheld" in text and "/runs/1/attempts/1" in text
+    assert planted not in (state / red_main.LEDGER_NAME).read_text()
+
+
+def test_a_damaged_ledger_stops_the_writing(state, capsys):
+    state.mkdir(parents=True)
+    (state / red_main.LEDGER_NAME).write_text("{broken\n")
+    assert call(state, gh({1: log(NODE)})) == 1
+    assert "cannot be used" in json.loads(capsys.readouterr().out)["refused"][0]
+    assert not items(state) and not briefs(state)
+
+
+@pytest.mark.parametrize("extra,code", [({"dry_run": True}, 0), ({"state_dir": "other"}, 2),
+                                        ({"since": "2026-01-01"}, 2)])
+def test_dry_run_and_wrong_calls_write_nothing(state, tmp_path, extra, code):
+    if "state_dir" in extra:
+        extra = {"state_dir": str(tmp_path / "other")}
+    assert call(state, gh({1: log(NODE)}), **extra) == code
+    assert not state.parent.exists() and not (tmp_path / "other").exists()
