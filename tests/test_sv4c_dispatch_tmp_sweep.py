@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -298,6 +299,8 @@ def test_a_living_process_keeps_the_dir(tmp_on, tmp_path, in_flight):
         (tmp_path / "data" / "state" / "dispatch_register.ndjson").write_text(
             json.dumps({"event": "dispatch_created", "dispatch_id": DID}) + "\n")
     proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    # Collect it as soon as the reap kills it: a zombie would keep its group alive.
+    threading.Thread(target=proc.wait, daemon=True).start()
     try:
         _registry((tmp_path / "repo").resolve(), DID, {proc.pid: [proc.pid]})
         res = _sweep(tmp_path)
@@ -326,3 +329,7 @@ def test_an_unread_process_record_is_no_proof_of_death(tmp_path, monkeypatch, ca
     monkeypatch.setattr(dispatch_process_registry, "live_process_groups", unread)
     assert osweep._proven_dead(DID, tmp_path) is False
     assert "record unread" in caplog.text
+
+
+def test_a_missing_process_record_is_no_proof_of_death(tmp_path):
+    assert osweep._proven_dead(DID, tmp_path) is False
