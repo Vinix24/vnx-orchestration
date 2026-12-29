@@ -356,7 +356,8 @@ def dispatch_tmp_root(project_id: str) -> Optional[Path]:
     return root
 
 
-NO_PROCESS_RECORD_REFUSAL = "no end receipt and no process record: liveness unproven"
+NO_PROCESS_RECORD_REFUSAL = ("no end receipt and no process record (gone or never written): liveness unproven; "
+                             "check for its processes, then remove the dir by hand")
 
 
 def tmp_removal_refusal(tmp: Path, tmp_root: Path, dispatch_id: str, *, project_id: str,
