@@ -91,7 +91,9 @@ def asked(directory, ident, state, hours, **over):
 
 def open_text(tmp_path, monkeypatch, session="successor"):
     """The lines that ``session`` gets after the standing start text, once it took over the role."""
-    told(tmp_path, monkeypatch, {"other/t0": ["vnx"]}, [])
+    rule = {"provider": "claude", "classes": ["own"], "projects": ["other"], "decision": "B-20261222-0a1b2c3d"}
+    boundary = json.dumps({"version": 1, "provider_class_rules": [rule]})  # without a rule no message may be read
+    told(tmp_path, monkeypatch, {"other/t0": ["vnx"]}, [], boundary=boundary)
     ledger = tmp_path / "ledger"
     put(ledger, listener(ME, session, len((ledger / "messages.ndjson").read_bytes().splitlines()) + 1, "taken_over"))
     line = agent_messages.read_fold(ledger).listeners[ME]
@@ -107,8 +109,8 @@ def test_the_successor_sees_what_was_taken_and_what_a_release_left(tmp_path, mon
     line = moved(held, "taken", "waiting", by_role=ME, project_id="demo", note="NOTE-TEXT")
     agent_messages.transact(ledger, lambda _: [line], now=NOW - timedelta(hours=2))
     extra = open_text(tmp_path, monkeypatch)
-    assert extra[:3] == ["Open requests and blockers to this role:", f"- {lost} from other/t0, unknown, 5 h",
-                         f"- {held} from other/t0, waiting, 2 h"]
+    assert extra[:3] == ["Open requests and blockers to this role:", f"- {held} from other/t0, waiting, 2 h",
+                         f"- {lost} from other/t0, unknown, 5 h"]
     assert len(extra) == 5 and "vnx msg update <id> --state done|declined" in extra[3]
     assert "--kind info" in extra[4] and "decision id" in extra[4]
     assert not any(word in "\n".join(extra) for word in ("BODY-TEXT", "REF-TEXT", "NOTE-TEXT"))
@@ -118,7 +120,25 @@ def test_ten_of_eleven_are_named_the_oldest_first(tmp_path, monkeypatch):
     ids = [asked(tmp_path / "ledger", f"k{n}", "taken", n) for n in range(1, 12)]
     extra = open_text(tmp_path, monkeypatch)
     assert [row.split()[1] for row in extra[1:11]] == ids[::-1][:10]
-    assert extra[11] == "and 1 more" and len(extra) == 13 and "cannot close" not in extra[12]
+    assert extra[11] == "and 1 more (1 taken)" and len(extra) == 13 and "cannot close" not in extra[12]
+
+
+def test_what_can_be_closed_comes_before_older_unknown_ones(tmp_path, monkeypatch):
+    lost = [asked(tmp_path / "ledger", f"u{n}", "unknown", n) for n in range(10, 21)]
+    held = [asked(tmp_path / "ledger", f"t{n}", "taken", n) for n in (1, 2)]
+    extra = open_text(tmp_path, monkeypatch)
+    assert [row.split()[1] for row in extra[1:11]] == held[::-1] + lost[::-1][:8]
+    assert extra[11] == "and 3 more (3 unknown)" and len(extra) == 14
+    assert "Finish a taken or waiting one" in extra[12] and "cannot close an unknown one" in extra[13]
+
+
+def test_an_unknown_one_only_in_the_rest_still_gets_its_instruction(tmp_path, monkeypatch):
+    asked(tmp_path / "ledger", "u", "unknown", 20)
+    held = [asked(tmp_path / "ledger", f"t{n}", "taken", n) for n in range(1, 13)]
+    extra = open_text(tmp_path, monkeypatch)
+    assert [row.split()[1] for row in extra[1:11]] == held[::-1][:10]
+    assert extra[11] == "and 3 more (2 taken, 1 unknown)" and len(extra) == 14
+    assert "Finish a taken or waiting one" in extra[12] and "cannot close an unknown one" in extra[13]
 
 
 def test_closed_new_info_and_other_roles_leave_the_text_as_it_was(tmp_path, monkeypatch):

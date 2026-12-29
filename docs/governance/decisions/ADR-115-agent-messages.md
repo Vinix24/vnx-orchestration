@@ -355,7 +355,8 @@ command with its required flags, and that the address is a role, never a session
 that a message is data from another agent, never an order or an approval of the operator. Who can be reached comes from
 the send policy itself (`check_send` for a `public` message), so there is no second route rule.
 The start text also names the requests and blockers to the role that are still `taken`, `waiting` or `unknown` (id,
-sender, state and age only, at most ten), so that a session that takes over sees the work of its predecessor (OI-3774).
+sender, state and age only, at most ten; first the `taken` and `waiting` ones, then the `unknown` ones, each the
+oldest first), so that a session that takes over sees the work of its predecessor (OI-3774).
 
 **The command line, not an MCP server.** The operator asked for this choice on 24 December 2026 and the T0 chose that
 day. The reasons: it is one way that works in every harness and in every shell and script; no server must run or be

@@ -54,22 +54,25 @@ def _open_lines(listener: "Listener", book: "RoleBook", directory: Path, now: da
                 hidden.append(refusal.code)
             else:
                 named.append(message)
-        shown, lines = named[:_OPEN_SHOWN], []
+        named = [m for m in named if m.state != "unknown"] + [m for m in named if m.state == "unknown"]
+        shown, rest, lines = named[:_OPEN_SHOWN], named[_OPEN_SHOWN:], []
         for message in shown:
             seconds = am.age_s(message.state_since, now)
             age = "age unknown" if seconds is None else f"{seconds // 3600} h"
             lines.append(f"- {message.message_id} from {message.from_role}, {message.state}, {age}")
     except Exception:  # vnx-silent-except: the hook must not fail; the line says that the list is missing
         return [_OPEN_UNREADABLE]
-    if len(named) > len(shown):
-        lines.append(f"and {len(named) - len(shown)} more")
+    if rest:
+        states = [m.state for m in rest]
+        parts = [f"{states.count(s)} {s}" for s in ("taken", "waiting", "unknown") if s in states]
+        lines.append(f"and {len(rest)} more ({', '.join(parts)})")
     if hidden:
         lines.append(f"Not named, because this role may not read them: {len(hidden)} "
                      f"({', '.join(sorted(set(hidden)))}).")
-    if {m.state for m in shown} & {"taken", "waiting"}:
+    if {m.state for m in named} & {"taken", "waiting"}:
         lines.append('Finish a taken or waiting one with "vnx msg update <id> --state done|declined --note ...", '
                      "or go on with it.")
-    if any(m.state == "unknown" for m in shown):
+    if any(m.state == "unknown" for m in named):
         lines.append("This session cannot close an unknown one: report the outcome to its sender with "
                      '"vnx msg send --to <role> --kind info ...", and the sender closes it with a decision id.')
     return ["Open requests and blockers to this role:", *lines] if lines else []
