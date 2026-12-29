@@ -51,7 +51,14 @@ from review_stack_support import pin_codex_glm_review_config
 # lane_exhausted classification (TTL 3600s) -- the fixtures below must carry
 # a FRESH recorded_at, or this file's takeover assertions would start
 # exercising the recency branch instead of the takeover mechanism they test.
-_FRESH_RECORDED_AT = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _fresh_recorded_at() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture(autouse=True)
+def _records_are_fresh(monkeypatch):
+    for record in (_GLM_LANE_EXHAUSTED_RESULT,):
+        monkeypatch.setitem(record, "recorded_at", _fresh_recorded_at())
 
 
 @pytest.fixture
@@ -125,7 +132,6 @@ _GLM_LANE_EXHAUSTED_RESULT = {
         "contact us via api-feedback@example.invalid', "
         "'type': 'access_terminated_error'}}"
     ),
-    "recorded_at": _FRESH_RECORDED_AT,
     "branch": "fix/takeover-test",
     "commit_sha": "a" * 40,
 }
