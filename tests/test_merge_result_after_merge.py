@@ -137,7 +137,7 @@ def test_a_pr_that_changes_its_own_test_is_named_without_the_command(land, on, w
 def test_an_own_test_that_cannot_be_judged_is_null_with_a_reason(land, on, monkeypatch, capsys, case):
     land.seen["fail"] = lambda args: case == "the diff raises" and args[0] == "diff"
     after = {"another command now": lambda: monkeypatch.setenv(COMMAND, f"false {WORD}"),
-             "no setting": lambda: monkeypatch.setattr("merge_preflight_merge_result._setting", lambda *a: (None, "x"), raising=False)}
+             "no setting": lambda: monkeypatch.setattr("merge_preflight_merge_result._setting", lambda key, *a: ("off" if "STABILITY" in key else None, "x"), raising=False)}
     field = land(after=after.get(case, lambda: None))
     assert field.get("test_command_changed", "absent") is None and field["test_command_reason"] and field["landed"] == "as_tested"
     assert WORD not in "".join(capsys.readouterr()) + on.ledger.read_text()

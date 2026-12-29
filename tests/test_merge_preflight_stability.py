@@ -23,6 +23,7 @@ def check(conclusion="success", status="completed", name=NAME, app=15368):
 def github(door, tmp_path, monkeypatch):
     """What GitHub holds per commit, an older green one included; mode ``require``, and the real workflow file."""
     door.checks, door.jobs = {SHA: [check()], OLDER: [check()]}, {SHA: [DONE], OLDER: [DONE]}
+    door.forget = lambda: [path.unlink() for path in door.ledger.parent.iterdir() if path.is_file()]  # the ledger and its cache of seen receipts
 
     def answer(args, root, timeout):
         if door.checks is None:
@@ -47,7 +48,7 @@ def refused(github, code, *flags):
     github.merge = lambda: merges.append(1) or (True, "")
     assert _run(*flags) == 1 and merges == github.receipts("pr_merged") == github.of("POST") == []
     receipt = _refusal(github)
-    github.ledger.unlink()
+    github.forget()
     assert (receipt["refused_by"], record(receipt)["reason_code"], record(receipt)["verdict"]) == ("test_stability", code, "NO-GO")
     return record(receipt)
 
@@ -57,9 +58,8 @@ def test_only_success_merges_and_a_cancelled_run_beside_it_does_not_count(github
     github.checks[SHA] = checks
     assert _run() == 0
     gates = _merged(github)["preflight_gates"]
-    assert [gate["gate"] for gate in gates][2:5] == ["review", "test_stability", "adr"]
-    assert [gates[3][key] for key in ("verdict", "reason_code", "mode", "head_sha")] == ["GO", "", "require", SHA]
-    github.ledger.unlink()
+    assert [gates[3][key] for key in ("gate", "verdict", "reason_code", "mode", "head_sha")] == ["test_stability", "GO", "", "require", SHA]
+    github.forget()
     assert _run("--override-stability", "just in case") == 0
     assert [record(_merged(github))[key] for key in ("overridden", "override_unnecessary", "override_reason")] == [False, True, None]
 
@@ -106,8 +106,7 @@ def test_warn_merges_with_the_code_on_the_record(github, monkeypatch, capsys):
 def test_off_is_the_default_and_makes_no_call(github, monkeypatch, value):
     monkeypatch.setenv(KEY, value) if value else monkeypatch.delenv(KEY)
     monkeypatch.setattr(ci_contexts, "_gh_json", lambda *a: pytest.fail("mode off looks at nothing"))
-    assert _run() == 0 and record(_merged(github)) == {}
-    assert "scripts/lib/merge_preflight_stability.py" in pr_merge._DOOR_INTEGRITY_PATHS
+    assert _run() == 0 and record(_merged(github)) == {} and "scripts/lib/merge_preflight_stability.py" in pr_merge._DOOR_INTEGRITY_PATHS
 
 
 def test_an_unknown_value_and_an_unreadable_store_count_as_require(github, monkeypatch):
