@@ -748,7 +748,7 @@ def _fire(tmp_path: Path, dispatch_id: str, *, chain: dict, **spec_fields) -> "t
     data_dir, spec_file = _make_bundle(tmp_path, dispatch_id=dispatch_id)
     state_dir = data_dir / "state"
     spec = json.loads(spec_file.read_text(encoding="utf-8"))
-    spec_file.write_text(json.dumps({**spec, "model": "claude-opus-5-6", **chain, **spec_fields}), encoding="utf-8")
+    spec_file.write_text(json.dumps({**spec, **chain, **spec_fields}), encoding="utf-8")
 
     def _lane(*_args, handover, **_kwargs):
         dispatch_exit.finalize_lane_exit(handover, state_dir=state_dir, status="success", result=None)
@@ -771,9 +771,9 @@ def _fire(tmp_path: Path, dispatch_id: str, *, chain: dict, **spec_fields) -> "t
 def test_the_start_and_end_line_carry_the_identity_of_the_plan(tmp_path, monkeypatch):
     _door_env(monkeypatch, tmp_path / "vnx-data", lifecycle=True)
     start, end = _fire(tmp_path, "20261230-k4b-identity", chain=_CHAIN, track_id="audit-spoor")
-    # ``provider`` is the text of the enum: "claude", not "Provider.CLAUDE".
+    # The enum as text, not "Provider.CLAUDE"; the model is the one the plan resolved (the T0 pin), the spec names none.
     assert start == {**_CHAIN, "track_id": "audit-spoor", "provider": "claude",
-                     "model": "opus-5-6", "model_raw": "claude-opus-5-6"}
+                     "model": "opus", "model_raw": "opus"}
     assert end == start
 
 
@@ -787,5 +787,5 @@ def test_a_fire_without_a_chain_never_takes_the_one_of_an_earlier_fire(tmp_path,
     assert start["parent_dispatch"] == "none"
     # Every field is compared, so a ``task_class`` or tier on the line fails here too.
     assert start == {"track_id": "no-track:none-given", "parent_dispatch": "none", "provider": "claude",
-                     "model": "opus-5-6", "model_raw": "claude-opus-5-6"}
+                     "model": "opus", "model_raw": "opus"}
     assert end == start
