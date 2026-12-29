@@ -212,6 +212,8 @@ PROVIDER_SWITCHED_OFF = "provider_switched_off"
 GATE_QUOTA_REFUSAL_REASON = "lane_exhausted"
 # GitHub's rate limit refused a review's diff; here for the same reason as above.
 GATE_GITHUB_RATE_LIMITED_REASON = "github_rate_limited"
+# The PR has no change of its own; no reviewer was started (OI-3801).
+GATE_EMPTY_PR_DIFF_REASON = "empty_pr_diff"
 # The provider had no room for the codex model (OI-3736).
 GATE_MODEL_AT_CAPACITY_REASON = "model_at_capacity"
 

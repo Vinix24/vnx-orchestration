@@ -209,6 +209,17 @@ class _LocalPrDiff(str):
     """A diff built by :func:`_local_pr_diff`; the type is what names its source."""
 
 
+class EmptyPrDiff(RuntimeError):
+    """The PR has no change of its own, so there is nothing to review (OI-3801)."""
+
+
+def _require_diff(diff: str, pr_number: int) -> str:
+    """``diff`` as it is; one with nothing left after ``strip`` raises :class:`EmptyPrDiff`."""
+    if not diff.strip():
+        raise EmptyPrDiff(f"PR #{pr_number} has an empty diff: no reviewer was started")
+    return diff
+
+
 def _sourced_coverage(diff_text: str, max_chars: int) -> Dict[str, Any]:
     """``gate_depth.diff_coverage``, naming the source only for a local diff."""
     coverage = gate_depth.diff_coverage(diff_text, max_chars)
@@ -277,9 +288,7 @@ def _local_pr_diff(pr_number: int) -> _LocalPrDiff:
         "git", "diff", "--irreversible-delete", "--no-color", "--no-ext-diff", "--no-textconv",
         "--src-prefix=a/", "--dst-prefix=b/", merge_base, head,
     ], **_DIFF_STEP_RUN))
-    if not diff.strip():
-        raise RuntimeError("local PR diff: git diff gave an empty diff")
-    return _LocalPrDiff(diff)
+    return _LocalPrDiff(_require_diff(diff, pr_number))
 
 
 def _valid_worktree_token(token: Any) -> bool:
@@ -1427,10 +1436,16 @@ class GateRunner:
     def _prompt_or_rate_limit(
         self, gate: str, request_payload: Dict[str, Any], *, pr_number: Optional[int], pr_id: str,
     ) -> Tuple[str, Optional[Dict[str, Any]]]:
-        """``(prompt, None)``, or ``("", record)`` when GitHub's rate limit refused the diff."""
+        """``(prompt, None)``, or ``("", record)`` when the diff was rate limited or empty."""
         started = time.monotonic()
         try:
             prompt = self._resolve_prompt(gate, request_payload)
+        except EmptyPrDiff as exc:
+            # ``unavailable`` for the same reason as below: the next reviewer would read the same diff.
+            return "", self._record_lane_failure(
+                gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+                reason=_rec.EMPTY_PR_DIFF_REASON, reason_detail=str(exc), started=started, output_lines=0,
+            )
         except gh_failure.GhRefused as exc:
             # No wait, unlike the publication: a review has its own time limit and holds a review slot.
             # ``unavailable``, not ``not_executable``: that one ends the seat and hands it on.
@@ -1907,7 +1922,7 @@ class GateRunner:
         Raises RuntimeError when gh pr diff exits non-zero. One exception: GitHub's
         20,000-line refusal (``too_large`` / HTTP 406) builds the diff locally
         (OI-3312, :func:`_local_pr_diff`), and a failing local step raises too.
-        Never returns empty on failure — callers get a loud error, not silent empty.
+        Never returns empty: an empty diff raises :class:`EmptyPrDiff` (OI-3801).
         """
         if not pr_number:
             raise ValueError(
@@ -1925,7 +1940,7 @@ class GateRunner:
                 f"gh pr diff {pr_number} failed (exit {result.returncode}): "
                 f"{result.stderr.strip()}"
             )
-        return result.stdout
+        return _require_diff(result.stdout, pr_number)
 
     @staticmethod
     def _build_codex_prompt(request_payload: Dict[str, Any]) -> str:

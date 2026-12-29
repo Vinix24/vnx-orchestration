@@ -78,7 +78,7 @@ from receipt_verdict import HARD_FAILURE_STATUSES, SUCCESS_STATUSES  # noqa: E40
 # so importing it keeps this module's standalone-importable contract intact —
 # importing gate_recorder (which pulls the whole receipt stack) would not.
 from failure_classification import GATE_QUOTA_REFUSAL_REASON as QUOTA_REFUSAL_REASON  # noqa: E402
-from failure_classification import GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON  # noqa: E402
+from failure_classification import GATE_EMPTY_PR_DIFF_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON  # noqa: E402
 # The prefix of the one synthetic blocking entry gate_artifacts adds to a
 # rejection with no blocking finding (OI-1938). Imported, never copied: the
 # literal lives in failure_classification, and gate_artifacts imports it from
@@ -746,6 +746,7 @@ _UNBUILT_GATE_REASONS = frozenset({"gate_runner_missing"})
 # it is still reported loudly (a non-triggering notice, never a silent skip).
 _EXTERNAL_TRANSIENT_GATE_REASONS = frozenset({
     QUOTA_REFUSAL_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON,
+    GATE_EMPTY_PR_DIFF_REASON,  # the PR has no change; stopping the fabric cannot add one
 })
 
 # A rejection that carries no finding at all (ADR-080 besluit 4) is booked as

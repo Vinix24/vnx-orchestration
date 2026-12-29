@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import gate_depth  # noqa: E402
+import gate_outcome  # noqa: E402
 import gate_run_guard  # noqa: E402
 import gate_runner  # noqa: E402
 from gate_request_handler import GateRequestHandlerMixin  # noqa: E402
@@ -129,7 +130,7 @@ def test_failing_local_step_raises_with_its_name(repo, monkeypatch, step):
 def test_empty_local_diff_raises(repo, monkeypatch):
     clone, _ = repo
     _patch_run(monkeypatch, _git(clone, "rev-parse", "HEAD"))
-    with pytest.raises(RuntimeError, match="git diff.*empty"):
+    with pytest.raises(gate_runner.EmptyPrDiff, match="PR #7 has an empty diff"):
         GateRunner._fetch_gh_pr_diff(7)
 
 
@@ -191,6 +192,41 @@ def test_rate_limit_is_booked_and_the_request_runs_again(repo, tmp_path, monkeyp
     _patch_run(monkeypatch, head)
     runner.run(gate=gate, request_payload=payload, pr_number=7)
     assert launched == [gate]
+
+
+@pytest.mark.parametrize("gate", ["codex_gate", "gemini_review", "deepseek_gate"])
+@pytest.mark.parametrize("diff,large", [("", False), (" \n\t\n", False), ("", True)])
+def test_empty_diff_starts_no_reviewer(repo, tmp_path, monkeypatch, gate, diff, large):
+    clone, head = repo
+    if large:  # the local diff of a head that equals its base
+        head = _git(clone, "rev-parse", "main")
+    _patch_run(monkeypatch, head, gh_ok=None if large else diff)
+    monkeypatch.setattr(gate_runner.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(GateRunner, "_refuse_if_switched_off", lambda self, gate, **kw: None)
+    launched = []
+    for path in ("_run_subprocess_path", "_run_harness_lane_path"):
+        monkeypatch.setattr(GateRunner, path, lambda self, **kw: launched.append(kw["gate"]) or {})
+    runner = GateRunner(state_dir=tmp_path / "state", reports_dir=tmp_path / "reports")
+    payload = {"gate": gate, "status": "requested", "pr_number": 7, "branch": "feature", "commit_sha": head}
+
+    record = runner.run(gate=gate, request_payload=payload, pr_number=7)
+
+    assert not launched
+    assert (record.get("status"), record.get("reason")) == ("unavailable", "empty_pr_diff")
+    assert "PR #7" in record["reason_detail"]
+    assert "execution_id" not in record and "execution_id" not in payload
+    assert GateRequestHandlerMixin._classify_review_seat_failure(None, record) == "no_response"
+    assert not gate_run_guard.reviewer_ran(record)
+    assert gate_outcome._never_started(record)
+
+
+@pytest.mark.parametrize("diff", [
+    "diff --git a/x b/x\nold mode 100644\nnew mode 100755\n",
+    "diff --git a/i.png b/i.png\nBinary files a/i.png and b/i.png differ\n",
+])
+def test_mode_change_and_binary_diff_are_not_empty(repo, monkeypatch, diff):
+    _patch_run(monkeypatch, repo[1], gh_ok=diff)
+    assert GateRunner._fetch_gh_pr_diff(7) == diff
 
 
 def test_ordinary_pr_view_failure_raises_with_its_text(repo, monkeypatch):

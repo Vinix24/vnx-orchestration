@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Opt
 
 from atomic_io import atomic_write_json, slot_lock
 from failure_classification import (
-    GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON, GATE_QUOTA_REFUSAL_REASON,
+    GATE_EMPTY_PR_DIFF_REASON, GATE_GITHUB_RATE_LIMITED_REASON, GATE_MODEL_AT_CAPACITY_REASON, GATE_QUOTA_REFUSAL_REASON,
 )
 # The billing table is owned by gate_billing_table, not by this module: the door
 # reads it with only scripts/lib on sys.path, and this module's imports
@@ -345,6 +345,7 @@ def gate_provider_reachability(
 # is_quota_refusal_text below.
 QUOTA_REFUSAL_REASON = GATE_QUOTA_REFUSAL_REASON
 GITHUB_RATE_LIMITED_REASON = GATE_GITHUB_RATE_LIMITED_REASON
+EMPTY_PR_DIFF_REASON = GATE_EMPTY_PR_DIFF_REASON
 MODEL_AT_CAPACITY_REASON = GATE_MODEL_AT_CAPACITY_REASON
 
 # Infrastructure/execution failures — NOT semantic gate verdicts.
@@ -382,6 +383,7 @@ EXECUTION_FAILURE_REASONS: frozenset = frozenset({
     "connectors_not_closed",  # an MCP server of the codex seat is on, or could not be ruled out; never started
     # GitHub's rate limit refused the diff: no reviewer started; run again after the reset.
     GITHUB_RATE_LIMITED_REASON,
+    EMPTY_PR_DIFF_REASON,  # the PR has no change; no reviewer was started
     # The provider had no room for the codex model: no review; run again in a few minutes.
     MODEL_AT_CAPACITY_REASON,
     # ADR-102: the severity re-ask was not run or its answer refused: absence, not a verdict.

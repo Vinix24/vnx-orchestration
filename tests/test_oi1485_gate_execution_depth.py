@@ -247,6 +247,37 @@ def test_depth_measurement_matches_the_two_measured_shapes():
     )
 
 
+@pytest.mark.parametrize("mode", ["agentic", "single_shot"])
+@pytest.mark.parametrize("coverage,degenerate", [
+    ({"diff_chars": 0}, True), ({"diff_chars": 40}, False), ({}, None), ({"diff_chars": None}, None),
+])
+def test_a_measured_empty_diff_is_degenerate(mode, coverage, degenerate):
+    from gate_depth import (ExecutionDepth, degenerate_detail, from_dict, is_degenerate,
+                            single_shot_depth, with_diff_coverage)
+
+    if mode == "agentic":
+        base, unmeasured = ExecutionDepth(parsed=True, investigative_actions=1), False
+    else:  # unmeasured single_shot keeps its own rule: 0 characters is degenerate
+        base = single_shot_depth(int(coverage.get("diff_chars") or 0), False)
+        unmeasured = base.diff_chars == 0
+    depth = with_diff_coverage(base, coverage)
+
+    expected = unmeasured if degenerate is None else degenerate
+    assert is_degenerate(depth) is expected
+    assert is_degenerate(from_dict(depth.to_dict())) is expected
+    if mode == "agentic" and expected:
+        assert "diff was empty" in degenerate_detail(depth)
+
+
+def test_an_old_record_reads_back_without_the_new_field():
+    from gate_depth import ExecutionDepth, from_dict
+
+    old = ExecutionDepth(parsed=True, investigative_actions=1).to_dict()
+    assert "diff_measured" not in old
+    assert old["diff_chars"] == 0
+    assert from_dict(old).to_dict() == old
+
+
 def test_a_truncated_stream_still_yields_what_arrived():
     """A malformed line must not abort the count of the lines that parsed."""
     from gate_depth import measure_execution_depth
