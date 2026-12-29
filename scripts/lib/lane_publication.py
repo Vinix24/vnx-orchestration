@@ -97,6 +97,7 @@ class PublishOutcome:
     detail: str = ""  # what the lane fell back on (e.g. auto title), for the receipt
     pre_push: str = ""  # green, no_command, red, dirty, stale or not_run (the builder's pre-push record)
     pre_push_lines: "tuple[str, ...]" = ()  # the red lines, masked and capped
+    pushed: Optional[bool] = False  # True once the push landed, also without a PR; None: git broke off, unknown where
 
 
 def _git(*args: str, cwd: "Path | str", timeout: int = 30,
@@ -298,6 +299,15 @@ def trusted_push(*, wt_path: Path, sha: str, ref: str, remote_url: Optional[str]
         if proc.returncode != 0:
             return f"push_failed rc={proc.returncode}: {(proc.stderr or '').strip()[:400]}"
     return None
+
+
+def failed_push_state(error: str, *, started: bool) -> Optional[bool]:
+    """What a failed push did to the remote: ``False`` when nothing reached it, else ``None`` (unknown).
+
+    *error* is what git wrote. Its own ``[rejected]`` or ``[remote rejected]`` proves a refusal, and a push that
+    never *started* sent nothing. After a timeout or a lost connection the remote may hold the commit.
+    """
+    return None if started and "rejected]" not in error else False
 
 
 def commit_message(wt_path: Path, sha: str) -> "tuple[str, str]":
@@ -621,9 +631,10 @@ def publish(**kwargs) -> PublishOutcome:
     except subprocess.TimeoutExpired as exc:
         # Shared by every step: mask each argument before repr (an escaped newline would hide a match).
         argv = [secret_patterns.mask(str(arg)) for arg in exc.cmd]
-        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s")
+        return PublishOutcome(False, "lane_git_timeout", detail=f"{argv!r} after {exc.timeout}s", pushed=None)
     except OSError as exc:
-        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"))
+        return PublishOutcome(False, "lane_git_os_error", detail=secret_patterns.mask(f"{type(exc).__name__}: {exc}"),
+                              pushed=None)
 
 
 def _publish(
@@ -659,16 +670,18 @@ def _publish(
         return PublishOutcome(False, reason, sha=sha, detail=why, pre_push=pre)
     err = trusted_push(wt_path=wt_path, sha=sha, ref=ref, remote_url=remote_url)
     if err:
-        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre))
+        return record.end(PublishOutcome(False, "lane_push_failed", sha=sha, detail=err, pre_push=pre,
+                                         pushed=failed_push_state(
+                                             err, started=err.startswith(("push_timeout", "push_failed")))))
     if skip_pr:
-        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre))
+        return record.end(PublishOutcome(True, sha=sha, detail=_joined("pr_skipped", *notes), pre_push=pre, pushed=True))
     pr = ensure_pr(ref, repo_root, title=title, draft=draft, body=body)
     if pr["pr_number"] is None:
         why = str(pr["reason"])  # the push stands; a limit says nothing about whether a PR exists
         return record.end(PublishOutcome(False, RATE_LIMITED if why.startswith(RATE_LIMITED) else "lane_pr_failed", sha=sha,
-                                         detail=f"commit {sha} is pushed to {ref}; {why}", pre_push=pre))
+                                         detail=f"commit {sha} is pushed to {ref}; {why}", pre_push=pre, pushed=True))
     return record.end(PublishOutcome(True, pr_number=pr["pr_number"], sha=sha, detail=_joined(fallback, *notes),
-                                     pre_push=pre))
+                                     pre_push=pre, pushed=True))
 
 
 class _PublicationRecord:

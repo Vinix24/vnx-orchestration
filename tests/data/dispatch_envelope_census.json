@@ -2424,42 +2424,42 @@
     },
     {
       "file": "tests/test_lane_report_collection.py",
-      "line": 157,
+      "line": 158,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_lane_publish"
     },
     {
       "file": "tests/test_lane_report_collection.py",
-      "line": 161,
+      "line": 162,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_lane_publish"
     },
     {
       "file": "tests/test_lane_report_collection.py",
-      "line": 164,
+      "line": 165,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_lane_publish"
     },
     {
       "file": "tests/test_lane_reproduction.py",
-      "line": 50,
+      "line": 51,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_lane_reproduction.py",
-      "line": 54,
+      "line": 55,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_LaneExit"
     },
     {
       "file": "tests/test_lane_reproduction.py",
-      "line": 57,
+      "line": 58,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_work_then_govern"
@@ -2477,6 +2477,34 @@
       "mechanism": "direct-call",
       "module_target": "envelope_types",
       "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 39,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 184,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_enforce_push_pr"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 195,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_note_later_push"
+    },
+    {
+      "file": "tests/test_lifecycle_identity_block.py",
+      "line": 277,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_note_later_push"
     },
     {
       "file": "tests/test_login_ended_reason.py",
@@ -3656,6 +3684,7 @@
     "dispatch_envelope::_envelope_outcome",
     "dispatch_envelope::_isolated_worktree",
     "dispatch_envelope::_lane_publish",
+    "dispatch_envelope::_note_later_push",
     "dispatch_envelope::_only_untracked",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",

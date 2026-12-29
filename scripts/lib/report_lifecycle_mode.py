@@ -24,7 +24,7 @@ import os
 import sqlite3
 from collections import namedtuple
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
@@ -60,6 +60,7 @@ class LifecyclePath:
     attempt: Optional[int] = None
     end_outcome_id: Optional[str] = None
     end_pending: bool = False
+    start_line: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)  # of this attempt
 
     @property
     def is_v3(self) -> bool:
@@ -289,14 +290,15 @@ def decide(*, project_id: Optional[str], dispatch_id: str, state_dir: object,
     if not tenant:
         raise ReportPathRefused(did, "project_unknown", "this dispatch is v3, but no tenant could be resolved")
     chosen = _resolve_attempt(did, starts, row, attempt, report_written_at)
+    start = next((line for line in starts if _positive_int(line.get("attempt")) == chosen), {})
     end = _narrow_end(records, tenant, did, chosen)
     if end is None:
-        return LifecyclePath(MODE_V3, project_id=tenant, attempt=chosen, end_pending=True)
+        return LifecyclePath(MODE_V3, project_id=tenant, attempt=chosen, end_pending=True, start_line=start)
     outcome_id = str(end.get("outcome_id") or "").strip()
     if not outcome_id:
         raise ReportPathRefused(did, "end_outcome_id_missing",
             f"the end line of attempt {chosen} carries no outcome_id, so the report line cannot link")
-    return LifecyclePath(MODE_V3, project_id=tenant, attempt=chosen, end_outcome_id=outcome_id)
+    return LifecyclePath(MODE_V3, project_id=tenant, attempt=chosen, end_outcome_id=outcome_id, start_line=start)
 
 
 def _report_written_at(receipt: Mapping[str, Any], report_written_at: Any) -> Any:
@@ -324,6 +326,9 @@ def report_line(receipt: Dict[str, Any], *, state_dir: object,
     if "event" in line:
         line["event"] = REPORT_INGESTED_EVENT_TYPE
     line["project_id"], line["attempt"] = path.project_id, path.attempt
+    for name in ("parent_dispatch", "task_class", "tier_from", "tier_to"):  # ADR-119 decision 3: not the environment
+        if not line.get(name) and path.start_line.get(name):
+            line[name] = path.start_line[name]
     if path.end_pending:
         line["end_pending"] = True
     else:

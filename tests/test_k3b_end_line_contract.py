@@ -362,15 +362,11 @@ STAMP_VALUES = {
     "schema_version": 2,
     "writer_sha": "f" * 40,
     "status": "success",
-    # payload._stamp_identity / _stamp_observability_tier / _CHAIN_LINK_ENV_FIELDS
+    # payload._stamp_identity / _stamp_observability_tier
     "operator_id": "operator",
     "orchestrator_id": "T0",
     "agent_id": "deepseek-flash",
     "observability_tier": "tier-low",
-    "parent_dispatch": "dlv-parent",
-    "task_class": "01_code_generation",
-    "tier_from": "tier-low",
-    "tier_to": "tier-low",
     # payload._prepare_receipt / _stamp_ingested_at
     "open_items_created": 2,
     "ingested_at": "2020-01-01T00:00:00Z",

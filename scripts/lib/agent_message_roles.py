@@ -140,9 +140,8 @@ def _probe(pid: Any) -> Tuple[str, Optional[str]]:
 def _account() -> str:
     """The ADR-090 slot of this session's config folder; ``unknown`` is refused by every role."""
     try:
-        from permission_account_dirs import account_dirs
-        mine = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser().resolve()
-        return next((slot for slot, folder in account_dirs().items() if folder == mine), "unknown")
+        from identity_block import current_account_slot
+        return current_account_slot()
     except Exception:  # vnx-silent-except: an unreadable mapping is unknown, which no role accepts
         return "unknown"
 

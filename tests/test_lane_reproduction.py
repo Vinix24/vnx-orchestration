@@ -141,6 +141,11 @@ def test_an_unknown_base_is_never_counted_as_zero(lane):
     assert "other paths dropped: unknown" in result.completion_text and not lane.pr.called
 
 
+@pytest.mark.parametrize("status", ["success", "failure"])
+def test_a_verifier_is_recorded_as_not_pushed(lane, status):
+    assert lane.run(write_test, status=status).pushed is False
+
+
 def test_a_builder_with_the_same_tree_still_publishes(lane):
     result = lane.run(lambda wt: (write_test(wt), change_code(wt)), role="backend-developer")
     assert result.status == "success" and lane.pr.called and not lane.stored.exists()

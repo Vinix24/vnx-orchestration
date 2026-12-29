@@ -254,7 +254,9 @@ def _needs_token_backfill(receipt: dict, session_tokens: dict) -> bool:
     return bool(
         provider in CLAUDE_HARNESS_PROVIDERS
         and dispatch_id
-        and receipt.get("event_type") != "review_gate_request"  # asked, not run: the tokens are the builder's
+        # A gate request asked and did not run: the tokens are the builder's. A start line used none, and an
+        # end line is frozen in its intent: a field added later makes it read as another line.
+        and receipt.get("event_type") not in ("review_gate_request", "dispatch_started", "dispatch_finished")
         and (
             token_usage is None
             or (isinstance(token_usage, dict) and (

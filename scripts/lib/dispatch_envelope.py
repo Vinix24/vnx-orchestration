@@ -176,6 +176,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
     are published. Before that, whatever the worker left as ``.vnx/report/<id>.md`` and
     ``<id>.junit.xml`` is collected into the store's unified_reports (S3b), in every state."""
     _collect_lane_report(dispatch_id, wt_path, data_dir, attempt_started_at)  # a no-op when _work_then_govern already collected it
+    result.pushed = False  # nothing is pushed until the publication says so (ADR-119 decision 5)
     if state not in ("committed", "pushed"):
         return _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
                                          provider, terminal, ref), state
@@ -186,6 +187,7 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         ref=_normalize_work_ref(ref) or ref, base_sha=base_sha,
         remote_url=remote_url, skip_pr=skip_pr,
     )
+    result.pushed = published.pushed
     _append_pre_push_report(data_dir, dispatch_id, published, attempt_started_at)
     if not published.ok:
         logger.warning("envelope: lane publication REJECTED dispatch=%s reason=%s %s",
@@ -206,6 +208,12 @@ def _lane_publish(state, dispatch_id, wt_path, repo_root, ref, base_sha, result,
         result = dataclasses.replace(
             result, completion_text=f"{result.completion_text}\n[lane-publication] {published.detail}")
     return result, ("pushed" if published.detail != "nothing_to_publish" else state)
+
+
+def _note_later_push(result, pr_result) -> None:
+    """The own push of ``enforce_pr_exists`` (a salvage) counts too; one that broke off hides no push that landed."""
+    if pr_result.landed is True or (pr_result.landed is None and result.pushed is not True):
+        result.pushed = pr_result.landed
 
 
 def _unpublished_commits_fail(state, dispatch_id, wt_path, base_sha, result, receipts_file,
@@ -435,6 +443,7 @@ def _enforce_push_pr(
         )
         return result
 
+    _note_later_push(result, pr_result)
     if not pr_result.applicable:
         return result
     if pr_result.ok:
@@ -455,15 +464,9 @@ def _enforce_push_pr(
         "envelope: PR-enforcement REJECTED dispatch=%s state=%s — %s",
         dispatch_id, state, pr_result.reason,
     )
-    return _AdapterResult(
-        returncode=1,
-        completion_text=result.completion_text,
-        status="failure",
-        token_usage=result.token_usage,
-        error=_publication_error(state, pr_result.reason or ""),
-        session_id=result.session_id,
-        model=result.model,
-    )
+    # replace(): the failure keeps model_resolved and pushed.
+    return dataclasses.replace(result, returncode=1, status="failure",
+                               error=_publication_error(state, pr_result.reason or ""))
 
 
 def _publication_error(state: str, reason: str) -> str:
@@ -1360,6 +1363,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
         # Rij-7: enforce push+PR BEFORE the teardown removes the worktree (the only
         # handle to the local branch). Only when the worker itself reported success.
         # A finding-verifier publishes nothing: the lane takes its test file (ADR-126).
+        result.pushed = False  # a skipped publication is no push; the publication step overwrites it
         if result.status == "success" or is_verifier(enriched_spec.role):
             result = (partial(take_reproduction, _exit) if is_verifier(enriched_spec.role) else _enforce_push_pr)(
                 dispatch_id=plan.dispatch_id,
@@ -1372,8 +1376,7 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 target_remote_head=target_remote_head,
                 skip_pr=skip_pr,
                 work_ref=plan.work_ref,
-                provider=enriched_spec.provider,
-                terminal=enriched_spec.terminal_id,
+                provider=enriched_spec.provider, terminal=enriched_spec.terminal_id,
                 data_dir=enriched_spec.data_dir,
                 remote_url=remote_url, attempt_started_at=start,
             )
@@ -1400,8 +1403,8 @@ def _work_then_govern(_exit, plan, enriched_spec, run_worker, *, lane_word, stat
                 if _prior_result is not None
                 else f"{lane_word} dispatch raised before any worker result: {_work_exc!r} (OI-1743)"
             ),
-            session_id=_prior_result.session_id if _prior_result is not None else None,
-            model=_prior_result.model if _prior_result is not None else None,
+            **{name: getattr(_prior_result, name, None) for name in (
+                "session_id", "model", "model_resolved", "pushed")},
         )
         return _exit.govern(enriched_spec, result, start, end,
                             phantom_diff=_phantom_diff, integrity=integrity, base_ref=base_ref)

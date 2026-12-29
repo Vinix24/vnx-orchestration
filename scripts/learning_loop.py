@@ -53,7 +53,7 @@ from prevention_rule_store import (QUEUE_FILENAME, QueueUnreadable, approved_dec
 from project_scope import TenantUnresolved, resolve_stamp_project_id
 from qi_learning_approval import LearningApprovalRefused, append_usage_event, claim_approval, load_approval, preview
 from receipt_outcome import is_foreign_project
-from receipt_schema import DISPATCH_STARTED_EVENT_TYPE
+from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE
 
 _PATTERN_WRITERS = {"success_patterns": upsert_success_pattern, "antipatterns": upsert_antipattern}
 
@@ -129,6 +129,8 @@ def _is_unusable_provenance_receipt(receipt: Dict[str, Any]) -> bool:
     model_raw = receipt.get("model")
     model_sentinel = model_raw is None or str(model_raw).strip().lower() in _NONE_SENTINELS
     if not model_sentinel or is_review_gate_line(receipt):  # there ``unknown`` is the reviewer's
+        return False
+    if receipt.get("event_type") == DISPATCH_FINISHED_EVENT_TYPE:  # a real end; its start line named no provider
         return False
     if receipt.get("report_path"):
         return False

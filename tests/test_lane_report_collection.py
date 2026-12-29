@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 from unittest.mock import patch
 
@@ -153,7 +154,7 @@ def test_no_report_anywhere_collects_nothing(d):
 
 def test_lane_publish_collects_in_every_state_and_survives_errors(d):
     (d["rep"] / f"{DID}.md").write_text("r")
-    res = object()
+    res = types.SimpleNamespace()
     out, state = de._lane_publish("clean", DID, d["wt"], d["tmp"], "dispatch/x", None, res, data_dir=d["data"])
     assert (out, state) == (res, "clean")
     assert (d["out"] / f"{DID}.md").read_text() == "r"

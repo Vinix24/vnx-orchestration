@@ -34,6 +34,9 @@ from .idempotency import (
     _resolve_state_dir_env_first,
     _write_receipt_under_lock,
 )
+from identity_block import UNKNOWN
+from receipt_schema import DISPATCH_FINISHED_EVENT_TYPE, DISPATCH_STARTED_EVENT_TYPE, REPORT_INGESTED_EVENT_TYPE
+
 from .lifecycle import stamp_lifecycle
 from .receipt_finalize import classify_receipt_v2_warnings, commit_receipt_v2_fields, counter_path_beside
 from .validation import _validate_receipt
@@ -115,7 +118,8 @@ def _stamp_observability_tier(receipt: Dict[str, Any]) -> None:
     if receipt.get("observability_tier") is not None:
         return
     provider = str(receipt.get("provider") or "").lower().strip()
-    if not provider:
+    if not provider or (provider == UNKNOWN and receipt.get("event_type") in (
+            DISPATCH_STARTED_EVENT_TYPE, DISPATCH_FINISHED_EVENT_TYPE)):
         return
     try:
         sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
@@ -442,20 +446,32 @@ _CHAIN_LINK_ENV_FIELDS = (
 )
 
 
+def _names_its_own_chain(receipt: Dict[str, Any]) -> bool:
+    """True for a line whose chain-link fields never come from the environment (ADR-119 decision 3).
+
+    That environment is the one of whoever writes the line: a sweep that ends attempt A runs in the door of
+    B. A start line is on its own once the door passed its identity, which always gives it a ``track_id``.
+    """
+    event_type = str(receipt.get("event_type") or receipt.get("event") or "").strip()
+    return (event_type in (DISPATCH_FINISHED_EVENT_TYPE, REPORT_INGESTED_EVENT_TYPE)
+            or (event_type == DISPATCH_STARTED_EVENT_TYPE and "track_id" in receipt))
+
+
 def _stamp_model_identity(receipt: Dict[str, Any]) -> None:
     """Normalize model to the canonical wave7_models.yaml key + chain-link env fallback.
 
     dispatch-20260802-model-ssot-en-ketenlink: the door exports the chain-link
     fields (parent_dispatch / task_class / tier_from / tier_to) as env vars that
     the tmux worker pane inherits, so a worker-authored receipt lands the same
-    values the plan carried. Explicit caller-supplied fields are never
+    values the plan carried. A lifecycle line is the exception
+    (:func:`_names_its_own_chain`). Explicit caller-supplied fields are never
     overwritten. The model string is normalized to its canonical registry key
     (deepseek/deepseek-v4-pro -> deepseek-v4-pro, kimi-code/k3 -> kimi-k3,
     claude-sonnet-5 -> sonnet-5, ...) so the ledger is groupable per model.
     Best-effort: a normalizer failure leaves the raw string for the fail-closed
     validator to judge.
     """
-    for env_name, field in _CHAIN_LINK_ENV_FIELDS:
+    for env_name, field in () if _names_its_own_chain(receipt) else _CHAIN_LINK_ENV_FIELDS:
         if receipt.get(field):
             continue
         env_val = (os.environ.get(env_name) or "").strip()

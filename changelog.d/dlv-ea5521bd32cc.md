@@ -1,0 +1,1 @@
+- The end line of a dispatch names its track, parent, role, provider and model from its own start line, says whether the model was reported and whether the push landed, and the start line names the session and account that asked (ADR-119, V-7 part 1).

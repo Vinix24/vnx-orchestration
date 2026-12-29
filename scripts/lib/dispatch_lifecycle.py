@@ -218,6 +218,20 @@ def _append_end_line(document: Mapping[str, Any], *,
         return LINE_ALREADY_IN_LEDGER
 
 
+def _without_env_stamps(line: Mapping[str, Any], document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """*line* as an intent from before ADR-119 V-7 froze it.
+
+    The writer of that time put these four names on the line from its environment, after the freeze. When it
+    died before the publication, the next recovery finds a line that is right and must still publish it.
+    ``model_source`` is on every end line since then, so an intent without it is from before.
+    """
+    frozen = json.loads(document["line"])
+    if "model_source" in frozen:
+        return line
+    return {name: value for name, value in line.items()
+            if name in frozen or name not in ("parent_dispatch", "task_class", "tier_from", "tier_to")}
+
+
 def _verify_the_end_line(ledger: Path, document: Mapping[str, Any], *, just_appended: bool = False) -> None:
     """Step 3b: the ledger, not the append's return, proves the record landed.
 
@@ -239,7 +253,7 @@ def _verify_the_end_line(ledger: Path, document: Mapping[str, Any], *, just_appe
             f"{DISPATCH_FINISHED_EVENT_TYPE} records for (project_id={key[0]!r}, "
             f"dispatch_id={key[1]!r}, attempt={key[2]!r}) after the append, not exactly "
             "one; nothing was projected or published")
-    if not end_line_matches_intent(found[0], document):
+    if not end_line_matches_intent(_without_env_stamps(found[0], document), document):
         raise AppendReceiptError(
             "end_line_not_verified", EXIT_VALIDATION_ERROR,
             f"the ledger record for (project_id={key[0]!r}, dispatch_id={key[1]!r}, "
