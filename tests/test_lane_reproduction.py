@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import dispatch_enricher  # noqa: E402
 import dispatch_envelope as de  # noqa: E402
 import dispatch_worktree_isolation as dwi  # noqa: E402
+import lane_reproduction  # noqa: E402
 import phantom_guard  # noqa: E402
 from dispatch_spec import Provider  # noqa: E402
 from worker_permissions import PermissionProfile, match_bash_deny  # noqa: E402
@@ -109,7 +110,7 @@ def test_a_failed_store_or_worker_leaves_nothing_either(lane, status, error):
 
 
 def test_an_id_outside_the_store_writes_nothing(lane):
-    real = de.take_reproduction
+    real = lane_reproduction.take_reproduction
     with patch.object(de, "take_reproduction", lambda **kw: real(**{**kw, "dispatch_id": "../out"})):
         result = lane.run(write_test)
     assert "invalid dispatch id" in (result.error or "") and not list(lane.state.rglob(NAME))

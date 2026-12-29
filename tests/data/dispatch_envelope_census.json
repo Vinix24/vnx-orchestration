@@ -2445,21 +2445,21 @@
     },
     {
       "file": "tests/test_lane_reproduction.py",
-      "line": 48,
+      "line": 50,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_lane_reproduction.py",
-      "line": 52,
+      "line": 54,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_LaneExit"
     },
     {
       "file": "tests/test_lane_reproduction.py",
-      "line": 55,
+      "line": 57,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_work_then_govern"
