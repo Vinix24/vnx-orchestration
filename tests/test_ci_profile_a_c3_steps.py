@@ -154,7 +154,7 @@ def test_four_shards_with_one_run_id_ask_for_no_list_and_make_one_plan(tmp_path)
     files, mine = [f"tests/test_{n}.py" for n in "abcdefgh"], []
     for k in range(1, 5):
         done, calls, _ = _shard(tmp_path / str(k), "no-list", "5")
-        assert done.returncode == 0 and "runs" not in calls.replace("run download", ""), done.stderr + calls
+        assert done.returncode == 0 and "api " not in calls, done.stderr + calls
         source, xmls, reason = profile_a_shard.read_source(str(tmp_path / str(k) / "shard-source.json"))
         plan = tsp.build_result(files, 4, xmls, source, reason)
         assert plan["source"] == "junit:5"

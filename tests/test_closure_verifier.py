@@ -1340,6 +1340,13 @@ def test_other_conclusions_of_a_shard_stay_not_green_next_to_a_green_aggregator(
     assert cv._rollup_all_green([_cr(_AGG), _cr(_SHARDS[0], None, "PENDING")]) is False
 
 
+def test_the_skipped_source_job_counts_only_next_to_a_green_aggregator():
+    assert cv._rollup_all_green(_serial(skipped=_SHARDS + ["Profile A source"])) is True
+    assert cv._rollup_all_green(_serial("FAILURE", skipped=["Profile A source"])) is False
+    for conclusion in ("CANCELLED", "FAILURE", "", None, "SOMETHING_NEW"):
+        assert cv._rollup_all_green([_cr(_AGG), _cr("Profile A source", conclusion)]) is False, conclusion
+
+
 def test_an_empty_rollup_stays_not_green():
     assert cv._rollup_all_green([]) is False
 
@@ -1351,6 +1358,7 @@ def test_the_profile_a_names_match_the_workflow():
     aggregator = next(j for j in jobs.values() if j.get("name") == cv._PROFILE_A_AGGREGATOR)
     needed = {jobs[job_id]["name"] for job_id in aggregator["needs"]}
     assert needed == set(cv._PROFILE_A_NEEDED_JOBS)
+    assert jobs["profile-a-source"]["name"] in cv._PROFILE_A_SKIPPABLE_JOBS
     sys.path.insert(0, str(VNX_ROOT / "tests"))
     try:
         import ci_workflow_shape as shape

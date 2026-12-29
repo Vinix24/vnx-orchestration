@@ -741,7 +741,7 @@ def test_every_shard_exports_its_profile_and_uploads_under_its_own_job_id():
         assert job.steps == shards[0].steps, f"{job.name} does not run the same steps as shard 1"
     [upload] = [s for s in shards[0].steps if "actions/upload-artifact@" in (s.get("uses") or "")]
     assert upload["with"]["name"] == "${{ github.job }}" and "always()" in upload["if"]
-    gh_steps = [s for s in shards[0].steps if "gh " in (s.get("run") or "")]
+    gh_steps = [s for s in shards[0].steps if "fetch-source" in (s.get("run") or "")]
     assert gh_steps and all(s["env"]["GH_TOKEN"] == "${{ github.token }}" for s in gh_steps)
 
 

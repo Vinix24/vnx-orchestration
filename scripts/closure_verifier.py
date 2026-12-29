@@ -227,6 +227,8 @@ _PROFILE_A_AGGREGATOR = "Profile A (doctor + core tests)"
 _PROFILE_A_NEEDED_JOBS = frozenset(
     {f"Profile A shard ({k}/4)" for k in range(1, 5)} | {"Profile A guards"}
 )
+# Skipped in the serial mode too, but not needed by the aggregator: the job the shards need.
+_PROFILE_A_SKIPPABLE_JOBS = _PROFILE_A_NEEDED_JOBS | {"Profile A source"}
 
 
 def _profile_a_aggregator_green(rollup: List[Dict[str, Any]]) -> bool:
@@ -262,10 +264,10 @@ def _rollup_all_green(rollup: List[Dict[str, Any]]) -> bool:
             if (
                 item.get("status") == "COMPLETED"
                 and item.get("conclusion") == "SKIPPED"
-                and item.get("name") in _PROFILE_A_NEEDED_JOBS
+                and item.get("name") in _PROFILE_A_SKIPPABLE_JOBS
                 and _profile_a_aggregator_green(rollup)
             ):
-                # A skipped Profile A shard/guards job counts only next to a green aggregator.
+                # A skipped Profile A shard/guards/source job counts only next to a green aggregator.
                 continue
             if item.get("status") != "COMPLETED" or item.get("conclusion") != "SUCCESS":
                 return False
