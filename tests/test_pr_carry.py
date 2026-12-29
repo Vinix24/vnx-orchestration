@@ -386,7 +386,7 @@ def test_half_a_file_is_listed_and_hides_no_other_chain(world):
     ended(world)
     world.file().with_name("6.json").write_text('{"schema": "pr_carry/1", "pr"')
     world.file().with_name("notes.json").write_text("{}")
-    assert codes(chains(world, 5, 6)) == [("notes.json", "state_unreadable"), (6, "state_unreadable"), (5, "ready")]
+    assert codes(chains(world, 5, 6)) == [(6, "state_unreadable"), ("notes.json", "state_unreadable"), (5, "ready")]
     assert codes(chains(world, 5)) == [("notes.json", "state_unreadable"), (5, "ready")]
 
 
