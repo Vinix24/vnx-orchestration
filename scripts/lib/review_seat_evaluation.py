@@ -340,6 +340,12 @@ def read_request(requests_dir: Path, pr_id: str, gate: str) -> Optional[Dict[str
     return None
 
 
+def request_unreadable(requests_dir: Path, pr_id: str, gate: str) -> bool:
+    """Is a request record of ``gate`` on disk that is no JSON object? :func:`read_request` answers ``None`` for
+    that and for no record at all; a caller that would act on the absence asks this first."""
+    return any(path.is_file() and _load_json(path) is None for path in _request_paths(Path(requests_dir), pr_id, gate))
+
+
 def stated_seat(requests_dir: Path, pr_id: str, gate: str, head_sha: Optional[str]) -> str:
     """The ``seat`` ``gate``'s own request states, when that request is about this head; else ``""``."""
     request = read_request(requests_dir, pr_id, gate)
