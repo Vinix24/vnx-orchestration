@@ -290,3 +290,43 @@ stability did not run".
 `python3` that has the tools of `scripts/ci/profile_a_constraints.txt`. The
 command of run C makes `.vnx-data/` and `build/` and stops when one is there:
 run it in a clean worktree of its own, and remove the new ones afterwards.
+
+### Open findings
+
+`scripts/ci/test_stability_memory.py` remembers an unstable test and repeats it.
+The job `Test stability` reads the open findings, repeats them (also on a push that
+changes no test) and records what stays open. A branch from before the program does
+not hold it: the job warns and runs without memory.
+
+A red job: repair the test and push; or put it on `scripts/ci/test_exclusions.txt`
+with an item; or, when the summary says that the read failed, press rerun.
+
+The record is the last line a run of `record` prints: `test-stability-record: ` and
+one line of JSON with `pr`, `head`, `unread` and `open`. A finding in `open` is
+`test` (node id), `shape` (`A`, `B`, `C` or `D`, the first run that failed), `files`
+(the files of that run) and `since` (the head that found it).
+
+| Subcommand | What it does |
+|---|---|
+| `read --repo --branch --pr --run-id --attempt --output` | the open findings of the job logs of earlier attempts |
+| `again --root --head --open --output [--times 30] [--budget-seconds 1800]` | repeats them, company and shape as they were |
+| `record --pr --head --report --open --again --output` | what stays open, a table in the job summary (none when nothing is open or new and the memory was read whole), the record |
+
+By hand, in a clean worktree, with a file you write yourself:
+
+```sh
+cat > "$TMPDIR/open.json" <<'JSON'
+{"open": [{"test": "tests/test_x.py::test_y", "shape": "B", "files": ["tests/test_x.py"], "since": "hand"}]}
+JSON
+python3 scripts/ci/test_stability_memory.py again --head "$(git rev-parse HEAD)" --open "$TMPDIR/open.json" --output "$TMPDIR/again.json"
+```
+
+`read` writes a state: `ok`, `expired` (a log is gone) or `read_error` (a rerun of
+the job repairs it). `again` gives each finding a word: `red` (one test of the
+company failed, whichever), `cleared` (all repeats green), `removed`, `excluded` (on
+`test_exclusions.txt`) or `cut_off` (not all repeats were done, or the named test was
+skipped). `read` names a completed job without steps (cancelled before it got a
+runner, so it has no log) under `without_record`. Only `cleared`, `removed` and `excluded` close a finding. `record` exits 4
+when a repeat stayed red, also on the head that found it, else 3 when `unread` is true or a
+finding is `cut_off`, else 0. Thirty repeats miss a test that fails 1 in 30 times in
+36% of the cases.

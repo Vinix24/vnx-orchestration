@@ -733,6 +733,18 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "marked ready.",
         scope="project",
         subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_RED_MAIN_FOLLOW_SINCE": _e(
+        "VNX_RED_MAIN_FOLLOW_SINCE", "string", "", "gate",
+        "First day (YYYY-MM-DD) whose red runs of main the daily job follows. Empty: it does "
+        "not follow them.",
+        scope="project", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
+    "VNX_RED_MAIN_RERUN_WORKFLOWS": _e(
+        "VNX_RED_MAIN_RERUN_WORKFLOWS", "string", "", "gate",
+        "Workflow names, comma separated, whose old red runs of main may be started again. "
+        "Never name a workflow that deploys. Empty: none.",
+        scope="project", approval=True,
+        subsystem="governance-enforcement-stack", status="ACTIVATE", read_site_wired=True),
     "VNX_CI_RECORD_MAX_CALLS": _e(
         "VNX_CI_RECORD_MAX_CALLS", "integer", "1000", "gate",
         "GitHub call budget per project per night for ci_run/1 collection (ADR-097 section 3; "

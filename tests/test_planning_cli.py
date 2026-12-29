@@ -157,6 +157,7 @@ def _plan_attest_args(
         reason=reason,
         approval_id=approval_id,
         json=json,
+        repo_root=str(state_dir.parent),  # the pass record lands under tmp_path
     )
 
 

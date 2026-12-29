@@ -1,0 +1,1 @@
+- The job `Test stability` now repeats the unstable tests that earlier heads of a PR left open, and stays red until they hold, are excluded or are removed.
