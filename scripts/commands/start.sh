@@ -225,7 +225,7 @@ cmd_start() {
       # The T0 auto-compacts above the HARD rotation band (flag: this session only, not inherited
       # by the `claude -p` workers the T0 starts). A failed budget call must not block the start.
       local t0_settings t0_settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
-      t0_settings="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --claude-settings 2>/dev/null)" || t0_settings=""
+      t0_settings="$(python3 "$VNX_HOME/scripts/lib/t0_context_budget.py" --claude-settings --project-root "$PROJECT_ROOT" 2>/dev/null)" || t0_settings=""
       if ! [[ $t0_settings =~ $t0_settings_re ]]; then
         log "compact-window: t0_context_budget.py --compact-window failed (got '${t0_settings}'); launching with 700000"
         t0_settings='{"autoCompactWindow":700000,"idleCompaction":false}'
