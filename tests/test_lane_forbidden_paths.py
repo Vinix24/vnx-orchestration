@@ -65,9 +65,18 @@ def mode_only(env):
 
 
 def nested_repository(env):
-    git(env["repo"], "config", "--global", "diff.ignoreSubmodules", "all")
+    # the trusted read drops every GIT_ variable, so only the file in HOME reaches it
+    git(env["repo"], "config", "--file", os.path.expanduser("~/.gitconfig"), "diff.ignoreSubmodules", "all")
     git(env["wt"], "update-index", "--add", "--cacheinfo", f"160000,{env['base']},{LISTED}/tool")
     git(env["wt"], "commit", "-qm", "work")
+
+
+def merge_commit_only(env):
+    git(env["wt"], "checkout", "-qb", "side")
+    commit_files(env, {"side.md": "x"})
+    git(env["wt"], "checkout", "-q", f"dispatch/{DID}")
+    git(env["wt"], "merge", "-q", "--no-ff", "--no-commit", "side")
+    commit_files(env, {f"{LISTED}/a.md": "x"})
 
 
 REFUSED = {
@@ -78,6 +87,7 @@ REFUSED = {
     "symlink": link,
     "mode only": mode_only,
     "nested repository": nested_repository,
+    "merge commit only": merge_commit_only,
     "added and removed": lambda env: (commit_files(env, {f"{LISTED}/a.md": "x"}), git(env["wt"], "rm", "-q", f"{LISTED}/a.md"),
                                       commit_files(env, {})),
     "renamed to": lambda env: (on_main(env, {"open/a.md": "x"}), move(env, "open/a.md", f"{LISTED}/a.md")),
@@ -92,12 +102,11 @@ PUBLISHED = {
 
 
 @pytest.mark.parametrize("case", REFUSED)
-def test_a_published_change_of_a_listed_path_is_refused_and_not_named(env, lane, monkeypatch, caplog, capsys, case):
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(lane.home / "gitconfig"))
+def test_a_published_change_of_a_listed_path_is_refused_and_not_named(env, lane, caplog, capsys, case):
     REFUSED[case](env)
     out = lane.go()
     assert (out.reason, out.detail, remote_sha(env)) == (FOUND, "forbidden path #1, paths=1", ""), out
-    assert "private/" not in f"{out!r}{caplog.text}{capsys.readouterr()}".lower()
+    assert LISTED not in f"{out!r}{caplog.text}{capsys.readouterr()}".lower()
 
 
 @pytest.mark.parametrize("case", PUBLISHED)
