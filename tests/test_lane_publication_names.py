@@ -35,7 +35,7 @@ def lane(env, tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (said.opened.append(self), real_read(self, *a, **k))[1])
     monkeypatch.setattr(subprocess, "run", gh_only(gh))
     if module := sys.modules.get("publication_names"):
-        module._notice_absent.cache_clear()
+        module._notice_absent.cache_clear(), module._says_private.cache_clear()
 
     def go(ref=f"dispatch/{DID}", url=None):
         with patch("lane_publication.ensure_pr", side_effect=ok_pr), \
@@ -100,7 +100,7 @@ def test_the_setting_the_visibility_and_the_list_decide(env, lane, monkeypatch, 
             lane.names.unlink()
     outs = [lane.go(), lane.go()]
     assert [out.reason for out in outs] == [reason] * 2 and bool(remote_sha(env)) == (reason is None), outs
-    assert lane.asked == (2 if mode is None and lists != "absent" else 0)
+    assert lane.asked == (1 if mode is None and lists != "absent" else 0)  # once per process
     assert capsys.readouterr().err.count("no list of private names") == (mode is None and lists == "absent")
     assert reason or not {lane.names, lane.clients} & set(lane.opened)
 

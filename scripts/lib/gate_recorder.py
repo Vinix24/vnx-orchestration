@@ -41,6 +41,7 @@ import gate_lane_rows
 import gate_status
 import provider_reachability
 import provider_switch
+from publication_guard import text_refusal
 from review_report_counts import counts_for_payload
 
 logger = logging.getLogger(__name__)
@@ -827,12 +828,17 @@ def close_pr(pr_number: int, comment: str, *, repo: str) -> Tuple[bool, str]:
     way. ``gh`` posts the comment before it closes, so a close that fails can
     leave the comment behind. Without a repo nothing is closed: ``gh`` would
     take the cwd's. A ``gh`` that is missing, times out or exits non-zero is
-    ``(False, reason)``, never an exception.
+    ``(False, reason)``, never an exception. A comment that holds a secret or a
+    private name is left out: the PR is closed and the answer is ``(True, why)``.
     """
     if not repo:
         return False, "no repo given: a PR is never closed in the repo of the cwd"
     if shutil.which("gh") is None:
         return False, "gh is not on PATH"
+    refused, detail = text_refusal((("pr_comment", comment),), lambda: f"https://github.com/{repo}") if comment else (None, "")
+    if refused:
+        logger.warning("PR #%s is closed without its comment: %s (%s)", pr_number, refused, detail)
+        comment = ""
     try:
         proc = subprocess.run(
             ["gh", "pr", "close", str(pr_number), "--repo", repo, *(["--comment", comment] if comment else [])],
@@ -842,7 +848,7 @@ def close_pr(pr_number: int, comment: str, *, repo: str) -> Tuple[bool, str]:
         return False, f"{type(exc).__name__}: {exc}"
     if proc.returncode != 0:
         return False, (proc.stderr or proc.stdout or "").strip()[:300] or f"gh exited {proc.returncode}"
-    return True, ""
+    return True, f"comment withheld, {refused}: {detail}" if refused else ""
 
 
 # ---------------------------------------------------------------------------

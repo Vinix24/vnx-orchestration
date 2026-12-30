@@ -1,6 +1,7 @@
 """Paths a project never publishes are refused before the push (ADR-100 A2). Every path and name is invented."""
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -30,6 +31,8 @@ def lane(env, tmp_path, monkeypatch):
         said.asked += 1
         return subprocess.CompletedProcess(cmd, *ANSWERS[said.answer], "")
     monkeypatch.setattr(subprocess, "run", gh_only(gh))
+    if module := sys.modules.get("publication_names"):
+        module._says_private.cache_clear()
 
     def go():
         said.asked = 0

@@ -770,7 +770,10 @@ def _push_seal_branch(project_root: Path, branch_name: str) -> None:
     refused, detail, push_args = push_refusal(project_root, branch_name, source=branch_name)
     if refused:
         raise RuntimeError(f"git push refused in {project_root}: {refused}: {detail}")
-    proc = push_read(project_root, push_args, timeout=30)
+    try:
+        proc = push_read(project_root, push_args, timeout=30)
+    except subprocess.TimeoutExpired:  # its message holds the whole command line, so only this word goes on
+        raise RuntimeError(f"git push failed in {project_root}: push_timed_out") from None
     if proc.returncode != 0:
         raise RuntimeError(f"git push failed in {project_root}: {(proc.stderr or '').strip()[:500]}")
     record_push(project_root, push_args)

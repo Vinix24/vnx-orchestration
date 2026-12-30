@@ -1,14 +1,15 @@
 """The reading of ``lane_publication`` for the pushes of ``pr_enforcement`` (ADR-100 A2).
 
-``push_refusal`` gives ``(reason, detail, push_args)`` and never raises: an exception refuses. ``push_args`` is all that
+``text_refusal`` gives ``(reason, detail)``; ``push_refusal`` adds ``push_args``. Neither raises: an exception refuses. ``push_args`` is all that
 may be pushed, ``[<address it read>, <commit it read>:refs/heads/<ref>]``, and ``None`` on a refusal.
 ``push_read`` sends it from the lane's own bare repository, so the git configuration of the worktree does not move it.
 No detail and no log line holds a name, a domain, a secret or a path.
 """
 import logging
+import os
 import subprocess
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple, Union
+from typing import Callable, Iterable, List, Optional, Tuple, Union
 
 import lane_publication as lane
 import publication_names
@@ -25,6 +26,23 @@ def origin_push_url(root: Union[Path, str]) -> Callable[[], str]:
         done = lane._git("remote", "get-url", "--push", "--all", "origin", cwd=root)
         urls = done.stdout.splitlines()
         return urls[0] if done.returncode == 0 and len(urls) == 1 else ""
+    return ask
+
+
+def gh_target_url(root: Union[Path, str]) -> Callable[[], str]:
+    """For a ``gh`` call without ``--repo``: the address of ``origin`` only when ``gh`` can mean nothing else, else ``""``."""
+    def ask() -> str:
+        if "GH_REPO" in os.environ:
+            return ""
+        remotes = lane._git("remote", cwd=root)
+        if remotes.returncode != 0 or remotes.stdout.split() != ["origin"]:
+            return ""
+        chosen = lane._git("config", "--get", "remote.origin.gh-resolved", cwd=root)
+        if chosen.returncode not in (0, 1) or chosen.stdout.strip() not in ("", "base"):  # 1: the key is not set
+            return ""
+        fetch = lane._git("remote", "get-url", "--all", "origin", cwd=root)
+        url = origin_push_url(root)()
+        return url if fetch.returncode == 0 and fetch.stdout.splitlines() == [url] else ""
     return ask
 
 
@@ -104,3 +122,15 @@ def record_push(root: Union[Path, str], push_args: List[str]) -> None:
         updated = False
     if not updated:
         logger.warning("pushed, but the tracking ref of origin was not updated")
+
+
+def text_refusal(texts: Iterable[Tuple[str, str]], push_url: Callable[[], str]) -> Verdict:
+    """Why these ``(place, text)`` pairs may not go to the repository of *push_url*; a place is a fixed word of the caller."""
+    def verdict() -> Verdict:
+        pairs = [(place, text, None) for place, text in texts]
+        # long_value masks and names no refusal (ADR-076 decision 9): the review-cap marker line would always hit it
+        if hits := [f"{place}: {name}" for place, text, _ in pairs
+                    for name in lane._hit_names(text, None) if name != "long_value"]:
+            return SECRET, "; ".join(hits)
+        return publication_names.refusal(pairs, lambda: publication_names.is_private(push_url))
+    return _checked("text", verdict)

@@ -49,6 +49,7 @@ from gate_obligations import (
     obligation_matches_pr,
 )
 from gate_result_parser import evidence_error
+from publication_guard import gh_target_url, text_refusal
 from gate_status import REQUEST_ORIGIN_DOOR, decided_verdict, has_complete_evidence
 from governance_emit import _classify_lane_log_text
 import harness_seat_admission
@@ -2559,6 +2560,9 @@ class GateRequestHandlerMixin:
         return None
 
     def _trigger_github_comment(self, pr_number: int, comment_body: str) -> tuple:
+        refused, detail = text_refusal((("pr_comment", comment_body),), gh_target_url("."))
+        if refused:
+            return (STATE_BLOCKED, refused, detail)
         proc = subprocess.run(
             ["gh", "pr", "comment", str(pr_number), "--body", comment_body],
             capture_output=True,
@@ -2920,6 +2924,10 @@ class GateRequestHandlerMixin:
         payload["status"] = "queued"
         if os.environ.get("VNX_CLAUDE_GITHUB_REVIEW_TRIGGER", "0") == "1":
             comment = os.environ.get("VNX_CLAUDE_GITHUB_REVIEW_COMMENT", "@claude review")
+            refused, detail = text_refusal((("pr_comment", comment),), gh_target_url("."))
+            if refused:
+                payload.update(status="blocked", reason=refused, reason_detail=detail)
+                return
             proc = subprocess.run(
                 ["gh", "pr", "comment", str(pr_number), "--body", comment],
                 capture_output=True,

@@ -44,14 +44,21 @@ def _mode() -> str:
     return value if value in ("public", "off") else "refuse"
 
 def is_private(push_url: Callable[[], str]) -> bool:
-    """One read of GitHub for the address that is pushed to. Only a clear yes is private; everything else counts as public."""
+    """Only a clear yes of GitHub for the address that is pushed to is private; everything else counts as public."""
     try:
         from ci_snapshot import _ORIGIN
-        if (repo := _ORIGIN.fullmatch(push_url())) is None:
-            return False
-        done = subprocess.run(["gh", "api", "--hostname", "github.com", f"repos/{repo[1]}"], capture_output=True, text=True, timeout=20)
-        return done.returncode == 0 and json.loads(done.stdout)["private"] is True
+        repo = _ORIGIN.fullmatch(push_url())
+        return repo is not None and _says_private(repo[1])
     except Exception as exc:  # no answer: the check goes on
+        logger.warning("the visibility of the repository is unknown (%s); it counts as public", type(exc).__name__)
+        return False
+
+@lru_cache(maxsize=None)  # one question per repository and process; no answer is kept too, as public
+def _says_private(repo: str) -> bool:
+    try:
+        done = subprocess.run(["gh", "api", "--hostname", "github.com", f"repos/{repo}"], capture_output=True, text=True, timeout=20)
+        return done.returncode == 0 and json.loads(done.stdout)["private"] is True
+    except Exception as exc:
         logger.warning("the visibility of the repository is unknown (%s); it counts as public", type(exc).__name__)
         return False
 
