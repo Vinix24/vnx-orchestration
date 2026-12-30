@@ -843,6 +843,14 @@ def _stub_gate_identity_gh_calls(monkeypatch: pytest.MonkeyPatch) -> None:
         return
 
     real_run = gate_recorder.subprocess.run
+    real_view = gate_recorder._gh_pr_view_json
+    offline_commits = [{"messageHeadline": "fix: offline", "messageBody": ""}]  # read, no Dispatch-ID
+
+    def view(pr_number, field, *args, **kwargs):
+        # A test that hides gh from ``shutil.which`` never reaches the subprocess stub below.
+        if field == "commits" and gate_recorder.shutil.which("gh") is None:
+            return offline_commits
+        return real_view(pr_number, field, *args, **kwargs)
 
     def base_lookup(argv) -> bool:
         words = list(argv)
@@ -855,10 +863,14 @@ def _stub_gate_identity_gh_calls(monkeypatch: pytest.MonkeyPatch) -> None:
             and list(argv[:3]) == ["gh", "pr", "view"]
             and ((argv[4] == "--json" and argv[5] in ("headRefOid", "headRefName", "commits")) or base_lookup(argv))
         ):
+            if argv[5] == "commits":  # read, and no Dispatch-ID: codex keeps its seat
+                answer = json.dumps({"commits": offline_commits})
+                return _subprocess.CompletedProcess(list(argv), 0, stdout=answer, stderr="")
             return _subprocess.CompletedProcess(list(argv), 1, stdout="", stderr="")
         return real_run(argv, **kwargs)
 
     monkeypatch.setattr(gate_recorder.subprocess, "run", fake_run)
+    monkeypatch.setattr(gate_recorder, "_gh_pr_view_json", view)
 
 
 @pytest.fixture(autouse=True)
