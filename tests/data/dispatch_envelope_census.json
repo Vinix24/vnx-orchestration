@@ -310,105 +310,98 @@
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 35,
+      "line": 37,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "EnvelopeSpec"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 36,
+      "line": 38,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "LaneRouter"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 37,
+      "line": 39,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 237,
+      "line": 245,
       "mechanism": "patch-string",
       "module_target": "envelope_govern",
       "symbol": "_archive_dispatch_events"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 238,
+      "line": 246,
       "mechanism": "patch-string",
       "module_target": "envelope_govern",
       "symbol": "_clear_dispatch_events"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 398,
+      "line": 406,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "CodexAdapter"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 403,
+      "line": 411,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 623,
+      "line": 631,
       "mechanism": "logger-name",
       "module_target": "envelope_govern_support",
       "symbol": ""
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 657,
+      "line": 665,
       "mechanism": "logger-name",
       "module_target": "envelope_govern_support",
       "symbol": ""
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 659,
+      "line": 667,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_receipt_exists_for_dispatch"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 849,
+      "line": 872,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 945,
+      "line": 968,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_govern"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 958,
+      "line": 981,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_dispatch_envelope.py",
-      "line": 978,
-      "mechanism": "direct-call",
-      "module_target": "dispatch_envelope",
-      "symbol": "_AdapterResult"
-    },
-    {
-      "file": "tests/test_dispatch_envelope.py",
-      "line": 995,
+      "line": 1001,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
@@ -416,6 +409,13 @@
     {
       "file": "tests/test_dispatch_envelope.py",
       "line": 1018,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_AdapterResult"
+    },
+    {
+      "file": "tests/test_dispatch_envelope.py",
+      "line": 1041,
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "_AdapterResult"
@@ -2319,7 +2319,7 @@
     },
     {
       "file": "tests/test_lane_inputs.py",
-      "line": 371,
+      "line": 384,
       "mechanism": "patch-string",
       "module_target": "dispatch_envelope",
       "symbol": "ClaudeSubprocessAdapter.run"
@@ -2540,6 +2540,27 @@
       "mechanism": "direct-call",
       "module_target": "dispatch_envelope",
       "symbol": "run_envelope_headless_plan"
+    },
+    {
+      "file": "tests/test_nested_repository.py",
+      "line": 67,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_only_untracked"
+    },
+    {
+      "file": "tests/test_nested_repository.py",
+      "line": 109,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_work_then_govern"
+    },
+    {
+      "file": "tests/test_nested_repository.py",
+      "line": 112,
+      "mechanism": "direct-call",
+      "module_target": "dispatch_envelope",
+      "symbol": "_AdapterResult"
     },
     {
       "file": "tests/test_oi1372_pr_enforcement_branch_resolution.py",
@@ -3714,6 +3735,7 @@
     "dispatch_envelope::_lane_publish",
     "dispatch_envelope::_note_later_push",
     "dispatch_envelope::_only_untracked",
+    "dispatch_envelope::_phantom_diff_or_none",
     "dispatch_envelope::_pre_spawn_failure",
     "dispatch_envelope::_prepare_with_data_dir",
     "dispatch_envelope::_prompt_receiver",
@@ -3722,6 +3744,7 @@
     "dispatch_envelope::_raw_paths",
     "dispatch_envelope::_receipts_file_for",
     "dispatch_envelope::_refuse_content",
+    "dispatch_envelope::_refuse_nested",
     "dispatch_envelope::_resolve_base_sha",
     "dispatch_envelope::_spawn_marker",
     "dispatch_envelope::_stamp_headless_start",

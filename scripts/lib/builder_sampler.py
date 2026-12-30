@@ -13,6 +13,7 @@ import subprocess
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from builder_liveness import shown_command
+from nested_repository import IGNORE_NESTED
 
 SAMPLE_INTERVAL_SECONDS = 60
 GAP_INTERVALS = 3

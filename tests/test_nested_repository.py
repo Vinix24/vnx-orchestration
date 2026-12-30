@@ -69,7 +69,7 @@ ENTRY_POINTS = {
     "removal_guard": lambda t: worktree_removal_guard._evidence(t.wt),
     "inventory": lambda t: worktree_inventory.git_status_bytes(t.wt),
     "lane_files_measure": lambda t: worktree_lane_files.measure(t.wt, t.repo),
-    "lane_files_unsaved": lambda t: worktree_lane_files._unsaved(t.wt, ["gone"], t.repo),
+    "lane_files_unsaved": lambda t: worktree_lane_files._unsaved(t.wt, ["f"], t.repo),
     "salvage_status": lambda t: worktree_salvage._status_entries(t.wt),
     "salvage_patches": lambda t: worktree_salvage._patch_bodies(t.wt, t.head, [], []),
     "kimi_changes": lambda t: kimi_spawn._worktree_has_changes(t.wt, base_ref="main"),
