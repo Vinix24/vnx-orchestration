@@ -86,7 +86,22 @@ HELP
   local git_branch
   git_branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
-  if [ -n "$(git -C "$wt_dir" status --porcelain 2>/dev/null)" ]; then
+  # Exit 0: no repository below the worktree. 1 with a path: one. Anything else: not known.
+  local nested nested_rc=0 unread=""
+  nested="$(python3 "$VNX_HOME/scripts/lib/nested_repository.py" "$wt_dir")" || nested_rc=$?
+  if [ "$nested_rc" -eq 1 ] && [ -n "$nested" ]; then
+    unread="nested_repository: $nested inside the worktree; the repository there was not read"
+  elif [ "$nested_rc" -ne 0 ]; then
+    unread="Could not look for a repository inside the worktree (exit $nested_rc); it was not read completely"
+  fi
+
+  if [ -n "$unread" ]; then
+    git_dirty=true
+    verdict="NO-GO"
+    blockers=$((blockers + 1))
+    details="${details}\n  BLOCKER: ${unread//\\/\\\\}"  # echo -e below must not expand the path
+    [ "$json_output" = false ] || err "[merge-preflight] $unread"  # the JSON holds no details
+  elif [ -n "$(git -C "$wt_dir" status --porcelain --ignore-submodules=dirty 2>/dev/null)" ]; then
     git_dirty=true
     verdict="NO-GO"
     blockers=$((blockers + 1))

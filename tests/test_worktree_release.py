@@ -18,6 +18,7 @@ if str(_LIB_DIR) not in sys.path:
     sys.path.insert(0, str(_LIB_DIR))
 
 from _marker_hooks import HOOK_PLACES, install_marker_hooks
+import worktree_release
 from worktree_release import (
     ReleaseEntry,
     ReleaseReport,
@@ -300,6 +301,48 @@ def test_rescue_dry_run_unpushed(tmp_path):
     assert success is True
     assert branch == "feature/rescue-unpushed-1"
     assert commit == "[would push]"
+
+
+def test_rescue_dry_run_both(tmp_path):
+    result = rescue_worktree(str(tmp_path), "feature/dry-both", "both", dry_run=True)
+    assert result == (True, "feature/dry-both", "[would commit+push]")
+
+
+def _fail_status(monkeypatch):
+    run = worktree_release._run
+    monkeypatch.setattr(worktree_release, "_run", lambda argv, **kw: subprocess.CompletedProcess(
+        argv, 128, "", "fatal: unreadable\n") if "status" in argv else run(argv, **kw))
+
+
+def test_release_keeps_a_locked_tree_whose_status_fails(tmp_path, monkeypatch):
+    local = _init_git_repo_with_origin(tmp_path)
+    wt = local / ".vnx-data" / "worktrees" / "status-fails-wt"
+    _make_worktree(local, "feature/status-fails", wt)
+    (wt / "data.txt").write_text("precious data\n")
+    _lock_worktree(local, str(wt))
+    _fail_status(monkeypatch)
+
+    (entry,) = release_locked_worktrees(repo_root=local, dry_run=False).entries
+
+    assert entry.error.startswith("git status failed"), entry
+    assert not entry.rescued and not entry.removed
+    assert (wt / "data.txt").read_text() == "precious data\n"
+    assert [r["worktree"] for r in list_locked_worktrees(local)] == [str(wt.resolve())]
+
+
+def test_rescue_both_pushes_nothing_when_status_fails(tmp_path, monkeypatch):
+    local = _init_git_repo_with_origin(tmp_path)
+    wt = tmp_path / "both-status-wt"
+    _make_worktree(local, "feature/both-status", wt)
+    subprocess.run(["git", "-C", str(wt), "commit", "--allow-empty", "-m", "work"], check=True, capture_output=True)
+    (wt / "data.txt").write_text("uncommitted\n")
+    _fail_status(monkeypatch)
+
+    ok, branch, detail = rescue_worktree(str(wt), "feature/both-status", "both", dry_run=False)
+
+    assert (ok, branch) == (False, "") and detail == "git status failed: fatal: unreadable"
+    remote = subprocess.check_output(["git", "-C", str(local), "ls-remote", "origin", "feature/both-status"], text=True)
+    assert remote == ""
 
 
 def test_rescue_apply_committable(tmp_path):

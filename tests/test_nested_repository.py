@@ -1,6 +1,7 @@
 """The lane does not enter a repository inside a builder's worktree (OI-3819)."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -16,12 +17,17 @@ import builder_sampler  # noqa: E402
 import dispatch_envelope as de  # noqa: E402
 import lane_reproduction  # noqa: E402
 import phantom_guard  # noqa: E402
+import pr_enforcement  # noqa: E402
+import report_extraction  # noqa: E402
 import tmux_worktree  # noqa: E402
 import worktree_inventory  # noqa: E402
 import worktree_lane_files  # noqa: E402
+import worktree_release  # noqa: E402
 import worktree_removal_guard  # noqa: E402
 import worktree_salvage  # noqa: E402
+from append_receipt_internals import git_provenance  # noqa: E402
 from nested_repository import find_nested_repository  # noqa: E402
+from provider_spawns import kimi_spawn  # noqa: E402
 
 DID = "nested-probe"
 
@@ -71,6 +77,13 @@ ENTRY_POINTS = {
     "salvage_patches": lambda t: worktree_salvage._patch_bodies(t.wt, t.head, [], []),
     "phantom_diff": lambda t: phantom_guard.compute_worktree_diff(t.wt, base_ref="main"),
     "reproduction_count": lambda t: lane_reproduction._dropped_paths(t.wt, t.head),
+    "kimi_changes": lambda t: kimi_spawn._worktree_has_changes(t.wt, base_ref="main"),
+    "git_provenance": lambda t: git_provenance._build_git_provenance(t.wt),
+    "report_extraction": lambda t: report_extraction.extract_git_provenance(t.wt),
+    "dirty_classification": lambda t: pr_enforcement._classify_dirty_worktree(wt_path=t.wt),
+    "release_classify": lambda t: worktree_release.classify_for_release(str(t.wt), f"dispatch/{DID}"),
+    "release_rescue": lambda t: worktree_release.rescue_worktree(
+        str(t.wt), f"dispatch/{DID}", "committable", dry_run=False),
 }
 
 
@@ -157,3 +170,58 @@ def test_an_empty_submodule_folder_is_not_found_and_verdicts_stay(tmp_path):
     git(wt, "update-index", "--cacheinfo", f"160000,{base},sub")  # the folder of sub stays empty
     got = (verdict(), worktree_removal_guard._evidence(wt)[1], worktree_inventory.dirty_count(wt, repo))
     assert got == ("dirty", worktree_removal_guard.REASON_DIRTY, 1)
+
+
+def test_push_enforcement_fails_loud_and_leaves_the_tree(trap, tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "nested-probe")
+    (trap.wt / "f").write_text("changed\n")
+    index = Path(git(trap.wt, "rev-parse", "--absolute-git-dir").strip()) / "index"
+    before, receipts = index.read_bytes(), tmp_path / "receipts.ndjson"
+    result = pr_enforcement.enforce_pr_exists(
+        dispatch_id=DID, branch=f"dispatch/{DID}", worktree_state="dirty", repo_root=trap.repo,
+        receipts_file=receipts, pr_title="t", pr_body="b", wt_path=trap.wt)
+    assert (result.ok, result.applicable, result.pushed) == (False, True, False)
+    assert result.reason.startswith("nested_repository: inner ")
+    (receipt,) = [json.loads(line) for line in receipts.read_text().splitlines()]
+    assert receipt["dirty_files"] == ["inner"] and receipt["salvaged"] is False
+    assert receipt["worktree_kept_reason"] == "nested_repository"
+    assert index.read_bytes() == before and not trap.marker.exists()
+    assert git(trap.wt, "rev-parse", "HEAD").strip() == trap.head
+
+
+def test_the_release_keeps_a_locked_tree_and_says_why(trap):
+    (trap.wt / "f").write_text("changed\n")
+    git(trap.repo, "worktree", "lock", str(trap.wt))
+    (entry,) = worktree_release.release_locked_worktrees(repo_root=trap.repo, dry_run=False).entries
+    assert entry.error.startswith("nested_repository: inner ") and "by hand" in entry.error
+    assert not entry.rescued and not entry.removed and trap.wt.is_dir()
+    assert "\nlocked" in git(trap.repo, "worktree", "list", "--porcelain")
+    assert not trap.marker.exists()
+
+
+def test_release_classification_refuses_the_tree(trap):
+    verdict, detail = worktree_release.classify_for_release(str(trap.wt), f"dispatch/{DID}")
+    assert verdict == "error"
+    assert detail.startswith("nested_repository: inner ") and "operator handles this tree by hand" in detail
+
+
+@pytest.mark.parametrize("classification", ["committable", "both"])
+def test_release_rescue_refuses_the_tree(trap, classification):
+    (trap.wt / "f").write_text("changed\n")
+    index = Path(git(trap.wt, "rev-parse", "--absolute-git-dir").strip()) / "index"
+    before = index.read_bytes()
+    ok, branch, detail = worktree_release.rescue_worktree(
+        str(trap.wt), f"dispatch/{DID}", classification, dry_run=False)
+    assert (ok, branch) == (False, "") and detail.startswith("nested_repository: inner ")
+    assert index.read_bytes() == before and not trap.marker.exists()
+    assert git(trap.wt, "rev-parse", "HEAD").strip() == trap.head
+
+
+def test_a_staged_link_change_gets_a_patch_whatever_the_operator_ignores(tmp_path):
+    repo, wt = linked_worktree(tmp_path)
+    head = git(wt, "rev-parse", "HEAD").strip()
+    git(wt, "update-index", "--add", "--cacheinfo", f"160000,{head},sub")
+    (wt / "sub").mkdir()
+    git(repo, "config", "diff.ignoreSubmodules", "all")
+    staged, _unstaged = worktree_salvage._patch_bodies(wt, head, [], [])
+    assert b"Subproject commit" in staged

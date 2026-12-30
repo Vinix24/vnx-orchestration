@@ -116,9 +116,26 @@ HELP
   local git_branch
   git_branch="$(git -C "$wt_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 
+  # git status does not look inside a repository below the worktree (OI-3819).
+  local nested nested_rc=0 unread=""
+  nested="$(python3 "$VNX_HOME/scripts/lib/nested_repository.py" "$wt_dir")" || nested_rc=$?
+  if [ "$nested_rc" -eq 1 ] && [ -n "$nested" ]; then
+    unread="nested_repository: $nested inside the worktree; the repository there was not read"
+  elif [ "$nested_rc" -ne 0 ]; then
+    unread="Could not look for a repository inside the worktree (exit $nested_rc); it was not read completely"
+  fi
+  if [ -n "$unread" ]; then
+    if [ "$force" = true ]; then
+      log "[finish-worktree] WARN: $unread — proceeding with --force"
+    else
+      err "[finish-worktree] $unread"
+      return 1
+    fi
+  fi
+
   # Block removal if worktree has uncommitted changes (unless --force)
   local dirty_files
-  dirty_files="$(git -C "$wt_dir" status --porcelain 2>/dev/null || true)"
+  dirty_files="$(git -C "$wt_dir" status --porcelain --ignore-submodules=dirty 2>/dev/null || true)"
   if [ -n "$dirty_files" ]; then
     if [ "$force" = true ]; then
       log "[finish-worktree] WARN: Worktree has uncommitted changes — proceeding with --force"

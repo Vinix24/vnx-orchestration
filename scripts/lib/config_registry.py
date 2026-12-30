@@ -367,6 +367,14 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "VNX_MSG_RATE_PER_HOUR", "integer", "20", "dispatch",
         "`sent` lines per route per hour.",
         scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=False),
+    "VNX_STANDSTILL_AFTER_MIN": _e(
+        "VNX_STANDSTILL_AFTER_MIN", "integer", "0", "dispatch",
+        "Minutes without a new line and without a live dispatch before `vnx msg sweep` raises an alarm; 0 is off.",
+        scope="global", subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
+    "VNX_ALARM_COMMAND": _e(
+        "VNX_ALARM_COMMAND", "string", "", "dispatch",
+        "Absolute path of the executable that gets such an alarm: kind, role, minutes. Empty: only the output says it.",
+        scope="global", approval=True, subsystem="headless-dispatch-routing", status="ACTIVATE", read_site_wired=True),
     "VNX_CODEX_INSTRUCTION_SOURCES": _e(
         "VNX_CODEX_INSTRUCTION_SOURCES", "string", "", "dispatch",
         "Comma-separated globs of files under the Claude config dir that may be inlined in the codex rules. Everything listed is sent to OpenAI.",

@@ -731,23 +731,29 @@ def write_skip_rationale(
 # ---------------------------------------------------------------------------
 
 
-def _gh_pr_view_json(pr_number: Optional[int], field: str, repo: Optional[str] = None) -> Any:
+def _gh_pr_view_json(pr_number: Optional[int], field: str, repo: Optional[str] = None, attempts: int = 1) -> Any:
     """The raw ``gh pr view --json <field>`` value; None on any failure.
 
     ``repo`` (``owner/repo``) pins the lookup to that repo; without it ``gh``
-    infers the repo from the cwd.
+    infers the repo from the cwd. A call that fails is made up to ``attempts``
+    times; an empty or malformed answer is not asked again.
     """
     if not pr_number or shutil.which("gh") is None:
         return None
     repo_args = ["--repo", repo] if repo else []
-    try:
-        proc = subprocess.run(
-            ["gh", "pr", "view", str(pr_number), *repo_args, "--json", field],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-    except (subprocess.TimeoutExpired, OSError):
+    for _ in range(attempts):
+        try:
+            proc = subprocess.run(
+                ["gh", "pr", "view", str(pr_number), *repo_args, "--json", field],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            continue
+        if proc.returncode == 0:
+            break
+    else:
         return None
-    if proc.returncode != 0 or not proc.stdout.strip():
+    if not proc.stdout.strip():
         return None
     try:
         data = json.loads(proc.stdout)
@@ -794,7 +800,7 @@ def get_pr_commit_messages(pr_number: Optional[int]) -> Optional[List[str]]:
     An empty or malformed list is None too: a PR has commits. ``gh`` cuts a long
     headline and puts the rest first in the body, so a trailer stays a whole line.
     """
-    commits = _gh_pr_view_json(pr_number, "commits")
+    commits = _gh_pr_view_json(pr_number, "commits", None, 2)
     if not isinstance(commits, list) or not commits or not all(
             isinstance(c, dict) and isinstance(c.get("messageBody"), str) for c in commits):
         return None

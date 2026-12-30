@@ -223,7 +223,7 @@ def test_a_tree_that_changed_during_the_rescue_stays_locked(box, monkeypatch, st
 
     if status_fails:
         monkeypatch.setattr(wr, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 128, "", "")
-                            if "--ignore-submodules=dirty" in argv else run(argv, **kw))
+                            if "--untracked-files=normal" in argv else run(argv, **kw))
     else:
         monkeypatch.setattr(pg.lane, "_find_published_names", read_then_write)
     (box.wt / "work.txt").write_text("work\n")
