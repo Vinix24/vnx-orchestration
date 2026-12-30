@@ -31,12 +31,12 @@ def past(data):
 HELD, WHOLE = past(O + A + C) + b"x\n", past(O + A)
 
 
-def run(home, *argv, typed=RIGHT, between=lambda: None, tty=("in", "out"), entry=SCRIPT, **marks):
+def run(home, *argv, typed=RIGHT, between=lambda: None, tty=("in", "out"), entry=SCRIPT, command=("repair",), ask=ASK, **marks):
     """Types only after the whole question. A stream that is not in ``tty`` is a pipe."""
     told, child_in = pty.openpty() if "in" in tty else os.pipe()[::-1]
     seen, child_out = pty.openpty() if "out" in tty else os.pipe()
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(home), **marks}
-    argv = [*entry, "repair", "--project", "proj-a", *argv]
+    argv = [*entry, *command, "--project", "proj-a", *argv]
     try:
         with subprocess.Popen(argv, stdin=child_in, stdout=child_out, stderr=subprocess.PIPE, env=env) as child:
             if "in" not in tty:
@@ -44,7 +44,7 @@ def run(home, *argv, typed=RIGHT, between=lambda: None, tty=("in", "out"), entry
             shown = b""
             while part := os.read(child.stderr.fileno(), 65536):
                 shown += part
-                if shown.endswith(ASK):
+                if shown.endswith(ask):
                     between()
                     os.write(told, typed)
             code = child.wait(60)

@@ -1,0 +1,1 @@
+- `vnx action decide` and `vnx action withdraw`: the operator approves, rejects or takes back a proposal at a terminal, after the content is on the screen; the list and the inbox show one command per choice (ADR-118, AB-5b).

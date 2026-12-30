@@ -1,6 +1,5 @@
 """The ``action:`` point of the inbox (ADR-118 AB-7a): it opens by itself, and only the state of its proposal closes it."""
 import fcntl
-import shlex
 from itertools import product
 from types import SimpleNamespace
 
@@ -8,7 +7,7 @@ import pytest
 from test_action_cli import TOKEN, setting
 from test_action_ledger import ID, NEXT, P, al, at, lines
 from test_action_ledger_write import SPAWN
-from test_action_list import BOTH, HAND, made
+from test_action_list import BOTH, LINES, OPEN, made
 from test_action_repair import mend, now
 
 import action_ledger_write as w
@@ -126,7 +125,7 @@ def test_list_and_standing_judge_at_the_same_moment(box, monkeypatch):
     monkeypatch.setattr(action_list, "state_dir_for", lambda _own: box)
     early = now(61, -5)  # the last line of the ledger stands on the limit of the first proposal
     listed = {item["proposal_id"]: item["decisions"] for item in action_list._source(P, early)[1]}
-    assert {own: list(got) for own, (_, got) in ap.standing(P, box, early).items()} == listed == {ID: BOTH, NEXT: HAND}
+    assert {own: list(got) for own, (_, got) in ap.standing(P, box, early).items()} == listed == {ID: BOTH, NEXT: OPEN}
 
 
 def race(box, together, answer):
@@ -166,7 +165,7 @@ def test_a_lost_offer_is_opened_first_and_says_so(box):
     assert (lost["asked_at"], other["asked_at"], other["ts"]) == (at(20), at(1), at(25)) and opens(box, 25) == ()
 
 
-@pytest.mark.parametrize("road, choices", [("offer", HAND), ("lost", BOTH)])
+@pytest.mark.parametrize("road, choices", [("offer", OPEN), ("offer approve void", OPEN[1:]), ("lost", BOTH)])
 def test_the_texts_hold_fixed_fields_and_one_whole_command_for_each_choice(box, road, choices):
     put(box, made(road, description=f"Write to Zqname {TOKEN}", content_ref="zqcontent", client_ref="zqclient",
                   account_ref="zqaccount"))
@@ -175,8 +174,8 @@ def test_the_texts_hold_fixed_fields_and_one_whole_command_for_each_choice(box, 
         text = (box / name).read_text()
         assert ID in text and TOKEN not in text and "zq" not in text.lower()
     block = oq.read_lines(P, state_dir=box)[0]["kopieerblok"].split("\n")
-    assert [shlex.split(line.replace("<text>", "seen; by hand")) for line in block] == [
-        ["vnx", "action", "resolve", ID, "--project", P, "--outcome", one, "--reason", "seen; by hand"] for one in choices]
+    lines_of = {**LINES, "dead_letter": LINES["done_by_hand"].replace("done_by_hand", "dead_letter")}
+    assert block == [lines_of[one] for one in choices]
 
 
 @pytest.mark.parametrize("name, kind, shown", [
