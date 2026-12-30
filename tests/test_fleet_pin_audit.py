@@ -642,12 +642,22 @@ def test_worktree_in_a_projects_own_configured_root_is_found(two_projects, capsy
     assert [p.name for p in volume.iterdir()] == ["alpha"]
 
 
-@pytest.mark.parametrize("fault", ["parent-missing", "store-corrupt"])
+@pytest.mark.parametrize("fault", ["parent-missing", "store-corrupt", "root-is-a-file"])
 def test_one_unresolvable_project_does_not_stop_the_others(two_projects, tmp_path, capsys, fault):
-    fleet = two_projects
+    fleet, volume = two_projects, two_projects["volume"]
+    # alpha must come first: only then does beta show that the search goes on.
+    assert [p["name"] for p in json.loads(fleet["registry"].read_text())["projects"]] == ["alpha", "beta"]
+    _set_worktree_root(fleet["data_home"], "beta", f"{volume}/{{project}}")
+    (volume / "beta").mkdir()
+    _worktree(fleet["repos"]["beta"], volume / "beta" / "beta-wt")
+    detail = ""
     if fault == "parent-missing":
         _set_worktree_root(fleet["data_home"], "alpha", f"{tmp_path}/unmounted/{{project}}")
         expected = "worktree_root_parent_missing"
+    elif fault == "root-is-a-file":
+        _set_worktree_root(fleet["data_home"], "alpha", f"{volume}/{{project}}")
+        (volume / "alpha").write_text("", encoding="utf-8")
+        expected, detail = "worktree_root_unreadable", "is not a directory"
     else:
         state = fleet["data_home"] / "alpha" / "state"
         state.mkdir(parents=True)
@@ -668,6 +678,8 @@ def test_one_unresolvable_project_does_not_stop_the_others(two_projects, tmp_pat
     assert code == 2 and "beta" in report["projects"]
     assert list(report["unresolved_projects"]) == ["alpha"]
     assert expected in report["unresolved_projects"]["alpha"]
+    assert detail in report["unresolved_projects"]["alpha"]
+    assert report["projects"]["beta-wt"]["owner"] == "beta"
 
     code, out, _ = _run(fleet, capsys, "--scan-root", str(fleet["scan"]))
     assert code == 2 and " beta " in out
