@@ -30,10 +30,10 @@ def _resolved(path: Path) -> Path:
         return Path(path).absolute()
 
 
-def _location(repo_root: Path, project_id: Optional[str]) -> WorktreeLocation:
+def _location(repo_root: Path, project_id: Optional[str], *, read_only: bool = False) -> WorktreeLocation:
     root = main_checkout_of_worktree(repo_root) or Path(repo_root)
     pid = project_id_of(root) if project_id is None else project_id
-    return resolve_worktree_location(pid, root)
+    return resolve_worktree_location(pid, root, read_only=read_only)
 
 
 def unusable_claims(repo_root: Path, project_id: Optional[str] = None) -> Tuple[UnusableClaim, ...]:
@@ -41,14 +41,16 @@ def unusable_claims(repo_root: Path, project_id: Optional[str] = None) -> Tuple[
     return _location(repo_root, project_id).unusable_claims
 
 
-def discovery_roots(repo_root: Path, project_id: Optional[str] = None) -> Tuple[Path, ...]:
+def discovery_roots(repo_root: Path, project_id: Optional[str] = None,
+                    *, read_only: bool = False) -> Tuple[Path, ...]:
     """Resolved discovery roots for *repo_root*, create root first, without duplicates.
 
     A *repo_root* that is itself a linked worktree is mapped to its main checkout first, so the
     default root and the project marker are the project's, not the worktree's.
-    Raises ``WorktreeLocationError`` when the location cannot be resolved.
+    Raises ``WorktreeLocationError`` when the location cannot be resolved. ``read_only``: see
+    ``resolve_worktree_location``.
     """
-    location = _location(repo_root, project_id)
+    location = _location(repo_root, project_id, read_only=read_only)
     seen: List[Path] = []
     for candidate in location.discovery_roots:
         resolved = _resolved(candidate)
