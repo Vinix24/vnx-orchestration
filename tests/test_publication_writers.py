@@ -82,6 +82,34 @@ def test_a_push_reads_every_commit_first(box, monkeypatch, caplog, writer, text,
     assert box.refs() == ({"main"} if reason else {"main", ref})
     assert text == "fine" or text not in f"{why}{caplog.text}"
 
+@pytest.mark.parametrize("writer", PUSHES)
+def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch, writer):
+    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
+    ref, push = PUSHES[writer]
+    local = "HEAD" if writer == "enforce detached" else f"refs/heads/{SEAL if ref == SEAL else BRANCH}"
+    reading, seen = pg.lane._find_published_names, {}
+
+    def read_then_commit(*args):
+        verdict, seen["read"] = reading(*args), git(box.wt, "rev-parse", local)
+        seen["new"] = git(box.wt, "commit-tree", f"{local}^{{tree}}", "-p", seen["read"], "-m", NAME)
+        git(box.wt, "update-ref", local, seen["new"])
+        return verdict
+
+    monkeypatch.setattr(pg.lane, "_find_published_names", read_then_commit)
+    commit(box.wt, "b.txt", "x\n")
+    ok, why = push(box)
+    assert git(box.bare, "rev-parse", ref) == seen["read"] == git(box.repo, "rev-parse", f"refs/remotes/origin/{ref}")
+    assert subprocess.run(["git", "-C", str(box.bare), "cat-file", "-e", seen["new"]], capture_output=True).returncode != 0
+    if writer.startswith("rescue"):
+        assert not ok and "head_moved_during_push" in why
+        assert box.wt.is_dir() and git(box.wt, "rev-parse", "HEAD") == seen["new"]
+    else:
+        assert ok, why
+
+def test_a_tracking_ref_that_is_not_updated_is_said(box, caplog):
+    pg.record_push(box.wt, ["u", f"no-such-commit:refs/heads/{BRANCH}"])
+    assert "tracking ref of origin was not updated" in caplog.text
+
 def test_the_remote_main_decides_the_range(box):
     other = box.repo.parent / "other"
     subprocess.run(["git", "clone", "-q", str(box.bare), str(other)], check=True)
@@ -112,7 +140,7 @@ def test_an_exception_in_the_reading_refuses(box, monkeypatch, caplog):
     def fail(*_args, **_kwargs):
         raise RuntimeError("unreadable-detail")
     monkeypatch.setattr(pg.lane, "find_published_secrets", fail)
-    assert pg.push_refusal(box.wt, BRANCH) == ("publication_check_failed", "RuntimeError")
+    assert pg.push_refusal(box.wt, BRANCH) == ("publication_check_failed", "RuntimeError", None)
     assert "publication_check_failed" in caplog.text and "unreadable-detail" not in caplog.text
 
 def test_an_origin_with_two_push_addresses_refuses_the_push(box):

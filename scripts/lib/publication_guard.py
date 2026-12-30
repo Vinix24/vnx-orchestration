@@ -1,11 +1,12 @@
 """The reading of ``lane_publication`` for every other push that VNX sends to GitHub (ADR-100 A2).
 
-``push_refusal`` gives ``(reason, detail)``, ``(None, "")`` when it may go, and never raises: an exception refuses.
+``push_refusal`` gives ``(reason, detail, push_args)`` and never raises: an exception refuses. ``push_args`` is all that
+may be pushed, ``[<address it read>, <commit it read>:refs/heads/<ref>]``, and ``None`` on a refusal.
 No detail and no log line holds a name, a domain, a secret or a path.
 """
 import logging
 from pathlib import Path
-from typing import Callable, Optional, Tuple, Union
+from typing import Callable, List, Optional, Tuple, Union
 
 import lane_publication as lane
 import publication_names
@@ -43,7 +44,7 @@ def _merge_base(wt_path: Path, sha: str, url: str) -> Verdict:
         return (found, "") if base.returncode == 0 and lane._SHA_RE.fullmatch(found) else (None, "no_merge_base")
 
 
-def _push_verdict(wt_path: Path, ref: str, source: str) -> Verdict:
+def _push_verdict(wt_path: Path, ref: str, source: str, read: List[str]) -> Verdict:
     url = origin_push_url(wt_path)()
     if not url:
         return RANGE_UNKNOWN, "push_url_unresolved"
@@ -55,6 +56,7 @@ def _push_verdict(wt_path: Path, ref: str, source: str) -> Verdict:
     if base is None:
         return RANGE_UNKNOWN, why
     ref = ref.removeprefix("refs/heads/")
+    read += [url, f"{sha}:refs/heads/{ref}"]
     reason, detail = lane.find_published_secrets(wt_path, base, sha, "", "", ref, url)
     if reason == SECRET:  # its places are paths, and a path can hold a name: only the kinds are shown
         detail = ", ".join(p.name for p in secret_patterns.PATTERNS if f": {p.name}" in detail)
@@ -72,6 +74,22 @@ def _checked(what: str, verdict: Callable[[], Verdict]) -> Verdict:
     return None, ""
 
 
-def push_refusal(wt_path: Union[Path, str], ref: str, *, source: str = "HEAD") -> Verdict:
+def push_refusal(wt_path: Union[Path, str], ref: str, *, source: str = "HEAD") -> Tuple[Optional[str], str, Optional[List[str]]]:
     """Why the push of *source* to *ref* on ``origin`` may not go. A caller that pushes a branch by name gives that name."""
-    return _checked("push", lambda: _push_verdict(Path(wt_path), ref, source))
+    read: List[str] = []
+    refused, detail = _checked("push", lambda: _push_verdict(Path(wt_path), ref, source, read))
+    return refused, detail, None if refused else read
+
+
+def record_push(root: Union[Path, str], push_args: List[str]) -> None:
+    """A push to an address leaves ``refs/remotes/origin/<ref>`` behind, and worktree cleanup counts unpushed commits from it.
+
+    Never raises: the push is done, and an old ref only makes the cleanup keep a tree.
+    """
+    try:
+        sha, ref = push_args[1].split(":refs/heads/")
+        updated = lane._git("update-ref", f"refs/remotes/origin/{ref}", sha, cwd=root).returncode == 0
+    except Exception:  # vnx-silent-except: not silent, the warning below says it
+        updated = False
+    if not updated:
+        logger.warning("pushed, but the tracking ref of origin was not updated")

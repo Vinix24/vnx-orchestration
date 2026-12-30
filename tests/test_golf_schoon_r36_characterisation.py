@@ -235,7 +235,8 @@ def salvage(rec, monkeypatch):
         return subprocess.CompletedProcess(argv, out, "", f"{verb} err")
 
     monkeypatch.setattr(pe.subprocess, "run", fake_run)
-    monkeypatch.setattr(pe, "push_refusal", lambda *a, **kw: (None, ""))
+    monkeypatch.setattr(pe, "push_refusal", lambda *a, **kw: (None, "", ["u", "HEAD:refs/heads/b"]))
+    monkeypatch.setattr(pe, "record_push", lambda *a: None)
     monkeypatch.setattr(pe, "_head_sha", lambda wt: "pre123")
     monkeypatch.setattr(pe, "_worktree_kept_fields",
                         lambda wt, pushed: {} if pushed else {"worktree_kept": str(wt)})

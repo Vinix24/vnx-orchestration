@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from publication_guard import push_refusal
+from publication_guard import push_refusal, record_push
 from rescue_git import rescue_argv
 from worktree_discovery import delete_refusal
 
@@ -346,12 +346,23 @@ def _sanitize_branch_name(name: str) -> str:
     return _UNSAFE_BRANCH_CHARS.sub("-", name)
 
 
-def _push_checked(wt: Path, ref: str, source: str, *args: str) -> subprocess.CompletedProcess:
-    """``git push <args>`` of *source* to *ref*, read first for secrets and names; a refusal is a failed push."""
-    refused, detail = push_refusal(wt, ref, source=source)
+def _push_checked(wt: Path, ref: str, source: str) -> subprocess.CompletedProcess:
+    """Read the push of *source* to *ref*, then push only what was read; stdout is the pushed commit.
+
+    A refusal is a failed push, and so is a HEAD that is no longer that commit: the caller removes the tree.
+    """
+    refused, detail, push_args = push_refusal(wt, ref, source=source)
     if refused:
         return subprocess.CompletedProcess([], 1, "", f"{refused}: {detail}")
-    return _run(rescue_argv(wt, "push", *args))
+    push = _run(rescue_argv(wt, "push", *push_args))
+    if push.returncode != 0:
+        return push
+    record_push(wt, push_args)
+    sha = push_args[1].partition(":")[0]
+    head = _run(["git", "-C", str(wt), "rev-parse", "HEAD"])
+    if head.returncode != 0 or head.stdout.strip() != sha:
+        return subprocess.CompletedProcess([], 1, "", "head_moved_during_push")
+    return subprocess.CompletedProcess([], 0, sha, "")
 
 
 def rescue_worktree(
@@ -408,25 +419,17 @@ def rescue_worktree(
             if commit.returncode != 0:
                 return (False, "", f"git commit failed: {commit.stderr.strip()}")
 
-            rescue_commit = _run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"]
-            ).stdout.strip()
-
-            push = _push_checked(wt, rescue_branch, "HEAD", "origin", f"HEAD:refs/heads/{rescue_branch}")
+            push = _push_checked(wt, rescue_branch, "HEAD")
             if push.returncode != 0:
                 return (False, "", f"git push to {rescue_branch} failed: {push.stderr.strip()}")
 
-            return (True, rescue_branch, rescue_commit[:8])
+            return (True, rescue_branch, push.stdout[:8])
 
         if classification == "unpushed_commits":
-            push = _push_checked(wt, branch, branch, "-u", "origin", branch)
+            push = _push_checked(wt, branch, branch)
             if push.returncode != 0:
                 return (False, "", f"git push failed: {push.stderr.strip()}")
-
-            rescue_commit = _run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"]
-            ).stdout.strip()
-            return (True, branch, rescue_commit[:8])
+            return (True, branch, push.stdout[:8])
 
         if classification == "both":
             # Check if there are uncommitted changes to stage
@@ -452,14 +455,10 @@ def rescue_worktree(
                 if commit.returncode != 0:
                     return (False, "", f"git commit failed: {commit.stderr.strip()}")
 
-            push = _push_checked(wt, branch, branch, "-u", "origin", branch)
+            push = _push_checked(wt, branch, branch)
             if push.returncode != 0:
                 return (False, "", f"git push failed: {push.stderr.strip()}")
-
-            rescue_commit = _run(
-                ["git", "-C", str(wt), "rev-parse", "HEAD"]
-            ).stdout.strip()
-            return (True, branch, rescue_commit[:8])
+            return (True, branch, push.stdout[:8])
 
         return (True, "", "")
 
