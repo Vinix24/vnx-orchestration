@@ -1,1 +1,1 @@
-- The pushes of `pr_enforcement.py` and `chain_origin_anchor.py` are read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`, ADR-100).
+- The pushes of `pr_enforcement.py` are read for secrets, private names and client domains first (`scripts/lib/publication_guard.py`, ADR-100).

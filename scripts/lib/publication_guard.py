@@ -1,4 +1,4 @@
-"""The reading of ``lane_publication`` for the pushes of ``pr_enforcement`` and ``chain_origin_anchor`` (ADR-100 A2).
+"""The reading of ``lane_publication`` for the pushes of ``pr_enforcement`` (ADR-100 A2).
 
 ``push_refusal`` gives ``(reason, detail, push_args)`` and never raises: an exception refuses. ``push_args`` is all that
 may be pushed, ``[<address it read>, <commit it read>:refs/heads/<ref>]``, and ``None`` on a refusal.

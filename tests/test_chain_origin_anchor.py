@@ -726,12 +726,14 @@ def test_t21_partial_seal_push_failed_after_commit_resumes_not_noop(git_repo, tm
     ledger, data_dir = _ledger_and_data_dir(tmp_path)
     append_epoch_marker(ledger, 1)  # not anchored by its marker: the seal says it in an entry, once
 
-    real_push_read = coa.push_read
+    real_git_run_checked = coa._git_run_checked
 
-    def push_fails(project_root, push_args, *, timeout):
-        return subprocess.CompletedProcess(push_args, 1, "", "simulated push failure (network unreachable)")
+    def push_fails(project_root, *args, **kwargs):
+        if args and args[0] == "push":
+            raise RuntimeError("simulated push failure (network unreachable)")
+        return real_git_run_checked(project_root, *args, **kwargs)
 
-    monkeypatch.setattr(coa, "push_read", push_fails)
+    monkeypatch.setattr(coa, "_git_run_checked", push_fails)
     with pytest.raises(RuntimeError, match="simulated push failure"):
         seal_and_commit_origin(
             ledger,
@@ -749,7 +751,7 @@ def test_t21_partial_seal_push_failed_after_commit_resumes_not_noop(git_repo, tm
     assert coa._read_local_head_anchor(git_repo, key) is not None
     assert coa._read_remote_base_anchor(git_repo, "main", key) is None
 
-    monkeypatch.setattr(coa, "push_read", real_push_read)
+    monkeypatch.setattr(coa, "_git_run_checked", real_git_run_checked)
     result = seal_and_commit_origin(
         ledger,
         git_repo,

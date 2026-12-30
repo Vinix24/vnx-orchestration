@@ -1,4 +1,4 @@
-"""Every push of VNX to GitHub is read for secrets and private names first (ADR-100 A2). Every name is invented."""
+"""The pushes of pr_enforcement.py are read for secrets and private names first (ADR-100 A2). Every name is invented."""
 import subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,11 +7,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "lib"))
 
-import chain_origin_anchor as coa
 import pr_enforcement as pe
 import publication_guard as pg
 
-NAME, CANARY, BRANCH, SEAL = "Acme Example", "ghp_" + "Ca7" * 10, "dispatch/dlv-1", "chain-origin-seal/t/epoch-1"
+NAME, CANARY, BRANCH = "Acme Example", "ghp_" + "Ca7" * 10, "dispatch/dlv-1"
 FOUND, SECRET = "private_name_in_publication", "secret_in_publication"
 
 def git(cwd, *args):
@@ -46,24 +45,14 @@ def _enforce(box, cwd, detach=False):
     assert out.landed is out.ok
     return out.ok, out.reason
 
-def _seal(box, act):
-    try:
-        act()
-    except RuntimeError as exc:
-        return False, str(exc)
-    return True, ""
-
 PUSHES = {
     "enforce": (BRANCH, lambda box: _enforce(box, box.wt)), "enforce detached": (BRANCH, lambda box: _enforce(box, box.wt, True)),
     "enforce from the main checkout": (BRANCH, lambda box: _enforce(box, box.repo)),
-    "seal": (SEAL, lambda box: _seal(box, lambda: coa._commit_and_push_anchor(box.wt, "main", [{"key": "k"}], identity="t", epoch=1))),
-    "seal resumed": (SEAL, lambda box: (git(box.wt, "branch", SEAL), _seal(box, lambda: coa._resume_partial_seal(box.repo, "main", "t", 1)))[1]),
 }
 
 @pytest.mark.parametrize("text, reason", [(NAME, FOUND), (CANARY, SECRET), ("fine", None)], ids=["name", "secret", "clean"])
 @pytest.mark.parametrize("writer", PUSHES)
 def test_a_push_reads_every_commit_first(box, monkeypatch, caplog, writer, text, reason):
-    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
     ref, push = PUSHES[writer]
     commit(box.wt, "b.txt", f"x\n{text}\n"), commit(box.wt, "b.txt", "x\n")  # gone again in the last commit
     ok, why = push(box)
@@ -73,9 +62,8 @@ def test_a_push_reads_every_commit_first(box, monkeypatch, caplog, writer, text,
 
 @pytest.mark.parametrize("writer", PUSHES)
 def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch, writer):
-    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
     ref, push = PUSHES[writer]
-    local = "HEAD" if writer == "enforce detached" else f"refs/heads/{SEAL if ref == SEAL else BRANCH}"
+    local = "HEAD" if writer == "enforce detached" else f"refs/heads/{BRANCH}"
     reading, seen = pg.lane._find_published_names, {}
 
     def read_then_commit(*args):
@@ -93,7 +81,6 @@ def test_a_commit_that_arrives_after_the_reading_is_not_pushed(box, monkeypatch,
 
 @pytest.mark.parametrize("writer", PUSHES)
 def test_the_worktree_configuration_does_not_move_the_push(box, monkeypatch, writer):
-    monkeypatch.setattr(coa, "ensure_pr", lambda *a, **k: {"pr_number": None})
     ref, push = PUSHES[writer]
     second, reading = box.repo.parent / "second.git", pg.lane._find_published_names
     subprocess.run(["git", "init", "-q", "--bare", str(second)], check=True)
