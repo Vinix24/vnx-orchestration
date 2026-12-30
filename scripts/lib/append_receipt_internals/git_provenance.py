@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List
 
+from nested_repository import IGNORE_NESTED
 from .common import _safe_subprocess
 
 
@@ -77,13 +78,13 @@ def _build_git_provenance(repo_root: Path) -> Dict[str, Any]:
     # strip=False: porcelain's fixed-column status codes are position-sensitive
     # (see _parse_porcelain_paths) — a blob-level strip() would eat the first
     # line's leading space and shift every path by one column.
-    status_raw = _safe_subprocess(["git", "status", "--porcelain"], cwd=git_root, strip=False) or ""
+    status_raw = _safe_subprocess(["git", "status", "--porcelain", IGNORE_NESTED], cwd=git_root, strip=False) or ""
     dirty_files = len([line for line in status_raw.splitlines() if line.strip()])
     is_dirty = dirty_files > 0
 
     diff_summary = None
     if is_dirty:
-        shortstat = _safe_subprocess(["git", "diff", "--shortstat"], cwd=git_root) or ""
+        shortstat = _safe_subprocess(["git", "diff", IGNORE_NESTED, "--shortstat"], cwd=git_root) or ""
         diff_summary = {
             "files_changed": _extract_shortstat_value(shortstat, "file"),
             "insertions": _extract_shortstat_value(shortstat, "insertion"),

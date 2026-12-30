@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from nested_repository import IGNORE_NESTED, find_nested_repository
 from publication_guard import push_read, push_refusal, record_push
 from rescue_git import rescue_argv
 from worktree_discovery import delete_refusal
@@ -267,11 +268,15 @@ def classify_for_release(wt_path: str, branch: str) -> tuple[ReleaseClass, str]:
     if symref.returncode == 0 and symref.stdout.strip() == "HEAD":
         return ("detached", "detached HEAD — no branch to rescue; handle manually")
 
+    refusal = _nested_refusal(wt)
+    if refusal:
+        return ("error", refusal)
+
     # 1. Working tree status — dirty?
     status_result = _run(
         [
             "git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input",
-            "-C", str(wt), "status", "--porcelain",
+            "-C", str(wt), "status", "--porcelain", IGNORE_NESTED,
         ]
     )
     has_changes = False
@@ -328,15 +333,29 @@ def classify_for_release(wt_path: str, branch: str) -> tuple[ReleaseClass, str]:
                 has_commits = False  # Already pushed
 
     # 5. Determine classification
+    return _release_verdict(has_changes, has_commits, change_detail, commit_detail)
+
+
+def _release_verdict(
+    has_changes: bool, has_commits: bool, change_detail: str, commit_detail: str,
+) -> tuple[ReleaseClass, str]:
+    """The class and detail that follow from what the tree holds."""
     if has_changes and has_commits:
         parts = [change_detail, commit_detail] if commit_detail else [change_detail]
-        detail = "; ".join(parts)
-        return ("both", detail)
+        return ("both", "; ".join(parts))
     if has_changes:
         return ("committable", change_detail)
     if has_commits:
         return ("unpushed_commits", commit_detail)
     return ("releasable", "clean")
+
+
+def _nested_refusal(wt: Path) -> str:
+    """Why no git command may read *wt*, "" when one may (OI-3819)."""
+    nested = find_nested_repository(wt)
+    if nested is None:
+        return ""
+    return f"nested_repository: {nested} inside the worktree; the operator handles this tree by hand"
 
 
 # ── rescue ────────────────────────────────────────────────────────────────
@@ -352,7 +371,7 @@ _RESCUE_PUSH_TIMEOUT_S = 900
 def _push_checked(wt: Path, ref: str, source: str) -> subprocess.CompletedProcess:
     """Read the push of *source* to *ref*, then push only what was read; stdout is the pushed commit.
 
-    A refusal is a failed push, and so is a HEAD that is no longer that commit: the caller removes the tree.
+    The caller removes the tree only after a success: a refusal or a moved HEAD is a failed push, the tree stays.
     """
     refused, detail, push_args = push_refusal(wt, ref, source=source)
     if refused:
@@ -369,6 +388,18 @@ def _push_checked(wt: Path, ref: str, source: str) -> subprocess.CompletedProces
     if head.returncode != 0 or head.stdout.strip() != sha:
         return subprocess.CompletedProcess([], 1, "", "head_moved_during_push")
     return subprocess.CompletedProcess([], 0, sha, "")
+
+
+def _planned_rescue(branch: str, classification: ReleaseClass) -> tuple[bool, str, str]:
+    """What ``rescue_worktree`` would do, for a dry run."""
+    if classification == "committable":
+        safe = _sanitize_branch_name(branch.replace("refs/heads/", ""))
+        return (True, f"vnx-release/{safe}", "[would create]")
+    if classification == "unpushed_commits":
+        return (True, branch, "[would push]")
+    if classification == "both":
+        return (True, branch, "[would commit+push]")
+    return (True, "", "")
 
 
 def rescue_worktree(
@@ -394,17 +425,14 @@ def rescue_worktree(
     wt = Path(wt_path)
 
     if dry_run:
-        if classification == "committable":
-            safe = _sanitize_branch_name(branch.replace("refs/heads/", ""))
-            return (True, f"vnx-release/{safe}", "[would create]")
-        if classification == "unpushed_commits":
-            return (True, branch, "[would push]")
-        if classification == "both":
-            return (True, branch, "[would commit+push]")
-        return (True, "", "")
+        return _planned_rescue(branch, classification)
 
     # ── apply mode ──────────────────────────────────────────────────────
     try:
+        refusal = _nested_refusal(wt)
+        if refusal:
+            return (False, "", refusal)
+
         if classification == "committable":
             # Stage everything, commit, push to rescue branch
             add = _run(rescue_argv(wt, "add", "-A"))
@@ -442,7 +470,7 @@ def rescue_worktree(
             status = _run(
                 [
                     "git", "-c", "core.fileMode=false",
-                    "-C", str(wt), "status", "--porcelain",
+                    "-C", str(wt), "status", "--porcelain", IGNORE_NESTED,
                 ]
             )
             if status.returncode == 0 and status.stdout.strip():
