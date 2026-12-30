@@ -192,10 +192,20 @@ def test_an_old_proposed_row_of_other_work_is_not_a_deliverable(sd):
     assert dispatch_cli._check_promoted_verdict(dispatch_id="20260904-old-row", project_id=PID, state_dir=sd) is None
 
 
-def test_a_store_that_is_absent_or_unreadable_leaves_the_refusal_to_the_start(sd):
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_damaged_database_warns_that_the_promotion_was_not_checked(sd, monkeypatch, dry_run):
+    (sd / "runtime_coordination.db").write_bytes(b"not a database" * 100)
+    for name in ("_check_track_link_verdict", "_check_b3_cap_verdict"):
+        monkeypatch.setattr(dispatch_cli, name, lambda spec, state_dir, **kwargs: None)
+    spec = type("Spec", (), {"dispatch_id": C, "project_id": PID})()
+    verdicts = dispatch_cli._project_state_verdicts(spec, state_dir=sd, dry_run=dry_run)
+    [v] = [v for v in verdicts if v.code == "deliverable-promotion-unchecked"]
+    assert v.severity == "warn" and "file is not a database" in v.message and str(sd) not in v.message
+    assert dispatch_cli._check_promoted_verdict(dispatch_id="20260904-old-row", project_id=PID, state_dir=sd) is None
+
+
+def test_an_absent_store_gives_no_verdict_and_is_not_created(sd):
     db = sd / "runtime_coordination.db"
-    db.write_bytes(b"not a database, and longer than one header of a database file" * 4)
-    assert dispatch_cli._check_promoted_verdict(dispatch_id=C, project_id=PID, state_dir=sd) is None
     db.unlink()
     assert dispatch_cli._check_promoted_verdict(dispatch_id=C, project_id=PID, state_dir=sd) is None
     assert not db.exists()

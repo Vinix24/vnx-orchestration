@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -76,14 +78,14 @@ def env_base(tmp_path) -> Dict[str, str]:
 
 
 def _run(tmp_path: Path, env: Dict[str, str], event: str, tokens: Optional[int], *,
-         cwd: Optional[Path] = None, **extra) -> Optional[dict]:
+         cwd: Optional[Path] = None, hook: Path = HOOK, **extra) -> Optional[dict]:
     project = cwd or _vnx_project(tmp_path / "project")
     project.mkdir(parents=True, exist_ok=True)
     transcript = _transcript(tmp_path / "t.jsonl", tokens) if tokens is not None else tmp_path / "none.jsonl"
     payload = {"hook_event_name": event, "session_id": SESSION, "cwd": str(project),
                "transcript_path": str(transcript)}
     payload.update(extra)
-    proc = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), env=env,
+    proc = subprocess.run([sys.executable, str(hook)], input=json.dumps(payload), env=env,
                           cwd=project, capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     out = proc.stdout.strip()
@@ -531,6 +533,41 @@ def test_user_scope_without_claude_project_dir_runs(tmp_path, env_base):
     _covering_project(tmp_path, {"Stop": [{"hooks": [_direct(HOOK)]}]})
     env = {**env_base, "VNX_HOOK_SCOPE": "user"}
     assert _run(tmp_path, env, "Stop", 520_000)["decision"] == "block"
+
+
+# ── the script the messages name (OI-3742) ───────────────────────────────────
+
+
+def _rotation_texts(tmp_path, env, hook) -> list:
+    """The prompt, refusal and stop text at 520K tokens, from a project without ``scripts``."""
+    prompt = _run(tmp_path, env, "UserPromptSubmit", 520_000, hook=hook, prompt="status")
+    deny = _run(tmp_path, env, "PreToolUse", 520_000, hook=hook, tool_name="Bash",
+                tool_input={"command": "vnx dispatch 20261230-x"})
+    assert not (tmp_path / "project" / "scripts").exists()
+    return [prompt["hookSpecificOutput"]["additionalContext"],
+            deny["hookSpecificOutput"]["permissionDecisionReason"],
+            _run(tmp_path, env, "Stop", 520_000, hook=hook)["reason"]]
+
+
+def test_the_rotation_text_names_one_absolute_script_that_exists(tmp_path, env_base):
+    for text in _rotation_texts(tmp_path, env_base, HOOK):
+        [path] = re.findall(r"(/[^\s'\"]*t0_rotate_spawn\.sh)", text)
+        assert Path(path).is_file()
+
+
+def test_a_guard_started_through_a_symlink_names_the_symlink_quoted(tmp_path, env_base):
+    link = tmp_path / "cur rent"
+    link.symlink_to(REPO_ROOT / "scripts", target_is_directory=True)
+    for text in _rotation_texts(tmp_path, env_base, link / "hooks" / HOOK.name):
+        assert shlex.quote(str(link / "t0_rotate_spawn.sh")) in text
+
+
+def test_a_guard_without_the_script_names_the_skill_and_no_path(tmp_path, env_base):
+    scripts = tmp_path / "release" / "scripts"
+    for folder in ("hooks", "lib"):
+        shutil.copytree(REPO_ROOT / "scripts" / folder, scripts / folder)
+    for text in _rotation_texts(tmp_path, env_base, scripts / "hooks" / HOOK.name):
+        assert "rotate-skill" in text and "t0_rotate_spawn" not in text
 
 
 # ── fix-forward on #2075: what does not decide does not cover ───────────────

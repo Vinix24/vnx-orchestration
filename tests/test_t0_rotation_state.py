@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1644,3 +1645,9 @@ def test_skips_with_a_project_root_reads_that_projects_ledger(tmp_path, monkeypa
     assert rotation_state.main(["skips", "--project-root", str(root)]) == 0
     out = capsys.readouterr().out
     assert "van-a" in out and "van-b" not in out
+
+
+def test_the_wrap_refusal_names_a_spawn_script_that_exists(tmp_path):
+    text = rotation_state.WrapProofError("wrap_block", "missing").refusal(tmp_path / "handoff.md")
+    paths = re.findall(r"(/[^\s'\"]*t0_rotate_spawn\.sh)", text)
+    assert len(paths) == 1 and Path(paths[0]).is_file()
