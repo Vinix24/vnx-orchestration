@@ -10,7 +10,7 @@ Format: [keep-a-changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [s
 
 **What's new**
 
-You see which agents wait for you. `vnx agents` shows one line per agent, with those that need an answer on top.
+You see which agents wait for you. `vnx agents` shows one line per agent, with those that need an answer on top. It stays empty until you turn the recording on; the section of 1.15.0 says how.
 
 You hear it in time when something is about to stop. A week before a Claude login ends you get one point in the inbox with the command that renews it. A project that keeps building without a review gets one point as well.
 
@@ -22,7 +22,7 @@ The state of the T0 waits at most two seconds per notice for the inbox. When ano
 
 **For who updates**
 
-This release replaces 1.15.0, which was never released on its own. Everything in the section of 1.15.0 below is part of it, the table of configuration keys included. On top of 1.15.0 come ten pull requests: #3719, #3723, #3727, #3735, #3759, #3761, #3763, #3767, #3867 and #3872. #3727 and #3872 change tests only.
+This release replaces 1.15.0, which was never released on its own. Everything in the section of 1.15.0 below is part of it, the table of configuration keys included. On top of 1.15.0 come ten pull requests: #3719, #3723, #3727, #3735, #3759, #3761, #3763, #3767, #3867 and #3872. #3727 and #3872 change tests only. Where a command there names the folder `versions/v1.15.0`, use `versions/v1.15.1`.
 
 One new configuration key: `VNX_MSG_REFUSE_SENDMESSAGE`, off by default. With the key on, every refusal leaves a line in `sendmessage-refusals.ndjson`, and `vnx msg status` counts those of the last 24 hours.
 
@@ -34,7 +34,7 @@ When the lane saves or pushes a builder's work, it runs no git hook of the proje
 
 If you use the bell in folders outside this project and come from 1.14.0 or older, run `vnx guard install --bell on` once. A session that is open at that moment picks the new hook entry up by itself: I measured that it hears the bell again after its next `cd`.
 
-There is no migration. To go back, pin 1.14.1 again; no store needs a step. The new key is ignored there.
+There is no migration. To go back, pin 1.14.1 again; no store needs a step. The new key is ignored there. Read "Migrations and rollback" in the section of 1.15.0 first: what it says about 1.14.0 comes back in 1.14.1 too, and it names a nightly job to stop before you go back.
 
 - Hooks know a builder by the marker its lane sets (`VNX_CURRENT_DISPATCH_ID`): no reconcile on a builder start, no push to main, no doorbell, no T0 guard (OI-3697).
 
