@@ -16,7 +16,8 @@ STILL, EXPIRED = f"standstill {A} 31", f"login_expired {A} 0"  # the limit is 30
 def box(tmp_path, monkeypatch, caplog):
     home, setenv = tmp_path.resolve(), monkeypatch.setenv
     directory, log, calls = home / ".vnx-data/_messages", home / ".claude/projects/p/s-1.jsonl", home / "calls"
-    state, index, script = directory / "standstill_alarm.json", home / ".vnx-data/alpha/state/t0_index.json", home / "bel"
+    state, script = directory / "standstill_alarm.ndjson", home / "bel"
+    index = home / ".vnx-data/alpha/state/t0_index.json"
 
     def say(ago, **line):
         with log.open("a") as handle:
@@ -75,7 +76,33 @@ def test_a_command_that_fails_or_hangs_is_tried_three_times(box, end, limit):
     import standstill_alarm
     box.command(end), box.say(31)
     assert [standstill_alarm.run(box.directory, now=NOW, timeout_s=limit) for _ in range(4)] == [1, 1, 1, 0]
-    assert '"attempts": 3' in box.state.read_text()
+    lines = [json.loads(line) for line in box.state.read_text().splitlines()]
+    assert [(line["event"], line["outcome"], line["attempt"]) for line in lines] == [
+        (*step, number) for number in (1, 2, 3) for step in (("attempt", None), ("outcome", "failed"))]
+    at = str(NOW - timedelta(minutes=31)).replace(" ", "T")
+    assert lines[0] == {"event": "attempt", "ts": NOW.isoformat(), "role": A, "kind": "standstill", "last_line_at": at,
+                        "minutes": 31, "live_work_not_read": None, "attempt": 1, "outcome": None}
+
+
+@pytest.mark.parametrize("keep, more, mode, calls, said", [
+    (5, "", 0o600, 0, ""), (1, "", 0o600, 1, "attempt=2"),  # a crash between attempt and outcome counts
+    (3, "x\n<rest>", 0o600, 0, "damaged lines"), (4, '{"event": "att', 0o600, 1, "attempt=3"),  # middle; half a line
+    (4, "", 0o400, 0, "not written"), (4, "", 0, 0, "not read: PermissionError"), *[
+        (4, {name: bad}, 0o600, 1, "damaged lines") for name, bad in (
+        ("event", "x"), ("outcome", "ok"), ("attempt", None), ("kind", None), ("last_line_at", "x"), ("role", None))]])
+def test_the_next_round_follows_from_the_lines(box, keep, more, mode, calls, said):
+    box.command("exit 1"), box.say(31)
+    assert [box.sweep()[0] for _ in range(3)] == [1, 1, 1]
+    lines = box.state.read_text().splitlines(True)
+    if isinstance(more, dict):  # delivered, but for one bad field
+        more = json.dumps({**json.loads(lines[3]), "outcome": "delivered", **more}) + "\n"
+    box.state.write_text("".join(lines[:keep]) + more.replace("<rest>", "".join(lines[keep:]))), box.state.chmod(mode)
+    box.command("exit 0")
+    code, got, text = box.sweep()
+    assert (code, len(got) - 3) == (int(bool(more) or mode != 0o600), calls) and said in text
+    if calls:  # the new lines are whole, also after half a line, so the next round sends nothing
+        assert json.loads(box.state.read_text().splitlines()[-1])["outcome"] == "delivered"
+    assert box.sweep()[1] == got
 
 
 def test_without_a_usable_command_the_alarm_is_in_the_state_and_the_output(box):
@@ -84,7 +111,7 @@ def test_without_a_usable_command_the_alarm_is_in_the_state_and_the_output(box):
     for name, bad in (("ALARM_COMMAND", "bel"), ("ALARM_COMMAND", box.log), ("STANDSTILL_AFTER_MIN", "soon")):
         box.setenv(f"VNX_{name}", str(bad))  # relative; not executable; no number
         assert box.sweep()[:2] == (1, []) and f"VNX_{name}" in box.caplog.text
-    box.setenv("VNX_STANDSTILL_AFTER_MIN", "30"), box.command("exit 0"), box.state.write_text('{"roles": {"a": {}}}')
+    box.setenv("VNX_STANDSTILL_AFTER_MIN", "30"), box.command("exit 0"), box.state.write_text("{}\n")
     assert box.sweep()[:2] == (1, [STILL]) and "damaged" in box.caplog.text
 
 

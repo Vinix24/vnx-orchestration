@@ -86,7 +86,7 @@ each Claude session that holds a role. `login_expired`: that line is an expired 
 set minutes and the project's T0 index names no live or starting dispatch; an index that cannot be read or is over four
 hours old counts as none, and the alarm says so. Not seen: a review that runs (no dispatch), a Codex session, a role
 nobody holds. `VNX_ALARM_COMMAND`, the absolute path of an executable, gets three arguments: kind, role and minutes. It
-has 20 seconds, and three rounds when it fails. The alarm is also on stderr and in `standstill_alarm.json` by the ledger.
+has 20 seconds, and three rounds when it fails. The alarm is also on stderr and in its ledger, `standstill_alarm.ndjson`.
 
 ## The doorbell
 
