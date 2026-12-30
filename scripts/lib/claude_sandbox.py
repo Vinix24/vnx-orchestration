@@ -157,6 +157,22 @@ def _vnx_secret_paths(home: Path, unlisted_ok: bool = False) -> Set[str]:
     return listed
 
 
+def _name_folder_paths(home: Path) -> Set[str]:
+    """The folder with more lists of private names, also when absent, and each entry, as written and by its real path.
+
+    The default list is left out: the commit check of a builder reads it."""
+    folder = home / ".config" / "vnx" / "private-names.d"
+    paths = [folder]
+    try:
+        paths += folder.iterdir()
+    except (FileNotFoundError, NotADirectoryError):
+        pass  # no entry to name; the path itself stays denied
+    except OSError as exc:  # where its links lead is unknown
+        raise LaneUnsandboxed(f"{REASON_UNSANDBOXED}: the folder of private-name lists cannot be listed") from exc
+    spelled = {str(p) for path in paths for p in (path, Path(os.path.realpath(path)))}
+    return spelled - {str(p) for p in _names_list_paths(home)}
+
+
 def deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -> List[str]:
     """The private paths of a builder and of every review seat of an outside provider: the one list.
 
@@ -168,7 +184,7 @@ def deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -
     cfg = os.environ.get("CLAUDE_CONFIG_DIR")
     if cfg:
         paths.append(Path(cfg).expanduser())
-    return sorted({str(p) for p in paths} | _vnx_secret_paths(home, unlisted_ok))
+    return sorted({str(p) for p in paths} | _vnx_secret_paths(home, unlisted_ok) | _name_folder_paths(home))
 
 
 def seat_deny_read_paths(home: Optional[Path] = None, *, unlisted_ok: bool = False) -> List[str]:

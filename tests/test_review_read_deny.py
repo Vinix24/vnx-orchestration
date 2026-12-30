@@ -305,10 +305,14 @@ def test_the_profile_denies_the_shared_list_and_the_shared_temp_folder(world):
     bound(world)
     (world / "real").mkdir()
     (world / "user/.claude-other").symlink_to(world / "real")
+    (world / "user/.config/vnx/private-names.d").mkdir(parents=True, exist_ok=True)
+    (world / "user/.config/vnx/private-names.d/a.txt").symlink_to(world / "real/linked-list")
     rows = cra.review_profile(profile_argv(world, scratch=world / "bin"))
     names = (".codex", ".config/gh", ".ssh", ".claude", ".claude.json", ".claude-other", ".vnx-data", "Library/Keychains",
-             "Library/Messages", "Library/Mail", ".config/vnx/provider-usage.env", ".config/vnx/private-names.txt", "provider.env")
-    expected = {*(str(world / "user" / name) for name in names), str(world / "real"), str(rrd.shared_temp_folder()[0])}
+             "Library/Messages", "Library/Mail", ".config/vnx/provider-usage.env", ".config/vnx/private-names.txt", "provider.env",
+             ".config/vnx/private-names.d", ".config/vnx/private-names.d/a.txt")
+    expected = {*(str(world / "user" / name) for name in names), str(world / "real"), str(world / "real/linked-list"),
+                str(rrd.shared_temp_folder()[0])}
     assert set(claude_sandbox.deny_read_paths()) < expected == set(private_rows())
     assert {rows[path] for path in expected} == {"deny"}
 
@@ -360,6 +364,21 @@ def test_an_unlistable_private_folder_is_denied_and_does_not_refuse(world, monke
     assert [rows[str(path)] for path in closed] == ["deny", "deny"]
     cra.require_read_deny(argv, world / "out")
     assert not {str(path) for path in closed} & set(log(world)[-1])
+
+
+def test_an_unlistable_folder_of_name_lists_refuses_every_seat(world):
+    bound(world)
+    folder, target = world / "user/.config/vnx/private-names.d", world / "names.txt"
+    folder.mkdir(parents=True)
+    target.write_text("invented\n")
+    (folder / "a.txt").symlink_to(target)
+    folder.chmod(0)
+    try:
+        refusals = set(start_all(world))
+    finally:
+        folder.chmod(0o755)
+    assert refusals == {"read_deny_unavailable: the folder of private-name lists cannot be listed"}
+    assert log(world) == []
 
 
 @pytest.mark.host_sandbox

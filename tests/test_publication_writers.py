@@ -14,6 +14,7 @@ import gate_request_handler as grh
 import gh_pr_ensure as ghe
 import pr_enforcement as pe
 import publication_guard as pg
+import review_cap_aftermath as rca
 import review_cap_verdicts as rcv
 import worktree_release as wr
 
@@ -257,11 +258,27 @@ def test_no_pull_request_with_a_refused_text(box, title, body, reason):
     assert not [call for call in box.calls if "create" in call]
     assert ghe.ensure_pr(BRANCH, box.repo, title="fix", body="b")["pr_number"] == 7
 
+def test_no_pull_request_for_a_refused_branch_name(box):
+    box.on_github()
+    assert ghe.ensure_pr(f"fix/{NAME}", box.repo, title="fix", body="b")["reason"] == FOUND
+    assert not [call for call in box.calls if "create" in call]
+
+def test_a_refused_title_with_a_clean_summary_is_not_sent(box):
+    box.on_github()
+    fcr.patch_check_run(1, "success", NAME, "fine", name="vnx-gate/x", project_root=box.repo)
+    sent, = [json.loads(call[1])["output"] for call in box.calls if call[0] == "PATCH"]
+    assert sent["title"] == "VNX check" and NAME not in str(box.calls)
+
 def test_a_pull_request_is_closed_without_a_refused_comment(box, caplog):
     closed, why = gate_recorder.close_pr(7, f"back for {NAME}", repo="acme/tool")
     assert closed and FOUND in why and FOUND in caplog.text and NAME not in f"{why}{caplog.text}{box.calls}"
     assert box.calls[-1] == ["gh", "pr", "close", "7", "--repo", "acme/tool"]
     assert gate_recorder.close_pr(7, "back", repo="acme/tool") == (True, "") and box.calls[-1][-2:] == ["--comment", "back"]
+
+def test_a_withheld_close_comment_is_not_booked_as_posted(box, monkeypatch):
+    monkeypatch.setattr(gate_recorder, "get_pr_comment_bodies", lambda *a, **k: [])
+    monkeypatch.setattr(rca, "close_comment", lambda *a: f"back for {NAME}")
+    assert rca._close(SimpleNamespace(pr_number=7, verdict_id="v"), None, "acme/tool").fields["comment"] == "withheld"
 
 def test_the_marker_of_a_review_cap_verdict_is_posted(box):
     comment = f"closed\n<!-- vnx-review-cap-verdict: {rcv.verdict_id_for(7, 'a' * 40)} -->"
@@ -275,6 +292,9 @@ def test_a_refused_review_comment_blocks_the_gate(box, monkeypatch):
     handler._apply_claude_github_configured_state(None, payload, 7)
     assert (payload["status"], payload["reason"]) == ("blocked", FOUND) and NAME not in f"{payload}{box.calls}"
     assert not [call for call in box.calls if "comment" in call]
+    box.private = "true"  # of origin; with GH_REPO set, gh posts somewhere else
+    ELSEWHERE["GH_REPO"](box, monkeypatch)
+    assert handler._trigger_github_comment(None, 7, f"@claude {NAME}")[:2] == (grh.STATE_BLOCKED, FOUND)
 
 @pytest.mark.parametrize("conclusion", ["success", "failure"])
 def test_a_check_keeps_its_conclusion_and_loses_only_its_text(box, conclusion):

@@ -669,6 +669,12 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         "public repository, when this machine has a list; without one it publishes with a notice. refuse, and any unreadable "
         "or unknown value: every push, and no list refuses. off: nothing.", approval=True,
         subsystem="governance-enforcement-stack", status="ACTIVATE", allowed_values=("public", "refuse", "off")),
+    # Read by publication_names._max_age_days.
+    "VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS": _e(
+        "VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS", "integer", "0", "gate",
+        "ADR-100 A2: above 0, a list in ~/.config/vnx/private-names.d/ whose file is older than this many days refuses the "
+        "publication. 0 (default): off. A value that cannot be read, or is no whole number of 0 or more, refuses.",
+        approval=True, minimum=0, subsystem="governance-enforcement-stack", status="ACTIVATE"),
     # Read by publication_names.path_refusal.
     "VNX_PUBLICATION_FORBIDDEN_PATHS": _e(
         "VNX_PUBLICATION_FORBIDDEN_PATHS", "string", "", "gate",

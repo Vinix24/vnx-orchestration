@@ -1,5 +1,5 @@
 """Private names and client domains are refused before the push (ADR-100 A2). Every name is invented."""
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -112,3 +112,98 @@ def test_the_address_after_a_rewrite_decides_and_a_secret_goes_first(env, lane):
     assert lp._push_destination(env["wt"], "git@github.com:acme/tool.git") == "git@github.com:acme/tool.git"
     commit_files(env, {"b.py": CANARY})
     assert lane.go().reason == "secret_in_publication"
+
+
+OTHER = "Zenith Widgets"
+
+
+def _more(lane, name="b.txt", text=f"# x\n{OTHER}\n"):
+    folder = lane.names.with_name("private-names.d")
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text(text)
+    return folder / name
+
+
+def _refusal(private=lambda: False):
+    import publication_names
+    return publication_names.refusal([("pr_title", f"{NAME} and {OTHER}", None)], private)
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_name_of_the_folder_is_refused_with_its_list_and_number(lane, linked):
+    entry = _more(lane)
+    if linked:
+        entry.rename(lane.names.with_name("elsewhere")), entry.symlink_to(lane.names.with_name("elsewhere"))
+    _more(lane, "a.txt", "Other\n"), _more(lane, "skipped.md", "")
+    reason, detail = _refusal()
+    assert reason == FOUND and detail.split("; ") == ["pr_title: private name #3", "pr_title: private name #2 of list 2"]
+    lane.names.unlink()
+    assert _refusal() == (FOUND, "pr_title: private name #2 of list 2")
+
+
+@pytest.mark.parametrize("mode", ["public", "refuse"])
+@pytest.mark.parametrize("case", ["dangling", "folder", "pipe", "unreadable", "bytes", "slash", "empty", "unlistable",
+                                  "folder dangling", "folder is a file"])
+def test_an_unusable_entry_refuses_and_shows_no_path(lane, monkeypatch, mode, case):
+    monkeypatch.setenv("VNX_PUBLICATION_NAME_CHECK", mode)
+    folder = lane.names.with_name("private-names.d")
+    if case.startswith("folder "):
+        folder.symlink_to(folder.with_name("gone")) if case == "folder dangling" else folder.write_text("x")
+    else:
+        entry = _more(lane, "zz-secret.txt", {"slash": "a/b\n", "empty": "# x\n"}.get(case, "Fine\n"))
+        if case in ("dangling", "folder", "pipe"):
+            entry.unlink()
+            {"dangling": lambda: entry.symlink_to(folder / "gone"), "folder": entry.mkdir, "pipe": lambda: os.mkfifo(entry)}[case]()
+        elif case == "bytes":
+            entry.write_bytes(b"\xff\xfe\n")
+        elif case in ("unreadable", "unlistable"):
+            real_read, real_list = Path.read_text, os.listdir
+
+            def denied(path):
+                raise PermissionError(13, "denied", str(path))
+            monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: denied(self) if self == entry else real_read(self, *a, **k))
+            if case == "unlistable":
+                monkeypatch.setattr(os, "listdir", lambda path=".": denied(path) if Path(path) == folder else real_list(path))
+    reason, detail = _refusal()
+    assert reason == UNUSABLE and ("cannot be listed" if case.startswith("folder ") or case == "unlistable" else "list 1") in detail
+    assert not any(part in detail for part in ("zz-secret", "private-names.d", str(lane.names.parent)))
+    assert _refusal(lambda: True) == ((None, "") if mode == "public" else (UNUSABLE, detail))
+
+
+@pytest.mark.parametrize("setting, days, reason", [
+    (None, 400, FOUND), ("0", 400, FOUND), ("7", 8, UNUSABLE), ("7", 6, FOUND),
+    *((broken, 1, UNUSABLE) for broken in ("-1", "1.5", "seven"))])
+def test_the_age_limit_of_the_folder(lane, monkeypatch, setting, days, reason):
+    then = time.time() - days * 86400
+    real = lane.names.with_name("elsewhere")
+    real.write_text(f"{OTHER}\n")
+    entry = _more(lane)
+    entry.unlink(), entry.symlink_to(real)
+    os.utime(real, (then, then))  # the real file counts, not the link
+    os.utime(lane.names, (0, 0))  # the default list has no age limit
+    if setting is not None:
+        monkeypatch.setenv("VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS", setting)
+    got, detail = _refusal()
+    assert got == reason, detail
+    assert (setting, days) != ("7", 8) or detail == "list 1 is older than 7 days"
+
+
+def test_an_age_setting_that_cannot_be_read_refuses(lane, monkeypatch):
+    import publication_names
+    _more(lane)
+    real = publication_names._setting
+    monkeypatch.setattr(publication_names, "_setting", lambda key: None if key == publication_names.AGE_KEY else real(key))
+    assert _refusal()[0] == UNUSABLE
+
+
+def test_an_empty_folder_is_no_list_and_a_named_file_leaves_the_folder_closed(lane, monkeypatch, capsys):
+    folder = lane.names.with_name("private-names.d")
+    folder.mkdir()
+    own = lane.names.with_name("own.txt")
+    lane.names.rename(own), lane.boundary.unlink()
+    assert _refusal() == (None, "") and "no list of private names" in capsys.readouterr().err
+    _more(lane)
+    monkeypatch.setenv("VNX_PRIVATE_NAMES_FILE", str(own))
+    real_list = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path=".": pytest.fail("opened") if Path(path) == folder else real_list(path))
+    assert _refusal() == (FOUND, "pr_title: private name #3")

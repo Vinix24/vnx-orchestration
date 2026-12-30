@@ -1,0 +1,1 @@
+- The lane also reads every private-name list in `~/.config/vnx/private-names.d/` before it publishes, refuses on an unusable entry (and on an old one when `VNX_PUBLICATION_NAME_LIST_MAX_AGE_DAYS` is set), and seats and builders may not read those lists (ADR-100).
