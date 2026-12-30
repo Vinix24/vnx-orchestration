@@ -1,0 +1,1 @@
+- A sentence about a project id in a report is no longer read as the project of the dispatch; a wrong project id named by the report itself is dead-lettered after a day (OI-3840).

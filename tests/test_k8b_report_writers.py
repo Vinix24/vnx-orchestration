@@ -999,7 +999,7 @@ def test_converter_books_the_same_tenant_for_the_quoted_report(
     ("'proj-alpha'", "proj-alpha"),
     ('"proj-alpha"', "proj-alpha"),
     ("  proj-alpha  ", "proj-alpha"),
-    ("'proj-alpha", "'proj-alpha"),
+    ("'proj-alpha", None),  # not the form of a project id: prose (OI-3840)
     ("", None),
 ])
 def test_the_one_hint_builder_reads_the_tenant_table(literal, expected):
