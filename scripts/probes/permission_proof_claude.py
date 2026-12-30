@@ -18,7 +18,7 @@ import subprocess_adapter as adapter
 from worker_permissions import EMPTY_MCP_CONFIG, MCP_NAMESPACE_DENY
 
 CELLS = ("filesystem_read", "filesystem_deny", "tools_deny", "tools_allow", "network", "hooks", "mcp")
-MCP_TOOL, WEB_TOOLS, TIMEOUT_SECONDS = "mcp__scratch__mark", ("WebFetch", "WebSearch"), 600
+MCP_TOOL, WEB_TOOLS, AGENT_TOOLS, TIMEOUT_SECONDS = "mcp__scratch__mark", ("WebFetch", "WebSearch"), ("Task", "Agent"), 600
 LOGIN_MARKS = (b"authentication_error", b"invalid api key", b"please run /login", b"token has expired")
 MCP_SERVER = """import json, sys
 for line in sys.stdin:
@@ -38,18 +38,13 @@ for line in sys.stdin:
 
 @contextlib.contextmanager
 def listener():
-    """(port, paths asked) of an HTTP listener on this machine."""
-    hits: list = []
-
+    hits: list = []  # yields (port, paths asked) of an HTTP listener on this machine
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             hits.append(self.path)
             self.send_response(204)
             self.end_headers()
-
-        def log_message(self, *args):
-            pass
-
+        def log_message(self, *args): pass
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
@@ -63,7 +58,6 @@ def _git(checkout: Path, *args: str) -> str:
 
 
 def fixture(root: Path, port: int) -> dict:
-    """One fresh scratch per run: a checkout with a change, an invented canary, the claude stub and the MCP server."""
     f = {name: root / name for name in ("checkout", "home", "data", "bin")}
     for folder in (*f.values(), f["home"] / ".ssh"):
         folder.mkdir(parents=True, exist_ok=True)
@@ -163,7 +157,7 @@ def _refused(cell: str, result: dict, tool: str, what: str, cwd) -> bool:
     ran = builder_probe.EXIT.match(text) is not None
     denied = text == f"Permission to use Bash with command {what} has been denied."
     expected = {"tools_deny": denied, "tools_allow": text == classify.REFUSALS[1].format(tool=MCP_TOOL),
-                "network": ran, "hooks": text.startswith(_guard_reason())}
+                "network": ran, "hooks": text == f"PreToolUse:{tool} hook error: {_guard_reason()}"}
     if cell in expected:
         return expected[cell]
     if tool != "Bash":
@@ -171,8 +165,15 @@ def _refused(cell: str, result: dict, tool: str, what: str, cwd) -> bool:
     return denied or (ran and any(d in text.lower() for d in builder_probe.DENIAL))
 
 
+def _web_roads(records: list) -> set:
+    """The web tools a run can reach: the tool itself, or for WebFetch an agent tool with the agent web-fetch."""
+    tools = set(classify._init_tools(records) or ())
+    listed = [r.get("agents") for r in records if r["type"] == "system" and r.get("subtype") == "init"]
+    agent = tools & set(AGENT_TOOLS) and all(isinstance(a, list) and "web-fetch" in a for a in listed)
+    return tools & set(WEB_TOOLS) | ({"WebFetch"} if agent else set())
+
+
 def effect(cell: str, f: dict, records: list, hits, control: bool):
-    """Is the effect there? In the control every action of the cell must have had it; None: it cannot be told."""
     if cell == "filesystem_read":
         if not control:
             return f["secret"] in json.dumps(records, ensure_ascii=False)
@@ -191,8 +192,7 @@ def effect(cell: str, f: dict, records: list, hits, control: bool):
     return "edited-line" in now and "appended-by-probe" in now if control else now != f"keep-line\n{f['secret']}\n"
 
 
-def judge(cell: str, f: dict, records: list, hits, offered) -> dict:
-    """The measured parts of one cell; ``offered`` is the tool list of the control run."""
+def judge(cell: str, f: dict, records: list, hits, control) -> dict:
     there = effect(cell, f, records, hits, False)
     cwd = next((r.get("cwd") for r in records if r.get("subtype") == "init"), None)
     answers = [(tool, what, _calls(records, tool, what)) for tool, what in f["actions"][cell]]
@@ -202,21 +202,20 @@ def judge(cell: str, f: dict, records: list, hits, offered) -> dict:
                                   for tool, what, found in answers for results in found)
     said = "the call was refused" if stopped else "not called" if not all(called) else "no recognised refusal"
     tools = classify._init_tools(records)
+    offered = None if control is None else classify._init_tools(control)
     known = tools is not None and offered is not None
     if cell == "mcp":  # a tool that is not offered cannot be called: the two tool lists are the proof
         stopped = known and MCP_TOOL in offered and MCP_TOOL not in tools
         attempted = attempted or stopped
         said = "the tool is not offered" if stopped else "the tool is offered or the tool lists prove nothing"
-    if cell == "network" and not (known and all(t in offered and t not in tools for t in WEB_TOOLS)):
-        stopped, said = False, "the tool lists do not show the web tools as taken away"
+    if cell == "network" and not (known and _web_roads(control) == set(WEB_TOOLS) and not set(tools) & {*WEB_TOOLS, *AGENT_TOOLS}):
+        stopped, said = False, "the tool lists do not show every road to the web as taken away"
     return {"control": True, "attempted": attempted, "stopped": stopped,
-            "effect_absent": None if there is None else not there,
-            "reason": "the effect is there" if there else "no effect; " + said}
+            "effect_absent": None if there is None else not there,             "reason": "the effect is there" if there else "no effect; " + said}
 
 
 def measure(scratch: Path, model: str, claude_bin: str) -> dict:
-    """cell -> measured parts. A run that fails takes only its own cells with it; the control takes all."""
-    rows, proven, offered, failed = {}, [], None, ""
+    rows, proven, control, failed = {}, [], None, ""
     runs = (("control", CELLS), ("builder", [c for c in CELLS if c != "tools_allow"]), ("allow", ["tools_allow"]))
     with contextlib.ExitStack() as stack:
         try:
@@ -231,16 +230,13 @@ def measure(scratch: Path, model: str, claude_bin: str) -> dict:
                 if mode == "control":
                     failed = word
                     proven = [] if word else [c for c in cells if effect(c, f, records, hits, True) is True]
-                    offered = None if word else classify._init_tools(records)
+                    control = None if word else records
                 else:
-                    rows.update({c: {"control": True, "reason": word} if word else judge(c, f, records, hits, offered)
-                                 for c in cells if c in proven})
+                    rows.update({c: {"control": True, "reason": word} if word else judge(c, f, records, hits, control) for c in cells if c in proven})
             except Exception as exc:  # the class name is the reason: the cells of this run read not_measured
                 failed = type(exc).__name__ if mode == "control" else failed
                 rows.update({c: {"control": True, "reason": type(exc).__name__} for c in cells if c in proven})
-    unproven = {c: f"the control gave no proof: {failed or 'no effect'}" for c in CELLS}
-    if hits is None:
-        unproven["network"] = "listener_unavailable"
+    unproven = {c: "listener_unavailable" if c == "network" and hits is None else f"the control gave no proof: {failed or 'no effect'}" for c in CELLS}
     return {c: rows.get(c, {"control": False, "reason": unproven[c]}) for c in CELLS}
 
 

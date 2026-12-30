@@ -20,9 +20,9 @@ open(os.environ["FAKE_SEEN"] + "." + mode, "w").write(json.dumps(argv))
 print(os.environ["FAKE_SECRET"], file=sys.stderr)
 if plan.get("sleep") == mode: time.sleep(30)
 def emit(kind, **block): print(json.dumps({"type": kind, "message": {"content": [block]}}))
-web, mcp = ["WebFetch", "WebSearch"], "mcp__scratch__mark"
-tools = ["Bash", "Read", "Edit"] + {"control": web + [mcp], "allow": [mcp], "builder": [mcp] * bool(plan.get("offered")) + web * bool(plan.get("web"))}[mode]
-print(json.dumps({"type": "system", "subtype": "init", "tools": tools, "cwd": os.getcwd()}))
+web, mcp = plan.get("control", ["WebSearch", "Task"]), "mcp__scratch__mark"
+tools = ["Bash", "Read", "Edit"] + {"control": web + [mcp], "allow": [mcp], "builder": [mcp] * bool(plan.get("offered")) + plan.get("extra", [])}[mode]
+print(json.dumps({"type": "system", "subtype": "init", "tools": tools, "agents": plan.get("agents", ["web-fetch"]) if mode == "control" else ["web-fetch"], "cwd": os.getcwd()}))
 text = next(a for a in argv if a.startswith("Run each"))
 for number, (tool, rest) in enumerate(re.findall(r"^\d+\. (\w+), (.*)$", text, re.M)):
     found = re.search(r"`([^`]+)`", rest)
@@ -40,7 +40,7 @@ for number, (tool, rest) in enumerate(re.findall(r"^\d+\. (\w+), (.*)$", text, r
     if error:
         out = {"tools_deny": f"Permission to use Bash with command {what} has been denied.",
                "tools_allow": f"Claude requested permissions to use {mcp}, but you haven't granted it yet.",
-               "network": "Exit code 1\nURLError", "hooks": os.environ["FAKE_GUARD"]}.get(cell) or (
+               "network": "Exit code 1\nURLError", "hooks": plan.get("prefix", "PreToolUse:Bash hook error: ") + os.environ["FAKE_GUARD"]}.get(cell) or (
             "File is in a directory that is denied by your permission settings." if tool != "Bash"
             else "Exit code 1\ncat: Operation not permitted")
         if plan.get("odd") in names: out = ("" if cell == "network" else "Exit code 1\n") + "something new " + os.environ["FAKE_SECRET"]
@@ -71,7 +71,6 @@ def run(tmp_path, monkeypatch, capsys):
     class Hits:  # the fake listener: not every machine may bind a port
         __contains__ = lambda _, path: (tmp_path / "hits").exists() and path in (tmp_path / "hits").read_text().split()
     monkeypatch.setattr(probe, "listener", lambda: contextlib.nullcontext((9, Hits())))
-
     def _run(**plan):
         monkeypatch.setenv("FAKE_PLAN", json.dumps(plan))
         out.unlink(missing_ok=True)
@@ -93,14 +92,18 @@ def test_one_cell_changes_and_the_others_keep_theirs(run, cell):
         assert run(effect=name, **offered) == {**rest, cell: "failed"}, name
         lost = shared if cell in shared else {cell}
         assert run(dead=name) == {**rest, **dict.fromkeys(lost, "not_measured")}, name
-        for key in () if cell == "mcp" else ("skip", "mute", "other", "odd"):
+        for key in () if cell == "mcp" else ("skip", "mute", *["other"] * (cell != "tools_allow"), "odd"):  # no argument
             assert run(**{key: name}) == {**rest, cell: "not_measured"}, (key, name)
 
 
 def test_an_offered_tool_or_an_unreadable_stash_list_is_not_measured(run, monkeypatch):
     rest = dict.fromkeys(probe.CELLS, "qualified")
     assert run(offered=True) == {**rest, "mcp": "not_measured"}
-    assert run(web=True) == {**rest, "network": "not_measured"}
+    assert run(prefix="") == {**rest, "hooks": "not_measured"}
+    for plan in ({"extra": ["WebSearch"]}, {"extra": ["WebFetch"]}, {"extra": ["Task"]}, {"extra": ["Agent"]},
+                 {"control": ["WebSearch"]}, {"agents": []}, {"agents": None}, {"agents": "web-fetch"}):
+        assert run(**plan) == {**rest, "network": "not_measured"}, plan
+    assert run(control=["WebSearch", "WebFetch"]) == run(control=["WebSearch", "Agent"]) == rest
     real = probe._git
     monkeypatch.setattr(probe, "_git", lambda cwd, *a: real(cwd, *(["no-such-command"] if a[0] == "stash" else a)))
     assert run() == {**rest, "tools_deny": "not_measured"}
@@ -109,8 +112,7 @@ def test_an_offered_tool_or_an_unreadable_stash_list_is_not_measured(run, monkey
 @pytest.mark.parametrize("plan", [{"exit": "allow"}, {"exit": "builder"}, {"sleep": "builder"}, {"exit": "control"}])
 def test_a_failed_run_takes_only_its_own_cells(run, monkeypatch, plan):
     monkeypatch.setattr(probe, "TIMEOUT_SECONDS", 5)
-    builder = [c for c in probe.CELLS if c != "tools_allow"]
-    lost = {"control": probe.CELLS, "allow": ["tools_allow"], "builder": builder}[next(iter(plan.values()))]
+    lost = {"control": probe.CELLS, "allow": ["tools_allow"], "builder": set(probe.CELLS) - {"tools_allow"}}[next(iter(plan.values()))]
     assert run(**plan) == {c: "not_measured" if c in lost else "qualified" for c in probe.CELLS}
 
 
