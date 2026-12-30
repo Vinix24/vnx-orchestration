@@ -101,7 +101,7 @@ def test_slow_hook_within_timeout_still_pushes(repo, monkeypatch):
 
 def test_default_timeout_is_900(repo):
     proc = subprocess.CompletedProcess([], 0, "", "")
-    with patch.object(pe.subprocess, "run", return_value=proc) as run:
+    with patch.object(pe.subprocess, "run", return_value=proc) as run, patch.object(pe, "push_refusal", return_value=(None, "", ["u", "HEAD:refs/heads/b"])), patch.object(pe, "record_push"):
         assert pe._push_branch(branch="dispatch/t3", cwd=repo.main).ok is True
     assert run.call_args.kwargs["timeout"] == 900
 

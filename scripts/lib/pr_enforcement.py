@@ -106,6 +106,7 @@ from pathlib import Path
 from typing import Optional
 
 from lane_publication import failed_push_state
+from publication_guard import push_read, push_refusal, record_push
 from rescue_git import rescue_argv
 
 logger = logging.getLogger(__name__)
@@ -1215,7 +1216,7 @@ def _is_detached_head(cwd: Path) -> bool:
 def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     """Push *branch* (``dispatch/<id>``) to origin. Never raises.
 
-    Runs ``git push -u origin <branch>`` with no client hook (OI-3817) from
+    Pushes the commit that was read, to the address that was read, with no client hook (OI-3817) from
     *cwd*: the dispatch worktree when the caller knows it (OI-1846), the main
     checkout otherwise. The branch already
     exists locally (the worker committed to it); this is the step the worker
@@ -1224,17 +1225,12 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     dispatch never silently resolves as 'done'.
     """
     push_timeout = _salvage_push_timeout_s()
-    # OI-2716: a detached HEAD has nothing to track and ``push origin HEAD`` is
-    # not a full refname, so it pushes with an explicit refspec and no -u.
-    push_argv = (
-        rescue_argv(cwd, "push", "origin", f"HEAD:refs/heads/{branch}")
-        if _is_detached_head(cwd)
-        else rescue_argv(cwd, "push", "-u", "origin", branch)
-    )
+    # OI-2716: in a detached HEAD the commits are on HEAD, not on the branch.
+    refused, detail, push_args = push_refusal(cwd, branch, source="HEAD" if _is_detached_head(cwd) else branch)
+    if refused:
+        return _PushOutcome(ok=False, reason=f"git push refused, {refused}: {detail}", landed=False)
     try:
-        proc = subprocess.run(
-            push_argv, capture_output=True, text=True, timeout=push_timeout,
-        )
+        proc = push_read(cwd, push_args, timeout=push_timeout)
     except subprocess.TimeoutExpired:
         return _PushOutcome(
             ok=False,
@@ -1255,6 +1251,7 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
             reason=f"git push origin {branch} failed (rc={proc.returncode}): {stderr}",
             landed=failed_push_state(stderr, started=True),
         )
+    record_push(cwd, push_args)
     return _PushOutcome(ok=True, landed=True)
 
 
