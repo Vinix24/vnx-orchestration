@@ -460,8 +460,8 @@ CONFIG_REGISTRY: Dict[str, ConfigEntry] = {
         subsystem="governance-enforcement-stack", status="LIVE"),
     "VNX_SALVAGE_PUSH_TIMEOUT_S": _e(
         "VNX_SALVAGE_PUSH_TIMEOUT_S", "string", "900", "dispatch",
-        "Seconds the door's push of a dispatch branch may take (OI-2744). A project whose "
-        "pre-push hook runs its CI script needs more than the old 120 s; on a timeout the "
+        "Seconds the door's push of a dispatch branch may take (OI-2744). The push runs no client hook "
+        "(OI-3817); on a timeout the "
         "worktree with the salvage commit is kept. A value that is not a positive int falls back to 900.",
         approval=True,
         subsystem="governance-enforcement-stack", status="LIVE"),

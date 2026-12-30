@@ -41,6 +41,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
+from rescue_git import rescue_argv
 
 log = logging.getLogger(__name__)
 
@@ -1357,11 +1358,11 @@ def _review_only_reset(
             return keep_reason
         try:
             subprocess.run(
-                ["git", "-C", str(wt_path), "reset", "--hard", _claim_base_sha],
+                rescue_argv(wt_path, "reset", "--hard", _claim_base_sha),
                 check=True, capture_output=True, text=True,
             )
             subprocess.run(
-                ["git", "-C", str(wt_path), "clean", "-fd"],
+                rescue_argv(wt_path, "clean", "-fd"),
                 check=True, capture_output=True, text=True,
             )
             log.info(
