@@ -172,7 +172,8 @@ def test_an_empty_submodule_folder_is_not_found_and_verdicts_stay(tmp_path):
     assert got == ("dirty", worktree_removal_guard.REASON_DIRTY, 1)
 
 
-def test_push_enforcement_fails_loud_and_leaves_the_tree(trap, tmp_path):
+def test_push_enforcement_fails_loud_and_leaves_the_tree(trap, tmp_path, monkeypatch):
+    monkeypatch.setenv("VNX_PROJECT_ID", "nested-probe")
     (trap.wt / "f").write_text("changed\n")
     index = Path(git(trap.wt, "rev-parse", "--absolute-git-dir").strip()) / "index"
     before, receipts = index.read_bytes(), tmp_path / "receipts.ndjson"
