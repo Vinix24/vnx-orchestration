@@ -1701,7 +1701,7 @@ def _content_checked_checkout(dispatch_id: str, model: str, instruction: str, ba
 
 
 def _close_seat_tmp(dispatch_id: str, base: Path, checkout: Path) -> None:
-    """Remove the seat's dispatch TMPDIR once govern wrote the report and the receipt (SV-4b).
+    """Remove the seat's dispatch TMPDIR: after govern (SV-4b), or after the reap of a child (OI-3796).
 
     Under the pins of the run, so the key and the project resolve as they did for the spawn that made
     the directory. ``close_dispatch_tmp`` logs a refusal or a failure and never raises: it cannot
@@ -1883,6 +1883,9 @@ def _run_provider_lane_child(
     with dispatch_worktree_isolation.reap_child_worktree_on_exit(
         dispatch_id, data_dir=data_dir, terminal_id=_PARENT_REAP_TERMINAL_ID,
         review_only=True,
+        # OI-3796: a killed child removed no TMPDIR. Closed from here because the
+        # child's env pins (_close_seat_tmp) are not set inside the reap.
+        on_reaped=lambda root: _close_seat_tmp(dispatch_id, data_dir, root),
     ):
         return subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout_seconds,

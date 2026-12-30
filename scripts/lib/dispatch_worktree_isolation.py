@@ -40,7 +40,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from rescue_git import rescue_argv
 
 log = logging.getLogger(__name__)
@@ -1579,6 +1579,14 @@ def _hold_occupancy_for_reap(
     return fh, ""
 
 
+def _call_on_reaped(
+    on_reaped: Optional[Callable[[Path], None]], classification: str, wt_path: Path, root: Path
+) -> None:
+    """Call *on_reaped* only for a classification that removes, with the tree really gone."""
+    if on_reaped and classification in ("clean", "pushed", "committed") and not wt_path.exists():
+        on_reaped(root)
+
+
 def remove_dispatch_worktree_if_present(
     dispatch_id: str,
     *,
@@ -1586,6 +1594,7 @@ def remove_dispatch_worktree_if_present(
     review_only: bool = True,
     data_dir: Optional[Path] = None,
     terminal_id: str = "",
+    on_reaped: Optional[Callable[[Path], None]] = None,
 ) -> bool:
     """Reap a dispatch worktree that may have outlived its lane.  Never raises.
 
@@ -1617,11 +1626,9 @@ def remove_dispatch_worktree_if_present(
     that dir, not this process's ambient one.  *terminal_id* is forwarded so
     ``remove_dispatch_worktree`` emits its ``provider_teardown_worktree`` event.
 
-    *review_only* defaults to True: a gate seat materializes only a disposable
-    PR reproduction, which ``remove_dispatch_worktree`` discards before
-    classification — but only while HEAD still equals the recorded base, so a
-    real local commit is never thrown away (teardown degrades to the normal
-    committed/dirty preservation instead).
+    *review_only* (default True) discards a gate seat's disposable PR
+    reproduction, only while HEAD still equals the recorded base.
+    *on_reaped* gets the project root, under the lock, once the tree is gone.
 
     Every decision is logged at INFO with the dispatch id and the path: the
     classification the tree was reaped under, or the reason it was not.
@@ -1666,6 +1673,7 @@ def remove_dispatch_worktree_if_present(
             "parent-side reap of dispatch %s (worktree %s): classified %s",
             dispatch_id, wt_path, classification,
         )
+        _call_on_reaped(on_reaped, classification, wt_path, root)
         return True
     except Exception as exc:  # vnx-silent-except: a caller's finally must not be replaced
         log.warning(
@@ -1688,6 +1696,7 @@ def reap_child_worktree_on_exit(
     data_dir: Path,
     terminal_id: str,
     review_only: bool = True,
+    on_reaped: Optional[Callable[[Path], None]] = None,
 ):
     """Wrap a child that creates its own dispatch worktree; reap it on exit.
 
@@ -1724,5 +1733,5 @@ def reap_child_worktree_on_exit(
         else:
             remove_dispatch_worktree_if_present(
                 dispatch_id, project_root=root, review_only=review_only,
-                data_dir=data_dir, terminal_id=terminal_id,
+                data_dir=data_dir, terminal_id=terminal_id, on_reaped=on_reaped,
             )
