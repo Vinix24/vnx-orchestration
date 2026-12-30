@@ -125,3 +125,13 @@ def test_a_secret_row_is_refused_through_a_real_repo(env):
     reason, detail = _scan(env)
     assert reason == "secret_in_publication" and "secret_assignment" in detail
     assert "hunter2" not in detail
+
+
+@pytest.mark.parametrize("line", [
+    kw("smtp" + "_pass", "pass" + "word"),
+    "mail" + "_passphrase: " + " ".join(c * 4 for c in "qzxv"),
+])
+def test_the_pass_forms_are_refused_through_a_real_repo(env, line):
+    commit_files(env, {"code.py": line + "\n"})
+    reason, detail = _scan(env)
+    assert reason == "secret_in_publication" and "secret_assignment" in detail

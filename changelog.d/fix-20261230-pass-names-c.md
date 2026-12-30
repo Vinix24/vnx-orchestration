@@ -1,0 +1,1 @@
+- The shared secret list now knows names that end in _PASS, _PASSWD or _PASSPHRASE, and a value of four groups of four letters behind a secret name.
