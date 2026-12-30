@@ -43,7 +43,7 @@ def run(home, *argv, typed=RIGHT, between=lambda: None, tty=("in", "out"), entry
             if "in" not in tty:
                 os.write(told, typed)
             shown = b""
-            (limit := threading.Timer(30, child.kill)).start()  # else a wrong question hangs the test
+            (limit := threading.Timer(30, os.write, (told, b"\n"))).start()  # an empty answer to a wrong question ends it
             while part := os.read(child.stderr.fileno(), 65536):
                 shown += part
                 if shown.endswith(ask):
