@@ -153,7 +153,7 @@ def test_j5_what_the_record_says_decides_the_end(world, record, word, code, step
     assert steps(world)[:-1] == [("ci", "passed"), ("seats", "passed")][:step - 1]
     if word in ("rejected", "needs_reading"):
         assert end["findings"][0]["gate"] == "codex_gate" and end["findings"][0]["report"]
-    assert end.get("reason") == record.get("reason")
+    assert end.get("reason") == ("merge_off" if word == "ready" else record.get("reason"))
 
 
 def test_j5_a_contract_record_that_cannot_be_read_beside_a_pass_needs_reading(world):

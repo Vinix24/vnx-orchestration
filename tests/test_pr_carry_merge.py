@@ -1,7 +1,4 @@
-"""Step 4 of pr-carry (ADR-127), through the real command with a fake ``gh`` and a fake door. ``PATCH`` runs only in
-the chain process: it names the fake door, and gives the class and size that git cannot measure without a remote."""
-from __future__ import annotations
-
+"""Step 4 of pr-carry (ADR-127): real command, fake ``gh`` and door. ``PATCH`` gives class and size: no remote here."""
 import json
 
 import pytest
@@ -12,6 +9,8 @@ from test_pr_merge_door_permit import SHA, _merged, _run, door  # noqa: F401
 MERGED, HALF = {"state": "MERGED"}, "{\n half"
 PATCH = r'''
 import json, os, sys; from pathlib import Path
+import runpy  # Homebrew finds its packages through its own sitecustomize, which this file hides
+next((runpy.run_path(str(f)) for f in (Path(p, "sitecustomize.py") for p in sys.path) if f.is_file() and f != Path(__file__)), None)
 if any("pr_carry_cli" in word for word in sys.orig_argv):
     sys.path[:0] = [LIB, str(Path(LIB).parent)]
     import pr_carry_merge as m, pr_size_policy as size, review_risk_class as r
@@ -24,8 +23,7 @@ if any("pr_carry_cli" in word for word in sys.orig_argv):
         ctl.get("lines", 2), (ctl.get("path", "docs/a.md"),), "origin/main", "b" * 40)
     if "grant" in ctl:
         size.verdict.__kwdefaults__["grant_reader"] = lambda *a: ("granted", dict(grant_point_id="p", grant_ceiling=9999), "")
-    if "store" in ctl:
-        m.config_store_db = type("Store", (), {"make_db_resolver": lambda *a, **k: lambda *about: 1 / 0})
+    if "store" in ctl: m.config_store_db = type("Store", (), {"make_db_resolver": lambda *a, **k: lambda *about: 1 / 0})
     if "moves" in ctl:
         gh, registered = Path(os.environ["FAKE_GH_CTL"]), m._registered
         m._registered = lambda ctx: registered(ctx) and gh.write_text(gh.read_text().replace("a" * 40, ctl["moves"]))
