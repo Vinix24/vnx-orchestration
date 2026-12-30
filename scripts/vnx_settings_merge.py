@@ -45,7 +45,6 @@ import argparse
 import json
 import os
 import re
-import re
 import shutil
 import sys
 from datetime import datetime, timezone
