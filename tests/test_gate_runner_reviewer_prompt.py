@@ -13,9 +13,12 @@ Validates Wave 4.5 PR-2b redo:
 from __future__ import annotations
 
 import hashlib
+import json
+import subprocess
 import sys
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -26,6 +29,8 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR / "lib"))
 
 from gate_runner import GateRunner  # noqa: E402
+import content_class  # noqa: E402
+from review_read_deny import project_file_names  # noqa: E402
 import gate_prompt  # noqa: E402
 import gate_runner  # noqa: E402
 import review_delta as rd  # noqa: E402
@@ -370,3 +375,79 @@ def test_the_shadow_delta_prompt_keeps_the_reviewer_policy_and_wraps_the_delta_a
         assert trusted in prompt
     assert prompt.index(begin) < prompt.index(_OPEN_ID) < prompt.index(end) and rd.FENCE in prompt
     assert gate_runner._REVIEWER_VERDICT_TEMPLATE not in prompt and prompt.count("```delta_verdict/1") == 2
+
+
+# ---------------------------------------------------------------------------
+# The project's read-deny names in the codex prompt
+# ---------------------------------------------------------------------------
+
+_DENY_FILES = {"proj-a": ["conf/invented-a.yaml"], "proj-b": ["invented-b.yaml"]}
+
+
+@pytest.fixture
+def deny_repo(tmp_path, monkeypatch):
+    """A main checkout marked ``proj-a``, a worktree of it and a boundary file with two projects' lists."""
+    repo, boundary = tmp_path / "repo", tmp_path / "boundary.json"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run([*git, "worktree", "add", "-q", "--detach", str(tmp_path / "wt")], check=True)
+    (repo / ".vnx-project-id").write_text("proj-a\n")
+    monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+    monkeypatch.setattr(content_class, "default_boundary_path", lambda: boundary)
+    monkeypatch.setattr(GateRunner, "_fetch_gh_pr_diff", staticmethod(lambda n: "diff --git a/x b/x\n+1\n"))
+    monkeypatch.setattr(gate_runner, "resolve_review_interpreter_with_rule", lambda **kw: ("/usr/bin/python3", 3))
+    monkeypatch.setattr(gate_runner, "_project_config_value", lambda key, project_id: "")
+
+    def write(files):
+        boundary.write_text(json.dumps(
+            {"version": 1, "client_roots": [], "personal_roots": [], "review_read_deny": files}))
+
+    write(_DENY_FILES)
+    return SimpleNamespace(repo=repo, worktree=tmp_path / "wt", state=tmp_path / "state", write=write)
+
+
+@pytest.mark.parametrize("project_id, own, other", [
+    (None, "conf/invented-a.yaml", "invented-b.yaml"), ("proj-b", "invented-b.yaml", "conf/invented-a.yaml")])
+def test_full_and_delta_prompt_name_only_the_project_under_review(deny_repo, project_id, own, other):
+    runner = GateRunner(deny_repo.state, deny_repo.state, project_root=deny_repo.repo)
+    payload = _make_payload(pr_number=7, **({"project_id": project_id} if project_id else {}))
+    full = runner._resolve_prompt("codex_gate", payload)
+    delta = rd.build_delta_prompt(_delta_record(), gate_runner._reviewer_assembler(payload, deny_repo.repo, True))
+    for prompt in (full, delta):
+        assert f"out of a review:\n  {own}\n" in prompt and other not in prompt
+    # the codex profile starts in the worktree and must name the same project
+    assert project_file_names(deny_repo.worktree, project_id) == (own,)
+
+
+def test_a_project_without_a_list_has_the_prompt_of_today(deny_repo):
+    runner = GateRunner(deny_repo.state, deny_repo.state, project_root=deny_repo.repo)
+    build = lambda: runner._resolve_prompt("codex_gate", _make_payload(pr_number=7, project_id="proj-c",
+                                                                       dispatch_id="d"))
+    with mock.patch.object(gate_runner, "_request_worktree_token", lambda payload: "token"):
+        listed_others = build()
+        deny_repo.write({})
+        assert listed_others == build()
+    assert "out of a review" not in listed_others
+
+
+def test_the_names_are_read_once_per_run(deny_repo):
+    payload = _make_payload(pr_number=7, review_deny_names=["left-by-an-earlier-run"])
+    with mock.patch.object(gate_runner, "project_file_names", wraps=project_file_names) as read:
+        prompt = GateRunner(deny_repo.state, deny_repo.state, project_root=deny_repo.repo)._resolve_prompt(
+            "codex_gate", payload)
+        gate_runner._reviewer_assembler(payload, deny_repo.repo, True)
+    assert read.call_count == 1 and "left-by-an-earlier-run" not in prompt
+
+
+def test_a_malformed_list_stops_the_seat_before_codex_starts(deny_repo, caplog):
+    deny_repo.write({"proj-a": ["ok", "/invented-malformed-value"]})
+    runner = GateRunner(deny_repo.state, deny_repo.state / "reports", project_root=deny_repo.repo)
+    with mock.patch.object(gate_runner.shutil, "which", return_value="/usr/bin/codex"), \
+            mock.patch.object(runner, "_run_subprocess_path") as started:
+        record = runner.run(gate="codex_gate", request_payload=_make_payload(pr_number=7), pr_number=7)
+    assert (record["status"], record["reason"]) == ("unavailable", "read_deny_unavailable")
+    started.assert_not_called()
+    stored = "".join(p.read_text() for p in deny_repo.state.rglob("*") if p.is_file())
+    assert "read_deny_unavailable" in stored and '"executing"' not in stored
+    assert "invented-malformed-value" not in stored + json.dumps(record) + caplog.text

@@ -494,6 +494,25 @@ _WORKING_DIRECTORY_CHECK_RULE = (
 )
 
 
+def _after_block_rules(deny_names: Sequence[str], agentic: bool) -> str:
+    """The no-search rule, the project's read-deny request when it has names, and the R12 rule for a seat with tools.
+
+    The read-deny text asks; it locks nothing (ADR-100, amendment "A8.1")."""
+    rules = [_NO_INSTRUCTION_SEARCH_RULE]
+    if deny_names:
+        listed = "".join(f"  {name}\n" for name in deny_names)
+        rules.append(
+            "This project keeps the files or folders below out of a review:\n"
+            f"{listed}"
+            "Do not open them, and do not get their content from another version in git either "
+            "(`git show`, `git log -p`, `git diff`, `git grep`, `git cat-file`). When the diff in this "
+            "prompt changes such a file, review the lines that are in the diff. This rule is only about "
+            "these files: another step of this prompt that reads an older version of another file stays.\n")
+    if agentic:
+        rules.append(_WORKING_DIRECTORY_CHECK_RULE)
+    return "".join(f"{rule}\n" for rule in rules)
+
+
 _PROPORTIONALITY_SKILL_PATH = Path(__file__).resolve().parents[2] / "skills/proportionality/SKILL.md"
 
 
@@ -582,12 +601,14 @@ def build_review_prompt(
     max_chars: int,
     agentic: bool,
     instruction: Optional[str] = None,
+    deny_names: Sequence[str] = (),
 ) -> str:
     """Assemble a review prompt with the diff as delimited, untrusted data.
 
     Order: instruction, verdict contract, the OI-1662 fence notice (only when
     warranted), the block, then the untrusted-data rule, the OI-2287 no-search
-    rule, the R12 working-directory rule (only when ``agentic``), the
+    rule, the project's read-deny request (only with ``deny_names``), the R12
+    working-directory rule (only when ``agentic``), the
     content-claim rule, the proportionality rubric, the pre-scan result, the OI-2242 release
     task (only for a release PR), and the instruction and contract RESTATED.
     The restatement is the point — whatever the diff ends with, the gate's own
@@ -625,7 +646,6 @@ def build_review_prompt(
     notice = f"{_FENCE_NEUTRALIZED_NOTICE}\n" if fence_replacements else ""
     scan_findings = scan_diff_for_instructions(diff_text)
     release_task = f"{RELEASE_REVIEW_TASK}\n" if is_release_diff(diff_text) else ""
-    look_rule = f"{_WORKING_DIRECTORY_CHECK_RULE}\n" if agentic else ""
 
     return (
         f"{lead}\n\n"
@@ -633,8 +653,7 @@ def build_review_prompt(
         f"{notice}"
         f"{block}\n\n"
         f"{_UNTRUSTED_DATA_RULE}\n"
-        f"{_NO_INSTRUCTION_SEARCH_RULE}\n"
-        f"{look_rule}"
+        f"{_after_block_rules(deny_names, agentic)}"
         f"{_CONTENT_CLAIM_RULE}\n"
         f"{proportionality_rule}\n"
         f"{_scan_section(scan_findings)}\n"

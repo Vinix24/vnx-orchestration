@@ -46,7 +46,7 @@ from codex_review_argv import (
     CONNECTORS_REASON, ConnectorsNotClosed, closed_review_argv, codex_review_argv_prefix, default_scratch_parent,
     make_review_scratch, remove_review_scratch,
 )
-from review_read_deny import REASON as READ_DENY_REASON, ReadDenyUnavailable
+from review_read_deny import REASON as READ_DENY_REASON, ReadDenyUnavailable, project_file_names
 import provider_costs
 import review_content_check
 import provider_switch
@@ -369,6 +369,16 @@ def _run_interpreter(request_payload: Dict[str, Any], project_root: Optional[Pat
     return interpreter, rule
 
 
+def _run_deny_names(request_payload: Dict[str, Any], project_root: Optional[Path]) -> "tuple[str, ...]":
+    """The project's read-deny names, read once per run and kept on the request as ``review_deny_names``.
+    Asked of the repository ``create_gate_worktree`` makes the gate worktree from (``project_root``, else
+    the one this file lives in): the worktree the codex profile names the project from does not exist yet."""
+    if "review_deny_names" not in request_payload:
+        request_payload["review_deny_names"] = list(project_file_names(
+            project_root or Path(__file__).resolve().parent, request_payload.get("project_id")))
+    return tuple(request_payload["review_deny_names"])
+
+
 def _project_config_value(key: str, project_id: Optional[str]) -> str:
     import config_registry
     import config_runtime
@@ -434,11 +444,12 @@ resolve_review_interpreter.cache_clear = _resolve_cached.cache_clear  # type: ig
 def _assemble_reviewer_prompt(pr: str, diff_text: str, verdict_contract: str, instruction: str,
                               worktree: Optional[Path] = None,
                               interpreter_rule: "Optional[tuple[Optional[str], int]]" = None,
-                              worktree_token: Optional[str] = None) -> str:
+                              worktree_token: Optional[str] = None, deny_names: Sequence[str] = ()) -> str:
     """The codex reviewer prompt: untrusted-data sandwich (OI-1442), reviewer role policy and ADR rules, tests block.
     The full review and the delta round (DR-6, deciding and shadow) all build it here."""
     l3 = build_review_prompt(gate_name="reviewer", pr=pr, diff_text=diff_text, verdict_contract=verdict_contract,
-                             max_chars=0, agentic=True, instruction=instruction)
+                             max_chars=0, agentic=True, instruction=instruction,
+                             deny_names=deny_names)
     assembled = PromptAssembler().assemble(dispatch_metadata={"role": "reviewer"}, instruction=l3)
     interpreter, rule = interpreter_rule or resolve_review_interpreter_with_rule(worktree=worktree)
     pythonpath = _project_config_value(REVIEW_PYTHONPATH_KEY, None)
@@ -448,10 +459,11 @@ def _assemble_reviewer_prompt(pr: str, diff_text: str, verdict_contract: str, in
 
 
 def _reviewer_assembler(request_payload: Dict[str, Any], project_root: Optional[Path], codex: bool):
-    """The reviewer-prompt builder for one run; the interpreter is resolved here, once, and only for codex."""
+    """The reviewer-prompt builder for one run; interpreter and deny names are kept per run, only for codex."""
     return partial(_assemble_reviewer_prompt, str(request_payload.get("pr_number")),
                    interpreter_rule=_run_interpreter(request_payload, project_root) if codex else None,
-                   worktree_token=_request_worktree_token(request_payload) if codex else None)
+                   worktree_token=_request_worktree_token(request_payload) if codex else None,
+                   deny_names=_run_deny_names(request_payload, project_root) if codex else ())
 
 
 _DIFF_HEADER_RE = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
@@ -1425,6 +1437,8 @@ class GateRunner:
         prompt = request_payload.get("prompt", "")
         if gate == "codex_gate":  # once per run, before any prompt is built
             _run_interpreter(request_payload, self._project_root)
+            request_payload.pop("review_deny_names", None)  # not from an earlier run
+            _run_deny_names(request_payload, self._project_root)
         if not prompt and gate == "gemini_review":
             prompt = self._build_gemini_prompt(request_payload)
         elif not prompt and gate == "codex_gate":
@@ -1436,10 +1450,22 @@ class GateRunner:
     def _prompt_or_rate_limit(
         self, gate: str, request_payload: Dict[str, Any], *, pr_number: Optional[int], pr_id: str,
     ) -> Tuple[str, Optional[Dict[str, Any]]]:
-        """``(prompt, None)``, or ``("", record)`` when the diff was rate limited or empty."""
+        """``(prompt, None)``, or ``("", record)`` when the diff was rate limited or empty, or the deny list unread."""
         started = time.monotonic()
         try:
             prompt = self._resolve_prompt(gate, request_payload)
+        except ReadDenyUnavailable as exc:  # codex never starts on a list that cannot be read
+            # The content check's refusal keeps its place: it ends the seat, with no takeover.
+            if refusal := review_content_check.review_refusal(
+                    gate, text=request_payload.get("prompt", ""), kind=review_content_check.DIFF,
+                    project_id=_rec.switch_project_id(self._state_dir), project_root=self._project_root):
+                return "", self._record_switched_off(
+                    gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+                    detail=refusal, reason=_rec.CONTENT_CLASS_REASON)
+            return "", self._record_lane_failure(
+                gate=gate, pr_number=pr_number, pr_id=pr_id, request_payload=request_payload,
+                reason=READ_DENY_REASON, reason_detail=str(exc), started=started, output_lines=0,
+            )
         except EmptyPrDiff as exc:
             # ``unavailable`` for the same reason as below: the next reviewer would read the same diff.
             return "", self._record_lane_failure(
@@ -1978,6 +2004,7 @@ class GateRunner:
             str(pr_number), diff_content, _REVIEWER_VERDICT_TEMPLATE,
             interpreter_rule=_run_interpreter(request_payload, None),
             worktree_token=_request_worktree_token(request_payload),
+            deny_names=_run_deny_names(request_payload, None),
             instruction=(
                 f"Review the PR diff in the untrusted-data block, on branch {branch} "
                 f"(risk: {risk}). "
