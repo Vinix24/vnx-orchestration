@@ -44,7 +44,7 @@ from provider_spawns import codex_spawn as cs  # noqa: E402
 from provider_spawns import gemini_spawn as gs  # noqa: E402
 from provider_spawns import kimi_spawn as ks  # noqa: E402
 from subprocess_adapter import _child_env  # noqa: E402
-from subprocess_dispatch_internals.delivery import _scrub_argument  # noqa: E402
+from subprocess_dispatch_internals.delivery import _scrub_keys  # noqa: E402
 from test_session_reconcile_interval import Tree  # noqa: E402
 
 _FAKE_SMTP_PASS = "fake-test-smtp-secret-not-real"
@@ -149,7 +149,7 @@ class TestClaudeLaneIdentity:
     @pytest.mark.parametrize("terminal, expected", [("T0", actor_class.T0), ("T1", actor_class.WORKER)])
     def test_terminal_pinned_lane_keeps_the_class_of_a_t0_only(self, terminal, expected):
         with patch.dict("os.environ", _T0_SHELL, clear=True):
-            child = _child_env("d-scrub-pinned", None, *_scrub_argument(terminal).values())
+            child = _child_env("d-scrub-pinned", None, _scrub_keys(terminal))
         assert actor_class.derive(child, isatty=False) == expected
 
     def test_reconcile_hook_starts_nothing_for_that_builder(self, tmp_path):

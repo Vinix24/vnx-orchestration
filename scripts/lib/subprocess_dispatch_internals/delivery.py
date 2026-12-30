@@ -377,7 +377,7 @@ def deliver_via_subprocess(
             total_deadline=total_deadline,
             role=role,
             requires_mcp=requires_mcp,
-            **_scrub_argument(terminal_id),
+            scrub_env_keys=_scrub_keys(terminal_id),
         )
         # Give the silence heartbeat thread access to the adapter so it can
         # kill the worker process on silence timeout (OI-944 / OI-1007).
@@ -416,12 +416,11 @@ def _content_refused_spawn(instruction: str, model: str, dispatch_id: str, dispa
                              timed_out=False, error=refusal, spawn_refused="content_class_provider")
 
 
-def _scrub_argument(terminal_id: str) -> "dict[str, frozenset]":
-    """spawn_claude's scrub argument: a T0 started here keeps the names that say it is one (OI-3815)."""
+def _scrub_keys(terminal_id: str) -> frozenset:
+    """The names spawn_claude strips; a T0 started here keeps the ones that say it is one (OI-3815)."""
     from env_scrub_patterns import DEFAULT_SCRUB_KEY_PATTERNS, SESSION_IDENTITY_NAMES
 
-    kept = SESSION_IDENTITY_NAMES if terminal_id == "T0" else frozenset()
-    return dict([("scrub_env_keys", DEFAULT_SCRUB_KEY_PATTERNS - kept)])
+    return DEFAULT_SCRUB_KEY_PATTERNS - SESSION_IDENTITY_NAMES if terminal_id == "T0" else DEFAULT_SCRUB_KEY_PATTERNS
 
 
 def _build_spawn_env(

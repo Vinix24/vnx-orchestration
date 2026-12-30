@@ -35,11 +35,13 @@ from __future__ import annotations
 import fnmatch
 from typing import Dict, Iterable, Mapping
 
+from actor_class import ROLE_MARKER, TERMINAL_MARKERS
+
 # Who the firing session is; a child must not inherit it (OI-3815). A T0 shell carries CLAUDE_ROLE=orchestrator and
 # actor_class.derive() reads the role (and terminal T0) before the dispatch marker, so a builder counted as ``t0``.
 # Measured 30-12 on two running builders; the SessionStart reconcile ran at 21 of the last 22 builder starts.
 # No lane sets one of these for a builder.
-SESSION_IDENTITY_NAMES: frozenset = frozenset({"CLAUDE_ROLE", "VNX_TERMINAL", "VNX_TERMINAL_ID"})
+SESSION_IDENTITY_NAMES: frozenset = frozenset({ROLE_MARKER, *TERMINAL_MARKERS})
 
 DEFAULT_SCRUB_KEY_PATTERNS: frozenset = SESSION_IDENTITY_NAMES | frozenset({
     "*_PASS",
