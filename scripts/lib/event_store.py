@@ -99,13 +99,14 @@ def resolve_archive_file(directory: Union[str, Path], dispatch_id: str) -> Optio
 
 
 def archive_of_line(line: Mapping[str, Any]) -> Optional[Path]:
-    """The events of a ledger line's own attempt (ADR-119 decision 9), plain or ``.gz``:
-    ``<id>.attempt-<attempt>`` beside ``events_path``, else the file of ``events_path``, else None."""
+    """The events of a ledger line's own attempt (ADR-119 decision 9), plain or ``.gz``: ``<id>.attempt-<attempt>``
+    beside ``events_path``, or the oldest one for a line without a number; else the file of ``events_path``, else None."""
     recorded, attempt = line.get("events_path"), line.get("attempt")
     if not isinstance(recorded, str) or not recorded:
         return None
     directory, name = Path(recorded).parent, archive_id(recorded)
-    own = resolve_archive_file(directory, f"{name}.attempt-{attempt}") if type(attempt) is int else None
+    own = resolve_archive_file(directory, f"{name}.attempt-{attempt}") if type(attempt) is int else min(
+        ((archive_attempt(path), path) for path in list_archive_files(directory) if archive_dispatch_id(path) == name), default=(0, None))[1]
     return own or resolve_archive_file(directory, name)
 
 

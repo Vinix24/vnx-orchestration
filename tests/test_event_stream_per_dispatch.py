@@ -55,10 +55,9 @@ def _numbers(path):
 
 
 def _old_shared_file(events, *dispatch_ids):
-    lines = [json.dumps({"type": "text", "dispatch_id": d, "terminal": "T1", "sequence": n, "data": {"n": n}})
-             for n, d in enumerate(dispatch_ids)]
     events.mkdir(exist_ok=True)
-    (events / "T1.ndjson").write_text("\n".join(lines) + "\n")
+    (events / "T1.ndjson").write_text("".join(json.dumps(
+        {"type": "text", "dispatch_id": d, "terminal": "T1", "sequence": n, "data": {"n": n}}) + "\n" for n, d in enumerate(dispatch_ids)))
 
 
 def _write_many(events, dispatch_id, start):
@@ -69,13 +68,11 @@ def _write_many(events, dispatch_id, start):
 
 
 def test_two_dispatches_in_turn_keep_their_lines(store, events):
-    for n in range(20):
-        _put(store, A, n)
-        _put(store, B, n)
+    for n in range(40):
+        _put(store, (A, B)[n % 2], n // 2)
     assert store.run_ids("T1") == [A, B] and store.event_count("T1", A) == 20
     assert len(list(store.tail_lane("T1"))) == 40 and store.last_event("T1", B)["dispatch_id"] == B
-    lane, = store.list_lanes()
-    assert (lane["id"], lane["event_count"], len(lane["runs"])) == ("T1", 40, 2)
+    assert [(lane["id"], lane["event_count"], len(lane["runs"])) for lane in store.list_lanes()] == [("T1", 40, 2)]
     assert [_numbers(store.archive("T1", d)) for d in (A, B)] == [list(range(20))] * 2 and not (events / "T1.ndjson").exists()
 
 
@@ -86,9 +83,7 @@ def test_two_processes_at_the_same_time(store, events):
     for worker in workers:
         worker.start()
     start.set()
-    for worker in workers:
-        worker.join(60)
-    assert [worker.exitcode for worker in workers] == [0, 0]
+    assert [(worker.join(60), worker.exitcode) for worker in workers] == [(None, 0)] * 2
     assert [_numbers(store.resolve_archive("T1", d)) for d in (A, B)] == [list(range(100))] * 2
 
 
@@ -164,11 +159,18 @@ def second_start(tmp_path, monkeypatch):
     return begin
 
 
-@pytest.mark.parametrize("compressed", [False, True])
-def test_attempt_two_leaves_two_files(store, events, second_start, compressed):
+def test_a_line_without_a_number_gets_the_oldest_archive(store, events):
+    for name, n in ((f"{A}.attempt-10", 10), (f"{A}.attempt-2", 2), (f"{B}.attempt-1", 1)):
+        _put(store, name, n)
+        store.archive("T1", name)
+    assert event_store.archive_of_line({"events_path": f"{events}/archive/T1/{A}.ndjson"}) == store.resolve_archive("T1", f"{A}.attempt-2")
+
+
+@pytest.mark.parametrize("compressed, number", [(c, n) for c in (False, True) for n in ({"attempt": 1}, {})])  # {}: from before V-12
+def test_attempt_two_leaves_two_files(store, events, second_start, compressed, number):
     _put(store, A, 1, 2)
     plain = store.archive("T1", A)
-    first_line = {"events_path": str(plain), "attempt": 1}
+    first_line = {"events_path": str(plain), **number}
     if compressed:
         Path(f"{plain}.gz").write_bytes(gzip.compress(plain.read_bytes()))
         plain.unlink()
@@ -178,16 +180,14 @@ def test_attempt_two_leaves_two_files(store, events, second_start, compressed):
     assert not second_start().exists() and _numbers(first_line) == [1, 2, 3]
     _put(store, A, 4)
     assert _numbers({"events_path": str(store.archive("T1", A)), "attempt": 2}) == [4] and _numbers(first_line) == [1, 2, 3]
-    assert [_numbers({**first_line, "attempt": n}) for n in (None, True, "1")] == [[4]] * 3  # no number: the file it names
+    assert [_numbers({**first_line, "attempt": n}) for n in (None, True, "1")] == [[1, 2, 3]] * 3  # no number: the oldest
     assert not any(map(event_store.archive_of_line, ({}, {"attempt": 1}, {**first_line, "events_path": f"{plain}/absent"})))
-    first = store.resolve_archive("T1", f"{A}.attempt-1")
     with pytest.raises(FileExistsError):  # the name of a closed attempt is never replaced
         store.close_attempt(A, 1)
-    assert first.name.endswith(".gz") is compressed and _numbers(first) == [1, 2, 3] and store.event_count("T1", B) == 1
+    assert (first := store.resolve_archive("T1", f"{A}.attempt-1")).name.endswith(".gz") is compressed and _numbers(first) == [1, 2, 3] and store.event_count("T1", B) == 1
     assert event_store.find_archive_file(events / "archive", A) == plain
     rows = event_analyzer.analyze_all(events / "archive")  # both attempts count under the one dispatch
-    assert [row.dispatch_id for row in rows] == [A, A]
-    assert event_analyzer.get_summary(rows)["total_dispatches"] == 1
+    assert ([row.dispatch_id for row in rows], event_analyzer.get_summary(rows)["total_dispatches"]) == ([A, A], 1)
 
 
 def test_a_failed_rename_leaves_a_mark_and_the_run_starts(store, second_start, monkeypatch):
