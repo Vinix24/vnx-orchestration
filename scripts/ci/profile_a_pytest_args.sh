@@ -60,7 +60,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/vnx_resolve_root.sh"
 # the collection order was deliberately NOT attempted (three earlier dispatches
 # sank into that hole). The other seven tests in the file keep running — that
 # is why its row in test_exclusions.txt carries a name: build_ignore turns it
-# into the -k expression and leaves the file in. TestFlagGateClaude likewise.
+# into the -k expression and leaves the file in.
 # No name is typed here.
 #
 PER_TEST_TIMEOUT=180

@@ -23,8 +23,8 @@ Burn-in criteria tested:
 
 from __future__ import annotations
 
+import contextlib
 import json
-import os
 import sqlite3
 import sys
 import tempfile
@@ -105,6 +105,18 @@ def dispatch_dir(tmp_path):
     dd = tmp_path / "dispatches"
     dd.mkdir()
     return dd
+
+
+@pytest.fixture
+def headless_env(monkeypatch):
+    """Context manager: headless on with the given CLI, the old environment back afterwards."""
+    @contextlib.contextmanager
+    def _enabled(cli="echo"):
+        with monkeypatch.context() as patched:
+            patched.setenv("VNX_HEADLESS_ENABLED", "1")
+            patched.setenv("VNX_HEADLESS_CLI", cli)
+            yield
+    return _enabled
 
 
 def _make_run(registry, state_dir, dispatch_id=None, **kwargs):
@@ -544,10 +556,8 @@ class TestB7ProvenanceChain:
         event_types = [e["event_type"] for e in events]
         assert any("headless" in et or "transition" in et for et in event_types)
 
-    def test_adapter_execution_links_dispatch_to_run(self, state_dir, dispatch_dir, artifact_dir):
-        os.environ["VNX_HEADLESS_ENABLED"] = "1"
-        os.environ["VNX_HEADLESS_CLI"] = "echo"
-        try:
+    def test_adapter_execution_links_dispatch_to_run(self, state_dir, dispatch_dir, artifact_dir, headless_env):
+        with headless_env():
             dispatch_id = _create_test_dispatch(state_dir)
             _create_dispatch_bundle(dispatch_dir, dispatch_id)
             adapter = HeadlessAdapter(
@@ -572,9 +582,6 @@ class TestB7ProvenanceChain:
             assert len(events) >= 3
             event_types = [e["event_type"] for e in events]
             assert any("headless" in et for et in event_types)
-        finally:
-            os.environ.pop("VNX_HEADLESS_ENABLED", None)
-            os.environ.pop("VNX_HEADLESS_CLI", None)
 
 
 # ---------------------------------------------------------------------------
@@ -630,9 +637,9 @@ class TestB8ConcurrentRuns:
 
 class TestB9InteractiveUnaffected:
 
-    def test_headless_disabled_returns_none_adapter(self):
+    def test_headless_disabled_returns_none_adapter(self, monkeypatch):
         from headless_adapter import load_headless_adapter
-        os.environ.pop("VNX_HEADLESS_ENABLED", None)
+        monkeypatch.delenv("VNX_HEADLESS_ENABLED", raising=False)
         adapter = load_headless_adapter(
             state_dir="/tmp/nonexistent",
             dispatch_dir="/tmp/nonexistent",
@@ -671,10 +678,8 @@ class TestB9InteractiveUnaffected:
 
 class TestB10EndToEnd:
 
-    def test_full_success_flow(self, state_dir, dispatch_dir, artifact_dir):
-        os.environ["VNX_HEADLESS_ENABLED"] = "1"
-        os.environ["VNX_HEADLESS_CLI"] = "echo"
-        try:
+    def test_full_success_flow(self, state_dir, dispatch_dir, artifact_dir, headless_env):
+        with headless_env():
             dispatch_id = _create_test_dispatch(state_dir)
             _create_dispatch_bundle(dispatch_dir, dispatch_id,
                                    prompt="Analyze the security posture of the auth module.")
@@ -709,19 +714,14 @@ class TestB10EndToEnd:
             assert result.classification_evidence is not None
             assert result.classification_evidence["failure_class"] == "SUCCESS"
             assert result.classification_evidence["retryable"] is False
-        finally:
-            os.environ.pop("VNX_HEADLESS_ENABLED", None)
-            os.environ.pop("VNX_HEADLESS_CLI", None)
 
-    def test_full_failure_flow_binary_not_found(self, state_dir, dispatch_dir, artifact_dir):
+    def test_full_failure_flow_binary_not_found(self, state_dir, dispatch_dir, artifact_dir, headless_env):
         """Simulate a headless run where the CLI binary is missing.
 
         Uses a custom target_type to bypass HEADLESS_CLI_DEFAULTS, forcing
         the adapter to use VNX_HEADLESS_CLI env var.
         """
-        os.environ["VNX_HEADLESS_ENABLED"] = "1"
-        os.environ["VNX_HEADLESS_CLI"] = "nonexistent_binary_xyz_12345"
-        try:
+        with headless_env("nonexistent_binary_xyz_12345"):
             dispatch_id = _create_test_dispatch(state_dir)
             _create_dispatch_bundle(dispatch_dir, dispatch_id)
             adapter = HeadlessAdapter(
@@ -744,14 +744,9 @@ class TestB10EndToEnd:
             with get_connection(state_dir) as conn:
                 dispatch = get_dispatch(conn, dispatch_id)
                 assert dispatch["state"] == "failed_delivery"
-        finally:
-            os.environ.pop("VNX_HEADLESS_ENABLED", None)
-            os.environ.pop("VNX_HEADLESS_CLI", None)
 
-    def test_inspection_after_execution(self, state_dir, dispatch_dir, artifact_dir, registry):
-        os.environ["VNX_HEADLESS_ENABLED"] = "1"
-        os.environ["VNX_HEADLESS_CLI"] = "echo"
-        try:
+    def test_inspection_after_execution(self, state_dir, dispatch_dir, artifact_dir, registry, headless_env):
+        with headless_env():
             dispatch_id = _create_test_dispatch(state_dir)
             _create_dispatch_bundle(dispatch_dir, dispatch_id)
 
@@ -771,6 +766,3 @@ class TestB10EndToEnd:
             assert summary.succeeded_count >= 1
             text = format_health_summary(summary)
             assert "Succeeded:" in text
-        finally:
-            os.environ.pop("VNX_HEADLESS_ENABLED", None)
-            os.environ.pop("VNX_HEADLESS_CLI", None)

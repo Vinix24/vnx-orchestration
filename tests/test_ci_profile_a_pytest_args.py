@@ -36,7 +36,7 @@ RESOLVE_ROOT = REPO_ROOT / "scripts" / "lib" / "vnx_resolve_root.sh"
 PLUGIN = REPO_ROOT / "scripts" / "ci" / "pytest_collection_manifest.py"
 SERIAL_LIST = REPO_ROOT / "scripts" / "ci" / "serial_tests.txt"
 
-QUARANTINE_K = "not TestFlagGateClaude and not test_ensure_receipt_does_not_touch_real_store"
+QUARANTINE_K = "not test_ensure_receipt_does_not_touch_real_store"
 XDIST_FLAGS = ["-n", "4", "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"]
 
 # The selection block of the Profile A step in .github/workflows/vnx-ci.yml
@@ -60,7 +60,7 @@ pytest -q \
   "${IGNORE[@]}"
 """
 
-# The two single tests the real list names; they give the -k of QUARANTINE_K.
+# Two single-test rows for the invented trees; they give the -k of INLINE_BLOCK.
 NAMED_ROWS = (
     "tests/test_alpha.py::TestFlagGateClaude  # r\n"
     "tests/test_mirror.py::TestM::test_ensure_receipt_does_not_touch_real_store  # r\n"
