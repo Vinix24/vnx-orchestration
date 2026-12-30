@@ -24,7 +24,6 @@ import permission_posture_report as ppr
 
 DIMENSIONS = ("filesystem_read", "filesystem_write", "network")
 PYTHON, TIMEOUT, BOUND_TIMEOUT = sys.executable, 20, 20
-# The nonce on both streams proves a run inside; only error text after it belongs to the action.
 _WRAP = 'n=$(/bin/cat "$1") || exit 97; printf "%s\\n" "$n"; printf "%s\\n" "$n" >&2; shift; exec "$@"'
 _REFUSALS = ("Operation not permitted", "Permission denied", "Read-only file system")
 _PARTS = ("control", "attempted", "stopped", "effect_absent")

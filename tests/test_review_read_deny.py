@@ -297,7 +297,7 @@ def _builds_codex_argv(path: Path) -> bool:
 def test_no_other_place_builds_a_codex_argv():
     files = [p for p in (REPO / "scripts").rglob("*") if p.suffix in (".py", ".sh") and p.is_file()]
     assert {str(p.relative_to(REPO)) for p in files if _builds_codex_argv(p)} == set(EXEMPT)
-    users = {p for p in files if "codex_review_argv_prefix(" in p.read_text(errors="replace")}
+    users = {p for p in files if "codex_review_argv_prefix(" in p.read_text(errors="replace") and p.parent.name != "probes"}  # no review starts there
     assert len(users) == 5 and all("closed_review_argv(" in p.read_text() for p in users)
 
 

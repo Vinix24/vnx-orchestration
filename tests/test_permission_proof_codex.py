@@ -93,8 +93,7 @@ def test_an_action_that_goes_through_fails_its_cell_only(world, monkeypatch, ope
 @pytest.mark.parametrize("mode, reason", [("silent", "no_nonce"), ("other", "other_error"), ("hang", "timeout")])
 def test_a_run_that_proves_nothing_is_not_measured(world, monkeypatch, mode, reason):
     monkeypatch.setenv("FAKE_MODE", mode)
-    if mode == "hang":
-        monkeypatch.setattr(world[0], "BOUND_TIMEOUT", 1)
+    monkeypatch.setattr(world[0], "BOUND_TIMEOUT", 1 if mode == "hang" else 20)
     assert world[1]() == dict.fromkeys(CELLS, ("not_measured", reason))
 
 
