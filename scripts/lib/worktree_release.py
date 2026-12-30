@@ -273,15 +273,13 @@ def classify_for_release(wt_path: str, branch: str) -> tuple[ReleaseClass, str]:
         return ("error", refusal)
 
     # 1. Working tree status — dirty?
-    status_result = _run(
-        [
-            "git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input",
-            "-C", str(wt), "status", "--porcelain", IGNORE_NESTED,
-        ]
-    )
+    status_result = _run(["git", "-c", "core.fileMode=false", "-c", "core.autocrlf=input",
+                          "-C", str(wt), "status", "--porcelain", IGNORE_NESTED])
+    if status_result.returncode != 0:
+        return ("error", f"git status failed: {status_result.stderr.strip()[:200]}")
     has_changes = False
     change_detail = ""
-    if status_result.returncode == 0 and status_result.stdout.strip():
+    if status_result.stdout.strip():
         has_changes = True
         lines = [l for l in status_result.stdout.strip().splitlines() if l.strip()]
         change_detail = f"{len(lines)} uncommitted change(s)"
@@ -467,13 +465,11 @@ def rescue_worktree(
 
         if classification == "both":
             # Check if there are uncommitted changes to stage
-            status = _run(
-                [
-                    "git", "-c", "core.fileMode=false",
-                    "-C", str(wt), "status", "--porcelain", IGNORE_NESTED,
-                ]
-            )
-            if status.returncode == 0 and status.stdout.strip():
+            status = _run(["git", "-c", "core.fileMode=false",
+                           "-C", str(wt), "status", "--porcelain", IGNORE_NESTED])
+            if status.returncode != 0:
+                return (False, "", f"git status failed: {status.stderr.strip()[:200]}")
+            if status.stdout.strip():
                 add = _run(rescue_argv(wt, "add", "-A"))
                 if add.returncode != 0:
                     return (False, "", f"git add failed: {add.stderr.strip()}")

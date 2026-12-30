@@ -199,6 +199,24 @@ def test_the_release_keeps_a_locked_tree_and_says_why(trap):
     assert not trap.marker.exists()
 
 
+def test_release_classification_refuses_the_tree(trap):
+    verdict, detail = worktree_release.classify_for_release(str(trap.wt), f"dispatch/{DID}")
+    assert verdict == "error"
+    assert detail.startswith("nested_repository: inner ") and "operator handles this tree by hand" in detail
+
+
+@pytest.mark.parametrize("classification", ["committable", "both"])
+def test_release_rescue_refuses_the_tree(trap, classification):
+    (trap.wt / "f").write_text("changed\n")
+    index = Path(git(trap.wt, "rev-parse", "--absolute-git-dir").strip()) / "index"
+    before = index.read_bytes()
+    ok, branch, detail = worktree_release.rescue_worktree(
+        str(trap.wt), f"dispatch/{DID}", classification, dry_run=False)
+    assert (ok, branch) == (False, "") and detail.startswith("nested_repository: inner ")
+    assert index.read_bytes() == before and not trap.marker.exists()
+    assert git(trap.wt, "rev-parse", "HEAD").strip() == trap.head
+
+
 def test_a_staged_link_change_gets_a_patch_whatever_the_operator_ignores(tmp_path):
     repo, wt = linked_worktree(tmp_path)
     head = git(wt, "rev-parse", "HEAD").strip()
