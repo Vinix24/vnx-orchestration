@@ -679,11 +679,20 @@ PROVEN = ("filesystem_read", "filesystem_write", "tools_allow", "network")
       ("claude_cli_version", "platform", "os_version", "boundary_digest", "mechanism")),
     ({"verdict": "fail"}, "failed"), ({"revoke": True}, "failed"), ({"project": "other"}, "unreadable"),
     ({"verdict": "unknown"}, "not_measured"), ({"verdict": None}, "not_measured"),
-    ({"verdict": None, "pgid": os.getpgrp()}, "not_measured"),
 ])
 def test_seat_proof_condition_decides_every_cell(proof, kwargs, want):
     _seat(proof[1][0], **kwargs)
     assert set(_seat_row(proof).values()) == {want}
+
+
+def test_a_seat_run_in_progress_is_not_measured(proof):
+    child = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    try:
+        _seat(proof[1][0], verdict=None, pgid=child.pid)
+        assert set(_seat_row(proof).values()) == {"not_measured"}
+    finally:
+        child.kill()
+        child.wait()
 
 
 def test_seat_proof_missing_or_without_a_present_value(proof, tmp_path, monkeypatch):
