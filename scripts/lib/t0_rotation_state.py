@@ -323,9 +323,18 @@ def write_latch(sdir: Path, *, session_id: Optional[str], pane: str,
 # ── receipts ─────────────────────────────────────────────────────────────────
 
 
+def _ledger_beside(file: Any) -> Optional[Path]:
+    """The ledger of the store ``file`` lies in (``<state>/t0_rotation/...``), else None."""
+    path = Path(os.path.abspath(os.path.expanduser(str(file))))
+    for folder in (path, *path.parents):
+        if folder.name == "t0_rotation" and folder.parent.name == "state":
+            return folder.parent / "t0_receipts.ndjson"
+    return None
+
+
 def emit_event(trigger: str, *, file: str, **fields: Any) -> bool:
     """Append a ``state_mutation`` receipt for a rotation transition: the ADR-005 ledger append
-    (``t0_receipts.ndjson``). True when the ledger holds the event (freshly appended, or already
+    (``t0_receipts.ndjson`` of the store ``file`` lies in, with its ``project_id``). True when the ledger holds the event (freshly appended, or already
     there under the same idempotency key). A failure is reported on stderr and returned as
     False; it never raises, so the guard and the rotation carry on. What a False means for the
     state file that follows is the caller's call: the pending marker waits for a retry, the
@@ -342,10 +351,15 @@ def emit_event(trigger: str, *, file: str, **fields: Any) -> bool:
     receipt.update({k: v for k, v in fields.items() if v is not None})
     try:
         from append_receipt import append_receipt_payload
+        from vnx_paths import project_id_from_state_dir
 
+        beside = _ledger_beside(file)
+        project_id = project_id_from_state_dir(beside.parent) if beside else ""
+        if project_id:
+            receipt["project_id"] = project_id
         append_receipt_payload(
             receipt,
-            receipts_file=os.environ.get(RECEIPTS_FILE_ENV) or None,
+            receipts_file=os.environ.get(RECEIPTS_FILE_ENV) or (str(beside) if beside else None),
             skip_enrichment=True,
         )
         return True
@@ -1201,11 +1215,15 @@ def catch_up_text(*, reason: str, transcript: str) -> str:
     )
 
 
-def ledger_path() -> Path:
-    """The ledger ``emit_event`` appends to: the override, else append_receipt's own default."""
+def ledger_path(file: Any = None) -> Path:
+    """The ledger ``emit_event`` appends to for ``file``: the override, else the one beside its
+    state, else (also without ``file``) append_receipt's own default."""
     override = os.environ.get(RECEIPTS_FILE_ENV)
     if override:
         return Path(override).expanduser()
+    beside = _ledger_beside(file) if file is not None else None
+    if beside:
+        return beside
     from append_receipt import _resolve_receipts_file
 
     return _resolve_receipts_file(None).expanduser()
@@ -1475,7 +1493,11 @@ def _cmd_pending_transcript(args: argparse.Namespace) -> int:
 
 
 def _cmd_skips(args: argparse.Namespace) -> int:
-    ledger = ledger_path()
+    try:
+        ledger = ledger_path(state_dir(args.project_root) if args.project_root else None)
+    except RuntimeError as exc:
+        sys.stderr.write(f"skips: no ledger for {args.project_root}: {exc}\n")
+        return 3
     try:
         skips = wrap_skips(ledger, since_days=args.since)
     except OSError as exc:
@@ -1570,7 +1592,7 @@ def _cmd_run_dir(args: argparse.Namespace) -> int:
 
 def _skip_receipt_time(run_dir: Path) -> Optional[float]:
     """When the wrap-skip receipt of this run was booked: the newest one naming ``run_dir``."""
-    stamps = [_parse_utc(r.get("timestamp")) for r in wrap_skips(ledger_path(), since_days=3650)
+    stamps = [_parse_utc(r.get("timestamp")) for r in wrap_skips(ledger_path(run_dir), since_days=3650)
               if r.get("run_dir") and Path(str(r["run_dir"])).expanduser().resolve() == run_dir]
     known = [stamp for stamp in stamps if stamp is not None]
     return max(known) if known else None
@@ -1736,6 +1758,7 @@ def _add_skip_parsers(sub: Any) -> None:
 
     skips = sub.add_parser("skips", help="list the wrap-skip receipts")
     skips.add_argument("--since", type=_non_negative_int, default=7, help="days (default %(default)s)")
+    skips.add_argument("--project-root", default=None, help="read the ledger of this project")
     skips.set_defaults(func=_cmd_skips)
 
     digest = sub.add_parser("transcript-digest", help="post-boundary user/assistant text in a budget")

@@ -1,0 +1,1 @@
+- A T0 rotation receipt lands in the ledger of its own project, with its project_id, also from a shell in another project; `skips` takes `--project-root` (OI-3741).

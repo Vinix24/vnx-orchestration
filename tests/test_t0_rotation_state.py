@@ -1558,3 +1558,85 @@ def test_takeover_refuses_an_existing_file_and_leaves_it(tmp_path, monkeypatch, 
     assert _takeover(tmp_path, monkeypatch, flag="old-2") == 1
     assert (tmp_path / "run" / "takeover.json").read_bytes() == before
     assert "already exists" in capsys.readouterr().err
+
+
+# ── the receipt lands in the ledger of its own project (OI-3741) ─────────────
+
+
+def _two_stores(tmp_path, monkeypatch):
+    """Stores of projects proj-a and proj-b under a tmp HOME; the shell stands in proj-b."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in (rotation_state.STATE_DIR_ENV, rotation_state.RECEIPTS_FILE_ENV, "VNX_PROJECT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    roots, states = [], []
+    for project in ("proj-a", "proj-b"):
+        root = tmp_path / project
+        root.mkdir()
+        (root / ".vnx-project-id").write_text(project + "\n", encoding="utf-8")
+        roots.append(root)
+        states.append(tmp_path / ".vnx-data" / project / "state")
+        states[-1].mkdir(parents=True)
+    monkeypatch.chdir(roots[1])
+    monkeypatch.setenv("VNX_STATE_DIR", str(states[1]))
+    return roots[0], states[0], states[1]
+
+
+def _receipts(state: Path) -> list:
+    ledger = state / "t0_receipts.ndjson"
+    return [json.loads(ln) for ln in ledger.read_text().splitlines()] if ledger.exists() else []
+
+
+@pytest.mark.parametrize("kind", ["pending", "latch", "kickoff-done", "record-skip", "event"])
+def test_a_receipt_about_project_a_lands_in_the_ledger_of_a(tmp_path, monkeypatch, kind):
+    root, state_a, state_b = _two_stores(tmp_path, monkeypatch)
+    run = state_a / "t0_rotation" / "run-1"
+    run.mkdir(parents=True)
+    if kind == "pending":
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts" / "hooks"))
+        import t0_context_guard
+
+        t0_context_guard._mark_pending(root, SESSION, PANE, 510_000, "force", "/t.jsonl")
+    else:
+        argv = {
+            "latch": ["latch", "--project-root", str(root), "--pane", PANE,
+                      "--old-window", "@1", "--new-window", "@2"],
+            "kickoff-done": ["kickoff-done", "--run-dir", str(run)],
+            "record-skip": _record_argv(**{"--run-dir": str(run), "--project-root": str(root)}),
+            "event": ["event", "--trigger", "t0_x", "--file", str(run / "goal.txt")],
+        }[kind]
+        assert rotation_state.main(argv) == 0
+    assert [r.get("project_id") for r in _receipts(state_a)] == ["proj-a"]
+    assert _receipts(state_b) == []
+    if kind == "record-skip":
+        assert rotation_state._skip_receipt_time(run.resolve()) is not None
+
+
+def test_a_file_outside_a_rotation_folder_goes_where_it_went_before(tmp_path, monkeypatch):
+    _, state_a, state_b = _two_stores(tmp_path, monkeypatch)
+    assert rotation_state.emit_event("t0_x", file=str(state_a / "elsewhere" / "f"))
+    assert len(_receipts(state_b)) == 1 and _receipts(state_a) == []
+
+
+def test_the_receipts_file_override_wins_over_the_state_beside(tmp_path, monkeypatch):
+    _, state_a, _ = _two_stores(tmp_path, monkeypatch)
+    monkeypatch.setenv(rotation_state.RECEIPTS_FILE_ENV, str(tmp_path / "r.ndjson"))
+    assert rotation_state.emit_event("t0_x", file=str(state_a / "t0_rotation" / "f"))
+    assert (tmp_path / "r.ndjson").exists() and _receipts(state_a) == []
+
+
+def test_a_repeat_of_the_same_event_stays_one_line(tmp_path, monkeypatch):
+    _, state_a, _ = _two_stores(tmp_path, monkeypatch)
+    monkeypatch.setattr(rotation_state, "_utc_now_iso", lambda: "2026-01-01T00:00:00Z")
+    for _ in range(2):
+        assert rotation_state.emit_event("t0_x", file=str(state_a / "t0_rotation" / "f"))
+    assert len(_receipts(state_a)) == 1
+
+
+def test_skips_with_a_project_root_reads_that_projects_ledger(tmp_path, monkeypatch, capsys):
+    root, state_a, state_b = _two_stores(tmp_path, monkeypatch)
+    for state, reason in ((state_a, "van-a"), (state_b, "van-b")):
+        (state / "t0_receipts.ndjson").write_text(
+            _ledger_line(rotation_state.WRAP_SKIPPED_TRIGGER, 1, reason=reason), encoding="utf-8")
+    assert rotation_state.main(["skips", "--project-root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "van-a" in out and "van-b" not in out

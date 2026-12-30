@@ -477,7 +477,7 @@ curation step itself is not proven.
   attachments, no harness-written `isMeta` or `<synthetic>` messages, no sidechains. The newest
   entries win the byte budget (UTF-8), and the output runs oldest first. The entry that no
   longer fits whole keeps its header and the end of its text.
-- `t0_rotation_state.py skips [--since DAYS]` lists the skip receipts of the last 7 days
+- `t0_rotation_state.py skips [--since DAYS] [--project-root R]` lists the skip receipts of the last 7 days
   (default), one line each, then a count. The kickoff shows them, so the emergency path cannot
   quietly become the normal path.
 
@@ -670,7 +670,9 @@ A transition is a `state_mutation` receipt in `t0_receipts.ndjson`, appended thr
 `append_receipt_payload`. That file is the first canonical ledger in the Decision of
 `docs/governance/decisions/ADR-005-ndjson-audit-ledger-primary.md`, and the path is the one
 `scripts/lib/state_mutation.py`, `roadmap_manager.py` and `pr_merge.py` already use for
-state-file writes. The receipt is written BEFORE the state file it describes changes. The ledger
+state-file writes. The rotation writes to the ledger beside its own state
+(`<data>/state/t0_receipts.ndjson` for a `file` under `<data>/state/t0_rotation/`), with that
+store's `project_id`, also when the shell stands in another project. The receipt is written BEFORE the state file it describes changes. The ledger
 wins: a crash between the two can duplicate an event on the retry and cannot lose one.
 
 - **Pending marker** (`pending-pane-<pane>.json`): written only on a transition, the first
@@ -684,8 +686,9 @@ wins: a crash between the two can duplicate an event on the retry and cannot los
   nothing can retry that transition. The refusal is reported on stderr.
 - **Wrap skip**: receipt first, then the spawn. Here a refusal does stop it: nothing is up yet,
   and an unrecorded skip is exactly what the receipt exists to prevent (risk T9). The spawner
-  exits 6 and opens no window. `skips` reads these receipts back from the same ledger
-  (`VNX_T0_ROTATION_RECEIPTS_FILE`, else `append_receipt`'s default).
+  exits 6 and opens no window. `skips` reads these receipts back
+  (`VNX_T0_ROTATION_RECEIPTS_FILE`, else the ledger of `--project-root`, else
+  `append_receipt`'s default).
 - **Delivery and kickoff-done**: receipt first, then the file (`delivery.json`,
   `kickoff_done.json`), and a refusing ledger stops what follows. The delivery job closes no
   window and sends no `/goal` without an acknowledged append; `kickoff-done` writes no marker
