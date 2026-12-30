@@ -173,7 +173,7 @@ def test_the_chain_of_a_plan_task(project):
     if sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec"):  # the condition of `claude_sandbox._probe_sandbox`
         assert len(workers) == 1 and workers[0].endswith(f"/dispatch-{used}")
         assert cost_source != "unavailable:spawn_refused" and "lane_unsandboxed" not in said
-    else:  # the receipt says that no process started, and only the door's stderr says why
+    else:  # the receipt says that no process started; the door's stderr says why too
         assert (workers, cost_source) == ([], "unavailable:spawn_refused")
         assert "deliver() failed for ephemeral \u2014 lane_unsandboxed: needs macOS" in said
     with sqlite3.connect(project.state / "runtime_coordination.db") as conn:
