@@ -178,9 +178,14 @@ def private_deny(cwd: Path, folders: Sequence[str]) -> ReadDeny:
 
 
 def codex_private_deny(cwd: Path) -> ReadDeny:
-    """The same for codex, where a folder that cannot be listed is denied as a whole instead of a refusal."""
+    """The same for codex, where a folder that cannot be listed is denied as a whole instead of a refusal.
+    The folder of private-name lists refuses: what its links lead to stands outside it and would stay readable."""
     import claude_sandbox  # noqa: PLC0415  it imports this module
-    return private_deny(cwd, claude_sandbox.seat_deny_read_paths(unlisted_ok=True))
+    try:
+        folders = claude_sandbox.seat_deny_read_paths(unlisted_ok=True)
+    except claude_sandbox.LaneUnsandboxed:
+        raise ReadDenyUnavailable("the folder of private-name lists cannot be listed") from None
+    return private_deny(cwd, folders)
 
 
 def read_deny(cwd: Path, project_id: str | None = None) -> ReadDeny:

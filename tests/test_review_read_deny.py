@@ -366,6 +366,21 @@ def test_an_unlistable_private_folder_is_denied_and_does_not_refuse(world, monke
     assert not {str(path) for path in closed} & set(log(world)[-1])
 
 
+def test_an_unlistable_folder_of_name_lists_refuses_every_seat(world):
+    bound(world)
+    folder, target = world / "user/.config/vnx/private-names.d", world / "names.txt"
+    folder.mkdir(parents=True)
+    target.write_text("invented\n")
+    (folder / "a.txt").symlink_to(target)
+    folder.chmod(0)
+    try:
+        refusals = set(start_all(world))
+    finally:
+        folder.chmod(0o755)
+    assert refusals == {"read_deny_unavailable: the folder of private-name lists cannot be listed"}
+    assert log(world) == []
+
+
 @pytest.mark.host_sandbox
 def test_host_real_codex_sandbox_proves_the_deny(world, monkeypatch):
     home, shared = world / "user", world / "shared-temp"

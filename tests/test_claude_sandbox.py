@@ -335,7 +335,7 @@ def test_the_folder_of_name_lists_and_what_it_links_to_are_denied_to_a_builder(w
     _assert_readable(sb, default)  # the commit check reads it, also when the folder links to it
 
 
-def test_a_folder_of_name_lists_that_cannot_be_listed_refuses_a_builder(vnx_home: Path, monkeypatch) -> None:
+def test_a_folder_of_name_lists_that_cannot_be_listed_refuses(vnx_home: Path, monkeypatch) -> None:
     folder, real_iterdir = vnx_home / ".config/vnx/private-names.d", Path.iterdir
     folder.mkdir()
 
@@ -345,9 +345,9 @@ def test_a_folder_of_name_lists_that_cannot_be_listed_refuses_a_builder(vnx_home
         return real_iterdir(self)
 
     monkeypatch.setattr(Path, "iterdir", iterdir)
-    with pytest.raises(LaneUnsandboxed):
-        deny_read_paths(vnx_home)
-    assert str(folder) in deny_read_paths(vnx_home, unlisted_ok=True)
+    for unlisted_ok in (False, True):
+        with pytest.raises(LaneUnsandboxed, match="private-name lists cannot be listed"):
+            deny_read_paths(vnx_home, unlisted_ok=unlisted_ok)
 
 
 def test_unlistable_config_dir_refuses(worktree: Path, vnx_home: Path) -> None:
