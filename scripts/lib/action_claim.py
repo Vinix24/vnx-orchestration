@@ -32,6 +32,15 @@ def stated(value: object) -> bool:
         secret_patterns.find(value or ""))
 
 
+def open_row(register: ac.Register, offered: Mapping[str, Any]) -> ac.Row:
+    """The row while the action is open with the same gate and accepts the recorded class, else ``register_changed``."""
+    row = register.actions.get(offered["action"])
+    _need(row is not None and row.open is True and register.classes[row.action_class] == offered["gate"]
+          and offered["data_class"] in row.data_classes and (not row.account_check or offered["account_ref"] is not None),
+          "register_changed")
+    return row
+
+
 def _settings(ledger: Path, project_id: str, real: bool) -> action_settings.Settings:
     """The settings of this moment, or the refusal of the switch, which does not count for the ledger of the probe."""
     settings = action_settings.read(project_id, ledger.parent)
@@ -59,9 +68,7 @@ def claim(ledger: Path, project_id: str, proposal_id: object, *, content: object
         _need(one.state == "approved", {"open": waits, "claimed": "already_claimed", "unknown": "state_unknown"}.get(
             one.state, "already_ended"))
         offered, register = one.offered, ac.load()
-        row, own = register.actions.get(offered["action"]), offered["account_ref"]
-        _need(row is not None and row.open is True and register.classes[row.action_class] == offered["gate"]
-              and offered["data_class"] in row.data_classes and (not row.account_check or own is not None), "register_changed")
+        row, own = open_row(register, offered), offered["account_ref"]
         boundary = content_class.load_boundary() if made_up is None else made_up
         pair = {"project_id": project_id, "client_ref": offered["client_ref"], "account": observed_account}
         if row.account_check:

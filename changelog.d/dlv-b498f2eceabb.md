@@ -1,0 +1,1 @@
+- The approval box has the functions with which the operator approves, rejects or takes back a proposal, on exactly what the screen showed; no command uses them yet (ADR-118, AB-5b part 1).
