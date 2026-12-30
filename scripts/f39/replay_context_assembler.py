@@ -24,6 +24,7 @@ if str(_SCRIPTS_LIB) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_LIB))
 
 import tracks as tracks_db  # noqa: E402
+from identity_block import horizon_track
 from required_project import require_project_id
 
 # Default paths (resolved relative to repo root)
@@ -109,7 +110,7 @@ def _track_goal_section(receipt: dict[str, Any], state_dir: Path | None) -> str 
     """SECTION 4: the dispatch track's goal from the tracks DB (ADR-047).
 
     The tracks DB is the only plan source, so the prompt carries the goal of
-    the track the receipt names instead of an excerpt of FEATURE_PLAN.md.
+    the track the receipt names in ``track_id`` instead of an excerpt of FEATURE_PLAN.md.
     ``state_dir`` is the store to read; a caller that has none (the replay
     harness assembles its prompt from a scenario fixture, not from a live
     state dir) gets no section at all — an invented plan would be worse than
@@ -119,7 +120,7 @@ def _track_goal_section(receipt: dict[str, Any], state_dir: Path | None) -> str 
     """
     if state_dir is None:
         return None
-    track_id = str(receipt.get("track") or "").strip()
+    track_id = horizon_track(receipt)
     if not track_id or not (Path(state_dir) / tracks_db.DB_FILENAME).exists():
         return None
     project_id = require_project_id(Path(state_dir), "replay_context_assembler")

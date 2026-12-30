@@ -34,12 +34,9 @@ class _Repo:
         self.main = root / "main-checkout"
 
     def hook(self, body: str) -> None:
-        hooks = self.root / "hooks"
-        hooks.mkdir(exist_ok=True)
-        path = hooks / "pre-push"
+        path = self.root / "origin.git" / "hooks" / "pre-receive"  # OI-3817: client hooks are off
         path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        _git(self.main, "config", "core.hooksPath", str(hooks))
 
     def worktree(self, dispatch_id: str, dirty: bool = False) -> Path:
         wt = self.main / ".vnx-data" / "worktrees" / f"dispatch-{dispatch_id}"

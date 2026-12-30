@@ -79,7 +79,7 @@ def test_a_long_file_of_old_names_is_judged_in_time(lane):
     *((None, "public", lists, UNUSABLE) for lists in ("named", "no name", "boundary", "key", "clients", "only boundary", "only key")),
     ("refuse", "private", "good", FOUND), ("refuse", "private", "absent", UNUSABLE), ("refuse", "private", "named", UNUSABLE),
     ("off", "public", "good", None), ("off", "public", "named", None), ("other", "private", "good", FOUND),
-    ("unreadable", "private", "good", FOUND)])
+    ("unreadable", "private", "good", lp.publication_names.PATHS_UNAVAILABLE)])
 def test_the_setting_the_visibility_and_the_list_decide(env, lane, monkeypatch, capsys, mode, answer, lists, reason):
     commit_files(env, {"a.py": NAME})
     lane.answer = answer

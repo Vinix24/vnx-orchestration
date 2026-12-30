@@ -1,0 +1,1 @@
+- fix(lane): a builder no longer inherits CLAUDE_ROLE, VNX_TERMINAL or VNX_TERMINAL_ID of the T0 that fired it, so it counts as a worker (OI-3815).

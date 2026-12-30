@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Literal
 
 from publication_guard import push_refusal
+from rescue_git import rescue_argv
 from worktree_discovery import delete_refusal
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,11 @@ _UNSAFE_BRANCH_CHARS = re.compile(r"[^A-Za-z0-9._/@-]")
 # Chosen not to collide with 0 (success), 1 (problems/partial cleanup, see
 # main()'s final return), or 2 (argparse's own usage-error exit code).
 EXIT_REPO_ROOT_CONFLICT = 3
+
+_RELEASE_IDENTITY = (
+    "-c", "user.email=vnx@vnx-orchestration.local",
+    "-c", "user.name=VNX Worktree Release",
+)
 
 
 class RepoRootConflictError(RuntimeError):
@@ -345,7 +351,7 @@ def _push_checked(wt: Path, ref: str, source: str, *args: str) -> subprocess.Com
     refused, detail = push_refusal(wt, ref, source=source)
     if refused:
         return subprocess.CompletedProcess([], 1, "", f"{refused}: {detail}")
-    return _run(["git", "-C", str(wt), "push", *args])
+    return _run(rescue_argv(wt, "push", *args))
 
 
 def rescue_worktree(
@@ -384,7 +390,7 @@ def rescue_worktree(
     try:
         if classification == "committable":
             # Stage everything, commit, push to rescue branch
-            add = _run(["git", "-C", str(wt), "add", "-A"])
+            add = _run(rescue_argv(wt, "add", "-A"))
             if add.returncode != 0:
                 return (False, "", f"git add failed: {add.stderr.strip()}")
 
@@ -393,13 +399,11 @@ def rescue_worktree(
             rescue_branch = f"vnx-release/{safe}"
 
             commit = _run(
-                [
-                    "git", "-C", str(wt),
-                    "-c", "user.email=vnx@vnx-orchestration.local",
-                    "-c", "user.name=VNX Worktree Release",
-                    "commit", "-m",
+                rescue_argv(
+                    wt, "commit", "-m",
                     f"vnx release: salvage uncommitted changes from {branch} [{ts}]",
-                ]
+                    config=_RELEASE_IDENTITY,
+                )
             )
             if commit.returncode != 0:
                 return (False, "", f"git commit failed: {commit.stderr.strip()}")
@@ -433,19 +437,17 @@ def rescue_worktree(
                 ]
             )
             if status.returncode == 0 and status.stdout.strip():
-                add = _run(["git", "-C", str(wt), "add", "-A"])
+                add = _run(rescue_argv(wt, "add", "-A"))
                 if add.returncode != 0:
                     return (False, "", f"git add failed: {add.stderr.strip()}")
 
                 ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 commit = _run(
-                    [
-                        "git", "-C", str(wt),
-                        "-c", "user.email=vnx@vnx-orchestration.local",
-                        "-c", "user.name=VNX Worktree Release",
-                        "commit", "-m",
+                    rescue_argv(
+                        wt, "commit", "-m",
                         f"vnx release: salvage uncommitted changes from {branch} [{ts}]",
-                    ]
+                        config=_RELEASE_IDENTITY,
+                    )
                 )
                 if commit.returncode != 0:
                     return (False, "", f"git commit failed: {commit.stderr.strip()}")

@@ -11,6 +11,7 @@ Coverage:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import sqlite3
@@ -473,6 +474,36 @@ class TestApplyBackfill:
         ).fetchone()
         conn.close()
         assert row[0] == "success"
+
+    @pytest.mark.parametrize("own,stored", [
+        ({"track_id": "audit-spoor", "track": "A"}, "audit-spoor"),
+        ({"track": "A"}, "unknown"),
+        ({"track_id": "no-track:not-recorded", "track": "A"}, "unknown"),
+    ])
+    def test_the_stored_track_is_the_track_id(self, tmp_path, own, stored):
+        """The lane letter ``track`` of an old line is no track."""
+        with sqlite3.connect(_mk_db(tmp_path)) as conn:
+            bfm.apply_backfill(conn, [{**_mk_receipt(dispatch_id="D1"), **own}], "vnx-dev")
+            assert conn.execute("SELECT track FROM dispatch_metadata").fetchall() == [(stored,)]
+
+    @pytest.mark.parametrize("own,stored", [
+        ({"track_id": "audit-spoor", "track": "A"}, "audit-spoor"), ({"track": "A"}, "")])
+    def test_the_processed_backfill_stores_the_track_id(self, tmp_path, monkeypatch, own, stored):
+        # scripts/lib holds a module of the same name, so the script is loaded by path.
+        spec = importlib.util.spec_from_file_location("v11_intel_script", SCRIPTS_DIR / "intelligence_backfill.py")
+        intel = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(intel)
+        db = _mk_db(tmp_path)
+        with sqlite3.connect(db) as conn:
+            conn.execute("ALTER TABLE dispatch_metadata ADD COLUMN gate TEXT")
+        monkeypatch.setattr(intel, "DB_PATH", db)
+        monkeypatch.setattr(intel, "PROCESSED_DIR", tmp_path)
+        monkeypatch.setattr("project_scope.resolve_stamp_project_id", lambda **_kw: "vnx-dev")
+        line = {key: value for key, value in _mk_receipt(dispatch_id="D1").items() if key != "track"}
+        (tmp_path / "D1.json").write_text(json.dumps({**line, **own}), encoding="utf-8")
+        assert intel.backfill_dispatch_metadata() == 1
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT track FROM dispatch_metadata").fetchall() == [(stored,)]
 
     def test_contract_invalid_stored_as_failure(self, tmp_path):
         db = _mk_db(tmp_path)

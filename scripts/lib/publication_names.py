@@ -1,4 +1,4 @@
-"""Private names and client domains in what the lane is about to publish (ADR-100 A2): a push cannot be taken back.
+"""Private names, client domains and forbidden paths in what the lane is about to publish (ADR-100 A2): a push cannot be taken back.
 The lists and matchers are those of ``scripts/ci/private_names.py`` and ``client_name_check``; their limits hold here too.
 Nothing of a list, and no text that holds a name, reaches a detail, a log line or an exception text.
 """
@@ -14,6 +14,8 @@ from typing import Callable, Iterable, List, Optional, Set, Tuple
 
 KEY = "VNX_PUBLICATION_NAME_CHECK"
 FOUND, UNAVAILABLE = "private_name_in_publication", "publication_names_unavailable"
+PATHS_KEY = "VNX_PUBLICATION_FORBIDDEN_PATHS"
+PATH_FOUND, PATHS_UNAVAILABLE = "forbidden_path_in_publication", "forbidden_paths_unavailable"
 logger = logging.getLogger(__name__)
 Text = Tuple[str, str, Optional[Set[int]]]  # place, text, zero-based numbers of the new lines (None: all of it is new)
 
@@ -119,6 +121,25 @@ def _found(texts: Iterable[Text], names: list, domains) -> List[str]:
 @lru_cache(maxsize=None)  # one line per process
 def _notice_absent() -> None:
     print("warning: this machine has no list of private names or client domains; no publication is checked for them", file=sys.stderr)
+
+def path_refusal(paths: Callable[[], Iterable[str]], private: Callable[[], bool]) -> Tuple[Optional[str], str]:
+    """``(reason, detail)`` when one of *paths* is on the project's list, else ``(None, "")``. Never raises: an exception refuses.
+    The detail holds the number of an entry in the sorted list, never the entry or a path."""
+    try:
+        if (mode := _mode()) == "off":
+            return None, ""
+        from review_risk_class import ProjectPaths, project_paths
+        listed = project_paths(PATHS_KEY)
+        if listed.error:  # its text can hold the entry
+            return PATHS_UNAVAILABLE, f"{PATHS_KEY} cannot be read or holds an entry that can never be right"
+        if not listed.entries or (mode == "public" and private()):
+            return None, ""
+        names = set(paths())
+        counts = [sum(map(ProjectPaths((entry,)).matches, names)) for entry in listed.entries]
+    except Exception as exc:  # fail closed, and only the type: a message can hold a path
+        return PATHS_UNAVAILABLE, f"the check stopped: {type(exc).__name__}"
+    found = [f"forbidden path #{k}, paths={count}" for k, count in enumerate(counts, 1) if count]
+    return (PATH_FOUND, "; ".join(found)) if found else (None, "")
 
 def refusal(texts: Iterable[Text], private: Callable[[], bool]) -> Tuple[Optional[str], str]:
     """``(reason, detail)`` why *texts* may not be published, else ``(None, "")``. Never raises: an exception refuses.

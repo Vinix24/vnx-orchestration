@@ -95,3 +95,26 @@ def test_deliberation_panel_helper_is_aware():
     import deliberation_panel as m
     now = m._utcnow()
     assert now.tzinfo is not None and now.utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize("lane", ["A", "plan-gate"])
+def test_aggregator_makes_no_terminal_out_of_track(tmp_path, monkeypatch, lane):
+    a = _agg(tmp_path, monkeypatch)
+    assert "terminal" not in a._normalize_event({"event_type": "x", "track": lane})
+    assert a._normalize_event({"event_type": "x", "track": lane, "terminal": "T2"})["terminal"] == "T2"
+
+
+@pytest.mark.parametrize("line,terminal", [
+    ({"terminal": "T1"}, "T1"), ({"terminal": "T3", "track": "A"}, "T3"), ({"track": "A"}, "T0"),
+    ({"terminal": "unknown"}, "T0"), ({"terminal": None}, "T0"), ({"terminal": 7}, "T0"), ({}, "T0")])
+def test_ledger_engine_takes_the_terminal_of_the_line(tmp_path, line, terminal):
+    """The report writer no longer writes ``track``; a line that names no T terminal counts for T0, as before."""
+    engine_dir = str(ROOT / "ledger" / "engine")
+    sys.path.insert(0, engine_dir)
+    try:
+        from correlation_engine import VNXCorrelationEngine
+    finally:
+        sys.path.remove(engine_dir)
+    event = VNXCorrelationEngine(str(tmp_path))._receipt_to_event(
+        {"timestamp": "2026-12-01T10:00:00Z", "event": "task_complete", **line}, "line-1")
+    assert event.terminal == terminal

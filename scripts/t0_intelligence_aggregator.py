@@ -178,11 +178,6 @@ class T0IntelligenceAggregator:
                         terminals_list.append(term_data)
                 event['terminals'] = terminals_list
 
-        # Map track to terminal if present
-        if 'track' in event and 'terminal' not in event:
-            track_map = {'A': 'T1', 'B': 'T2', 'C': 'T3'}
-            event['terminal'] = track_map.get(event['track'], f"T{event['track']}")
-
         # Add timestamp if missing
         if 'timestamp' not in event:
             event['timestamp'] = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + 'Z'

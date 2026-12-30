@@ -2276,6 +2276,34 @@
       "symbol": "_work_then_govern"
     },
     {
+      "file": "tests/test_lane_guard.py",
+      "line": 20,
+      "mechanism": "direct-call",
+      "module_target": "envelope_types",
+      "symbol": "EnvelopeSpec"
+    },
+    {
+      "file": "tests/test_lane_guard.py",
+      "line": 57,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "_builder_cli_args"
+    },
+    {
+      "file": "tests/test_lane_guard.py",
+      "line": 135,
+      "mechanism": "direct-call",
+      "module_target": "envelope_adapters_claude",
+      "symbol": "ClaudeSubprocessAdapter"
+    },
+    {
+      "file": "tests/test_lane_guard.py",
+      "line": 138,
+      "mechanism": "direct-call",
+      "module_target": "envelope_govern",
+      "symbol": "_classify_receipt_failure"
+    },
+    {
       "file": "tests/test_lane_inputs.py",
       "line": 18,
       "mechanism": "direct-call",

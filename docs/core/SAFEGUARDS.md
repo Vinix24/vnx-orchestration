@@ -38,7 +38,7 @@ A proof is a test that names the code. It was not run against a mutated source, 
 
 | Area | Page | Rows |
 |---|---|---|
-| Dispatch: the door, lanes and publication, worktree and tmp dirs, sandbox, providers and routing, cost | `docs/core/safeguards/dispatch.md` | 122 |
+| Dispatch: the door, lanes and publication, worktree and tmp dirs, sandbox, providers and routing, cost | `docs/core/safeguards/dispatch.md` | 126 |
 | Review and merge: pre-push and CI checks, review seats and verdicts, rounds and the cap, the merge door, rework metrics | `docs/core/safeguards/review-and-merge.md` | 134 |
 | Planning, state and operator: tracks and plans, the plan gate, promote, deliverables and the fireable list, the phantom guard, report and receipt, ledgers and writes, track close, the operator inbox, T0 rotation, health and freshness | `docs/core/safeguards/planning-state-operator.md` | 136 |
 

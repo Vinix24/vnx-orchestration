@@ -31,7 +31,11 @@ def run_row(root: Path, target: str, limit: float) -> str:
     with tempfile.TemporaryDirectory() as scratch:
         report = Path(scratch) / "junit.xml"
         command = [sys.executable, "-m", "pytest", target, "-q", f"--junitxml={report}"]
-        process = subprocess.Popen(command, cwd=root, start_new_session=True)
+        try:
+            process = subprocess.Popen(command, cwd=root, start_new_session=True)
+        except OSError as exc:
+            print(f"cannot start pytest for {target}: {exc}", file=sys.stderr)
+            return "not_started"
         try:
             code = process.wait(timeout=limit)
         except subprocess.TimeoutExpired:

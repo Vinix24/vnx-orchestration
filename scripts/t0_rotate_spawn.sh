@@ -477,7 +477,7 @@ takeover_err="$("$PYTHON" "$STATE_PY" takeover --run-dir "$RUN_DIR" --role-dir "
 
 # The T0 auto-compacts above the HARD band, so a rotation always fires first. A flag, not an env var:
 # it applies to this session only and is not inherited by the `claude -p` workers the T0 starts.
-claude_settings="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --claude-settings 2>/dev/null)" || claude_settings=""
+claude_settings="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --claude-settings --project-root "$PROJECT_ROOT" 2>/dev/null)" || claude_settings=""
 settings_re='^\{"autoCompactWindow":[0-9]+,"idleCompaction":false\}$'
 if ! [[ $claude_settings =~ $settings_re ]]; then
   log "compact-window: t0_context_budget.py --compact-window failed (got '${claude_settings}'); launching with 700000"
@@ -486,7 +486,7 @@ fi
 # The effort level Claude Code saves belongs to one model version, so it is passed explicitly: a
 # new version behind the `opus` alias would otherwise start on its own default. The value goes into
 # a typed shell line, so only an allowed word passes. The helper prints its own warning.
-effort="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --effort)" || effort=""
+effort="$("$PYTHON" "$SCRIPTS_DIR/lib/t0_context_budget.py" --effort --project-root "$PROJECT_ROOT")" || effort=""
 case "$effort" in
   low|medium|high|xhigh|max) ;;
   *)

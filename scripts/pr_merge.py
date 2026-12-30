@@ -879,6 +879,13 @@ def _apply_dispatch_base_ref(
     return gate
 
 
+def _apply_pinned_head(args: argparse.Namespace, gate: Dict[str, Any], head_sha: Any) -> Dict[str, Any]:
+    """``--head``: a NO-GO unless the head this door judges is exactly the commit that was accepted."""
+    asked = getattr(args, "head", None)
+    moved = _door_gate("NO-GO", f"head_moved: the door judged {head_sha or 'no head'}, --head asked for {asked!r}")
+    return gate if asked is None or (asked and asked == head_sha) else dict(moved, reason_code="head_moved")
+
+
 def _norm_pr_id(pr_id: str) -> str:
     """Deprecated alias for ``gate_obligations.normalise_pr_id``.
 
@@ -2984,6 +2991,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--dispatch-id", default="",
         help="Dispatch-ID to link this merge to a receipt chain",
     )
+    parser.add_argument("--head", default=None, help="The full commit that was accepted: refuse when the head is another one")
     merge_group = parser.add_mutually_exclusive_group()
     merge_group.add_argument("--squash", dest="merge_method", action="store_const", const="squash", default=None)
     merge_group.add_argument("--rebase", dest="merge_method", action="store_const", const="rebase")
@@ -3756,7 +3764,7 @@ def _run_door(args: argparse.Namespace) -> int:
 
     # ── Merge gate: VNX CI conclusion=success for the exact PR head ──────
     gate, pr_data = _run_optional_ci_gate(args.pr, override_reason=args.override_reason)
-    gate = _apply_dispatch_base_ref(args, gate, pr_data)
+    gate = _apply_pinned_head(args, _apply_dispatch_base_ref(args, gate, pr_data), (pr_data or {}).get("headRefOid"))
     # The head SHA the gates approve is established once, here: the merge is
     # pinned to it (--match-head-commit) and every preflight record names it.
     head_sha = (pr_data or {}).get("headRefOid") or ""

@@ -34,6 +34,7 @@ from bisect import bisect_left
 from contextlib import contextmanager
 import dataclasses
 from dataclasses import dataclass
+from functools import cache
 from itertools import chain
 from pathlib import Path
 from typing import Optional
@@ -176,6 +177,19 @@ def _published_range(env: dict, tmp: str, base_sha: str, sha: str,
     return [sha, "--not", base_sha, main], main, ""
 
 
+def _pushed_names(env: dict, tmp: str, revs: "list[str]", *only: str) -> "tuple[list[str], str]":
+    """``(paths, error)``: every path a commit in *revs* touches; *only* narrows the kinds of change.
+
+    Every commit is listed on its own, so a file added and removed again is still found. Git runs without
+    the commit-graph; --root and --ignore-submodules overrule the operator's git config.
+    """
+    log = _git("-c", "core.commitGraph=false", "log", "--diff-merges=separate", "--no-renames", "--no-show-signature",
+               "--root", "--ignore-submodules=none", "--format=", "--name-only", "-z", *only, *revs, "--", cwd=tmp, env=env)
+    if log.returncode != 0:
+        return [], f"git log rc={log.returncode}: {log.stderr.strip()[:400]}"
+    return [name.lstrip("\n") for name in log.stdout.split("\0")], ""
+
+
 def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
                        remote_url: Optional[str] = None) -> "tuple[Optional[str], str]":
     """``(reason, detail)`` if a commit the push publishes touches a lane-owned path, else ``(None, note)``.
@@ -183,8 +197,7 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
     The commits are those in ``base_sha..sha`` that the remote main does not already hold;
     *note* is empty, or names why the remote main could not be left out.
 
-    Every commit is listed on its own, so a file added and removed again is still found. Git runs
-    in the trusted bare repo without the commit-graph: grafts, a shallow file or config that the
+    Git runs in the trusted bare repo without the commit-graph (``_pushed_names``): grafts, a shallow file or config that the
     builder can write in the common dir must not hide a commit that the push would send.
     """
     unknown = "pushed_range_unknown"
@@ -198,11 +211,9 @@ def check_pushed_range(wt_path: Path, base_sha: Optional[str], sha: str,
         if ancestor.returncode != 0:
             return unknown, f"base {base_sha} is not a proven ancestor (rc={ancestor.returncode})"
         revs, _main, note = _published_range(env, tmp, base_sha, sha, remote_url)
-        log = _git(*graph_off, "log", "--diff-merges=separate", "--no-renames", "--no-show-signature",
-                   "--format=", "--name-only", "-z", *revs, "--", cwd=tmp, env=env)
-    if log.returncode != 0:
-        return unknown, _joined(f"git log rc={log.returncode}: {log.stderr.strip()[:400]}", note)
-    touched = [name.lstrip("\n") for name in log.stdout.split("\0")]
+        touched, error = _pushed_names(env, tmp, revs)
+    if error:
+        return unknown, _joined(error, note)
     for path, reason in LANE_PATHS:
         for name in touched:
             if name == path or name.startswith(f"{path}/"):
@@ -640,12 +651,26 @@ def _name_texts(wt_path: Path, base_sha: str, sha: str, title: str, body: str, r
         yield from _pushed_texts(env, tmp, revs, sha, main, headers=False)
 
 
+def _changed_paths(wt_path: Path, base_sha: str, sha: str, remote_url: Optional[str]) -> "list[str]":
+    """Every path that a commit the push publishes adds or changes; a deletion publishes nothing."""
+    with _trusted_bare(wt_path) as (env, _hooks, tmp, error):
+        if error:
+            raise _ScanRefused(error)
+        revs, _main, _note = _published_range(env, tmp, base_sha, sha, remote_url)
+        names, error = _pushed_names(env, tmp, revs, "--diff-filter=d")
+    if error:
+        raise _ScanRefused("change_list")
+    return names
+
+
 def _find_published_names(wt_path: Path, base_sha: str, sha: str, title: str, body: str, ref: str,
                           remote_url: Optional[str]) -> "tuple[Optional[str], str]":
-    """``(reason, detail)`` when the push would publish a private name or a client domain (ADR-100 A2)."""
-    return publication_names.refusal(
-        _name_texts(wt_path, base_sha, sha, title, body, ref, remote_url),
-        lambda: publication_names.is_private(lambda: _push_destination(wt_path, remote_url)))
+    """``(reason, detail)`` when the push would publish a forbidden path, a private name or a client domain (ADR-100 A2)."""
+    private = cache(lambda: publication_names.is_private(lambda: _push_destination(wt_path, remote_url)))  # one question
+    reason, detail = publication_names.path_refusal(lambda: _changed_paths(wt_path, base_sha, sha, remote_url), private)
+    if reason:
+        return reason, detail
+    return publication_names.refusal(_name_texts(wt_path, base_sha, sha, title, body, ref, remote_url), private)
 
 
 def publish(**kwargs) -> PublishOutcome:

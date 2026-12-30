@@ -1,0 +1,1 @@
+- A DeepSeek or GLM harness run no longer inherits the role and terminal of the T0 that fired it, so it no longer counts as `t0` (OI-3816).

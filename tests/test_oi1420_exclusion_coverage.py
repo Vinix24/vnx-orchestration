@@ -283,15 +283,17 @@ def test_summary_is_unmeasured_when_a_listed_file_is_gone(tmp_path: Path):
 
 
 def test_summary_names_the_profile_a_quarantine_expression():
-    """The -k expression of the real list, not copied into the checker."""
+    """The -k line follows the named rows of the real list; without one there is no -k line."""
     rows = (REPO / "scripts" / "ci" / "test_exclusions.txt").read_text(encoding="utf-8").splitlines()
     names = [row.split()[0].split("::")[-1] for row in rows if row.startswith("tests/") and "::" in row.split()[0]]
-    assert names, "the real list names no single test"
-
     result = _run(REPO, "--summary")
 
     assert result.returncode == 0, result.stderr
-    assert f"also not swept: -k {' and '.join('not ' + n for n in names)} deselects tests" in result.stdout, result.stdout
+    assert _COUNTED_LINE.search(result.stdout), result.stdout
+    expression = " and ".join(f"not {name}" for name in names)
+    expected = [f"also not swept: -k {expression} deselects tests"] if names else []
+    found = [line for line in result.stdout.splitlines() if line.startswith("also not swept: -k ")]
+    assert found == expected, result.stdout
 
 
 def test_summary_names_the_args_script_quarantine_and_extra_selections(tmp_path: Path):

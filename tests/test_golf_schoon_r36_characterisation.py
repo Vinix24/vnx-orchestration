@@ -228,10 +228,11 @@ def salvage(rec, monkeypatch):
 
     def fake_run(argv, **kw):
         rec.calls.append(("git", tuple(argv), kw))
-        out = rec.git.get(argv[3], 0)
+        verb = argv[5]  # git -C <wt> -c core.hooksPath=/dev/null <verb>
+        out = rec.git.get(verb, 0)
         if isinstance(out, Exception):
             raise out
-        return subprocess.CompletedProcess(argv, out, "", f"{argv[3]} err")
+        return subprocess.CompletedProcess(argv, out, "", f"{verb} err")
 
     monkeypatch.setattr(pe.subprocess, "run", fake_run)
     monkeypatch.setattr(pe, "push_refusal", lambda *a, **kw: (None, ""))
@@ -263,9 +264,10 @@ _MSG = ("chore(salvage): unvouched auto-salvage of uncommitted work [SALVAGED, U
         "tracked changes uncommitted when the worktree was about to be reaped. No worker "
         "reviewed or vouched for this diff — treat with elevated scrutiny before merging.\n\n"
         "Dispatch-ID: d1")
-_ADD = ("git", ("git", "-C", str(WT), "add", "--", "a.py", "n.py"),
+_NO_HOOKS = ("git", "-C", str(WT), "-c", "core.hooksPath=/dev/null")  # OI-3817
+_ADD = ("git", (*_NO_HOOKS, "add", "--", "a.py", "n.py"),
         {"capture_output": True, "text": True, "timeout": 30})
-_COMMIT = ("git", ("git", "-C", str(WT), "commit", "-m", _MSG),
+_COMMIT = ("git", (*_NO_HOOKS, "commit", "--no-verify", "-m", _MSG),
            {"capture_output": True, "text": True, "timeout": 30})
 
 

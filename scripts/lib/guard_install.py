@@ -592,28 +592,36 @@ def resolve_accounts(home: Path, config_dirs: List[str]) -> List[Path]:
     return accounts
 
 
+def _has_guard(account: Path) -> bool:
+    """All three entries in their exact form. An unreadable settings file counts as no."""
+    try:
+        _, settings = read_settings(settings_path(account))
+    except GuardInstallError:
+        return False
+    return all(state == STATE_OK for state in entry_states(settings).values())
+
+
 def guard_installed_anywhere(home: Path) -> bool:
-    """True when at least one account has all three entries in their exact form (the same
-    discovery and entry check the install uses). An unreadable settings file counts as no."""
-    for account in discover_accounts(home):
-        try:
-            _, settings = read_settings(settings_path(account))
-        except GuardInstallError:
-            continue
-        if all(state == STATE_OK for state in entry_states(settings).values()):
-            return True
-    return False
+    """True when at least one account has the guard (same discovery and entry check as the
+    install)."""
+    return any(_has_guard(account) for account in discover_accounts(home))
 
 
 def missing_guard_notice(home: Path) -> Optional[str]:
     """One line for `vnx init` and `vnx regen-settings`: the templates no longer register the
-    T0 guard, so a machine where no account has the user-level one runs T0 without it. None
-    when an account has it, or when there is no account to install it in."""
-    if not discover_accounts(home) or guard_installed_anywhere(home):
+    T0 guard, so an account without the user-level one runs T0 without it. It names those
+    accounts when others have the guard. None when all have it, or there is no account."""
+    accounts = discover_accounts(home)
+    without = [account for account in accounts if not _has_guard(account)]
+    if not without:
         return None
-    return ("T0 context guard: no Claude Code account on this machine has the user-level guard, "
-            "and project settings no longer register it. Run `vnx guard install` (check with "
-            "`vnx guard check`).")
+    if len(without) == len(accounts):
+        who = "no Claude Code account on this machine has the user-level guard"
+    else:
+        folders = ", ".join(f"~/{account.name}" for account in without)
+        who = f"these Claude Code accounts have no user-level guard: {folders}"
+    return (f"T0 context guard: {who}, and project settings no longer register it. Run "
+            "`vnx guard install` (check with `vnx guard check`).")
 
 
 def _bell_problems(home: Path) -> List[str]:

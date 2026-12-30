@@ -393,8 +393,36 @@ def _cli_root() -> Optional[Path]:
     return hook_coverage.session_project_root(os.getcwd(), os.environ)
 
 
+_USAGE = ("usage: t0_context_budget.py <transcript_path> | "
+          "(--compact-window | --claude-settings | --effort) [--project-root DIR]\n")
+
+
+def _usage() -> int:
+    sys.stderr.write(_USAGE)
+    return 2
+
+
+def _main_for_project(args: list) -> int:
+    """``--project-root DIR`` beside one of the three launch options. The project is that of DIR
+    and nothing else (no cwd, no ``CLAUDE_PROJECT_DIR``); without a T0 project there, defaults."""
+    at = args.index("--project-root")
+    value = args[at + 1] if at + 1 < len(args) else "--"
+    rest = args[:at] + args[at + 2:]
+    if value.startswith("--") or rest not in (["--compact-window"], ["--claude-settings"], ["--effort"]):
+        return _usage()
+    root = hook_coverage.t0_project_root(value)
+    if rest == ["--effort"]:
+        sys.stdout.write(f"{effort(root)}\n")
+    else:
+        render = compact_window if rest == ["--compact-window"] else claude_settings
+        sys.stdout.write(f"{render(thresholds(root))}\n")
+    return 0
+
+
 def main(argv: Optional[list] = None) -> int:
     args = sys.argv[1:] if argv is None else list(argv)
+    if "--project-root" in args:
+        return _main_for_project(args)
     if args == ["--compact-window"]:
         sys.stdout.write(f"{compact_window(thresholds(_cli_root()))}\n")
         return 0
@@ -405,8 +433,7 @@ def main(argv: Optional[list] = None) -> int:
         sys.stdout.write(f"{effort(_cli_root())}\n")
         return 0
     if len(args) != 1 or args[0] in ("-h", "--help"):
-        sys.stderr.write("usage: t0_context_budget.py <transcript_path> | --compact-window | --claude-settings | --effort\n")
-        return 2
+        return _usage()
     th = thresholds(_cli_root())
     result = measure(args[0])
     out = {

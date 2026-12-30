@@ -69,9 +69,9 @@ worker already delivered there), and at most one PR is ensured for
 
 Where git and gh run (OI-1846): a step that can run hooks or that resolves a
 repository from its cwd runs from the dispatch worktree when ``wt_path`` is
-known, never from the main checkout. That is ``git push`` (the main checkout
-brings the operator's pre-push hooks and venv, which timed the push out at 120 s
-in sales-copilot) and every ``gh`` call. The read-only lookups stay on
+known, never from the main checkout. That is ``git push`` and every ``gh`` call.
+The salvage commit and the push run no client hook (OI-3817, ``rescue_git``): the
+shared ``.git/hooks`` applies in every worktree. The read-only lookups stay on
 ``repo_root``: ``git ls-remote origin`` asks the remote, and ``git merge-base
 --is-ancestor`` reads the object store that every worktree of the repo shares,
 so both give the same answer from either directory and neither runs a hook.
@@ -107,6 +107,7 @@ from typing import Optional
 
 from lane_publication import failed_push_state
 from publication_guard import push_refusal
+from rescue_git import rescue_argv
 
 logger = logging.getLogger(__name__)
 
@@ -814,8 +815,8 @@ def _handle_dirty_substantive(
     a **draft** PR with a title/body banner saying the same thing, so it can
     never be mistaken for a normal, ready-for-review delivery.
 
-    Push and PR run from *wt_path* (OI-1846), so the operator's pre-push hooks
-    in the main checkout do not run; *repo_root* only serves the read-only remote
+    Push and PR run from *wt_path* (OI-1846); the commit and the push run no
+    client hook (OI-3817). *repo_root* only serves the read-only remote
     lookups. When the SALVAGE push fails, that is a stumbling cleanup step and
     not automatically a lost delivery: if the worker's own commits are already
     on origin with a PR (``_verify_delivered_work``), the outcome follows that
@@ -836,7 +837,7 @@ def _handle_dirty_substantive(
 
     try:
         add_proc = subprocess.run(
-            ["git", "-C", str(wt_path), "add", "--", *tracked_paths, *untracked_paths],
+            rescue_argv(wt_path, "add", "--", *tracked_paths, *untracked_paths),
             capture_output=True, text=True, timeout=30,
         )
     except Exception as exc:  # noqa: BLE001 — degrade to unsalvaged, still loud
@@ -858,7 +859,7 @@ def _handle_dirty_substantive(
         )
         try:
             commit_proc = subprocess.run(
-                ["git", "-C", str(wt_path), "commit", "-m", commit_message],
+                rescue_argv(wt_path, "commit", "-m", commit_message),
                 capture_output=True, text=True, timeout=30,
             )
             committed = commit_proc.returncode == 0
@@ -1215,9 +1216,9 @@ def _is_detached_head(cwd: Path) -> bool:
 def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     """Push *branch* (``dispatch/<id>``) to origin. Never raises.
 
-    Runs ``git push -u origin <branch>`` from *cwd*: the dispatch worktree when
-    the caller knows it (OI-1846, so the operator's pre-push hooks in the main
-    checkout do not run), the main checkout otherwise. The branch already
+    Runs ``git push -u origin <branch>`` with no client hook (OI-3817) from
+    *cwd*: the dispatch worktree when the caller knows it (OI-1846), the main
+    checkout otherwise. The branch already
     exists locally (the worker committed to it); this is the step the worker
     skipped. A failed push returns ok=False with the git stderr as the reason —
     the caller records a corrective receipt, so a committed-but-not-pushed
@@ -1228,9 +1229,9 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
     # not a full refname, so it pushes with an explicit refspec and no -u.
     detached = _is_detached_head(cwd)
     push_argv = (
-        ["git", "-C", str(cwd), "push", "origin", f"HEAD:refs/heads/{branch}"]
+        rescue_argv(cwd, "push", "origin", f"HEAD:refs/heads/{branch}")
         if detached
-        else ["git", "-C", str(cwd), "push", "-u", "origin", branch]
+        else rescue_argv(cwd, "push", "-u", "origin", branch)
     )
     refused, detail = push_refusal(cwd, branch, source="HEAD" if detached else branch)
     if refused:
@@ -1244,7 +1245,7 @@ def _push_branch(*, branch: str, cwd: Path) -> "_PushOutcome":
             ok=False,
             reason=(
                 f"git push origin {branch} timed out after {push_timeout}s "
-                f"({SALVAGE_PUSH_TIMEOUT_KEY}; a slow pre-push hook needs a higher value)"
+                f"({SALVAGE_PUSH_TIMEOUT_KEY}; a slow push needs a higher value)"
             ),
             landed=failed_push_state("", started=True),
         )
