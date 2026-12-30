@@ -113,12 +113,23 @@ def _both(name: str, account: Optional[str], approved: Mapping[str, Any], read_b
     return [*first, *_field(f"{name}, read back", name, read_back)]
 
 
+def _known(proposal: al.Proposal) -> Dict[str, Optional[str]]:
+    offered = proposal.offered
+    return {"proposal_id": offered["proposal_id"], "action": offered["action"], "state": proposal.state,
+            "reason": proposal.reason, "client_ref": offered["client_ref"], "account_ref": offered["account_ref"]}
+
+
+def hidden(proposal: al.Proposal, approved: Mapping[str, Any]) -> Optional[str]:
+    """The first field of which ``lines`` cannot show a value whole, because masking changes it; None when all are."""
+    shown = (*_known(proposal).items(), *approved.items())
+    return next((name for name, value in shown for item in (value if isinstance(value, list) else [value])
+                 if item is not None and masked(item) != item), None)
+
+
 def lines(proposal: al.Proposal, approved: Optional[Mapping], read_back: Optional[Mapping]) -> Tuple[str, ...]:
     """What the ledger knows, then each field of the kind; without ``approved`` only the names of what differs."""
     offered, differs = proposal.offered, proposal.differs_in
-    known = {"proposal_id": offered["proposal_id"], "action": offered["action"], "state": proposal.state,
-             "reason": proposal.reason, "client_ref": offered["client_ref"], "account_ref": offered["account_ref"]}
-    out = [f"{name}: {'(none)' if value is None else _coded(masked(value))}" for name, value in known.items()]
+    out = [f"{name}: {'(none)' if value is None else _coded(masked(value))}" for name, value in _known(proposal).items()]
     if approved is None:
         return (*out, f"fields that differ: {', '.join(differs) or '(none recorded)'}",  # names of our own
                 "the content is not shown: look in the mailbox")
