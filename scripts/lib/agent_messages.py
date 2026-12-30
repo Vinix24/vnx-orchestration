@@ -743,6 +743,45 @@ def sent_last_hour(fold: Fold, from_role: str, to_role: str, now: datetime) -> i
                for m in fold.messages.values())
 
 
+def _check_receiver(fold: Fold, message: Mapping[str, Any], book: Any) -> None:
+    """Refuse when the holder of ``to_role`` may not read ``message`` now; without a holder it waits."""
+    holder = fold.listeners.get(message["to_role"])
+    if holder is not None:
+        _verdict(READ_CODES, "agent_message_read_policy", "check_read", Message(**message), reader=holder, book=book,
+                 cross_account=_flag("VNX_MSG_CROSS_ACCOUNT"))
+
+
+def _receiver_reads(fold: Fold, book: Any, from_role: str, to_role: str) -> bool:
+    """``_check_receiver`` for a message that is not written yet, with the class the hint asks for: that of a
+    public message from the folder of the sender. Raises when it cannot be judged."""
+    sender = fold.listeners[from_role]
+    data_class = _call("policy_unavailable", SEND_CODES, "agent_message_policy", "effective_class", "public",
+                       book.roles[from_role].dir, ())
+    try:
+        _check_receiver(fold, {"message_id": None, "project_id": sender.project_id, "from_role": from_role,
+                               "from_account": sender.account, "to_role": to_role, "data_class": data_class}, book)
+    except Refused as exc:
+        if exc.code not in READ_CODES:
+            raise
+        return False
+    return True
+
+
+def _ledger_writable(directory: Path) -> bool:
+    """Whether ``_locked`` and ``_append`` can open what they write; an absent file is made in the directory."""
+    if not os.access(directory, os.W_OK | os.X_OK):
+        return False
+    for name, need in ((LOCK, os.R_OK | os.W_OK), (LEDGER, os.W_OK)):
+        path = Path(directory) / name
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or not os.access(path, need):
+            return False
+    return True
+
+
 def refuses_sendmessage(directory: Path, fold: Fold, book: Any, from_role: str, to_role: str, *,
                         now: datetime) -> bool:
     """True only when the switch is on and ``vnx msg send`` can take this route now. No writes; raises when
@@ -751,7 +790,7 @@ def refuses_sendmessage(directory: Path, fold: Fold, book: Any, from_role: str, 
         return False
     states = _call("roles_unavailable", frozenset(), "agent_message_roles", "listener_states", fold, book)
     return (states.get(to_role) == "listening" and _runner_fresh(fold, now)
-            and os.access(directory, os.W_OK | os.X_OK)
+            and _ledger_writable(directory) and _receiver_reads(fold, book, from_role, to_role)
             and sent_last_hour(fold, from_role, to_role, now) < _number("VNX_MSG_RATE_PER_HOUR"))
 
 
@@ -831,6 +870,10 @@ def send(directory: Path, *, cwd: Path, to_role: str, kind: str, data_class: str
                      sent_last_hour=sent_last_hour(fold, me.role, to_role, now), rate_limit=_number("VNX_MSG_RATE_PER_HOUR"),
                      cross_account=_flag("VNX_MSG_CROSS_ACCOUNT"))
             _require_class(content["data_class"])
+            try:
+                _check_receiver(fold, line, book)
+            except Refused as exc:  # ``_ReadRefused``: nothing is written, also no ``refused`` line
+                raise _ReadRefused(exc.code, "the receiver cannot read this message now") from exc
             return switch + [line]
         fold, lines = transact(directory, build, now=now)
     if lines:

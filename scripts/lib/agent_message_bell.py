@@ -258,8 +258,21 @@ def _user_level(stream):
     return io.StringIO(raw)
 
 
+def _held_or_report(session: str, payload: dict, event: str, user: bool) -> list:
+    """``_held`` for ``_watch``. A failure is raised to ``main`` in the folder of a role only, once per call."""
+    try:
+        return _held(session)
+    except Exception:  # vnx-silent-except: outside a role folder a report is a leak; inside one it is raised
+        if _user_level(io.StringIO(json.dumps(payload))) is None:
+            return []
+        if user and _project_rings(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd(), event):
+            return []  # the project's own hook reports it
+        raise
+
+
 def _watch(event: str, stream, user: bool) -> int:
-    """``changed`` and ``moved``: the ledger decides, not the directory. Without proof that this session holds a role, silence."""
+    """``changed`` and ``moved``: the ledger decides, not the directory. Without proof that this session holds a role,
+    silence; a ledger that cannot be read is reported in the folder of a role."""
     try:
         if any(os.environ.get(k) for k in DISPATCH_MARKERS) or not _switch("VNX_MSG_ENABLED") or not _switch("VNX_MSG_DOORBELL"):
             return 0
@@ -267,9 +280,9 @@ def _watch(event: str, stream, user: bool) -> int:
         session = payload.get("session_id")
         if not isinstance(session, str) or not session or os.environ.get("CLAUDE_CODE_SESSION_ID", session) != session:
             return 0
-        held = _held(session)
-    except Exception:  # vnx-silent-except: no proof of a held role, so no report; `vnx msg status` and the sweep tell
+    except Exception:  # vnx-silent-except: a broken payload or switch, as quiet as a call that is not ours
         return 0
+    held = _held_or_report(session, payload, event, user)
     if not held or (user and _project_rings(os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd(), event)):
         return 0
     if event == "moved":
