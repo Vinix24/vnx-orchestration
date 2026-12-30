@@ -936,3 +936,30 @@ class TestNewProjectIdentity:
         result = init_runtime_db(vnx_env)
         assert db.is_file()
         assert result.status == FAIL and "migrate exit 1" in result.message
+
+    def test_invalid_id_is_refused_before_any_write(self, machine):
+        root = machine.project("p-bad")
+        refused = machine.vnx(root, "init", VNX_PROJECT_ID="Bad Id")
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert "identity:" in refused.stderr
+        assert not (root / ".vnx-project-id").exists()
+        assert not (machine.home / ".vnx-data").exists()
+
+    def test_failed_marker_write_frees_the_claimed_store(self, tmp_path, monkeypatch):
+        import vnx_init
+        from vnx_cli.commands import init_cmd
+
+        root = tmp_path / "p-full"
+        root.mkdir()
+        monkeypatch.delenv("VNX_DATA_DIR_EXPLICIT", raising=False)
+        monkeypatch.delenv("VNX_PROJECT_ID", raising=False)
+        monkeypatch.setenv("VNX_DATA_HOME", str(tmp_path / "data-home"))
+        monkeypatch.setattr(vnx_init, "resolve_paths", lambda: {"PROJECT_ROOT": str(root)})
+
+        def full_disk(*_):
+            raise OSError("no space left")
+
+        monkeypatch.setattr(init_cmd, "_write_project_id_marker", full_disk)
+        with pytest.raises(OSError, match="no space left"):
+            vnx_init.claim_new_project_identity()
+        assert not (tmp_path / "data-home" / "p-full").exists()
