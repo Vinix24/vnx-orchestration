@@ -671,8 +671,7 @@ A transition is a `state_mutation` receipt in `t0_receipts.ndjson`, appended thr
 `docs/governance/decisions/ADR-005-ndjson-audit-ledger-primary.md`, and the path is the one
 `scripts/lib/state_mutation.py`, `roadmap_manager.py` and `pr_merge.py` already use for
 state-file writes. The rotation writes to the ledger beside its own state
-(`<data>/state/t0_receipts.ndjson` for a `file` under `<data>/state/t0_rotation/`), with that
-store's `project_id`, also when the shell stands in another project. The receipt is written BEFORE the state file it describes changes. The ledger
+(`<data>/state/t0_receipts.ndjson` for a `file` under `<data>/state/t0_rotation/`), also when the shell stands in another project. The receipt is written BEFORE the state file it describes changes. The ledger
 wins: a crash between the two can duplicate an event on the retry and cannot lose one.
 
 - **Pending marker** (`pending-pane-<pane>.json`): written only on a transition, the first

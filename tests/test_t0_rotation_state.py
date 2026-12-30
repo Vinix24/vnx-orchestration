@@ -1564,8 +1564,10 @@ def test_takeover_refuses_an_existing_file_and_leaves_it(tmp_path, monkeypatch, 
 
 
 def _two_stores(tmp_path, monkeypatch):
-    """Stores of projects proj-a and proj-b under a tmp HOME; the shell stands in proj-b."""
-    monkeypatch.setenv("HOME", str(tmp_path))
+    """Central stores of proj-a and proj-b under tmp_path; the shell stands in proj-b."""
+    import project_root
+
+    monkeypatch.setattr(project_root, "resolve_central_data_dir", lambda pid: tmp_path / "data" / pid)
     for name in (rotation_state.STATE_DIR_ENV, rotation_state.RECEIPTS_FILE_ENV, "VNX_PROJECT_ID"):
         monkeypatch.delenv(name, raising=False)
     roots, states = [], []
@@ -1574,7 +1576,7 @@ def _two_stores(tmp_path, monkeypatch):
         root.mkdir()
         (root / ".vnx-project-id").write_text(project + "\n", encoding="utf-8")
         roots.append(root)
-        states.append(tmp_path / ".vnx-data" / project / "state")
+        states.append(tmp_path / "data" / project / "state")
         states[-1].mkdir(parents=True)
     monkeypatch.chdir(roots[1])
     monkeypatch.setenv("VNX_STATE_DIR", str(states[1]))
@@ -1605,7 +1607,7 @@ def test_a_receipt_about_project_a_lands_in_the_ledger_of_a(tmp_path, monkeypatc
             "event": ["event", "--trigger", "t0_x", "--file", str(run / "goal.txt")],
         }[kind]
         assert rotation_state.main(argv) == 0
-    assert [r.get("project_id") for r in _receipts(state_a)] == ["proj-a"]
+    assert len(_receipts(state_a)) == 1
     assert _receipts(state_b) == []
     if kind == "record-skip":
         assert rotation_state._skip_receipt_time(run.resolve()) is not None
@@ -1614,7 +1616,9 @@ def test_a_receipt_about_project_a_lands_in_the_ledger_of_a(tmp_path, monkeypatc
 def test_a_file_outside_a_rotation_folder_goes_where_it_went_before(tmp_path, monkeypatch):
     _, state_a, state_b = _two_stores(tmp_path, monkeypatch)
     assert rotation_state.emit_event("t0_x", file=str(state_a / "elsewhere" / "f"))
-    assert len(_receipts(state_b)) == 1 and _receipts(state_a) == []
+    assert rotation_state.emit_event("t0_y", file=str(state_a / "elsewhere" / "t0_rotation" / "f"))
+    assert len(_receipts(state_b)) == 2 and _receipts(state_a) == []
+    assert _receipts(state_a / "elsewhere") == []
 
 
 def test_the_receipts_file_override_wins_over_the_state_beside(tmp_path, monkeypatch):

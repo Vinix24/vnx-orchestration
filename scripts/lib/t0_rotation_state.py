@@ -334,7 +334,7 @@ def _ledger_beside(file: Any) -> Optional[Path]:
 
 def emit_event(trigger: str, *, file: str, **fields: Any) -> bool:
     """Append a ``state_mutation`` receipt for a rotation transition: the ADR-005 ledger append
-    (``t0_receipts.ndjson`` of the store ``file`` lies in, with its ``project_id``). True when the ledger holds the event (freshly appended, or already
+    (``t0_receipts.ndjson`` of the store ``file`` lies in). True when the ledger holds the event (freshly appended, or already
     there under the same idempotency key). A failure is reported on stderr and returned as
     False; it never raises, so the guard and the rotation carry on. What a False means for the
     state file that follows is the caller's call: the pending marker waits for a retry, the
@@ -351,12 +351,8 @@ def emit_event(trigger: str, *, file: str, **fields: Any) -> bool:
     receipt.update({k: v for k, v in fields.items() if v is not None})
     try:
         from append_receipt import append_receipt_payload
-        from vnx_paths import project_id_from_state_dir
 
         beside = _ledger_beside(file)
-        project_id = project_id_from_state_dir(beside.parent) if beside else ""
-        if project_id:
-            receipt["project_id"] = project_id
         append_receipt_payload(
             receipt,
             receipts_file=os.environ.get(RECEIPTS_FILE_ENV) or (str(beside) if beside else None),
