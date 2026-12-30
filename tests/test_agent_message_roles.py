@@ -32,7 +32,8 @@ def _lines(directory):
 
 def _fold(directory):
     lines = _lines(directory)
-    fold = SimpleNamespace(messages={}, listeners={}, last_line={}, run_ids=set(), line_count=len(lines), damaged=())
+    fold = SimpleNamespace(messages={}, listeners={}, last_line={}, run_ids=set(), line_count=len(lines),
+                           damaged=tuple((n, None) for n, line in enumerate(lines, 1) if line["event"] == "damaged"))
     for number, line in enumerate(lines, 1):
         if line["event"] == "sent":
             fold.messages[line["message_id"]] = SimpleNamespace(**line)
@@ -154,6 +155,49 @@ def test_clear_and_a_planned_rotation_keep_the_taken_messages(box):
     assert box.release() == LOST
     box.be("cleared"), box.listen(), box.be("new", pid=2)
     refuses("run_id_refused", box.listen, RUN, why="used before")
+
+
+def _took_over(box):
+    box.held()
+    box.prove()
+    box.listen(RUN)
+
+
+def test_a_reopened_session_gets_its_role_back_after_a_release(box):
+    _took_over(box)
+    box.release()
+    back = box.listen(RUN)[0]
+    assert (back.action, back.run_id) == ("registered", None)
+    count = len(_lines(box.dir))
+    assert box.listen(RUN) == (back, ()) and len(_lines(box.dir)) == count  # two starts give one line
+
+
+def test_a_reopened_session_in_a_new_process_listens_as_without_a_run_id(box):
+    _took_over(box)
+    del box.procs[2]  # gone without a release
+    box.be("new", pid=3)
+    back, lost = box.listen(RUN)
+    assert (back.action, back.run_id, back.pid, lost) == ("taken_over", None, 3, LOST)
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda box: (box.be("other", pid=3), box.listen(), box.release(), box.be("new", pid=2)),
+    lambda box: box.be("other", pid=3),
+    lambda box: _post(box.dir, {"event": "damaged"}),
+    lambda box: box.proof.unlink(),
+    lambda box: box.prove(to_session="other"),
+    lambda box: box.prove(role_dir=str(box.other)),
+], ids=["held-in-between", "another-session", "damaged", "no-proof", "proof-of-another-session", "proof-of-another-role"])
+def test_a_used_run_id_stays_refused_without_every_condition(box, spoil):
+    _took_over(box)
+    box.release()
+    spoil(box)
+    refuses("run_id_refused", box.listen, RUN, why="used before")
+
+
+def test_a_run_id_nobody_used_is_not_left_out(box):
+    box.be("new", pid=2), box.listen(), box.release(), box.prove()
+    refuses("run_id_refused", box.listen, RUN, why="nobody holds the role")
 
 
 @pytest.mark.parametrize("process,dead", [(("dead", None), True), (("alive", "later"), True),
@@ -298,7 +342,7 @@ def test_the_first_rotation_of_a_role_that_never_had_a_line(box, monkeypatch, ar
         assert (listener.action, listener.run_id, lost) == ("registered", RUN, ())
         assert RUN in agent_messages.read_fold(box.dir).run_ids
         box.be("new", pid=4)  # another process of the successor, so the holder line does not answer for it
-        with pytest.raises(agent_messages.Refused, match="used before"):
+        with pytest.raises(agent_messages.Refused, match="role_held"):  # its own used run id takes nothing over
             box.listen(RUN)
         return
     with pytest.raises(agent_messages.Refused, match=why) as caught:
