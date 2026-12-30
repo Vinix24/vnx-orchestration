@@ -128,6 +128,12 @@ def spec_claude(tmp_path: Path) -> EnvelopeSpec:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_env_file(monkeypatch):
+    """main() loads the machine's vnx.env into os.environ; these tests read none."""
+    monkeypatch.setattr("env_loader.load_env", lambda: [])
+
+
 def _touch_and_return(path: Path) -> Path:
     """Create an empty file at path and return the path (for mock side_effect)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -697,11 +703,6 @@ class TestFlagGateClaude:
         "--instruction", "noop",
     ]
 
-    @pytest.fixture(autouse=True)
-    def _no_env_file(self, monkeypatch):
-        """main() loads the machine's vnx.env into os.environ; these tests read none."""
-        monkeypatch.setattr("env_loader.load_env", lambda: [])
-
     def _assert_claude_rejected(self, monkeypatch, capsys):
         monkeypatch.delenv("VNX_BENCH_SEED_MATERIALIZE", raising=False)
         monkeypatch.delenv("VNX_BENCH_CLAUDE_HEADLESS", raising=False)
@@ -743,19 +744,19 @@ class TestFlagGateClaude:
         self._assert_claude_rejected(monkeypatch, capsys)
 
 
-def test_flag_gate_class_leaves_no_name_of_an_env_file_behind(tmp_path):
-    """The class in its own pytest, with a HOME whose vnx.env holds an invented name."""
+def test_flag_gate_classes_leave_no_name_of_an_env_file_behind(tmp_path):
+    """Both classes in their own pytest, with a HOME whose vnx.env holds an invented name."""
     name = "VNX_INVENTED_ENV_FILE_NAME"
     (tmp_path / ".vnx").mkdir()
     (tmp_path / ".vnx" / "vnx.env").write_text(f"{name}=1\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in (name, "PYTEST_ADDOPTS")}
     env.update(HOME=str(tmp_path), PYTHONUSERBASE=site.getuserbase())
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", f"{__file__}::TestFlagGateClaude", "-q", "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", f"{__file__}::TestFlagGate", f"{__file__}::TestFlagGateClaude", "-q", "-p", "no:cacheprovider"],
         env=env, capture_output=True, text=True, timeout=150,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "4 passed" in proc.stdout
+    assert "7 passed" in proc.stdout
 
 
 # ---------------------------------------------------------------------------
