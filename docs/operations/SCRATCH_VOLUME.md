@@ -11,6 +11,9 @@ project, in order. `<project>` is the project id.
   (SV-4b, `7e5e689f9`, #3401; `close_dispatch_tmp` in `scripts/lib/worktree_location.py`, called
   from `scripts/lib/dispatch_envelope.py`, `scripts/lib/provider_dispatch.py`,
   `scripts/lib/claude_gate_lane.py` and, for a claude panel seat, `scripts/lib/plan_gate_panel.py`).
+- When the panel kills a provider lane child (timeout), the child's close never runs. The parent
+  that reaps the child's worktree removes the dir too (OI-3796); a tree that is kept, skipped or
+  unresolved keeps it.
 - A dir left by a crashed close is removed by `orphan_sweep` kind 4, only with proven ownership.
   The decision is written to the register (`dispatch_tmp_removed`) before the removal (SV-4c,
   `a94dfac96`, #3412; `scripts/lib/orphan_sweep.py`). A failed register write keeps the dir.
@@ -112,7 +115,8 @@ honoured:
 2. Run one review gate. While it runs, its worktree shows under the same root.
 3. While the dispatch runs, `/Volumes/Werkruimte/tmp/<project>/<dispatch-id>` exists.
 4. After its report and receipt, the lane's close has removed the directory. After a crash,
-   `orphan_sweep` removes it (see "What removes a per-dispatch TMPDIR").
+   `orphan_sweep` can remove it (see "What removes a per-dispatch TMPDIR"), but it does not run by
+   itself: somebody has to start `scripts/orphan_sweep.py`.
 5. Before the nightly run, list the dispatch worktrees on the volume:
    `git -C <repo> worktree list | grep <volume worktree root>`. After the run, every one of them is
    named in the last run of `/tmp/vnx-cleanup-reviewed-worktrees-<project>.log` (launchd appends each
