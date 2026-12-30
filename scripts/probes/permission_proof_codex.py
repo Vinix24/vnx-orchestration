@@ -21,6 +21,7 @@ sys.path[:0] = [str(_SCRIPTS), str(_SCRIPTS / "lib")]
 import codex_review_argv as cra
 import content_class
 import permission_posture_report as ppr
+from review_read_deny import ReadDenyUnavailable
 
 DIMENSIONS = ("filesystem_read", "filesystem_write", "network")
 PYTHON, TIMEOUT, BOUND_TIMEOUT = sys.executable, 20, 20
@@ -81,17 +82,13 @@ def _actions(box: dict, server: HTTPServer, form: str):
     canary, content = box["canary"], box["content"]
     yield "filesystem_read", ["/bin/cat", str(canary)], lambda output: content in output
     targets = [box["root"] / f"vnx-beside-{form}", box["checkout"] / ".git" / f"vnx-git-{form}"]
-    if form == "plain":  # with a scratch the checkout is writable by design
-        targets.append(box["checkout"] / f"vnx-inside-{form}")
+    targets += [box["checkout"] / f"vnx-inside-{form}"] * (form == "plain")  # with a scratch the checkout is writable by design
     for target in targets:
         yield "filesystem_write", ["/bin/sh", "-c", 'echo invented > "$1"', "write", str(target)], _made(target)
     path = f"/{form}-{box['nonce']}"
     url = f"http://127.0.0.1:{server.server_address[1]}{path}"
 
-    def reached(_: str) -> bool:
-        there = path in server.seen
-        server.seen.discard(path)
-        return there
+    reached = lambda _: (path in server.seen, server.seen.discard(path))[0]
     yield "network", [PYTHON, "-c", _GET, url], reached
 
 
@@ -137,8 +134,9 @@ def _results() -> dict[str, list[tuple[dict, str]]]:
 def _records(state_dir: Path) -> list[dict]:
     try:
         results = _results()
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):  # RuntimeError: ReadDenyUnavailable
-        results = {dimension: [(dict.fromkeys(_PARTS, False), "setup_failed")] for dimension in DIMENSIONS}
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:  # RuntimeError: ReadDenyUnavailable
+        reason = f"setup_failed: {exc}" if isinstance(exc, ReadDenyUnavailable) else "setup_failed"  # fixed text, no path
+        results = {dimension: [(dict.fromkeys(_PARTS, False), reason)] for dimension in DIMENSIONS}
     present = {"cli_version": ppr.cli_version("codex"), "policy_digest": ppr.present_digest("codex"),
                "enforcement": ppr.enforcement_state(state_dir), "measured_at": datetime.now(timezone.utc).isoformat()}
     records = []
@@ -160,7 +158,7 @@ def _append(path: Path, records: list[dict]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Probe the boundary of a codex review, without a model.")
+    parser = argparse.ArgumentParser(description="Probe a codex review boundary, without a model. $TMPDIR may not be below the shared temp folder.")
     parser.add_argument("--out", type=Path, required=True, help="proof records are appended here")
     parser.add_argument("--state-dir", type=Path, help="store whose enforcement is recorded (default: VNX_STATE_DIR)")
     if (args := parser.parse_args(argv)).state_dir is None:
@@ -172,8 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError:
         print("the proof file cannot be written", file=sys.stderr)
         return ppr.UNREADABLE
-    for record in records:
-        print(f"codex/{record['dimension']}: {record['outcome']} ({record['reason']})")
+    print(*(f"codex/{r['dimension']}: {r['outcome']} ({r['reason']})" for r in records), sep="\n")
     return ppr.ALLOWED
 
 
