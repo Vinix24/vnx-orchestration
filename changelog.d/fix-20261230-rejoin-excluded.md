@@ -1,0 +1,1 @@
+- `tests/test_burnin_certification.py` and `TestFlagGateClaude` run in Profile A again and leave no environment variable behind (OI-3748, OI-3750); a row of the nightly excluded-test run that cannot start pytest gets `not_started` instead of losing the table (OI-3756, one part).
