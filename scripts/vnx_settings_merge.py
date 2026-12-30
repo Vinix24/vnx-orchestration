@@ -22,8 +22,11 @@ it is removed from allow and kept in deny.
 Hook ownership (OI-2057). A hook handler is VNX-owned when its command either
 equals one the template renders for the same event, or names a path inside a
 VNX install's hook tree (a ``scripts/hooks/`` segment, or anything under the
-central install's ``/.vnx-system/``). Everything else is a project hook and is
-kept: the merge refreshes what VNX installed and never deletes what it did not.
+central install's ``/.vnx-system/``). One exception (OI-3746): a ``scripts/hooks/``
+command stays with the project when it names no VNX install, none of its files is
+one this VNX ships and all of them exist in the project's ``scripts/hooks/``.
+Everything else is a project hook and is kept: the merge refreshes what VNX
+installed and never deletes what it did not.
 
 A handler that cannot be read at all — a non-object entry in a matcher group's
 ``hooks`` list, or a ``type: command`` handler whose ``command`` is missing or
@@ -41,6 +44,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import re
 import shutil
 import sys
@@ -313,7 +317,14 @@ def merge_permissions(existing_perms: dict, vnx_perms: dict) -> dict:
 # ``/.vnx-system/`` catches a handler that names the central install without
 # reaching into its hook tree. Both are literal substrings, so an anchor such as
 # ``$(git rev-parse --show-toplevel)/scripts/hooks/...`` counts too.
+# A project may keep hooks in its own ``scripts/hooks/`` folder (OI-3746):
+# ``_is_own_project_hook`` decides that from the files, and only when the caller
+# passes ``roots`` (vnx_home, project_root). Without them the markers decide.
 _VNX_HOOK_PATH_MARKERS = ("scripts/hooks/", "/.vnx-system/")
+_VNX_INSTALL_MARKERS = ("/.vnx-system/", "/.vnx/", "VNX_HOME")
+_HOOK_NAME = re.compile(r"scripts/hooks/([^\s\"';|&<>()]*)")
+
+Roots = tuple[str, str] | None  # (vnx_home, project_root)
 
 
 def _normalise_command(command: str) -> str:
@@ -326,7 +337,27 @@ def _command_of(handler: object) -> object:
     return handler.get("command") if isinstance(handler, dict) else None
 
 
-def is_vnx_owned_hook(handler: object, template_commands: set[str]) -> bool:
+def _is_own_project_hook(command: str, roots: tuple[str, str]) -> bool:
+    """Does this ``scripts/hooks/`` command run only files of the project itself?
+
+    A name that is empty, leaves the folder or is not a file (``$NAME``) proves
+    nothing, so the handler stays VNX-owned.
+    """
+    if any(marker in command for marker in _VNX_INSTALL_MARKERS):
+        return False
+    vnx_hooks, project_hooks = (os.path.join(root, "scripts", "hooks") for root in roots)
+    names = _HOOK_NAME.findall(command)
+    return bool(names) and all(
+        ".." not in name.split("/")
+        and not name.startswith("/")
+        and not os.path.isfile(os.path.join(vnx_hooks, name))
+        and os.path.isfile(os.path.join(project_hooks, name))
+        for name in names
+    )
+
+
+def is_vnx_owned_hook(handler: object, template_commands: set[str],
+                      roots: Roots = None) -> bool:
     """Is this handler one VNX installed, and may the merge refresh it?
 
     ``template_commands`` holds the normalised commands the template renders for
@@ -340,7 +371,9 @@ def is_vnx_owned_hook(handler: object, template_commands: set[str]) -> bool:
         return False
     if _normalise_command(command) in template_commands:
         return True
-    return any(marker in command for marker in _VNX_HOOK_PATH_MARKERS)
+    if not any(marker in command for marker in _VNX_HOOK_PATH_MARKERS):
+        return False
+    return roots is None or not _is_own_project_hook(command, roots)
 
 
 def _template_commands(groups: list) -> set[str]:
@@ -357,7 +390,7 @@ def _template_commands(groups: list) -> set[str]:
 
 
 def merge_hooks(existing_hooks: dict, template_hooks: dict, *,
-                replace_hooks: bool = False) -> tuple[dict, dict]:
+                replace_hooks: bool = False, roots: Roots = None) -> tuple[dict, dict]:
     """Refresh the VNX-owned handlers and keep every project handler.
 
     Returns ``(merged_hooks, report)``; the report is per event, with ``kept``
@@ -393,7 +426,7 @@ def merge_hooks(existing_hooks: dict, template_hooks: dict, *,
             handlers = group.get("hooks") or []
             project_handlers = []
             for handler in handlers:
-                if replace_hooks or is_vnx_owned_hook(handler, template_commands):
+                if replace_hooks or is_vnx_owned_hook(handler, template_commands, roots):
                     replaced.append({"matcher": group.get("matcher"),
                                      "old_command": _command_of(handler)})
                 else:
@@ -484,7 +517,8 @@ def _hooks_shape_error(hooks: object) -> str | None:
 
 
 def merge_settings_with_report(existing: dict, vnx_template: dict, *,
-                               replace_hooks: bool = False) -> tuple[dict, dict]:
+                               replace_hooks: bool = False,
+                               roots: Roots = None) -> tuple[dict, dict]:
     """``merge_settings`` plus the per-event hook report the dry run prints."""
     result = {}
 
@@ -519,7 +553,7 @@ def merge_settings_with_report(existing: dict, vnx_template: dict, *,
             sys.exit(1)
     if "hooks" in vnx_template:
         result["hooks"], hook_report = merge_hooks(
-            existing.get("hooks", {}), vnx_template["hooks"], replace_hooks=replace_hooks,
+            existing.get("hooks", {}), vnx_template["hooks"], replace_hooks=replace_hooks, roots=roots,
         )
     elif "hooks" in existing:
         result["hooks"] = existing["hooks"]
@@ -530,9 +564,11 @@ def merge_settings_with_report(existing: dict, vnx_template: dict, *,
     return result, hook_report
 
 
-def merge_settings(existing: dict, vnx_template: dict, *, replace_hooks: bool = False) -> dict:
+def merge_settings(existing: dict, vnx_template: dict, *, replace_hooks: bool = False,
+                   roots: Roots = None) -> dict:
     """Merge VNX template keys into existing settings with patch semantics."""
-    return merge_settings_with_report(existing, vnx_template, replace_hooks=replace_hooks)[0]
+    return merge_settings_with_report(
+        existing, vnx_template, replace_hooks=replace_hooks, roots=roots)[0]
 
 
 def generate_full_settings(vnx_template: dict) -> dict:
@@ -685,7 +721,7 @@ def _run_validate(settings_path: str) -> None:
     sys.exit(0)
 
 
-def _run_merge(args, vnx_template: dict, settings_path: str) -> None:
+def _run_merge(args, vnx_template: dict, settings_path: str, roots: Roots) -> None:
     """--merge: overlay VNX keys, refreshing only the VNX-owned hooks."""
     existing = load_existing_settings(settings_path)
     hook_report: dict = {}
@@ -696,7 +732,7 @@ def _run_merge(args, vnx_template: dict, settings_path: str) -> None:
         result = generate_full_settings(vnx_template)
     else:
         result, hook_report = merge_settings_with_report(
-            existing, vnx_template, replace_hooks=args.replace_hooks,
+            existing, vnx_template, replace_hooks=args.replace_hooks, roots=roots,
         )
 
     issues = validate_settings(result)
@@ -810,7 +846,7 @@ def main():
         write_settings(settings_path, result)
         _print_done(f"[regen-settings] Created: {settings_path} (full)")
     elif args.merge:
-        _run_merge(args, vnx_template, settings_path)
+        _run_merge(args, vnx_template, settings_path, (vnx_home, project_root))
 
 
 if __name__ == "__main__":

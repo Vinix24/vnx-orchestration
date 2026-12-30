@@ -1,0 +1,1 @@
+- `regen-settings --merge` keeps a project's own `scripts/hooks/` hook, and the missing-guard notice names the accounts without the guard (OI-3746, OI-3743).

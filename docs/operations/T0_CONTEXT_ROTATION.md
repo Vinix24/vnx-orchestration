@@ -306,8 +306,9 @@ Claude account directory exists or everything is covered, WARN otherwise. It als
 `vnx guard install`, when no account has the three entries.
 
 `vnx init` (when it writes `settings.json`) and `vnx regen-settings` (`--full` and `--merge`,
-not `--dry-run`) print one line when no account on the machine has the user-level guard, using
-the install's own account discovery and entry check. Nothing is installed automatically.
+not `--dry-run`) print one line when an account on the machine lacks the user-level guard, using
+the install's own account discovery and entry check; when other accounts do have it, the line
+names the folders of those without. Nothing is installed automatically.
 
 **Rollback.** Switching `current` to a version without the shim makes the written command exit 1
 with `vnx: guard shim missing: <path>` on every event, under bash and under dash, and `check`
